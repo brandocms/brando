@@ -42,7 +42,7 @@ defmodule Brando.Meta.HTML do
       |> put_meta_if_missing("og:title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
       |> put_meta_if_missing("og:type", "website")
-      |> put_meta_if_missing("og:locale", Brando.Blueprint.Value.encode_locale(language))
+      |> put_request_locale(language)
       |> maybe_put_og_url()
       |> maybe_put_meta_description(seo.fallback_meta_description)
       |> maybe_put_meta_image(seo.fallback_meta_image)
@@ -142,6 +142,26 @@ defmodule Brando.Meta.HTML do
 
       _ ->
         conn
+    end
+  end
+
+  # The request's language is the last resort for `og:locale`: a value the
+  # entry, the controller or the identity's custom metas set wins, and a
+  # language without a territory is no Open Graph locale.
+  defp put_request_locale(conn, language) do
+    locale = Brando.Blueprint.Value.encode_locale(language)
+
+    if is_binary(locale) and locale =~ ~r/\A[a-z]{2}_[A-Z]{2}\z/ and not custom_meta?(conn, "og:locale") do
+      put_meta_if_missing(conn, "og:locale", locale)
+    else
+      conn
+    end
+  end
+
+  defp custom_meta?(%{assigns: %{language: language}}, key) do
+    case Cache.Identity.get(language) do
+      %{metas: metas} when is_list(metas) -> Enum.any?(metas, &(&1.key == key and not blank?(&1.value)))
+      _ -> false
     end
   end
 

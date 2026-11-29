@@ -127,9 +127,11 @@ meta_schema do
 end
 ```
 
-`og:locale` comes from the request's language when the schema does not set
-it; the field above makes it follow the entry's own `language` instead, which
-only a Blueprint with that field can declare.
+`og:locale` comes from the request's language when neither the schema, the
+controller nor the identity's custom metadata sets it, and only when the
+language maps to a locale with a territory (`en` as `en_US`, `no` as `nb_NO`;
+a code such as `de` gives no tag). The field above makes it follow the entry's
+own `language` instead, which only a Blueprint with that field can declare.
 
 Each callback receives the **whole entry**. Truncate the entry's description or
 summary, not the entry struct. A target may be a single key or a list of keys

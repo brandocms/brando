@@ -481,6 +481,22 @@ defmodule Brando.MetaRenderTest do
       assert controller_metas["og:locale"] == "en_GB"
     end
 
+    test "a value the identity's custom metas set wins, in one tag" do
+      cached = Brando.Cache.get(:identity)
+      on_exit(fn -> Brando.Cache.put(:identity, cached, :infinite) end)
+
+      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+      Brando.Sites.update_identity(identity, %{metas: [%{key: "og:locale", value: "en_GB"}]}, :system)
+
+      html = render_head(%Plug.Conn{assigns: %{language: "en"}})
+
+      assert tags(html, "og:locale") == ["en_GB"]
+    end
+
+    test "no tag when the language has no territory" do
+      refute %Plug.Conn{assigns: %{language: "de"}} |> render_head() =~ "og:locale"
+    end
+
     test "no tag when the language is unknown" do
       refute %Plug.Conn{assigns: %{language: nil}} |> render_head() =~ "og:locale"
     end
