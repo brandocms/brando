@@ -623,8 +623,15 @@ defmodule Mix.Brando.Igniter.AssetsTest do
       notice = Enum.find(plan.notices, &(&1 =~ "assets/backend/pnpm-lock.yaml holds more than one version"))
       assert notice =~ "@codemirror/language (6.12.1, 6.12.2)"
       refute notice =~ "@codemirror/state"
-      assert notice =~ "cd assets/backend && pnpm dedupe"
+      assert notice =~ "cd assets/backend && pnpm dedupe && pnpm build"
       Igniter.Test.assert_unchanged(plan, "assets/backend/pnpm-lock.yaml")
+
+      # A lockfile from pnpm 8 keys its packages with a leading slash
+      pnpm_8 =
+        "lockfileVersion: '6.0'\n\npackages:\n\n  /@lezer/common@1.2.3:\n    dev: false\n\n  /@lezer/common@1.3.0:\n    dev: false\n"
+
+      plan = upgrade(old_backend(%{"assets/backend/pnpm-lock.yaml" => pnpm_8}))
+      assert Enum.any?(plan.notices, &(&1 =~ "@lezer/common (1.2.3, 1.3.0)"))
 
       deduped =
         String.replace(lockfile, "  '@codemirror/language@6.12.1':\n    resolution: {integrity: sha512-a}\n\n", "")

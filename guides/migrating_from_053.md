@@ -896,13 +896,13 @@ Commit the `assets/backend/pnpm-lock.yaml` it writes: the Docker build installs
 from it.
 
 When the first task's notice says `assets/backend/pnpm-lock.yaml` holds more
-than one version of a CodeMirror package, dedupe the lockfile after the install
-and commit it. With two copies of `@codemirror/language` the code editor shows
-code unhighlighted; one version meets every CodeMirror package's range, so no
-override is needed:
+than one version of a CodeMirror package, dedupe the lockfile after the install,
+build the admin again and commit the lockfile. With two copies of
+`@codemirror/language` the code editor shows code unhighlighted; one version
+meets every CodeMirror package's range, so no override is needed:
 
 ```shell
-cd assets/backend && pnpm dedupe
+cd assets/backend && pnpm dedupe && pnpm build
 ```
 
 Port the application's own admin CSS as [Native EuropaCSS](#native-europacss)

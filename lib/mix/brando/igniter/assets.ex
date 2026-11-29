@@ -847,7 +847,9 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # A lockfile that resolved the editor's packages at different times can
-    # hold two versions of one; every dependent's range takes the newer.
+    # hold two versions of one; every dependent's range takes the newer. Package
+    # keys are quoted (`'@codemirror/language@6.12.2':`), or start with a slash
+    # in a lockfile from pnpm 8.
     defp notice_editor_copies(igniter) do
       if Igniter.exists?(igniter, @backend_lockfile) do
         {igniter, lockfile} = read_file(igniter, @backend_lockfile)
@@ -859,9 +861,10 @@ if Code.ensure_loaded?(Igniter) do
           copies ->
             Igniter.add_notice(igniter, """
             #{@backend_lockfile} holds more than one version of #{Enum.join(copies, ", ")}, and the admin's
-            code editor then shows code unhighlighted. After mix brando.assets.setup, run
+            code editor then shows code unhighlighted. After mix brando.assets.setup, dedupe the lockfile
+            and build the admin again, since the setup built it with both copies:
 
-                cd assets/backend && pnpm dedupe
+                cd assets/backend && pnpm dedupe && pnpm build
             """)
         end
       else
@@ -871,7 +874,7 @@ if Code.ensure_loaded?(Igniter) do
 
     defp locked_copies(lockfile, package) do
       versions =
-        ~r/^  '#{Regex.escape(package)}@([^':(]+)/m
+        ~r/^  ['\/]#{Regex.escape(package)}@([^':(]+)/m
         |> Regex.scan(lockfile, capture: :all_but_first)
         |> List.flatten()
         |> Enum.uniq()

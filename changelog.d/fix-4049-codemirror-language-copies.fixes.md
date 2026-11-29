@@ -1,2 +1,2 @@
 - The code editor highlights code again in an admin built against a linked Brando checkout, whose lockfile resolved two copies of `@codemirror/language`. `mix brando.gen.backend --upgrade` names the CodeMirror packages a site's `assets/backend/pnpm-lock.yaml` holds twice.
-  If it names any, run `pnpm dedupe` in `assets/backend` after `mix brando.assets.setup --backend-only`, and commit the lockfile.
+  If it names any, run `pnpm dedupe && pnpm build` in `assets/backend` after `mix brando.assets.setup --backend-only`, and commit the lockfile.
