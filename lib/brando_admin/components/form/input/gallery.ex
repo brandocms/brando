@@ -6,6 +6,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   import Brando.Utils, only: [loaded_assoc?: 2]
   import Ecto.Changeset
 
+  alias Brando.Images.Focal
   alias Brando.Uploads
   alias Brando.Utils
   alias BrandoAdmin.Components.Assets.MediaField
@@ -902,6 +903,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     )
 
     crop_groups = build_crop_groups_for(image)
+    focal = Focal.of(image)
 
     # The editor's copy is handed back here (`image_editor_new_copy`), as to
     # a block.
@@ -911,9 +913,9 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
        image_width: image.width,
        image_height: image.height,
        image_id: image.id,
-       focal_x: (image.focal && image.focal.x) || 50,
-       focal_y: (image.focal && image.focal.y) || 50,
-       focal_mode: Brando.Images.Focal.mode(image.focal),
+       focal_x: focal.x,
+       focal_y: focal.y,
+       focal_mode: Focal.mode(focal),
        crop_groups: crop_groups,
        # The gallery's: an image picked from the library keeps the target it
        # was uploaded for, another field's, which the copy is not for

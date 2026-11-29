@@ -1,0 +1,1 @@
+- An entry's form opens when its image has no focal point (an image inserted from code, or by `Brando.Test`'s factory), showing the image as centred, instead of staying on its loading skeleton.

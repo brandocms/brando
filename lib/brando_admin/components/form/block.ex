@@ -47,6 +47,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
+  alias Brando.Images.Focal
   alias Brando.Tracing
   alias Brando.Utils
   alias Brando.Villain.Blocks.GalleryObjectOverride
@@ -3429,15 +3430,16 @@ defmodule BrandoAdmin.Components.Form.Block do
       ] ++ Keyword.take(opts, [:old_image_id, :gallery_object])
 
     Phoenix.LiveView.send_update(BrandoAdmin.Components.Form, form_update)
+    focal = Focal.of(image)
 
     Phoenix.LiveView.push_event(socket, "b:image_editor:init", %{
       image_src: Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()),
       image_width: image.width,
       image_height: image.height,
       image_id: image.id,
-      focal_x: (image.focal && image.focal.x) || 50,
-      focal_y: (image.focal && image.focal.y) || 50,
-      focal_mode: Brando.Images.Focal.mode(image.focal),
+      focal_x: focal.x,
+      focal_y: focal.y,
+      focal_mode: Focal.mode(focal),
       crop_groups: BrandoAdmin.Components.Form.build_crop_groups_for(image),
       config_target: image.config_target
     })
