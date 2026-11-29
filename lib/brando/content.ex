@@ -1094,6 +1094,9 @@ defmodule Brando.Content do
   live, as the form does: one query per association for the whole list, and
   none when the identifier reads no association. One already loaded is kept:
   a save that moves a `belongs_to` unloads it.
+
+  A list holds entries of one schema from one tenant: it is loaded with the
+  first entry's prefix, as Ecto's preload does.
   """
   def preload_identifier(module, entries) do
     case module.__identifier_preloads__() do
