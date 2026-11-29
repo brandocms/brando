@@ -28,6 +28,12 @@ meta_schema do
 end
 ```
 
+`og:locale` comes from the request's language when neither the schema, the
+controller nor the identity's custom metadata sets it, and only when the
+language maps to a locale with a territory (`en` as `en_US`, `no` as `nb_NO`;
+a code such as `de` gives no tag). The field above makes it follow the entry's
+own `language` instead, which only a Blueprint with that field can declare.
+
 Each callback receives the **whole entry**. Truncate the entry's description or
 summary, not the entry struct. A target may be a single key or a list of keys
 sharing the same value. Declare each target once unless duplicate tags are
@@ -121,16 +127,20 @@ set beside it. In a custom head, the minimal equivalent for title and metadata i
 <!-- usage-rules:end -->
 
 Metadata rendering fills absent title, description, and image values from the
-current language's SEO record. It supplies site name, type, and current URL, and
-includes identity custom metadata and links. `og:*` keys use `property`; other
+current language's SEO record; a blank value counts as absent. `description`
+falls back to the SEO description, and `og:description` to whatever
+`description` ended up as, each in one tag. It supplies site name, type, locale
+(as above) and current URL, and includes identity custom metadata and links. A value the page set wins. `og:*` keys use `property`; other
 keys use `name`. Image records are turned into absolute image URLs with type and
 dimensions; a URL string is accepted too. Preload `:meta_image` and configure real
 image sizes/CDN delivery before relying on that output.
 
 <!-- usage-rules:start topic="seo" -->
 
-Without a language assign, `render_meta` renders no tags. Without a configured
-fallback, absent values stay absent. Neither case should be mistaken for an
+Without a language assign, `render_meta` renders no tags. A blank value (`nil`,
+`""` or only whitespace) counts as absent: the page's own is replaced by the
+fallback, and without a configured fallback the tag is left out, never written
+without `content`. Neither case should be mistaken for an
 application crash or proof that your page schema ran.
 
 <!-- usage-rules:end -->

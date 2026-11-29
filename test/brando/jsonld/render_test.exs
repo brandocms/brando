@@ -229,4 +229,82 @@ defmodule Brando.JSONLDRenderTest do
 
     refute Map.has_key?(breadcrumbs_json, "@context")
   end
+
+  describe "the identity's address" do
+    setup do
+      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+
+      # `update_identity/3` refreshes the identity cache, which outlives the
+      # test's database sandbox; put the seeded identity back afterwards.
+      cached = Brando.Cache.get(:identity)
+      on_exit(fn -> Brando.Cache.put(:identity, cached, :infinite) end)
+
+      %{identity: identity}
+    end
+
+    defp identity_json do
+      assigns = %{
+        conn:
+          %Plug.Conn{}
+          |> Brando.Plug.I18n.put_locale(skip_session: true)
+          |> Brando.Plug.HTML.put_json_ld(Brando.Pages.Page, @mock_data)
+      }
+
+      ~H"<.render_json_ld conn={@conn} />"
+      |> rendered_to_string()
+      |> extract_graph()
+      |> find_entity("Organization")
+    end
+
+    test "has no streetAddress without street lines", %{identity: identity} do
+      Brando.Sites.update_identity(identity, %{address: nil, address2: nil, address3: nil}, :system)
+
+      assert identity_json()["address"] == %{
+               "@type" => "PostalAddress",
+               "addressCountry" => "NO",
+               "addressLocality" => "Oslo",
+               "postalCode" => "0000"
+             }
+    end
+
+    test "leaves blank street lines out" do
+      encode = &(&1 |> Brando.JSONLD.Schema.PostalAddress.build() |> Brando.JSONLD.to_json() |> Jason.decode!())
+
+      assert encode.(%{address: "Testveien 1", address2: "  ", address3: "Bakgården", city: "Oslo"}) == %{
+               "@type" => "PostalAddress",
+               "addressLocality" => "Oslo",
+               "streetAddress" => "Testveien 1, Bakgården"
+             }
+
+      assert encode.(%{address: "", address2: " ", city: "Oslo"}) == %{
+               "@type" => "PostalAddress",
+               "addressLocality" => "Oslo"
+             }
+    end
+
+    test "leaves blank city, region, zip code and country out" do
+      encode = &(&1 |> Brando.JSONLD.Schema.PostalAddress.build() |> Brando.JSONLD.to_json() |> Jason.decode!())
+
+      assert encode.(%{address: "Testveien 1", city: " ", region: "", zipcode: "  ", country: "\t"}) == %{
+               "@type" => "PostalAddress",
+               "streetAddress" => "Testveien 1"
+             }
+    end
+
+    test "keeps a value that is not a string" do
+      address = Brando.JSONLD.Schema.PostalAddress.build(%{city: "Bergen", zipcode: 5003, country: :NO})
+
+      assert %{postalCode: 5003, addressCountry: :NO, addressLocality: "Bergen"} = address
+    end
+
+    test "is left out without any address parts", %{identity: identity} do
+      Brando.Sites.update_identity(
+        identity,
+        %{address: nil, address2: nil, address3: nil, zipcode: nil, city: nil, country: nil},
+        :system
+      )
+
+      refute Map.has_key?(identity_json(), "address")
+    end
+  end
 end

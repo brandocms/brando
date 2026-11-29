@@ -37,10 +37,12 @@ defmodule Brando.Meta.HTML do
 
     metas =
       conn
+      |> drop_blank_metas()
       |> put_meta_if_missing("title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
       |> put_meta_if_missing("og:type", "website")
+      |> put_request_locale(language)
       |> maybe_put_og_url()
       |> maybe_put_meta_description(seo.fallback_meta_description)
       |> maybe_put_meta_image(seo.fallback_meta_image)
@@ -48,6 +50,7 @@ defmodule Brando.Meta.HTML do
       |> maybe_add_custom_meta()
       |> put_robots_meta()
       |> put_x_card()
+      |> drop_blank_metas()
       |> get_meta()
 
     assigns = assign(assigns, :metas, metas)
@@ -90,8 +93,20 @@ defmodule Brando.Meta.HTML do
     end
   end
 
-  defp put_present_meta_if_missing(conn, _key, value) when value in [nil, ""], do: conn
-  defp put_present_meta_if_missing(conn, key, value), do: put_meta_if_missing(conn, key, value)
+  defp put_present_meta_if_missing(conn, key, value) do
+    if blank?(value), do: conn, else: put_meta_if_missing(conn, key, value)
+  end
+
+  # A tag without content says nothing. Dropped before the fallbacks, a blank
+  # value the page set counts as missing; dropped again after, so is a
+  # fallback or an optional value that is blank.
+  defp drop_blank_metas(conn) do
+    Plug.Conn.put_private(conn, :brando_meta, Enum.reject(get_meta(conn), fn {_key, value} -> blank?(value) end))
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
+  defp blank?(_value), do: false
 
   @x_hosts ~w(x.com www.x.com twitter.com www.twitter.com mobile.twitter.com)
   @x_reserved_paths ~w(home i intent search share)
@@ -127,6 +142,26 @@ defmodule Brando.Meta.HTML do
 
       _ ->
         conn
+    end
+  end
+
+  # The request's language is the last resort for `og:locale`: a value the
+  # entry, the controller or the identity's custom metas set wins, and a
+  # language without a territory is no Open Graph locale.
+  defp put_request_locale(conn, language) do
+    locale = Brando.Blueprint.Value.encode_locale(language)
+
+    if is_binary(locale) and locale =~ ~r/\A[a-z]{2}_[A-Z]{2}\z/ and not custom_meta?(conn, "og:locale") do
+      put_meta_if_missing(conn, "og:locale", locale)
+    else
+      conn
+    end
+  end
+
+  defp custom_meta?(%{assigns: %{language: language}}, key) do
+    case Cache.Identity.get(language) do
+      %{metas: metas} when is_list(metas) -> Enum.any?(metas, &(&1.key == key and not blank?(&1.value)))
+      _ -> false
     end
   end
 
@@ -169,16 +204,16 @@ defmodule Brando.Meta.HTML do
     Plug.Conn.put_private(conn, :brando_meta, meta)
   end
 
+  # Each key is settled on its own: `description` falls back to the SEO
+  # description, `og:description` to whatever `description` ended up as. A
+  # key the identity's custom metas set is theirs, and gets no fallback
   defp maybe_put_meta_description(conn, fallback_meta_description) do
-    case get_meta(conn, "description") do
-      nil ->
-        conn
-        |> put_meta("description", fallback_meta_description)
-        |> put_meta("og:description", fallback_meta_description)
+    conn = put_fallback_meta(conn, "description", fallback_meta_description)
+    put_fallback_meta(conn, "og:description", get_meta(conn, "description"))
+  end
 
-      _ ->
-        conn
-    end
+  defp put_fallback_meta(conn, key, value) do
+    if custom_meta?(conn, key), do: conn, else: put_present_meta_if_missing(conn, key, value)
   end
 
   defp maybe_put_meta_image(conn, fallback_meta_image) do
