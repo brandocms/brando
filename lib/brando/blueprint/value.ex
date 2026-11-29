@@ -133,19 +133,90 @@ defmodule Brando.Blueprint.Value do
     Enum.find_value([:content_modified_at, :edited_at, :updated_at, :inserted_at], &Map.get(entry, &1))
   end
 
+  # Each language's main country, as Facebook's list of Open Graph locales
+  # names it (`ar_AR` is Facebook's).
+  @locales %{
+    "af" => "af_ZA",
+    "ar" => "ar_AR",
+    "bg" => "bg_BG",
+    "bs" => "bs_BA",
+    "ca" => "ca_ES",
+    "cs" => "cs_CZ",
+    "cy" => "cy_GB",
+    "da" => "da_DK",
+    "de" => "de_DE",
+    "el" => "el_GR",
+    "en" => "en_US",
+    "es" => "es_ES",
+    "et" => "et_EE",
+    "eu" => "eu_ES",
+    "fa" => "fa_IR",
+    "fi" => "fi_FI",
+    "fo" => "fo_FO",
+    "fr" => "fr_FR",
+    "ga" => "ga_IE",
+    "gl" => "gl_ES",
+    "he" => "he_IL",
+    "hi" => "hi_IN",
+    "hr" => "hr_HR",
+    "hu" => "hu_HU",
+    "id" => "id_ID",
+    "is" => "is_IS",
+    "it" => "it_IT",
+    "ja" => "ja_JP",
+    "ko" => "ko_KR",
+    "lt" => "lt_LT",
+    "lv" => "lv_LV",
+    "mk" => "mk_MK",
+    "ms" => "ms_MY",
+    "mt" => "mt_MT",
+    "nb" => "nb_NO",
+    "nl" => "nl_NL",
+    "nn" => "nn_NO",
+    "no" => "nb_NO",
+    "pl" => "pl_PL",
+    "pt" => "pt_PT",
+    "ro" => "ro_RO",
+    "ru" => "ru_RU",
+    "se" => "se_NO",
+    "sk" => "sk_SK",
+    "sl" => "sl_SI",
+    "sq" => "sq_AL",
+    "sr" => "sr_RS",
+    "sv" => "sv_SE",
+    "sw" => "sw_KE",
+    "th" => "th_TH",
+    "tl" => "tl_PH",
+    "tr" => "tr_TR",
+    "uk" => "uk_UA",
+    "vi" => "vi_VN",
+    "zh" => "zh_CN"
+  }
+
   @doc """
   Converts a language code to the locale expected by Open Graph consumers.
   Takes the code as a string or as the atom a loaded entry's `language`
   (an `Ecto.Enum`) holds.
+
+  A language becomes the locale of its main country (`"de"` is `"de_DE"`,
+  `"no"` and `"nb"` are `"nb_NO"`), and a code with a territory keeps it
+  (`"pt-BR"` is `"pt_BR"`, `"no-NO"` is `"nb_NO"`). The case of the code does
+  not matter. A language outside the table gives `nil`.
   """
   @spec encode_locale(String.t() | atom()) :: String.t() | nil
   def encode_locale(nil), do: nil
   def encode_locale(locale) when is_atom(locale), do: locale |> Atom.to_string() |> encode_locale()
-  def encode_locale("en"), do: "en_US"
-  def encode_locale("no"), do: "nb_NO"
-  def encode_locale("nb"), do: "nb_NO"
-  def encode_locale("nn"), do: "nn_NO"
-  def encode_locale(locale), do: locale
+
+  def encode_locale(locale) when is_binary(locale) do
+    case Regex.run(~r/\A([a-z]{2})[_-]([a-z]{2})\z/i, locale) do
+      [_, language, territory] -> territory_language(String.downcase(language)) <> "_" <> String.upcase(territory)
+      nil -> Map.get(@locales, String.downcase(locale))
+    end
+  end
+
+  # Open Graph has no `no_*` locale: Norwegian is written as Bokmål.
+  defp territory_language("no"), do: "nb"
+  defp territory_language(language), do: language
 
   @doc """
   Safely traverses mixed maps, structs, lists, and keyword lists using `keys`.

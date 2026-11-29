@@ -131,10 +131,14 @@ end
 ```
 
 `og:locale` comes from the request's language when neither the schema, the
-controller nor the identity's custom metadata sets it, and only when the
-language maps to a locale with a territory (`en` as `en_US`, `no` as `nb_NO`;
-a code such as `de` gives no tag). The field above makes it follow the entry's
-own `language` instead, which only a Blueprint with that field can declare.
+controller nor the identity's custom metadata sets it. `encode_locale/1` gives
+a language the locale of its main country (`en` as `en_US`, `no` and `nb` as
+`nb_NO`, `de` as `de_DE`, `pt` as `pt_PT`), keeps a territory the code already
+has (`pt-BR` as `pt_BR`), and gives a language outside its table no tag. A site
+whose audience is in another country sets an `og:locale` custom meta on that
+language's identity (`de_AT`), which wins over the table. The field above
+makes it follow the entry's own `language` instead, which only a Blueprint
+with that field can declare.
 
 Each callback receives the **whole entry**. Truncate the entry's description or
 summary, not the entry struct. A target may be a single key or a list of keys
@@ -148,7 +152,8 @@ optional nested data and preload any association the callback needs.
 
 A callback returning nil is omitted. Reading a missing key is also omitted;
 other exceptions propagate so a broken callback stays visible. The locale helper
-expects a string: `"en"` becomes `"en_US"`, and `"no"`/`"nb"` become `"nb_NO"`.
+takes a string or an atom: `"en"` becomes `"en_US"`, `"no"`/`"nb"` become
+`"nb_NO"`, and a language outside its table gives nil, so no tag.
 Read the entry's `language`, not Ecto's `__meta__` storage metadata.
 
 ### Put values on the connection

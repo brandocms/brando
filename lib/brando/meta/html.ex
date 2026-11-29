@@ -38,6 +38,7 @@ defmodule Brando.Meta.HTML do
     metas =
       conn
       |> drop_blank_metas()
+      |> put_custom_metas()
       |> put_meta_if_missing("title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
@@ -47,7 +48,6 @@ defmodule Brando.Meta.HTML do
       |> maybe_put_meta_description(seo.fallback_meta_description)
       |> maybe_put_meta_image(seo.fallback_meta_image)
       |> maybe_add_see_also()
-      |> maybe_add_custom_meta()
       |> put_robots_meta()
       |> put_x_card()
       |> drop_blank_metas()
@@ -88,7 +88,7 @@ defmodule Brando.Meta.HTML do
         conn
 
       directives ->
-        existing = conn |> get_meta("robots") |> List.wrap() |> Enum.reject(&(&1 in [nil, ""]))
+        existing = for {"robots", value} <- get_meta(conn), do: value
         put_meta(conn, "robots", Enum.join(existing ++ directives, ", "), replace: true)
     end
   end
@@ -145,40 +145,48 @@ defmodule Brando.Meta.HTML do
     end
   end
 
-  # The request's language is the last resort for `og:locale`: a value the
-  # entry, the controller or the identity's custom metas set wins, and a
-  # language without a territory is no Open Graph locale.
+  # The request's language is the last resort for `og:locale`; a language
+  # outside `encode_locale/1`'s table gets none.
   defp put_request_locale(conn, language) do
-    locale = Brando.Blueprint.Value.encode_locale(language)
-
-    if is_binary(locale) and locale =~ ~r/\A[a-z]{2}_[A-Z]{2}\z/ and not custom_meta?(conn, "og:locale") do
-      put_meta_if_missing(conn, "og:locale", locale)
-    else
-      conn
-    end
+    put_present_meta_if_missing(conn, "og:locale", Brando.Blueprint.Value.encode_locale(language))
   end
 
-  defp custom_meta?(%{assigns: %{language: language}}, key) do
-    case Cache.Identity.get(language) do
-      %{metas: metas} when is_list(metas) -> Enum.any?(metas, &(&1.key == key and not blank?(&1.value)))
-      _ -> false
-    end
-  end
+  # `og:see_also` is a list: the page, the identity's links and its custom
+  # metas all add to it.
+  @additive_metas ["og:see_also"]
 
-  defp maybe_add_custom_meta(%{assigns: %{language: language}} = conn) do
-    case Cache.Identity.get(language) do
-      %{metas: []} ->
-        conn
+  # The identity's custom metas go between what the page set and Brando's
+  # fallbacks, which only fill a key still missing. A key the page set keeps
+  # the page's value, and a key a custom meta sets gets no fallback, so each
+  # key has one tag. A blank custom meta counts as not set.
+  #
+  # `image`, `og:image` and its `og:image:*` details describe one image and
+  # come from one source: the page's image, else the identity's custom
+  # `og:image` with the details written beside it, else the fallback image.
+  # A custom `twitter:image` stands back for a page's image too, so X shows
+  # the image Open Graph does.
+  defp put_custom_metas(%{assigns: %{language: language}} = conn) do
+    page_keys = conn |> get_meta() |> MapSet.new(fn {key, _value} -> key end)
 
-      %{metas: metas} ->
-        Enum.reduce(metas, conn, fn meta, updated_conn ->
-          put_meta(updated_conn, meta.key, meta.value)
+    case Cache.Identity.get(language) do
+      %{metas: metas} when is_list(metas) ->
+        metas = Enum.reject(metas, &blank?(&1.value))
+        page_image? = "og:image" in page_keys
+        image_source? = not page_image? and Enum.any?(metas, &(&1.key == "og:image"))
+
+        metas
+        |> Enum.reject(fn %{key: key} ->
+          (key in page_keys and key not in @additive_metas) or (image_meta?(key) and not image_source?) or
+            (key == "twitter:image" and page_image?)
         end)
+        |> Enum.reduce(conn, &put_meta(&2, &1.key, &1.value))
 
       _ ->
         conn
     end
   end
+
+  defp image_meta?(key), do: key in ["image", "og:image"] or String.starts_with?(key, "og:image:")
 
   # The canonical URL, or the page's own; a page without a URL (the 404
   # page) has none
@@ -205,15 +213,10 @@ defmodule Brando.Meta.HTML do
   end
 
   # Each key is settled on its own: `description` falls back to the SEO
-  # description, `og:description` to whatever `description` ended up as. A
-  # key the identity's custom metas set is theirs, and gets no fallback
+  # description, `og:description` to whatever `description` ended up as
   defp maybe_put_meta_description(conn, fallback_meta_description) do
-    conn = put_fallback_meta(conn, "description", fallback_meta_description)
-    put_fallback_meta(conn, "og:description", get_meta(conn, "description"))
-  end
-
-  defp put_fallback_meta(conn, key, value) do
-    if custom_meta?(conn, key), do: conn, else: put_present_meta_if_missing(conn, key, value)
+    conn = put_present_meta_if_missing(conn, "description", fallback_meta_description)
+    put_present_meta_if_missing(conn, "og:description", get_meta(conn, "description"))
   end
 
   defp maybe_put_meta_image(conn, fallback_meta_image) do
@@ -226,6 +229,9 @@ defmodule Brando.Meta.HTML do
     end
   end
 
+  # `og:image` is the page's, else a custom meta's, else the SEO fallback
+  # image. `image` and the type and dimensions describe that image, unless
+  # its source set them (see `put_custom_metas/1`).
   defp put_meta_image(conn, nil), do: conn
 
   defp put_meta_image(conn, meta_image) when is_binary(meta_image) do
@@ -233,17 +239,10 @@ defmodule Brando.Meta.HTML do
       (String.contains?(meta_image, "://") && meta_image) ||
         Utils.hostname(meta_image)
 
-    type =
-      meta_image
-      |> Path.extname()
-      |> String.replace(".", "")
-      |> String.downcase()
-      |> MIME.type()
-
     conn
-    |> put_meta("image", img, replace: true)
+    |> put_meta_if_missing("image", img)
     |> put_meta("og:image", img, replace: true)
-    |> put_meta("og:image:type", type, replace: true)
+    |> put_present_meta_if_missing("og:image:type", image_type(meta_image))
   end
 
   defp put_meta_image(conn, meta_image) when is_map(meta_image) do
@@ -251,19 +250,24 @@ defmodule Brando.Meta.HTML do
     img_src = Utils.img_url(meta_image, :largest, prefix: Utils.media_url())
     img = Utils.hostname(img_src)
 
-    type =
-      meta_image.path
-      |> Path.extname()
-      |> String.replace(".", "")
-      |> String.downcase()
-      |> MIME.type()
-
     conn
-    |> put_meta("image", img, replace: true)
+    |> put_meta_if_missing("image", img)
     |> put_meta("og:image", img, replace: true)
-    |> put_meta("og:image:type", type, replace: true)
-    |> put_meta("og:image:width", meta_image.width, replace: true)
-    |> put_meta("og:image:height", meta_image.height, replace: true)
+    |> put_present_meta_if_missing("og:image:type", image_type(meta_image.path))
+    |> put_meta_if_missing("og:image:width", meta_image.width)
+    |> put_meta_if_missing("og:image:height", meta_image.height)
+  end
+
+  # The type from the extension of the URL's path, so a query string is
+  # left out; an extension MIME does not know gives no type.
+  defp image_type(url) do
+    extension =
+      (URI.parse(url).path || "")
+      |> Path.extname()
+      |> String.trim_leading(".")
+      |> String.downcase()
+
+    if MIME.has_type?(extension), do: MIME.type(extension)
   end
 
   @doc """

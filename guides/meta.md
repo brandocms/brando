@@ -29,10 +29,14 @@ end
 ```
 
 `og:locale` comes from the request's language when neither the schema, the
-controller nor the identity's custom metadata sets it, and only when the
-language maps to a locale with a territory (`en` as `en_US`, `no` as `nb_NO`;
-a code such as `de` gives no tag). The field above makes it follow the entry's
-own `language` instead, which only a Blueprint with that field can declare.
+controller nor the identity's custom metadata sets it. `encode_locale/1` gives
+a language the locale of its main country (`en` as `en_US`, `no` and `nb` as
+`nb_NO`, `de` as `de_DE`, `pt` as `pt_PT`), keeps a territory the code already
+has (`pt-BR` as `pt_BR`), and gives a language outside its table no tag. A site
+whose audience is in another country sets an `og:locale` custom meta on that
+language's identity (`de_AT`), which wins over the table. The field above
+makes it follow the entry's own `language` instead, which only a Blueprint
+with that field can declare.
 
 Each callback receives the **whole entry**. Truncate the entry's description or
 summary, not the entry struct. A target may be a single key or a list of keys
@@ -60,7 +64,8 @@ optional nested data and preload any association the callback needs.
 
 A callback returning nil is omitted. Reading a missing key is also omitted;
 other exceptions propagate so a broken callback stays visible. The locale helper
-expects a string: `"en"` becomes `"en_US"`, and `"no"`/`"nb"` become `"nb_NO"`.
+takes a string or an atom: `"en"` becomes `"en_US"`, `"no"`/`"nb"` become
+`"nb_NO"`, and a language outside its table gives nil, so no tag.
 Read the entry's `language`, not Ecto's `__meta__` storage metadata.
 
 <!-- usage-rules:end -->
@@ -130,8 +135,21 @@ Metadata rendering fills absent title, description, and image values from the
 current language's SEO record; a blank value counts as absent. `description`
 falls back to the SEO description, and `og:description` to whatever
 `description` ended up as, each in one tag. It supplies site name, type, locale
-(as above) and current URL, and includes identity custom metadata and links. A value the page set wins. `og:*` keys use `property`; other
-keys use `name`. Image records are turned into absolute image URLs with type and
+(as above) and current URL, and includes identity custom metadata and links.
+Each key has one tag: the page's value (the controller's `put_meta`, the
+schema's), else the identity's custom metadata for that key, else Brando's
+fallback. `og:see_also` is a list and keeps every value: the page's, the
+identity's links and its custom metadata. `image`, `og:image` and the
+`og:image:*` details describe one image and come from one source: the page's
+image, else a custom `og:image` with the details written beside it, else the
+fallback image. A page with an image takes none of the custom image keys, nor a
+custom `twitter:image`, and without a custom `og:image` the custom details are
+left out too. Brando fills
+in `image` and `og:image:type` (from the file extension of the URL's path, none
+for an extension it does not know) when the source left them out, and the
+dimensions only for an image record. A custom `robots` value joins the entry's
+snippet limits in one tag, as the page's would. `og:*` keys use `property`;
+other keys use `name`. Image records are turned into absolute image URLs with type and
 dimensions; a URL string is accepted too. Preload `:meta_image` and configure real
 image sizes/CDN delivery before relying on that output.
 
