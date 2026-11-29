@@ -304,6 +304,10 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_css_font_sizes.sh
 
+      - name: Reject a second copy of a CodeMirror package in the lockfiles
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash .github/scripts/check_codemirror_copies.sh
+
   quality:
     name: Blueprint quality gates
     needs: reuse

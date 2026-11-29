@@ -896,6 +896,16 @@ yarn or its own build; without it the task installs and builds both with pnpm.
 Commit the `assets/backend/pnpm-lock.yaml` it writes: the Docker build installs
 from it.
 
+When the first task's notice says `assets/backend/pnpm-lock.yaml` holds more
+than one version of a CodeMirror package, dedupe the lockfile after the install,
+build the admin again and commit the lockfile. With two copies of
+`@codemirror/language` the code editor shows code unhighlighted; one version
+meets every CodeMirror package's range, so no override is needed:
+
+```shell
+cd assets/backend && pnpm dedupe && pnpm build
+```
+
 Port the application's own admin CSS as [Native EuropaCSS](#native-europacss)
 describes; the task lists the `@row` and `@container;` it finds. Check it:
 
@@ -2377,4 +2387,7 @@ admin's fonts, which BrandoJS now ships) when they are unchanged, and names any
 other file in it, which the build no longer ships: move the ones the site
 serves to `assets/frontend/public`. It also moves the `assets_frontend` stage up to the same Node major
 when `assets/frontend/package.json` sets no `engines.node`, or one that allows
-it; otherwise a notice says why it was kept.
+it; otherwise a notice says why it was kept. A notice names the CodeMirror
+packages (`@codemirror/language`, `@codemirror/state`, `@codemirror/view`,
+`@lezer/common`, `@lezer/highlight`) that `assets/backend/pnpm-lock.yaml` holds
+in more than one version, with `pnpm dedupe` to fix it.

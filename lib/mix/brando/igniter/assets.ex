@@ -198,6 +198,10 @@ if Code.ensure_loaded?(Igniter) do
     @backend_package "assets/backend/package.json"
     @backend_vite_config "assets/backend/vite.config.js"
     @backend_workspace "assets/backend/pnpm-workspace.yaml"
+    @backend_lockfile "assets/backend/pnpm-lock.yaml"
+    # Packages the code editor loads once: with two copies of
+    # @codemirror/language its code shows unhighlighted
+    @single_editor_packages ~w(@codemirror/language @codemirror/state @codemirror/view @lezer/common @lezer/highlight)
 
     # The legacy EuropaCSS build's config files as earlier templates wrote
     # them, compared without whitespace. The native build reads neither: one
@@ -261,7 +265,8 @@ if Code.ensure_loaded?(Igniter) do
     EuropaCSS build's `postcss.config.cjs` and `europa.config.cjs` are removed
     when they are an earlier template's, unchanged. CSS and every other existing file are kept,
     with a notice for legacy at-rules they use; missing template files,
-    `europa.json5` among them, are created.
+    `europa.json5` among them, are created. A notice names the code editor's
+    packages that `pnpm-lock.yaml` holds in more than one version.
     """
     def upgrade(igniter, project) do
       Templates.manifest()
@@ -274,6 +279,7 @@ if Code.ensure_loaded?(Igniter) do
       |> retire_backend_public()
       |> retire_legacy_europa_files()
       |> notice_legacy_css()
+      |> notice_editor_copies()
       |> upgrade_dockerfile()
       |> Igniter.add_notice("""
       Review the assets/backend diff, then install and build the admin with pnpm:
@@ -838,6 +844,42 @@ if Code.ensure_loaded?(Igniter) do
         #{Enum.map_join(lines, "\n", &("    " <> &1))}
         """)
       end
+    end
+
+    # A lockfile that resolved the editor's packages at different times can
+    # hold two versions of one; every dependent's range takes the newer. Package
+    # keys are quoted (`'@codemirror/language@6.12.2':`), or start with a slash
+    # in a lockfile from pnpm 8.
+    defp notice_editor_copies(igniter) do
+      if Igniter.exists?(igniter, @backend_lockfile) do
+        {igniter, lockfile} = read_file(igniter, @backend_lockfile)
+
+        case Enum.flat_map(@single_editor_packages, &locked_copies(lockfile, &1)) do
+          [] ->
+            igniter
+
+          copies ->
+            Igniter.add_notice(igniter, """
+            #{@backend_lockfile} holds more than one version of #{Enum.join(copies, ", ")}, and the admin's
+            code editor then shows code unhighlighted. After mix brando.assets.setup, dedupe the lockfile
+            and build the admin again, since the setup built it with both copies:
+
+                cd assets/backend && pnpm dedupe && pnpm build
+            """)
+        end
+      else
+        igniter
+      end
+    end
+
+    defp locked_copies(lockfile, package) do
+      versions =
+        ~r/^  ['\/]#{Regex.escape(package)}@([^':(]+)/m
+        |> Regex.scan(lockfile, capture: :all_but_first)
+        |> List.flatten()
+        |> Enum.uniq()
+
+      if length(versions) > 1, do: ["#{package} (#{Enum.join(versions, ", ")})"], else: []
     end
 
     defp build_choice?(builds, name),

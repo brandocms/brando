@@ -595,6 +595,53 @@ defmodule Mix.Brando.Igniter.AssetsTest do
       Igniter.Test.assert_unchanged(plan, "assets/backend/css/app.css")
     end
 
+    test "names CodeMirror packages the site's lockfile holds twice, with the command that dedupes them" do
+      lockfile = """
+      lockfileVersion: '9.0'
+
+      packages:
+
+        '@codemirror/language@6.12.1':
+          resolution: {integrity: sha512-a}
+
+        '@codemirror/language@6.12.2':
+          resolution: {integrity: sha512-b}
+
+        '@codemirror/state@6.7.6':
+          resolution: {integrity: sha512-c}
+
+      snapshots:
+
+        '@codemirror/lang-html@6.4.12(@codemirror/language@6.12.2)':
+          dependencies:
+            '@codemirror/language': 6.12.2
+
+        '@codemirror/state@6.7.6': {}
+      """
+
+      plan = upgrade(old_backend(%{"assets/backend/pnpm-lock.yaml" => lockfile}))
+      notice = Enum.find(plan.notices, &(&1 =~ "assets/backend/pnpm-lock.yaml holds more than one version"))
+      assert notice =~ "@codemirror/language (6.12.1, 6.12.2)"
+      refute notice =~ "@codemirror/state"
+      assert notice =~ "cd assets/backend && pnpm dedupe && pnpm build"
+      Igniter.Test.assert_unchanged(plan, "assets/backend/pnpm-lock.yaml")
+
+      # A lockfile from pnpm 8 keys its packages with a leading slash
+      pnpm_8 =
+        "lockfileVersion: '6.0'\n\npackages:\n\n  /@lezer/common@1.2.3:\n    dev: false\n\n  /@lezer/common@1.3.0:\n    dev: false\n"
+
+      plan = upgrade(old_backend(%{"assets/backend/pnpm-lock.yaml" => pnpm_8}))
+      assert Enum.any?(plan.notices, &(&1 =~ "@lezer/common (1.2.3, 1.3.0)"))
+
+      deduped =
+        String.replace(lockfile, "  '@codemirror/language@6.12.1':\n    resolution: {integrity: sha512-a}\n\n", "")
+
+      plan = upgrade(old_backend(%{"assets/backend/pnpm-lock.yaml" => deduped}))
+      refute Enum.any?(plan.notices, &(&1 =~ "more than one version"))
+      plan = upgrade(old_backend())
+      refute Enum.any?(plan.notices, &(&1 =~ "more than one version"))
+    end
+
     test "the legacy at-rule scan skips comments" do
       css = "/* Was @row 2; and\n   @container; */\n.a {\n  color: red; /* @row */ @row 3;\n}\n/* @row to the end"
       plan = upgrade(old_backend(%{"assets/backend/css/app.css" => css}))
