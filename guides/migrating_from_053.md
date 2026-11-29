@@ -1523,10 +1523,13 @@ application's `assets/backend`, and a restart of its Vite after deleting
 new BrandoJS, and the setup deletes it for you. Do not use
 `yalc push`: it rewrites every project registered with Yalc on the machine.
 
-While working on Brando, `npx yalc publish` in its `assets` is enough: the
-admin's Vite dev server watches `~/.yalc` (or `YALC_STORE_FOLDER`) and pulls
-its newest publish when it was made after the admin last pulled BrandoJS
-(when Yalc copied it into `assets/backend/.yalc`). An older publish there, such as one
+While working on Brando with the application taking it from a path
+(`{:brando, path: …}`), `npx yalc publish` in its `assets` is enough: the
+admin's Vite dev server, started by the `Brando.Vite` watcher, watches
+`~/.yalc` (or `YALC_STORE_FOLDER`) and pulls its newest publish when it was
+made after the admin last pulled BrandoJS (when Yalc copied it into
+`assets/backend/.yalc`). For Brando from GitHub or Hex, or a `pnpm dev` started
+by hand, export `BRANDO_YALC_FOLLOW=1` for it to follow. An older publish there, such as one
 from another checkout before `mix brando.assets.setup` installed the
 dependency's copy, is left alone with a warning at startup; publish again to
 pull it.

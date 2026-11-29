@@ -188,8 +188,8 @@ export default function yalcAutoUpdate(packageName = DEFAULT_PACKAGE) {
       if (!follows()) {
         onBanner(() =>
           server.config.logger.info(
-            `[yalc] not following ${store}: ${packageName} stays as installed. ` +
-              `Brando as a path dependency in mix.exs, or ${FOLLOW_VAR}=1, follows it.`
+            `[yalc] not following ${store}: ${packageName} stays as installed. Vite started with ` +
+              `${FOLLOW_VAR}=1 follows it, which Brando.Vite sets for Brando as a path dependency.`
           )
         )
         return

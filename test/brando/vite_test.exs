@@ -386,43 +386,33 @@ defmodule Brando.ViteTest do
       end)
     end
 
-    test "follows for Brando from a path or the umbrella" do
-      assert Brando.Vite.yalc_follow(nil, [{:phoenix, "~> 1.8"}, {:brando, path: "../brando"}]) == "1"
-      assert Brando.Vite.yalc_follow(nil, [{:brando, "~> 0.55", path: "../brando", override: true}]) == "1"
-      assert Brando.Vite.yalc_follow(nil, [{:brando, in_umbrella: true}]) == "1"
-    end
+    # `path:` and `in_umbrella: true` both resolve to Mix.SCM.Path
+    test "follows for Brando from a path, and not from git, GitHub or Hex, or without Brando" do
+      assert Brando.Vite.yalc_follow(nil, Mix.SCM.Path) == "1"
 
-    test "does not follow for Brando from git, GitHub or Hex, or without Brando" do
-      for deps <- [
-            [{:brando, github: "brandocms/brando", ref: "992d1c9"}],
-            [{:brando, git: "https://github.com/brandocms/brando.git", branch: "main"}],
-            [{:brando, "~> 0.55"}],
-            [{:brando, "~> 0.55", only: [:dev, :prod]}],
-            [{:phoenix, path: "../phoenix"}],
-            []
-          ] do
-        assert Brando.Vite.yalc_follow(nil, deps) == "0", inspect(deps)
+      for scm <- [Mix.SCM.Git, Hex.SCM, nil] do
+        assert Brando.Vite.yalc_follow(nil, scm) == "0", inspect(scm)
       end
     end
 
     test "BRANDO_YALC_FOLLOW overrides the dependency both ways" do
       for value <- ["1", "true", " TRUE "] do
-        assert Brando.Vite.yalc_follow(value, [{:brando, "~> 0.55"}]) == "1", value
+        assert Brando.Vite.yalc_follow(value, Hex.SCM) == "1", value
       end
 
       for value <- ["0", "false"] do
-        assert Brando.Vite.yalc_follow(value, [{:brando, path: "../brando"}]) == "0", value
+        assert Brando.Vite.yalc_follow(value, Mix.SCM.Path) == "0", value
       end
 
       # Neither: the dependency decides
-      assert Brando.Vite.yalc_follow("", [{:brando, path: "../brando"}]) == "1"
-      assert Brando.Vite.yalc_follow("maybe", [{:brando, "~> 0.55"}]) == "0"
+      assert Brando.Vite.yalc_follow("", Mix.SCM.Path) == "1"
+      assert Brando.Vite.yalc_follow("maybe", Mix.SCM.Git) == "0"
     end
 
     test "Vite starts with the decision in its environment", %{backend: backend} do
       fake_vite(backend, "printf 'follow=%s\\n' \"$BRANDO_YALC_FOLLOW\"\n")
 
-      # Brando's own mix.exs has no Brando dependency
+      # Brando's own project has no Brando dependency
       assert vite_output(backend) == "follow=0\n"
 
       System.put_env("BRANDO_YALC_FOLLOW", "true")

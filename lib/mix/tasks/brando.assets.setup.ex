@@ -22,7 +22,9 @@ defmodule Mix.Tasks.Brando.Assets.Setup do
       and needs no BrandoJS source.
     * **A Yalc copy** of a checkout (`file:.yalc/…`). Use it to work on Brando
       itself: publish the checkout with `npx yalc publish` and the backend's
-      Vite dev server pulls each new publish. Development versions of Brando
+      Vite dev server pulls each new publish, while `mix.exs` takes Brando
+      from a path or `BRANDO_YALC_FOLLOW=1` is exported (see `Brando.Vite`).
+      Development versions of Brando
       (`-dev`) have no npm release and generate this.
     * **A linked checkout** (`link:../../brando/assets`), which pnpm installs
       from as it is.

@@ -22,14 +22,15 @@ defmodule Brando.Vite do
   Yalc store (`~/.yalc`), by starting it with `BRANDO_YALC_FOLLOW` set to `1`
   or `0`. BrandoJS's `yalcAutoUpdate` plugin, in the admin's `vite.config.js`,
   pulls each new publish from that store only when it reads `1`. `watch/1`
-  sets `1` when the project's `mix.exs` takes Brando from a path, as in
-  `{:brando, path: "../brando"}`: then the developer is publishing Brando's
-  assets for the site to pick up. For a `github:`, `git:` or Hex dependency it
-  sets `0`, and the admin keeps the copy `mix brando.assets.setup` installed
-  for the locked Brando. Export `BRANDO_YALC_FOLLOW=1` to follow anyway, as for
-  a checkout the path check cannot see, or `BRANDO_YALC_FOLLOW=0` to never
-  follow; `watch/1` passes either on unchanged. Vite started without
-  `watch/1` (`pnpm dev`) follows only with `BRANDO_YALC_FOLLOW=1` exported.
+  sets `1` when the project takes Brando from a path, as in
+  `{:brando, path: "../brando"}` (in an umbrella, in any app's `mix.exs`):
+  then the developer is publishing Brando's assets for the site to pick up.
+  For a `github:`, `git:` or Hex dependency it sets `0`, and the admin keeps
+  the copy `mix brando.assets.setup` installed for the locked Brando. Export
+  `BRANDO_YALC_FOLLOW=1` to follow anyway, as for a checkout the path check
+  cannot see, or `BRANDO_YALC_FOLLOW=0` to never follow; `watch/1` passes
+  either on (as `1` or `0`). Vite started without `watch/1` (`pnpm dev`)
+  follows only with `BRANDO_YALC_FOLLOW=1` exported.
 
   When Vite cannot start, or exits with an error, `watch/1` logs one error
   saying what to do and returns. Phoenix does not restart a watcher that
@@ -102,7 +103,7 @@ defmodule Brando.Vite do
     with :ok <- check_dir(dir, server),
          :ok <- check_vite(dir, server),
          {:ok, node} <- find_node(server) do
-      follow = yalc_follow(System.get_env(@yalc_follow), project_deps())
+      follow = yalc_follow(System.get_env(@yalc_follow), brando_scm())
       run(dir, node, [@vite_bin], Map.put(server, :env, [{@yalc_follow, follow}]))
     else
       {:error, message} ->
@@ -147,38 +148,33 @@ defmodule Brando.Vite do
   Returns the `BRANDO_YALC_FOLLOW` value `watch/1` starts Vite with.
 
   `override` is the value in Phoenix's environment: `"1"` or `"true"` gives
-  `"1"`, `"0"` or `"false"` gives `"0"`. Otherwise `deps`, the project's
-  `mix.exs` dependencies, decide: `"1"` when they take Brando from a path (or
-  from the umbrella), `"0"` for anything else.
+  `"1"`, `"0"` or `"false"` gives `"0"`. Otherwise `brando_scm`, the SCM Mix
+  resolved the `:brando` dependency with, decides: `"1"` for `Mix.SCM.Path`
+  (a `path:` dependency, or one from the umbrella), `"0"` for anything else.
 
-      iex> Brando.Vite.yalc_follow(nil, [{:brando, path: "../brando"}])
+      iex> Brando.Vite.yalc_follow(nil, Mix.SCM.Path)
       "1"
-      iex> Brando.Vite.yalc_follow(nil, [{:brando, github: "brandocms/brando"}])
+      iex> Brando.Vite.yalc_follow(nil, Mix.SCM.Git)
       "0"
-      iex> Brando.Vite.yalc_follow("1", [{:brando, "~> 0.55"}])
+      iex> Brando.Vite.yalc_follow("1", Hex.SCM)
       "1"
   """
-  @spec yalc_follow(String.t() | nil, list()) :: String.t()
-  def yalc_follow(override, deps) do
+  @spec yalc_follow(String.t() | nil, module() | nil) :: String.t()
+  def yalc_follow(override, brando_scm) do
     case override && String.downcase(String.trim(override)) do
       follow when follow in ["1", "true"] -> "1"
       follow when follow in ["0", "false"] -> "0"
-      _unset -> if Enum.any?(deps, &path_brando?/1), do: "1", else: "0"
+      _unset -> if brando_scm == Mix.SCM.Path, do: "1", else: "0"
     end
   end
 
-  defp path_brando?({:brando, opts}) when is_list(opts), do: path_opts?(opts)
-  defp path_brando?({:brando, _requirement, opts}) when is_list(opts), do: path_opts?(opts)
-  defp path_brando?(_dep), do: false
-
-  defp path_opts?(opts), do: Keyword.keyword?(opts) and (Keyword.has_key?(opts, :path) or opts[:in_umbrella] == true)
-
-  # Phoenix runs its watchers under Mix in development; without a Mix project
-  # nothing says Brando is a checkout, so Vite does not follow
-  defp project_deps do
+  # Phoenix runs its watchers under Mix in development, which has loaded the
+  # dependencies by then. They include an umbrella's apps' dependencies, and a
+  # dependency's own. Without a Mix project nothing says Brando is a checkout,
+  # so Vite does not follow.
+  defp brando_scm do
     if Code.ensure_loaded?(Mix.Project) and Mix.Project.get(),
-      do: Mix.Project.config()[:deps] || [],
-      else: []
+      do: Mix.Project.deps_scms()[:brando]
   end
 
   @doc false
