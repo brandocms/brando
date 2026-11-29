@@ -145,11 +145,10 @@ image, else a custom `og:image` with the details written beside it, else the
 fallback image. A page with an image takes none of the custom image keys, and
 without a custom `og:image` the custom details are left out too. Brando fills
 in `image` and `og:image:type` (from the file extension of the URL's path, none
-for an extension it does not know) when the source left
-them out, and the dimensions only for an image record. A custom
-`robots` value joins the entry's snippet limits in one tag, as the page's
-would. `og:*` keys use `property`; other
-keys use `name`. Image records are turned into absolute image URLs with type and
+for an extension it does not know) when the source left them out, and the
+dimensions only for an image record. A custom `robots` value joins the entry's
+snippet limits in one tag, as the page's would. `og:*` keys use `property`;
+other keys use `name`. Image records are turned into absolute image URLs with type and
 dimensions; a URL string is accepted too. Preload `:meta_image` and configure real
 image sizes/CDN delivery before relying on that output.
 
