@@ -50,6 +50,7 @@ defmodule Brando.Images.FocalTest do
     assert Focal.of(figma_image()) == %Focal{x: 50, y: 40, mode: :position}
     assert Focal.of(%Image{focal: nil}) == %Focal{x: 50, y: 50, mode: :center}
     assert Focal.of(nil) == %Focal{x: 50, y: 50, mode: :center}
+    assert Focal.of(%Image{focal: %Focal{x: 80, y: nil, mode: :position}}) == %Focal{x: 80, y: 50, mode: :position}
   end
 
   test "the JSON of a focal point has its mode" do

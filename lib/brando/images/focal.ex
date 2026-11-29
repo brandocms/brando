@@ -52,9 +52,10 @@ defmodule Brando.Images.Focal do
 
   @doc """
   The focal point of `image`, or the centre when it has none: an image
-  inserted from code without one, or no image at all.
+  inserted from code without one, or no image at all. A point that lacks one
+  coordinate gets the centre for that one and keeps the rest.
   """
-  def of(%{focal: %{x: x, y: y} = focal}) when not is_nil(x) and not is_nil(y), do: focal
+  def of(%{focal: %{x: x, y: y} = focal}), do: %{focal | x: x || 50, y: y || 50}
   def of(_image), do: struct(__MODULE__)
 
   @doc """
