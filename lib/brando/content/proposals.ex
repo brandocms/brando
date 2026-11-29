@@ -5318,8 +5318,10 @@ defmodule Brando.Content.Proposals do
       {:mutation, schema, entry, action}
     )
 
-    if identifier = Brando.Blueprint.Identifier.identifier_for(entry),
-      do: Brando.Notifications.push_mutation(Gettext.gettext(Brando.Gettext, to_string(action)), identifier, user!(actor))
+    if function_exported?(schema, :__identifier__, 1) do
+      identifier = Content.render_identifier(schema, entry)
+      Brando.Notifications.push_mutation(Gettext.gettext(Brando.Gettext, to_string(action)), identifier, user!(actor))
+    end
   end
 
   @doc "The receipt of an applied proposal, if the actor applied it in this site/environment."

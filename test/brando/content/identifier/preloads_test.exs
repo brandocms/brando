@@ -112,6 +112,21 @@ defmodule Brando.Content.Identifier.PreloadsTest do
     end
   end
 
+  describe "preload_identifier/2" do
+    test "loads the albums of a list of tracks in one query", %{user: user, album: album, other_album: other_album} do
+      {:ok, intro} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)
+      {:ok, outro} = Music.create_track(%{title: "Outro", status: :published, category_id: other_album.id}, user)
+
+      assert {tracks, 1} = counting_queries(fn -> Brando.Content.preload_identifier(Track, [intro, outro]) end)
+
+      assert Enum.map(tracks, &Track.__identifier__(&1).title) == ["Intro (First Album)", "Outro (Second Album)"]
+    end
+
+    test "reads nothing for an empty list" do
+      assert {[], 0} = counting_queries(fn -> Brando.Content.preload_identifier(Track, []) end)
+    end
+  end
+
   defp counting_queries(fun) do
     test = self()
     handler = "identifier-preloads-#{System.unique_integer([:positive])}"

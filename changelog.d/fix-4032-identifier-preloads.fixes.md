@@ -1,1 +1,1 @@
-- Creating, updating or deleting an entry through its context (or with `Brando.Test.insert_entry/2`) no longer raises when its `identifier` reads an association: the associations it reads are loaded before it renders.
+- An `identifier` that reads an association no longer raises when the entry is created, updated or deleted through its context (or with `Brando.Test.insert_entry/2`), when a proposal for it is applied, or when the dashboard, the schedule or a release's list of changed entries shows it: the associations it reads are loaded before it renders.

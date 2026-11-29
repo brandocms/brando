@@ -1084,16 +1084,26 @@ defmodule Brando.Content do
 
   @doc """
   Renders the identifier of `module`'s `entry` with the associations it reads
-  (`__identifier_preloads__/0`) loaded where the entry lives, as the form does.
-  One the entry has loaded is kept: a save that moves a `belongs_to` unloads
-  it. The entry the caller holds is not changed.
+  loaded (`preload_identifier/2`). The entry the caller holds is not changed.
   """
-  def render_identifier(module, entry) do
+  def render_identifier(module, entry), do: module.__identifier__(preload_identifier(module, entry))
+
+  @doc """
+  `entries`, an entry of `module` or a list of them, with the associations
+  their identifier reads (`__identifier_preloads__/0`) loaded where they
+  live, as the form does: one query per association for the whole list, and
+  none when the identifier reads no association. One already loaded is kept:
+  a save that moves a `belongs_to` unloads it.
+  """
+  def preload_identifier(module, entries) do
     case module.__identifier_preloads__() do
-      [] -> module.__identifier__(entry)
-      preloads -> module.__identifier__(Brando.Repo.preload(entry, preloads, prefix_opts(entry)))
+      [] -> entries
+      preloads -> Brando.Repo.preload(entries, preloads, prefix_opts(entries))
     end
   end
+
+  defp prefix_opts([]), do: []
+  defp prefix_opts([entry | _]), do: prefix_opts(entry)
 
   defp prefix_opts(entry) do
     case Ecto.get_meta(entry, :prefix) do
