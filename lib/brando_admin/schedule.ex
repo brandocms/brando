@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Schedule do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Blueprint
+  alias Brando.Content
   alias Brando.Content.Identifier.Queries, as: IdentifierQueries
   alias Brando.ContentEvents.Event
   alias Brando.Publisher
@@ -179,13 +180,13 @@ defmodule BrandoAdmin.Schedule do
   # What each kind finds, before permissions: `{kind, entry, at, revision}`
   defp found(:publish, schemas, from, to) do
     for schema <- schemas,
-        entry <- Repo.all(window(schema, :publish_at, [:pending], from, to)),
+        entry <- all(schema, window(schema, :publish_at, [:pending], from, to)),
         do: {:publish, entry, entry.publish_at, nil}
   end
 
   defp found(:expire, schemas, from, to) do
     for schema <- schemas,
-        entry <- Repo.all(window(schema, :unpublish_at, [:published, :pending], from, to)),
+        entry <- all(schema, window(schema, :unpublish_at, [:published, :pending], from, to)),
         do: {:expire, entry, entry.unpublish_at, nil}
   end
 
@@ -203,7 +204,7 @@ defmodule BrandoAdmin.Schedule do
       jobs
       |> Enum.group_by(&names[&1.args["schema"]], & &1.args["id"])
       |> Map.new(fn {schema, ids} ->
-        {schema, Map.new(Repo.all(live(from(e in schema, where: e.id in ^ids))), &{&1.id, &1})}
+        {schema, Map.new(all(schema, live(from(e in schema, where: e.id in ^ids))), &{&1.id, &1})}
       end)
 
     for %{args: %{"revision" => revision, "schema" => name, "id" => id}} = job <- jobs,
@@ -211,6 +212,9 @@ defmodule BrandoAdmin.Schedule do
         not is_nil(entry),
         do: {:revision, entry, job.scheduled_at, revision}
   end
+
+  # With what their identifiers read, for the whole list
+  defp all(schema, query), do: Content.preload_identifier(schema, Repo.all(query))
 
   defp window(schema, field, statuses, from, to) do
     live(

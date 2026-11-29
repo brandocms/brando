@@ -889,10 +889,12 @@ defmodule Brando.Query.Mutations do
   # Once the save has committed, as `maybe_broadcast/4`: a save its callback
   # rolls back was never saved. The toast is for the write's environment,
   # taken now.
-  defp maybe_notify(entry, action, user, true) do
-    case Brando.Blueprint.Identifier.identifier_for(entry) do
-      nil -> :ok
-      identifier -> notify_after_commit(Gettext.gettext(Brando.Gettext, action), identifier, user)
+  defp maybe_notify(%module{} = entry, action, user, true) do
+    if function_exported?(module, :__identifier__, 1) do
+      identifier = Content.render_identifier(module, entry)
+      notify_after_commit(Gettext.gettext(Brando.Gettext, action), identifier, user)
+    else
+      :ok
     end
   end
 

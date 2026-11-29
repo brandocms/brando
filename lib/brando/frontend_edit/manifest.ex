@@ -154,7 +154,7 @@ defmodule Brando.FrontendEdit.Manifest do
   @doc "The entry's title as the admin shows it, or nil."
   def title(schema, entry) do
     if function_exported?(schema, :__identifier__, 2) do
-      case schema.__identifier__(entry, []) do
+      case Brando.Content.render_identifier(schema, entry) do
         %{title: title} when is_binary(title) and title != "" -> Brando.Content.Identifier.title_text(schema, title)
         _ -> fallback_title(entry)
       end

@@ -128,7 +128,7 @@ defmodule Brando.Content.Definitions.Release.Entries do
   end
 
   defp load(schema, ids) do
-    Repo.all(from(e in schema, where: e.id in ^ids))
+    Brando.Content.preload_identifier(schema, Repo.all(from(e in schema, where: e.id in ^ids)))
   rescue
     _ -> []
   end

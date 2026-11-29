@@ -115,6 +115,7 @@ defmodule BrandoAdmin.Dashboard do
            entry when not is_nil(entry) <- Repo.get(schema, job.args["id"]),
            true <- is_nil(Map.get(entry, :deleted_at)),
            true <- allowed?(user, :read, entry) and allowed?(user, :update, entry),
+           entry = Brando.Content.preload_identifier(schema, entry),
            %Identifier{} = identifier <- Brando.Content.Identifier.Queries.identifier_for(entry) do
         [
           %{

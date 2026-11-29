@@ -517,7 +517,7 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp preview_identifier!(item, entry) do
-    identifier = entry.__struct__.__identifier__(entry)
+    identifier = Brando.Content.render_identifier(entry.__struct__, entry)
 
     existing =
       if entry.id > 0, do: Repo.get_by(Brando.Content.Identifier, schema: entry.__struct__, entry_id: entry.id)
@@ -535,7 +535,7 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp persisted_identifier!(entry) do
-    generated = entry.__struct__.__identifier__(entry)
+    generated = Brando.Content.render_identifier(entry.__struct__, entry)
     existing = Repo.get_by(Brando.Content.Identifier, schema: entry.__struct__, entry_id: entry.id)
 
     result =

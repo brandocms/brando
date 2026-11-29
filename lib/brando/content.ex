@@ -1061,7 +1061,7 @@ defmodule Brando.Content do
     with {:ok, :has_identifier} <- has_identifier(module),
          {:ok, :persist_identifier} <- persist_identifier(module),
          false <- soft_deleted(entry) do
-      new_identifier = module.__identifier__(entry)
+      new_identifier = render_identifier(module, entry)
       changeset = Ecto.Changeset.change(new_identifier)
 
       insert_opts = [
@@ -1083,6 +1083,41 @@ defmodule Brando.Content do
   defp soft_deleted(_), do: false
 
   @doc """
+  Renders the identifier of `module`'s `entry` with the associations it reads
+  loaded (`preload_identifier/2`), passing `opts` to `__identifier__/2`. The
+  entry the caller holds is not changed.
+  """
+  def render_identifier(module, entry, opts \\ []),
+    do: module.__identifier__(preload_identifier(module, entry), opts)
+
+  @doc """
+  `entries`, an entry of `module` or a list of them, with the associations
+  their identifier reads (`__identifier_preloads__/0`) loaded where they
+  live, as the form does: one query per association for the whole list, and
+  none when the identifier reads no association. One already loaded is kept:
+  a save that moves a `belongs_to` unloads it.
+
+  A list holds entries of one schema from one tenant: it is loaded with the
+  first entry's prefix, as Ecto's preload does.
+  """
+  def preload_identifier(module, entries) do
+    case module.__identifier_preloads__() do
+      [] -> entries
+      preloads -> Brando.Repo.preload(entries, preloads, prefix_opts(entries))
+    end
+  end
+
+  defp prefix_opts([]), do: []
+  defp prefix_opts([entry | _]), do: prefix_opts(entry)
+
+  defp prefix_opts(entry) do
+    case Ecto.get_meta(entry, :prefix) do
+      nil -> []
+      prefix -> [prefix: prefix]
+    end
+  end
+
+  @doc """
   Updates the identifier of `module`'s `entry` from the entry, or creates it.
   When the entry's link destination changes, the stored links to it are
   rewritten (`Brando.Content.Blocks.update_identifier_links_in_rich_text_fields/3`).
@@ -1097,7 +1132,7 @@ defmodule Brando.Content do
     with {:ok, :has_identifier} <- has_identifier(module),
          {:ok, :persist_identifier} <- persist_identifier(module),
          {:ok, identifier} <- get_identifier(module, entry) do
-      new_identifier = module.__identifier__(entry)
+      new_identifier = render_identifier(module, entry)
       language = new_identifier.language && to_string(new_identifier.language)
 
       updated_identifier_data = %{

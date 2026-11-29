@@ -365,6 +365,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     end
     |> Enum.map(&ensure_string_values/1)
     |> Enum.reject(&is_nil/1)
+    |> Options.preload_identifiers()
     |> Enum.map(&precompute_option/1)
   end
 

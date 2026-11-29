@@ -802,10 +802,11 @@ defmodule BrandoAdmin.Components.Content.List do
     schema.has_trait(Translatable) and schema.has_alternates?() and not Brando.Translations.synchronized?(schema)
   end
 
+  # The alternates button names each alternate by its identifier
   defp maybe_preload_alternates(list_opts, schema) do
     if alternates_button?(schema) do
       preloads =
-        case schema.__absolute_url_preloads__() do
+        case Enum.uniq(schema.__absolute_url_preloads__() ++ schema.__identifier_preloads__()) do
           [] ->
             :alternate_entries
 
