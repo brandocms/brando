@@ -121,7 +121,9 @@ defmodule Brando.Content.Identifier.Queries do
   end
 
   @doc """
-  Generates an identifier for a single entry.
+  Generates an identifier for a single entry, loading the associations its
+  identifier reads where the entry does not have them
+  (`Brando.Content.render_identifier/2`).
 
   Returns `nil` if the schema doesn't support identifiers.
 
@@ -136,7 +138,7 @@ defmodule Brando.Content.Identifier.Queries do
   @spec identifier_for(map()) :: Identifier.t() | nil
   def identifier_for(%{__struct__: schema} = entry) do
     if function_exported?(schema, :__identifier__, 1) do
-      schema.__identifier__(entry)
+      Brando.Content.render_identifier(schema, entry)
     else
       nil
     end

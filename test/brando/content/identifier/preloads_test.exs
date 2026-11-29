@@ -5,6 +5,8 @@ defmodule Brando.Content.Identifier.PreloadsTest do
   use Brando.ConnCase
   use BrandoIntegration.TestCase
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.IdentifierPreloadsTest, as: Music
   alias Brando.IdentifierPreloadsTest.Track
   alias Brando.SyncCategoryTest.Category
@@ -110,6 +112,72 @@ defmodule Brando.Content.Identifier.PreloadsTest do
       assert {%{title: "Intro (First Album)"}, 0} =
                counting_queries(fn -> Brando.Content.render_identifier(Track, track) end)
     end
+  end
+
+  describe "Brando.Content.Identifier.Queries.identifier_for/1" do
+    test "loads the album of a track as saved", %{user: user, album: album} do
+      {:ok, track} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)
+
+      assert %{title: "Intro (First Album)"} = Brando.Content.Identifier.Queries.identifier_for(track)
+    end
+
+    test "reads nothing for an identifier that reads no association" do
+      page = %Brando.Pages.Page{id: 1, status: :draft, language: "en", uri: "about-us", title: "About Us"}
+
+      assert {%{title: "About Us"}, 0} =
+               counting_queries(fn -> Brando.Content.Identifier.Queries.identifier_for(page) end)
+    end
+  end
+
+  # The test table has no `publish_at` column, so the entry is given one:
+  # `Brando.Publisher` reads the date from the entry and the change from the
+  # changeset, as a save hands them over.
+  test "scheduling a track's publishing names it with its album", %{user: user, album: album} do
+    {:ok, track} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)
+    publish_at = DateTime.utc_now() |> DateTime.add(86_400) |> DateTime.truncate(:second)
+    changeset = %Ecto.Changeset{changes: %{publish_at: publish_at, unpublish_at: publish_at}}
+    entry = Map.merge(track, %{publish_at: publish_at, unpublish_at: publish_at})
+
+    assert {:ok, _} =
+             Oban.Testing.with_testing_mode(:manual, fn ->
+               Brando.Publisher.schedule_publishing(entry, changeset, user)
+             end)
+
+    titles =
+      Brando.Repo.all(
+        from j in Oban.Job,
+          where: j.worker == "Brando.Worker.EntryPublisher" and fragment("(?->>'id')::int", j.args) == ^track.id,
+          select: j.meta["identifier"]["title"]
+      )
+
+    assert titles == ["Intro (First Album)", "Intro (First Album)"]
+  end
+
+  test "scheduling a revision stored without its album names it with the revision's album", %{
+    user: user,
+    album: album,
+    other_album: other_album
+  } do
+    {:ok, track} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)
+    {:ok, revision} = Brando.Revisions.create_revision(track, user, false)
+    # A snapshot stores the album loaded; one stored without it must still be
+    # named with the album its foreign key points at, not the entry's current one
+    Brando.Repo.update_all(
+      from(r in Brando.Revisions.Revision,
+        where: r.entry_type == ^revision.entry_type and r.entry_id == ^track.id and r.revision == ^revision.revision
+      ),
+      set: [encoded_entry: Brando.Utils.term_to_binary(track)]
+    )
+
+    {:ok, _} = Music.update_track(track.id, %{category_id: other_album.id}, user)
+    publish_at = DateTime.utc_now() |> DateTime.add(86_400) |> DateTime.truncate(:second)
+
+    assert {:ok, job} =
+             Oban.Testing.with_testing_mode(:manual, fn ->
+               Brando.Publisher.schedule_revision(Track, track.id, revision.revision, publish_at, user)
+             end)
+
+    assert job.meta.identifier.title == "Intro (First Album)"
   end
 
   describe "preload_identifier/2" do
