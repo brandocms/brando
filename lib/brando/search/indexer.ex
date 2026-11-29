@@ -177,8 +177,9 @@ defmodule Brando.Search.Indexer do
 
   defp load(schema, ids) do
     entries = Repo.all(from(e in schema, where: e.id in ^ids), savepoint())
-    # Assets, relations and identifiers (for the title and cover) and blocks
-    Repo.preload(entries, Brando.Blueprint.preloads_for(schema), savepoint())
+    # Assets, relations and identifiers (for the title and cover), blocks,
+    # and what the entry's own identifier reads beyond its relations
+    Repo.preload(entries, Brando.Blueprint.preloads_for(schema) ++ schema.__identifier_preloads__(), savepoint())
   end
 
   ## Building

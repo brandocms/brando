@@ -7,7 +7,8 @@ defmodule Brando.Blueprint.Identifier.DSL do
 
   The template receives the entry struct — use `@entry` in HEEx or `entry`
   in Liquex templates. Association references (e.g. `@entry.category.name`)
-  are automatically detected and included in `__identifier_preloads__/0`.
+  are automatically detected and included in `__identifier_preloads__/0`,
+  nested ones too (`@entry.album.artist.name` gives `album: [:artist]`).
 
   ## HEEx
 

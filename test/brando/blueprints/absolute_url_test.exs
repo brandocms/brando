@@ -41,13 +41,15 @@ defmodule Brando.Blueprint.AbsoluteURLTest do
     end
   end
 
+  # `properties`, which the templates also read, is an embed: it has nothing
+  # to preload
   describe "__absolute_url_preloads__/0" do
     test "extracts relation preloads from HEEx template" do
-      assert Brando.MigrationTest.Project.__absolute_url_preloads__() == [:creator, :properties]
+      assert Brando.MigrationTest.Project.__absolute_url_preloads__() == [:creator]
     end
 
     test "extracts relation preloads from HEEx with route_i18n" do
-      assert Brando.BlueprintTest.Project.__absolute_url_preloads__() == [:creator, :properties]
+      assert Brando.BlueprintTest.Project.__absolute_url_preloads__() == [:creator]
     end
 
     test "returns empty list when no relation preloads needed" do

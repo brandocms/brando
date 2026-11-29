@@ -215,9 +215,14 @@ defmodule Brando.JSONLD.Inspector do
     url_preloads =
       if function_exported?(module, :__absolute_url_preloads__, 0), do: module.__absolute_url_preloads__(), else: []
 
+    identifier_preloads =
+      if function_exported?(module, :__identifier_preloads__, 0), do: module.__identifier_preloads__(), else: []
+
     module
     |> Brando.Blueprint.preloads_for(skip_blocks: true)
-    |> merge_preloads(mapped ++ videos ++ blocks ++ url_preloads ++ Brando.Content.Identifier.preloads_for(module))
+    |> merge_preloads(
+      mapped ++ videos ++ blocks ++ url_preloads ++ identifier_preloads ++ Brando.Content.Identifier.preloads_for(module)
+    )
   end
 
   # One entry per association: Ecto refuses an association named twice when
