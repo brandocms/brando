@@ -60,11 +60,21 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
   """
   def deletes_permanently?(overrides), do: "delete_entry" not in overrides
 
-  # Events the view handles itself (the `overrides` option) pass on to it
+  # Events that open an entry, or a new language version of it, in its form
+  @editor_events ~w(edit_entry duplicate_entry_to_language translate_entry_to_language
+                    create_entry_translation create_entry_translation_with_ai)
+
+  # Events the view handles itself (the `overrides` option) pass on to it.
+  # A schema with no editor (`Brando.Blueprint.admin_editor?/1`) has no form
+  # to open: its row menu offers none of the editor events, and one sent
+  # anyway creates nothing.
   defp listing_event(event, params, socket, schema, overrides) do
     cond do
       event in overrides ->
         {:cont, socket}
+
+      event in @editor_events and not Brando.Blueprint.admin_editor?(schema) ->
+        {:halt, socket}
 
       event in ~w(delete_entry_permanently delete_selected_permanently) and not deletes_permanently?(overrides) ->
         delete_refused(gettext("This list does not delete entries permanently. Nothing was deleted."))

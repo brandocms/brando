@@ -613,6 +613,7 @@ defmodule BrandoIntegrationWeb.Router do
   admin_routes do
     live "/projects", BrandoIntegrationWeb.Projects.ProjectListLive
     live "/articles", BrandoAdmin.SyncTest.ArticleListLive
+    live "/listing-only/placements", BrandoAdmin.ListingOnlyTest.PlacementListLive
     live "/policy-articles", BrandoAdmin.SyncPolicyTest.ArticleListLive
     live "/own-delete-pages", BrandoAdmin.OwnDeleteTest.PageListLive
     live "/slug-scope/language-articles", BrandoAdmin.SlugScopeTest.IndependentLanguageArticleListLive

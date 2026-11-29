@@ -183,6 +183,27 @@ selection actions, the status menu, and the messages that refresh the listing
 or show a toast. Events Brando does not handle reach your own
 `handle_event/3`.
 
+### A listing with no form
+
+A schema whose entries are arranged on a screen of its own, and never edited
+in a Blueprint form, has a listing and no form: its Blueprint declares no
+`forms` block and the router routes only its listing LiveView. Such a schema
+has no editor (`Brando.Blueprint.admin_editor?/1` is `false`), and the admin
+shows its entries without linking to one:
+
+* in `Content.List`, `update_link` shows the cell's content unlinked, and the
+  row menu leaves out Edit and the actions that open a new language version
+  in its form (Duplicate to, Translate to, Create translation);
+* search, the command palette, the dashboard and the publishing schedule
+  leave its entries out;
+* activity, notes, notifications, webhook deliveries and media usage name
+  the entry without a link;
+* the Content SEO audit (Sites → SEO) still checks its entries, whose pages
+  are public, and shows them without Open entry.
+
+`mix brando.doctor`'s Admin routes check passes it. A Blueprint that declares
+a form needs its form routed.
+
 ### Rendering `Content.List`
 
 <!-- usage-rules:start topic="admin-ui" -->

@@ -48,10 +48,17 @@ defmodule Brando.Blueprint.Listings.Components.Core do
   slot :before
   slot :outside
 
-  @doc "Renders a listing cell linked to the entry's admin update route."
+  @doc """
+  Renders a listing cell linked to the entry's admin update route, or the
+  cell's content unlinked for a schema with no editor
+  (`Brando.Blueprint.admin_editor?/1`).
+  """
   def update_link(assigns) do
     schema = assigns.entry.__struct__
-    update_url = schema.__admin_route__(:update, [assigns.entry.id])
+
+    update_url =
+      if Brando.Blueprint.admin_editor?(schema), do: schema.__admin_route__(:update, [assigns.entry.id])
+
     assigns = assign(assigns, :update_url, update_url)
 
     ~H"""
@@ -61,11 +68,13 @@ defmodule Brando.Blueprint.Listings.Components.Core do
       @offset && "offset-#{@offset}"
     ]}>
       {render_slot(@before)}
-      <.link navigate={@update_url} class={!@skip_style && "entry-link"}>
+      <.link :if={@update_url} navigate={@update_url} class={!@skip_style && "entry-link"}>
         {render_slot(@inner_block)}
       </.link>
+      <%!-- A schema with no editor: the title, without the link's arrow --%>
+      <span :if={!@update_url} class={!@skip_style && "entry-link"}>{render_slot(@inner_block)}</span>
       <%!-- Shown while the entry opens from its row (`openingRow.js`) --%>
-      <span class="entry-opening">{gettext("Opening")}</span>
+      <span :if={@update_url} class="entry-opening">{gettext("Opening")}</span>
       {render_slot(@outside)}
     </div>
     """

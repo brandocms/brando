@@ -62,6 +62,35 @@ defmodule BrandoAdmin.Sites.SEOLiveTest do
     assert has_element?(view, "#seo-structured-data [data-testid=structured-data-unchecked] li", "list_posts/1")
   end
 
+  test "a listing-only schema's entries are audited without a link to an editor", %{conn: conn} do
+    alias Brando.ListingOnlyTest.Placement
+
+    refute Brando.Blueprint.admin_editor?(Placement)
+
+    shared = "A window seat, shared by both placements."
+
+    Brando.Test.Support.put_test_env(Brando.ListingOnlyTest,
+      placements: [
+        %Placement{id: 1, title: "Window", slug: "window", meta_description: shared},
+        %Placement{id: 2, title: "Aisle", slug: "aisle", meta_description: shared}
+      ]
+    )
+
+    {:ok, view, _html} = live(conn, "/admin/config/seo?tab=content")
+    render_async(view, 5_000)
+    # Fresh, whatever an earlier test left in the cache.
+    view |> element(".seo-audit button[phx-click=rerun_audit]") |> render_click()
+    render_async(view, 5_000)
+
+    assert has_element?(view, ".seo-audit-table tr.seo-audit-row", "Window")
+    assert has_element?(view, ".seo-duplicate li", "Aisle")
+    refute has_element?(view, ".seo-duplicate li a")
+
+    view |> element(~s(button.seo-row-toggle[phx-value-key="Brando-ListingOnlyTest-Placement-1"])) |> render_click()
+    assert has_element?(view, ".seo-audit-details .seo-search-preview", "/placements/window")
+    refute has_element?(view, ".seo-audit-details .seo-preview-actions a[href]")
+  end
+
   test "a recorded 404 matching an entry's slug can become a redirect", %{conn: conn} do
     user = Factory.insert(:random_user)
     Brando.Cache.SEO.set()
