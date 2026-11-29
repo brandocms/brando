@@ -81,12 +81,14 @@ defmodule Brando.Blueprint.Dsl do
     Enum.find_value(relations, &if(Atom.to_string(&1.name) == name, do: &1.name))
   end
 
-  @doc false
-  # The preloads for `paths` on `schema`: a path is followed while its fields
-  # are associations, each on the schema the one before leads to, so
-  # `[:album, :artist, :name]` preloads `album: [:artist]`, and a field that is
-  # not an association (an embed, a column) ends it. Paths through the same
-  # association share it.
+  @doc """
+  The preloads for `paths` on `schema`, as `__identifier_preloads__/0` and
+  `__absolute_url_preloads__/0` return them. A path is followed while its
+  fields are associations, each on the schema the one before leads to, so
+  `[:album, :artist, :name]` preloads `album: [:artist]`; a field that is not
+  an association (an embed, a column) ends it. Paths through the same
+  association share it.
+  """
   def association_preloads(schema, paths) do
     paths
     |> Enum.reduce([], &put_path(&2, schema, &1))
@@ -116,7 +118,6 @@ defmodule Brando.Blueprint.Dsl do
   end
 
   @impl Spark.Dsl
-  @doc false
   def handle_before_compile(_opts) do
     [
       generated_state(),
