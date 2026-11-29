@@ -394,6 +394,13 @@ msgid_plural "%{count} stuck"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} subform cannot reorder or remove its rows"
+msgid_plural "%{count} subforms cannot reorder or remove their rows"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando/doctor/checks/image_configs.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} unreadable"
@@ -1127,6 +1134,11 @@ msgstr ""
 msgid "Stored colours"
 msgstr ""
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "Subform controls"
+msgstr ""
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "System check"
@@ -1492,6 +1504,11 @@ msgstr ""
 msgid "editing such a gallery changes the other version too. Run mix brando.translations.split_galleries to give each translation its own copy"
 msgstr ""
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "editors get no drag handle or remove button for its rows, or saving after a removal raises. Add the options listed to the relation. mix brando.migrate55 adds sort_param and drop_param; on_replace is the site's choice, usually :delete"
+msgstr ""
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "endpoint URL is localhost"
@@ -1552,6 +1569,11 @@ msgstr ""
 #: lib/brando/doctor/checks/colors.ex
 #, elixir-autogen, elixir-format
 msgid "every stored colour is a colour"
+msgstr ""
+
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "every subform can reorder and remove its rows"
 msgstr ""
 
 #: lib/brando/doctor/checks/admin_assets.ex

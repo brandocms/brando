@@ -19,6 +19,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.SourceUpgrade.PoHeaders
     alias Mix.Brando.Igniter.SourceUpgrade.RedundantComponentUse
     alias Mix.Brando.Igniter.SourceUpgrade.ReloadableApps
+    alias Mix.Brando.Igniter.SourceUpgrade.SubformControls
     alias Mix.Brando.Igniter.SourceUpgrade.TestEnvironment
     alias Mix.Brando.Igniter.SourceUpgrade.VideoMarkup
     alias Mix.Brando.Igniter.UpgradeOrder
@@ -81,6 +82,14 @@ if Code.ensure_loaded?(Igniter) do
     `identifier false`, `default_srcset:` in an asset's `cfg` as `srcset: %{default: …}`, and
     `from:` or `for:` on a slug input as `source:`.
 
+    A many-subform (`inputs_for` with `cardinality :many`) over a `has_many,
+    cast: true` or `embeds_many` relation draws its rows' drag handle only
+    when the relation sets `sort_param:`, and their remove button only with
+    `drop_param:`. The task adds the missing one to the relation's line
+    (`sort_param: :sort_<name>_ids, drop_param: :drop_<name>_ids`), and
+    lists a relation whose options it cannot read, and a `has_many` whose
+    related Blueprint is not Sequenced, which a reorder needs.
+
     It also lists, without changing them:
 
       * front-end scripts under `assets/` that read a video's `data-src`,
@@ -134,6 +143,7 @@ if Code.ensure_loaded?(Igniter) do
       |> SourceUpgrade.warn_image_text_reads()
       |> EntriesReads.warn()
       |> PersistIdentifiers.update()
+      |> SubformControls.add()
       |> VideoMarkup.warn_video_data_src_reads()
       |> ListOrder.order_list_queries()
       |> TestEnvironment.warn_test_hazards()
