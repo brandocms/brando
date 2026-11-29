@@ -28,7 +28,8 @@ if Code.ensure_loaded?(Igniter) do
 
     Existing copies are matched by name and left as they are, even when the
     template has changed since. `mix brando.migrations.check` lists the ones
-    that have not run yet and differ from the current templates.
+    that differ from the current templates, run or not, and `mix brando.doctor`
+    warns about them.
 
         mix brando.gen.migrations --refresh
 

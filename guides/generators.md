@@ -195,6 +195,9 @@ That is the fix when an empty database (a new test database, CI, a new server)
 stops at an old Brando data migration with `relation "…" does not exist`: the
 copy predates the template that skips application tables a later migration
 creates. A database that already ran a copy is not affected by rewriting it.
+`mix brando.doctor` warns about copies that have run and differ, and
+`mix brando.migrations.check` lists them, so a site finds them before a new
+database stops at one.
 
 Older installations generated their own `Mix.Tasks.Brando.Upgrade`, which shadows
 the library's native upgrade hook. Retire the recognized task in a separate step:

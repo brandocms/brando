@@ -121,6 +121,13 @@ msgid_plural "%{count} configs changed since their images were made"
 msgstr[0] "%{count} oppsett endret siden bildene ble laget"
 msgstr[1] "%{count} oppsett endret siden bildene ble laget"
 
+#: lib/brando/doctor/checks/migrations.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} copy that has run differs from Brando's template: a new database may not migrate"
+msgid_plural "%{count} copies that have run differ from Brando's templates: a new database may not migrate"
+msgstr[0] "%{count} kopi som har kjørt, avviker fra Brandos mal: en ny database kan stoppe under migrering"
+msgstr[1] "%{count} kopier som har kjørt, avviker fra Brandos maler: en ny database kan stoppe under migrering"
+
 #: lib/brando/doctor/checks/sitemap.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} day"
@@ -474,6 +481,11 @@ msgstr "%{entry}: i static_paths/0, men ikke i endepunktets only:"
 #, elixir-autogen, elixir-format
 msgid "%{entry}: in the endpoint's only: but not in static_paths/0, its files answer the build's 404 page"
 msgstr "%{entry}: i endepunktets only:, men ikke i static_paths/0, filene der svarer med byggets 404-side"
+
+#: lib/brando/doctor/checks/migrations.ex
+#, elixir-autogen, elixir-format
+msgid "%{file} (run) differs from %{template}"
+msgstr "%{file} (kjørt) avviker fra %{template}"
 
 #: lib/brando/doctor/checks/migrations.ex
 #, elixir-autogen, elixir-format
@@ -2132,6 +2144,11 @@ msgstr "kjør mix brando.assets.setup --backend-only"
 #, elixir-autogen, elixir-format
 msgid "run mix brando.gen.backend --upgrade, then mix brando.assets.setup --backend-only"
 msgstr "kjør mix brando.gen.backend --upgrade, deretter mix brando.assets.setup --backend-only"
+
+#: lib/brando/doctor/checks/migrations.ex
+#, elixir-autogen, elixir-format
+msgid "run mix brando.gen.migrations --refresh and review the diff"
+msgstr "kjør mix brando.gen.migrations --refresh og gå gjennom endringene"
 
 #: lib/brando/doctor/checks/migrations.ex
 #, elixir-autogen, elixir-format

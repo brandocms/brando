@@ -59,6 +59,22 @@ defmodule Brando.Migration.TemplateDriftTest do
     assert TemplateDrift.check(migrations, MapSet.new([]), templates) == []
   end
 
+  test "copies that have run and differ are listed by ran/3", %{templates: templates, migrations: migrations} do
+    outdated = copy(migrations, "100_brando_10_add_thing.exs", String.replace(@template, ":text", ":string"))
+    copy(migrations, "101_brando_12_fix_thing.exs", String.replace(@template, "\n\n", "\n"))
+    # Renumbered since: the refresh leaves it, and copies the template under its new number
+    copy(migrations, "102_brando_11_fix_thing.exs", "old")
+    # The site's own
+    copy(migrations, "103_brando_site_thing.exs", "own")
+    pending = copy(migrations, "104_brando_10_add_thing.exs", "pending")
+
+    assert TemplateDrift.ran(migrations, MapSet.new([100, 101, 102, 103]), templates) ==
+             [{:outdated, outdated, Path.join(templates, "brando_10_add_thing.exs")}]
+
+    assert TemplateDrift.check(migrations, MapSet.new([104]), templates) ==
+             [{:outdated, pending, Path.join(templates, "brando_10_add_thing.exs")}]
+  end
+
   test "a pending copy of a renumbered template is listed", %{templates: templates, migrations: migrations} do
     renumbered = copy(migrations, "110_brando_11_fix_thing.exs", @template)
     copy(migrations, "120_site_migration.exs", @template)

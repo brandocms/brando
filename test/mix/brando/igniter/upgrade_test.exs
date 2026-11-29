@@ -2,6 +2,7 @@ defmodule Mix.Brando.Igniter.UpgradeTest do
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase
+  alias Brando.Migration.TemplateDrift
   alias Mix.Brando.Igniter.Upgrade
 
   @legacy_path "lib/mix/brando.upgrade.ex"
@@ -86,7 +87,7 @@ defmodule Mix.Brando.Igniter.UpgradeTest do
   end
 
   test "the templates' formatter is not taken for a template" do
-    assert File.exists?(Path.join(Brando.Migration.TemplateDrift.templates_dir(), ".formatter.exs"))
+    assert File.exists?(Path.join(TemplateDrift.templates_dir(), ".formatter.exs"))
     refute Enum.any?(Mix.Brando.Install.Templates.manifest(), fn {_, source, _} -> source =~ ".formatter.exs" end)
   end
 
@@ -165,6 +166,49 @@ defmodule Mix.Brando.Igniter.UpgradeTest do
     rerun = Igniter.compose_task(applied, "brando.gen.migrations", ["--refresh"])
     assert rerun.issues == []
     Igniter.Test.assert_unchanged(rerun)
+  end
+
+  test "the copies the doctor and mix brando.migrations.check name are the ones --refresh rewrites" do
+    tmp = Path.join(System.tmp_dir!(), "brando_refresh_drift_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(tmp) end)
+
+    unformatted = "priv/repo/migrations/20260101000404_brando_244_add_fragment_alternates.exs"
+    [unformatted_text | _] = Brando.MigrationTemplates.unformatted_244()
+    files = Map.put(copies(), unformatted, unformatted_text)
+
+    write = fn sources ->
+      for {path, contents} <- sources, do: File.write!(Path.join(tmp, Path.basename(path)), contents)
+    end
+
+    File.mkdir_p!(tmp)
+    write.(files)
+    versions = MapSet.new(files, fn {path, _} -> path |> Path.basename() |> Integer.parse() |> elem(0) end)
+
+    listed = for {:outdated, path, _template} <- TemplateDrift.ran(tmp, versions), do: Path.basename(path)
+
+    result =
+      IgniterCase.phoenix_project(files: files)
+      |> Igniter.compose_task("brando.gen.migrations", ["--refresh"])
+
+    assert result.issues == []
+    refreshed = Map.new(files, fn {path, _} -> {path, IgniterCase.source(result, path)} end)
+    rewritten = for {path, contents} <- refreshed, contents != files[path], do: Path.basename(path)
+
+    assert listed != []
+    assert Enum.sort(listed) == Enum.sort(rewritten)
+
+    write.(refreshed)
+    assert TemplateDrift.ran(tmp, versions) == []
+    assert TemplateDrift.check(tmp, versions) == []
+  end
+
+  test "an upgrade migration template is copied as it is, so the checks compare copies with the templates' files" do
+    project = %{otp_app: :my_app, app_module: MyApp, web_module: MyAppWeb, admin_module: MyAppAdmin}
+
+    for path <- Path.wildcard(Path.join(TemplateDrift.templates_dir(), "brando_*.exs")) do
+      rendered = Mix.Brando.Igniter.Install.render(:eex, "../brando.upgrade/migrations/#{Path.basename(path)}", project)
+      assert rendered == File.read!(path), "#{Path.basename(path)} is rendered differently from its file"
+    end
   end
 
   test "framework migration command with --refresh leaves a copy made before the templates were formatted" do

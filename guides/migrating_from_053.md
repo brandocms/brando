@@ -74,8 +74,9 @@ mix brando.upgrade.database           # again after each stop, until it says it 
 # 5. Gettext
 mix brando.gettext.reconcile
 
-# 6. Compare the public pages with the old site
-mix brando.upgrade.snapshot …
+# 6. Final deployment gate
+mix brando.gen.migrations --refresh   # old copies an empty database would stop at
+mix brando.upgrade.snapshot …         # compare the public pages with the old site
 ```
 
 Stop and review at these points:
@@ -971,9 +972,9 @@ An application on a 0.55 development build starts here, after rerunning
    There are no `brando_206` or `brando_208` migrations: both numbers were
    never used. `mix brando.migrations.check`, run against the database you
    will migrate, lists copies made earlier that have not run yet and differ
-   from Brando's templates; `mix brando.gen.migrations --refresh` rewrites
-   every copy that differs, run or not (see
-   [Test and development databases](#test-and-development-databases)).
+   from Brando's templates, then those that have run and differ;
+   `mix brando.gen.migrations --refresh` rewrites every copy that differs, run
+   or not (see [Final deployment gate](#6-final-deployment-gate)).
 
 2. **Fabric deployments: give the application's role the Oban enum.**
    `brando_153` (Oban v14) fails with `must be owner of type oban_job_state`
@@ -1376,7 +1377,21 @@ those by hand.
 
 ## 6. Final deployment gate
 
-Before deploying, run the application unit suite and its full serial E2E suite,
+First rewrite the copies of Brando's migrations that differ from the current
+templates, and commit them. The database you migrated has run them and is not
+affected, but a database migrated from scratch runs them again: the clean
+database reset below, a new server, a CI run. An old copy can stop it with
+`relation "…" does not exist` (see
+[Test and development databases](#test-and-development-databases)).
+`mix brando.doctor` warns about these copies under Migrations, and
+`mix brando.migrations.check` lists them. Review the diff, since a copy may
+have been edited on purpose:
+
+```shell
+mix brando.gen.migrations --refresh
+```
+
+Then, before deploying, run the application unit suite and its full serial E2E suite,
 including a clean database reset. Verify at least forms, listings, uploads,
 LivePreview, block rendering, identifier-backed selections, rollback, and a
 second forward migration. If the application has no meaningful tests, the
@@ -1681,7 +1696,10 @@ edited on purpose:
 mix brando.gen.migrations --refresh
 ```
 
-A database that has already run a copy is not affected by rewriting it.
+`mix brando.doctor` counts the copies that have run and differ, and
+`mix brando.migrations.check` lists them; both are clean once the refresh has
+rewritten them. A database that has already run a copy is not affected by
+rewriting it.
 
 Alternatively, keep the copies as they are and load test and development
 databases from a `structure.sql`, so they never replay the chain: migrate a

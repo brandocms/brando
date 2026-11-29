@@ -1,0 +1,2 @@
+- `mix brando.doctor` warns, and `mix brando.migrations.check` lists, copies of Brando's migrations that have already run but differ from their templates, which a new database runs again and can stop at; they used to report migrations as up to date.
+  Run `mix brando.gen.migrations --refresh`, review the diff and commit, before a new server, a CI run or a fresh test database migrates from scratch.

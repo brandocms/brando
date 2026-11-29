@@ -1,17 +1,20 @@
 defmodule Brando.Migration.TemplateDrift do
   @moduledoc """
-  Finds copies of Brando's upgrade migrations that have not run yet and no
-  longer match Brando's templates.
+  Finds copies of Brando's upgrade migrations that no longer match Brando's
+  templates.
 
   `mix brando.gen.migrations` matches copies by name, so a copy made months
-  ago stays as it was even after the template is fixed. That is right for a
-  migration that has already run: it is history. A copy that has not run
-  yet, though, would replay the old version, bug included.
+  ago stays as it was even after the template is fixed. A copy that has not
+  run yet would replay the old version, bug included. A copy that has run
+  changes nothing in the database that ran it, but a database migrated from
+  scratch (a new server, a CI run, a fresh test database) runs it again, and
+  an old copy can stop it there. `mix brando.gen.migrations --refresh`
+  rewrites every copy whose code differs (`same_code?/2`), run or not.
 
   Copies are compared as code: formatting and comments do not count.
 
-    * `{:outdated, path, template}`: a pending copy whose code differs from
-      its template.
+    * `{:outdated, path, template}`: a copy whose code differs from its
+      template.
     * `{:renumbered, path, template}`: a pending copy of a template that has
       since been renumbered; `mix brando.gen.migrations` copies it again
       under the new number, so the old copy should go.
@@ -27,16 +30,16 @@ defmodule Brando.Migration.TemplateDrift do
   end
 
   @doc """
-  Checks the migrations in `directory` that `repo` has not run yet.
+  Checks the migrations in `directory` against what `repo` has run: `:pending`
+  has the findings for the copies it has not run (`check/3`), `:ran` the
+  copies it has run that differ from their templates (`ran/3`).
   """
-  @spec pending(Ecto.Repo.t(), Path.t()) :: [finding()]
-  def pending(repo, directory \\ nil) do
-    directory = directory || Ecto.Migrator.migrations_path(repo)
+  @spec for_repo(Ecto.Repo.t(), Path.t()) :: %{pending: [finding()], ran: [finding()]}
+  def for_repo(repo, directory) do
+    statuses = Ecto.Migrator.migrations(repo, [directory])
+    versions = fn status -> for {^status, version, _name} <- statuses, into: MapSet.new(), do: version end
 
-    pending_versions =
-      for {:down, version, _name} <- Ecto.Migrator.migrations(repo, [directory]), into: MapSet.new(), do: version
-
-    check(directory, pending_versions)
+    %{pending: check(directory, versions.(:down)), ran: ran(directory, versions.(:up))}
   end
 
   @doc """
@@ -70,6 +73,17 @@ defmodule Brando.Migration.TemplateDrift do
   end
 
   @doc """
+  The `brando_*` copies in `directory` whose versions are in `ran_versions`
+  and whose code differs from their template: the ones among them
+  `mix brando.gen.migrations --refresh` rewrites. A copy of a template that
+  has since been renumbered is left out, as the refresh leaves it.
+  """
+  @spec ran(Path.t(), MapSet.t(integer()), Path.t()) :: [finding()]
+  def ran(directory, ran_versions, templates_dir \\ templates_dir()) do
+    directory |> check(ran_versions, templates_dir) |> Enum.filter(&match?({:outdated, _, _}, &1))
+  end
+
+  @doc """
   Replaces an outdated copy with its template.
   """
   @spec update!(finding()) :: :ok
@@ -78,7 +92,7 @@ defmodule Brando.Migration.TemplateDrift do
   defp classify(path, name, templates, templates_by_suffix) do
     case Map.fetch(templates, name) do
       {:ok, template} ->
-        if same_code?(path, template), do: [], else: [{:outdated, path, template}]
+        if same_code?(File.read!(path), File.read!(template)), do: [], else: [{:outdated, path, template}]
 
       :error ->
         case Map.fetch(templates_by_suffix, suffix(name)) do
@@ -90,7 +104,13 @@ defmodule Brando.Migration.TemplateDrift do
 
   defp suffix(name), do: String.replace(name, ~r/^brando_\d+_/, "")
 
-  defp same_code?(path, template), do: normalize(File.read!(path)) == normalize(File.read!(template))
+  @doc """
+  Whether a copy's `code` is its template's `template_code`, formatting and
+  comments aside. `mix brando.gen.migrations --refresh` rewrites a copy when
+  it is not.
+  """
+  @spec same_code?(String.t(), String.t()) :: boolean()
+  def same_code?(code, template_code), do: normalize(code) == normalize(template_code)
 
   @doc """
   `code` as copies are compared: quoted, without formatting or comments.

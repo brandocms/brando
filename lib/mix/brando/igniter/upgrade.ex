@@ -142,9 +142,10 @@ if Code.ensure_loaded?(Igniter) do
     defp existing_copies_notice(false) do
       """
       Existing copies are matched by name and left as they are. Run mix brando.migrations.check
-      against the database you will migrate to list copies that have not run yet but differ
-      from Brando's current templates, or mix brando.gen.migrations --refresh to rewrite every
-      copy that differs (an old copy can stop an empty database from migrating).\
+      against the database you will migrate to list the copies that differ from Brando's
+      current templates, run or not. Before a new server, a CI run or a fresh test database
+      migrates from scratch, run mix brando.gen.migrations --refresh to rewrite every copy
+      that differs: an old copy can stop an empty database from migrating.\
       """
     end
 

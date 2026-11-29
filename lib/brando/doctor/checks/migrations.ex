@@ -3,10 +3,12 @@ defmodule Brando.Doctor.Checks.Migrations do
   Migrations that have not run: the application's own, the copies of Brando's
   upgrade migrations, and the tenant migrations of every environment.
 
-  Also lists what `mix brando.migrations.check` lists (pending copies of
-  Brando's upgrade migrations that no longer match their templates), and
-  upgrade migrations Brando has added since they were last copied
-  (`mix brando.gen.migrations`).
+  Also lists what `mix brando.migrations.check` lists (copies of Brando's
+  upgrade migrations that no longer match their templates, pending or run),
+  and upgrade migrations Brando has added since they were last copied
+  (`mix brando.gen.migrations`). A copy that has run and differs is a
+  warning: the database that ran it is fine, but one migrated from scratch
+  runs the old copy.
   """
   use Brando.Doctor.Check
   use Gettext, backend: Brando.Gettext
@@ -26,11 +28,13 @@ defmodule Brando.Doctor.Checks.Migrations do
     directory = Ecto.Migrator.migrations_path(repo)
     statuses = statuses(repo, directory, [])
     public = for {:down, version, name} <- statuses, do: {version, name}
+    ran_versions = for {:up, version, _name} <- statuses, into: MapSet.new(), do: version
 
     evaluate(%{
       public: public,
       tenants: tenant_pending(repo),
       drift: TemplateDrift.check(directory, MapSet.new(public, &elem(&1, 0))),
+      ran_drift: TemplateDrift.ran(directory, ran_versions),
       missing: missing_templates(directory),
       ran: Enum.count(statuses, &(elem(&1, 0) == :up))
     })
@@ -38,9 +42,10 @@ defmodule Brando.Doctor.Checks.Migrations do
 
   @doc """
   Turns what was found into a result. `findings` has `:public` and `:tenants`
-  (`[{version, name}]` and `[{label, [{version, name}]}]`), `:drift`
-  (`Brando.Migration.TemplateDrift` findings), `:missing` (template names) and
-  `:ran`, the number already run.
+  (`[{version, name}]` and `[{label, [{version, name}]}]`), `:drift` and
+  `:ran_drift` (`Brando.Migration.TemplateDrift` findings for pending copies
+  and for copies that have run), `:missing` (template names) and `:ran`, the
+  number already run.
   """
   def evaluate(findings) do
     public = findings.public
@@ -53,6 +58,7 @@ defmodule Brando.Doctor.Checks.Migrations do
           Enum.map(pending, fn {version, name} -> Context.label_item(label, "#{version}_#{name}") end)
         end) ++
         Enum.map(findings.drift, &drift_item/1) ++
+        Enum.map(findings.ran_drift, &ran_drift_item/1) ++
         Enum.map(findings.missing, &dgettext("doctor", "not copied: %{name}", name: &1))
 
     cond do
@@ -72,6 +78,18 @@ defmodule Brando.Doctor.Checks.Migrations do
             length(findings.drift)
           ),
           fix: dgettext("doctor", "run mix brando.migrations.check --update and review the diff"),
+          items: items
+        )
+
+      findings.ran_drift != [] ->
+        warning(
+          dngettext(
+            "doctor",
+            "%{count} copy that has run differs from Brando's template: a new database may not migrate",
+            "%{count} copies that have run differ from Brando's templates: a new database may not migrate",
+            length(findings.ran_drift)
+          ),
+          fix: dgettext("doctor", "run mix brando.gen.migrations --refresh and review the diff"),
           items: items
         )
 
@@ -104,6 +122,13 @@ defmodule Brando.Doctor.Checks.Migrations do
 
   defp drift_item({:renumbered, path, template}),
     do: dgettext("doctor", "%{file} is now %{template}", file: Path.basename(path), template: Path.basename(template))
+
+  defp ran_drift_item({:outdated, path, template}),
+    do:
+      dgettext("doctor", "%{file} (run) differs from %{template}",
+        file: Path.basename(path),
+        template: Path.basename(template)
+      )
 
   defp statuses(repo, directory, opts) do
     if File.dir?(directory), do: Ecto.Migrator.migrations(repo, [directory], opts), else: []
