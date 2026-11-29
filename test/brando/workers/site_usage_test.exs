@@ -260,6 +260,25 @@ defmodule Brando.Worker.SiteUsageTest do
              ) == [kept, today()]
     end
 
+    # An application that moves Brando's entry to another hour writes the
+    # schedule only; the entry keeps Brando's `args` (brandocms/brando#4047)
+    test "runs from an application's own schedule for it, as from Brando's entry", %{acme: acme, beta: beta} do
+      oban = Application.get_env(:brando, Oban)
+      on_exit(fn -> Application.put_env(:brando, Oban, oban) end)
+      Application.put_env(:brando, Oban, repo: Repo.repo(), cron: [crontab: [{"0 6 * * *", SiteUsage}]])
+
+      %Oban.Config{plugins: plugins} = Oban.Config.new(Brando.Supervisor.oban_config())
+      {Oban.Cron, cron} = List.keyfind(plugins, Oban.Cron, 0)
+      assert [{"0 6 * * *", SiteUsage, opts}] = for(entry <- cron[:crontab], elem(entry, 1) == SiteUsage, do: entry)
+
+      write(Path.join(Storage.media_root(beta), "a.jpg"), 40)
+      capture_log(fn -> assert :ok = perform_job(SiteUsage, opts[:args]) end)
+
+      assert %{measured: %Day{day: day}} = Usage.overview(today())[acme.id]
+      assert day == today()
+      assert %{measured: %Day{media_bytes: 40}} = Usage.overview(today())[beta.id]
+    end
+
     test "is unique per day, and Measure now once per waiting job", %{acme: acme} do
       Oban.Testing.with_testing_mode(:manual, fn ->
         {:ok, first} = Oban.insert(SiteUsage.new(%{"all" => true}))

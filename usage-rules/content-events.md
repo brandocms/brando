@@ -67,14 +67,18 @@ delivery twice.
 The dispatcher runs on the `:content_events` queue, deliveries on
 `:webhooks`, updates to the admin search index on `:search_index`, and
 [notifications](../guides/notifications.md) on `:notifications`. Brando's default Oban
-configuration has all four. **An application that sets `config :brando, Oban`
-itself must declare them, or no events, webhook deliveries, search updates or
+configuration has all four, and an application's own `config :brando, Oban`
+adds to them ([Background jobs](../guides/deployment.md#background-jobs)). **An application that takes
+the Oban configuration over (`config :brando, :oban_defaults, false`) must
+declare them, or no events, webhook deliveries, search updates or
 notifications ever run**: the jobs are queued and wait
 forever. `mix brando.doctor` (and the system check under Configuration →
 Utilities) warns when they are missing.
 
 <!-- usage-rules:no-compile -->
 ```elixir
+config :brando, :oban_defaults, false
+
 config :brando, Oban,
   queues: [
     default: [limit: 1],

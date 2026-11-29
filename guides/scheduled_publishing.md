@@ -185,8 +185,9 @@ mix brando.scheduled_publishing.sweep          # list, change nothing
 mix brando.scheduled_publishing.sweep --apply  # do it now
 ```
 
-An application that sets
-`config :brando, Oban` itself must add
+Brando schedules it beside an application's own cron jobs
+([Background jobs](deployment.md#background-jobs)). An application that takes the Oban
+configuration over (`config :brando, :oban_defaults, false`) adds
 `{"*/10 * * * *", Brando.Worker.ScheduledPublishingSweep}` to its crontab;
 `mix brando.doctor` warns when it is missing.
 
@@ -286,6 +287,7 @@ try publishing an incomplete draft: errors should remain visible and the entry
 must stay out of public `status: :published` queries.
 
 If jobs never run, first check that the worker process and `default` queue are
-running in the intended application/database. An application-level
-`config :brando, Oban` replaces Brando's defaults, including its queues and cron
-jobs; it does not merge individual options.
+running in the intended application/database. An application's
+`config :brando, Oban` is laid over Brando's queues and cron jobs; `queues: false`,
+`plugins: false` or `config :brando, :oban_defaults, false` leaves them out
+([Background jobs](deployment.md#background-jobs)).

@@ -108,8 +108,10 @@ And these, which no task does for you:
 - On a database deployed with the bundled Fabric workflow, give the
   application's database user ownership of `oban_job_state` before
   `brando_153` runs ([section 3](#3-generate-and-review-database-migrations)).
-- In an application that sets `config :brando, Oban` itself, add Brando's
-  queues and cron jobs ([section 4](#4-repair-derived-data)).
+- In an application that sets `config :brando, Oban` itself, look at the jobs
+  waiting in Brando's queues before the first deploy, which now also runs
+  Brando's queues and nightly jobs, purgers among them
+  ([section 4](#4-repair-derived-data)).
 - With group authorization, grant `brando.notifications.manage` to the groups
   that should manage notification routes ([section 4](#4-repair-derived-data)).
 
@@ -1207,15 +1209,35 @@ server's database, or against a copy you then restore to the server
    Configuration → Utilities → Search index. `brando_212` creates the table
    empty. `mix brando.upgrade.database` rebuilds it for you.
 
-6. **Oban, in an application that sets `config :brando, Oban` itself.** Its
-   configuration replaces Brando's whole default, so it needs every queue and
-   cron job Brando runs. Without them, webhooks, notifications and the search
-   index never update, uploads and orphaned media are never cleaned up, and
-   entries whose publish date passed with no job (clones, restores) stay
-   unpublished. Brando's default, from `Brando.Supervisor`, with the
-   application's own queues and jobs added:
+6. **Oban, in an application that sets `config :brando, Oban` itself.**
+   Brando lays it over its own queues and cron jobs
+   ([Background jobs](deployment.md#background-jobs)), where it used to take
+   it in place of them. From the first deploy, such an application runs
+   every queue and nightly job of Brando's, those it had left out included.
+   Several of those jobs delete: the purgers of soft-deleted entries,
+   revisions, drafts, activity, form submissions, 404 log rows and webhook
+   deliveries, and the clean-up of abandoned uploads and of media no
+   environment uses. A site that ran without them holds rows they delete on
+   their first night. Jobs queued for the `webhooks`, `notifications` or
+   `content_events` queue while the site ran none are sent once it does.
+   Before the first deploy:
+
+   - Look at the jobs waiting in Brando's queues: `mix brando.doctor` lists,
+     under Oban queues, those waiting for more than an hour.
+   - Delete the copy of Brando's list from the application's
+     `config :brando, Oban`, and keep its own queues and jobs, and an entry
+     that moves one of Brando's jobs to another hour. A copy left in runs as
+     before, with no queue or job twice.
+   - To keep the application's configuration as all there is, set
+     `config :brando, :oban_defaults, false` before that deploy, since a purge
+     job Brando's cron has queued still runs once the line is added. The
+     configuration then needs every queue and job of Brando's the site
+     wants, from Brando's default (`Brando.Supervisor`), here with the
+     application's own queues and jobs added:
 
    ```elixir
+   config :brando, :oban_defaults, false
+
    config :brando, Oban,
      queues: [
        # …the application's queues

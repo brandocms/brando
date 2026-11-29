@@ -111,82 +111,88 @@ defmodule Brando.Supervisor do
     children ++ [{Oban, oban_config()}]
   end
 
-  # NOTE: an app-level `config :brando, Oban` REPLACES this entire default —
-  # queues AND the cron jobs below are lost, not merged. Apps overriding it
-  # must re-declare any default workers they still want scheduled.
-  #
-  # Public only so `Brando.SupervisorTest` can put it through
-  # `Oban.Config.new/1`: every environment that runs a test — `config/test.exs`
-  # and the e2e config alike — sets `config :brando, Oban`, so this default is
-  # the one branch no suite ever reaches.
-  @doc false
+  @doc """
+  The options Oban starts with: Brando's default (`default_oban_config/0`)
+  with the application's `config :brando, Oban` and `config :my_app,
+  :cron_jobs` laid over it, or the application's `config :brando, Oban` as
+  it is written with `config :brando, :oban_defaults, false`
+  (`Brando.ObanConfig.resolve/3`).
+  """
   def oban_config do
-    Application.get_env(:brando, Oban) ||
-      [
-        repo: Brando.Repo.repo(),
-        queues:
+    Brando.ObanConfig.resolve(
+      Application.get_env(:brando, Oban),
+      Application.get_env(:brando, :oban_defaults),
+      extra_oban_cron_jobs()
+    )
+  end
+
+  @doc "Brando's own queues, cron jobs, pruner and lifeline."
+  def default_oban_config do
+    [
+      repo: Brando.Repo.repo(),
+      queues:
+        [
+          default: [limit: 1],
+          # Copy and live-switch jobs take an advisory lock per site, while a
+          # dedicated queue also prevents multiple expensive pg_dump restores
+          # from saturating the database host.
+          environment_operations: [limit: 1],
+          # Static builds are CPU, disk, and network heavy. Serializing them
+          # also keeps their versioned output and deploy transitions simple.
+          ssg_builds: [limit: 1],
+          image_processing: [limit: 1],
+          # Its own queue on purpose. :default has limit: 1 and also carries the
+          # interactive FileUploader/ImageUploader, so a reaper sweep doing one
+          # network round trip per abandoned object would block user-facing
+          # uploads for as long as it ran.
+          upload_reaping: [limit: 1],
+          # Content events go out one at a time, in order; each only queues
+          # work for its subscribers (`Brando.ContentEvents`).
+          content_events: [limit: 1],
+          # Webhook deliveries wait on other servers for up to 10 seconds.
+          # Each webhook is limited to `Brando.Webhooks.concurrency/0` of
+          # these at a time, so one slow receiver cannot hold them all.
+          webhooks: [limit: 5],
+          # Slack, Teams and email notifications (`Brando.Notifications.Routing`),
+          # apart from webhooks so a burst of them does not hold deliveries up.
+          notifications: [limit: 2],
+          # The admin search index: one job per changed entry, and rebuilds
+          # from Utilities (`Brando.Search`). Two, so a rebuild does not hold
+          # up the entries saved meanwhile.
+          search_index: [limit: 2]
+        ] ++ site_usage_queue(),
+      cron: [
+        crontab:
           [
-            default: [limit: 1],
-            # Copy and live-switch jobs take an advisory lock per site, while a
-            # dedicated queue also prevents multiple expensive pg_dump restores
-            # from saturating the database host.
-            environment_operations: [limit: 1],
-            # Static builds are CPU, disk, and network heavy. Serializing them
-            # also keeps their versioned output and deploy transitions simple.
-            ssg_builds: [limit: 1],
-            image_processing: [limit: 1],
-            # Its own queue on purpose. :default has limit: 1 and also carries the
-            # interactive FileUploader/ImageUploader, so a reaper sweep doing one
-            # network round trip per abandoned object would block user-facing
-            # uploads for as long as it ran.
-            upload_reaping: [limit: 1],
-            # Content events go out one at a time, in order; each only queues
-            # work for its subscribers (`Brando.ContentEvents`).
-            content_events: [limit: 1],
-            # Webhook deliveries wait on other servers for up to 10 seconds.
-            # Each webhook is limited to `Brando.Webhooks.concurrency/0` of
-            # these at a time, so one slow receiver cannot hold them all.
-            webhooks: [limit: 5],
-            # Slack, Teams and email notifications (`Brando.Notifications.Routing`),
-            # apart from webhooks so a burst of them does not hold deliveries up.
-            notifications: [limit: 2],
-            # The admin search index: one job per changed entry, and rebuilds
-            # from Utilities (`Brando.Search`). Two, so a rebuild does not hold
-            # up the entries saved meanwhile.
-            search_index: [limit: 2]
-          ] ++ site_usage_queue(),
-        cron: [
-          crontab:
-            [
-              # Generate a Sitemap every night at 02:00 UTC
-              {"0 2 * * *", Brando.Worker.SitemapGenerator},
-              # Clean up soft deleted entries every night at 03:00 UTC
-              {"0 3 * * *", Brando.Worker.SoftDeletePurger},
-              # Purge inactive/unprotected revisions older than 30 days
-              {"0 4 * * *", Brando.Worker.RevisionPurger},
-              {"15 4 * * *", Brando.Worker.DraftPurger},
-              # Remove activity events past their retention period
-              {"20 4 * * *", Brando.Worker.ActivityPurger},
-              # Mark video rows stuck in :uploading as errored (abandoned external uploads)
-              {"30 4 * * *", Brando.Worker.VideoUploadReaper},
-              # Delete bucket objects of client-direct uploads that never finalized
-              {"45 4 * * *", Brando.Worker.UploadIntentReaper},
-              # Delete local files no environment has referenced for at least 24 hours
-              {"0 5 * * *", Brando.Worker.MediaOrphanCleanup},
-              # Delete form submissions older than their form's retention
-              {"15 5 * * *", Brando.Worker.FormSubmissionPurger},
-              # Delete 404 log rows past their retention period
-              {"25 5 * * *", Brando.Worker.NotFoundPurger},
-              # Delete webhook deliveries past their retention period
-              {"35 5 * * *", Brando.Worker.WebhookDeliveryPurger},
-              # Publish and expire entries whose dates passed with no job (clones, restores)
-              {"*/10 * * * *", Brando.Worker.ScheduledPublishingSweep}
-            ] ++ site_usage_cron() ++ extra_oban_cron_jobs(),
-          timezone: "Etc/UTC"
-        ],
-        pruner: [max_age: 300],
-        lifeline: [rescue_after: :timer.minutes(60)]
-      ]
+            # Generate a Sitemap every night at 02:00 UTC
+            {"0 2 * * *", Brando.Worker.SitemapGenerator},
+            # Clean up soft deleted entries every night at 03:00 UTC
+            {"0 3 * * *", Brando.Worker.SoftDeletePurger},
+            # Purge inactive/unprotected revisions older than 30 days
+            {"0 4 * * *", Brando.Worker.RevisionPurger},
+            {"15 4 * * *", Brando.Worker.DraftPurger},
+            # Remove activity events past their retention period
+            {"20 4 * * *", Brando.Worker.ActivityPurger},
+            # Mark video rows stuck in :uploading as errored (abandoned external uploads)
+            {"30 4 * * *", Brando.Worker.VideoUploadReaper},
+            # Delete bucket objects of client-direct uploads that never finalized
+            {"45 4 * * *", Brando.Worker.UploadIntentReaper},
+            # Delete local files no environment has referenced for at least 24 hours
+            {"0 5 * * *", Brando.Worker.MediaOrphanCleanup},
+            # Delete form submissions older than their form's retention
+            {"15 5 * * *", Brando.Worker.FormSubmissionPurger},
+            # Delete 404 log rows past their retention period
+            {"25 5 * * *", Brando.Worker.NotFoundPurger},
+            # Delete webhook deliveries past their retention period
+            {"35 5 * * *", Brando.Worker.WebhookDeliveryPurger},
+            # Publish and expire entries whose dates passed with no job (clones, restores)
+            {"*/10 * * * *", Brando.Worker.ScheduledPublishingSweep}
+          ] ++ site_usage_cron(),
+        timezone: "Etc/UTC"
+      ],
+      pruner: [max_age: 300],
+      lifeline: [rescue_after: :timer.minutes(60)]
+    ]
   end
 
   # Measures what each site stores and prunes old usage rows

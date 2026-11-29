@@ -46,8 +46,9 @@ defmodule Brando.Search do
       config :brando, Brando.Search, enabled: true
 
   With `enabled: false` nothing is queued and the index is left as it is.
-  An application that sets `config :brando, Oban` itself must add the
-  `search_index` queue; `mix brando.doctor` warns when it is missing.
+  Brando's Oban configuration has the `search_index` queue. An application
+  with `config :brando, :oban_defaults, false` must add it to its own;
+  `mix brando.doctor` warns when it is missing.
   """
   @behaviour Brando.ContentEvents.Subscriber
 

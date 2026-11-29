@@ -21,9 +21,9 @@ defmodule Brando.Doctor.Checks.Oban do
   @stuck_after_seconds 60 * 60
   @discarded_within_seconds 24 * 60 * 60
   @listed 20
-  # Queues an application's own `config :brando, Oban` must keep: without
-  # them content events, webhook deliveries, search updates and
-  # notifications wait forever.
+  # Queues an application with `config :brando, :oban_defaults, false` must
+  # keep in its `config :brando, Oban`: without them content events, webhook
+  # deliveries, search updates and notifications wait forever.
   @required ~w(content_events webhooks search_index notifications)
 
   @impl true
@@ -45,35 +45,28 @@ defmodule Brando.Doctor.Checks.Oban do
   end
 
   @doc """
-  Whether the Oban configuration schedules `Brando.Worker.ScheduledPublishingSweep`,
-  through `cron: [crontab: …]` or the cron plugin in `plugins`.
+  Whether Oban, configured with `oban`, schedules
+  `Brando.Worker.ScheduledPublishingSweep`.
   """
   def sweep_scheduled?(oban), do: scheduled?(oban, Brando.Worker.ScheduledPublishingSweep)
 
   @doc """
-  Whether the Oban configuration schedules `Brando.Worker.SiteUsage` and has
-  its `site_usage` queue.
+  Whether Oban, configured with `oban`, schedules `Brando.Worker.SiteUsage`
+  and has its `site_usage` queue.
   """
   def site_usage_scheduled?(oban) do
     queues = if is_list(oban[:queues]), do: Keyword.keys(oban[:queues]), else: []
     :site_usage in queues and scheduled?(oban, Brando.Worker.SiteUsage)
   end
 
-  @doc "Whether the Oban configuration schedules `worker`."
+  @doc """
+  Whether Oban, configured with `oban`, schedules `worker`: not in a
+  testing mode, with `plugins: false` or with cron off (`Brando.ObanConfig.crontab/1`).
+  """
   def scheduled?(oban, worker) when is_list(oban) do
-    worker = inspect(worker)
-    plugins = if is_list(oban[:plugins]), do: oban[:plugins], else: []
-    cron = if is_list(oban[:cron]), do: oban[:cron], else: []
-
-    crontabs =
-      [cron[:crontab]] ++
-        for {plugin, opts} <- plugins, plugin in [Oban.Plugins.Cron, Oban.Cron], is_list(opts), do: opts[:crontab]
-
-    crontabs
-    |> Enum.flat_map(&List.wrap/1)
-    |> Enum.any?(fn
-      {_schedule, scheduled} -> inspect(scheduled) == worker
-      {_schedule, scheduled, _opts} -> inspect(scheduled) == worker
+    Enum.any?(Brando.ObanConfig.crontab(oban), fn
+      {_schedule, ^worker} -> true
+      {_schedule, ^worker, _opts} -> true
       _ -> false
     end)
   end

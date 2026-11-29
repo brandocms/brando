@@ -46,8 +46,9 @@ a cap on `job.meta["snoozed"]`, which Oban increments on each snooze.
 
 The Pruner deletes completed jobs by `scheduled_at`, cancelled by
 `cancelled_at` and discarded by `discarded_at`, once older than 300 seconds
-(Brando's default, `Brando.Supervisor.oban_config/0`; an application's own
-`config :brando, Oban` replaces it, and Oban's default is 60). A job that ran
+(Brando's default, `Brando.Supervisor.default_oban_config/0`; a `pruner:` in
+the application's `config :brando, Oban` replaces it, and Oban's default is
+60). A job that ran
 long after it was scheduled can go at the next run, seconds after it
 completed. Later code that looks up a finished job may find nothing: keep the
 outcome in your own table.

@@ -103,49 +103,60 @@ defmodule Mix.Tasks.Brando.ModulesTest do
 
   describe "the application the task starts" do
     setup do
-      oban = Application.get_env(:brando, Oban)
-      watcher = Application.get_env(:brando, Watcher)
+      saved = for key <- [Oban, :oban_defaults, Watcher], do: {key, Application.fetch_env(:brando, key)}
 
-      on_exit(fn ->
-        Application.put_env(:brando, Oban, oban)
-        if watcher, do: Application.put_env(:brando, Watcher, watcher), else: Application.delete_env(:brando, Watcher)
-      end)
+      on_exit(fn -> Modules.restore_start(saved) end)
 
       Application.put_env(:brando, Watcher, path: "priv/modules", user_id: 1)
+      oban = Application.get_env(:brando, Oban)
       Application.put_env(:brando, Oban, Keyword.put(oban, :queues, default: 4, mailers: 2))
     end
 
+    defp configure(run_queues?), do: Modules.start_configured(run_queues?, fn -> :ok end)
+
     test "runs no definition watcher" do
-      Modules.configure_start(true)
+      configure(true)
       assert Watcher.children() == []
     end
 
+    # What the supervisor hands Oban, which lays the application's
+    # configuration over Brando's queues (brandocms/brando#4047)
     test "runs only the render queue when it waits" do
-      Modules.configure_start(true)
-      assert Application.get_env(:brando, Oban)[:queues] == [default: 4]
+      configure(true)
+      assert Brando.Supervisor.oban_config()[:queues] == [default: 4]
     end
 
     # Stopping, it lets a render it has started run to its timeout
     test "gives a render it runs the time to finish when it stops" do
-      Modules.configure_start(true)
-      grace = Application.get_env(:brando, Oban)[:shutdown_grace_period]
+      configure(true)
+      grace = Brando.Supervisor.oban_config()[:shutdown_grace_period]
       assert is_integer(grace) and grace > :timer.seconds(30)
     end
 
     # A task run after it in the same `mix do` starts the application again,
     # as it is configured
     test "puts the configuration back once it has stopped" do
-      oban = Application.get_env(:brando, Oban)
+      oban = Brando.Supervisor.oban_config()
       watcher = Application.get_env(:brando, Watcher)
-      previous = Modules.configure_start(true)
+      previous = configure(true)
       Modules.restore_start(previous)
-      assert Application.get_env(:brando, Oban) == oban
+      assert Brando.Supervisor.oban_config() == oban
+      assert Application.get_env(:brando, :oban_defaults) == nil
+      assert Application.get_env(:brando, Watcher) == watcher
+    end
+
+    test "puts the configuration back when the application fails to start" do
+      oban = Brando.Supervisor.oban_config()
+      watcher = Application.get_env(:brando, Watcher)
+
+      assert_raise RuntimeError, "no start", fn -> Modules.start_configured(true, fn -> raise "no start" end) end
+      assert Brando.Supervisor.oban_config() == oban
       assert Application.get_env(:brando, Watcher) == watcher
     end
 
     test "fetches no jobs with --no-wait" do
-      Modules.configure_start(false)
-      assert Application.get_env(:brando, Oban)[:queues] == false
+      configure(false)
+      assert Brando.Supervisor.oban_config()[:queues] == false
     end
   end
 end

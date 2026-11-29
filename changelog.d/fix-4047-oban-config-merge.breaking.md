@@ -1,0 +1,3 @@
+- An application's own `config :brando, Oban` is laid over Brando's queues and cron jobs instead of replacing them, so it also runs Brando's queues and nightly jobs, among them the purgers of soft-deleted entries, revisions, drafts, activity, form submissions, 404 log rows and webhook deliveries and the clean-up of abandoned uploads and unused media, which delete rows such a site has kept so far.
+  Before the first deploy, look at the jobs waiting in Brando's queues (`mix brando.doctor`, Oban queues), and delete the copy of Brando's list from `config :brando, Oban`, keeping the application's own queues and jobs.
+  To keep the application's configuration as all there is, add `config :brando, :oban_defaults, false` before that deploy.

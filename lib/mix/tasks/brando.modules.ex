@@ -148,25 +148,40 @@ defmodule Mix.Tasks.Brando.Modules do
     app = Brando.otp_app()
 
     if is_nil(app) or not List.keymember?(Application.started_applications(), app, 0) do
-      previous = configure_start(run_queues?)
-      Mix.Task.run("app.start")
+      previous = start_configured(run_queues?, fn -> Mix.Task.run("app.start") end)
       if app, do: {app, previous}
     end
   end
 
   @doc """
-  Configures the application this task starts: no module definition watcher,
-  and of Oban's queues only the one entry renders run in when
-  `run_queues?`, none otherwise. Stopping, Oban gives a job it is running as
-  long as a render may take. Returns the configuration it changed, for
-  `restore_start/1`.
+  Runs `start` with the application configured for this task: no module
+  definition watcher, and of Oban's queues only the one entry renders run in
+  when `run_queues?`, none otherwise. Stopping, Oban gives a job it is
+  running as long as a render may take. Returns the configuration it
+  changed, for `restore_start/1`, and puts it back itself if `start` fails,
+  so a start after it in the same VM gets the application's own.
   """
-  def configure_start(run_queues?) do
+  def start_configured(run_queues?, start) do
+    previous = configure_start(run_queues?)
+
+    try do
+      start.()
+      previous
+    catch
+      kind, reason ->
+        restore_start(previous)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    end
+  end
+
+  defp configure_start(run_queues?) do
     previous =
-      for key <- [Oban, Brando.Content.Definition.Watcher], into: %{}, do: {key, Application.fetch_env(:brando, key)}
+      for key <- [Oban, :oban_defaults, Brando.Content.Definition.Watcher],
+          into: %{},
+          do: {key, Application.fetch_env(:brando, key)}
 
     Application.delete_env(:brando, Brando.Content.Definition.Watcher)
-    oban = Application.get_env(:brando, Oban) || Brando.Supervisor.oban_config()
+    oban = Brando.Supervisor.oban_config()
 
     oban =
       if run_queues? do
@@ -179,11 +194,11 @@ defmodule Mix.Tasks.Brando.Modules do
         Keyword.put(oban, :queues, false)
       end
 
-    Application.put_env(:brando, Oban, oban)
+    Brando.ObanConfig.put(oban)
     previous
   end
 
-  @doc "Puts back the configuration `configure_start/1` changed."
+  @doc "Puts back the configuration `start_configured/2` changed."
   def restore_start(previous) do
     Enum.each(previous, fn
       {key, {:ok, value}} -> Application.put_env(:brando, key, value)

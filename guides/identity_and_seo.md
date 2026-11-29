@@ -320,8 +320,11 @@ config :brando, Brando.Sites.FourOhFour,
 
 <!-- usage-rules:start topic="seo" -->
 
-An application that sets its own `config :brando, Oban` replaces Brando's
-crontab and must add `{"25 5 * * *", Brando.Worker.NotFoundPurger}` to its own.
+Brando schedules `Brando.Worker.NotFoundPurger` beside an application's own
+cron jobs. An application that takes the Oban configuration over
+(`config :brando, :oban_defaults, false`) adds
+`{"25 5 * * *", Brando.Worker.NotFoundPurger}` to its crontab
+([Background jobs](deployment.md#background-jobs)).
 `Brando.Sites.FourOhFour.add_404/1` records a miss from a controller of your own.
 
 <!-- usage-rules:end -->

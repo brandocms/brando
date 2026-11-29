@@ -89,8 +89,8 @@ straight away and returns the mailer's result.
 
 The job keeps the email's addresses and bodies in its arguments, in the
 `oban_jobs` table, until Oban's Pruner removes the finished job: after five
-minutes with Brando's Oban configuration. An application that sets
-`config :brando, Oban` itself keeps a pruner in it (`pruner: [max_age: 300]`).
+minutes, unless the application's `config :brando, Oban` gives the pruner
+other options ([Background jobs](deployment.md#background-jobs)).
 Never queue an email that carries a secret, such as a sign-in or reset link:
 anyone who reads the database, a backup or a replica could use it. Queue a
 job that carries who the email is for, and have it make the secret and send

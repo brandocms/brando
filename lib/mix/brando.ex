@@ -14,13 +14,13 @@ defmodule Mix.Brando do
   """
   def start_quietly do
     Mix.Task.run("app.config")
-    oban = Application.get_env(:brando, Oban) || Brando.Supervisor.oban_config()
+    oban = Brando.Supervisor.oban_config()
 
     app = Brando.otp_app()
 
     if is_nil(app) or not List.keymember?(Application.started_applications(), app, 0) do
       Logger.configure(level: :error)
-      Application.put_env(:brando, Oban, Keyword.put(oban, :testing, :manual))
+      Brando.ObanConfig.put(Keyword.put(oban, :testing, :manual))
 
       with endpoint when not is_nil(endpoint) <- Brando.endpoint(),
            config when is_list(config) <- Application.get_env(app, endpoint) do
