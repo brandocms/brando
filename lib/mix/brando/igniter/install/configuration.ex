@@ -163,6 +163,14 @@ if Code.ensure_loaded?(Igniter) do
       # Req is already one of Brando's dependencies.
       |> Mix.Brando.Igniter.SourceUpgrade.configure_swoosh_client()
       |> Mix.Brando.Igniter.SourceUpgrade.configure_brando_mailer(Module.concat(project.app_module, Mailer))
+      |> test_oban(project.repo)
+    end
+
+    # Without it, tests run Brando's default Oban: its queues, cron plugin and
+    # stager query outside the SQL sandbox's owners. It replaces nothing the
+    # other files set: test.exs's keys override theirs.
+    defp test_oban(igniter, repo) do
+      Config.configure_new(igniter, "test.exs", :brando, [Oban], Brando.Doctor.Checks.TestOban.config(repo))
     end
 
     # The module definitions the release ships, planned against each

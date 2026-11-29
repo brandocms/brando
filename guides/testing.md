@@ -40,6 +40,24 @@ end
 This imports the helpers below and `use_cassette/3`, and lets a test pick a
 recorded AI cassette with `@tag cassette: "name"`.
 
+Give the tests an Oban of their own in `config/test.exs` (`mix brando.install`
+writes it):
+
+```elixir
+config :brando, Oban,
+  repo: MyApp.Repo,
+  queues: false,
+  plugins: false,
+  testing: :inline
+```
+
+Without it the tests run Brando's default Oban, with every queue, the cron
+plugin and the stager. Those processes query the database outside any test's
+SQL sandbox, so the output fills with `DBConnection.OwnershipError`, and a job
+a test enqueues runs or not depending on timing. With `testing: :inline` a job
+runs in the test that enqueues it, inside its sandbox. `mix brando.doctor`
+warns when the test environment has no such configuration.
+
 In `config/test.exs`, keep tests away from live models (cassettes record and
 replay ReqLLM's calls, so they need the `req_llm` dependency the site's AI
 uses):

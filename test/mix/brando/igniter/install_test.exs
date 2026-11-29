@@ -352,6 +352,25 @@ defmodule Mix.Brando.Igniter.InstallTest do
     |> String.replace(~r/^socket\("(.*)\)$/, ~s(socket "\\1))
   end
 
+  test "the tests get an Oban of their own, once, and one the application has stays" do
+    igniter = project() |> install()
+    test_config = IgniterCase.source(igniter, "config/test.exs")
+
+    assert test_config =~
+             ~r/config :brando, Oban,\s+repo: Studio.Repo,\s+queues: false,\s+plugins: false,\s+testing: :inline/
+
+    igniter = Igniter.Test.apply_igniter!(igniter)
+    reloaded = Enum.reduce(Map.keys(igniter.assigns.test_files), igniter, &Igniter.include_existing_file(&2, &1))
+    rerun = install(reloaded)
+    Igniter.Test.assert_unchanged(rerun, "config/test.exs")
+
+    own = "import Config\nconfig :brando, Oban, repo: Studio.Repo, testing: :manual\n"
+    igniter = project(%{"config/test.exs" => own}) |> install()
+    test_config = IgniterCase.source(igniter, "config/test.exs")
+    assert test_config =~ "testing: :manual"
+    refute test_config =~ "testing: :inline"
+  end
+
   test "tokens and keys are kept out of the request logs" do
     igniter = project() |> install()
     config = IgniterCase.source(igniter, "config/config.exs")
