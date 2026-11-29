@@ -394,6 +394,13 @@ msgid_plural "%{count} stuck"
 msgstr[0] "%{count} fastlåst"
 msgstr[1] "%{count} fastlåst"
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} subform cannot reorder or remove its rows"
+msgid_plural "%{count} subforms cannot reorder or remove their rows"
+msgstr[0] "%{count} underskjema kan ikke sortere eller fjerne radene sine"
+msgstr[1] "%{count} underskjemaer kan ikke sortere eller fjerne radene sine"
+
 #: lib/brando/doctor/checks/image_configs.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} unreadable"
@@ -1117,6 +1124,11 @@ msgstr "Statiske stier for bygg som serveres"
 msgid "Stored colours"
 msgstr "Lagrede farger"
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "Subform controls"
+msgstr "Kontroller i underskjemaer"
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "System check"
@@ -1476,6 +1488,11 @@ msgstr "publiseringsmål som bare skilles av kontoen"
 msgid "editing such a gallery changes the other version too. Run mix brando.translations.split_galleries to give each translation its own copy"
 msgstr "å redigere et slikt galleri endrer den andre versjonen også. Kjør mix brando.translations.split_galleries for å gi hver oversettelse sin egen kopi"
 
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "editors get no drag handle or remove button for its rows. Add the options listed to the relation, or run mix brando.migrate55, which adds them"
+msgstr "redaktørene får verken dra-håndtak eller fjern-knapp for radene. Legg valgene som er listet til relasjonen, eller kjør mix brando.migrate55, som legger dem til"
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "endpoint URL is localhost"
@@ -1537,6 +1554,11 @@ msgstr "hver srcset nevner bare størrelser feltet har"
 #, elixir-autogen, elixir-format
 msgid "every stored colour is a colour"
 msgstr "alle lagrede farger er gyldige farger"
+
+#: lib/brando/doctor/checks/subform_controls.ex
+#, elixir-autogen, elixir-format
+msgid "every subform can reorder and remove its rows"
+msgstr "alle underskjemaer kan sortere og fjerne radene sine"
 
 #: lib/brando/doctor/checks/admin_assets.ex
 #, elixir-autogen, elixir-format

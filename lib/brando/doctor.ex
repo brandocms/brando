@@ -43,6 +43,7 @@ defmodule Brando.Doctor do
     Checks.AdminCss,
     Checks.ImageConfigs,
     Checks.ImageSrcsets,
+    Checks.SubformControls,
     Checks.Modules,
     Checks.ModuleMediaDrop,
     Checks.ModuleEntryPaths,

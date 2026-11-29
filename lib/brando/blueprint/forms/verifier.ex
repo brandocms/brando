@@ -478,22 +478,35 @@ defmodule Brando.Blueprint.Forms.Verifier do
     |> MapSet.new()
   end
 
-  # A many-subform reorders and removes rows through its relation's
-  # `sort_param` and `drop_param`; without one the cast drops the change,
-  # and the subform leaves its control out
-  # (`BrandoAdmin.Components.Form.Subform`). A transformer subform or one a
-  # custom `component` draws has its own controls. One warning per relation.
   defp subform_control_warnings(%{module: module, relations: relations}, forms) do
-    for form <- forms,
-        %Forms.Subform{cardinality: :many, name: name, component: nil} = subform <- form_inputs(form),
+    for {relation, missing, subform} <- missing_subform_controls(relations, Enum.flat_map(forms, &form_inputs/1)) do
+      {subform_control_message(module, relation, missing), Entity.anno(subform)}
+    end
+  end
+
+  @doc """
+  The many-subforms among `inputs` that cannot reorder or remove their rows,
+  as `{relation, missing, subform}`, one per relation: `missing` lists the
+  options of `[:sort_param, :drop_param]` the relation has not set.
+
+  A many-subform reorders and removes rows through its relation's
+  `sort_param` and `drop_param`; without one the cast drops the change, and
+  the subform leaves its control out (`BrandoAdmin.Components.Form.Subform`).
+  A transformer subform or one a custom `component` draws has its own
+  controls. The form's compile warning, `mix brando.migrate55` and
+  `mix brando.doctor` read this rule.
+  """
+  @spec missing_subform_controls([Relations.Relation.t()], [struct()]) ::
+          [{Relations.Relation.t(), [:sort_param | :drop_param], struct()}]
+  def missing_subform_controls(relations, inputs) do
+    for %Forms.Subform{cardinality: :many, name: name, component: nil} = subform <- inputs,
         not match?({:transformer, _}, subform.style),
         relation = Enum.find(relations, &(&1.name == name)),
         missing = missing_controls(relation),
         missing != [] do
-      {name, {subform_control_message(module, relation, missing), Entity.anno(subform)}}
+      {relation, missing, subform}
     end
-    |> Enum.uniq_by(&elem(&1, 0))
-    |> Enum.map(&elem(&1, 1))
+    |> Enum.uniq_by(fn {relation, _missing, _subform} -> relation.name end)
   end
 
   defp missing_controls(%{type: type, opts: opts}) when type in [:embeds_many, :has_many] do
@@ -504,9 +517,22 @@ defmodule Brando.Blueprint.Forms.Verifier do
 
   defp missing_controls(_relation), do: []
 
+  @doc """
+  The options that give relation `name` the `missing` controls, as Brando
+  names their params: `[sort_param: :sort_links_ids, drop_param: :drop_links_ids]`.
+  """
+  @spec subform_control_options([:sort_param | :drop_param], atom()) :: keyword(atom())
+  def subform_control_options(missing, name) do
+    for option <- missing do
+      case option do
+        :sort_param -> {:sort_param, :"sort_#{name}_ids"}
+        :drop_param -> {:drop_param, :"drop_#{name}_ids"}
+      end
+    end
+  end
+
   defp subform_control_message(module, %{name: name, type: type}, missing) do
-    params = %{sort_param: :"sort_#{name}_ids", drop_param: :"drop_#{name}_ids"}
-    options = Enum.map_join(missing, ", ", &"#{&1}: #{inspect(params[&1])}")
+    options = Enum.map_join(subform_control_options(missing, name), ", ", fn {key, value} -> "#{key}: #{inspect(value)}" end)
 
     lost =
       Enum.map_join(missing, " or ", fn
@@ -602,7 +628,8 @@ defmodule Brando.Blueprint.Forms.Verifier do
 
   defp indent(source), do: source |> String.split("\n") |> Enum.map_join("\n", &("    " <> &1))
 
-  defp form_inputs(form) do
+  @doc "The inputs of `form`, from each fieldset of each tab."
+  def form_inputs(form) do
     for tab <- form.tabs,
         fieldset <- tab.fields,
         input <- fieldset.fields,

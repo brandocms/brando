@@ -2271,6 +2271,16 @@ has the fixes.
   input naming `from:` or `for:`;
 - lists, with file and line, each read of an `:entries` relation
   (`project.related_entries`) that does not go through `.identifier`;
+- adds `sort_param: :sort_<name>_ids` and `drop_param: :drop_<name>_ids`,
+  whichever is missing, to each `:has_many` relation with `cast: true` and
+  each `:embeds_many` relation that a many-subform (`inputs_for` with
+  `cardinality :many`) edits. Without them editors get no drag handle or
+  remove button for the subform's rows, since a save would drop the change.
+  Transformer subforms and ones a custom `component` draws are left alone.
+  It lists a relation whose options it cannot read, with the line to add,
+  and a `:has_many` whose related Blueprint has no `trait :sequenced`, which
+  keeps the order in `sequence`: the drag handle shows only with it. `mix brando.doctor` lists the relations
+  still missing an option;
 - copies each Blueprint's translations from its 0.53 `*_naming`, `*_forms`
   and `*_listings` catalogs, and the `default` domain's translations of its
   `t/1` labels, into its schema's domain, in every locale of the Gettext
