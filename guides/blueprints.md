@@ -228,7 +228,10 @@ identifier "{{ entry.title }} [{{ entry.category.name }}]"
 The template receives the entry as `@entry` in HEEx and `entry` in Liquex.
 The result is trimmed. Associations it reads, such as `category`, are
 collected in `__identifier_preloads__/0` and preloaded when identifiers are
-built, so declare them as relations.
+built, so declare them as relations. The related schema's own associations
+load the same way: `{@entry.album.artist.name}` preloads `album: [:artist]`.
+A path stops at its first field that is not an association, such as an embed
+or a column.
 
 `identifier false` (or `nil`) turns identifiers off. Without an `identifier`
 declaration the Blueprint has none. Embedded Blueprints cannot have one: an
@@ -284,8 +287,9 @@ and `route` otherwise.
 
 <!-- usage-rules:end -->
 
-Associations the template reads are collected in
-`__absolute_url_preloads__/0`. The SEO audit, permalink redirects and
+Associations the template reads, and the related schemas' associations it
+reads through them, are collected in `__absolute_url_preloads__/0`, as for
+identifiers. The SEO audit, permalink redirects and
 translation links preload them; elsewhere, preload them before calling
 `__absolute_url__/1`, for instance in a listing's `query` or a sitemap query.
 A static path such as `/articles/{@entry.slug}` needs none.

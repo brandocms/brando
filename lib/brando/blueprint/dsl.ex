@@ -16,55 +16,62 @@ defmodule Brando.Blueprint.Dsl do
     ],
     opts_to_document: []
 
-  def extract_absolute_url_preloads(module) do
+  def extract_absolute_url_paths(module) do
     type = Module.get_attribute(module, :absolute_url_type)
     tpl = Module.get_attribute(module, :absolute_url_tpl)
     relations = Module.get_attribute(module, :relations)
-    extract_template_preloads(type, tpl, relations)
+    extract_template_paths(type, tpl, relations)
   end
 
-  def extract_identifier_preloads(module) do
+  def extract_identifier_paths(module) do
     type = Module.get_attribute(module, :identifier_type)
     tpl = Module.get_attribute(module, :identifier_tpl)
     relations = Module.get_attribute(module, :relations)
-    extract_template_preloads(type, tpl, relations)
+    extract_template_paths(type, tpl, relations)
   end
 
-  defp extract_template_preloads(nil, _template, _relations), do: []
+  # The paths the template reads from the entry that start at one of its
+  # relations, `[:album, :artist, :name]` for `@entry.album.artist.name`.
+  # What the rest of a path is (an association, an embed, a map field) is the
+  # related schema's to say, which a Blueprint cannot ask while it compiles
+  # without depending on it: `association_preloads/2` reads it at run time.
+  defp extract_template_paths(nil, _template, _relations), do: []
 
-  defp extract_template_preloads(:liquid, template, relations) do
-    ~r/.*?(entry[.a-zA-Z0-9_]+).*?/
+  defp extract_template_paths(:liquid, template, relations) do
+    ~r/entry((?:\.[a-zA-Z0-9_]+)+)/
     |> Regex.scan(template || "", capture: :all_but_first)
-    |> Enum.map(fn [path] -> String.split(path, ".") end)
-    |> Enum.flat_map(fn
-      [_entry, relation | _nested_fields] -> [relation]
-      _direct_field -> []
-    end)
-    |> resolve_relation_names(relations)
+    |> to_paths(relations)
   end
 
-  defp extract_template_preloads(:i18n, template, relations) do
+  defp extract_template_paths(:i18n, template, relations) do
     template
-    |> Enum.flat_map(fn
-      [relation, _field | _nested_fields] -> [relation]
-      _direct_field -> []
-    end)
-    |> resolve_relation_names(relations)
+    |> Enum.filter(&match?([_ | _], &1))
+    |> to_paths(relations)
   end
 
-  defp extract_template_preloads(:heex, template, relations) do
-    ~r/@entry\.([a-zA-Z_]+)/
+  defp extract_template_paths(:heex, template, relations) do
+    ~r/@entry((?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)/
     |> Regex.scan(template || "", capture: :all_but_first)
-    |> Enum.map(fn [relation] -> relation end)
-    |> resolve_relation_names(relations)
+    |> to_paths(relations)
   end
 
-  defp resolve_relation_names(names, relations) do
-    names
-    |> Enum.map(&resolve_relation_name(&1, relations))
-    |> Enum.reject(&is_nil/1)
+  defp to_paths(paths, relations) do
+    paths
+    |> Enum.map(&path_fields/1)
+    |> Enum.flat_map(fn [first | rest] ->
+      case resolve_relation_name(first, relations) do
+        nil -> []
+        relation -> [[relation | Enum.map(rest, &to_field/1)]]
+      end
+    end)
     |> Enum.uniq()
   end
+
+  defp path_fields([path]) when is_binary(path), do: String.split(path, ".", trim: true)
+  defp path_fields(path) when is_list(path), do: path
+
+  defp to_field(field) when is_atom(field), do: field
+  defp to_field(field) when is_binary(field), do: String.to_atom(field)
 
   defp resolve_relation_name(name, relations) when is_atom(name) do
     Enum.find_value(relations, &if(&1.name == name, do: &1.name))
@@ -74,8 +81,43 @@ defmodule Brando.Blueprint.Dsl do
     Enum.find_value(relations, &if(Atom.to_string(&1.name) == name, do: &1.name))
   end
 
+  @doc """
+  The preloads for `paths` on `schema`, as `__identifier_preloads__/0` and
+  `__absolute_url_preloads__/0` return them. A path is followed while its
+  fields are associations, each on the schema the one before leads to, so
+  `[:album, :artist, :name]` preloads `album: [:artist]`; a field that is not
+  an association (an embed, a column) ends it. Paths through the same
+  association share it.
+  """
+  def association_preloads(schema, paths) do
+    paths
+    |> Enum.reduce([], &put_path(&2, schema, &1))
+    |> to_preloads()
+  end
+
+  # A `has_many :through` names no related schema to go on in.
+  defp put_path(tree, nil, _path), do: tree
+  defp put_path(tree, _schema, []), do: tree
+
+  defp put_path(tree, schema, [field | rest]) do
+    case schema.__schema__(:association, field) do
+      nil ->
+        tree
+
+      association ->
+        {_field, nested} = List.keyfind(tree, field, 0, {field, []})
+        List.keystore(tree, field, 0, {field, put_path(nested, Map.get(association, :related), rest)})
+    end
+  end
+
+  defp to_preloads(tree) do
+    Enum.map(tree, fn
+      {field, []} -> field
+      {field, nested} -> {field, to_preloads(nested)}
+    end)
+  end
+
   @impl Spark.Dsl
-  @doc false
   def handle_before_compile(_opts) do
     [
       generated_state(),
@@ -151,14 +193,14 @@ defmodule Brando.Blueprint.Dsl do
         end
       end
 
-      @absolute_url_preloads Brando.Blueprint.Dsl.extract_absolute_url_preloads(__MODULE__)
+      @absolute_url_paths Brando.Blueprint.Dsl.extract_absolute_url_paths(__MODULE__)
       def __absolute_url_preloads__ do
-        @absolute_url_preloads
+        Brando.Blueprint.Dsl.association_preloads(__MODULE__, @absolute_url_paths)
       end
 
-      @identifier_preloads Brando.Blueprint.Dsl.extract_identifier_preloads(__MODULE__)
+      @identifier_paths Brando.Blueprint.Dsl.extract_identifier_paths(__MODULE__)
       def __identifier_preloads__ do
-        @identifier_preloads
+        Brando.Blueprint.Dsl.association_preloads(__MODULE__, @identifier_paths)
       end
 
       def __primary_key__ do

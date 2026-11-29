@@ -44,7 +44,8 @@ defmodule Brando.Blueprint do
       persist_identifier false
 
   When the template references associations (e.g. `@entry.category.name`),
-  they are automatically detected and available via `__identifier_preloads__/0`.
+  they are automatically detected and available via `__identifier_preloads__/0`,
+  nested ones too (`@entry.album.artist.name` gives `album: [:artist]`).
 
   ## Absolute URL
 

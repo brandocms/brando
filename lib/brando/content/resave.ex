@@ -506,7 +506,8 @@ defmodule Brando.Content.Resave do
     context = blueprint.__modules__().context
     singular = blueprint.__naming__().singular
     plural = blueprint.__naming__().plural
-    preloads = Brando.Blueprint.preloads_for(blueprint)
+    # The identifier names each entry in the output
+    preloads = Brando.Blueprint.preloads_for(blueprint) ++ blueprint.__identifier_preloads__()
     {:ok, entries} = apply(context, :"list_#{plural}", [%{order: "asc id", preload: preloads}])
 
     info.([:green, "\n==> Resaving #{singular} entries\n"])
