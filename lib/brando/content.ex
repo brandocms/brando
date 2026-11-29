@@ -1061,7 +1061,7 @@ defmodule Brando.Content do
     with {:ok, :has_identifier} <- has_identifier(module),
          {:ok, :persist_identifier} <- persist_identifier(module),
          false <- soft_deleted(entry) do
-      new_identifier = module.__identifier__(entry)
+      new_identifier = render_identifier(module, entry)
       changeset = Ecto.Changeset.change(new_identifier)
 
       insert_opts = [
@@ -1083,6 +1083,26 @@ defmodule Brando.Content do
   defp soft_deleted(_), do: false
 
   @doc """
+  Renders the identifier of `module`'s `entry` with the associations it reads
+  (`__identifier_preloads__/0`) loaded where the entry lives, as the form does.
+  One the entry has loaded is kept: a save that moves a `belongs_to` unloads
+  it. The entry the caller holds is not changed.
+  """
+  def render_identifier(module, entry) do
+    case module.__identifier_preloads__() do
+      [] -> module.__identifier__(entry)
+      preloads -> module.__identifier__(Brando.Repo.preload(entry, preloads, prefix_opts(entry)))
+    end
+  end
+
+  defp prefix_opts(entry) do
+    case Ecto.get_meta(entry, :prefix) do
+      nil -> []
+      prefix -> [prefix: prefix]
+    end
+  end
+
+  @doc """
   Updates the identifier of `module`'s `entry` from the entry, or creates it.
   When the entry's link destination changes, the stored links to it are
   rewritten (`Brando.Content.Blocks.update_identifier_links_in_rich_text_fields/3`).
@@ -1097,7 +1117,7 @@ defmodule Brando.Content do
     with {:ok, :has_identifier} <- has_identifier(module),
          {:ok, :persist_identifier} <- persist_identifier(module),
          {:ok, identifier} <- get_identifier(module, entry) do
-      new_identifier = module.__identifier__(entry)
+      new_identifier = render_identifier(module, entry)
       language = new_identifier.language && to_string(new_identifier.language)
 
       updated_identifier_data = %{

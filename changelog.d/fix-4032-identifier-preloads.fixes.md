@@ -1,0 +1,1 @@
+- Creating, updating or deleting an entry through its context (or with `Brando.Test.insert_entry/2`) no longer raises when its `identifier` reads an association: the associations it reads are loaded before it renders.
