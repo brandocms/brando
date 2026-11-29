@@ -110,6 +110,7 @@ defmodule Brando.Blueprint.ListingComponentsTest do
           actions: [%{event: "create_fragment", label: "Create fragment", confirm: confirm, visible: nil}]
         },
         schema: Page,
+        editor?: true,
         content_language: "en"
       })
     end

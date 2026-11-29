@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   # prop selected_rows, :list
   # prop listing, :any
   # prop permanent_delete?, :boolean (the listing offers Delete permanently)
+  # prop editor?, :boolean (the schema has an editor: `Brando.Blueprint.admin_editor?/1`)
   # prop schema, :any
   # prop click_event, :string, required: true
   # prop sortable?, :boolean
@@ -78,12 +79,13 @@ defmodule BrandoAdmin.Components.Content.List.Row do
           />
         <% end %>
         <.alternates :if={@alternates?} entry={@entry} target={@myself} schema={@schema} />
-        <.translation_status entry={@entry} schema={@schema} />
+        <.translation_status entry={@entry} schema={@schema} editor?={@editor?} />
         <.creator :if={@creator?} entry={@entry} soft_delete?={@soft_delete?} />
         <.entry_menu
           schema={@schema}
           content_language={@content_language}
           entry={@entry}
+          editor?={@editor?}
           listing={@listing}
           permanent_delete?={@permanent_delete?}
           current_user={assigns[:current_user]}
@@ -107,6 +109,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
             :key={child_entry.id}
             entry={child_entry}
             schema={@schema}
+            editor?={@editor?}
             target={@myself}
             content_language={@content_language}
             child_listing={@listing.child_listings}
@@ -123,6 +126,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
           parent_listing={@listing}
           permanent_delete?={@permanent_delete?}
           schema={@schema}
+          editor?={@editor?}
           content_language={@content_language}
           current_user={assigns[:current_user]}
         />
@@ -274,6 +278,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   attr :schema, :atom
   attr :content_language, :string
   attr :entry, :map
+  attr :editor?, :boolean, required: true, doc: "the schema has an editor to open the entry in"
   attr :listing, :map
   attr :permanent_delete?, :boolean, default: false, doc: "the listing offers Delete permanently"
   attr :current_user, :any, default: nil
@@ -295,12 +300,16 @@ defmodule BrandoAdmin.Components.Content.List.Row do
     # offer "Create translation" instead, the same as the form.
     synchronized? = Brando.Translations.synchronized?(assigns.schema)
 
+    # Copies to another language open in the new version's form, so a schema
+    # with no editor offers none.
     duplicate_langs? =
-      default_actions? && assigns.schema.has_trait(Brando.Trait.Translatable) && has_duplicate_fn? &&
+      default_actions? && assigns.editor? && assigns.schema.has_trait(Brando.Trait.Translatable) && has_duplicate_fn? &&
         Enum.count(Brando.Languages.languages()) > 1 && not synchronized?
 
     {translation_source_id, translation_langs} =
-      if synchronized? and has_duplicate_fn?, do: translation_targets(assigns.entry), else: {nil, []}
+      if synchronized? and has_duplicate_fn? and assigns.editor?,
+        do: translation_targets(assigns.entry),
+        else: {nil, []}
 
     ai_configured? = Brando.AI.configured?()
 
@@ -325,7 +334,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
     <CircleDropdown.render id={@id}>
       <%= if @default_actions? do %>
         <.action_button
-          :if={BrandoAdmin.Authorization.allowed?(:update, @entry)}
+          :if={@editor? && BrandoAdmin.Authorization.allowed?(:update, @entry)}
           id={"action_#{@listing.name}_edit_entry_#{@entry.id}"}
           entry_id={@entry.id}
           language={@language}
@@ -641,10 +650,12 @@ defmodule BrandoAdmin.Components.Content.List.Row do
 
   attr :entry, :map, required: true
   attr :schema, :atom, required: true
+  attr :editor?, :boolean, required: true, doc: "the schema has an editor to link the versions to"
 
   @doc """
   The language versions of a synchronized translation group and their open
-  work (`Brando.Translations.listing_status/2`), each linking to its entry.
+  work (`Brando.Translations.listing_status/2`), each linking to its entry
+  when the schema has an editor.
   """
   def translation_status(assigns) do
     assigns = assign(assigns, :versions, Map.get(assigns.entry, :translation_status))
@@ -654,16 +665,30 @@ defmodule BrandoAdmin.Components.Content.List.Row do
       <ul aria-label={gettext("Language versions")}>
         <li :for={version <- @versions}>
           <.link
+            :if={@editor?}
             navigate={@schema.__admin_route__(:update, [version.entry_id])}
             class={["listing-translation", "is-#{translation_state(version)}", version.entry_id == @entry.id && "is-current"]}
             title={translation_summary(version, :full)}
           >
-            <span class="listing-translation-language">{String.upcase(version.language)}</span>
-            <span class="listing-translation-state">{translation_summary(version, :short)}</span>
+            <.translation_version version={version} />
           </.link>
+          <span
+            :if={!@editor?}
+            class={["listing-translation", "is-#{translation_state(version)}", version.entry_id == @entry.id && "is-current"]}
+            title={translation_summary(version, :full)}
+          >
+            <.translation_version version={version} />
+          </span>
         </li>
       </ul>
     </div>
+    """
+  end
+
+  defp translation_version(assigns) do
+    ~H"""
+    <span class="listing-translation-language">{String.upcase(@version.language)}</span>
+    <span class="listing-translation-state">{translation_summary(@version, :short)}</span>
     """
   end
 
@@ -910,11 +935,12 @@ defmodule BrandoAdmin.Components.Content.List.Row do
         />
       <% end %>
       <.alternates :if={@alternates?} entry={@entry} target={@target} schema={@schema} />
-      <.translation_status entry={@entry} schema={@schema} />
+      <.translation_status entry={@entry} schema={@schema} editor?={@editor?} />
       <.creator :if={@creator?} entry={@entry} soft_delete?={@soft_delete?} />
       <.entry_menu
         schema={@schema}
         entry={@entry}
+        editor?={@editor?}
         content_language={@content_language}
         listing={@listing}
         permanent_delete?={@permanent_delete?}
@@ -959,6 +985,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   attr :child_listing, :map, required: true
   attr :parent_listing, :map, required: true
   attr :schema, :atom, required: true
+  attr :editor?, :boolean, required: true
   attr :content_language, :string
   attr :current_user, :any, default: nil
   attr :listing, :any, default: nil, doc: "the child listing, when not the schema's own by name (its DOM ids)"
@@ -993,6 +1020,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
         listing={@listing}
         permanent_delete?={@permanent_delete?}
         schema={@schema}
+        editor?={@editor?}
         content_language={@content_language}
         current_user={@current_user}
       />
@@ -1029,6 +1057,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   attr :listing, :map, required: true
   attr :permanent_delete?, :boolean, default: false
   attr :schema, :atom, required: true
+  attr :editor?, :boolean, required: true
   attr :content_language, :string
   attr :current_user, :any, default: nil
 
@@ -1049,6 +1078,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
       <.entry_menu
         schema={@schema}
         entry={@entry}
+        editor?={@editor?}
         content_language={@content_language}
         listing={@listing}
         permanent_delete?={@permanent_delete?}
@@ -1072,9 +1102,11 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   # one of its child rows', which send their events here: never a schema the
   # client names.
   def handle_event("update_entry", %{"entry_id" => entry_id} = params, socket) do
-    case shown_entry(socket, params["parent_id"]) do
-      nil -> {:noreply, socket}
-      entry -> {:noreply, push_navigate(socket, to: entry.__struct__.__admin_route__(:update, [entry_id]))}
+    with %{__struct__: schema} <- shown_entry(socket, params["parent_id"]),
+         true <- Brando.Blueprint.admin_editor?(schema) do
+      {:noreply, push_navigate(socket, to: schema.__admin_route__(:update, [entry_id]))}
+    else
+      _ -> {:noreply, socket}
     end
   end
 

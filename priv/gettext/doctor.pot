@@ -2061,7 +2061,7 @@ msgstr ""
 
 #: lib/brando/doctor/checks/admin_routes.ex
 #, elixir-autogen, elixir-format
-msgid "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews). Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
+msgid "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews), or remove the Blueprint's forms block if the schema is not edited in a Blueprint form. Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
 msgstr ""
 
 #: lib/brando/doctor/checks/configuration.ex

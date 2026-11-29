@@ -450,6 +450,7 @@ defmodule BrandoAdmin.Components.Content.List do
       |> assign_new(:status?, fn -> schema.has_trait(Status) end)
       |> assign_new(:alternates?, fn -> alternates_button?(schema) end)
       |> assign_new(:creator?, fn -> schema.has_trait(Creator) end)
+      |> assign_new(:editor?, fn -> Brando.Blueprint.admin_editor?(schema) end)
       |> assign_new(:listing, fn ->
         listing_name = Map.get(assigns, :listing, :default)
         listing = Enum.find(listings, &(&1.name == listing_name))
@@ -584,7 +585,7 @@ defmodule BrandoAdmin.Components.Content.List do
   defp only_match(socket, params, query) do
     with false <- String.trim(query) == "",
          {_, %{entries: [entry], pagination_meta: %{total_entries: 1}}} <- list_entries(socket, params),
-         true <- Brando.Blueprint.admin_editor?(entry.__struct__),
+         true <- socket.assigns.editor?,
          :ok <- Brando.Authorization.Boundary.authorize(socket.assigns.current_user, :update, entry) do
       entry
     else

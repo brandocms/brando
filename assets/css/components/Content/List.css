@@ -660,6 +660,11 @@
           transform: translate(6px, 1px);
         }
       }
+
+      /* `update_link` for a schema with no editor */
+      &:is(span):after {
+        content: none;
+      }
     }
 
     &.phx-click-loading {

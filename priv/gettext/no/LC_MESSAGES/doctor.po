@@ -2062,8 +2062,8 @@ msgstr "robots.txt"
 
 #: lib/brando/doctor/checks/admin_routes.ex
 #, elixir-autogen, elixir-format
-msgid "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews). Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
-msgstr "rut hvert skjemas FormLive som live \"/<plural>/create\", <Name>FormLive, :create og live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 gjør om genererte Create/Update-LiveViews). Skjemaer med samme entallsnavn trenger rutene sine i et scope med as: og samme router_scope på sine Blueprints"
+msgid "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews), or remove the Blueprint's forms block if the schema is not edited in a Blueprint form. Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
+msgstr "rut hvert skjemas FormLive som live \"/<plural>/create\", <Name>FormLive, :create og live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 gjør om genererte Create/Update-LiveViews), eller fjern forms-blokken i Blueprinten hvis oppføringene ikke redigeres i et Blueprint-form. Skjemaer med samme entallsnavn trenger rutene sine i et scope med as: og samme router_scope på sine Blueprints"
 
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format

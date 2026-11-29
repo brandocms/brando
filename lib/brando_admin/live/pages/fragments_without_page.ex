@@ -83,6 +83,7 @@ defmodule BrandoAdmin.Pages.FragmentsWithoutPage do
               listing={@listings.chips}
               parent_listing={@listings.page}
               schema={@schema}
+              editor?={Brando.Blueprint.admin_editor?(@schema)}
               content_language={@content_language}
               current_user={@current_user}
             />

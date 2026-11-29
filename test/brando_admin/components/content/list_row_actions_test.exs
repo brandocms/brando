@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Content.ListRowActionsTest do
           schema: Page,
           content_language: "no",
           entry: %Page{id: 1, language: :no},
+          editor?: true,
           listing: listing,
           current_user: nil,
           __changed__: %{}

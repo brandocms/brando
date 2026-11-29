@@ -1,12 +1,17 @@
 defmodule Brando.Doctor.Checks.AdminRoutes do
   @moduledoc """
   The router helper Blueprints link to their editor with. For every
-  application Blueprint with an admin listing or form route, the router
-  defines the helper its
+  application Blueprint with an admin route that declares a form (a `forms`
+  block) or has a `:form` LiveView routed, the router defines the helper its
   `__admin_route__(:update, [id])` calls: `admin_<singular>_form_path` with
   `:update`, or `admin_<scope>_<singular>_form_path` with
   `router_scope: :<scope>`. Listing rows, search, the dashboard and the
   command palette link through it, and a listing whose rows cannot crashes.
+
+  A schema routed only as a listing whose Blueprint declares no form has no
+  editor by design and passes: `Brando.Blueprint.admin_editor?/1` is false
+  for it, and the admin screens show its entries without a link to an
+  editor.
   """
   use Brando.Doctor.Check
   use Gettext, backend: Brando.Gettext
@@ -36,10 +41,13 @@ defmodule Brando.Doctor.Checks.AdminRoutes do
   `{:admin_project_form_path, :update}`.
   """
   def missing_routes(routes) do
-    routes
-    |> Enum.flat_map(&admin_resource/1)
+    resources = routes |> Enum.flat_map(&admin_resource/1) |> Enum.uniq()
+    form_routed = for {:form, schema} <- resources, do: schema
+
+    resources
+    |> Enum.map(&elem(&1, 1))
     |> Enum.uniq()
-    |> Enum.filter(&application_blueprint?/1)
+    |> Enum.filter(&(application_blueprint?(&1) and (&1 in form_routed or &1.__forms__() != [])))
     |> Enum.map(
       &{&1, Enum.reject(needed(&1), fn {helper, action} -> Blueprint.route_defined?(routes, helper, action) end)}
     )
@@ -50,7 +58,7 @@ defmodule Brando.Doctor.Checks.AdminRoutes do
   defp admin_resource(%{metadata: %{phoenix_live_view: {view, _action, _opts, _extra}}}) do
     if Code.ensure_loaded?(view) and function_exported?(view, :__authorization_resource__, 0) do
       case view.__authorization_resource__() do
-        {kind, schema} when kind in [:form, :listing] and is_atom(schema) -> [schema]
+        {kind, schema} when kind in [:form, :listing] and is_atom(schema) -> [{kind, schema}]
         _other -> []
       end
     else
@@ -82,7 +90,7 @@ defmodule Brando.Doctor.Checks.AdminRoutes do
       fix:
         dgettext(
           "doctor",
-          "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews). Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
+          "route each schema's FormLive as live \"/<plural>/create\", <Name>FormLive, :create and live \"/<plural>/update/:entry_id\", <Name>FormLive, :update (mix brando.migrate54 converts generated Create/Update LiveViews), or remove the Blueprint's forms block if the schema is not edited in a Blueprint form. Schemas sharing a singular need their routes in a scope with as: and the same router_scope on their Blueprints"
         ),
       items:
         Enum.map(missing, fn {schema, helpers} ->
