@@ -532,7 +532,8 @@ defmodule Brando.Blueprint.Forms.Verifier do
   end
 
   defp subform_control_message(module, %{name: name, type: type}, missing) do
-    options = Enum.map_join(subform_control_options(missing, name), ", ", fn {key, value} -> "#{key}: #{inspect(value)}" end)
+    options =
+      Enum.map_join(subform_control_options(missing, name), ", ", fn {key, value} -> "#{key}: #{inspect(value)}" end)
 
     lost =
       Enum.map_join(missing, " or ", fn

@@ -232,7 +232,8 @@ if Code.ensure_loaded?(Igniter) do
     defp append({:relation, meta, [name, type, {:__block__, list_meta, [list]}]}, options),
       do: {:relation, meta, [name, type, {:__block__, list_meta, [list ++ pairs(options)]}]}
 
-    defp append({:relation, meta, [name, type, list]}, options), do: {:relation, meta, [name, type, list ++ pairs(options)]}
+    defp append({:relation, meta, [name, type, list]}, options),
+      do: {:relation, meta, [name, type, list ++ pairs(options)]}
 
     defp pairs(options) do
       for {key, value} <- options, do: {{:__block__, [format: :keyword], [key]}, {:__block__, [], [value]}}
@@ -308,7 +309,9 @@ if Code.ensure_loaded?(Igniter) do
     defp sequenced?(zipper) do
       zipper
       |> declarations(:trait, [1, 2])
-      |> Enum.any?(&(CodeFunction.argument_equals?(&1, 0, :sequenced) or CodeFunction.argument_equals?(&1, 0, Brando.Trait.Sequenced)))
+      |> Enum.any?(
+        &(CodeFunction.argument_equals?(&1, 0, :sequenced) or CodeFunction.argument_equals?(&1, 0, Brando.Trait.Sequenced))
+      )
     end
 
     defp warn_unreadable(igniter, []), do: igniter

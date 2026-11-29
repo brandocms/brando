@@ -173,7 +173,12 @@ defmodule Mix.Tasks.Brando.Migrate55SubformControlsTest do
 
     subforms =
       Enum.join(
-        [many(:covers, "  style {:transformer, :cover}\n"), many(:vars, "  component :page_vars\n"), many(:notes), many(:links)],
+        [
+          many(:covers, "  style {:transformer, :cover}\n"),
+          many(:vars, "  component :page_vars\n"),
+          many(:notes),
+          many(:links)
+        ],
         "\n"
       )
 
