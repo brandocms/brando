@@ -716,6 +716,20 @@ defmodule Brando.MetaRenderTest do
       assert tags(html, "og:image:height") == ["630"]
     end
 
+    test "an image URL's type comes from its path, and an unknown extension gives no type", %{identity: identity} do
+      put_custom_metas(identity, [%{key: "og:image", value: "https://cdn.example/share.jpg?v=2"}])
+
+      assert tags(render_head(%Plug.Conn{assigns: %{language: "en"}}), "og:image:type") == ["image/jpeg"]
+
+      unknown_html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:image", "https://cdn.example/share")
+        |> render_head()
+
+      assert tags(unknown_html, "og:image") == ["https://cdn.example/share"]
+      refute unknown_html =~ "og:image:type"
+    end
+
     test "og:see_also keeps every value: the page's, the identity's links and a custom meta", %{identity: identity} do
       put_custom_metas(identity, [%{key: "og:see_also", value: "https://example.com/press"}], @links)
 

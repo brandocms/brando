@@ -235,17 +235,10 @@ defmodule Brando.Meta.HTML do
       (String.contains?(meta_image, "://") && meta_image) ||
         Utils.hostname(meta_image)
 
-    type =
-      meta_image
-      |> Path.extname()
-      |> String.replace(".", "")
-      |> String.downcase()
-      |> MIME.type()
-
     conn
     |> put_meta_if_missing("image", img)
     |> put_meta("og:image", img, replace: true)
-    |> put_meta_if_missing("og:image:type", type)
+    |> put_present_meta_if_missing("og:image:type", image_type(meta_image))
   end
 
   defp put_meta_image(conn, meta_image) when is_map(meta_image) do
@@ -253,19 +246,24 @@ defmodule Brando.Meta.HTML do
     img_src = Utils.img_url(meta_image, :largest, prefix: Utils.media_url())
     img = Utils.hostname(img_src)
 
-    type =
-      meta_image.path
-      |> Path.extname()
-      |> String.replace(".", "")
-      |> String.downcase()
-      |> MIME.type()
-
     conn
     |> put_meta_if_missing("image", img)
     |> put_meta("og:image", img, replace: true)
-    |> put_meta_if_missing("og:image:type", type)
+    |> put_present_meta_if_missing("og:image:type", image_type(meta_image.path))
     |> put_meta_if_missing("og:image:width", meta_image.width)
     |> put_meta_if_missing("og:image:height", meta_image.height)
+  end
+
+  # The type from the extension of the URL's path, so a query string is
+  # left out; an extension MIME does not know gives no type.
+  defp image_type(url) do
+    extension =
+      (URI.parse(url).path || "")
+      |> Path.extname()
+      |> String.trim_leading(".")
+      |> String.downcase()
+
+    if MIME.has_type?(extension), do: MIME.type(extension)
   end
 
   @doc """
