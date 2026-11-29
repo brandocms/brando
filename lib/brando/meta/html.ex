@@ -159,19 +159,30 @@ defmodule Brando.Meta.HTML do
   # fallbacks, which only fill a key still missing. A key the page set keeps
   # the page's value, and a key a custom meta sets gets no fallback, so each
   # key has one tag. A blank custom meta counts as not set.
+  #
+  # `image`, `og:image` and its `og:image:*` details describe one image and
+  # come from one source: the page's image, else the identity's custom
+  # `og:image` with the details written beside it, else the fallback image.
   defp put_custom_metas(%{assigns: %{language: language}} = conn) do
     page_keys = conn |> get_meta() |> MapSet.new(fn {key, _value} -> key end)
 
     case Cache.Identity.get(language) do
       %{metas: metas} when is_list(metas) ->
+        metas = Enum.reject(metas, &blank?(&1.value))
+        image_source? = "og:image" not in page_keys and Enum.any?(metas, &(&1.key == "og:image"))
+
         metas
-        |> Enum.reject(&(blank?(&1.value) or (&1.key in page_keys and &1.key not in @additive_metas)))
+        |> Enum.reject(fn %{key: key} ->
+          (key in page_keys and key not in @additive_metas) or (image_meta?(key) and not image_source?)
+        end)
         |> Enum.reduce(conn, &put_meta(&2, &1.key, &1.value))
 
       _ ->
         conn
     end
   end
+
+  defp image_meta?(key), do: key in ["image", "og:image"] or String.starts_with?(key, "og:image:")
 
   # The canonical URL, or the page's own; a page without a URL (the 404
   # page) has none
@@ -216,7 +227,7 @@ defmodule Brando.Meta.HTML do
 
   # `og:image` is the page's, else a custom meta's, else the SEO fallback
   # image. `image` and the type and dimensions describe that image, unless
-  # the page or a custom meta set them.
+  # its source set them (see `put_custom_metas/1`).
   defp put_meta_image(conn, nil), do: conn
 
   defp put_meta_image(conn, meta_image) when is_binary(meta_image) do

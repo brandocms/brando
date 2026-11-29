@@ -139,8 +139,13 @@ falls back to the SEO description, and `og:description` to whatever
 Each key has one tag: the page's value (the controller's `put_meta`, the
 schema's), else the identity's custom metadata for that key, else Brando's
 fallback. `og:see_also` is a list and keeps every value: the page's, the
-identity's links and its custom metadata. A custom `og:image` takes the
-fallback image's place, and `image` and `og:image:type` follow it. A custom
+identity's links and its custom metadata. `image`, `og:image` and the
+`og:image:*` details describe one image and come from one source: the page's
+image, else a custom `og:image` with the details written beside it, else the
+fallback image. A page with an image takes none of the custom image keys, and
+without a custom `og:image` the custom details are left out too. Brando fills
+in `image` and `og:image:type` (from the file extension) when the source left
+them out, and the dimensions only for an image record. A custom
 `robots` value joins the entry's snippet limits in one tag, as the page's
 would. `og:*` keys use `property`; other
 keys use `name`. Image records are turned into absolute image URLs with type and

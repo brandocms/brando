@@ -624,6 +624,98 @@ defmodule Brando.MetaRenderTest do
       refute html =~ "og:image:height"
     end
 
+    test "a page image keeps its own details over the identity's custom image metas", %{identity: identity} do
+      put_custom_metas(identity, [
+        %{key: "og:image", value: "https://example.com/share.jpg"},
+        %{key: "og:image:width", value: "1200"},
+        %{key: "og:image:height", value: "630"},
+        %{key: "og:image:type", value: "image/png"},
+        %{key: "image", value: "https://example.com/share.jpg"}
+      ])
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:image", @img)
+        |> render_head()
+
+      [page_image] = tags(html, "og:image")
+      assert page_image =~ "20ri181teifg.jpg"
+      assert tags(html, "image") == [page_image]
+      assert tags(html, "twitter:image") == [page_image]
+      assert tags(html, "og:image:width") == ["1900"]
+      assert tags(html, "og:image:height") == ["933"]
+      assert tags(html, "og:image:type") == ["image/jpeg"]
+    end
+
+    test "a page image takes none of the identity's custom image details", %{identity: identity} do
+      put_custom_metas(identity, [
+        %{key: "og:image:width", value: "1200"},
+        %{key: "og:image:height", value: "630"}
+      ])
+
+      record_html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:image", @img)
+        |> render_head()
+
+      assert tags(record_html, "og:image:width") == ["1900"]
+      assert tags(record_html, "og:image:height") == ["933"]
+
+      url_html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:image", "https://test.com/entry.jpg")
+        |> render_head()
+
+      assert tags(url_html, "og:image") == ["https://test.com/entry.jpg"]
+      refute url_html =~ "og:image:width"
+      refute url_html =~ "og:image:height"
+    end
+
+    test "without a custom og:image, custom image details stand back for the fallback image's", %{
+      identity: identity
+    } do
+      preserve_cache([:seo])
+      u0 = Factory.insert(:random_user)
+      {:ok, meta_img} = Brando.Images.create_image(@img, u0)
+      {:ok, seo} = Brando.Sites.get_seo(%{matches: %{language: "en"}})
+      Brando.Sites.update_seo(seo, %{fallback_meta_image_id: meta_img.id}, :system)
+
+      put_custom_metas(identity, [
+        %{key: "image", value: "https://example.com/share.jpg"},
+        %{key: "og:image:width", value: "1200"}
+      ])
+
+      html = render_head(%Plug.Conn{assigns: %{language: "en"}})
+
+      [fallback_image] = tags(html, "og:image")
+      assert tags(html, "image") == [fallback_image]
+      assert tags(html, "og:image:width") == ["1900"]
+    end
+
+    test "without a page image, a custom og:image keeps its own details, not the fallback image's", %{
+      identity: identity
+    } do
+      preserve_cache([:seo])
+      u0 = Factory.insert(:random_user)
+      {:ok, meta_img} = Brando.Images.create_image(@img, u0)
+      {:ok, seo} = Brando.Sites.get_seo(%{matches: %{language: "en"}})
+      Brando.Sites.update_seo(seo, %{fallback_meta_image_id: meta_img.id}, :system)
+
+      put_custom_metas(identity, [
+        %{key: "og:image", value: "https://example.com/share.jpg"},
+        %{key: "og:image:width", value: "1200"},
+        %{key: "og:image:height", value: "630"}
+      ])
+
+      html = render_head(%Plug.Conn{assigns: %{language: "en"}})
+
+      assert tags(html, "og:image") == ["https://example.com/share.jpg"]
+      assert tags(html, "image") == ["https://example.com/share.jpg"]
+      assert tags(html, "og:image:type") == ["image/jpeg"]
+      assert tags(html, "og:image:width") == ["1200"]
+      assert tags(html, "og:image:height") == ["630"]
+    end
+
     test "og:see_also keeps every value: the page's, the identity's links and a custom meta", %{identity: identity} do
       put_custom_metas(identity, [%{key: "og:see_also", value: "https://example.com/press"}], @links)
 
