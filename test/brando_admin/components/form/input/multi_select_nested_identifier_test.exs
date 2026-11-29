@@ -28,7 +28,12 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectNestedIdentifierTest do
           id: 1,
           title: "Mix",
           playlist_tracks: [
-            loaded(%PlaylistTrack{id: 7, playlist_id: 1, track_id: offered_id, track: Brando.Repo.get!(Track, offered_id)}),
+            loaded(%PlaylistTrack{
+              id: 7,
+              playlist_id: 1,
+              track_id: offered_id,
+              track: Brando.Repo.get!(Track, offered_id)
+            }),
             loaded(%PlaylistTrack{id: 9, playlist_id: 1, track_id: gone_id, track: Brando.Repo.get!(Track, gone_id)})
           ]
         })
