@@ -149,7 +149,7 @@ defmodule Brando.Vite do
 
   `override` is the value in Phoenix's environment: `"1"` or `"true"` gives
   `"1"`, `"0"` or `"false"` gives `"0"`. Otherwise `brando_scm`, the SCM Mix
-  resolved the `:brando` dependency with, decides: `"1"` for `Mix.SCM.Path`
+  resolved the `:brando` dependency with, decides: `"1"` for Mix's path SCM
   (a `path:` dependency, or one from the umbrella), `"0"` for anything else.
 
       iex> Brando.Vite.yalc_follow(nil, Mix.SCM.Path)
