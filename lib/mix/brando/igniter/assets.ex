@@ -267,8 +267,9 @@ if Code.ensure_loaded?(Igniter) do
       Templates.manifest()
       |> Enum.filter(fn {_format, _source, target} -> String.starts_with?(target, "assets/backend/") end)
       |> Enum.reduce(igniter, &upgrade_asset(&1, &2, project))
-      |> move_pnpm_settings()
+      |> move_pnpm_settings(not Igniter.exists?(igniter, @backend_workspace))
       |> notice_workspace_gaps(@backend_workspace)
+      |> notice_legacy_build_lists()
       |> remove_files(@retired_backend_files ++ @legacy_backend_lockfiles)
       |> retire_backend_public()
       |> retire_legacy_europa_files()
@@ -558,14 +559,15 @@ if Code.ensure_loaded?(Igniter) do
     # pnpm 11 reads its settings from pnpm-workspace.yaml only. The settings
     # of package.json's `pnpm` field that have a place there move into it,
     # beside what the file already sets; the rest stay, named in a notice.
-    defp move_pnpm_settings(igniter) do
+    # `created?`: this run wrote pnpm-workspace.yaml from the template.
+    defp move_pnpm_settings(igniter, created?) do
       {igniter, contents} = read_file(igniter, @backend_package)
 
       with {:ok, %{"pnpm" => pnpm} = package} when is_map(pnpm) <- Jason.decode(contents),
-           {[_ | _] = moved, settings, unmapped} <- workspace_settings(pnpm) do
+           {[_ | _] = moved, settings, conflicts, unmapped} <- workspace_settings(pnpm) do
         package = if unmapped == %{}, do: Map.delete(package, "pnpm"), else: Map.put(package, "pnpm", unmapped)
         {igniter, workspace} = read_file(igniter, @backend_workspace)
-        {workspace, kept} = merge_workspace(workspace, settings)
+        {workspace, kept} = merge_workspace(workspace, settings, created?)
 
         igniter
         |> replace_file(@backend_package, encode_package(package, [contents]))
@@ -576,42 +578,64 @@ if Code.ensure_loaded?(Igniter) do
 
         #{Enum.map_join(moved, "\n", fn {from, to} -> "    #{from} → #{to}" end)}
         """)
+        |> notice_build_conflicts(conflicts)
         |> notice_kept_workspace_settings(kept)
         |> notice_unmapped_pnpm_settings(unmapped)
       else
-        {[], _settings, unmapped} -> notice_unmapped_pnpm_settings(igniter, unmapped)
+        {[], _settings, _conflicts, unmapped} -> notice_unmapped_pnpm_settings(igniter, unmapped)
         _ -> igniter
       end
     end
 
     # Where pnpm-workspace.yaml takes each setting of package.json's `pnpm`
-    # field (https://pnpm.io/settings): the build-script lists become
-    # `allowBuilds` entries, two settings are renamed, these keep their name.
+    # field (https://pnpm.io/settings): `allowBuilds` and the build-script
+    # lists become `allowBuilds` entries, two settings are renamed, these keep
+    # their name.
     @same_pnpm_settings ~w(overrides packageExtensions peerDependencyRules allowedDeprecatedVersions
                            patchedDependencies allowUnusedPatches requiredScripts supportedArchitectures
                            ignoredOptionalDependencies)
-    @build_lists [{"onlyBuiltDependencies", true}, {"neverBuiltDependencies", false}, {"ignoredBuiltDependencies", false}]
+    # Each list with the `allowBuilds` value its packages take, in the order
+    # a package in several is settled: not building wins.
+    @build_lists [{"neverBuiltDependencies", false}, {"ignoredBuiltDependencies", false}, {"onlyBuiltDependencies", true}]
 
     # The moved keys, each with where it went; the workspace settings, as
-    # `{key, value}`; and the field's settings with no place there.
+    # `{key, value}`; the packages with contradicting build choices; and the
+    # field's settings with no place there.
     defp workspace_settings(pnpm) do
+      explicit = if entries?(pnpm["allowBuilds"]), do: [{"allowBuilds", pnpm["allowBuilds"]}], else: []
       build_lists = for {key, allowed} <- @build_lists, names?(pnpm[key]), do: {key, allowed}
-
-      builds =
-        build_lists
-        |> Enum.flat_map(fn {key, allowed} -> Enum.map(pnpm[key], &{&1, allowed}) end)
-        |> Enum.reverse()
-        |> Map.new()
+      lists = Enum.map(build_lists, fn {key, allowed} -> {key, Map.new(pnpm[key], &{&1, allowed})} end)
+      {builds, conflicts} = build_choices(explicit ++ lists)
 
       renamed = for {key, value} <- Enum.sort(pnpm), setting = workspace_setting(key, value), do: {key, setting}
 
       moved =
-        Enum.map(build_lists, fn {key, allowed} -> {key, "allowBuilds (#{allowed})"} end) ++
+        Enum.map(explicit, fn {key, _builds} -> {key, "allowBuilds"} end) ++
+          Enum.map(build_lists, fn {key, allowed} -> {key, "allowBuilds (#{allowed})"} end) ++
           Enum.map(renamed, fn {key, {to, _value}} -> {key, to} end)
 
       settings = if(builds == %{}, do: [], else: [{"allowBuilds", builds}]) ++ Enum.map(renamed, &elem(&1, 1))
 
-      {moved, settings, Map.drop(pnpm, Enum.map(moved, &elem(&1, 0)))}
+      {moved, settings, conflicts, Map.drop(pnpm, Enum.map(moved, &elem(&1, 0)))}
+    end
+
+    # One `allowBuilds` value per package from `{source, %{name => value}}`
+    # pairs: the first source's. A package a later source gives another value
+    # is a conflict, `{name, value, source, [{dropped value, its source}]}`.
+    defp build_choices(sources) do
+      groups =
+        Enum.group_by(
+          for({source, entries} <- sources, {name, value} <- entries, do: {name, value, source}),
+          &elem(&1, 0)
+        )
+
+      conflicts =
+        for {name, [{_name, value, source} | rest]} <- Enum.sort(groups),
+            dropped = for({_name, other, from} <- rest, other != value, do: {other, from}),
+            dropped != [],
+            do: {name, value, source, dropped}
+
+      {Map.new(groups, fn {name, [{_name, value, _source} | _rest]} -> {name, value} end), conflicts}
     end
 
     defp names?(value), do: is_list(value) and Enum.all?(value, &is_binary/1)
@@ -627,28 +651,34 @@ if Code.ensure_loaded?(Igniter) do
     defp workspace_setting(_key, _value), do: nil
 
     # Each setting the file lacks is added at its end. One it has as a block
-    # of `name: value` entries gains the entries it lacks, and an entry the
-    # template wrote takes the site's value; any other entry, and a setting
-    # written another way, is the file's own and stays as it is. Returns the
-    # file and the settings it kept, with the values that were not written.
-    defp merge_workspace(contents, settings) do
-      template = :copy |> Templates.contents(@backend_workspace) |> String.split("\n")
-
+    # of `name: value` entries gains the entries it lacks; an entry it has
+    # takes the site's value when this run wrote the file from the template
+    # (`created?`), and is the file's own otherwise. A setting written another
+    # way is the file's own too. Returns the file and the settings it kept,
+    # with the values that were not written.
+    defp merge_workspace(contents, settings, created?) do
       {lines, added, kept} =
-        Enum.reduce(settings, {String.split(contents, "\n"), [], []}, &merge_setting(&1, &2, template))
+        Enum.reduce(settings, {String.split(contents, "\n"), [], []}, &merge_setting(&1, &2, created?))
 
       {lines |> Enum.join("\n") |> append_settings(added), kept}
     end
 
-    defp merge_setting({key, value} = setting, {lines, added, kept}, template) do
-      index = Enum.find_index(lines, &Regex.match?(~r/^#{Regex.escape(key)}\s*:/, &1))
+    # A `name: value` line in a block, not a list item or a comment
+    @mapping_entry ~r/^\s+(?:'[^']*'|"[^"]*"|[^\s'"#-][^:#]*?)\s*:(\s|$)/
+
+    # A top-level key's line, the key bare or quoted, then `rest`
+    defp key_line(key, rest \\ ""), do: Regex.compile!(~S{^(['"]?)} <> Regex.escape(key) <> ~S"\1\s*:" <> rest)
+
+    defp merge_setting({key, value} = setting, {lines, added, kept}, created?) do
+      index = Enum.find_index(lines, &Regex.match?(key_line(key), &1))
 
       cond do
         is_nil(index) ->
           {lines, added ++ [setting], kept}
 
-        entries?(value) and Regex.match?(~r/^#{Regex.escape(key)}\s*:\s*(#.*)?$/, Enum.at(lines, index)) ->
-          {lines, own} = Enum.reduce(Enum.sort(value), {lines, %{}}, &merge_entry(&1, &2, index, template))
+        entries?(value) and Regex.match?(key_line(key, ~S"\s*(#.*)?$"), Enum.at(lines, index)) and
+            Enum.all?(block_entries(lines, index), fn {line, _offset} -> Regex.match?(@mapping_entry, line) end) ->
+          {lines, own} = Enum.reduce(Enum.sort(value), {lines, %{}}, &merge_entry(&1, &2, index, created?))
           {lines, added, if(own == %{}, do: kept, else: kept ++ [{key, own}])}
 
         true ->
@@ -671,7 +701,7 @@ if Code.ensure_loaded?(Igniter) do
     defp scalar?(value), do: not is_map(value) and not is_list(value)
 
     # One `name: value` entry into the block of the setting on line `index`
-    defp merge_entry({name, value}, {lines, own}, index, template) do
+    defp merge_entry({name, value}, {lines, own}, index, created?) do
       entries = block_entries(lines, index)
       line = entry_indent(entries) <> yaml_string(name) <> ": " <> yaml_scalar(value)
       pattern = ~r/^\s+(['"]?)#{Regex.escape(name)}\1\s*:\s*(.*?)\s*(?:\s#.*)?$/
@@ -686,7 +716,7 @@ if Code.ensure_loaded?(Igniter) do
 
           cond do
             unquote_yaml(text) == to_string(value) -> {lines, own}
-            entry in template -> {List.replace_at(lines, offset, line), own}
+            created? -> {List.replace_at(lines, offset, line), own}
             true -> {lines, Map.put(own, name, value)}
           end
       end
@@ -740,6 +770,23 @@ if Code.ensure_loaded?(Igniter) do
       """)
     end
 
+    defp notice_build_conflicts(igniter, []), do: igniter
+
+    defp notice_build_conflicts(igniter, conflicts) do
+      Igniter.add_notice(igniter, """
+      package.json's `pnpm` field made contradicting build choices for these packages. allowBuilds
+      takes one each: an allowBuilds entry wins over the build lists, and not building wins over
+      building. Check that each is the one you want:
+
+      #{Enum.map_join(conflicts, "\n", &("    " <> describe_build_conflict(&1)))}
+      """)
+    end
+
+    defp describe_build_conflict({name, value, source, dropped}) do
+      dropped = Enum.map_join(dropped, ", ", fn {other, from} -> "#{yaml_scalar(other)} from #{from}" end)
+      "#{yaml_string(name)}: #{yaml_scalar(value)} (#{source}; dropped #{dropped})"
+    end
+
     defp notice_unmapped_pnpm_settings(igniter, unmapped) when unmapped == %{}, do: igniter
 
     defp notice_unmapped_pnpm_settings(igniter, unmapped) do
@@ -770,10 +817,7 @@ if Code.ensure_loaded?(Igniter) do
       builds = setting(contents, "allowBuilds")
       exemptions = setting(contents, "minimumReleaseAgeExclude")
 
-      missing_builds =
-        Enum.reject(@workspace_builds[path], fn {name, _choice} ->
-          builds =~ ~r/(^|[\s{,])['"]?#{Regex.escape(name)}['"]?\s*:\s*(true|false)\b/
-        end)
+      missing_builds = Enum.reject(@workspace_builds[path], fn {name, _choice} -> build_choice?(builds, name) end)
 
       exempt? = exemptions =~ ~r/(^|[\s\[,-])['"]?@brandocms\/\*['"]?\s*([,\]]|$)/m
 
@@ -796,6 +840,58 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
+    defp build_choice?(builds, name),
+      do: builds =~ ~r/(^|[\s{,])['"]?#{Regex.escape(name)}['"]?\s*:\s*(true|false)\b/
+
+    # pnpm reads `allowBuilds` and ignores the build-script lists before it. A
+    # site's own file that still sets one is not rewritten: the notice names
+    # each, with the `allowBuilds` entries that replace it and that the file
+    # lacks.
+    defp notice_legacy_build_lists(igniter) do
+      {igniter, contents} = read_file(igniter, @backend_workspace)
+      lines = String.split(contents, "\n")
+      lists = for {key, allowed} <- @build_lists, Enum.any?(lines, &Regex.match?(key_line(key), &1)), do: {key, allowed}
+      builds = setting(contents, "allowBuilds")
+
+      missing =
+        for {key, allowed} <- Enum.reverse(lists),
+            name <- list_names(setting(contents, key)),
+            not build_choice?(builds, name),
+            into: %{},
+            do: {name, allowed}
+
+      keys = Enum.map_join(lists, ", ", &elem(&1, 0))
+
+      cond do
+        lists == [] ->
+          igniter
+
+        missing == %{} ->
+          Igniter.add_notice(igniter, """
+          #{@backend_workspace} sets #{keys}, which pnpm no longer reads: it reads allowBuilds, which has
+          an entry for each package already. Delete #{keys}.
+          """)
+
+        true ->
+          Igniter.add_notice(igniter, """
+          #{@backend_workspace} sets #{keys}, which pnpm no longer reads: it reads allowBuilds. Delete
+          #{keys}, and add the allowBuilds entries the file lacks in their place:
+
+          #{{"allowBuilds", missing} |> yaml_lines() |> Enum.map_join("\n", &("    " <> &1))}
+          """)
+      end
+    end
+
+    # The names of a list setting's value as `setting/2` gives it, in block or
+    # flow style
+    defp list_names(text) do
+      text
+      |> String.split(["\n", ","])
+      |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("[") |> String.trim_trailing("]") |> String.trim()))
+      |> Enum.map(&(&1 |> String.replace_prefix("-", "") |> String.trim() |> unquote_yaml()))
+      |> Enum.reject(&(&1 == ""))
+    end
+
     # A top-level setting's value as text, without comments: the rest of its
     # line (a flow collection, `{esbuild: true}`) and the indented lines under
     # it. Enough to find an entry; not a YAML parser.
@@ -803,14 +899,14 @@ if Code.ensure_loaded?(Igniter) do
       contents
       |> String.split("\n")
       |> Enum.map(&String.replace(&1, ~r/\s+#.*$|^#.*$/, ""))
-      |> Enum.drop_while(&(not String.match?(&1, ~r/^#{key}\s*:/)))
+      |> Enum.drop_while(&(not Regex.match?(key_line(key), &1)))
       |> case do
         [] ->
           ""
 
         [first | rest] ->
           block = Enum.take_while(rest, &(&1 == "" or String.match?(&1, ~r/^\s/)))
-          Enum.join([String.replace(first, ~r/^#{key}\s*:/, "") | block], "\n")
+          Enum.join([String.replace(first, key_line(key), "") | block], "\n")
       end
     end
 

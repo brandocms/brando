@@ -375,6 +375,74 @@ defmodule Mix.Brando.Igniter.AssetsTest do
                  "allowBuilds:\n  'esbuild': true\noverrides:\n  '@codemirror/language': '6.12.4'\n"
 
       refute Enum.any?(plan.notices, &(&1 =~ "allowBuilds:\n      'esbuild': true"))
+      # The list it still sets is named; allowBuilds now has its entry
+      assert Enum.any?(plan.notices, &(&1 =~ "sets onlyBuiltDependencies" and &1 =~ "an entry for each package"))
+    end
+
+    defp upgrade_pnpm(pnpm, workspace) do
+      package = @old_package |> Jason.decode!() |> Map.put("pnpm", pnpm) |> Jason.encode!()
+      files = %{"assets/backend/package.json" => package}
+      files = if workspace, do: Map.put(files, "assets/backend/pnpm-workspace.yaml", workspace), else: files
+      plan = upgrade(old_backend(files))
+      {plan, IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml")}
+    end
+
+    test "a quoted setting in the site's pnpm-workspace.yaml is the setting, not a second one" do
+      for quote <- ["\"", "'"] do
+        own = "#{quote}overrides#{quote}:\n  left-pad: 1.3.0\n"
+        {_plan, workspace} = upgrade_pnpm(%{"overrides" => %{"vite" => "6.0.0"}}, own)
+
+        assert workspace == "#{quote}overrides#{quote}:\n  left-pad: 1.3.0\n  'vite': '6.0.0'\n"
+      end
+    end
+
+    test "a setting the site's file has as a list is kept, and the package.json value named" do
+      own = "allowedDeprecatedVersions:\n  - foo\n"
+      {plan, workspace} = upgrade_pnpm(%{"allowedDeprecatedVersions" => %{"request" => "*"}}, own)
+
+      assert workspace == own
+      assert Enum.any?(plan.notices, &(&1 =~ "keeps its own values" and &1 =~ "'request': '*'"))
+    end
+
+    test "an entry of the site's own file stays even when the template's has the same line" do
+      {plan, workspace} = upgrade_pnpm(%{"neverBuiltDependencies" => ["esbuild"]}, "allowBuilds:\n  esbuild: true\n")
+
+      assert workspace == "allowBuilds:\n  esbuild: true\n"
+      assert Enum.any?(plan.notices, &(&1 =~ "keeps its own values" and &1 =~ "'esbuild': false"))
+    end
+
+    test "a package in contradicting build lists is not built, and the dropped choice is named" do
+      {plan, workspace} =
+        upgrade_pnpm(%{"onlyBuiltDependencies" => ["sharp", "esbuild"], "ignoredBuiltDependencies" => ["sharp"]}, nil)
+
+      assert workspace =~ "allowBuilds:\n  esbuild: true\n  'sharp': false\n"
+      notice = Enum.find(plan.notices, &(&1 =~ "contradicting build choices"))
+      assert notice =~ "'sharp': false (ignoredBuiltDependencies; dropped true from onlyBuiltDependencies)"
+      refute notice =~ "esbuild"
+    end
+
+    test "package.json's pnpm.allowBuilds moves, and its entries win over the legacy lists'" do
+      {plan, workspace} =
+        upgrade_pnpm(%{"allowBuilds" => %{"sharp" => true, "vips" => false}, "neverBuiltDependencies" => ["sharp"]}, nil)
+
+      refute Map.has_key?(upgraded_package(plan), "pnpm")
+      assert workspace =~ "allowBuilds:\n  esbuild: true\n  'sharp': true\n  'vips': false\n"
+      assert Enum.any?(plan.notices, &(&1 =~ "allowBuilds → allowBuilds"))
+      notice = Enum.find(plan.notices, &(&1 =~ "contradicting build choices"))
+      assert notice =~ "'sharp': true (allowBuilds; dropped false from neverBuiltDependencies)"
+    end
+
+    test "names the legacy build lists a site's own pnpm-workspace.yaml sets, with their allowBuilds entries" do
+      own = "onlyBuiltDependencies:\n  - esbuild\n  - 'sharp'\nneverBuiltDependencies: [core-js]\n"
+      plan = upgrade(old_backend(%{"assets/backend/pnpm-workspace.yaml" => own}))
+
+      Igniter.Test.assert_unchanged(plan, "assets/backend/pnpm-workspace.yaml")
+      notice = Enum.find(plan.notices, &(&1 =~ "which pnpm no longer reads"))
+      assert notice =~ "sets neverBuiltDependencies, onlyBuiltDependencies"
+      assert notice =~ "allowBuilds:\n      'core-js': false\n      'esbuild': true\n      'sharp': true"
+
+      plan = upgrade(old_backend())
+      refute Enum.any?(plan.notices, &(&1 =~ "which pnpm no longer reads"))
     end
 
     test "an npm BrandoJS pin moves to Brando's spec, a local source stays" do
