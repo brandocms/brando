@@ -413,9 +413,14 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    # Each comment's characters become spaces, its line breaks kept
+    # Each comment's characters become spaces, its line breaks kept. A string
+    # (to its closing quote or the end of its line) is matched first, so a
+    # `/*` in it starts no comment.
     defp without_comments(css) do
-      Regex.replace(~r{/\*(?:.*?\*/|.*)}s, css, &String.replace(&1, ~r/[^\n]/, " "))
+      Regex.replace(~r{"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|/\*(?:.*?\*/|.*)}s, css, fn
+        "/*" <> _ = comment -> String.replace(comment, ~r/[^\n]/, " ")
+        string -> string
+      end)
     end
 
     defp line_numbers(contents, pattern) do

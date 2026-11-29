@@ -536,6 +536,11 @@ defmodule Mix.Brando.Igniter.AssetsTest do
 
       plan = upgrade(old_backend(%{"assets/backend/css/app.css" => "/* @row */\n.a { color: red; }\n"}))
       refute Enum.any?(plan.notices, &(&1 =~ "uses `@row`"))
+
+      # A comment delimiter in a string starts nothing
+      css = ".m::before {\n  content: \"/*\";\n}\n.n { content: '\\'/*'; }\n.grid {\n  @row 3;\n}\n/* @row */"
+      plan = upgrade(old_backend(%{"assets/backend/css/app.css" => css}))
+      assert Enum.any?(plan.notices, &(&1 =~ "assets/backend/css/app.css (lines 6) uses `@row`"))
     end
 
     test "the E2E admin builds with the template's EuropaCSS config and stylesheet" do
