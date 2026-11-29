@@ -98,6 +98,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
           audit={@audit}
           audit_status={@audit_status}
           audit_schemas={@audit_schemas}
+          editor_schemas={@editor_schemas}
           selected_schemas={@selected_schemas}
           include_drafts={@include_drafts}
           expanded={@expanded}
@@ -303,6 +304,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
   attr :audit, :any
   attr :audit_status, :any
   attr :audit_schemas, :list
+  attr :editor_schemas, MapSet, doc: "the audited schemas with an editor to open an entry in"
   attr :selected_schemas, :list
   attr :include_drafts, :boolean
   attr :expanded, :any
@@ -430,7 +432,12 @@ defmodule BrandoAdmin.Sites.SEOLive do
       <Work.status key={batch_work_key()} work={@batch_work} class="seo-batch-work" />
 
       <%= if @audit && @audit_status == :done do %>
-        <.overview audit={@audit} ai_available={@ai_available} generating={@generating} />
+        <.overview
+          audit={@audit}
+          editor_schemas={@editor_schemas}
+          ai_available={@ai_available}
+          generating={@generating}
+        />
 
         <.batch
           :if={@ai_available}
@@ -540,7 +547,11 @@ defmodule BrandoAdmin.Sites.SEOLive do
                         <div class="seo-preview-title">{row.shown_title || row.title}</div>
                         <p>{row.shown_description || gettext("(no description — the site fallback is shown)")}</p>
                         <div class="seo-preview-actions">
-                          <.link class="seo-row-action" navigate={row.schema.__admin_route__(:update, [row.id])}>
+                          <.link
+                            :if={row.schema in @editor_schemas}
+                            class="seo-row-action"
+                            navigate={row.schema.__admin_route__(:update, [row.id])}
+                          >
                             {gettext("Open entry")}
                           </.link>
                           <AIAction.button
@@ -917,6 +928,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
   end
 
   attr :audit, :any
+  attr :editor_schemas, MapSet, required: true
   attr :ai_available, :boolean, default: false
   attr :generating, :any, default: MapSet.new()
 
@@ -1009,6 +1021,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
           action={gettext("Write a new description")}
           value={value}
           rows={rows}
+          editor_schemas={@editor_schemas}
           ai_available={@ai_available}
           generating={@generating}
         />
@@ -1019,6 +1032,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
           action={gettext("Write a new title")}
           value={value}
           rows={rows}
+          editor_schemas={@editor_schemas}
           ai_available={@ai_available}
           generating={@generating}
         />
@@ -1032,6 +1046,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
   attr :action, :string
   attr :value, :string
   attr :rows, :list
+  attr :editor_schemas, MapSet
   attr :ai_available, :boolean
   attr :generating, :any
 
@@ -1052,7 +1067,10 @@ defmodule BrandoAdmin.Sites.SEOLive do
       <ul>
         <li :for={row <- @rows}>
           <div>
-            <.link navigate={row.schema.__admin_route__(:update, [row.id])}>{row.title}</.link>
+            <.link :if={row.schema in @editor_schemas} navigate={row.schema.__admin_route__(:update, [row.id])}>
+              {row.title}
+            </.link>
+            <span :if={row.schema not in @editor_schemas}>{row.title}</span>
             <small>
               {Brando.Blueprint.get_singular(row.schema)}<span :if={row.url}> · <code>{row.url}</code></span>
             </small>
@@ -1068,7 +1086,11 @@ defmodule BrandoAdmin.Sites.SEOLive do
             >
               {if MapSet.member?(@generating, row_key(row)), do: gettext("Writing…"), else: @action}
             </AIAction.button>
-            <.link class="seo-row-action" navigate={row.schema.__admin_route__(:update, [row.id])}>
+            <.link
+              :if={row.schema in @editor_schemas}
+              class="seo-row-action"
+              navigate={row.schema.__admin_route__(:update, [row.id])}
+            >
               {gettext("Open entry")}
             </.link>
           </div>
@@ -1413,6 +1435,9 @@ defmodule BrandoAdmin.Sites.SEOLive do
     |> assign(:structured_data_unchecked, [])
     |> assign(:structured_data_status, :idle)
     |> assign(:audit_schemas, schemas)
+    # A schema with a listing and no form is audited, its entries shown
+    # without a way into an editor
+    |> assign(:editor_schemas, schemas |> Enum.filter(&Brando.Blueprint.admin_editor?/1) |> MapSet.new())
     |> assign(:selected_schemas, schemas)
     |> assign(:include_drafts, false)
     |> assign(:expanded, MapSet.new())

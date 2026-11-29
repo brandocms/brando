@@ -197,7 +197,9 @@ shows its entries without linking to one:
 * search, the command palette, the dashboard and the publishing schedule
   leave its entries out;
 * activity, notes, notifications, webhook deliveries and media usage name
-  the entry without a link.
+  the entry without a link;
+* the Content SEO audit (Sites → SEO) still checks its entries, whose pages
+  are public, and shows them without Open entry.
 
 `mix brando.doctor`'s Admin routes check passes it. A Blueprint that declares
 a form needs its form routed.

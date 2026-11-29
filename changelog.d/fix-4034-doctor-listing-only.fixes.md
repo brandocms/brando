@@ -1,1 +1,1 @@
-- `mix brando.doctor` passes a schema routed only as a listing whose Blueprint declares no form, and that schema's listing rows show their title, language versions and menu without links to an editor instead of crashing.
+- `mix brando.doctor` passes a schema routed only as a listing whose Blueprint declares no form, and that schema's listing rows, and its entries in the Content SEO audit, show without links to an editor instead of crashing.
