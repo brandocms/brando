@@ -148,10 +148,13 @@ values are filled from these settings when metadata renders.
 The identity's **Meta properties** (custom metadata) add tags to every page in
 that language. A key the page sets keeps the page's value, and a key the page
 does not set takes the custom value instead of Brando's fallback, so each key
-has one tag (`og:see_also` keeps every value). This is also how a language
-gets a different `og:locale`: Brando gives each language its main country's
-locale (`de` as `de_DE`, `pt` as `pt_PT`, a language it does not know none),
-and an `og:locale` custom meta of `de_AT` on the German identity replaces it.
+has one tag (`og:see_also` keeps every value). The image keys go together: a
+page with its own image takes none of the custom `og:image`, `og:image:*` or
+`image` values, and the custom details are used only beside a custom
+`og:image`. This is also how a language gets a different `og:locale`: Brando
+gives each language its main country's locale (`de` as `de_DE`, `pt` as
+`pt_PT`, a language it does not know none), and an `og:locale` custom meta of
+`de_AT` on the German identity replaces it.
 
 ```elixir
 {:ok, seo} = Brando.Sites.get_seo(%{matches: %{language: "en"}})
