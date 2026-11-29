@@ -12,11 +12,13 @@ if Code.ensure_loaded?(Igniter) do
     # from source, asks that rule which relations lack an option, and adds
     # the missing ones to the relation.
     #
-    # A relation whose options are not a literal keyword list, or a subform
-    # whose relation the task cannot find, is listed with the line to add. A
-    # `has_many` keeps a reorder only in the related schema's `sequence`
+    # A relation or a subform whose values the rule reads are not literals,
+    # or a subform whose relation the task cannot find, is listed with the
+    # line to add, and so is an edit the task could not place. A `has_many`
+    # keeps a reorder only in the related schema's `sequence`
     # (`Brando.Trait.Sequenced`, which the subform's drag handle also needs),
-    # so a related Blueprint without the trait is listed too.
+    # so a related Blueprint without the trait is listed too, and so is a
+    # relation whose removed rows would raise for want of an `on_replace:`.
 
     alias Brando.Blueprint.Forms
     alias Brando.Blueprint.Forms.Verifier
@@ -42,50 +44,77 @@ if Code.ensure_loaded?(Igniter) do
             finding <- findings(module, Source.get(source, :path), zipper),
             do: finding
 
-      {added, unreadable} = Enum.split_with(findings, &(&1.kind == :add))
+      {eligible, unreadable} = Enum.split_with(findings, &(&1.kind == :eligible))
+      {igniter, added, unplaced} = insert(igniter, Enum.filter(eligible, &(&1.options != [])))
 
       igniter
-      |> insert(added)
       |> notice(added)
-      |> warn_unsequenced(added)
-      |> warn_unreadable(unreadable)
+      |> warn_raising(eligible)
+      |> warn_unsequenced(eligible)
+      |> warn_unreadable(unreadable ++ unplaced)
     end
 
     ## Reading the Blueprint
 
+    # A finding per relation a many-subform edits: `:eligible` with the
+    # options it lacks (none when it has both), or why the task cannot tell.
     defp findings(module, path, zipper) do
       declarations = relations(zipper)
-      subforms = subforms(zipper)
+      {subforms, uncertain} = subforms(zipper)
       readable = for %{relation: %Relation{} = relation} <- declarations, do: relation
+      at = %{module: module, path: path}
 
-      added =
-        for {relation, missing, _subform} <- Verifier.missing_subform_controls(readable, subforms),
-            declaration = Enum.find(declarations, &(&1.relation == relation)) do
-          Map.merge(declaration, %{
-            kind: :add,
-            module: module,
-            path: path,
+      raising = Verifier.raising_removals(readable, subforms)
+
+      eligible =
+        for relation <- Verifier.many_subform_relations(readable, subforms),
+            declaration = Enum.find(declarations, &(&1.name == relation.name)) do
+          missing =
+            case Verifier.missing_subform_controls([relation], subforms) do
+              [{_relation, missing, _subform}] -> missing
+              [] -> []
+            end
+
+          declaration
+          |> Map.merge(at)
+          |> Map.merge(%{
+            kind: :eligible,
+            options: Verifier.subform_control_options(missing, relation.name),
+            raises?: relation in raising
+          })
+        end
+
+      # Read as strictly as the rule allows: a many-subform with neither a
+      # transformer style nor a component.
+      computed =
+        for %{subform: subform, line: subform_line} <- uncertain,
+            not Enum.any?(eligible, &(&1.name == subform.name)),
+            {relation, missing, _subform} <- Verifier.missing_subform_controls(readable, [subform]),
+            declaration = Enum.find(declarations, &(&1.name == relation.name)) do
+          Map.merge(at, %{
+            kind: :computed_subform,
+            name: relation.name,
+            line: declaration.line,
+            subform_line: subform_line,
             options: Verifier.subform_control_options(missing, relation.name)
           })
         end
 
       unreadable =
-        for subform <- subforms,
+        for subform <- Enum.uniq_by(subforms ++ Enum.map(uncertain, & &1.subform), & &1.name),
             not Enum.any?(readable, &(&1.name == subform.name)),
             declaration = Enum.find(declarations, %{type: nil}, &(&1.name == subform.name)),
             # Read as strictly as the rule allows: casting, with neither option.
             Verifier.missing_subform_controls([strictest(subform.name, declaration.type)], [subform]) != [] do
-          %{
+          Map.merge(at, %{
             kind: if(declaration[:line], do: :unreadable, else: :not_found),
-            module: module,
-            path: path,
             name: subform.name,
             line: declaration[:line],
             options: Verifier.subform_control_options([:sort_param, :drop_param], subform.name)
-          }
+          })
         end
 
-      added ++ unreadable
+      eligible ++ computed ++ unreadable
     end
 
     defp strictest(name, nil), do: %Relation{name: name, type: :embeds_many, opts: %{}}
@@ -101,15 +130,22 @@ if Code.ensure_loaded?(Igniter) do
           do: declaration(call, meta, literal(name), literal(type), options(rest))
     end
 
+    # Readable when the values the rule reads are literals: the type, and `cast:`.
     defp declaration(call, meta, name, type, {:ok, pairs}) do
-      %{
-        name: name,
-        type: type,
-        line: meta[:line],
-        relation: %Relation{name: name, type: type, opts: Map.new(pairs, &option_value/1)},
-        position: position(meta),
-        module_zipper: module_value(call, pairs)
-      }
+      opts = Map.new(pairs, &option_value/1)
+
+      if is_atom(type) and not computed?(opts[:cast]) do
+        %{
+          name: name,
+          type: type,
+          line: meta[:line],
+          relation: %Relation{name: name, type: type, opts: opts},
+          position: position(meta),
+          module_zipper: module_value(call, pairs)
+        }
+      else
+        declaration(call, meta, name, type, :error)
+      end
     end
 
     defp declaration(_call, meta, name, type, :error),
@@ -138,21 +174,36 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # A `%Forms.Subform{}` per `inputs_for`, with the options the rule reads,
-    # given as keywords or as calls in its block.
+    # given as keywords or as calls in its block; and, for each subform whose
+    # options are not literals, its line and the strictest subform it can be.
     defp subforms(zipper) do
-      for call <- declarations(zipper, :inputs_for, [1, 2, 3]),
-          {:inputs_for, _meta, [name | rest]} = call_node(call),
-          is_atom(literal(name)) do
-        options =
-          for list <- rest,
-              {:ok, pairs} <- [options([list])],
-              {key, value} <- pairs,
-              option <- subform_options(literal(key), value),
-              do: option
+      subforms =
+        for call <- declarations(zipper, :inputs_for, [1, 2, 3]),
+            {:inputs_for, meta, [name | rest]} <- [call_node(call)],
+            is_atom(literal(name)),
+            do: subform(literal(name), meta, rest)
 
-        struct(Forms.Subform, [{:name, literal(name)} | options])
-      end
+      Enum.split_with(subforms, &is_struct(&1, Forms.Subform))
     end
+
+    defp subform(name, meta, rest) do
+      lists = Enum.map(rest, &options([&1]))
+
+      options =
+        for {:ok, pairs} <- lists,
+            {key, value} <- pairs,
+            option <- subform_options(literal(key), value),
+            do: option
+
+      if :error in lists or Enum.any?(options, fn {_key, value} -> computed?(value) end),
+        do: %{subform: %Forms.Subform{name: name, cardinality: :many}, line: meta[:line]},
+        else: struct(Forms.Subform, [{:name, name} | options])
+    end
+
+    # A value that is neither a literal nor a module name.
+    defp computed?({:expression, {:__aliases__, _meta, _parts}}), do: false
+    defp computed?({:expression, _node}), do: true
+    defp computed?(_value), do: false
 
     defp subform_options(key, value) when key in @subform_options, do: [{key, value(value)}]
 
@@ -200,26 +251,30 @@ if Code.ensure_loaded?(Igniter) do
 
     ## Writing
 
-    defp insert(igniter, added) do
-      added
-      |> Enum.group_by(& &1.module)
-      |> Enum.reduce(igniter, fn {module, added}, igniter ->
-        ProjectModule.find_and_update_module!(igniter, module, fn zipper ->
-          {:ok, Enum.reduce(added, zipper, &add_options/2)}
-        end)
+    # One pass per file, from the source the findings were read from: an edit
+    # moves the lines of the declarations after it, and Igniter reformats the
+    # file after each update.
+    defp insert(igniter, findings) do
+      findings
+      |> Enum.group_by(& &1.path)
+      |> Enum.reduce({igniter, [], []}, fn {path, findings}, {igniter, added, unplaced} ->
+        zipper = igniter.rewrite |> Rewrite.source!(path) |> Source.get(:quoted) |> Zipper.zip()
+        {zipper, placed, missed} = Enum.reduce(findings, {zipper, [], []}, &add_options/2)
+        {update(igniter, path, zipper, placed), added ++ Enum.reverse(placed), unplaced ++ Enum.reverse(missed)}
       end)
     end
 
-    defp add_options(%{position: position, options: options}, zipper) do
-      {:ok, zipper} =
-        Common.within(zipper, fn zipper ->
-          case Common.move_to(zipper, &relation_at?(Zipper.node(&1), position)) do
-            {:ok, call} -> {:ok, Zipper.update(call, &append(&1, options))}
-            :error -> {:ok, zipper}
-          end
-        end)
+    defp update(igniter, _path, _zipper, []), do: igniter
+    defp update(igniter, path, zipper, _placed), do: Igniter.update_elixir_file(igniter, path, fn _ -> {:ok, zipper} end)
 
-      zipper
+    defp add_options(%{position: position, options: options} = finding, {zipper, placed, missed}) do
+      case Common.move_to(zipper, &relation_at?(Zipper.node(&1), position)) do
+        {:ok, call} ->
+          {call |> Zipper.update(&append(&1, options)) |> Zipper.topmost(), [finding | placed], missed}
+
+        :error ->
+          {zipper, placed, [%{finding | kind: :unplaced} | missed]}
+      end
     end
 
     defp relation_at?({:relation, meta, _args}, position) when is_list(meta), do: position(meta) == position
@@ -252,13 +307,32 @@ if Code.ensure_loaded?(Igniter) do
       """)
     end
 
+    defp warn_raising(igniter, eligible) do
+      case Enum.filter(eligible, & &1.raises?) do
+        [] ->
+          igniter
+
+        raising ->
+          Igniter.add_warning(igniter, """
+          A many-subform's remove button takes the row out of the relation, and
+          the relation's `on_replace:` decides what becomes of it. These
+          relations set none, which for a `has_many` is Ecto's `:raise`, or set
+          `:raise`, so saving the entry after removing a saved row raises. The
+          task does not choose that for the site: add an `on_replace:`, usually
+          `on_replace: :delete` (or `:delete_if_exists`, or `:nilify` to keep the
+          row without its parent):
+
+          #{Enum.map_join(raising, "\n", &"  #{&1.path}:#{&1.line}: relation #{inspect(&1.name)}, #{inspect(&1.type)}")}
+          """)
+      end
+    end
+
     # A `has_many` row's position is saved in `sequence`, which
     # `Brando.Trait.Sequenced` gives the related schema; the subform draws
     # the drag handle only then.
-    defp warn_unsequenced(igniter, added) do
+    defp warn_unsequenced(igniter, eligible) do
       lines =
-        for %{type: :has_many, options: options} = relation <- added,
-            Keyword.has_key?(options, :sort_param),
+        for %{type: :has_many} = relation <- eligible,
             line <- unsequenced(igniter, relation),
             do: line
 
@@ -322,16 +396,26 @@ if Code.ensure_loaded?(Igniter) do
       Igniter.add_warning(igniter, """
       These many-subforms draw their rows' drag handle only when their relation
       sets `sort_param:`, and their remove button only with `drop_param:`. The
-      task could not read the relation's options, so it changed nothing. If the
-      relation is an `:embeds_many`, or a `:has_many` with `cast: true`, add
-      the options it lacks:
+      task could not read or edit what decides that, so it changed nothing
+      here. If the relation is an `:embeds_many`, or a `:has_many` with
+      `cast: true`, and the subform is a `cardinality :many` with neither a
+      transformer `style` nor a `component`, add the options it lacks:
 
       #{Enum.map_join(unreadable, "\n", &unreadable_line/1)}
       """)
     end
 
     defp unreadable_line(%{kind: :unreadable} = finding),
-      do: "  #{finding.path}:#{finding.line}: relation #{inspect(finding.name)}, #{options_text(finding.options)}"
+      do:
+        "  #{finding.path}:#{finding.line}: relation #{inspect(finding.name)}, #{options_text(finding.options)} (its type or options are not literals)"
+
+    defp unreadable_line(%{kind: :computed_subform} = finding),
+      do:
+        "  #{finding.path}:#{finding.line}: relation #{inspect(finding.name)}, #{options_text(finding.options)} (inputs_for #{inspect(finding.name)} at line #{finding.subform_line} sets its options with values that are not literals)"
+
+    defp unreadable_line(%{kind: :unplaced} = finding),
+      do:
+        "  #{finding.path}:#{finding.line}: relation #{inspect(finding.name)}, #{options_text(finding.options)} (the task could not edit it)"
 
     defp unreadable_line(%{kind: :not_found} = finding),
       do:

@@ -1490,8 +1490,8 @@ msgstr "å redigere et slikt galleri endrer den andre versjonen også. Kjør mix
 
 #: lib/brando/doctor/checks/subform_controls.ex
 #, elixir-autogen, elixir-format
-msgid "editors get no drag handle or remove button for its rows. Add the options listed to the relation, or run mix brando.migrate55, which adds them"
-msgstr "redaktørene får verken dra-håndtak eller fjern-knapp for radene. Legg valgene som er listet til relasjonen, eller kjør mix brando.migrate55, som legger dem til"
+msgid "editors get no drag handle or remove button for its rows, or saving after a removal raises. Add the options listed to the relation. mix brando.migrate55 adds sort_param and drop_param; on_replace is the site's choice, usually :delete"
+msgstr "redaktørene får verken dra-håndtak eller fjern-knapp for radene, eller lagring etter en fjerning feiler. Legg valgene som er listet til relasjonen. mix brando.migrate55 legger til sort_param og drop_param; on_replace velger nettstedet selv, vanligvis :delete"
 
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format

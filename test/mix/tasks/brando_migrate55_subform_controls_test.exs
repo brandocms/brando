@@ -104,13 +104,14 @@ defmodule Mix.Tasks.Brando.Migrate55SubformControlsTest do
   test "adds both options to a bare has_many with cast: true, and a second run changes nothing" do
     igniter =
       migrate(%{
-        @product_path => product("relation :links, :has_many, module: Link, cast: true", many(:links)),
+        @product_path =>
+          product("relation :links, :has_many, module: Link, cast: true, on_replace: :delete", many(:links)),
         @link_path => @link
       })
 
     # Igniter formats the files it changes, here over several lines.
     assert source(igniter, @product_path) =~
-             ~r/relation :links, :has_many,\s+module: Link,\s+cast: true,\s+sort_param: :sort_links_ids,\s+drop_param: :drop_links_ids\n/
+             ~r/relation :links, :has_many,\s+module: Link,\s+cast: true,\s+on_replace: :delete,\s+sort_param: :sort_links_ids,\s+drop_param: :drop_links_ids\n/
 
     assert_has_notice(
       igniter,
@@ -235,7 +236,8 @@ defmodule Mix.Tasks.Brando.Migrate55SubformControlsTest do
 
     igniter =
       migrate(%{
-        @product_path => product("relation :links, :has_many, module: Link, cast: true", many(:links)),
+        @product_path =>
+          product("relation :links, :has_many, module: Link, cast: true, on_replace: :delete", many(:links)),
         @link_path => link
       })
 
@@ -247,6 +249,137 @@ defmodule Mix.Tasks.Brando.Migrate55SubformControlsTest do
       migrate(%{@product_path => product("relation :links, :has_many, module: Link, cast: true", many(:links))})
 
     assert_has_warning(igniter, &(&1 =~ "relation :links: the task cannot find the source of Koi.Shop.Link"))
+  end
+
+  defp holder(module, relation, subform) do
+    """
+    defmodule #{module} do
+      use Brando.Blueprint,
+        application: "Koi",
+        domain: "Shop",
+        schema: "#{module |> String.split(".") |> List.last()}",
+        singular: "holder",
+        plural: "holders"
+
+      relations do
+        #{relation}
+      end
+
+      forms do
+        form do
+          tab "Content" do
+            fieldset do
+    #{indent(subform, 10)}
+            end
+          end
+        end
+      end
+    end
+    """
+  end
+
+  test "edits every Blueprint in a file that holds two" do
+    shop =
+      holder("Koi.Shop.Alpha", "relation :items, :embeds_many, module: Koi.Shop.Item", many(:items)) <>
+        "\n" <> holder("Koi.Shop.Beta", "relation :parts, :embeds_many, module: Koi.Shop.Item", many(:parts))
+
+    igniter = migrate(%{"lib/koi/shop.ex" => shop, @item_path => @item})
+    content = source(igniter, "lib/koi/shop.ex")
+
+    assert content =~ ~r/relation :items, :embeds_many,\s+module: Koi.Shop.Item,\s+sort_param: :sort_items_ids/
+    assert content =~ ~r/relation :parts, :embeds_many,\s+module: Koi.Shop.Item,\s+sort_param: :sort_parts_ids/
+    refute Enum.any?(igniter.warnings, &(&1 =~ "could not edit"))
+  end
+
+  test "edits every Blueprint in a file that holds three, one nested in another" do
+    nested =
+      "relation :parts, :embeds_many, module: Koi.Shop.Item"
+      |> then(&holder("Beta", &1, many(:parts)))
+      |> indent(2)
+
+    alpha =
+      "Koi.Shop.Alpha"
+      |> holder("relation :items, :embeds_many, module: Koi.Shop.Item", many(:items))
+      |> String.replace("  relations do", nested <> "\n\n  relations do", global: false)
+
+    shop =
+      alpha <> "\n" <> holder("Koi.Shop.Gamma", "relation :rows, :embeds_many, module: Koi.Shop.Item", many(:rows))
+
+    igniter = migrate(%{"lib/koi/shop.ex" => shop, @item_path => @item})
+    content = source(igniter, "lib/koi/shop.ex")
+
+    for name <- ~w(items parts rows) do
+      assert content =~
+               ~r/relation :#{name}, :embeds_many,\s+module: Koi.Shop.Item,\s+sort_param: :sort_#{name}_ids,\s+drop_param: :drop_#{name}_ids/
+    end
+
+    assert_has_notice(igniter, &(&1 =~ "relation :rows" and &1 =~ "relation :parts" and &1 =~ "relation :items"))
+    refute Enum.any?(igniter.warnings, &(&1 =~ "could not edit"))
+  end
+
+  test "lists a has_many whose removed rows would raise, and not one that deletes them" do
+    relations = """
+    relation :links, :has_many, module: Link, cast: true
+    relation :pages, :has_many, module: Link, cast: true, on_replace: :delete
+    relation :items, :embeds_many, module: Koi.Shop.Item
+    """
+
+    subforms = Enum.map_join([many(:links), many(:pages), many(:items)], "\n", & &1)
+    igniter = migrate(%{@product_path => product(relations, subforms), @link_path => @link, @item_path => @item})
+
+    assert source(igniter, @product_path) =~ "drop_param: :drop_links_ids"
+
+    assert_has_warning(
+      igniter,
+      &(&1 =~ "on_replace: :delete" and &1 =~ "#{@product_path}:12: relation :links" and
+          not (&1 =~ "relation :pages") and not (&1 =~ "relation :items"))
+    )
+  end
+
+  test "lists a relation whose cast: is not a literal, and changes nothing" do
+    relations = """
+    @cast_links true
+    relation :links, :has_many, module: Link, cast: @cast_links
+    """
+
+    igniter = migrate(%{@product_path => product(relations, many(:links)), @link_path => @link})
+
+    assert_unchanged(igniter, @product_path)
+
+    assert_has_warning(
+      igniter,
+      &(&1 =~ "#{@product_path}:13: relation :links, sort_param: :sort_links_ids, drop_param: :drop_links_ids")
+    )
+  end
+
+  test "lists a subform whose style is not a literal, and changes nothing" do
+    relations = """
+    @cover_style {:transformer, :cover}
+    relation :covers, :has_many, module: Link, cast: true
+    """
+
+    igniter =
+      migrate(%{
+        @product_path => product(relations, many(:covers, "  style @cover_style\n")),
+        @link_path => @link
+      })
+
+    assert_unchanged(igniter, @product_path)
+
+    assert_has_warning(
+      igniter,
+      &(&1 =~ "inputs_for :covers" and
+          &1 =~ "#{@product_path}:13: relation :covers, sort_param: :sort_covers_ids, drop_param: :drop_covers_ids")
+    )
+  end
+
+  test "lists an unsequenced has_many that already has a sort_param" do
+    link = String.replace(@link, "  trait Brando.Trait.Sequenced\n\n", "")
+    relation = "relation :links, :has_many, module: Link, cast: true, sort_param: :sort_rows"
+
+    igniter = migrate(%{@product_path => product(relation, many(:links)), @link_path => link})
+
+    assert_has_warning(igniter, &(&1 =~ "#{@product_path}:12: relation :links: Koi.Shop.Link is not Sequenced"))
   end
 
   defp migrate(files) do

@@ -1490,7 +1490,7 @@ msgstr ""
 
 #: lib/brando/doctor/checks/subform_controls.ex
 #, elixir-autogen, elixir-format
-msgid "editors get no drag handle or remove button for its rows. Add the options listed to the relation, or run mix brando.migrate55, which adds them"
+msgid "editors get no drag handle or remove button for its rows, or saving after a removal raises. Add the options listed to the relation. mix brando.migrate55 adds sort_param and drop_param; on_replace is the site's choice, usually :delete"
 msgstr ""
 
 #: lib/brando/doctor/checks/configuration.ex

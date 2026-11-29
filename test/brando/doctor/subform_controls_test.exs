@@ -113,10 +113,48 @@ defmodule Brando.Doctor.SubformControlsTest do
       )
 
     assert SubformControls.missing_controls([holder]) == []
+    assert SubformControls.raising_removals([holder]) == []
     assert %Result{status: :ok} = SubformControls.evaluate([])
   end
 
-  test "Brando's and the application's Blueprints pass" do
-    assert %Result{status: :ok} = SubformControls.run(Context.new([]))
+  test "names a has_many whose removed rows raise for want of an on_replace" do
+    holder =
+      compile_holder(
+        quote do
+          relations do
+            relation :rows, :embeds_many,
+              module: Brando.SubformControlsTest.Row,
+              sort_param: :sort_rows_ids,
+              drop_param: :drop_rows_ids
+
+            relation :parts, :has_many,
+              module: Brando.SubformControlsTest.Part,
+              foreign_key: :holder_id,
+              cast: true,
+              sort_param: :sort_parts_ids,
+              drop_param: :drop_parts_ids
+          end
+        end
+      )
+
+    assert SubformControls.missing_controls([holder]) == []
+    assert SubformControls.raising_removals([holder]) == [{holder, :parts}]
+
+    assert %Result{status: :warning, items: [parts]} =
+             SubformControls.evaluate([], SubformControls.raising_removals([holder]))
+
+    assert parts == "#{inspect(holder)}: relation :parts, on_replace: :delete"
+  end
+
+  test "Brando's and the application's Blueprints pass, but for two that raise on a removal by design" do
+    blueprints = Enum.uniq(Brando.Blueprint.list_blueprints() ++ Brando.Blueprint.brando_blueprints())
+
+    assert SubformControls.missing_controls(blueprints) == []
+
+    # Test Blueprints whose relations raise on a replace on purpose.
+    assert Enum.sort(SubformControls.raising_removals(blueprints)) ==
+             [{Brando.LinkTest.Case, :archive}, {Brando.SavedElsewhereTest.Shelf, :items}]
+
+    assert %Result{status: :warning, items: [_archive, _items]} = SubformControls.run(Context.new([]))
   end
 end

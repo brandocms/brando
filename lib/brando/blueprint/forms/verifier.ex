@@ -518,6 +518,32 @@ defmodule Brando.Blueprint.Forms.Verifier do
   defp missing_controls(_relation), do: []
 
   @doc """
+  The relations among `relations` that a many-subform among `inputs` reorders
+  and removes rows through, whether or not they set `sort_param` and
+  `drop_param`: the relations `missing_subform_controls/2` reads.
+  """
+  @spec many_subform_relations([Relations.Relation.t()], [struct()]) :: [Relations.Relation.t()]
+  def many_subform_relations(relations, inputs) do
+    for {relation, _missing, _subform} <-
+          missing_subform_controls(Enum.map(relations, &without_controls/1), inputs),
+        do: Enum.find(relations, &(&1.name == relation.name))
+  end
+
+  defp without_controls(relation), do: %{relation | opts: Map.drop(relation.opts, [:sort_param, :drop_param])}
+
+  @doc """
+  The `many_subform_relations/2` whose removed rows raise on save: a removed
+  row goes through the relation's `on_replace`, which a `has_many` without
+  one takes from Ecto, `:raise` (Brando gives an `embeds_many` `:delete`).
+  """
+  @spec raising_removals([Relations.Relation.t()], [struct()]) :: [Relations.Relation.t()]
+  def raising_removals(relations, inputs) do
+    relations
+    |> many_subform_relations(inputs)
+    |> Enum.filter(fn %{type: type, opts: opts} -> Map.get(opts, :on_replace, type == :has_many && :raise) == :raise end)
+  end
+
+  @doc """
   The options that give relation `name` the `missing` controls, as Brando
   names their params: `[sort_param: :sort_links_ids, drop_param: :drop_links_ids]`.
   """
