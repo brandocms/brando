@@ -23,7 +23,12 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
     other_artist = Brando.Repo.insert!(%Artist{name: "The Other Band"})
 
     album =
-      Brando.Repo.insert!(%Album{title: "First Album", artist_id: artist.id, creator_id: user.id, liner: %Liner{label: "Sleeve"}})
+      Brando.Repo.insert!(%Album{
+        title: "First Album",
+        artist_id: artist.id,
+        creator_id: user.id,
+        liner: %Liner{label: "Sleeve"}
+      })
 
     other_album = Brando.Repo.insert!(%Album{title: "Second Album", artist_id: other_artist.id, creator_id: user.id})
     %{user: user, album: album, other_album: other_album}
