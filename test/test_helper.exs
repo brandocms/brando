@@ -2,6 +2,16 @@ alias BrandoIntegration.Repo, as: Repo
 
 :erlang.system_flag(:backtrace_depth, 30)
 
+# Async tests start while the rest of the test files still compile, and the
+# compiler keeps the code server busy. A test whose transaction is the first
+# to call a module then waits for it to load with its connection checked
+# out, and after 15 s the connection is closed under it. Loaded here, no
+# test waits for a module.
+for {app, _description, _vsn} <- Application.loaded_applications(),
+    {:ok, modules} <- [:application.get_key(app, :modules)] do
+  :code.ensure_modules_loaded(modules)
+end
+
 # A second run of the same partition can outlive this one. Each removes only
 # the directory it created. Child processes use the same configured root.
 run_dir = Path.join(System.tmp_dir!(), "brando-test-" <> Base.url_encode64(:crypto.strong_rand_bytes(12)))
