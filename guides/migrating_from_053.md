@@ -859,11 +859,22 @@ has the details). Check that the frontend builds on the Node of the
 
 The admin moves to pnpm 12: its `packageManager` becomes `pnpm@12.15.0`, and
 pnpm's settings move from `package.json`'s `pnpm` field, which pnpm 11 stopped
-reading, to `assets/backend/pnpm-workspace.yaml`: the application's own
-`overrides`, and its `onlyBuiltDependencies` and `ignoredBuiltDependencies`
-as `allowBuilds` (`true` and `false`). Any other setting in that field, or an
-existing `pnpm-workspace.yaml` of the application's own, gets a notice naming
-what to move. The Dockerfile's `assets_backend` stage copies the file before
+reading, to `assets/backend/pnpm-workspace.yaml`, beside the template's
+settings or the ones the application's own file already has. Most keep their
+name (`overrides`, `packageExtensions`, `patchedDependencies` and the like);
+`allowBuilds` moves as it is, `onlyBuiltDependencies` becomes `allowBuilds`
+entries set to `true`, `neverBuiltDependencies` and `ignoredBuiltDependencies`
+entries set to `false`, `updateConfig.ignoreDependencies` becomes
+`update.ignoreDeps` and `auditConfig.ignoreGhsas` `audit.ignore`. A package
+the field gives two build choices takes its `allowBuilds` entry, otherwise
+`false`, and a notice names the choice dropped. Where both set the same entry,
+the application's value replaces the template's in a file the task just
+created, and an existing file's value stays. A notice names what moved, any
+value the file kept instead, any `onlyBuiltDependencies`,
+`neverBuiltDependencies` or `ignoredBuiltDependencies` the file still sets
+(pnpm reads only `allowBuilds`) with the entries that replace it, and any
+setting the task has no place for: that one stays in `package.json` for you to
+move by hand. The Dockerfile's `assets_backend` stage copies the file before
 `pnpm install`.
 
 The pnpm on your PATH must be 10.5 or later: it then runs the pnpm 12 that
