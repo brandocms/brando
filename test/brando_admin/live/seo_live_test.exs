@@ -63,13 +63,13 @@ defmodule BrandoAdmin.Sites.SEOLiveTest do
   end
 
   test "a listing-only schema's entries are audited without a link to an editor", %{conn: conn} do
-    alias Brando.SEOListingOnlyTest.Placement
+    alias Brando.ListingOnlyTest.Placement
 
     refute Brando.Blueprint.admin_editor?(Placement)
 
     shared = "A window seat, shared by both placements."
 
-    Brando.Test.Support.put_test_env(Brando.SEOListingOnlyTest,
+    Brando.Test.Support.put_test_env(Brando.ListingOnlyTest,
       placements: [
         %Placement{id: 1, title: "Window", slug: "window", meta_description: shared},
         %Placement{id: 2, title: "Aisle", slug: "aisle", meta_description: shared}
@@ -86,7 +86,7 @@ defmodule BrandoAdmin.Sites.SEOLiveTest do
     assert has_element?(view, ".seo-duplicate li", "Aisle")
     refute has_element?(view, ".seo-duplicate li a")
 
-    view |> element(~s(button.seo-row-toggle[phx-value-key="Brando-SEOListingOnlyTest-Placement-1"])) |> render_click()
+    view |> element(~s(button.seo-row-toggle[phx-value-key="Brando-ListingOnlyTest-Placement-1"])) |> render_click()
     assert has_element?(view, ".seo-audit-details .seo-search-preview", "/placements/window")
     refute has_element?(view, ".seo-audit-details .seo-preview-actions a[href]")
   end

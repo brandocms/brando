@@ -123,8 +123,8 @@ defmodule BrandoAdmin.Components.Content.ListRowListingOnlyTest do
     end
 
     assert alternates.(Page, true) =~ "update_entry"
-    refute alternates.(Brando.SEOListingOnlyTest.Placement, false) =~ "update_entry"
-    refute alternates.(Brando.SEOListingOnlyTest.Placement, false) =~ "selectable"
+    refute alternates.(Brando.ListingOnlyTest.Placement, false) =~ "update_entry"
+    refute alternates.(Brando.ListingOnlyTest.Placement, false) =~ "selectable"
   end
 
   test "opening a listing-only alternate does nothing" do
