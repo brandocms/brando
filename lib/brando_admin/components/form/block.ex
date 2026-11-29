@@ -1616,13 +1616,23 @@ defmodule BrandoAdmin.Components.Form.Block do
       # A list can come grouped, e.g. split into columns for the template
       {:ok, entries} when is_list(entries) ->
         entries = entries |> List.flatten() |> Enum.filter(&is_map/1)
-        %{count: length(entries), titles: entries |> Enum.take(@preview_titles) |> Enum.map(&preview_title(module, &1))}
+        %{count: length(entries), titles: preview_titles(module, Enum.take(entries, @preview_titles))}
 
       _ ->
         nil
     end
   rescue
     _ -> nil
+  end
+
+  # With what their identifiers read, for the whole list
+  defp preview_titles(module, entries) do
+    entries =
+      if function_exported?(module, :__identifier_preloads__, 0) and Enum.all?(entries, &is_struct(&1, module)),
+        do: Brando.Content.preload_identifier(module, entries),
+        else: entries
+
+    Enum.map(entries, &preview_title(module, &1))
   end
 
   defp preview_title(module, entry) do

@@ -656,7 +656,11 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
   defp entry_names(schema, ids) do
     import Ecto.Query, only: [from: 2]
 
-    readable = from(t in schema, where: t.id in ^ids) |> Brando.Authorization.Boundary.query(schema) |> Brando.Repo.all()
+    readable =
+      from(t in schema, where: t.id in ^ids)
+      |> Brando.Authorization.Boundary.query(schema)
+      |> Brando.Repo.all()
+      |> then(&Brando.Content.preload_identifier(schema, &1))
 
     for entry <- readable,
         into: %{},

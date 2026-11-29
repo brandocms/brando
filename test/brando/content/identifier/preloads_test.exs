@@ -180,6 +180,34 @@ defmodule Brando.Content.Identifier.PreloadsTest do
     assert job.meta.identifier.title == "Intro (First Album)"
   end
 
+  describe "titles named by the identifier" do
+    setup %{user: user, album: album} do
+      {:ok, track} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)
+      %{track: track}
+    end
+
+    test "a note's entry title", %{track: track} do
+      assert Brando.Notes.entry_title(Track, track) == "Intro (First Album)"
+    end
+
+    test "the delete dialog's entry name", %{track: track} do
+      assert BrandoAdmin.LiveView.Listing.DeleteDescription.entry_name(Track, track) == "Intro (First Album)"
+    end
+
+    test "the frontend editor's entry title", %{track: track} do
+      assert Brando.FrontendEdit.Manifest.title(Track, track) == "Intro (First Album)"
+    end
+
+    test "select options load the albums of the list in one query", %{user: user, track: track, other_album: other_album} do
+      {:ok, outro} = Music.create_track(%{title: "Outro", status: :published, category_id: other_album.id}, user)
+
+      assert {tracks, 1} =
+               counting_queries(fn -> BrandoAdmin.Components.Form.Input.Options.preload_identifiers([track, outro]) end)
+
+      assert Enum.map(tracks, & &1.category.title) == ["First Album", "Second Album"]
+    end
+  end
+
   describe "preload_identifier/2" do
     test "loads the albums of a list of tracks in one query", %{user: user, album: album, other_album: other_album} do
       {:ok, intro} = Music.create_track(%{title: "Intro", status: :published, category_id: album.id}, user)

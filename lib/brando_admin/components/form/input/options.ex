@@ -76,6 +76,19 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   def label_text(nil), do: ""
   def label_text(label), do: to_string(label)
 
+  @doc """
+  Entry options with what their identifiers read loaded, in one query per
+  association for the list (`Brando.Content.preload_identifier/2`), when
+  they are entries of one Blueprint. Other lists are returned as they are.
+  """
+  def preload_identifiers([%module{} | _] = options) do
+    if function_exported?(module, :__identifier_preloads__, 0) and Enum.all?(options, &is_struct(&1, module)),
+      do: Brando.Content.preload_identifier(module, options),
+      else: options
+  end
+
+  def preload_identifiers(options), do: options
+
   @doc false
   def assign_options(socket, load, force? \\ false) do
     %{field: field, opts: opts} = socket.assigns

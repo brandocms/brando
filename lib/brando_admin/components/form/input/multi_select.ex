@@ -635,6 +635,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         Options.translate_labels(options, field)
     end
     |> Enum.map(&ensure_string_values/1)
+    |> Options.preload_identifiers()
     |> Enum.map(&precompute_option/1)
   end
 

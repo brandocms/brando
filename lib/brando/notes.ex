@@ -792,7 +792,7 @@ defmodule Brando.Notes do
   def entry_title(schema, entry) do
     identifier =
       if function_exported?(schema, :__has_identifier__, 0) and schema.__has_identifier__(),
-        do: schema.__identifier__(entry, skip_cover: true)
+        do: Brando.Content.render_identifier(schema, entry, skip_cover: true)
 
     case identifier do
       %{title: title} when is_binary(title) and title != "" -> Brando.Content.Identifier.title_text(schema, title)

@@ -1084,9 +1084,11 @@ defmodule Brando.Content do
 
   @doc """
   Renders the identifier of `module`'s `entry` with the associations it reads
-  loaded (`preload_identifier/2`). The entry the caller holds is not changed.
+  loaded (`preload_identifier/2`), passing `opts` to `__identifier__/2`. The
+  entry the caller holds is not changed.
   """
-  def render_identifier(module, entry), do: module.__identifier__(preload_identifier(module, entry))
+  def render_identifier(module, entry, opts \\ []),
+    do: module.__identifier__(preload_identifier(module, entry), opts)
 
   @doc """
   `entries`, an entry of `module` or a list of them, with the associations

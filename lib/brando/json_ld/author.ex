@@ -144,7 +144,7 @@ defmodule Brando.JSONLD.Author do
 
   defp identifier_title(module, entry) do
     if function_exported?(module, :__has_identifier__, 0) and module.__has_identifier__() do
-      entry |> module.__identifier__(skip_cover: true) |> Map.get(:title) |> present()
+      module |> Brando.Content.render_identifier(entry, skip_cover: true) |> Map.get(:title) |> present()
     end
   rescue
     _ -> nil
