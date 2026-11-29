@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
 
   import Ecto.Changeset
 
+  alias Brando.Images.Focal
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Input
@@ -75,7 +76,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
       {:ok,
        socket
        |> assign(:image, image)
-       |> assign(:focal, {image.focal.x, image.focal.y})
+       |> assign(:focal, focal_xy(image))
        |> assign(:file_name, image.path && Path.basename(image.path))
        |> ProcessingWatch.watch(__MODULE__, :image, [image])}
     else
@@ -153,7 +154,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
           image_display_changed?(image, image_from_changeset, focal) ->
         {socket
          |> assign(:image, image_from_changeset)
-         |> assign(:focal, {image_from_changeset.focal.x, image_from_changeset.focal.y}), image_from_changeset}
+         |> assign(:focal, focal_xy(image_from_changeset)), image_from_changeset}
 
       # FK value updated but no fetch needed (image already matches)
       image_id != prev_image_id ->
@@ -173,7 +174,12 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
     do: not is_nil(image) and is_nil(image.id) and is_nil(image_id)
 
   defp focal_diverged?(image, focal),
-    do: not is_nil(image) and focal != {nil, nil} and focal != {image.focal.x, image.focal.y}
+    do: not is_nil(image) and focal != {nil, nil} and focal != focal_xy(image)
+
+  defp focal_xy(image) do
+    %{x: x, y: y} = Focal.of(image)
+    {x, y}
+  end
 
   defp image_id_needs_fetch?(nil, image_id), do: not is_nil(image_id)
 
@@ -181,7 +187,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
     do: not is_nil(image_id) and to_string(image.id) != to_string(image_id)
 
   defp image_display_changed?(image, from_changeset, focal) do
-    (focal != {nil, nil} and {from_changeset.focal.x, from_changeset.focal.y} != focal) or
+    (focal != {nil, nil} and focal_xy(from_changeset) != focal) or
       image.title != from_changeset.title or
       image.credits != from_changeset.credits or
       image.alt != from_changeset.alt or
@@ -220,7 +226,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
         {socket
          |> assign(:image, image)
          |> assign(:image_id, image_id)
-         |> assign(:focal, {image.focal.x, image.focal.y}), image}
+         |> assign(:focal, focal_xy(image)), image}
 
       {:error, _} ->
         {socket, nil}

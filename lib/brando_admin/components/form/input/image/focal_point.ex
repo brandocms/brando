@@ -4,7 +4,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image.FocalPoint do
 
   def update(%{image: %{image: image}, form_id: form_id, form_name: form_name}, socket) do
     image_identifier = image_identifier(image)
-    {incoming_x, incoming_y} = focal_coords(image)
+    %{x: incoming_x, y: incoming_y} = Brando.Images.Focal.of(image)
 
     socket =
       socket
@@ -52,9 +52,6 @@ defmodule BrandoAdmin.Components.Form.Input.Image.FocalPoint do
 
     assign(socket, :image_identifier, image_identifier)
   end
-
-  defp focal_coords(%{focal: %{x: x, y: y}}), do: {x, y}
-  defp focal_coords(_), do: {50, 50}
 
   defp image_identifier(%{id: id}) when not is_nil(id), do: to_string(id)
   defp image_identifier(%{path: path}) when is_binary(path) and path != "", do: path

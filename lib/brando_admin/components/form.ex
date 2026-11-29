@@ -3483,7 +3483,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # An image with no focal point shows, and sends back, the middle
-  defp drawer_shown(%Images.Image{focal: nil}, :focal), do: %Images.Focal{x: 50, y: 50}
+  defp drawer_shown(%Images.Image{} = image, :focal), do: Images.Focal.of(image)
   defp drawer_shown(data, field), do: Map.get(data, field)
 
   defp without_blanks(%{} = value) when not is_struct(value) do
@@ -11449,14 +11449,16 @@ defmodule BrandoAdmin.Components.Form do
         _ -> []
       end
 
+    focal = Images.Focal.of(image)
+
     %{
       image_id: image.id,
       image_src: Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()),
       image_width: image.width,
       image_height: image.height,
-      focal_x: (image.focal && image.focal.x) || 50,
-      focal_y: (image.focal && image.focal.y) || 50,
-      focal_mode: Images.Focal.mode(image.focal),
+      focal_x: focal.x,
+      focal_y: focal.y,
+      focal_mode: Images.Focal.mode(focal),
       crop_groups: crop_groups,
       config_target: image.config_target
     }

@@ -193,6 +193,7 @@ defmodule Brando.Test.Factory do
       sizes: %{},
       status: :processed,
       config_target: "default",
+      focal: %Brando.Images.Focal{x: 50, y: 50},
       creator_id: user_id(opts[:user])
     })
   end

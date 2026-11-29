@@ -8,6 +8,7 @@ defmodule BrandoAdmin.Components.Image do
   """
   use Phoenix.Component
 
+  alias Brando.Images.Focal
   alias Brando.Images.Metadata
   alias Brando.Images.URL
   alias Brando.RuntimeConfig
@@ -30,7 +31,7 @@ defmodule BrandoAdmin.Components.Image do
         )
       end
 
-    focal = focal(assigns.image)
+    focal = Focal.of(assigns.image)
     orientation = Metadata.orientation(assigns.image)
 
     assigns =
@@ -76,10 +77,7 @@ defmodule BrandoAdmin.Components.Image do
   """
   @spec object_position(map() | nil) :: String.t()
   def object_position(image) do
-    %{x: x, y: y} = focal(image)
+    %{x: x, y: y} = Focal.of(image)
     "object-position: #{x}% #{y}%;"
   end
-
-  defp focal(%{focal: %{x: x, y: y} = focal}) when not is_nil(x) and not is_nil(y), do: focal
-  defp focal(_image), do: %{x: 50, y: 50}
 end

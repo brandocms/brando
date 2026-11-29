@@ -51,6 +51,14 @@ defmodule Brando.Images.Focal do
   defp mode_param?(_params), do: false
 
   @doc """
+  The focal point of `image`, or the centre when it has none: an image
+  inserted from code without one, or no image at all. A point that lacks one
+  coordinate gets the centre for that one and keeps the rest.
+  """
+  def of(%{focal: %{x: x, y: y} = focal}), do: %{focal | x: x || 50, y: y || 50}
+  def of(_image), do: struct(__MODULE__)
+
+  @doc """
   The mode of a focal point, stored or a plain map with atom or string keys
   and values. A missing or unknown mode reads as `:center`.
   """

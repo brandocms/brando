@@ -253,9 +253,12 @@ defmodule Brando.MCP.Media do
     query = from(i in Image, where: i.id == ^id and is_nil(i.deleted_at))
 
     case query |> Catalog.scoped_query(Image, actor, :read) |> Brando.Repo.one() do
-      %Image{focal: %{x: x, y: y} = focal} -> {:ok, %{x: x, y: y, mode: Images.Focal.mode(focal)}}
-      %Image{} -> {:ok, %{x: 50, y: 50, mode: :center}}
-      nil -> {:error, "focal.from: there is no image #{id} you may read."}
+      %Image{} = image ->
+        focal = Images.Focal.of(image)
+        {:ok, %{x: focal.x, y: focal.y, mode: Images.Focal.mode(focal)}}
+
+      nil ->
+        {:error, "focal.from: there is no image #{id} you may read."}
     end
   end
 
