@@ -28,8 +28,14 @@ defmodule Brando.ObanConfig do
     Oban.Pruner => :pruner,
     Oban.Plugins.Pruner => :pruner,
     Oban.Lifeline => :lifeline,
-    Oban.Plugins.Lifeline => :lifeline
+    Oban.Plugins.Lifeline => :lifeline,
+    # Oban Pro's take the place of Oban's: beside Brando's pruner, the
+    # application's would keep nothing longer than Brando's five minutes
+    Oban.Pro.Plugins.DynamicPruner => :pruner,
+    Oban.Pro.Plugins.DynamicLifeline => :lifeline
   }
+
+  @pro_plugins [Oban.Pro.Plugins.DynamicPruner, Oban.Pro.Plugins.DynamicLifeline]
 
   @doc """
   The options Oban starts with, from the application's `config :brando,
@@ -122,7 +128,7 @@ defmodule Brando.ObanConfig do
       case site[:plugins] do
         plugins when is_list(plugins) ->
           {services, plugins} = Enum.split_with(plugins, &service_key/1)
-          {Enum.map(services, &{service_key(&1), plugin_opts(&1)}), Keyword.put(site, :plugins, plugins)}
+          {Enum.map(services, &{service_key(&1), service_value(&1)}), Keyword.put(site, :plugins, plugins)}
 
         _plugins ->
           {[], site}
@@ -138,8 +144,12 @@ defmodule Brando.ObanConfig do
   defp service_key({module, _opts}), do: service_key(module)
   defp service_key(module), do: @service_plugins[module]
 
-  defp plugin_opts({_module, opts}), do: opts
-  defp plugin_opts(_module), do: []
+  # Oban's own plugin is the service's default module, so its options are
+  # enough; Oban Pro's is named with them
+  defp service_value({module, opts}) when module in @pro_plugins, do: {module, opts}
+  defp service_value(module) when module in @pro_plugins, do: {module, []}
+  defp service_value({_module, opts}), do: opts
+  defp service_value(_module), do: []
 
   defp service({module, opts}) when is_atom(module) and is_list(opts), do: {rename(module), opts}
   defp service(module) when is_atom(module), do: {rename(module), []}

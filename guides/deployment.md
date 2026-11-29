@@ -481,8 +481,10 @@ minutes. An application's `config :brando, Oban` is laid over that default:
 - **Every other key** (`repo`, `testing`, `prefix`, `pruner`, `lifeline`,
   `plugins`, `shutdown_grace_period`, …) replaces Brando's, whichever way
   Oban lets it be written (`pruner: [max_age: 60]` or
-  `plugins: [{Oban.Plugins.Pruner, max_age: 60}]`). `plugins: false` runs no
-  plugin: no cron, pruner or lifeline.
+  `plugins: [{Oban.Plugins.Pruner, max_age: 60}]`). Oban Pro's
+  `DynamicPruner` and `DynamicLifeline` in `plugins:` run in place of Brando's
+  pruner and lifeline. `plugins: false` runs no plugin: no cron, pruner or
+  lifeline.
 
 ```elixir
 config :brando, Oban,

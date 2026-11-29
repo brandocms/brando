@@ -94,6 +94,15 @@ defmodule Brando.ObanConfigTest do
                plugins(plugins: [Oban.Plugins.Pruner, Oban.Plugins.Lifeline])
     end
 
+    test "Oban Pro's pruner and lifeline take the place of Brando's" do
+      merged =
+        merge(plugins: [{Oban.Pro.Plugins.DynamicPruner, mode: {:max_age, {7, :days}}}, Oban.Pro.Plugins.DynamicLifeline])
+
+      assert merged[:pruner] == {Oban.Pro.Plugins.DynamicPruner, mode: {:max_age, {7, :days}}}
+      assert merged[:lifeline] == {Oban.Pro.Plugins.DynamicLifeline, []}
+      assert merged[:plugins] == []
+    end
+
     test "a plugin of the application's own stays beside them" do
       plugins = plugins(plugins: [{Oban.Plugins.Reindexer, schedule: "@weekly"}])
       assert %{Oban.Reindexer => [[schedule: "@weekly"]], Oban.Cron => [_], Oban.Pruner => [_]} = plugins
