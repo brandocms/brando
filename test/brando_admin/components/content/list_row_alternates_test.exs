@@ -21,7 +21,7 @@ defmodule BrandoAdmin.Components.Content.ListRowAlternatesTest do
 
     def render(assigns) do
       ~H"""
-      <Row.alternates entry={@entry} target={nil} />
+      <Row.alternates entry={@entry} target={nil} editor?={true} />
       """
     end
   end

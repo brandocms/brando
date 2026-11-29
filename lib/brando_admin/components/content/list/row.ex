@@ -78,7 +78,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
             target={@myself}
           />
         <% end %>
-        <.alternates :if={@alternates?} entry={@entry} target={@myself} schema={@schema} />
+        <.alternates :if={@alternates?} entry={@entry} target={@myself} schema={@schema} editor?={@editor?} />
         <.translation_status entry={@entry} schema={@schema} editor?={@editor?} />
         <.creator :if={@creator?} entry={@entry} soft_delete?={@soft_delete?} />
         <.entry_menu
@@ -737,6 +737,11 @@ defmodule BrandoAdmin.Components.Content.List.Row do
     )
   end
 
+  attr :entry, :map, required: true
+  attr :target, :any, required: true
+  attr :schema, :atom, default: nil
+  attr :editor?, :boolean, required: true, doc: "the schema has an editor to open an alternate in"
+
   def alternates(%{entry: %{alternate_entries: %Ecto.Association.NotLoaded{}}} = assigns), do: ~H""
 
   def alternates(%{entry: %{alternate_entries: alternate_entries}} = assigns) do
@@ -765,10 +770,11 @@ defmodule BrandoAdmin.Components.Content.List.Row do
             :key={{identifier.schema, identifier.entry_id}}
             identifier={identifier}
             select={
-              JS.push("update_entry",
-                value: %{entry_id: identifier.entry_id, parent_id: @entry.id},
-                target: @target
-              )
+              @editor? &&
+                JS.push("update_entry",
+                  value: %{entry_id: identifier.entry_id, parent_id: @entry.id},
+                  target: @target
+                )
             }
           >
             <:delete :if={BrandoAdmin.Authorization.allowed?(:update, @entry)}>
@@ -934,7 +940,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
           target={@target}
         />
       <% end %>
-      <.alternates :if={@alternates?} entry={@entry} target={@target} schema={@schema} />
+      <.alternates :if={@alternates?} entry={@entry} target={@target} schema={@schema} editor?={@editor?} />
       <.translation_status entry={@entry} schema={@schema} editor?={@editor?} />
       <.creator :if={@creator?} entry={@entry} soft_delete?={@soft_delete?} />
       <.entry_menu

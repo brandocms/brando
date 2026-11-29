@@ -109,6 +109,24 @@ defmodule BrandoAdmin.Components.Content.ListRowListingOnlyTest do
     refute menu.(false) =~ "action_default_edit_entry_1"
   end
 
+  test "a listing-only row's alternates show without a way to open them" do
+    alternates = fn schema, editor? ->
+      rendered_to_string(
+        Row.alternates(%{
+          entry: %{id: 1, alternate_entries: [struct(schema, id: 2, title: "Aisle", slug: "aisle")]},
+          target: nil,
+          schema: schema,
+          editor?: editor?,
+          __changed__: nil
+        })
+      )
+    end
+
+    assert alternates.(Page, true) =~ "update_entry"
+    refute alternates.(Brando.SEOListingOnlyTest.Placement, false) =~ "update_entry"
+    refute alternates.(Brando.SEOListingOnlyTest.Placement, false) =~ "selectable"
+  end
+
   test "opening a listing-only alternate does nothing" do
     socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, entry: %Placement{id: 1}}}
 
