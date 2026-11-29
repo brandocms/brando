@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { chmod, mkdir, mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { installedFromYalc, storeState } from '../../assets/vite/yalcAutoUpdate.mjs'
+import yalcAutoUpdate, { follows, installedFromYalc, storeState } from '../../assets/vite/yalcAutoUpdate.mjs'
 
 // The plugin follows Yalc publishes only for a project whose package.json
 // takes BrandoJS from .yalc. A yalc.lock left behind after switching to npm
@@ -153,4 +154,93 @@ test("without a copied yalc.sig, the lock's signature counts; an empty store is 
 
   const empty = await mkdtemp(path.join(tmpdir(), 'yalc-store-'))
   assert.deepEqual(storeState(path.join(empty, 'none'), empty), { status: 'current' })
+})
+
+// The store is shared by every checkout on the machine, so the plugin follows
+// it only when told to: Brando.Vite sets BRANDO_YALC_FOLLOW=1 for Brando as a
+// path dependency, 0 otherwise, and a `pnpm dev` started by hand sets nothing.
+test('follows only with BRANDO_YALC_FOLLOW set to 1 or true', () => {
+  assert.equal(follows({}), false)
+  for (const value of ['0', 'false', '', 'yes']) assert.equal(follows({ BRANDO_YALC_FOLLOW: value }), false, value)
+  for (const value of ['1', 'true', ' TRUE ']) assert.equal(follows({ BRANDO_YALC_FOLLOW: value }), true, value)
+})
+
+// The plugin's start against a project taking BrandoJS from .yalc, with a
+// stand-in `yalc` on PATH that records how it was called.
+async function serve(state, follow) {
+  const { storeDir, root } = await backend(state)
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { [pkg]: `file:.yalc/${pkg}` } }))
+  if (!state.lock) await writeFile(path.join(root, 'yalc.lock'), '{}')
+
+  const bin = path.join(path.dirname(root), 'bin')
+  await mkdir(bin)
+  await writeFile(path.join(bin, 'yalc'), '#!/bin/sh\necho "$@" >> yalc-calls\n')
+  await chmod(path.join(bin, 'yalc'), 0o755)
+
+  const env = { PATH: process.env.PATH, YALC_STORE_FOLDER: process.env.YALC_STORE_FOLDER, follow: process.env.BRANDO_YALC_FOLLOW }
+  process.env.PATH = `${bin}${path.delimiter}${env.PATH}`
+  process.env.YALC_STORE_FOLDER = path.dirname(path.dirname(path.dirname(storeDir)))
+  if (follow === undefined) delete process.env.BRANDO_YALC_FOLLOW
+  else process.env.BRANDO_YALC_FOLLOW = follow
+
+  const logs = []
+  const log = (level) => (message) => logs.push([level, message])
+  const httpServer = new EventEmitter()
+  const server = {
+    config: { root, logger: { info: log('info'), warn: log('warn') } },
+    printUrls: () => {},
+    restart: async () => {},
+    httpServer,
+  }
+
+  try {
+    yalcAutoUpdate().configureServer(server)
+  } finally {
+    process.env.PATH = env.PATH
+    for (const [name, value] of [['YALC_STORE_FOLDER', env.YALC_STORE_FOLDER], ['BRANDO_YALC_FOLLOW', env.follow]]) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+
+  server.printUrls()
+  const polling = httpServer.listenerCount('close') > 0
+  httpServer.emit('close')
+  const calls = await readFile(path.join(root, 'yalc-calls'), 'utf8').catch(() => '')
+
+  return { calls, logs, polling }
+}
+
+const newer = { publishes: [{ version: '0.55.0-dev', signature: 'b', at: now }], installed: { signature: 'a', at: now - day } }
+
+test('without BRANDO_YALC_FOLLOW, a newer publish is not pulled or watched, and that is said once', async () => {
+  for (const follow of [undefined, '0']) {
+    const { calls, logs, polling } = await serve(newer, follow)
+
+    assert.equal(calls, '', String(follow))
+    assert.equal(polling, false, String(follow))
+    assert.equal(logs.length, 1, String(follow))
+    assert.equal(logs[0][0], 'info')
+    assert.match(logs[0][1], /not following .*BRANDO_YALC_FOLLOW=1/)
+  }
+})
+
+test('following, a newer publish is pulled on start and the store is watched', async () => {
+  const { calls, logs, polling } = await serve(newer, '1')
+
+  assert.equal(calls, `update ${pkg}\n`)
+  assert.equal(polling, true)
+  assert.match(logs[0][1], /pulled .* on start/)
+})
+
+test('following, an older publish from another store is still kept out', async () => {
+  const older = {
+    publishes: [{ version: '0.55.0-dev', signature: 'old', at: now - 10 * day }],
+    installed: { signature: 'setup', at: now },
+  }
+  const { calls, logs } = await serve(older, '1')
+
+  assert.equal(calls, '')
+  assert.equal(logs[0][0], 'warn')
+  assert.match(logs[0][1], /kept the installed/)
 })

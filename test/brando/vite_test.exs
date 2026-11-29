@@ -7,6 +7,8 @@ defmodule Brando.ViteTest do
 
   @moduletag :tmp_dir
 
+  doctest Brando.Vite
+
   # What Vite 8.3 prints with FORCE_COLOR, for a port another process holds
   # (strictPort) and once it listens
   @taken_port_output """
@@ -371,6 +373,59 @@ defmodule Brando.ViteTest do
 
       assert Brando.Vite.start_failure(:admin) == nil
       assert Brando.Vite.start_failure(:site) == nil
+    end
+  end
+
+  describe "following Yalc publishes" do
+    setup do
+      follow = System.get_env("BRANDO_YALC_FOLLOW")
+      System.delete_env("BRANDO_YALC_FOLLOW")
+
+      on_exit(fn ->
+        if follow, do: System.put_env("BRANDO_YALC_FOLLOW", follow), else: System.delete_env("BRANDO_YALC_FOLLOW")
+      end)
+    end
+
+    # `path:` and `in_umbrella: true` both resolve to Mix.SCM.Path
+    test "follows for Brando from a path, and not from git, GitHub or Hex, or without Brando" do
+      assert Brando.Vite.yalc_follow(nil, Mix.SCM.Path) == "1"
+
+      for scm <- [Mix.SCM.Git, Hex.SCM, nil] do
+        assert Brando.Vite.yalc_follow(nil, scm) == "0", inspect(scm)
+      end
+    end
+
+    test "BRANDO_YALC_FOLLOW overrides the dependency both ways" do
+      for value <- ["1", "true", " TRUE "] do
+        assert Brando.Vite.yalc_follow(value, Hex.SCM) == "1", value
+      end
+
+      for value <- ["0", "false"] do
+        assert Brando.Vite.yalc_follow(value, Mix.SCM.Path) == "0", value
+      end
+
+      # Neither: the dependency decides
+      assert Brando.Vite.yalc_follow("", Mix.SCM.Path) == "1"
+      assert Brando.Vite.yalc_follow("maybe", Mix.SCM.Git) == "0"
+    end
+
+    test "Vite starts with the decision in its environment", %{backend: backend} do
+      fake_vite(backend, "printf 'follow=%s\\n' \"$BRANDO_YALC_FOLLOW\"\n")
+
+      # Brando's own project has no Brando dependency
+      assert vite_output(backend) == "follow=0\n"
+
+      System.put_env("BRANDO_YALC_FOLLOW", "true")
+      assert vite_output(backend) == "follow=1\n"
+    end
+
+    # In a process of its own: the watcher traps exits, and a later watch/1 in
+    # the same process would take the earlier port's exit for its own stop
+    defp vite_output(backend) do
+      test = self()
+      spawn_link(fn -> send(test, {:output, capture_io(fn -> Brando.Vite.watch(backend) end)}) end)
+      assert_receive {:output, output}, 5_000
+      output
     end
   end
 
