@@ -1,3 +1,3 @@
 - An identity's custom meta no longer doubles a tag the page or Brando's fallbacks already write (`og:type`, `title`, `og:title` and the rest): the page's value wins, then the custom meta, then the fallback, in one tag.
 - `og:locale` knows the common languages (`de` is `de_DE`, `sv` is `sv_SE`) and keeps a territory the code has (`pt-BR` is `pt_BR`); a language Brando does not know gets no `og:locale` instead of the bare code.
-- An identity's custom image tags (`og:image`, its `og:image:*` details and `image`) apply only to pages without an image of their own, and `og:image:type` reads the extension from a URL's path, so `share.jpg?v=2` is `image/jpeg`.
+- An identity's custom image tags (`og:image`, its `og:image:*` details, `image` and `twitter:image`) apply only to pages without an image of their own, and `og:image:type` reads the extension from a URL's path, so `share.jpg?v=2` is `image/jpeg`.

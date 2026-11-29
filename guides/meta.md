@@ -142,8 +142,9 @@ fallback. `og:see_also` is a list and keeps every value: the page's, the
 identity's links and its custom metadata. `image`, `og:image` and the
 `og:image:*` details describe one image and come from one source: the page's
 image, else a custom `og:image` with the details written beside it, else the
-fallback image. A page with an image takes none of the custom image keys, and
-without a custom `og:image` the custom details are left out too. Brando fills
+fallback image. A page with an image takes none of the custom image keys, nor a
+custom `twitter:image`, and without a custom `og:image` the custom details are
+left out too. Brando fills
 in `image` and `og:image:type` (from the file extension of the URL's path, none
 for an extension it does not know) when the source left them out, and the
 dimensions only for an image record. A custom `robots` value joins the entry's

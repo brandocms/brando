@@ -163,17 +163,21 @@ defmodule Brando.Meta.HTML do
   # `image`, `og:image` and its `og:image:*` details describe one image and
   # come from one source: the page's image, else the identity's custom
   # `og:image` with the details written beside it, else the fallback image.
+  # A custom `twitter:image` stands back for a page's image too, so X shows
+  # the image Open Graph does.
   defp put_custom_metas(%{assigns: %{language: language}} = conn) do
     page_keys = conn |> get_meta() |> MapSet.new(fn {key, _value} -> key end)
 
     case Cache.Identity.get(language) do
       %{metas: metas} when is_list(metas) ->
         metas = Enum.reject(metas, &blank?(&1.value))
-        image_source? = "og:image" not in page_keys and Enum.any?(metas, &(&1.key == "og:image"))
+        page_image? = "og:image" in page_keys
+        image_source? = not page_image? and Enum.any?(metas, &(&1.key == "og:image"))
 
         metas
         |> Enum.reject(fn %{key: key} ->
-          (key in page_keys and key not in @additive_metas) or (image_meta?(key) and not image_source?)
+          (key in page_keys and key not in @additive_metas) or (image_meta?(key) and not image_source?) or
+            (key == "twitter:image" and page_image?)
         end)
         |> Enum.reduce(conn, &put_meta(&2, &1.key, &1.value))
 

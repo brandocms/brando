@@ -630,7 +630,8 @@ defmodule Brando.MetaRenderTest do
         %{key: "og:image:width", value: "1200"},
         %{key: "og:image:height", value: "630"},
         %{key: "og:image:type", value: "image/png"},
-        %{key: "image", value: "https://example.com/share.jpg"}
+        %{key: "image", value: "https://example.com/share.jpg"},
+        %{key: "twitter:image", value: "https://example.com/share.jpg"}
       ])
 
       html =
