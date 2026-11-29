@@ -422,6 +422,22 @@ defmodule Brando.MetaRenderTest do
       assert metas["og:description"] == "Page summary"
     end
 
+    test "a description the identity's custom metas set gets no fallback beside it" do
+      cached = Brando.Cache.get(:identity)
+      on_exit(fn -> Brando.Cache.put(:identity, cached, :infinite) end)
+
+      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+      Brando.Sites.update_identity(identity, %{metas: [%{key: "og:description", value: "Brand blurb"}]}, :system)
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("description", "Page summary")
+        |> render_head()
+
+      assert tags(html, "description") == ["Page summary"]
+      assert tags(html, "og:description") == ["Brand blurb"]
+    end
+
     test "a blank description takes the fallback and leaves the page's og:description alone" do
       html =
         %Plug.Conn{assigns: %{language: "en"}}

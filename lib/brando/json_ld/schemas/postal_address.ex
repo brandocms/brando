@@ -36,5 +36,5 @@ defmodule Brando.JSONLD.Schema.PostalAddress do
     end
   end
 
-  defp blank?(line), do: is_nil(line) or String.trim(line) == ""
+  defp blank?(value), do: is_nil(value) or (is_binary(value) and String.trim(value) == "")
 end

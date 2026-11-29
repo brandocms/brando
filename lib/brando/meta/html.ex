@@ -205,10 +205,15 @@ defmodule Brando.Meta.HTML do
   end
 
   # Each key is settled on its own: `description` falls back to the SEO
-  # description, `og:description` to whatever `description` ended up as
+  # description, `og:description` to whatever `description` ended up as. A
+  # key the identity's custom metas set is theirs, and gets no fallback
   defp maybe_put_meta_description(conn, fallback_meta_description) do
-    conn = put_present_meta_if_missing(conn, "description", fallback_meta_description)
-    put_present_meta_if_missing(conn, "og:description", get_meta(conn, "description"))
+    conn = put_fallback_meta(conn, "description", fallback_meta_description)
+    put_fallback_meta(conn, "og:description", get_meta(conn, "description"))
+  end
+
+  defp put_fallback_meta(conn, key, value) do
+    if custom_meta?(conn, key), do: conn, else: put_present_meta_if_missing(conn, key, value)
   end
 
   defp maybe_put_meta_image(conn, fallback_meta_image) do

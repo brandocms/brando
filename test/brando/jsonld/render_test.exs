@@ -291,6 +291,12 @@ defmodule Brando.JSONLDRenderTest do
              }
     end
 
+    test "keeps a value that is not a string" do
+      address = Brando.JSONLD.Schema.PostalAddress.build(%{city: "Bergen", zipcode: 5003, country: :NO})
+
+      assert %{postalCode: 5003, addressCountry: :NO, addressLocality: "Bergen"} = address
+    end
+
     test "is left out without any address parts", %{identity: identity} do
       Brando.Sites.update_identity(
         identity,
