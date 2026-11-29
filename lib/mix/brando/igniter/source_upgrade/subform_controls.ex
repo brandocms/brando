@@ -7,14 +7,14 @@ if Code.ensure_loaded?(Igniter) do
     # A many-subform draws its rows' drag handle only when its relation sets
     # `sort_param:`, and their remove button only with `drop_param:`; the
     # form's compile warning names the relations that lack them
-    # (`Brando.Blueprint.Forms.Verifier.missing_subform_controls/2`). This
-    # step reads each Blueprint's `relation` and `inputs_for` declarations
+    # (`Brando.Blueprint.Forms.Verifier.missing_subform_controls/2`). The
+    # task reads each Blueprint's `relation` and `inputs_for` declarations
     # from source, asks that rule which relations lack an option, and adds
-    # the missing ones to the relation's line.
+    # the missing ones to the relation.
     #
     # A relation whose options are not a literal keyword list, or a subform
-    # whose relation the task cannot find, is listed with the line to add. A `has_many`
-    # keeps a reorder only in the related schema's `sequence`
+    # whose relation the task cannot find, is listed with the line to add. A
+    # `has_many` keeps a reorder only in the related schema's `sequence`
     # (`Brando.Trait.Sequenced`, which the subform's drag handle also needs),
     # so a related Blueprint without the trait is listed too.
 
@@ -97,27 +97,25 @@ if Code.ensure_loaded?(Igniter) do
     defp relations(zipper) do
       for call <- declarations(zipper, :relation, [2, 3]),
           {:relation, meta, [name, type | rest]} = call_node(call),
-          is_atom(literal(name)) do
-        type = literal(type)
-
-        case options(rest) do
-          {:ok, pairs} ->
-            opts = Map.new(pairs, fn {key, value} -> {literal(key), value(value)} end)
-
-            %{
-              name: literal(name),
-              type: type,
-              line: meta[:line],
-              relation: %Relation{name: literal(name), type: type, opts: opts},
-              position: position(meta),
-              module_zipper: module_value(call, pairs)
-            }
-
-          :error ->
-            %{name: literal(name), type: if(is_atom(type), do: type), line: meta[:line], relation: nil}
-        end
-      end
+          is_atom(literal(name)),
+          do: declaration(call, meta, literal(name), literal(type), options(rest))
     end
+
+    defp declaration(call, meta, name, type, {:ok, pairs}) do
+      %{
+        name: name,
+        type: type,
+        line: meta[:line],
+        relation: %Relation{name: name, type: type, opts: Map.new(pairs, &option_value/1)},
+        position: position(meta),
+        module_zipper: module_value(call, pairs)
+      }
+    end
+
+    defp declaration(_call, meta, name, type, :error),
+      do: %{name: name, type: if(is_atom(type), do: type), line: meta[:line], relation: nil}
+
+    defp option_value({key, value}), do: {literal(key), value(value)}
 
     defp options([]), do: {:ok, []}
 
@@ -287,13 +285,17 @@ if Code.ensure_loaded?(Igniter) do
           ["  #{at}: the task cannot tell which Blueprint it relates to; check that it is Sequenced"]
 
         related ->
-          case ProjectModule.find_module(igniter, related) do
-            {:ok, {_igniter, _source, zipper}} ->
-              if sequenced?(zipper), do: [], else: ["  #{at}: #{inspect(related)} is not Sequenced"]
+          unsequenced_module(igniter, related, at)
+      end
+    end
 
-            _not_found ->
-              ["  #{at}: the task cannot find the source of #{inspect(related)}; check that it is Sequenced"]
-          end
+    defp unsequenced_module(igniter, related, at) do
+      case ProjectModule.find_module(igniter, related) do
+        {:ok, {_igniter, _source, zipper}} ->
+          if sequenced?(zipper), do: [], else: ["  #{at}: #{inspect(related)} is not Sequenced"]
+
+        _not_found ->
+          ["  #{at}: the task cannot find the source of #{inspect(related)}; check that it is Sequenced"]
       end
     end
 

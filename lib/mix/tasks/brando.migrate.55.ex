@@ -18,8 +18,8 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.SourceUpgrade.ListOrder
     alias Mix.Brando.Igniter.SourceUpgrade.PoHeaders
     alias Mix.Brando.Igniter.SourceUpgrade.RedundantComponentUse
-    alias Mix.Brando.Igniter.SourceUpgrade.SubformControls
     alias Mix.Brando.Igniter.SourceUpgrade.ReloadableApps
+    alias Mix.Brando.Igniter.SourceUpgrade.SubformControls
     alias Mix.Brando.Igniter.SourceUpgrade.TestEnvironment
     alias Mix.Brando.Igniter.SourceUpgrade.VideoMarkup
     alias Mix.Brando.Igniter.UpgradeOrder
