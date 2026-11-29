@@ -320,6 +320,7 @@ tooling_step() {
 if [ "$others" = true ]; then
   run_step "CSS colour tokens" bash .github/scripts/check_css_colors.sh
   run_step "CSS type scale" bash .github/scripts/check_css_font_sizes.sh
+  run_step "one CodeMirror per lockfile" bash .github/scripts/check_codemirror_copies.sh
   run_step "E2E machine paths" bash .github/scripts/check-e2e-paths.sh
   tooling_step "ci-wait flake matching" "$ci_wait_reads" bash test/scripts/ci_wait_test.sh
   tooling_step "merge queue reuse" "$merge_queue_reads" bash test/scripts/merge_queue_reuse_test.sh
