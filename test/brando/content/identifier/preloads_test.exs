@@ -99,7 +99,8 @@ defmodule Brando.Content.Identifier.PreloadsTest do
     test "reads nothing for an identifier that reads no association" do
       page = %Brando.Pages.Page{id: 1, status: :draft, language: "en", uri: "about-us", title: "About Us"}
 
-      assert {%{title: "About Us"}, 0} = counting_queries(fn -> Brando.Content.render_identifier(Brando.Pages.Page, page) end)
+      assert {%{title: "About Us"}, 0} =
+               counting_queries(fn -> Brando.Content.render_identifier(Brando.Pages.Page, page) end)
     end
 
     test "reads nothing for an album the entry has loaded", %{user: user, album: album} do
