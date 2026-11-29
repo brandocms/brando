@@ -44,6 +44,17 @@ defmodule Brando.Doctor.Checks.TestDatabase do
   in this shell's environment.
   """
   def test_repo_config(root, otp_app, repo) do
+    with {:ok, config} <- test_config(root) do
+      {:ok, config |> Keyword.get(otp_app, []) |> Keyword.get(repo, [])}
+    end
+  end
+
+  @doc """
+  The configuration `mix test` gets from `config/config.exs` (with the files
+  it imports) and `config/runtime.exs` under `root`, read for `:test` in this
+  shell's environment.
+  """
+  def test_config(root) do
     config = Path.join(root, "config/config.exs")
     runtime = Path.join(root, "config/runtime.exs")
 
@@ -57,12 +68,9 @@ defmodule Brando.Doctor.Checks.TestDatabase do
       true ->
         read = Reader.read!(config, env: :test, target: :host)
 
-        read =
-          if File.exists?(runtime),
-            do: Reader.merge(read, Reader.read!(runtime, env: :test, target: :host, imports: :disabled)),
-            else: read
-
-        {:ok, read |> Keyword.get(otp_app, []) |> Keyword.get(repo, [])}
+        if File.exists?(runtime),
+          do: {:ok, Reader.merge(read, Reader.read!(runtime, env: :test, target: :host, imports: :disabled))},
+          else: {:ok, read}
     end
   rescue
     exception ->

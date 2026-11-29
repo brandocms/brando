@@ -717,6 +717,11 @@ msgstr "Assistent: trenger avhengigheten req_llm"
 msgid "Assistant: not configured"
 msgstr "Assistent: ikke satt opp"
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "Background jobs in tests"
+msgstr "Bakgrunnsjobber i tester"
+
 #: lib/brando/doctor/checks/block_uids.ex
 #, elixir-autogen, elixir-format
 msgid "Block uids"
@@ -1010,6 +1015,11 @@ msgstr "OK"
 msgid "Oban queues"
 msgstr "Oban-køer"
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "Oban starts no queues, plugins or stager in tests"
+msgstr "Oban starter ingen køer, plugins eller stager i tester"
+
 #: lib/brando/doctor/checks/encrypted_data.ex
 #, elixir-autogen, elixir-format
 msgid "Open Encrypted data"
@@ -1242,6 +1252,11 @@ msgstr "en statisk robots.txt kan skygge for SEO-teksten"
 msgid "a static robots.txt stands in front of the SEO text"
 msgstr "en statisk robots.txt skygger for SEO-teksten"
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "add %{config} to config/test.exs"
+msgstr "legg %{config} til i config/test.exs"
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "add %{dependency} to deps in mix.exs and run mix deps.get, or remove the AI settings"
@@ -1372,6 +1387,7 @@ msgid "checked in a production release, or with mix brando.doctor in the source 
 msgstr "sjekkes i en produksjonsrelease, eller med mix brando.doctor i kildekoden"
 
 #: lib/brando/doctor/checks/test_database.ex
+#: lib/brando/doctor/checks/test_oban.ex
 #, elixir-autogen, elixir-format
 msgid "checked in development"
 msgstr "sjekkes i utvikling"
@@ -1728,6 +1744,11 @@ msgstr "se etter filer skrevet til disse stiene utenfor mediemappen og fjern dem
 msgid "mailer module missing"
 msgstr "e-postmodulen mangler"
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "mix test runs Oban's queues, plugins and stager outside the SQL sandbox"
+msgstr "mix test kjører Obans køer, plugins og stager utenfor SQL-sandkassen"
+
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
 msgid "mix test would use the development database %{database}"
@@ -1783,6 +1804,11 @@ msgstr "ingen assets/backend/package.json"
 #, elixir-autogen, elixir-format
 msgid "no config/config.exs"
 msgstr "ingen config/config.exs"
+
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "no config/test.exs"
+msgstr "ingen config/test.exs"
 
 #: lib/brando/doctor/checks/video_providers.ex
 #, elixir-autogen, elixir-format
@@ -1893,6 +1919,11 @@ msgstr "ingen nettsteder serveres av denne installasjonen"
 #, elixir-autogen, elixir-format
 msgid "no sitemap module"
 msgstr "ingen modul for nettstedskart"
+
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "no tests"
+msgstr "ingen tester"
 
 #: lib/brando/doctor/checks/node.ex
 #, elixir-autogen, elixir-format

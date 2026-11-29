@@ -716,6 +716,11 @@ msgstr ""
 msgid "Assistant: not configured"
 msgstr ""
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "Background jobs in tests"
+msgstr ""
+
 #: lib/brando/doctor/checks/block_uids.ex
 #, elixir-autogen, elixir-format
 msgid "Block uids"
@@ -1009,6 +1014,11 @@ msgstr ""
 msgid "Oban queues"
 msgstr ""
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "Oban starts no queues, plugins or stager in tests"
+msgstr ""
+
 #: lib/brando/doctor/checks/encrypted_data.ex
 #, elixir-autogen, elixir-format
 msgid "Open Encrypted data"
@@ -1241,6 +1251,11 @@ msgstr ""
 msgid "a static robots.txt stands in front of the SEO text"
 msgstr ""
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "add %{config} to config/test.exs"
+msgstr ""
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "add %{dependency} to deps in mix.exs and run mix deps.get, or remove the AI settings"
@@ -1371,6 +1386,7 @@ msgid "checked in a production release, or with mix brando.doctor in the source 
 msgstr ""
 
 #: lib/brando/doctor/checks/test_database.ex
+#: lib/brando/doctor/checks/test_oban.ex
 #, elixir-autogen, elixir-format
 msgid "checked in development"
 msgstr ""
@@ -1727,6 +1743,11 @@ msgstr ""
 msgid "mailer module missing"
 msgstr ""
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "mix test runs Oban's queues, plugins and stager outside the SQL sandbox"
+msgstr ""
+
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
 msgid "mix test would use the development database %{database}"
@@ -1781,6 +1802,11 @@ msgstr ""
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
 msgid "no config/config.exs"
+msgstr ""
+
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "no config/test.exs"
 msgstr ""
 
 #: lib/brando/doctor/checks/video_providers.ex
@@ -1891,6 +1917,11 @@ msgstr ""
 #: lib/brando/doctor/checks/sitemap.ex
 #, elixir-autogen, elixir-format
 msgid "no sitemap module"
+msgstr ""
+
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "no tests"
 msgstr ""
 
 #: lib/brando/doctor/checks/node.ex
