@@ -1,0 +1,2 @@
+- An identity's custom meta no longer doubles a tag the page or Brando's fallbacks already write (`og:type`, `title`, `og:title` and the rest): the page's value wins, then the custom meta, then the fallback, in one tag.
+- `og:locale` knows the common languages (`de` is `de_DE`, `sv` is `sv_SE`) and keeps a territory the code has (`pt-BR` is `pt_BR`); a language Brando does not know gets no `og:locale` instead of the bare code.

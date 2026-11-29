@@ -92,7 +92,7 @@ defmodule Brando.MetaRenderTest do
     """
 
     assert rendered_to_string(comp) ==
-             "<meta name=\"title\" content=\"Our title\"><meta name=\"mutated_title\" content=\"@ Our title\"><meta name=\"generated_title\" content=\"Generated.\"><meta name=\"description\" content=\"@ Our description\"><meta property=\"og:description\" content=\"@ Our description\"><meta property=\"og:url\" content=\"http://localhost\"><meta property=\"og:title\" content=\"Fallback meta title\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta name=\"twitter:card\" content=\"summary\"><meta name=\"twitter:title\" content=\"Fallback meta title\"><meta name=\"twitter:description\" content=\"@ Our description\">"
+             "<meta name=\"title\" content=\"Our title\"><meta name=\"mutated_title\" content=\"@ Our title\"><meta name=\"generated_title\" content=\"Generated.\"><meta name=\"description\" content=\"@ Our description\"><meta property=\"og:description\" content=\"@ Our description\"><meta property=\"og:url\" content=\"http://localhost\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta property=\"og:title\" content=\"Fallback meta title\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"twitter:card\" content=\"summary\"><meta name=\"twitter:title\" content=\"Fallback meta title\"><meta name=\"twitter:description\" content=\"@ Our description\">"
 
     mock_conn_with_image =
       Brando.Plug.HTML.put_meta(mock_conn, "og:image", "https://test.com/my_image.jpg")
@@ -104,7 +104,7 @@ defmodule Brando.MetaRenderTest do
     """
 
     assert rendered_to_string(comp) ==
-             "<meta name=\"title\" content=\"Our title\"><meta name=\"mutated_title\" content=\"@ Our title\"><meta name=\"generated_title\" content=\"Generated.\"><meta name=\"description\" content=\"@ Our description\"><meta property=\"og:description\" content=\"@ Our description\"><meta property=\"og:url\" content=\"http://localhost\"><meta property=\"og:title\" content=\"Fallback meta title\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta name=\"image\" content=\"https://test.com/my_image.jpg\"><meta property=\"og:image\" content=\"https://test.com/my_image.jpg\"><meta property=\"og:image:type\" content=\"image/jpeg\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"Fallback meta title\"><meta name=\"twitter:description\" content=\"@ Our description\"><meta name=\"twitter:image\" content=\"https://test.com/my_image.jpg\">"
+             "<meta name=\"title\" content=\"Our title\"><meta name=\"mutated_title\" content=\"@ Our title\"><meta name=\"generated_title\" content=\"Generated.\"><meta name=\"description\" content=\"@ Our description\"><meta property=\"og:description\" content=\"@ Our description\"><meta property=\"og:url\" content=\"http://localhost\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta property=\"og:title\" content=\"Fallback meta title\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta name=\"image\" content=\"https://test.com/my_image.jpg\"><meta property=\"og:image\" content=\"https://test.com/my_image.jpg\"><meta property=\"og:image:type\" content=\"image/jpeg\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"Fallback meta title\"><meta name=\"twitter:description\" content=\"@ Our description\"><meta name=\"twitter:image\" content=\"https://test.com/my_image.jpg\">"
 
     # change identity values
     u0 = Factory.insert(:random_user)
@@ -372,7 +372,7 @@ defmodule Brando.MetaRenderTest do
     """
 
     assert rendered_to_string(comp) ==
-             "<meta name=\"title\" content=\"My own title\"><meta property=\"og:title\" content=\"My own title\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta property=\"og:url\" content=\"http://localhost\"><meta name=\"description\" content=\"Fallback meta description\"><meta property=\"og:description\" content=\"Fallback meta description\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta name=\"twitter:card\" content=\"summary\"><meta name=\"twitter:title\" content=\"My own title\"><meta name=\"twitter:description\" content=\"Fallback meta description\">"
+             "<meta name=\"title\" content=\"My own title\"><meta property=\"og:title\" content=\"My own title\"><meta name=\"key1\" content=\"value1\"><meta name=\"key2\" content=\"value2\"><meta property=\"og:site_name\" content=\"MyApp\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"en_US\"><meta property=\"og:url\" content=\"http://localhost\"><meta name=\"description\" content=\"Fallback meta description\"><meta property=\"og:description\" content=\"Fallback meta description\"><meta property=\"og:see_also\" content=\"https://instagram.com/test\"><meta property=\"og:see_also\" content=\"https://facebook.com/test\"><meta name=\"twitter:card\" content=\"summary\"><meta name=\"twitter:title\" content=\"My own title\"><meta name=\"twitter:description\" content=\"Fallback meta description\">"
   end
 
   describe "values that are missing" do
@@ -509,13 +509,205 @@ defmodule Brando.MetaRenderTest do
       assert tags(html, "og:locale") == ["en_GB"]
     end
 
-    test "no tag when the language has no territory" do
-      refute %Plug.Conn{assigns: %{language: "de"}} |> render_head() =~ "og:locale"
+    test "a German Brando.Pages.Page and a German Blueprint page give the same locale" do
+      page_html =
+        %Plug.Conn{assigns: %{language: "de"}}
+        |> Brando.Plug.HTML.put_meta(Brando.Pages.Page, %{title: "Über uns", language: :de})
+        |> render_head()
+
+      blueprint_html =
+        %Plug.Conn{assigns: %{language: "de"}}
+        |> Brando.Plug.HTML.put_meta(Brando.MetaRenderTest.Page, @mock_data)
+        |> render_head()
+
+      assert tags(page_html, "og:locale") == ["de_DE"]
+      assert tags(blueprint_html, "og:locale") == ["de_DE"]
+    end
+
+    test "no tag for a language outside the table" do
+      html =
+        %Plug.Conn{assigns: %{language: "xx"}}
+        |> Brando.Plug.HTML.put_meta(Brando.Pages.Page, %{title: "Page", language: "xx"})
+        |> render_head()
+
+      refute html =~ "og:locale"
     end
 
     test "no tag when the language is unknown" do
       refute %Plug.Conn{assigns: %{language: nil}} |> render_head() =~ "og:locale"
     end
+  end
+
+  describe "one tag per key" do
+    setup do
+      preserve_cache([:identity])
+      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+      %{identity: identity}
+    end
+
+    test "a key the page set keeps the page's value", %{identity: identity} do
+      put_custom_metas(identity, [
+        %{key: "og:type", value: "profile"},
+        %{key: "title", value: "Brand title"},
+        %{key: "og:title", value: "Brand OG title"}
+      ])
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:type", "article")
+        |> Brando.Plug.HTML.put_meta("title", "Page title")
+        |> Brando.Plug.HTML.put_meta("og:title", "Page OG title")
+        |> render_head()
+
+      assert tags(html, "og:type") == ["article"]
+      assert tags(html, "title") == ["Page title"]
+      assert tags(html, "og:title") == ["Page OG title"]
+    end
+
+    test "a value a Blueprint's meta schema set keeps it", %{identity: identity} do
+      put_custom_metas(identity, [%{key: "title", value: "Brand title"}])
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta(Brando.MetaRenderTest.Page, @mock_data)
+        |> render_head()
+
+      assert tags(html, "title") == ["Our title"]
+    end
+
+    test "a key the page lacks takes the custom meta, without the fallback beside it", %{identity: identity} do
+      custom = [
+        {"title", "Brand title"},
+        {"og:title", "Brand OG title"},
+        {"og:site_name", "Brand"},
+        {"og:type", "profile"},
+        {"og:url", "https://example.com/home"},
+        {"og:locale", "en_GB"},
+        {"description", "Brand description"},
+        {"og:description", "Brand OG description"},
+        {"twitter:card", "summary"},
+        {"twitter:title", "Brand X title"},
+        {"twitter:site", "@brand"}
+      ]
+
+      links = [%{name: "X", url: "https://x.com/brandocms"}]
+      put_custom_metas(identity, Enum.map(custom, fn {key, value} -> %{key: key, value: value} end), links)
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:image", "https://test.com/share.jpg")
+        |> render_head()
+
+      for {key, value} <- custom do
+        assert tags(html, key) == [value], "expected one #{key} tag, the custom one"
+      end
+
+      assert tags(html, "twitter:description") == ["Brand OG description"]
+    end
+
+    test "a custom og:image takes the place of the fallback image, with its own type", %{identity: identity} do
+      preserve_cache([:seo])
+      u0 = Factory.insert(:random_user)
+      {:ok, meta_img} = Brando.Images.create_image(@img, u0)
+      {:ok, seo} = Brando.Sites.get_seo(%{matches: %{language: "en"}})
+      Brando.Sites.update_seo(seo, %{fallback_meta_image_id: meta_img.id}, :system)
+
+      put_custom_metas(identity, [%{key: "og:image", value: "https://example.com/brand.png"}])
+
+      html = render_head(%Plug.Conn{assigns: %{language: "en"}})
+
+      assert tags(html, "og:image") == ["https://example.com/brand.png"]
+      assert tags(html, "image") == ["https://example.com/brand.png"]
+      assert tags(html, "og:image:type") == ["image/png"]
+      assert tags(html, "twitter:image") == ["https://example.com/brand.png"]
+      refute html =~ "og:image:width"
+      refute html =~ "og:image:height"
+    end
+
+    test "og:see_also keeps every value: the page's, the identity's links and a custom meta", %{identity: identity} do
+      put_custom_metas(identity, [%{key: "og:see_also", value: "https://example.com/press"}], @links)
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:see_also", "https://example.com/related")
+        |> render_head()
+
+      assert Enum.sort(tags(html, "og:see_also")) ==
+               Enum.sort([
+                 "https://example.com/related",
+                 "https://instagram.com/test",
+                 "https://facebook.com/test",
+                 "https://example.com/press"
+               ])
+    end
+
+    test "two custom metas with one key both stay", %{identity: identity} do
+      put_custom_metas(identity, [%{key: "fb:admins", value: "1"}, %{key: "fb:admins", value: "2"}])
+
+      assert tags(render_head(%Plug.Conn{assigns: %{language: "en"}}), "fb:admins") == ["1", "2"]
+    end
+
+    test "a custom robots meta stands back for the page's, and joins the entry's snippet limits", %{
+      identity: identity
+    } do
+      put_custom_metas(identity, [%{key: "robots", value: "noindex"}])
+
+      page_html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("robots", "noarchive")
+        |> render_head()
+
+      assert tags(page_html, "robots") == ["noarchive"]
+
+      entry_html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta(Brando.Pages.Page, %{title: "Quiet", meta_nosnippet: true})
+        |> render_head()
+
+      assert tags(entry_html, "robots") == ["noindex, nosnippet"]
+    end
+
+    test "a blank custom meta neither adds a tag nor blocks the page's value or the fallback" do
+      # The identity form refuses a blank value; an import writing the table
+      # directly does not.
+      identities = Brando.Cache.get(:identity)
+      blank = [%{key: "og:type", value: "  "}, %{key: "title", value: ""}]
+      Brando.Cache.put(:identity, Map.update!(identities, "en", &%{&1 | metas: blank}), :infinite)
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("title", "Page title")
+        |> render_head()
+
+      assert tags(html, "og:type") == ["website"]
+      assert tags(html, "title") == ["Page title"]
+    end
+
+    test "a blank value the page set takes the custom meta", %{identity: identity} do
+      put_custom_metas(identity, [%{key: "og:type", value: "profile"}])
+
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:type", " ")
+        |> render_head()
+
+      assert tags(html, "og:type") == ["profile"]
+    end
+
+    test "a custom meta on one language's identity does nothing on another language's page", %{
+      identity: identity
+    } do
+      put_custom_metas(identity, [%{key: "og:type", value: "profile"}, %{key: "fb:admins", value: "1"}])
+
+      html = render_head(%Plug.Conn{assigns: %{language: "no"}})
+
+      assert tags(html, "og:type") == ["website"]
+      refute html =~ "fb:admins"
+    end
+  end
+
+  defp put_custom_metas(identity, metas, links \\ []) do
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: metas, links: links}, :system)
   end
 
   defp tags(html, key) do

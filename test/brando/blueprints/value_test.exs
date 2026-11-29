@@ -52,18 +52,36 @@ defmodule Brando.Blueprint.ValueTest do
     assert Value.fallback(data, [:missing, :title]) == ""
   end
 
-  test "locale encoding preserves unknown locale codes" do
+  test "locale encoding gives a language its main country's locale" do
     assert Value.encode_locale("en") == "en_US"
     assert Value.encode_locale("no") == "nb_NO"
     assert Value.encode_locale("nb") == "nb_NO"
     assert Value.encode_locale("nn") == "nn_NO"
-    assert Value.encode_locale("sv") == "sv"
+    assert Value.encode_locale("de") == "de_DE"
+    assert Value.encode_locale("sv") == "sv_SE"
+    assert Value.encode_locale("da") == "da_DK"
+    assert Value.encode_locale("pt") == "pt_PT"
+    assert Value.encode_locale("ar") == "ar_AR"
+  end
+
+  test "locale encoding keeps a territory the code already has" do
+    assert Value.encode_locale("de_AT") == "de_AT"
+    assert Value.encode_locale("pt_BR") == "pt_BR"
+    assert Value.encode_locale("pt-BR") == "pt_BR"
+    assert Value.encode_locale("pt-br") == "pt_BR"
+  end
+
+  test "locale encoding gives no locale for a language outside the table" do
+    assert Value.encode_locale("xx") == nil
+    assert Value.encode_locale("") == nil
+    assert Value.encode_locale("deu") == nil
   end
 
   test "locale encoding takes a language as an Ecto.Enum loads it" do
     assert Value.encode_locale(:no) == "nb_NO"
     assert Value.encode_locale(:en) == "en_US"
-    assert Value.encode_locale(:sv) == "sv"
+    assert Value.encode_locale(:sv) == "sv_SE"
+    assert Value.encode_locale(:xx) == nil
     assert Value.encode_locale(nil) == nil
   end
 
