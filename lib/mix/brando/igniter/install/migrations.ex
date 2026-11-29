@@ -110,12 +110,12 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    # A copy is left alone unless its code differs from the template's:
-    # formatting and comments do not count, as in `mix brando.migrations.check`
+    # A copy is left alone unless its code differs from the template's, as
+    # `mix brando.migrations.check` and `mix brando.doctor` compare them
     defp refresh(igniter, path, contents) do
       current = igniter.rewrite |> Rewrite.source!(path) |> Rewrite.Source.get(:content)
 
-      if TemplateDrift.normalize(current) == TemplateDrift.normalize(contents),
+      if TemplateDrift.same_code?(current, contents),
         do: igniter,
         else: Igniter.update_file(igniter, path, &Rewrite.Source.update(&1, :content, contents))
     end

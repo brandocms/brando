@@ -81,7 +81,7 @@ defmodule Brando.Doctor.ChecksTest do
   end
 
   describe "Migrations" do
-    @empty %{public: [], tenants: [], drift: [], missing: [], ran: 12}
+    @empty %{public: [], tenants: [], drift: [], ran_drift: [], missing: [], ran: 12}
 
     test "up to date" do
       assert %Result{status: :ok, summary: "up to date", items: ["12 run"]} = Checks.Migrations.evaluate(@empty)
@@ -111,6 +111,30 @@ defmodule Brando.Doctor.ChecksTest do
       assert result.status == :warning
       assert result.fix =~ "mix brando.migrations.check --update"
       assert result.items == ["1_brando_02_x.exs differs from brando_02_x.exs"]
+    end
+
+    test "copies that have run and differ from Brando's templates are a warning that names the refresh" do
+      ran_drift = [
+        {:outdated, "priv/repo/migrations/1_brando_02_x.exs", "t/brando_02_x.exs"},
+        {:outdated, "priv/repo/migrations/2_brando_03_y.exs", "t/brando_03_y.exs"}
+      ]
+
+      result = Checks.Migrations.evaluate(%{@empty | ran_drift: ran_drift})
+      assert result.status == :warning
+      assert result.fix =~ "mix brando.gen.migrations --refresh"
+      assert length(result.items) == 2
+
+      # A pending copy that differs keeps its own result, and lists the copies that have run beside it
+      pending_drift = [{:outdated, "priv/repo/migrations/3_brando_04_z.exs", "t/brando_04_z.exs"}]
+      both = Checks.Migrations.evaluate(%{@empty | drift: pending_drift, ran_drift: ran_drift})
+      assert both.status == :warning
+      assert both.fix =~ "mix brando.migrations.check --update"
+      assert length(both.items) == 3
+
+      pending = Checks.Migrations.evaluate(%{@empty | public: [{3, "brando_04_z"}], ran_drift: ran_drift})
+      assert pending.status == :error
+      assert pending.fix == "run mix brando.migrate"
+      assert length(pending.items) == 3
     end
 
     test "lists Brando migrations a project that copies them has not copied" do
