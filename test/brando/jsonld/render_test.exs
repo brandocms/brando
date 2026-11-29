@@ -282,6 +282,15 @@ defmodule Brando.JSONLDRenderTest do
              }
     end
 
+    test "leaves blank city, region, zip code and country out" do
+      encode = &(&1 |> Brando.JSONLD.Schema.PostalAddress.build() |> Brando.JSONLD.to_json() |> Jason.decode!())
+
+      assert encode.(%{address: "Testveien 1", city: " ", region: "", zipcode: "  ", country: "\t"}) == %{
+               "@type" => "PostalAddress",
+               "streetAddress" => "Testveien 1"
+             }
+    end
+
     test "is left out without any address parts", %{identity: identity} do
       Brando.Sites.update_identity(
         identity,

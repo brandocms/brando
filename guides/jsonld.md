@@ -486,7 +486,7 @@ automatically included in the JSON-LD output.
 
 The identity's address fields become its `address`, a `PostalAddress`: the
 address lines that are not blank joined into `streetAddress`, with the zip
-code, city and country. Empty fields are left out, and an identity with none
+code, city and country. Blank fields are left out, and an identity with none
 of them has no `address`.
 
 A **Person** identity is for a site about one person. `additionalType` takes
