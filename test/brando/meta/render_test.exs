@@ -411,6 +411,38 @@ defmodule Brando.MetaRenderTest do
       assert metas["og:description"] == "Fallback meta description"
     end
 
+    test "a blank og:description takes the page's description" do
+      metas =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("description", "Page summary")
+        |> Brando.Plug.HTML.put_meta("og:description", " ")
+        |> metas()
+
+      assert metas["description"] == "Page summary"
+      assert metas["og:description"] == "Page summary"
+    end
+
+    test "a blank description takes the fallback and leaves the page's og:description alone" do
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("description", "")
+        |> Brando.Plug.HTML.put_meta("og:description", "Summary")
+        |> render_head()
+
+      assert tags(html, "description") == ["Fallback meta description"]
+      assert tags(html, "og:description") == ["Summary"]
+    end
+
+    test "a missing description takes the fallback and leaves the page's og:description alone" do
+      html =
+        %Plug.Conn{assigns: %{language: "en"}}
+        |> Brando.Plug.HTML.put_meta("og:description", "Summary")
+        |> render_head()
+
+      assert tags(html, "description") == ["Fallback meta description"]
+      assert tags(html, "og:description") == ["Summary"]
+    end
+
     test "an image without dimensions has no dimension tags" do
       html =
         %Plug.Conn{assigns: %{language: "en"}}
@@ -452,6 +484,13 @@ defmodule Brando.MetaRenderTest do
     test "no tag when the language is unknown" do
       refute %Plug.Conn{assigns: %{language: nil}} |> render_head() =~ "og:locale"
     end
+  end
+
+  defp tags(html, key) do
+    ~r/<meta (?:name|property)="([^"]+)" content="([^"]*)"/
+    |> Regex.scan(html)
+    |> Enum.filter(fn [_, k, _] -> k == key end)
+    |> Enum.map(fn [_, _, value] -> value end)
   end
 
   defp render_head(conn) do

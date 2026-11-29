@@ -93,8 +93,9 @@ defmodule Brando.Meta.HTML do
     end
   end
 
-  defp put_present_meta_if_missing(conn, _key, value) when value in [nil, ""], do: conn
-  defp put_present_meta_if_missing(conn, key, value), do: put_meta_if_missing(conn, key, value)
+  defp put_present_meta_if_missing(conn, key, value) do
+    if blank?(value), do: conn, else: put_meta_if_missing(conn, key, value)
+  end
 
   # A tag without content says nothing. Dropped before the fallbacks, a blank
   # value the page set counts as missing; dropped again after, so is a
@@ -183,16 +184,11 @@ defmodule Brando.Meta.HTML do
     Plug.Conn.put_private(conn, :brando_meta, meta)
   end
 
+  # Each key is settled on its own: `description` falls back to the SEO
+  # description, `og:description` to whatever `description` ended up as
   defp maybe_put_meta_description(conn, fallback_meta_description) do
-    case get_meta(conn, "description") do
-      nil ->
-        conn
-        |> put_meta("description", fallback_meta_description)
-        |> put_meta("og:description", fallback_meta_description)
-
-      _ ->
-        conn
-    end
+    conn = put_present_meta_if_missing(conn, "description", fallback_meta_description)
+    put_present_meta_if_missing(conn, "og:description", get_meta(conn, "description"))
   end
 
   defp maybe_put_meta_image(conn, fallback_meta_image) do
