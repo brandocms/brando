@@ -69,9 +69,21 @@ defmodule Brando.Doctor.Checks.TestOban do
       ok(dgettext("doctor", "Oban starts no queues, plugins or stager in tests"))
     else
       warning(dgettext("doctor", "mix test runs Oban's queues, plugins and stager outside the SQL sandbox"),
-        fix: dgettext("doctor", "add %{config} to config/test.exs", config: snippet(repo))
+        fix: fix(oban, repo)
       )
     end
+  end
+
+  defp fix(nil, repo), do: dgettext("doctor", "add %{config} to config/test.exs", config: snippet(repo))
+
+  # A configuration that is there and does not pass is either the one to
+  # change, or one `config/runtime.exs` sets over it for every environment.
+  defp fix(_oban, repo) do
+    dgettext(
+      "doctor",
+      "set %{config} in config/test.exs, and keep a config :brando, Oban in config/runtime.exs out of the test environment",
+      config: snippet(repo)
+    )
   end
 
   defp sandboxed?(oban) when is_list(oban) do

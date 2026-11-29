@@ -2176,6 +2176,11 @@ msgstr "serveres fra SEO-innstillingene"
 msgid "session cookie sent to preview hosts"
 msgstr "sesjonscookie sendes til verter for forhåndsvisning"
 
+#: lib/brando/doctor/checks/test_oban.ex
+#, elixir-autogen, elixir-format
+msgid "set %{config} in config/test.exs, and keep a config :brando, Oban in config/runtime.exs out of the test environment"
+msgstr "sett %{config} i config/test.exs, og hold en config :brando, Oban i config/runtime.exs utenfor testmiljøet"
+
 #: lib/brando/doctor/checks/encryption_secret.ex
 #, elixir-autogen, elixir-format
 msgid "set BRANDO_ENCRYPTION_SECRET on the servers, and config/dev.secret.exs in development, to one value for the whole site: on a site in production, production's current SECRET_KEY_BASE. See the deployment guide"

@@ -55,6 +55,15 @@ defmodule Brando.Doctor.TestObanTest do
     assert %Result{status: :warning} = TestOban.evaluate(test_oban("config :brando, Oban, queues: false\n"), Lett.Repo)
   end
 
+  test "the fix for a configuration that is there says more than to add one" do
+    assert %Result{fix: add} = TestOban.evaluate(nil, Lett.Repo)
+    assert %Result{status: :warning, fix: change} = TestOban.evaluate([queues: [default: 10]], Lett.Repo)
+
+    assert change =~ TestOban.snippet(Lett.Repo)
+    assert change =~ "config/runtime.exs"
+    refute add =~ "config/runtime.exs"
+  end
+
   test "passes with any configuration that starts no queues, plugins or stager" do
     for test_exs <- [
           "config :brando, Oban, testing: :manual\n",
