@@ -233,48 +233,93 @@ defmodule Mix.Brando.Igniter.AssetsTest do
     end
 
     # pnpm 11 stopped reading package.json's `pnpm` field
-    test "moves the site's own pnpm settings to pnpm-workspace.yaml" do
+    test "moves the site's pnpm settings beside the template's, names one with no place, and moves nothing twice" do
       package =
         @old_package
         |> Jason.decode!()
         |> Map.put("pnpm", %{
-          "overrides" => %{"@codemirror/language" => "6.12.4", "left-pad" => "1.3.0"},
+          # Keeps CodeMirror to one copy of @codemirror/language
+          "overrides" => %{"@codemirror/language" => "6.12.4"},
           "onlyBuiltDependencies" => ["esbuild", "sharp"],
-          "ignoredBuiltDependencies" => ["core-js", "esbuild"],
-          "patchedDependencies" => %{"vite" => "patches/vite.patch"}
+          "ignoredBuiltDependencies" => ["core-js"],
+          "patchedDependencies" => %{"vite" => "patches/vite.patch"},
+          "onlyBuiltDependenciesFile" => "builds.json"
         })
         |> Jason.encode!(pretty: true)
 
       plan = upgrade(old_backend(%{"assets/backend/package.json" => package}))
       assert plan.issues == []
 
-      # What the field held that pnpm-workspace.yaml takes over leaves it
-      assert upgraded_package(plan)["pnpm"] == %{"patchedDependencies" => %{"vite" => "patches/vite.patch"}}
-      assert Enum.any?(plan.notices, &(&1 =~ "patchedDependencies" and &1 =~ "pnpm-workspace.yaml"))
+      # The template's settings stay, the site's join them
+      workspace = IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml")
 
-      # The template's settings, then the site's: the template's esbuild
-      # (allowed, whatever the site chose) and the retired CodeMirror pin are
-      # not repeated
-      assert IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml") ==
+      assert workspace ==
                String.replace(
                  template("assets/backend/pnpm-workspace.yaml"),
                  "  esbuild: true\n",
-                 "  esbuild: true\n  'sharp': true\n  'core-js': false\n"
-               ) <> "\n# Moved from package.json's `pnpm` field\noverrides:\n  'left-pad': '1.3.0'\n"
+                 "  esbuild: true\n  'core-js': false\n  'sharp': true\n"
+               ) <>
+                 "\n# Moved from package.json's `pnpm` field\noverrides:\n  '@codemirror/language': '6.12.4'\n" <>
+                 "patchedDependencies:\n  'vite': 'patches/vite.patch'\n"
+
+      assert Enum.any?(plan.notices, &(&1 =~ "onlyBuiltDependencies → allowBuilds (true)" and &1 =~ "overrides"))
+
+      # pnpm-workspace.yaml has no place for onlyBuiltDependenciesFile: it
+      # stays, named with its value
+      assert upgraded_package(plan)["pnpm"] == %{"onlyBuiltDependenciesFile" => "builds.json"}
+      assert Enum.any?(plan.notices, &(&1 =~ ~s(onlyBuiltDependenciesFile: "builds.json")))
+
+      files = %{
+        "assets/backend/package.json" => IgniterCase.source(plan, "assets/backend/package.json"),
+        "assets/backend/pnpm-workspace.yaml" => workspace
+      }
+
+      again = upgrade(old_backend(files))
+      Igniter.Test.assert_unchanged(again, Map.keys(files))
+      refute Enum.any?(again.notices, &(&1 =~ "moved from"))
     end
 
-    test "leaves a site's own pnpm-workspace.yaml alone, and names what to move to it" do
+    test "a site's build choice wins over the template's, and its other pnpm settings take their workspace names" do
       package =
-        @old_package |> Jason.decode!() |> Map.put("pnpm", %{"onlyBuiltDependencies" => ["sharp"]}) |> Jason.encode!()
+        @old_package
+        |> Jason.decode!()
+        |> Map.put("pnpm", %{
+          "neverBuiltDependencies" => ["esbuild"],
+          "updateConfig" => %{"ignoreDependencies" => ["vite"]},
+          "auditConfig" => %{"ignoreGhsas" => ["GHSA-aaaa-bbbb-cccc"]}
+        })
+        |> Jason.encode!()
 
-      own = "packages: []\nallowBuilds:\n  esbuild: true\n"
+      plan = upgrade(old_backend(%{"assets/backend/package.json" => package}))
+
+      refute Map.has_key?(upgraded_package(plan), "pnpm")
+
+      assert IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml") ==
+               String.replace(template("assets/backend/pnpm-workspace.yaml"), "  esbuild: true\n", "  'esbuild': false\n") <>
+                 "\n# Moved from package.json's `pnpm` field\naudit:\n  'ignore':\n    - 'GHSA-aaaa-bbbb-cccc'\n" <>
+                 "update:\n  'ignoreDeps':\n    - 'vite'\n"
+    end
+
+    test "adds the site's pnpm settings to its own pnpm-workspace.yaml and keeps everything in it" do
+      package =
+        @old_package
+        |> Jason.decode!()
+        |> Map.put("pnpm", %{"onlyBuiltDependencies" => ["sharp", "esbuild"], "overrides" => %{"left-pad" => "1.3.0"}})
+        |> Jason.encode!()
+
+      own = "packages: []\nallowBuilds:\n  sharp: false # too slow\n\n# Ours\nfoo: bar\n"
 
       plan =
         upgrade(old_backend(%{"assets/backend/package.json" => package, "assets/backend/pnpm-workspace.yaml" => own}))
 
       refute Map.has_key?(upgraded_package(plan), "pnpm")
-      Igniter.Test.assert_unchanged(plan, "assets/backend/pnpm-workspace.yaml")
-      assert Enum.any?(plan.notices, &(&1 =~ "'sharp': true"))
+
+      assert IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml") ==
+               "packages: []\nallowBuilds:\n  sharp: false # too slow\n  'esbuild': true\n\n# Ours\nfoo: bar\n" <>
+                 "\n# Moved from package.json's `pnpm` field\noverrides:\n  'left-pad': '1.3.0'\n"
+
+      # The file's own choice stays, and the one it overrode is named
+      assert Enum.any?(plan.notices, &(&1 =~ "keeps its own values" and &1 =~ "allowBuilds:\n      'sharp': true"))
       # It lacks the exemption that lets the admin install a BrandoJS published today
       assert Enum.any?(plan.notices, &(&1 =~ "minimumReleaseAgeExclude"))
     end
@@ -308,7 +353,7 @@ defmodule Mix.Brando.Igniter.AssetsTest do
 
     # The 0.54 template's field holds only what the template sets itself, but
     # a file of the site's own may not allow it yet
-    test "names what the admin needs for a site's own pnpm-workspace.yaml that lacks it" do
+    test "adds what the admin needs to a site's own pnpm-workspace.yaml that lacks it" do
       package =
         @old_package
         |> Jason.decode!()
@@ -324,7 +369,12 @@ defmodule Mix.Brando.Igniter.AssetsTest do
         )
 
       refute Map.has_key?(upgraded_package(plan), "pnpm")
-      assert Enum.any?(plan.notices, &(&1 =~ "allowBuilds:\n      'esbuild': true"))
+
+      assert IgniterCase.source(plan, "assets/backend/pnpm-workspace.yaml") ==
+               "onlyBuiltDependencies:\n  - esbuild\n\n# Moved from package.json's `pnpm` field\n" <>
+                 "allowBuilds:\n  'esbuild': true\noverrides:\n  '@codemirror/language': '6.12.4'\n"
+
+      refute Enum.any?(plan.notices, &(&1 =~ "allowBuilds:\n      'esbuild': true"))
     end
 
     test "an npm BrandoJS pin moves to Brando's spec, a local source stays" do
@@ -475,6 +525,17 @@ defmodule Mix.Brando.Igniter.AssetsTest do
       assert Enum.any?(plan.notices, &(&1 =~ "assets/backend/css/app.css (lines 2, 6) uses `@row`"))
       refute Enum.any?(plan.notices, &(&1 =~ "lines 4"))
       Igniter.Test.assert_unchanged(plan, "assets/backend/css/app.css")
+    end
+
+    test "the legacy at-rule scan skips comments" do
+      css = "/* Was @row 2; and\n   @container; */\n.a {\n  color: red; /* @row */ @row 3;\n}\n/* @row to the end"
+      plan = upgrade(old_backend(%{"assets/backend/css/app.css" => css}))
+
+      assert Enum.any?(plan.notices, &(&1 =~ "assets/backend/css/app.css (lines 4) uses `@row`"))
+      refute Enum.any?(plan.notices, &(&1 =~ "uses `@container;`"))
+
+      plan = upgrade(old_backend(%{"assets/backend/css/app.css" => "/* @row */\n.a { color: red; }\n"}))
+      refute Enum.any?(plan.notices, &(&1 =~ "uses `@row`"))
     end
 
     test "the E2E admin builds with the template's EuropaCSS config and stylesheet" do

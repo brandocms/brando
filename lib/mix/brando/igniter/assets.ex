@@ -198,12 +198,6 @@ if Code.ensure_loaded?(Igniter) do
     @backend_package "assets/backend/package.json"
     @backend_vite_config "assets/backend/vite.config.js"
     @backend_workspace "assets/backend/pnpm-workspace.yaml"
-    # The settings of package.json's `pnpm` field that pnpm 11 stopped
-    # reading and the upgrade moves to pnpm-workspace.yaml
-    @moved_pnpm_settings ~w(overrides onlyBuiltDependencies ignoredBuiltDependencies)
-    # Overrides earlier templates pinned that nothing needs any more:
-    # @codemirror/language 6.13.1 declares the dependency 6.13.0 lacked.
-    @retired_overrides %{"@codemirror/language" => "6.12.4"}
 
     # The legacy EuropaCSS build's config files as earlier templates wrote
     # them, compared without whitespace. The native build reads neither: one
@@ -259,9 +253,8 @@ if Code.ensure_loaded?(Igniter) do
     yarn/npm lockfiles are removed (the files earlier templates put in
     `assets/backend/public`, which the admin build no longer copies, among
     them: the favicon, an avatar and the admin's fonts), the settings of `package.json`'s `pnpm`
-    field that pnpm 11 stopped reading (`overrides`, `onlyBuiltDependencies`,
-    `ignoredBuiltDependencies`) move to `pnpm-workspace.yaml` as
-    `overrides` and `allowBuilds`, and the Dockerfile's `assets_backend`
+    field, which pnpm 11 stopped reading, move to `pnpm-workspace.yaml` beside
+    what it sets (a setting it has no place for stays, with a notice), and the Dockerfile's `assets_backend`
     stage becomes the template's pnpm stage, with an older or missing
     `# syntax=` directive moved to the template's; an older `twined/fehn` image
     in its `deps` stage is named in a notice, not changed. The legacy
@@ -398,7 +391,8 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # Legacy EuropaCSS at-rules the native compiler rejects, in the
-    # application's admin stylesheets.
+    # application's admin stylesheets outside comments (`/* */`: the compiler
+    # takes no `//` comments).
     @removed_at_rules [
       {~r/@row\b/,
        "`@row`, which EuropaCSS no longer has: write out its 0.13 expansion (flex-wrap, child margin-left " <>
@@ -412,11 +406,16 @@ if Code.ensure_loaded?(Igniter) do
 
       for {path, contents} <- sources, {pattern, advice} <- @removed_at_rules, reduce: igniter do
         igniter ->
-          case line_numbers(contents, pattern) do
+          case contents |> without_comments() |> line_numbers(pattern) do
             [] -> igniter
             lines -> Igniter.add_notice(igniter, "#{path} (lines #{Enum.join(lines, ", ")}) uses #{advice}.")
           end
       end
+    end
+
+    # Each comment's characters become spaces, its line breaks kept
+    defp without_comments(css) do
+      Regex.replace(~r{/\*(?:.*?\*/|.*)}s, css, &String.replace(&1, ~r/[^\n]/, " "))
     end
 
     defp line_numbers(contents, pattern) do
@@ -551,116 +550,202 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    # pnpm 11 reads its settings from pnpm-workspace.yaml only. The upgrade
-    # created the template's when there was none; the application's own
-    # overrides and build-script choices join it there. An application's own
-    # pnpm-workspace.yaml is not rewritten: a notice lists what to move.
+    # pnpm 11 reads its settings from pnpm-workspace.yaml only. The settings
+    # of package.json's `pnpm` field that have a place there move into it,
+    # beside what the file already sets; the rest stay, named in a notice.
     defp move_pnpm_settings(igniter) do
       {igniter, contents} = read_file(igniter, @backend_package)
 
-      case Jason.decode(contents) do
-        {:ok, %{"pnpm" => pnpm} = package} when is_map(pnpm) ->
-          rest = Map.drop(pnpm, @moved_pnpm_settings)
-          package = if rest == %{}, do: Map.delete(package, "pnpm"), else: Map.put(package, "pnpm", rest)
+      with {:ok, %{"pnpm" => pnpm} = package} when is_map(pnpm) <- Jason.decode(contents),
+           {[_ | _] = moved, settings, unmapped} <- workspace_settings(pnpm) do
+        package = if unmapped == %{}, do: Map.delete(package, "pnpm"), else: Map.put(package, "pnpm", unmapped)
+        {igniter, workspace} = read_file(igniter, @backend_workspace)
+        {workspace, kept} = merge_workspace(workspace, settings)
 
-          igniter
-          |> replace_file(@backend_package, encode_package(package, [contents]))
-          |> put_workspace_settings(workspace_settings(pnpm))
-          |> notice_unmoved_pnpm_settings(rest)
+        igniter
+        |> replace_file(@backend_package, encode_package(package, [contents]))
+        |> replace_file(@backend_workspace, workspace)
+        |> Igniter.add_notice("""
+        pnpm no longer reads package.json's `pnpm` field, so these settings moved from
+        #{@backend_package} to #{@backend_workspace}:
 
-        _ ->
-          igniter
+        #{Enum.map_join(moved, "\n", fn {from, to} -> "    #{from} → #{to}" end)}
+        """)
+        |> notice_kept_workspace_settings(kept)
+        |> notice_unmapped_pnpm_settings(unmapped)
+      else
+        {[], _settings, unmapped} -> notice_unmapped_pnpm_settings(igniter, unmapped)
+        _ -> igniter
       end
     end
 
-    # What package.json's `pnpm` field adds to the template's
-    # pnpm-workspace.yaml: build scripts allowed (true) or not (false), and
-    # overrides, less what earlier templates set and the current one retired
-    # or sets itself.
+    # Where pnpm-workspace.yaml takes each setting of package.json's `pnpm`
+    # field (https://pnpm.io/settings): the build-script lists become
+    # `allowBuilds` entries, two settings are renamed, these keep their name.
+    @same_pnpm_settings ~w(overrides packageExtensions peerDependencyRules allowedDeprecatedVersions
+                           patchedDependencies allowUnusedPatches requiredScripts supportedArchitectures
+                           ignoredOptionalDependencies)
+    @build_lists [{"onlyBuiltDependencies", true}, {"neverBuiltDependencies", false}, {"ignoredBuiltDependencies", false}]
+
+    # The moved keys, each with where it went; the workspace settings, as
+    # `{key, value}`; and the field's settings with no place there.
     defp workspace_settings(pnpm) do
-      # The template's own choices win, as its overrides do
-      decided = ["esbuild" | @retired_backend_packages]
+      build_lists = for {key, allowed} <- @build_lists, names?(pnpm[key]), do: {key, allowed}
 
       builds =
-        Enum.map(list(pnpm["onlyBuiltDependencies"]) -- decided, &{&1, true}) ++
-          Enum.map(list(pnpm["ignoredBuiltDependencies"]) -- decided, &{&1, false})
+        build_lists
+        |> Enum.flat_map(fn {key, allowed} -> Enum.map(pnpm[key], &{&1, allowed}) end)
+        |> Enum.reverse()
+        |> Map.new()
 
-      overrides =
-        pnpm["overrides"]
-        |> map()
-        |> Enum.reject(fn {name, version} -> @retired_overrides[name] == version end)
-        |> Enum.sort()
+      renamed = for {key, value} <- Enum.sort(pnpm), setting = workspace_setting(key, value), do: {key, setting}
 
-      %{builds: Enum.uniq_by(builds, &elem(&1, 0)), overrides: overrides}
+      moved =
+        Enum.map(build_lists, fn {key, allowed} -> {key, "allowBuilds (#{allowed})"} end) ++
+          Enum.map(renamed, fn {key, {to, _value}} -> {key, to} end)
+
+      settings = if(builds == %{}, do: [], else: [{"allowBuilds", builds}]) ++ Enum.map(renamed, &elem(&1, 1))
+
+      {moved, settings, Map.drop(pnpm, Enum.map(moved, &elem(&1, 0)))}
     end
 
-    defp list(value) when is_list(value), do: Enum.filter(value, &is_binary/1)
-    defp list(_value), do: []
+    defp names?(value), do: is_list(value) and Enum.all?(value, &is_binary/1)
 
-    defp map(value) when is_map(value), do: Enum.filter(value, fn {_k, v} -> is_binary(v) end)
-    defp map(_value), do: []
+    defp workspace_setting(key, value) when key in @same_pnpm_settings, do: {key, value}
 
-    defp put_workspace_settings(igniter, settings) do
-      template = Templates.contents(:copy, @backend_workspace)
-      {igniter, current} = read_file(igniter, @backend_workspace)
+    defp workspace_setting("updateConfig", %{"ignoreDependencies" => names} = config) when map_size(config) == 1,
+      do: {"update", %{"ignoreDeps" => names}}
 
-      cond do
-        current == template and settings == %{builds: [], overrides: []} ->
-          igniter
+    defp workspace_setting("auditConfig", %{"ignoreGhsas" => ids} = config) when map_size(config) == 1,
+      do: {"audit", %{"ignore" => ids}}
 
-        current == template ->
-          replace_file(igniter, @backend_workspace, workspace_with(template, settings))
+    defp workspace_setting(_key, _value), do: nil
 
-        true ->
-          notice_own_workspace(igniter, settings)
+    # Each setting the file lacks is added at its end. One it has as a block
+    # of `name: value` entries gains the entries it lacks, and an entry the
+    # template wrote takes the site's value; any other entry, and a setting
+    # written another way, is the file's own and stays as it is. Returns the
+    # file and the settings it kept, with the values that were not written.
+    defp merge_workspace(contents, settings) do
+      template = :copy |> Templates.contents(@backend_workspace) |> String.split("\n")
+
+      {lines, added, kept} =
+        Enum.reduce(settings, {String.split(contents, "\n"), [], []}, fn {key, value}, {lines, added, kept} ->
+          case Enum.find_index(lines, &Regex.match?(~r/^#{Regex.escape(key)}\s*:/, &1)) do
+            nil ->
+              {lines, added ++ [{key, value}], kept}
+
+            index ->
+              if entries?(value) and Regex.match?(~r/^#{Regex.escape(key)}\s*:\s*(#.*)?$/, Enum.at(lines, index)) do
+                {lines, own} = merge_entries(lines, index, value, template)
+                {lines, added, if(own == %{}, do: kept, else: kept ++ [{key, own}])}
+              else
+                {lines, added, kept ++ [{key, value}]}
+              end
+          end
+        end)
+
+      contents = Enum.join(lines, "\n")
+
+      case added do
+        [] ->
+          {contents, kept}
+
+        added ->
+          contents = if String.ends_with?(contents, "\n") or contents == "", do: contents, else: contents <> "\n"
+
+          {contents <>
+             "\n# Moved from package.json's `pnpm` field\n" <>
+             Enum.map_join(added, &(&1 |> yaml_lines() |> Enum.map_join(fn line -> line <> "\n" end))), kept}
       end
     end
 
-    defp notice_own_workspace(igniter, %{builds: [], overrides: []}), do: igniter
+    defp entries?(value), do: is_map(value) and Enum.all?(value, fn {_name, value} -> scalar?(value) end)
 
-    defp notice_own_workspace(igniter, settings) do
+    defp scalar?(value), do: not is_map(value) and not is_list(value)
+
+    defp merge_entries(lines, index, entries, template) do
+      Enum.reduce(Enum.sort(entries), {lines, %{}}, fn {name, value}, {lines, own} ->
+        block = lines |> Enum.drop(index + 1) |> Enum.take_while(&(&1 == "" or String.match?(&1, ~r/^\s|^#/)))
+
+        entry_lines =
+          for {line, offset} <- Enum.with_index(block, index + 1), String.match?(line, ~r/^\s+[^\s#]/), do: {line, offset}
+
+        indent =
+          case entry_lines do
+            [{line, _offset} | _] -> hd(Regex.run(~r/^\s+/, line))
+            [] -> "  "
+          end
+
+        line = indent <> yaml_string(name) <> ": " <> yaml_scalar(value)
+        pattern = ~r/^\s+(['"]?)#{Regex.escape(name)}\1\s*:\s*(.*?)\s*(?:\s#.*)?$/
+
+        case Enum.find(entry_lines, fn {line, _} -> Regex.match?(pattern, line) end) do
+          nil ->
+            {_line, last} = List.last(entry_lines, {nil, index})
+            {List.insert_at(lines, last + 1, line), own}
+
+          {current, offset} ->
+            [_, _, text] = Regex.run(pattern, current)
+
+            cond do
+              unquote_yaml(text) == to_string(value) -> {lines, own}
+              current in template -> {List.replace_at(lines, offset, line), own}
+              true -> {lines, Map.put(own, name, value)}
+            end
+        end
+      end)
+    end
+
+    defp unquote_yaml("'" <> rest), do: rest |> String.trim_trailing("'") |> String.replace("''", "'")
+    defp unquote_yaml("\"" <> rest), do: String.trim_trailing(rest, "\"")
+    defp unquote_yaml(text), do: text
+
+    # A setting as block YAML. Strings are single-quoted; anything else nested
+    # in a list is written as JSON, which YAML reads as a flow collection.
+    defp yaml_lines({key, value}), do: yaml_lines(key, value, "")
+
+    defp yaml_lines(key, value, indent) when is_map(value) and map_size(value) > 0 do
+      [
+        "#{indent}#{key}:"
+        | value |> Enum.sort() |> Enum.flat_map(fn {name, v} -> yaml_lines(yaml_string(name), v, indent <> "  ") end)
+      ]
+    end
+
+    defp yaml_lines(key, [_ | _] = value, indent),
+      do: ["#{indent}#{key}:" | Enum.map(value, &"#{indent}  - #{yaml_scalar(&1)}")]
+
+    defp yaml_lines(key, value, indent), do: ["#{indent}#{key}: #{yaml_scalar(value)}"]
+
+    defp yaml_scalar(value) when is_binary(value), do: yaml_string(value)
+    defp yaml_scalar(value), do: Jason.encode!(value)
+
+    defp yaml_string(value), do: "'" <> String.replace(value, "'", "''") <> "'"
+
+    defp notice_kept_workspace_settings(igniter, []), do: igniter
+
+    defp notice_kept_workspace_settings(igniter, kept) do
       Igniter.add_notice(igniter, """
-      pnpm 11 no longer reads package.json's `pnpm` field, and #{@backend_workspace} is your own, so add
-      these settings from #{@backend_package} to it:
+      #{@backend_workspace} already sets these, so it keeps its own values. These from package.json's
+      `pnpm` field were not written; add any it should still have by hand:
 
-      #{settings |> workspace_lines() |> Enum.map_join("\n", &("    " <> &1))}
+      #{kept |> Enum.flat_map(&yaml_lines/1) |> Enum.map_join("\n", &("    " <> &1))}
       """)
     end
 
-    # The template's pnpm-workspace.yaml with the application's settings
-    defp workspace_with(template, %{builds: builds, overrides: overrides}) do
-      allowed = Enum.map_join(builds, &"  #{yaml_string(elem(&1, 0))}: #{elem(&1, 1)}\n")
-      contents = String.replace(template, "allowBuilds:\n  esbuild: true\n", "allowBuilds:\n  esbuild: true\n" <> allowed)
+    defp notice_unmapped_pnpm_settings(igniter, unmapped) when unmapped == %{}, do: igniter
 
-      case overrides do
-        [] ->
-          contents
+    defp notice_unmapped_pnpm_settings(igniter, unmapped) do
+      Igniter.add_notice(igniter, """
+      pnpm no longer reads package.json's `pnpm` field, and this task knows no place in
+      #{@backend_workspace} for these settings in it, so they stay in #{@backend_package}:
 
-        overrides ->
-          contents <>
-            "\n# Moved from package.json's `pnpm` field\noverrides:\n" <>
-            Enum.map_join(overrides, &"  #{yaml_string(elem(&1, 0))}: #{yaml_string(elem(&1, 1))}\n")
-      end
+      #{unmapped |> Enum.sort() |> Enum.map_join("\n", fn {key, value} -> "    #{key}: #{Jason.encode!(value)}" end)}
+
+      Write each in #{@backend_workspace} by hand in the form https://pnpm.io/settings gives it,
+      then delete it from the field in #{@backend_package}.
+      """)
     end
-
-    defp workspace_lines(%{builds: builds, overrides: overrides}) do
-      builds_lines =
-        if builds == [],
-          do: [],
-          else: ["allowBuilds:" | Enum.map(builds, fn {name, allowed} -> "  #{yaml_string(name)}: #{allowed}" end)]
-
-      override_lines =
-        if overrides == [],
-          do: [],
-          else: [
-            "overrides:"
-            | Enum.map(overrides, fn {name, version} -> "  #{yaml_string(name)}: #{yaml_string(version)}" end)
-          ]
-
-      builds_lines ++ override_lines
-    end
-
-    defp yaml_string(value), do: "'" <> String.replace(value, "'", "''") <> "'"
 
     # What an application's own pnpm-workspace.yaml needs and Brando's
     # template sets: a choice about each install script the template's
@@ -720,16 +805,6 @@ if Code.ensure_loaded?(Igniter) do
           block = Enum.take_while(rest, &(&1 == "" or String.match?(&1, ~r/^\s/)))
           Enum.join([String.replace(first, ~r/^#{key}\s*:/, "") | block], "\n")
       end
-    end
-
-    defp notice_unmoved_pnpm_settings(igniter, rest) when rest == %{}, do: igniter
-
-    defp notice_unmoved_pnpm_settings(igniter, rest) do
-      Igniter.add_notice(igniter, """
-      pnpm 11 no longer reads package.json's `pnpm` field. #{@backend_package} still sets
-      #{rest |> Map.keys() |> Enum.sort() |> Enum.join(", ")} there: move them to #{@backend_workspace}
-      (https://pnpm.io/settings names each one's new form).
-      """)
     end
 
     @doc false
