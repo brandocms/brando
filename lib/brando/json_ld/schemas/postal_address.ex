@@ -17,14 +17,19 @@ defmodule Brando.JSONLD.Schema.PostalAddress do
       addressLocality: Map.get(organization, :city),
       addressRegion: Map.get(organization, :region, nil),
       postalCode: Map.get(organization, :zipcode),
-      streetAddress: build_street_adress(organization) || nil
+      streetAddress: build_street_adress(organization)
     }
   end
 
   defp build_street_adress(organization) do
     [:address, :address2, :address3]
     |> Enum.map(&Map.get(organization, &1))
-    |> Enum.filter(&(&1 != nil))
-    |> Enum.join(", ")
+    |> Enum.reject(&blank?/1)
+    |> case do
+      [] -> nil
+      lines -> Enum.join(lines, ", ")
+    end
   end
+
+  defp blank?(line), do: is_nil(line) or String.trim(line) == ""
 end

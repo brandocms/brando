@@ -37,10 +37,12 @@ defmodule Brando.Meta.HTML do
 
     metas =
       conn
+      |> drop_blank_metas()
       |> put_meta_if_missing("title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:title", seo.fallback_meta_title)
       |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
       |> put_meta_if_missing("og:type", "website")
+      |> put_meta_if_missing("og:locale", Brando.Blueprint.Value.encode_locale(language))
       |> maybe_put_og_url()
       |> maybe_put_meta_description(seo.fallback_meta_description)
       |> maybe_put_meta_image(seo.fallback_meta_image)
@@ -48,6 +50,7 @@ defmodule Brando.Meta.HTML do
       |> maybe_add_custom_meta()
       |> put_robots_meta()
       |> put_x_card()
+      |> drop_blank_metas()
       |> get_meta()
 
     assigns = assign(assigns, :metas, metas)
@@ -92,6 +95,17 @@ defmodule Brando.Meta.HTML do
 
   defp put_present_meta_if_missing(conn, _key, value) when value in [nil, ""], do: conn
   defp put_present_meta_if_missing(conn, key, value), do: put_meta_if_missing(conn, key, value)
+
+  # A tag without content says nothing. Dropped before the fallbacks, a blank
+  # value the page set counts as missing; dropped again after, so is a
+  # fallback or an optional value that is blank.
+  defp drop_blank_metas(conn) do
+    Plug.Conn.put_private(conn, :brando_meta, Enum.reject(get_meta(conn), fn {_key, value} -> blank?(value) end))
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
+  defp blank?(_value), do: false
 
   @x_hosts ~w(x.com www.x.com twitter.com www.twitter.com mobile.twitter.com)
   @x_reserved_paths ~w(home i intent search share)

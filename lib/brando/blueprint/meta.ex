@@ -22,6 +22,7 @@ defmodule Brando.Blueprint.Meta do
   it for HTML tags.
 
   `encode_locale(language)` converts the locale to a format facebook/opengraph understands.
+  Without an `og:locale` field, the head takes it from the request's language.
   """
 
   @doc """

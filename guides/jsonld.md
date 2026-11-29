@@ -484,6 +484,11 @@ Every type except Person also gets `legalName`, `vatID`, `areaServed` and
 These are stored in the `type_config` embedded schema on Identity and
 automatically included in the JSON-LD output.
 
+The identity's address fields become its `address`, a `PostalAddress`: the
+address lines that are not blank joined into `streetAddress`, with the zip
+code, city and country. Empty fields are left out, and an identity with none
+of them has no `address`.
+
 A **Person** identity is for a site about one person. `additionalType` takes
 a URL for a type schema.org doesn't have — an artist can point at Wikidata's
 "visual artist" (`https://www.wikidata.org/wiki/Q3391743`) — and the
