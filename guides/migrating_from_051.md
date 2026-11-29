@@ -172,8 +172,12 @@ your tree. Run
 `mix brando.migrations.check` against the restored production dump before each
 rehearsal. It lists the copies that database has not run yet whose code differs
 from the current template, and copies of templates that were renumbered since;
-`--update` replaces the outdated ones. Copies that have already run are history
-and are left out. Add `priv/repo/migrations/.formatter.exs` with
+`--update` replaces the outdated ones. It then lists the copies the dump has
+already run whose code differs: they change nothing there, but an empty
+database (a new server, CI, a fresh test database) runs them again and may stop
+at one. Rewrite those with `mix brando.gen.migrations --refresh`, review the
+diff and commit, before you deploy to a new server or set up CI;
+`mix brando.doctor` warns about them until then. Add `priv/repo/migrations/.formatter.exs` with
 `import_deps: [:ecto_sql]`, or `mix format` adds parentheses to every copied
 file.
 
