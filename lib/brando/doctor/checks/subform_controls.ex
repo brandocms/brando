@@ -3,9 +3,8 @@ defmodule Brando.Doctor.Checks.SubformControls do
   Many-subforms whose editors cannot reorder or remove rows: an `inputs_for`
   over a `has_many, cast: true` or `embeds_many` relation without
   `sort_param` or `drop_param` leaves out the drag handle or the remove
-  button (`Brando.Blueprint.Forms.Verifier.missing_subform_controls/2`, the
-  rule the form's compile warning reads). `mix brando.migrate55` adds the
-  options.
+  button. The rule is the one behind the form's compile warning.
+  `mix brando.migrate55` adds the options.
   """
   use Brando.Doctor.Check
   use Gettext, backend: Brando.Gettext
