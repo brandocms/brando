@@ -626,7 +626,9 @@ defmodule Mix.Brando.Igniter.AssetsTest do
       assert notice =~ "cd assets/backend && pnpm dedupe"
       Igniter.Test.assert_unchanged(plan, "assets/backend/pnpm-lock.yaml")
 
-      deduped = String.replace(lockfile, "  '@codemirror/language@6.12.1':\n    resolution: {integrity: sha512-a}\n\n", "")
+      deduped =
+        String.replace(lockfile, "  '@codemirror/language@6.12.1':\n    resolution: {integrity: sha512-a}\n\n", "")
+
       plan = upgrade(old_backend(%{"assets/backend/pnpm-lock.yaml" => deduped}))
       refute Enum.any?(plan.notices, &(&1 =~ "more than one version"))
       plan = upgrade(old_backend())
