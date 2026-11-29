@@ -630,72 +630,74 @@ if Code.ensure_loaded?(Igniter) do
       template = :copy |> Templates.contents(@backend_workspace) |> String.split("\n")
 
       {lines, added, kept} =
-        Enum.reduce(settings, {String.split(contents, "\n"), [], []}, fn {key, value}, {lines, added, kept} ->
-          case Enum.find_index(lines, &Regex.match?(~r/^#{Regex.escape(key)}\s*:/, &1)) do
-            nil ->
-              {lines, added ++ [{key, value}], kept}
+        Enum.reduce(settings, {String.split(contents, "\n"), [], []}, &merge_setting(&1, &2, template))
 
-            index ->
-              if entries?(value) and Regex.match?(~r/^#{Regex.escape(key)}\s*:\s*(#.*)?$/, Enum.at(lines, index)) do
-                {lines, own} = merge_entries(lines, index, value, template)
-                {lines, added, if(own == %{}, do: kept, else: kept ++ [{key, own}])}
-              else
-                {lines, added, kept ++ [{key, value}]}
-              end
-          end
-        end)
+      {lines |> Enum.join("\n") |> append_settings(added), kept}
+    end
 
-      contents = Enum.join(lines, "\n")
+    defp merge_setting({key, value} = setting, {lines, added, kept}, template) do
+      index = Enum.find_index(lines, &Regex.match?(~r/^#{Regex.escape(key)}\s*:/, &1))
 
-      case added do
-        [] ->
-          {contents, kept}
+      cond do
+        is_nil(index) ->
+          {lines, added ++ [setting], kept}
 
-        added ->
-          contents = if String.ends_with?(contents, "\n") or contents == "", do: contents, else: contents <> "\n"
+        entries?(value) and Regex.match?(~r/^#{Regex.escape(key)}\s*:\s*(#.*)?$/, Enum.at(lines, index)) ->
+          {lines, own} = Enum.reduce(Enum.sort(value), {lines, %{}}, &merge_entry(&1, &2, index, template))
+          {lines, added, if(own == %{}, do: kept, else: kept ++ [{key, own}])}
 
-          {contents <>
-             "\n# Moved from package.json's `pnpm` field\n" <>
-             Enum.map_join(added, &(&1 |> yaml_lines() |> Enum.map_join(fn line -> line <> "\n" end))), kept}
+        true ->
+          {lines, added, kept ++ [setting]}
       end
+    end
+
+    defp append_settings(contents, []), do: contents
+
+    defp append_settings(contents, added) do
+      contents = if String.ends_with?(contents, "\n") or contents == "", do: contents, else: contents <> "\n"
+
+      contents <>
+        "\n# Moved from package.json's `pnpm` field\n" <>
+        Enum.map_join(added, &(&1 |> yaml_lines() |> Enum.map_join(fn line -> line <> "\n" end)))
     end
 
     defp entries?(value), do: is_map(value) and Enum.all?(value, fn {_name, value} -> scalar?(value) end)
 
     defp scalar?(value), do: not is_map(value) and not is_list(value)
 
-    defp merge_entries(lines, index, entries, template) do
-      Enum.reduce(Enum.sort(entries), {lines, %{}}, fn {name, value}, {lines, own} ->
-        block = lines |> Enum.drop(index + 1) |> Enum.take_while(&(&1 == "" or String.match?(&1, ~r/^\s|^#/)))
+    # One `name: value` entry into the block of the setting on line `index`
+    defp merge_entry({name, value}, {lines, own}, index, template) do
+      entries = block_entries(lines, index)
+      line = entry_indent(entries) <> yaml_string(name) <> ": " <> yaml_scalar(value)
+      pattern = ~r/^\s+(['"]?)#{Regex.escape(name)}\1\s*:\s*(.*?)\s*(?:\s#.*)?$/
 
-        entry_lines =
-          for {line, offset} <- Enum.with_index(block, index + 1), String.match?(line, ~r/^\s+[^\s#]/), do: {line, offset}
+      case Enum.find(entries, fn {entry, _offset} -> Regex.match?(pattern, entry) end) do
+        nil ->
+          {_entry, last} = List.last(entries, {nil, index})
+          {List.insert_at(lines, last + 1, line), own}
 
-        indent =
-          case entry_lines do
-            [{line, _offset} | _] -> hd(Regex.run(~r/^\s+/, line))
-            [] -> "  "
+        {entry, offset} ->
+          [_, _, text] = Regex.run(pattern, entry)
+
+          cond do
+            unquote_yaml(text) == to_string(value) -> {lines, own}
+            entry in template -> {List.replace_at(lines, offset, line), own}
+            true -> {lines, Map.put(own, name, value)}
           end
-
-        line = indent <> yaml_string(name) <> ": " <> yaml_scalar(value)
-        pattern = ~r/^\s+(['"]?)#{Regex.escape(name)}\1\s*:\s*(.*?)\s*(?:\s#.*)?$/
-
-        case Enum.find(entry_lines, fn {line, _} -> Regex.match?(pattern, line) end) do
-          nil ->
-            {_line, last} = List.last(entry_lines, {nil, index})
-            {List.insert_at(lines, last + 1, line), own}
-
-          {current, offset} ->
-            [_, _, text] = Regex.run(pattern, current)
-
-            cond do
-              unquote_yaml(text) == to_string(value) -> {lines, own}
-              current in template -> {List.replace_at(lines, offset, line), own}
-              true -> {lines, Map.put(own, name, value)}
-            end
-        end
-      end)
+      end
     end
+
+    # The entry lines of the setting on line `index`, with their line indices
+    defp block_entries(lines, index) do
+      lines
+      |> Enum.drop(index + 1)
+      |> Enum.take_while(&(&1 == "" or String.match?(&1, ~r/^\s|^#/)))
+      |> Enum.with_index(index + 1)
+      |> Enum.filter(fn {line, _offset} -> String.match?(line, ~r/^\s+[^\s#]/) end)
+    end
+
+    defp entry_indent([{line, _offset} | _]), do: hd(Regex.run(~r/^\s+/, line))
+    defp entry_indent([]), do: "  "
 
     defp unquote_yaml("'" <> rest), do: rest |> String.trim_trailing("'") |> String.replace("''", "'")
     defp unquote_yaml("\"" <> rest), do: String.trim_trailing(rest, "\"")
