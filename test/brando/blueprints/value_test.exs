@@ -71,6 +71,26 @@ defmodule Brando.Blueprint.ValueTest do
     assert Value.encode_locale("pt-br") == "pt_BR"
   end
 
+  test "locale encoding ignores the case of the language" do
+    assert Value.encode_locale("DE") == "de_DE"
+    assert Value.encode_locale("Nb") == "nb_NO"
+    assert Value.encode_locale("DE-at") == "de_AT"
+  end
+
+  test "locale encoding writes Norwegian with a territory as Bokmål" do
+    assert Value.encode_locale("no_NO") == "nb_NO"
+    assert Value.encode_locale("no-NO") == "nb_NO"
+    assert Value.encode_locale("NO-se") == "nb_SE"
+  end
+
+  test "locale encoding knows Northern Sami" do
+    assert Value.encode_locale("se") == "se_NO"
+  end
+
+  test "locale encoding keeps an unknown language that carries a territory" do
+    assert Value.encode_locale("xx-US") == "xx_US"
+  end
+
   test "locale encoding gives no locale for a language outside the table" do
     assert Value.encode_locale("xx") == nil
     assert Value.encode_locale("") == nil

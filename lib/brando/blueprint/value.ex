@@ -178,6 +178,7 @@ defmodule Brando.Blueprint.Value do
     "pt" => "pt_PT",
     "ro" => "ro_RO",
     "ru" => "ru_RU",
+    "se" => "se_NO",
     "sk" => "sk_SK",
     "sl" => "sl_SI",
     "sq" => "sq_AL",
@@ -199,7 +200,8 @@ defmodule Brando.Blueprint.Value do
 
   A language becomes the locale of its main country (`"de"` is `"de_DE"`,
   `"no"` and `"nb"` are `"nb_NO"`), and a code with a territory keeps it
-  (`"pt-BR"` is `"pt_BR"`). A language outside the table gives `nil`.
+  (`"pt-BR"` is `"pt_BR"`, `"no-NO"` is `"nb_NO"`). The case of the code does
+  not matter. A language outside the table gives `nil`.
   """
   @spec encode_locale(String.t() | atom()) :: String.t() | nil
   def encode_locale(nil), do: nil
@@ -207,10 +209,14 @@ defmodule Brando.Blueprint.Value do
 
   def encode_locale(locale) when is_binary(locale) do
     case Regex.run(~r/\A([a-z]{2})[_-]([a-z]{2})\z/i, locale) do
-      [_, language, territory] -> String.downcase(language) <> "_" <> String.upcase(territory)
-      nil -> Map.get(@locales, locale)
+      [_, language, territory] -> territory_language(String.downcase(language)) <> "_" <> String.upcase(territory)
+      nil -> Map.get(@locales, String.downcase(locale))
     end
   end
+
+  # Open Graph has no `no_*` locale: Norwegian is written as Bokmål.
+  defp territory_language("no"), do: "nb"
+  defp territory_language(language), do: language
 
   @doc """
   Safely traverses mixed maps, structs, lists, and keyword lists using `keys`.
