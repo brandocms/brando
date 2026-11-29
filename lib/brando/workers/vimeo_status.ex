@@ -16,9 +16,9 @@ defmodule Brando.Worker.VimeoStatus do
   One job per video: another insert while one is waiting, retrying or
   running joins it (`unique` with `states: :incomplete`). A job left
   `executing` by a node that went down blocks new ones until `Oban.Lifeline`
-  rescues it, after an hour in Brando's default Oban config. An application
-  that sets `config :brando, Oban` itself keeps `lifeline:` in it, or such a
-  video is never checked again.
+  rescues it, after an hour in Brando's Oban config. An application whose
+  `config :brando, Oban` has `lifeline: false` or `plugins: false` runs no
+  Lifeline, and such a video is never checked again.
   """
   use Oban.Worker,
     queue: :default,

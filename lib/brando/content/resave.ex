@@ -276,8 +276,7 @@ defmodule Brando.Content.Resave do
 
   defp start_here(app) do
     _ = Application.load(:brando)
-    oban = Application.get_env(:brando, Oban) || Brando.Supervisor.oban_config()
-    Application.put_env(:brando, Oban, Keyword.put(oban, :testing, :manual))
+    Brando.ObanConfig.put(Keyword.put(Brando.Supervisor.oban_config(), :testing, :manual))
 
     with app_oban when is_list(app_oban) <- Application.get_env(app, Oban),
          do: Application.put_env(app, Oban, Keyword.put(app_oban, :testing, :manual))

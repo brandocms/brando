@@ -16,8 +16,8 @@ Run `mix brando.gen.migrations` and `mix brando.migrate` for `brando_217`,
 which creates `notification_routes` and `notification_deliveries` in every
 environment. Notifications use the `:notifications` queue (Slack, Teams and
 email deliveries) and `:default` (emails, summaries, failed-job dispatch),
-which Brando's default Oban configuration has. An application that sets
-`config :brando, Oban` itself adds `notifications: [limit: 2]`. Email needs a mailer
+which Brando runs beside an application's own queues
+([Background jobs](deployment.md#background-jobs)). Email needs a mailer
 (`mix brando.gen.mail`).
 
 ## Routes

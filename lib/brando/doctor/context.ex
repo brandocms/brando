@@ -61,7 +61,7 @@ defmodule Brando.Doctor.Context do
       prefix: prefix,
       environments: Keyword.get_lazy(opts, :environments, fn -> environments(mode, prefix) end),
       locale: Keyword.get_lazy(opts, :locale, fn -> Gettext.get_locale(Brando.Gettext) end),
-      oban: Keyword.get_lazy(opts, :oban, &oban_config/0),
+      oban: Keyword.get_lazy(opts, :oban, &Brando.Supervisor.oban_config/0),
       now: Keyword.get_lazy(opts, :now, &DateTime.utc_now/0),
       offline?: Keyword.get(opts, :offline?, false),
       superuser?: Keyword.get(opts, :superuser?, mode == :mix)
@@ -107,6 +107,4 @@ defmodule Brando.Doctor.Context do
   end
 
   defp environments(_mode, prefix), do: [{nil, prefix}]
-
-  defp oban_config, do: Application.get_env(:brando, Oban) || Brando.Supervisor.oban_config()
 end

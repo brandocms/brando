@@ -33,31 +33,32 @@ defmodule Brando.Doctor.TestObanTest do
     })
   end
 
-  defp test_oban(test_exs) do
+  # The test environment's `:brando` configuration
+  defp test_brando(test_exs) do
     {:ok, config} = TestDatabase.test_config(lett(test_exs))
-    config |> Keyword.get(:brando, []) |> Keyword.get(Oban)
+    Keyword.get(config, :brando, [])
   end
 
   test "passes with the configuration mix brando.install writes" do
-    oban = test_oban(TestOban.snippet(Lett.Repo) <> "\n")
-    assert oban[:testing] == :inline
-    assert %Result{status: :ok} = TestOban.evaluate(oban, Lett.Repo)
+    brando = test_brando(TestOban.snippet(Lett.Repo) <> "\n")
+    assert brando[Oban][:testing] == :inline
+    assert %Result{status: :ok} = TestOban.evaluate(brando, Lett.Repo)
   end
 
   test "warns when the tests get the site's Oban, and gives the configuration as the fix" do
-    assert %Result{status: :warning, fix: fix} = TestOban.evaluate(test_oban(""), Lett.Repo)
+    assert %Result{status: :warning, fix: fix} = TestOban.evaluate(test_brando(""), Lett.Repo)
     assert fix =~ "config :brando, Oban, repo: Lett.Repo, queues: false, plugins: false, testing: :inline"
 
     # Without any config :brando, Oban, the tests run Brando's default
-    assert %Result{status: :warning} = TestOban.evaluate(nil, Lett.Repo)
+    assert %Result{status: :warning} = TestOban.evaluate([], Lett.Repo)
 
     # Queues off alone leaves the plugins and the stager running
-    assert %Result{status: :warning} = TestOban.evaluate(test_oban("config :brando, Oban, queues: false\n"), Lett.Repo)
+    assert %Result{status: :warning} = TestOban.evaluate(test_brando("config :brando, Oban, queues: false\n"), Lett.Repo)
   end
 
   test "the fix for a configuration that is there says more than to add one" do
-    assert %Result{fix: add} = TestOban.evaluate(nil, Lett.Repo)
-    assert %Result{status: :warning, fix: change} = TestOban.evaluate([queues: [default: 10]], Lett.Repo)
+    assert %Result{fix: add} = TestOban.evaluate([], Lett.Repo)
+    assert %Result{status: :warning, fix: change} = TestOban.evaluate([{Oban, queues: [default: 10]}], Lett.Repo)
 
     assert change =~ TestOban.snippet(Lett.Repo)
     assert change =~ "config/runtime.exs"
@@ -70,7 +71,28 @@ defmodule Brando.Doctor.TestObanTest do
           "config :brando, Oban, repo: Lett.Repo, testing: :inline\n",
           "config :brando, Oban, queues: false, plugins: false, stager: false\n"
         ] do
-      assert %Result{status: :ok} = TestOban.evaluate(test_oban(test_exs), Lett.Repo), test_exs
+      assert %Result{status: :ok} = TestOban.evaluate(test_brando(test_exs), Lett.Repo), test_exs
+    end
+  end
+
+  # Brando lays the test configuration over its default, whose queues query
+  # outside the sandbox: only `queues: false` runs none (brandocms/brando#4047)
+  test "judges the configuration as Brando lays it over its default" do
+    sandboxed = [plugins: false, stager: false]
+
+    for {oban, merged, as_written} <- [
+          {sandboxed, :warning, :ok},
+          {[queues: []] ++ sandboxed, :warning, :ok},
+          {[queues: false] ++ sandboxed, :ok, :ok},
+          {[queues: false], :warning, :warning},
+          {[testing: :manual], :ok, :ok},
+          {[queues: [], testing: :inline], :ok, :ok},
+          {nil, :warning, :warning}
+        ] do
+      assert %Result{status: ^merged} = TestOban.evaluate([{Oban, oban}], Lett.Repo), inspect(oban)
+
+      assert %Result{status: ^as_written} = TestOban.evaluate([{Oban, oban}, oban_defaults: false], Lett.Repo),
+             inspect(oban)
     end
   end
 

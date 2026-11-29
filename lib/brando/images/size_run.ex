@@ -303,8 +303,8 @@ defmodule Brando.Images.SizeRun do
   # The run's walk, left executing past its timeout by a node that is gone,
   # goes back in its queue: the rest of the images are still to be queued,
   # and a batch that runs again counts and queues its images once. Oban's
-  # Lifeline does the same an hour later, or never where an app's own Oban
-  # config has none, and by then the run would have ended without them. A
+  # Lifeline does the same an hour later, or never where an app's Oban config
+  # switches it off, and by then the run would have ended without them. A
   # walk out of attempts is given up, and the run ends as one whose walk did.
   defp requeued_walk?(run) do
     worker = Oban.Worker.to_string(Worker.ImageMaintenance)

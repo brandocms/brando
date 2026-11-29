@@ -8,7 +8,10 @@ defmodule Brando.Doctor.Checks.TestOban do
 
   Any test configuration that keeps them from starting passes: Oban's
   `testing: :inline` or `:manual`, or no queues with `plugins: false` and
-  `stager: false`. The test configuration is read as
+  `stager: false`. It is judged as Oban gets it, laid over Brando's default
+  (`Brando.ObanConfig.resolve/3`): queues left out or empty are Brando's, so
+  no queues takes `queues: false`, unless the test configuration sets
+  `config :brando, :oban_defaults, false`. The test configuration is read as
   `Brando.Doctor.Checks.TestDatabase` reads it. Runs in development only, and
   is skipped for a project without `config/test.exs` or without tests.
   """
@@ -45,7 +48,7 @@ defmodule Brando.Doctor.Checks.TestOban do
 
       true ->
         case TestDatabase.test_config(root) do
-          {:ok, config} -> config |> Keyword.get(:brando, []) |> Keyword.get(Oban) |> evaluate(repo)
+          {:ok, config} -> config |> Keyword.get(:brando, []) |> evaluate(repo)
           {:error, reason} -> skipped(reason)
         end
     end
@@ -63,9 +66,11 @@ defmodule Brando.Doctor.Checks.TestOban do
     "config :brando, Oban, " <> Enum.map_join(config(repo), ", ", fn {key, value} -> "#{key}: #{inspect(value)}" end)
   end
 
-  @doc "Whether the test environment's Oban configuration (`nil` without one) passes, for `repo`'s fix."
-  def evaluate(oban, repo) do
-    if sandboxed?(oban) do
+  @doc "Whether the test environment's `:brando` configuration starts Oban sandboxed, with `repo` in the fix."
+  def evaluate(brando, repo) do
+    oban = brando[Oban]
+
+    if sandboxed?(Brando.ObanConfig.resolve(oban, brando[:oban_defaults], [])) do
       ok(dgettext("doctor", "Oban starts no queues, plugins or stager in tests"))
     else
       warning(dgettext("doctor", "mix test runs Oban's queues, plugins and stager outside the SQL sandbox"),
@@ -86,10 +91,8 @@ defmodule Brando.Doctor.Checks.TestOban do
     )
   end
 
-  defp sandboxed?(oban) when is_list(oban) do
+  defp sandboxed?(oban) do
     oban[:testing] in [:inline, :manual] or
       (Keyword.get(oban, :queues, []) in [false, []] and oban[:plugins] == false and oban[:stager] == false)
   end
-
-  defp sandboxed?(_oban), do: false
 end

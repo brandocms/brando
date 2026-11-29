@@ -39,9 +39,9 @@ defmodule Brando.ContentEvents do
 
   The save inserts an Oban job (`Brando.Worker.ContentEventDispatcher`, on
   the `:content_events` queue); the job hands the event to each subscriber.
-  Brando's default Oban configuration has that queue, `:webhooks` and
-  `:search_index`. An application that sets `config :brando, Oban` itself
-  must declare all three, or no events, webhook deliveries or search
+  Brando's Oban configuration has that queue, `:webhooks` and
+  `:search_index`. An application with `config :brando, :oban_defaults,
+  false` must declare all three, or no events, webhook deliveries or search
   updates ever run; `mix brando.doctor` warns when they are missing.
   Oban was chosen over PubSub alone because:
 

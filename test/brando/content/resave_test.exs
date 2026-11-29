@@ -231,6 +231,7 @@ defmodule Brando.Content.ResaveTest do
               {:brando, Brando.Tenant.ServedHosts},
               {:brando, :markdown_sources},
               {:brando, Oban},
+              {:brando, :oban_defaults},
               {:resave_eval_app, Oban}
             ],
             do: {app, key, Application.fetch_env(app, key)}
@@ -258,11 +259,14 @@ defmodule Brando.Content.ResaveTest do
     end
 
     test "it starts the application without what must not run beside the serving VM" do
+      oban = Brando.Supervisor.oban_config()
+
       output =
         capture_io(fn -> assert {:ok, 1} = Resave.run(otp_app: :resave_eval_app, blueprint: "Brando.Pages.Fragment") end)
 
       assert List.keymember?(Application.started_applications(), :resave_eval_app, 0)
-      assert Application.get_env(:brando, Oban)[:testing] == :manual
+      # Exactly what the supervisor would hand Oban, in manual testing
+      assert Brando.Supervisor.oban_config() == Keyword.put(oban, :testing, :manual)
       assert Application.get_env(:resave_eval_app, Oban)[:testing] == :manual
       assert Application.get_env(:brando, Brando.Tenant.ServedHosts)[:file] == nil
       assert Keyword.fetch!(Application.get_env(:brando, :markdown_sources), :github_meta_url) == nil

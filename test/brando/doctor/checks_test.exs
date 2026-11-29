@@ -248,6 +248,33 @@ defmodule Brando.Doctor.ChecksTest do
       refute Checks.Oban.sweep_scheduled?(cron: false)
     end
 
+    # The cron service does not run there, so it schedules nothing
+    # (brandocms/brando#4047)
+    test "finds no sweep where Oban runs no cron, and finds it in top-level crontab:" do
+      sweep = [{"*/10 * * * *", Brando.Worker.ScheduledPublishingSweep}]
+
+      assert Checks.Oban.sweep_scheduled?(crontab: sweep)
+
+      for off <- [[plugins: false], [testing: :inline], [testing: :manual]] do
+        refute Checks.Oban.sweep_scheduled?(Keyword.merge([cron: [crontab: sweep]], off)), inspect(off)
+
+        refute Checks.Oban.sweep_scheduled?(Keyword.merge([plugins: [{Oban.Plugins.Cron, crontab: sweep}]], off)),
+               inspect(off)
+      end
+    end
+
+    # The context reads what the supervisor hands Oban: an application's
+    # configuration laid over Brando's default
+    test "judges the configuration Oban gets" do
+      oban = Application.get_env(:brando, Oban)
+      on_exit(fn -> Application.put_env(:brando, Oban, oban) end)
+      Application.put_env(:brando, Oban, repo: Brando.Repo.repo(), queues: [mailers: 5])
+
+      context = context()
+      assert context.oban[:queues][:webhooks] == [limit: 5]
+      assert Checks.Oban.sweep_scheduled?(context.oban)
+    end
+
     test "queues read from the running Oban, with a paused one" do
       queues = [
         %{queue: "default", limit: 1, paused: false, live: true},

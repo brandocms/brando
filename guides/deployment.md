@@ -453,6 +453,61 @@ encrypted stays readable. The encryption secret itself stays: values
 encrypted with it do not decrypt with another, and users would set
 two-factor authentication up again.
 
+### Background jobs
+
+Brando runs its background jobs in Oban, with queues and nightly jobs of its
+own (`Brando.Supervisor.default_oban_config/0`): the sitemap, the purgers of
+soft-deleted entries, old revisions, drafts, activity, form submissions, 404
+log rows and webhook deliveries, the clean-up of abandoned uploads and of
+media no environment uses, and the scheduled-publishing sweep every ten
+minutes. An application's `config :brando, Oban` is laid over that default:
+
+- **Queues** join Brando's by name, and a queue Brando also has takes the
+  application's value. `queues: [default: 10, mailers: 5]` raises the
+  `default` queue's limit, adds `mailers` and keeps every other queue of
+  Brando's. `queues: false` runs no queue at all, say on a web node beside a
+  worker node.
+- **Cron jobs**, from the Oban configuration (`cron: [crontab: …]`, a
+  top-level `crontab:` or the Cron plugin in `plugins:`) and from
+  `config :my_app, :cron_jobs`, join Brando's. An entry for a worker Brando
+  schedules replaces Brando's entry for it, so
+  `{"0 6 * * *", Brando.Worker.SitemapGenerator}` moves the sitemap to 06:00,
+  and it runs once. Written with a schedule only, the entry keeps the
+  options of Brando's (`Brando.Worker.SiteUsage` its `args`). An entry
+  written in both places runs once. `cron: false` or `crontab: false` runs
+  no cron job, Brando's included. There is one timezone for all cron jobs:
+  Brando's entries are in UTC, and a `timezone:` the application sets for
+  its own applies to Brando's as well.
+- **Every other key** (`repo`, `testing`, `prefix`, `pruner`, `lifeline`,
+  `plugins`, `shutdown_grace_period`, …) replaces Brando's, whichever way
+  Oban lets it be written (`pruner: [max_age: 60]` or
+  `plugins: [{Oban.Plugins.Pruner, max_age: 60}]`). Oban Pro's
+  `DynamicPruner` and `DynamicLifeline` in `plugins:` run in place of Brando's
+  pruner and lifeline. `plugins: false` runs no plugin: no cron, pruner or
+  lifeline.
+
+```elixir
+config :brando, Oban,
+  repo: MyApp.Repo,
+  queues: [default: 10, mailers: 5],
+  cron: [crontab: [{"0 * * * *", MyApp.Worker.Feed}]]
+```
+
+To leave out one of Brando's queues or jobs, take the whole configuration
+over:
+
+```elixir
+config :brando, :oban_defaults, false
+```
+
+Brando then starts Oban with the application's `config :brando, Oban` as it
+is written, and does not read `:cron_jobs`. Brando's queues and jobs that
+the application still wants go in it; `mix brando.doctor` names the queues
+content events, webhooks, the search index and notifications need, the
+scheduled-publishing sweep and, with `tenancy_mode: :multi`, the site usage
+job. Tests run Oban in a testing mode, which starts no queue, cron job or
+plugin ([Testing](testing.md#setting-up)).
+
 ### Copying a database between environments
 
 With the [encryption secret](#encryption-secret) shared, a database copied

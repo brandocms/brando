@@ -317,12 +317,8 @@ config :brando, Brando.Forms,
 **Delete submissions after (days)** keeps a form's submissions for that long.
 `Brando.Worker.FormSubmissionPurger` deletes older ones every night at 05:15
 UTC, in every active environment. Leave it empty to keep them until they are
-deleted by hand. An application that sets its own `config :brando, Oban`
-replaces Brando's crontab, and adds the job to its own:
-
-```elixir
-{"15 5 * * *", Brando.Worker.FormSubmissionPurger}
-```
+deleted by hand. An entry for the worker in the application's Oban crontab
+moves it to another hour ([Background jobs](deployment.md#background-jobs)).
 
 Submissions sent before a form's key changed are deleted on the same schedule,
 unless a form now holds their old key: then that form's setting decides.

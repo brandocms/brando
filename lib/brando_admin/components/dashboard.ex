@@ -224,8 +224,8 @@ defmodule BrandoAdmin.Components.Dashboard do
   end
 
   @doc """
-  The notice that notifications wait for a queue that is not running: the
-  application's own Oban configuration lacks `notifications`
+  The notice that notifications wait for a queue that is not running: Oban
+  runs queues, but no `notifications` queue
   (`Brando.Notifications.Routing.queue_missing?/1`). Shown to those who
   manage routes.
   """

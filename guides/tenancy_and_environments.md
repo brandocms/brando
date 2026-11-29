@@ -1591,10 +1591,12 @@ builds are measured whatever the site's delivery is today; the builds are
 reached from the site's folder only through folders that are no links. A
 file that disappears during the walk is skipped. If a file's metadata cannot
 be read or a sizing query fails, the site keeps its last complete snapshot.
-Brando's default Oban configuration has the queue and the cron entry with
-`tenancy_mode: :multi` only. An application
-with its own `config :brando, Oban` adds both itself on a `:multi`
-installation; the System check names them when they are missing there:
+Brando's Oban configuration has the queue and the cron entry with
+`tenancy_mode: :multi` only, beside an application's own
+([Background jobs](deployment.md#background-jobs)). An application that takes the Oban
+configuration over (`config :brando, :oban_defaults, false`) adds both itself
+on a `:multi` installation; the System check names them when they are
+missing there:
 
 ```elixir
 queues: [site_usage: [limit: 1], ...],
@@ -2775,9 +2777,10 @@ config :brando,
 Back up `sites/` and `site_assets/` alongside `media/`. Florist is
 responsible for clean frontend builds and blue/green shared-directory symlinks;
 Brando owns asset registration/activation and the versioned static artifact
-lifecycle. If the application overrides `config :brando, Oban`, re-declare a
-serial `ssg_builds` queue because an application-level Oban configuration
-replaces, rather than merges with, Brando's defaults.
+lifecycle. Brando's `ssg_builds` queue runs one build at a time: an
+application that names it in `config :brando, Oban`, or takes the Oban
+configuration over with `config :brando, :oban_defaults, false`, keeps it at
+`limit: 1` ([Background jobs](deployment.md#background-jobs)).
 
 ### SSH for rsync targets
 

@@ -55,7 +55,10 @@ Without it the tests run Brando's default Oban, with every queue, the cron
 plugin and the stager. Those processes query the database outside any test's
 SQL sandbox, so the output fills with `DBConnection.OwnershipError`, and a job
 a test enqueues runs or not depending on timing. With `testing: :inline` a job
-runs in the test that enqueues it, inside its sandbox. `mix brando.doctor`
+runs in the test that enqueues it, inside its sandbox. A test configuration
+is laid over Brando's default like any other
+([Background jobs](../guides/deployment.md#background-jobs)): without a testing mode it
+needs `queues: false`, as queues it leaves out are Brando's. `mix brando.doctor`
 warns when the test environment has no such configuration.
 
 In `config/test.exs`, keep tests away from live models (cassettes record and
