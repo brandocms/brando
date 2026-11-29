@@ -957,8 +957,19 @@ see [Build assets](#build-assets)): run `npx yalc publish` in Brando's
 `yalcAutoUpdate` plugin, so its running Vite dev server pulls each publish
 made after it last pulled, and with HMR on there is nothing else to do. An
 older publish in the store, from another checkout, is kept out with a warning
-at startup. Without it, rerun
+at startup. Without the plugin, rerun
 `mix brando.assets.setup --backend-only` to rebuild.
+
+The plugin follows the global Yalc store (`~/.yalc`) only when Vite runs with
+`BRANDO_YALC_FOLLOW=1`. The store is shared by every checkout and site on the
+machine, so a site that takes Brando from GitHub or Hex keeps the copy
+`mix brando.assets.setup` installed for its locked Brando, and its dev server
+says once at startup that it is not following. `Brando.Vite`, the Phoenix
+watcher that starts Vite, sets the variable to `1` when the site's `mix.exs`
+takes Brando from a path, as in `{:brando, path: "../brando"}`, and to `0`
+otherwise. Export `BRANDO_YALC_FOLLOW=1` to follow anyway, or `0` to never
+follow; the watcher passes either on. Export it too before a `pnpm dev` in
+`assets/backend` started by hand, which follows only with `1`.
 
 The `brando` section `mix brando.install` writes to `AGENTS.md` links to the
 checkout's `usage-rules.md`, which links on to its guides.

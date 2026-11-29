@@ -7,6 +7,8 @@ defmodule Brando.ViteTest do
 
   @moduletag :tmp_dir
 
+  doctest Brando.Vite
+
   # What Vite 8.3 prints with FORCE_COLOR, for a port another process holds
   # (strictPort) and once it listens
   @taken_port_output """
@@ -371,6 +373,69 @@ defmodule Brando.ViteTest do
 
       assert Brando.Vite.start_failure(:admin) == nil
       assert Brando.Vite.start_failure(:site) == nil
+    end
+  end
+
+  describe "following Yalc publishes" do
+    setup do
+      follow = System.get_env("BRANDO_YALC_FOLLOW")
+      System.delete_env("BRANDO_YALC_FOLLOW")
+
+      on_exit(fn ->
+        if follow, do: System.put_env("BRANDO_YALC_FOLLOW", follow), else: System.delete_env("BRANDO_YALC_FOLLOW")
+      end)
+    end
+
+    test "follows for Brando from a path or the umbrella" do
+      assert Brando.Vite.yalc_follow(nil, [{:phoenix, "~> 1.8"}, {:brando, path: "../brando"}]) == "1"
+      assert Brando.Vite.yalc_follow(nil, [{:brando, "~> 0.55", path: "../brando", override: true}]) == "1"
+      assert Brando.Vite.yalc_follow(nil, [{:brando, in_umbrella: true}]) == "1"
+    end
+
+    test "does not follow for Brando from git, GitHub or Hex, or without Brando" do
+      for deps <- [
+            [{:brando, github: "brandocms/brando", ref: "992d1c9"}],
+            [{:brando, git: "https://github.com/brandocms/brando.git", branch: "main"}],
+            [{:brando, "~> 0.55"}],
+            [{:brando, "~> 0.55", only: [:dev, :prod]}],
+            [{:phoenix, path: "../phoenix"}],
+            []
+          ] do
+        assert Brando.Vite.yalc_follow(nil, deps) == "0", inspect(deps)
+      end
+    end
+
+    test "BRANDO_YALC_FOLLOW overrides the dependency both ways" do
+      for value <- ["1", "true", " TRUE "] do
+        assert Brando.Vite.yalc_follow(value, [{:brando, "~> 0.55"}]) == "1", value
+      end
+
+      for value <- ["0", "false"] do
+        assert Brando.Vite.yalc_follow(value, [{:brando, path: "../brando"}]) == "0", value
+      end
+
+      # Neither: the dependency decides
+      assert Brando.Vite.yalc_follow("", [{:brando, path: "../brando"}]) == "1"
+      assert Brando.Vite.yalc_follow("maybe", [{:brando, "~> 0.55"}]) == "0"
+    end
+
+    test "Vite starts with the decision in its environment", %{backend: backend} do
+      fake_vite(backend, "printf 'follow=%s\\n' \"$BRANDO_YALC_FOLLOW\"\n")
+
+      # Brando's own mix.exs has no Brando dependency
+      assert vite_output(backend) == "follow=0\n"
+
+      System.put_env("BRANDO_YALC_FOLLOW", "true")
+      assert vite_output(backend) == "follow=1\n"
+    end
+
+    # In a process of its own: the watcher traps exits, and a later watch/1 in
+    # the same process would take the earlier port's exit for its own stop
+    defp vite_output(backend) do
+      test = self()
+      spawn_link(fn -> send(test, {:output, capture_io(fn -> Brando.Vite.watch(backend) end)}) end)
+      assert_receive {:output, output}, 5_000
+      output
     end
   end
 

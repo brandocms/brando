@@ -5,6 +5,17 @@ import path from 'node:path'
 
 const DEFAULT_PACKAGE = '@brandocms/brandojs'
 const POLL_MS = 1500
+const FOLLOW_VAR = 'BRANDO_YALC_FOLLOW'
+
+/**
+ * Whether to follow publishes to the global Yalc store: only when
+ * `BRANDO_YALC_FOLLOW` is `1` or `true`. `Brando.Vite.watch/1` starts Vite
+ * with `1` when the project's mix.exs takes Brando from a path, and with `0`
+ * otherwise; a `pnpm dev` started by hand sets nothing and does not follow.
+ */
+export function follows(env = process.env) {
+  return ['1', 'true'].includes(String(env[FOLLOW_VAR] ?? '').trim().toLowerCase())
+}
 
 /**
  * Whether the project in `root` takes `packageName` from its .yalc copy:
@@ -113,6 +124,16 @@ const when = (ms) => {
  * disagree and the store's newest was published after the project last pulled
  * this package (the time yalc copied `.yalc/<package>/yalc.sig` in).
  *
+ * It does so only when told to follow (`BRANDO_YALC_FOLLOW=1`). The store is
+ * shared by every Brando checkout and every project on the machine, so a
+ * project that pins Brando from git or Hex would otherwise take whatever any
+ * checkout published last, whatever Brando its mix.lock holds, and a release
+ * built from its `.yalc` ships that. `Brando.Vite.watch/1`, which runs Vite as
+ * a Phoenix watcher, sets the variable to `1` when Brando is a path dependency
+ * and to `0` otherwise, unless Phoenix's environment already sets it; without
+ * it, as under a `pnpm dev` started by hand, the plugin only says once that it
+ * is not following.
+ *
  * The time matters because the store watched here (`YALC_STORE_FOLDER`, or
  * `~/.yalc`) need not be the one the project pulled from: `mix
  * brando.assets.setup` publishes the Brando dependency to a store of the
@@ -129,6 +150,8 @@ const when = (ms) => {
  *     export default defineConfig({
  *       plugins: [svelte(), yalcAutoUpdate()]
  *     })
+ *
+ * Export `BRANDO_YALC_FOLLOW=1` before a `pnpm dev` started by hand to follow.
  *
  * The plugin comes from the package it keeps fresh, so a change to the plugin
  * itself needs one manual `yalc update` to arrive. Config is read once at
@@ -150,6 +173,28 @@ export default function yalcAutoUpdate(packageName = DEFAULT_PACKAGE) {
       if (!fs.existsSync(lockFile) || !installedFromYalc(server.config.root, packageName)) return
 
       const store = process.env.YALC_STORE_FOLDER || path.join(os.homedir(), '.yalc')
+
+      // Said by hanging it off the banner, not off `listening`: Vite clears
+      // the screen as it prints that banner, and anything logged before it
+      // goes with the rest of the screen.
+      const onBanner = (log) => {
+        const printUrls = server.printUrls.bind(server)
+        server.printUrls = () => {
+          printUrls()
+          log()
+        }
+      }
+
+      if (!follows()) {
+        onBanner(() =>
+          server.config.logger.info(
+            `[yalc] not following ${store}: ${packageName} stays as installed. ` +
+              `Brando as a path dependency in mix.exs, or ${FOLLOW_VAR}=1, follows it.`
+          )
+        )
+        return
+      }
+
       const storeDir = path.join(store, 'packages', ...packageName.split('/'))
       if (!fs.existsSync(storeDir)) return
 
@@ -169,17 +214,6 @@ export default function yalcAutoUpdate(packageName = DEFAULT_PACKAGE) {
       const failed = (error) => {
         const hint = error.code === 'ENOENT' ? `${error.path} is not on PATH` : error.message
         server.config.logger.warn(`[yalc] could not update ${packageName}: ${hint}`)
-      }
-
-      // Said by hanging it off the banner, not off `listening`: Vite clears
-      // the screen as it prints that banner, and anything logged before it
-      // goes with the rest of the screen.
-      const onBanner = (log) => {
-        const printUrls = server.printUrls.bind(server)
-        server.printUrls = () => {
-          printUrls()
-          log()
-        }
       }
 
       // Catch up on whatever was published while the server was down. Blocking

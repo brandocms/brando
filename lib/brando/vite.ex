@@ -18,6 +18,19 @@ defmodule Brando.Vite do
   `BRANDO_VITE_FRONTEND_PORT` (`assets/frontend`), which it inherits from
   Phoenix's environment, as `Brando.HTML` does.
 
+  `watch/1` also tells Vite whether to follow BrandoJS publishes to the global
+  Yalc store (`~/.yalc`), by starting it with `BRANDO_YALC_FOLLOW` set to `1`
+  or `0`. BrandoJS's `yalcAutoUpdate` plugin, in the admin's `vite.config.js`,
+  pulls each new publish from that store only when it reads `1`. `watch/1`
+  sets `1` when the project's `mix.exs` takes Brando from a path, as in
+  `{:brando, path: "../brando"}`: then the developer is publishing Brando's
+  assets for the site to pick up. For a `github:`, `git:` or Hex dependency it
+  sets `0`, and the admin keeps the copy `mix brando.assets.setup` installed
+  for the locked Brando. Export `BRANDO_YALC_FOLLOW=1` to follow anyway, as for
+  a checkout the path check cannot see, or `BRANDO_YALC_FOLLOW=0` to never
+  follow; `watch/1` passes either on unchanged. Vite started without
+  `watch/1` (`pnpm dev`) follows only with `BRANDO_YALC_FOLLOW=1` exported.
+
   When Vite cannot start, or exits with an error, `watch/1` logs one error
   saying what to do and returns. Phoenix does not restart a watcher that
   returns, so the endpoint keeps running without that dev server.
@@ -40,6 +53,7 @@ defmodule Brando.Vite do
   @vite_bin "node_modules/vite/bin/vite.js"
   @stop_timeout 3_000
   @tail_bytes 4_096
+  @yalc_follow "BRANDO_YALC_FOLLOW"
 
   @type role :: :admin | :site
 
@@ -88,7 +102,8 @@ defmodule Brando.Vite do
     with :ok <- check_dir(dir, server),
          :ok <- check_vite(dir, server),
          {:ok, node} <- find_node(server) do
-      run(dir, node, [@vite_bin], server)
+      follow = yalc_follow(System.get_env(@yalc_follow), project_deps())
+      run(dir, node, [@vite_bin], Map.put(server, :env, [{@yalc_follow, follow}]))
     else
       {:error, message} ->
         detail =
@@ -128,8 +143,47 @@ defmodule Brando.Vite do
 
   defp failure_key(role), do: {__MODULE__, :start_failure, role}
 
+  @doc """
+  Returns the `BRANDO_YALC_FOLLOW` value `watch/1` starts Vite with.
+
+  `override` is the value in Phoenix's environment: `"1"` or `"true"` gives
+  `"1"`, `"0"` or `"false"` gives `"0"`. Otherwise `deps`, the project's
+  `mix.exs` dependencies, decide: `"1"` when they take Brando from a path (or
+  from the umbrella), `"0"` for anything else.
+
+      iex> Brando.Vite.yalc_follow(nil, [{:brando, path: "../brando"}])
+      "1"
+      iex> Brando.Vite.yalc_follow(nil, [{:brando, github: "brandocms/brando"}])
+      "0"
+      iex> Brando.Vite.yalc_follow("1", [{:brando, "~> 0.55"}])
+      "1"
+  """
+  @spec yalc_follow(String.t() | nil, list()) :: String.t()
+  def yalc_follow(override, deps) do
+    case override && String.downcase(String.trim(override)) do
+      follow when follow in ["1", "true"] -> "1"
+      follow when follow in ["0", "false"] -> "0"
+      _unset -> if Enum.any?(deps, &path_brando?/1), do: "1", else: "0"
+    end
+  end
+
+  defp path_brando?({:brando, opts}) when is_list(opts), do: path_opts?(opts)
+  defp path_brando?({:brando, _requirement, opts}) when is_list(opts), do: path_opts?(opts)
+  defp path_brando?(_dep), do: false
+
+  defp path_opts?(opts), do: Keyword.keyword?(opts) and (Keyword.has_key?(opts, :path) or opts[:in_umbrella] == true)
+
+  # Phoenix runs its watchers under Mix in development; without a Mix project
+  # nothing says Brando is a checkout, so Vite does not follow
+  defp project_deps do
+    if Code.ensure_loaded?(Mix.Project) and Mix.Project.get(),
+      do: Mix.Project.config()[:deps] || [],
+      else: []
+  end
+
   @doc false
-  # Runs `executable` with `args` in `dir` through the wrapper above. Used by
+  # Runs `executable` with `args` in `dir` through the wrapper above, with the
+  # server's `:env` (name and value pairs) added to its environment. Used by
   # `watch/1`, and by tests with a stand-in for Vite.
   def run(dir, executable, args, server \\ nil) do
     server = server || server(dir)
@@ -141,6 +195,7 @@ defmodule Brando.Vite do
         :exit_status,
         :stderr_to_stdout,
         cd: dir,
+        env: for({name, value} <- Map.get(server, :env, []), do: {to_charlist(name), to_charlist(value)}),
         args: ["-c", @wrapper, "brando-vite", executable | args]
       ])
 

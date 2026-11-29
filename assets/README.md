@@ -38,8 +38,11 @@ there, pinned to the exact version of `brando`, for example:
   `import { buildApplication } from '@brandocms/brandojs'`.
 - `europa.json5` extends `./node_modules/@brandocms/brandojs/europa.json5`.
 - `vite.config.js` imports `@brandocms/brandojs/vite/yalcAutoUpdate.mjs`, a
-  development helper for a BrandoJS linked from a local checkout. It does
-  nothing when the application has no `yalc.lock`.
+  development helper for a BrandoJS linked from a local checkout. It pulls
+  publishes from the global Yalc store only when Vite runs with
+  `BRANDO_YALC_FOLLOW=1`, which `Brando.Vite` sets when the application's
+  `mix.exs` takes Brando from a path. It does nothing when the application has
+  no `yalc.lock`.
 
 Brando's installer generates these files. Upgrade BrandoJS together with
 `brando`, then rebuild the admin assets.
