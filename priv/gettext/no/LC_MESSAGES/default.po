@@ -21628,6 +21628,11 @@ msgstr "Bildet beholder id, tittel, alt-tekst, kreditering, fokuspunkt og mappe.
 
 #: lib/brando_admin/components/form/meta_previews.ex
 #, elixir-autogen, elixir-format
+msgid "The image set in the identity's custom metas, as it is shared."
+msgstr "Bildet satt i identitetens egendefinerte metatagger, slik det deles."
+
+#: lib/brando_admin/components/form/meta_previews.ex
+#, elixir-autogen, elixir-format
 msgid "The image this content type shares, as it is shared."
 msgstr "Bildet denne innholdstypen deler, slik det deles."
 

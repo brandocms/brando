@@ -37,16 +37,8 @@ defmodule Brando.Meta.HTML do
 
     metas =
       conn
-      |> drop_blank_metas()
-      |> put_custom_metas()
-      |> put_meta_if_missing("title", seo.fallback_meta_title)
-      |> put_meta_if_missing("og:title", seo.fallback_meta_title)
-      |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
-      |> put_meta_if_missing("og:type", "website")
-      |> put_request_locale(language)
-      |> maybe_put_og_url()
-      |> maybe_put_meta_description(seo.fallback_meta_description)
-      |> maybe_put_meta_image(seo.fallback_meta_image)
+      |> put_sourced_metas(language, seo)
+      |> maybe_put_meta_image()
       |> maybe_add_see_also()
       |> put_robots_meta()
       |> put_x_card()
@@ -64,6 +56,58 @@ defmodule Brando.Meta.HTML do
   # just return an empty string in that case
   def render_meta(assigns) do
     ~H""
+  end
+
+  @doc """
+  The title, description and image keys `render_meta/1` gives a page that set
+  `metas`, for the identity and SEO settings of `language`, the `twitter:*`
+  ones X reads included: each the page's, else the identity's custom meta,
+  else the SEO settings' fallback.
+
+  An image URL is the one the head writes. An image record stays the record,
+  where the head writes the URL of its `:largest` size.
+  """
+  @spec shared_metas([{String.t(), term()}], String.t()) :: %{String.t() => term()}
+  def shared_metas(metas, language) do
+    conn =
+      put_sourced_metas(
+        %Plug.Conn{assigns: %{language: language}, private: %{brando_meta: metas}},
+        language,
+        Brando.Cache.SEO.get(language)
+      )
+
+    conn = if is_binary(get_meta(conn, "og:image")), do: maybe_put_meta_image(conn), else: conn
+
+    conn
+    |> put_x_card()
+    |> get_meta()
+    |> Enum.reduce(%{}, fn {key, value}, acc -> Map.put_new(acc, key, value) end)
+    |> Map.take(~w(title og:title description og:image twitter:title twitter:image))
+  end
+
+  @doc """
+  The URL the head shares for an image URL: one without a scheme gets the
+  site's host in front.
+  """
+  @spec image_url(String.t()) :: String.t()
+  def image_url(url) when is_binary(url) do
+    if String.contains?(url, "://"), do: url, else: Utils.hostname(url)
+  end
+
+  # Each key from its source: the page, then the identity's custom metas,
+  # then the fallbacks.
+  defp put_sourced_metas(conn, language, seo) do
+    conn
+    |> drop_blank_metas()
+    |> put_custom_metas()
+    |> put_meta_if_missing("title", seo.fallback_meta_title)
+    |> put_meta_if_missing("og:title", seo.fallback_meta_title)
+    |> put_meta_if_missing("og:site_name", Brando.Sites.site_name(language))
+    |> put_meta_if_missing("og:type", "website")
+    |> put_request_locale(language)
+    |> maybe_put_og_url()
+    |> maybe_put_meta_description(seo.fallback_meta_description)
+    |> put_present_meta_if_missing("og:image", seo.fallback_meta_image)
   end
 
   # X reads its own `twitter:*` tags and falls back to Open Graph for only
@@ -219,25 +263,18 @@ defmodule Brando.Meta.HTML do
     put_present_meta_if_missing(conn, "og:description", get_meta(conn, "description"))
   end
 
-  defp maybe_put_meta_image(conn, fallback_meta_image) do
-    case get_meta(conn, "og:image") do
-      nil ->
-        put_meta_image(conn, fallback_meta_image)
-
-      meta_image ->
-        put_meta_image(conn, meta_image)
-    end
-  end
-
   # `og:image` is the page's, else a custom meta's, else the SEO fallback
   # image. `image` and the type and dimensions describe that image, unless
   # its source set them (see `put_custom_metas/1`).
-  defp put_meta_image(conn, nil), do: conn
+  defp maybe_put_meta_image(conn) do
+    case get_meta(conn, "og:image") do
+      nil -> conn
+      meta_image -> put_meta_image(conn, meta_image)
+    end
+  end
 
   defp put_meta_image(conn, meta_image) when is_binary(meta_image) do
-    img =
-      (String.contains?(meta_image, "://") && meta_image) ||
-        Utils.hostname(meta_image)
+    img = image_url(meta_image)
 
     conn
     |> put_meta_if_missing("image", img)

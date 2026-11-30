@@ -21626,6 +21626,11 @@ msgstr ""
 
 #: lib/brando_admin/components/form/meta_previews.ex
 #, elixir-autogen, elixir-format
+msgid "The image set in the identity's custom metas, as it is shared."
+msgstr ""
+
+#: lib/brando_admin/components/form/meta_previews.ex
+#, elixir-autogen, elixir-format
 msgid "The image this content type shares, as it is shared."
 msgstr ""
 
