@@ -59,7 +59,14 @@ defmodule Brando.Translations.QueueSyncsTenancyTest do
   defp group_with_translation!(group_id, synchronized) do
     type = to_string(Article)
     Repo.insert!(%Group{id: group_id, entry_type: type})
-    Repo.insert!(%Member{group_id: group_id, entry_type: type, entry_id: group_id * 10 + 1, language: "no", role: :source})
+
+    Repo.insert!(%Member{
+      group_id: group_id,
+      entry_type: type,
+      entry_id: group_id * 10 + 1,
+      language: "no",
+      role: :source
+    })
 
     Repo.insert!(%Member{
       group_id: group_id,
