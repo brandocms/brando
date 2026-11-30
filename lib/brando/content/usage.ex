@@ -256,16 +256,16 @@ defmodule Brando.Content.Usage do
     Map.new(entries, fn entry -> {entry, usage(entry, Map.get(identifiers, entry), Map.get(titles, entry))} end)
   end
 
-  defp usage({schema, id}, identifier, title) do
+  defp usage({schema, id}, identifier, named) do
     type = singular(schema)
 
     %{
-      label: usage_label(identifier || title, type, id),
+      label: usage_label(identifier || (named && named.title), type, id),
       url: admin_url(schema, id),
       type: type,
       cover: identifier && identifier.cover,
       status: identifier && identifier.status,
-      language: identifier && identifier.language
+      language: if(identifier, do: identifier.language, else: named && named.language)
     }
   end
 
@@ -278,9 +278,18 @@ defmodule Brando.Content.Usage do
         URI.decode(title)
 
       _ ->
-        "#{type} ##{id}"
+        placeholder(type, id)
     end
   end
+
+  defp placeholder(type, id), do: "#{type} ##{id}"
+
+  @doc """
+  Whether `labels/1` named `entry` by its type and id, for want of a title:
+  a label that says nothing of what the entry is.
+  """
+  @spec untitled?({module(), integer()}, usage()) :: boolean()
+  def untitled?({_schema, id}, %{label: label, type: type}), do: label == placeholder(type, id)
 
   # {asset_id, {schema, entry_id}} for every place the assets are used.
   # `include_deleted: true` counts entries in the trash as users too.
@@ -488,17 +497,26 @@ defmodule Brando.Content.Usage do
 
   defp fk(kind), do: :"#{kind}_id"
 
-  # An entry without an identifier (a video) is named by its title field.
+  # An entry without an identifier is named by its title field (a video), or
+  # its label when it has no title (a global set), in its language if it has one.
   defp titles(entries) do
     entries
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.filter(fn {schema, _} -> schema.__schema__(:type, :title) in [:string, :text] end)
     |> Enum.flat_map(fn {schema, ids} ->
-      from(e in schema, where: e.id in ^ids, select: {e.id, e.title})
-      |> Brando.Repo.all()
-      |> Enum.map(fn {id, title} -> {{schema, id}, title} end)
+      case Enum.find([:title, :label], &(schema.__schema__(:type, &1) in [:string, :text])) do
+        nil -> []
+        title -> named(schema, ids, title)
+      end
     end)
     |> Map.new()
+  end
+
+  defp named(schema, ids, title) do
+    language = if :language in schema.__schema__(:fields), do: [:language], else: []
+
+    from(e in schema, where: e.id in ^ids, select: map(e, ^[:id, title | language]))
+    |> Brando.Repo.all()
+    |> Enum.map(&{{schema, &1.id}, %{title: Map.fetch!(&1, title), language: &1[:language]}})
   end
 
   defp singular(schema) do

@@ -158,6 +158,21 @@ defmodule Brando.Content.UsageTest do
     assert Usage.used?(:image, in_var.id)
   end
 
+  test "a global set is named by its label, in its language" do
+    set = Factory.insert(:global_set, label: "Vinterkampanje", key: "winter", language: "no", vars: [])
+    image = Factory.insert(:image)
+
+    Brando.Repo.insert!(%Var{
+      type: :image,
+      key: "hero",
+      label: %{"no" => "Hero"},
+      global_set_id: set.id,
+      image_id: image.id
+    })
+
+    assert [%{label: "Vinterkampanje", language: :no}] = Usage.list(:image, [image.id])[image.id]
+  end
+
   test "an asset an open recovery draft holds is used; a discarded draft's is not" do
     user = Factory.insert(:random_user)
     [in_ref, in_field, discarded] = for _ <- 1..3, do: Factory.insert(:image)

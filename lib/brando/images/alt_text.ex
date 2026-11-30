@@ -304,7 +304,8 @@ defmodule Brando.Images.AltText do
   end
 
   # One line per title, those in the languages being written first. An image
-  # in a gallery is shown by the entries that show the gallery.
+  # in a gallery is shown by the entries that show the gallery. An entry with
+  # no title of its own is left out.
   defp uses(image, languages) do
     case Map.get(image, :id) do
       id when is_integer(id) ->
@@ -312,7 +313,8 @@ defmodule Brando.Images.AltText do
         |> Usage.owners([id])
         |> Map.get(id, [])
         |> Usage.labels()
-        |> Map.values()
+        |> Enum.reject(fn {entry, usage} -> Usage.untitled?(entry, usage) end)
+        |> Enum.map(&elem(&1, 1))
         |> Enum.sort_by(&{to_string(&1.language) not in languages, String.downcase(&1.label)})
         |> Enum.uniq_by(& &1.label)
         |> Enum.take(@max_uses)

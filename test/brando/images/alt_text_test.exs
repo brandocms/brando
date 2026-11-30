@@ -180,6 +180,17 @@ defmodule Brando.Images.AltTextTest do
     assert uses(AltText.prompt(image, ["en"])) == ["- Acme rebrand (English)"]
   end
 
+  test "the prompt leaves out an entry it could name only by its type and id, and names a global set by its label" do
+    image = Factory.insert(:image)
+    untitled = Factory.insert(:video, thumbnail_id: image.id)
+    set = Factory.insert(:global_set, label: "Vinterkampanje", key: "winter", language: "no", vars: [])
+    Brando.Repo.insert!(%Brando.Content.Var{type: :image, key: "hero", global_set_id: set.id, image_id: image.id})
+
+    assert uses(AltText.prompt(image, ["no"])) == ["- Vinterkampanje (Norsk)"]
+    refute AltText.prompt(image, ["no"]) =~ "##{untitled.id}"
+    assert length(Brando.Content.Usage.list(:image, [image.id])[image.id]) == 2
+  end
+
   test "an image in no folder and used nowhere gets the prompt it had before" do
     image = Factory.insert(:image, title: %{"en" => "Oslo harbour"}, alt: %{"en" => "A ferry"})
     prompt = AltText.prompt(image, ["no"])
