@@ -13,6 +13,7 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
   alias Brando.NestedIdentifierTest, as: Music
   alias Brando.NestedIdentifierTest.Album
   alias Brando.NestedIdentifierTest.Artist
+  alias Brando.NestedIdentifierTest.Bootleg
   alias Brando.NestedIdentifierTest.Liner
   alias Brando.NestedIdentifierTest.Single
   alias Brando.NestedIdentifierTest.Track
@@ -37,6 +38,32 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
   defp identifier_title(schema, entry) do
     {:ok, identifier} = Brando.Content.get_identifier(schema, entry)
     identifier.title
+  end
+
+  defp identifier_url(schema, entry) do
+    {:ok, identifier} = Brando.Content.get_identifier(schema, entry)
+    identifier.url
+  end
+
+  # The queries `fun` sends from this process
+  defp count_queries(fun) do
+    test = self()
+    counter = :counters.new(1, [])
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:brando_integration, :repo, :query],
+      fn _event, _measurements, _meta, _config -> if self() == test, do: :counters.add(counter, 1, 1) end,
+      nil
+    )
+
+    try do
+      result = fun.()
+      {result, :counters.get(counter, 1)}
+    after
+      :telemetry.detach(id)
+    end
   end
 
   describe "__identifier_preloads__/0" do
@@ -127,6 +154,67 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
       album = Brando.Repo.preload(Brando.Repo.get!(Album, album.id), Brando.JSONLD.Inspector.preloads(Album))
 
       assert Album.__identifier__(album, skip_cover: true).title == "First Album (Producer)"
+    end
+  end
+
+  # The bootleg's identifier reads no association; its URL reads the album's
+  # artist
+  describe "an absolute URL that reads what the identifier does not" do
+    test "its preloads are the URL's own" do
+      assert Bootleg.__identifier_preloads__() == []
+      assert Bootleg.__absolute_url_preloads__() == [album: [:artist]]
+    end
+
+    test "creating through the context stores the URL", %{user: user, album: album} do
+      assert {:ok, bootleg} = Music.create_bootleg(%{title: "Live", status: :published, album_id: album.id}, user)
+
+      assert identifier_url(Bootleg, bootleg) == "/bootlegs/The Band/Live"
+    end
+
+    test "updating through the context stores the new album's URL", %{
+      user: user,
+      album: album,
+      other_album: other_album
+    } do
+      {:ok, bootleg} = Music.create_bootleg(%{title: "Live", status: :published, album_id: album.id}, user)
+
+      assert {:ok, bootleg} = Music.update_bootleg(bootleg.id, %{album_id: other_album.id}, user)
+
+      assert identifier_url(Bootleg, bootleg) == "/bootlegs/The Other Band/Live"
+    end
+
+    test "a list is loaded with one query per association", %{album: album, other_album: other_album} do
+      bootlegs =
+        for {title, album} <- [{"Live", album}, {"Encore", other_album}, {"Soundcheck", album}],
+            do: Brando.Repo.insert!(%Bootleg{title: title, status: :published, album_id: album.id})
+
+      {loaded, queries} = count_queries(fn -> Brando.Content.preload_identifier(Bootleg, bootlegs) end)
+
+      assert queries == 2
+
+      assert Enum.map(loaded, &Bootleg.__identifier__(&1, skip_cover: true).url) == [
+               "/bootlegs/The Band/Live",
+               "/bootlegs/The Other Band/Encore",
+               "/bootlegs/The Band/Soundcheck"
+             ]
+    end
+
+    test "syncing identifiers creates and updates them with the URL", %{album: album, other_album: other_album} do
+      missing = Brando.Repo.insert!(%Bootleg{title: "Live", status: :published, album_id: album.id})
+      stale = Brando.Repo.insert!(%Bootleg{title: "Encore", status: :published, album_id: other_album.id})
+
+      Brando.Repo.insert!(%Brando.Content.Identifier{
+        entry_id: stale.id,
+        schema: Bootleg,
+        title: "Encore",
+        status: :published,
+        url: "/bootlegs/old/Encore"
+      })
+
+      capture_io(fn -> assert :ok = Brando.Content.Identifier.Sync.sync(modules: [Bootleg]) end)
+
+      assert identifier_url(Bootleg, missing) == "/bootlegs/The Band/Live"
+      assert identifier_url(Bootleg, stale) == "/bootlegs/The Other Band/Encore"
     end
   end
 end

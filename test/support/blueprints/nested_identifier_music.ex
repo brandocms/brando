@@ -1,8 +1,9 @@
 # Identifiers that read associations more than one level down
 # (`Brando.NestedIdentifierTest`), on their own `nested_identifier_*` tables:
 # a track is named with its album's artist, an album with its creator, and a
-# single with its album's liner notes, an embed. A playlist picks tracks in a
-# multi-select, through a has_many join.
+# single with its album's liner notes, an embed. A bootleg is named with its
+# own title only, and its URL reads its album's artist. A playlist picks
+# tracks in a multi-select, through a has_many join.
 defmodule Brando.NestedIdentifierTest.Artist do
   @moduledoc false
   use Brando.Blueprint,
@@ -126,6 +127,34 @@ defmodule Brando.NestedIdentifierTest.Single do
   end
 end
 
+# On the singles' table: only these tests write it
+defmodule Brando.NestedIdentifierTest.Bootleg do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "NestedIdentifierTest",
+    schema: "Bootleg",
+    singular: "bootleg",
+    plural: "bootlegs",
+    gettext_module: Brando.Gettext
+
+  table "nested_identifier_singles"
+
+  trait :status
+  trait :timestamped
+
+  identifier ~H"{@entry.title}"
+  absolute_url ~H"/bootlegs/{@entry.album.artist.name}/{@entry.title}"
+
+  attributes do
+    attribute :title, :string, required: true
+  end
+
+  relations do
+    relation :album, :belongs_to, module: Brando.NestedIdentifierTest.Album, required: true
+  end
+end
+
 defmodule Brando.NestedIdentifierTest.PlaylistTrack do
   @moduledoc false
   use Brando.Blueprint,
@@ -188,6 +217,7 @@ defmodule Brando.NestedIdentifierTest do
   import Ecto.Query
 
   alias Brando.NestedIdentifierTest.Album
+  alias Brando.NestedIdentifierTest.Bootleg
   alias Brando.NestedIdentifierTest.Single
   alias Brando.NestedIdentifierTest.Track
 
@@ -195,6 +225,7 @@ defmodule Brando.NestedIdentifierTest do
   query :single, Album, do: fn query -> from(q in query) end
   query :single, Track, do: fn query -> from(q in query) end
   query :single, Single, do: fn query -> from(q in query) end
+  query :single, Bootleg, do: fn query -> from(q in query) end
 
   matches Album do
     fn {:id, id}, query -> from t in query, where: t.id == ^id end
@@ -208,9 +239,15 @@ defmodule Brando.NestedIdentifierTest do
     fn {:id, id}, query -> from t in query, where: t.id == ^id end
   end
 
+  matches Bootleg do
+    fn {:id, id}, query -> from t in query, where: t.id == ^id end
+  end
+
   mutation :create, Album
   mutation :update, Album
   mutation :create, Track
   mutation :update, Track
   mutation :create, Single
+  mutation :create, Bootleg
+  mutation :update, Bootleg
 end

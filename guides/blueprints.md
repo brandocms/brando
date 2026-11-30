@@ -289,8 +289,9 @@ and `route` otherwise.
 
 Associations the template reads, and the related schemas' associations it
 reads through them, are collected in `__absolute_url_preloads__/0`, as for
-identifiers. The SEO audit, permalink redirects and
-translation links preload them; elsewhere, preload them before calling
+identifiers. Building an entry's identifier, whose URL this template gives,
+the SEO audit, permalink redirects and translation links preload them;
+elsewhere, preload them before calling
 `__absolute_url__/1`, for instance in a listing's `query` or a sitemap query.
 A static path such as `/articles/{@entry.slug}` needs none.
 With a HEEx template, `__absolute_url__/1` returns `nil` when building the
