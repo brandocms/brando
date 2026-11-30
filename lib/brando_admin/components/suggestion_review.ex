@@ -19,8 +19,8 @@ defmodule BrandoAdmin.Components.SuggestionReview do
   attr :suggestions, :list, required: true
   attr :accepting_all, :boolean, default: false
   attr :label, :any, required: true, doc: "fn suggestion -> textarea label"
-  attr :subtitle, :any, default: nil, doc: "fn suggestion -> line under the title"
   attr :thumbnail, :any, default: nil, doc: "fn suggestion -> image URL, or nil"
+  slot :context, doc: "under the title, given the suggestion (`:let`)"
 
   def review(assigns) do
     assigns = assign(assigns, :counts, Enum.frequencies_by(assigns.suggestions, & &1.status))
@@ -63,7 +63,7 @@ defmodule BrandoAdmin.Components.SuggestionReview do
           />
           <div class="ai-suggestion-entry">
             <strong>{suggestion.title}</strong>
-            <small :if={@subtitle}>{@subtitle.(suggestion)}</small>
+            {render_slot(@context, suggestion)}
           </div>
           <p :if={suggestion.status == :queued} class="ai-suggestion-note">
             <span class="ai-spinner" aria-hidden="true"></span>{gettext("Writing…")}

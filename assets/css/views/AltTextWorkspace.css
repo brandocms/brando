@@ -14,6 +14,8 @@
   .alt-text-note { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
   .alt-text-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
   .ai-suggestions { border-bottom: 0; }
+  .ai-suggestion-entry .alt-text-folder { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  .alt-text-folder [data-icon] { flex: none; width: 12px; height: 12px; }
 }
 
 /* The count beside the library's "Alt text" link. */

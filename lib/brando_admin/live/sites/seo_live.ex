@@ -451,9 +451,10 @@ defmodule BrandoAdmin.Sites.SEOLive do
           heading={gettext("Suggested descriptions")}
           suggestions={@suggestions}
           accepting_all={@accepting_all}
-          subtitle={&suggestion_schema_name/1}
           label={&gettext("Suggested description for %{title}", title: &1.title)}
-        />
+        >
+          <:context :let={suggestion}><small>{suggestion_schema_name(suggestion)}</small></:context>
+        </SuggestionReview.review>
 
         <BrandoAdmin.Components.Workspace.empty
           :if={@audit.rows == []}

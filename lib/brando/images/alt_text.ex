@@ -25,7 +25,9 @@ defmodule Brando.Images.AltText do
   import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
 
   alias Brando.AI
+  alias Brando.Content.Usage
   alias Brando.Images.Image
+  alias BrandoAdmin.Images.FolderBrowser
 
   # describe/2 reaches ReqLLM only while `Brando.AI.enabled?/0`, which needs
   # the optional :req_llm dependency.
@@ -36,6 +38,9 @@ defmodule Brando.Images.AltText do
   # Per requested language: the reply's sentence, and the prompt's mention.
   @reply_tokens_per_language 60
   @prompt_tokens_per_language 25
+  # The folder and uses for a typical image: a folder path and three titles.
+  @context_prompt_tokens 90
+  @max_uses 5
   # The rendition sent: the smallest configured size at least this wide.
   @target_width 512
   @fallback_sizes ~w(medium small large xlarge)
@@ -159,7 +164,7 @@ defmodule Brando.Images.AltText do
 
     Brando.AI.Cost.images(Enum.map(images, &sent_dimensions/1), ai_opts(),
       reply_tokens: @reply_tokens_per_language * languages,
-      prompt_tokens: 200 + @prompt_tokens_per_language * languages
+      prompt_tokens: 200 + @context_prompt_tokens + @prompt_tokens_per_language * languages
     )
   end
 
@@ -224,7 +229,9 @@ defmodule Brando.Images.AltText do
   @doc """
   The prompt an image is described with, asking for `languages` as one JSON
   object. Alt text the image already has in other languages is included, so
-  the new ones say the same thing.
+  the new ones say the same thing. So are the image's folder and up to
+  #{@max_uses} titles of the entries that show it, those in `languages`
+  first, from which the text may name the project, client or product.
   """
   @spec prompt(map(), [String.t()], keyword()) :: String.t()
   def prompt(image, languages, ai_opts \\ []) do
@@ -267,8 +274,77 @@ defmodule Brando.Images.AltText do
     """
     #{instructions}
 
-    Write it in these languages: #{wanted}. Reply with one JSON object and nothing else: {#{keys}}#{title}#{existing}\
+    Write it in these languages: #{wanted}. Reply with one JSON object and nothing else: {#{keys}}#{title}#{context(image, languages)}#{existing}\
     """
+  end
+
+  # Where the image is filed and used, which may name what it belongs to.
+  defp context(image, languages) do
+    folder =
+      for path <- image |> Map.get(:folder_id) |> List.wrap() |> folder_paths() |> Map.values(),
+          do: "The media folder it is filed in: " <> path
+
+    uses =
+      case uses(image, languages) do
+        [] -> []
+        lines -> ["The entries on the site that show it:\n" <> Enum.join(lines, "\n")]
+      end
+
+    case folder ++ uses do
+      [] ->
+        ""
+
+      parts ->
+        Enum.map_join(parts, &("\n\n" <> &1)) <>
+          "\n\nThe folder and the entries may name the project, client or product the image belongs to: " <>
+          "use that name when it fits what the image shows. They do not say what the image shows; " <>
+          "describe only what you can see."
+    end
+  end
+
+  # One line per title, those in the languages being written first. An image
+  # in a gallery is shown by the entries that show the gallery.
+  defp uses(image, languages) do
+    case Map.get(image, :id) do
+      id when is_integer(id) ->
+        :image
+        |> Usage.owners([id])
+        |> Map.get(id, [])
+        |> Usage.labels()
+        |> Map.values()
+        |> Enum.sort_by(&{to_string(&1.language) not in languages, String.downcase(&1.label)})
+        |> Enum.uniq_by(& &1.label)
+        |> Enum.take(@max_uses)
+        |> Enum.map(fn
+          %{label: label, language: nil} -> "- " <> label
+          %{label: label, language: language} -> "- #{label} (#{AI.language_name(language)})"
+        end)
+
+      _ ->
+        []
+    end
+  end
+
+  @doc """
+  The path each of `folder_ids` has in the image library, as it shows them
+  (`cases/acme-rebrand`), by id. A folder that is the library's root is left
+  out, as images in no folder are.
+  """
+  @spec folder_paths([integer()]) :: %{optional(integer()) => String.t()}
+  def folder_paths([]), do: %{}
+
+  def folder_paths(folder_ids) do
+    root = FolderBrowser.scope_for(nil)
+
+    from(f in Brando.Media.Folder, where: f.id in ^folder_ids, select: {f.id, f.scope, f.path})
+    |> Brando.Repo.all()
+    |> Enum.flat_map(fn {id, scope, path} ->
+      case path |> FolderBrowser.absolute_folder(scope) |> FolderBrowser.relative_folder(root) do
+        "" -> []
+        relative -> [{id, relative}]
+      end
+    end)
+    |> Map.new()
   end
 
   @doc """

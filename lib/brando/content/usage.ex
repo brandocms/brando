@@ -19,7 +19,8 @@ defmodule Brando.Content.Usage do
   group authorization they name only the entries the current scope may read,
   and end the list with `%{hidden: count}` for the others, so the asset still
   reads as used. `labels/1`, `used_ids/1` and `owners/2` are for deciding what
-  is used, and answer for every entry.
+  is used, and answer for every entry. `list_owners/2` is `list/2` with
+  `owners/2`'s answer: the entries showing a gallery instead of the gallery.
   """
 
   import Ecto.Query
@@ -59,6 +60,17 @@ defmodule Brando.Content.Usage do
     references
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, entries} -> {id, shown(entries, labels)} end)
+  end
+
+  @doc """
+  Where each of `ids` is used, shaped as in `list/2`, but naming the entries
+  that show a gallery rather than the gallery, as `owners/3` does.
+  """
+  @spec list_owners(:image | :video, [integer()]) :: %{optional(integer()) => [usage() | hidden()]}
+  def list_owners(kind, ids) when kind in [:image, :video] do
+    owners = owners(kind, ids)
+    labels = owners |> Map.values() |> List.flatten() |> readable_labels()
+    Map.new(owners, fn {id, entries} -> {id, shown(entries, labels)} end)
   end
 
   @doc """
