@@ -78,6 +78,42 @@ defmodule BrandoAdmin.Images.AltTextLiveTest do
     assert has_element?(view, "[data-testid=alt-text-link]", "1 missing")
   end
 
+  test "each suggestion shows the image's folder and links the entries showing it", %{conn: conn} do
+    folder = Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: "acme-rebrand", path: "cases/acme-rebrand"})
+    used = Factory.insert(:image, folder_id: folder.id)
+    unused = Factory.insert(:image)
+
+    page = Factory.insert(:page, title: "Acme rebrand")
+    Brando.Content.create_identifier(Brando.Pages.Page, page)
+    source = "Elixir.Brando.Pages.Page.Blocks"
+    block = Brando.Repo.insert!(%Brando.Content.Block{type: :module, source: source, uid: Brando.Utils.generate_uid()})
+    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    Factory.insert(:ref, block_id: block.id, image_id: used.id)
+
+    with_context = suggest(used)
+    without = suggest(unused)
+
+    {:ok, view, _html} = live(conn, "/admin/assets/images/alt-text")
+
+    url = Brando.Pages.Page.__admin_route__(:update, [page.id])
+    assert has_element?(view, ~s(#suggestion-#{with_context.id} .usage-inline a[href="#{url}"]), "Acme rebrand")
+    assert has_element?(view, "#suggestion-#{with_context.id} .alt-text-folder", "cases › acme-rebrand")
+    refute has_element?(view, "#suggestion-#{without.id} .usage-inline")
+    refute has_element?(view, "#suggestion-#{without.id} .alt-text-folder")
+  end
+
+  defp suggest(image) do
+    Brando.Repo.insert!(%Brando.SEO.Suggestion{
+      schema: inspect(Image),
+      entry_id: image.id,
+      language: to_string(Brando.config(:default_language)),
+      field: :alt,
+      title: Path.basename(image.path),
+      values: %{"en" => "A business card"},
+      status: :pending
+    })
+  end
+
   defp suggestion_id(image) do
     Brando.SEO.Suggestions.list_open(to_string(Brando.config(:default_language)), [:alt])
     |> Enum.find(&(&1.entry_id == image.id))

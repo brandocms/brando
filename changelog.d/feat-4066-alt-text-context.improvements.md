@@ -1,0 +1,1 @@
+- Alt text drafts on Images → Alt text are written knowing the image's folder and the titles of the entries that show it, so they can name the project, client or product, and the review list shows both under each suggestion.

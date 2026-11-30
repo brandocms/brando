@@ -19,7 +19,8 @@ defmodule Brando.Content.Usage do
   group authorization they name only the entries the current scope may read,
   and end the list with `%{hidden: count}` for the others, so the asset still
   reads as used. `labels/1`, `used_ids/1` and `owners/2` are for deciding what
-  is used, and answer for every entry.
+  is used, and answer for every entry. `list_owners/2` is `list/2` with
+  `owners/2`'s answer: the entries showing a gallery instead of the gallery.
   """
 
   import Ecto.Query
@@ -59,6 +60,17 @@ defmodule Brando.Content.Usage do
     references
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, entries} -> {id, shown(entries, labels)} end)
+  end
+
+  @doc """
+  Where each of `ids` is used, shaped as in `list/2`, but naming the entries
+  that show a gallery rather than the gallery, as `owners/3` does.
+  """
+  @spec list_owners(:image | :video, [integer()]) :: %{optional(integer()) => [usage() | hidden()]}
+  def list_owners(kind, ids) when kind in [:image, :video] do
+    owners = owners(kind, ids)
+    labels = owners |> Map.values() |> List.flatten() |> readable_labels()
+    Map.new(owners, fn {id, entries} -> {id, shown(entries, labels)} end)
   end
 
   @doc """
@@ -215,7 +227,7 @@ defmodule Brando.Content.Usage do
       kind
       |> in_block_vars(ids)
       |> credit_blocks([])
-      |> Kernel.++(in_vars(kind, ids))
+      |> Kernel.++(in_vars(kind, ids, []))
       |> Kernel.++(in_fields(kind, ids, []))
       |> Enum.map(&{elem(&1, 0), :direct})
 
@@ -244,16 +256,16 @@ defmodule Brando.Content.Usage do
     Map.new(entries, fn entry -> {entry, usage(entry, Map.get(identifiers, entry), Map.get(titles, entry))} end)
   end
 
-  defp usage({schema, id}, identifier, title) do
+  defp usage({schema, id}, identifier, named) do
     type = singular(schema)
 
     %{
-      label: usage_label(identifier || title, type, id),
+      label: usage_label(identifier || (named && named.title), type, id),
       url: admin_url(schema, id),
       type: type,
       cover: identifier && identifier.cover,
       status: identifier && identifier.status,
-      language: identifier && identifier.language
+      language: if(identifier, do: identifier.language, else: named && named.language)
     }
   end
 
@@ -266,9 +278,18 @@ defmodule Brando.Content.Usage do
         URI.decode(title)
 
       _ ->
-        "#{type} ##{id}"
+        placeholder(type, id)
     end
   end
+
+  defp placeholder(type, id), do: "#{type} ##{id}"
+
+  @doc """
+  Whether `labels/1` named `entry` by its type and id, for want of a title:
+  a label that says nothing of what the entry is.
+  """
+  @spec untitled?({module(), integer()}, usage()) :: boolean()
+  def untitled?({_schema, id}, %{label: label, type: type}), do: label == placeholder(type, id)
 
   # {asset_id, {schema, entry_id}} for every place the assets are used.
   # `include_deleted: true` counts entries in the trash as users too.
@@ -276,7 +297,9 @@ defmodule Brando.Content.Usage do
   defp references(_kind, [], _opts), do: []
 
   defp references(kind, ids, opts) do
-    Enum.uniq(in_blocks(kind, ids, opts) ++ in_vars(kind, ids) ++ in_galleries(kind, ids) ++ in_fields(kind, ids, opts))
+    Enum.uniq(
+      in_blocks(kind, ids, opts) ++ in_vars(kind, ids, opts) ++ in_galleries(kind, ids) ++ in_fields(kind, ids, opts)
+    )
   end
 
   # A form is only ever in a variable, of a block or of a block's table row.
@@ -355,12 +378,27 @@ defmodule Brando.Content.Usage do
     |> Enum.flat_map(&(&1 |> where_ids(fk(kind), ids) |> Brando.Repo.all()))
   end
 
-  defp in_vars(kind, ids) do
+  defp in_vars(kind, ids, opts) do
     pages = by_ids(from(v in "content_vars", where: not is_nil(v.page_id)), kind, ids, :page_id)
+    pages = if opts[:include_deleted], do: pages, else: out_of_trash(pages)
     sets = by_ids(from(v in "content_vars", where: not is_nil(v.global_set_id)), kind, ids, :global_set_id)
 
     Enum.map(pages, fn {id, page_id} -> {id, {@page, page_id}} end) ++
       Enum.map(sets, fn {id, set_id} -> {id, {@global_set, set_id}} end)
+  end
+
+  # The {id, page_id} rows whose page is not in the trash.
+  defp out_of_trash([]), do: []
+
+  defp out_of_trash(rows) do
+    page_ids = rows |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    kept =
+      from(p in "pages", where: p.id in ^page_ids and is_nil(p.deleted_at), select: p.id)
+      |> Brando.Repo.all()
+      |> MapSet.new()
+
+    Enum.filter(rows, &MapSet.member?(kept, elem(&1, 1)))
   end
 
   defp in_galleries(kind, ids) when kind in [:image, :video] do
@@ -471,17 +509,26 @@ defmodule Brando.Content.Usage do
 
   defp fk(kind), do: :"#{kind}_id"
 
-  # An entry without an identifier (a video) is named by its title field.
+  # An entry without an identifier is named by its title field (a video), or
+  # its label when it has no title (a global set), in its language if it has one.
   defp titles(entries) do
     entries
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.filter(fn {schema, _} -> schema.__schema__(:type, :title) in [:string, :text] end)
     |> Enum.flat_map(fn {schema, ids} ->
-      from(e in schema, where: e.id in ^ids, select: {e.id, e.title})
-      |> Brando.Repo.all()
-      |> Enum.map(fn {id, title} -> {{schema, id}, title} end)
+      case Enum.find([:title, :label], &(schema.__schema__(:type, &1) in [:string, :text])) do
+        nil -> []
+        title -> named(schema, ids, title)
+      end
     end)
     |> Map.new()
+  end
+
+  defp named(schema, ids, title) do
+    language = if :language in schema.__schema__(:fields), do: [:language], else: []
+
+    from(e in schema, where: e.id in ^ids, select: map(e, ^[:id, title | language]))
+    |> Brando.Repo.all()
+    |> Enum.map(&{{schema, &1.id}, %{title: Map.fetch!(&1, title), language: &1[:language]}})
   end
 
   defp singular(schema) do

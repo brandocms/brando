@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Images.AltTextLive do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.AI
+  alias Brando.Content.Usage
   alias Brando.Images.AltText
   alias Brando.Images.Image
   alias Brando.SEO.Suggestions
@@ -142,9 +143,30 @@ defmodule BrandoAdmin.Images.AltTextLive do
           accepting_all={@accepting_all}
           thumbnail={&Map.get(@thumbnails, &1.entry_id)}
           label={&gettext("Suggested alt text for %{title}", title: &1.title)}
-        />
+        >
+          <:context :let={suggestion}>
+            <.image_context
+              folder={@suggestion_folders[suggestion.entry_id]}
+              usages={@suggestion_usages[suggestion.entry_id]}
+            />
+          </:context>
+        </SuggestionReview.review>
       </section>
     </div>
+    """
+  end
+
+  attr :folder, :string, default: nil
+  attr :usages, :list, default: nil
+
+  # The image's folder, as the library shows it, and the entries showing it.
+  defp image_context(assigns) do
+    ~H"""
+    <small :if={@folder} class="alt-text-folder">
+      <.icon name="folder" /><span class="workspace-sr-only">{gettext("Folder")}</span>
+      <span>{String.replace(@folder, "/", " › ")}</span>
+    </small>
+    <BrandoAdmin.Components.Usage.inline usages={@usages} />
     """
   end
 
@@ -300,7 +322,7 @@ defmodule BrandoAdmin.Images.AltTextLive do
     |> assign(:estimate, estimate)
     |> assign(:folders, folders(missing))
     |> assign(:suggestions, suggestions)
-    |> assign(:thumbnails, thumbnails(suggestions))
+    |> assign_suggestion_images(suggestions)
   end
 
   defp folders(missing) do
@@ -316,14 +338,16 @@ defmodule BrandoAdmin.Images.AltTextLive do
     |> Enum.sort_by(&elem(&1, 1))
   end
 
-  defp thumbnails([]), do: %{}
-
-  defp thumbnails(suggestions) do
+  # Each suggestion's thumbnail, folder and uses, for all of them at once.
+  defp assign_suggestion_images(socket, suggestions) do
     ids = Enum.map(suggestions, & &1.entry_id)
+    images = if ids == [], do: [], else: Brando.Repo.all(from(i in Image, where: i.id in ^ids))
+    folders = images |> Enum.map(& &1.folder_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> AltText.folder_paths()
 
-    from(i in Image, where: i.id in ^ids)
-    |> Brando.Repo.all()
-    |> Map.new(fn image -> {image.id, thumbnail_url(image)} end)
+    socket
+    |> assign(:thumbnails, Map.new(images, &{&1.id, thumbnail_url(&1)}))
+    |> assign(:suggestion_folders, Map.new(images, &{&1.id, folders[&1.folder_id]}))
+    |> assign(:suggestion_usages, Usage.list_owners(:image, ids))
   end
 
   defp thumbnail_url(image) do

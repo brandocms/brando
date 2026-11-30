@@ -121,6 +121,20 @@ text in its own language, falling back to the default language, unless a
 picture block or gallery placement overrides it. An image missing alt text
 in any language is listed.
 
+Besides the image and its title, the model is told the image's media folder
+(its path in the library, such as `cases/acme-rebrand`) and the titles of up
+to five entries that show it, unpublished ones included, those in the
+languages being written first; an image in a gallery counts as shown by the
+entries that show the gallery. Entries in the trash are left out, and so is an
+entry with no title of its own to give; a global set is named by its label. A
+draft an editor asks for in the image's panel names only the entries that
+editor may read; the drafts written in the background name every entry. From
+these the model may name the project, client or product, when that fits what
+the image shows. A site's own `:alt` prompt is given them too. Each
+suggestion in the review list shows the same folder and entries, linked to
+their edit pages, so a reviewer can check the draft against them; entries the
+reviewer may not open are counted, not named.
+
 Each image is sent at a mid-sized rendition (the smallest configured size at
 least 512px wide), not the original, which keeps the cost down. The images
 are sent to the AI provider. The model must accept image input — the page
