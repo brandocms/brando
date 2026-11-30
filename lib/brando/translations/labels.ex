@@ -60,30 +60,63 @@ defmodule Brando.Translations.Labels do
     [block | Enum.flat_map(children, &walk/1)]
   end
 
-  @doc "Where a work item's `path` points in the form, given `block_index/2`."
+  @doc """
+  Where a work item's `path` points in the form, given `block_index/2`. A
+  link in rich text points at its text: its items' paths add
+  `/identifiers/<id>` (repointed) or `/identifier/<id>` (waiting) to the
+  text's.
+  """
   @spec target(String.t(), map()) :: target()
   def target(path, blocks) do
     case String.split(path, "/") do
       ["entry_" <> _field, identity | rest] ->
         case blocks[identity] do
           nil -> {:field, path}
-          block -> {:block, block.uid, block.module_name, rest}
+          block -> {:block, block.uid, block.module_name, link_holder(rest)}
         end
 
-      [field] ->
-        {:field, field}
-
-      # A tree relation waiting for an entry's translation: `parent/12`
-      [field, id] ->
-        if id =~ ~r/^\d+$/, do: {:field, field}, else: {:field, path}
-
-      [subform, uid, field] ->
-        {:row, subform, uid, field}
-
-      _ ->
-        {:field, path}
+      parts ->
+        parts |> link_holder() |> entry_target(path)
     end
   end
+
+  @doc """
+  Whether a work item's `path` is a rich-text link's (`target/2`), not a
+  block's linked entries, a variable's link or a tree relation.
+  """
+  @spec text_link?(String.t(), map()) :: boolean()
+  def text_link?(path, blocks) do
+    parts = String.split(path, "/")
+
+    link_holder(parts) != parts and
+      case target(path, blocks) do
+        {:block, _uid, _module, rest} -> not match?(["identifiers" | _], rest) and not var_link?(rest)
+        {:row, _subform, _uid, _field} -> true
+        {:field, field} -> not String.contains?(field, "/")
+      end
+  end
+
+  defp var_link?(rest), do: match?(["vars", _key], rest) or match?(["rows", _row, "vars", _key], rest)
+
+  # The text a rich-text link's item names; a block's own identifiers
+  # (`identifiers/<id>` alone) are no text
+  defp link_holder(parts) do
+    case Enum.split(parts, -2) do
+      {[_ | _] = holder, [kind, id]} when kind in ["identifier", "identifiers"] ->
+        if id =~ ~r/^\d+$/, do: holder, else: parts
+
+      _ ->
+        parts
+    end
+  end
+
+  defp entry_target([field], _path), do: {:field, field}
+
+  # A tree relation waiting for an entry's translation: `parent/12`
+  defp entry_target([field, id], path), do: if(id =~ ~r/^\d+$/, do: {:field, field}, else: {:field, path})
+
+  defp entry_target([subform, uid, field], _path), do: {:row, subform, uid, field}
+  defp entry_target(_parts, path), do: {:field, path}
 
   @doc "The label of a `target/2`, with the form's `field_labels/1`."
   @spec label(target(), map()) :: String.t()

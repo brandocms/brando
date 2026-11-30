@@ -29,6 +29,7 @@ defmodule Brando.Translations do
   alias Brando.Content.Blocks
   alias Brando.Content.Identifier
   alias Brando.Repo
+  alias Brando.RichText.IdentifierLinks
   alias Brando.Translations.Group
   alias Brando.Translations.Member
   alias Brando.Translations.PendingVersion
@@ -888,6 +889,41 @@ defmodule Brando.Translations do
 
   defp member_saved(_member, _opts), do: :ok
 
+  @doc """
+  Queues the sync of every group with a synchronized translation, as a save
+  of its source does, so each translation gets a pending version computed by
+  the code as it is now: what `mix brando.translations.resync` runs. With
+  tenancy, in every environment of every active site, each job under its
+  environment's prefix.
+
+  Nothing is written to an entry: the work reaches a translation when it is
+  next saved. A pending version an editor has open is replaced, as a save of
+  its source replaces it.
+
+  Returns `[{prefix, count}]`, one per environment, `prefix` nil without
+  tenancy.
+  """
+  def queue_syncs do
+    Brando.Tenant.Job.each_active_environment(:all, fn ->
+      groups = synchronized_groups()
+      Enum.each(groups, &enqueue_sync(&1, false))
+      {Brando.Tenant.current_prefix(), length(groups)}
+    end)
+  end
+
+  defp synchronized_groups do
+    from(m in Member,
+      where: m.role == :target and m.synchronized,
+      distinct: true,
+      order_by: m.group_id,
+      select: {m.group_id, m.entry_type}
+    )
+    |> Repo.all()
+    |> Enum.filter(fn {_group_id, type} -> (schema = known_schema(type)) && synchronized?(schema) end)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.uniq()
+  end
+
   defp enqueue_sync(group_id, minor?) do
     %{group_id: group_id, minor: minor?}
     |> Brando.Tenant.Job.attach()
@@ -1370,9 +1406,14 @@ defmodule Brando.Translations do
       (Map.has_key?(saved, path) and not blank?(saved[path]) and saved[path] != reviewed[path])
   end
 
-  defp done?(%WorkItem{kind: kind, path: path, source_digest: digest}, saved, _reviewed, _acknowledged)
-       when kind in [:shared_update, :relinked],
-       do: Map.has_key?(saved, path) and Sync.digest(saved[path]) == digest
+  defp done?(%WorkItem{kind: kind, path: path, source_digest: digest} = item, saved, _reviewed, _acknowledged)
+       when kind in [:shared_update, :relinked] do
+    case Sync.relinked_text_link(item) do
+      # A link in rich text: the saved text links to this language's version
+      {text_path, id} -> id in IdentifierLinks.ids(saved[text_path])
+      nil -> Map.has_key?(saved, path) and Sync.digest(saved[path]) == digest
+    end
+  end
 
   defp done?(_item, _saved, _reviewed, _acknowledged), do: false
 
@@ -1457,6 +1498,7 @@ defmodule Brando.Translations do
             translate_all: Keyword.get(opts, :translate_all, false),
             untranslated: untranslated(member, schema, target, previous, uids),
             identifiers: identifier_map(source, schema, member.language),
+            text_links: text_link_map(Sync.text_link_ids(target, schema, uids), member.language),
             entries: entry_map(source, schema, member.language),
             fragments: fragment_map(source, schema, member.language)
           )
@@ -1503,6 +1545,42 @@ defmodule Brando.Translations do
     from(i in Identifier, where: i.id in ^ids)
     |> Repo.all()
     |> Map.new(&{&1.id, counterpart_id(&1, language)})
+  end
+
+  @doc """
+  Maps identifier ids that links in rich text point to onto what such a link
+  points to in `language` (`Brando.Translations.Sync.compute_pending/4`'s
+  `:text_links`): `{id, url}` of the same content's version in `language`,
+  with the address the link picker writes, or nil when there is no such
+  version yet. An id is left out when its link stays as it is: no such
+  identifier, one in `language` or without a language, or a version without
+  an address the link picker accepts.
+  """
+  def text_link_map([], _language), do: %{}
+
+  def text_link_map(ids, language) do
+    from(i in Identifier, where: i.id in ^ids)
+    |> Repo.all()
+    |> Enum.flat_map(fn identifier ->
+      case counterpart_id(identifier, language) do
+        nil -> [{identifier.id, nil}]
+        id when id == identifier.id -> []
+        id -> if link = IdentifierLinks.target(Repo.get(Identifier, id)), do: [{identifier.id, link}], else: []
+      end
+    end)
+    |> Map.new()
+  end
+
+  @doc """
+  `texts` (`%{path => text}`) with their links to entries pointed at the
+  versions in `language` (`text_link_map/2`), for translated text written
+  into a synchronized translation. A link whose entry has no version there
+  yet is left for the next sync to report.
+  """
+  def repoint_text_links(texts, language) do
+    ids = texts |> Map.values() |> Enum.flat_map(&IdentifierLinks.ids/1) |> Enum.uniq()
+    targets = for {id, {_, _} = target} <- text_link_map(ids, language), into: %{}, do: {id, target}
+    Map.new(texts, fn {path, text} -> {path, IdentifierLinks.repoint(text, targets)} end)
   end
 
   @doc """
@@ -2776,9 +2854,11 @@ defmodule Brando.Translations do
   changeset whole (a block whose module no longer matches it).
   """
   def work_changeset(schema, entry_id, texts, user) do
-    with %{member: %Member{role: :target, synchronized: true}, pending: pending} <- editor_state(schema, entry_id),
+    with %{member: %Member{role: :target, synchronized: true} = member, pending: pending} <-
+           editor_state(schema, entry_id),
          {:ok, saved} <- load_entry(schema, entry_id, with_deleted: true) do
       payload = if pending, do: pending_content(pending, saved), else: saved
+      texts = repoint_text_links(texts, member.language)
       payload = Sync.put_entry_texts(payload, schema, texts, module_uids([payload], schema))
 
       case payload_changeset(schema, saved, payload, user) do

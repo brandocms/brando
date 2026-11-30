@@ -1,0 +1,2 @@
+- Links to entries in a synchronized translation's rich text point at the linked entry's version in the translation's language, listed in its work list as repointed or waiting for that version, as block links are.
+  For translations made before, optionally run `mix brando.translations.resync` once with the server running (in a release, `bin/my_app rpc "Brando.Translations.queue_syncs()"`); it replaces any pending version an editor has open, as a save of the source does.

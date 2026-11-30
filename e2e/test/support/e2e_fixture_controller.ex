@@ -2210,7 +2210,10 @@ defmodule E2EFixtureController do
         }
       end
 
-    objects = for sequence <- 0..1, do: %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence}
+    objects =
+      for sequence <- 0..1,
+          do: %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence}
+
     insert_gallery_page("Repeated gallery", "repeated-gallery", objects, overrides)
   end
 
@@ -2247,7 +2250,12 @@ defmodule E2EFixtureController do
   defp insert_gallery_page(title, uri, gallery_objects, overrides) do
     user = get_admin_user()
     module = Brando.Repo.get_by!(Brando.Content.Module, class: "gallery-controls")
-    gallery = Brando.Repo.insert!(%Brando.Galleries.Gallery{config_target: "ref:gallery", gallery_objects: gallery_objects})
+
+    gallery =
+      Brando.Repo.insert!(%Brando.Galleries.Gallery{
+        config_target: "ref:gallery",
+        gallery_objects: gallery_objects
+      })
 
     page =
       Brando.Repo.insert!(%Brando.Pages.Page{
@@ -3597,11 +3605,11 @@ defmodule E2EFixtureController do
         preload: Brando.Blueprint.preloads_for(Article)
       })
 
+    text = if params["text_links"], do: text_links_paragraph(user), else: "<p>First paragraph</p>"
+
     for join <- loaded.entry_blocks, ref <- Brando.Repo.preload(join.block, :refs).refs do
       ref
-      |> Ecto.Changeset.change(
-        data: %{ref.data | data: %{ref.data.data | text: "<p>First paragraph</p>"}}
-      )
+      |> Ecto.Changeset.change(data: %{ref.data | data: %{ref.data.data | text: text}})
       |> Brando.Repo.update!()
     end
 
@@ -3635,6 +3643,43 @@ defmodule E2EFixtureController do
     Brando.Translations.source_saved(source)
 
     json(conn, %{source_id: source.id, target_id: target.id})
+  end
+
+  # The translated text with links to two Norwegian articles: one with an
+  # English version, which the sync repoints, one without, which waits
+  defp text_links_paragraph(user) do
+    import Ecto.Query, only: [from: 2]
+    alias E2eProject.SyncTest.Article
+
+    linked = fn title, language ->
+      {:ok, entry} =
+        E2eProject.SyncTest.create_article(
+          %{
+            title: title,
+            slug: Brando.Utils.slugify(title),
+            language: language,
+            status: "published",
+            year: 2020
+          },
+          user
+        )
+
+      {:ok, %{id: id}} = Brando.Content.create_identifier(Article, entry)
+      url = "/#{language}/#{entry.slug}"
+
+      Brando.Repo.update_all(from(i in Brando.Content.Identifier, where: i.id == ^id),
+        set: [url: url]
+      )
+
+      {entry, ~s(href="#{url}" data-identifier-id="#{id}")}
+    end
+
+    {studio, studio_link} = linked.("Om studioet", "no")
+    {studio_en, _} = linked.("About the studio", "en")
+    :ok = Article.Alternate.add(studio.id, studio_en.id)
+    {_team, team_link} = linked.("Teamet", "no")
+
+    ~s(<p>First paragraph, <a #{studio_link}>about the studio</a> and <a #{team_link}>the team</a></p>)
   end
 
   # A Norwegian source article with one block whose media refs are all empty

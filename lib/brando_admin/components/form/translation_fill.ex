@@ -533,6 +533,7 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
   end
 
   defp fill(socket, fill, texts, problems) do
+    texts = Translations.repoint_text_links(texts, socket.assigns.translation.language)
     targets = targets(socket.assigns.translation)
     skipped = Map.new(problems, fn {key, [problem | _]} -> {key, {:skipped, problem.code}} end)
     eligible? = fillable(socket.assigns)

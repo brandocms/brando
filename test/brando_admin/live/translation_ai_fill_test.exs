@@ -5,6 +5,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
   use Brando.LiveCase
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
@@ -319,6 +320,33 @@ defmodule BrandoAdmin.TranslationAIFillTest do
 
       assert has_element?(view, "#{item(key)}[data-ai='skipped'] [data-ai-reason]")
       assert block_text(view, uid) =~ "Første"
+    end
+
+    test "a filled text links to the version of a linked entry in the translation's language", %{conn: conn} = c do
+      identifier = fn entry, url ->
+        {:ok, %{id: id}} = Brando.Content.create_identifier(Article, entry)
+        Repo.update_all(from(i in Brando.Content.Identifier, where: i.id == ^id), set: [url: url])
+        id
+      end
+
+      other = source(c, "Annen", "Annen tekst")
+      other_en = source(c, "Other", "Other text", "en")
+      :ok = Article.Alternate.add(other.id, other_en.id)
+      other_id = identifier.(other, "/no/annen")
+      en_id = identifier.(other_en, "/en/other")
+
+      source = source(c, "Kilde", ~s(<p>Les <a href="/no/annen" data-identifier-id="#{other_id}">mer</a></p>))
+      {:ok, target} = Translations.create_target(Article, source.id, :en, c.current_user)
+      answer(&("EN " <> &1["source"]))
+
+      view = open(conn, target.id)
+      uid = block_uid(target.id)
+
+      translate_one(view, block_key(target.id))
+      render_async(view, 5_000)
+      await(fn -> block_text(view, uid) =~ "EN " end)
+
+      assert block_text(view, uid) == ~s(EN <p>Les <a href="/en/other" data-identifier-id="#{en_id}">mer</a></p>)
     end
 
     test "an AI error changes nothing and tells the editor", %{conn: conn, target: target} do
