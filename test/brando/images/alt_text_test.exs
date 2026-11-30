@@ -4,9 +4,13 @@ defmodule Brando.Images.AltTextTest do
   use BrandoIntegration.TestCase
   use Brando.Test
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.Factory
   alias Brando.Images.AltText
   alias Brando.Images.Image
+  alias Brando.Media.Folder
+  alias Brando.Pages.Page
   alias Brando.SEO.Suggestions
 
   @fixture Path.expand("../../fixtures/sample.jpg", __DIR__)
@@ -104,6 +108,85 @@ defmodule Brando.Images.AltTextTest do
     refute own =~ "screen reader"
     assert own =~ "one JSON object"
     assert own =~ "The image's title: Oslo harbour"
+  end
+
+  # A page in `language` whose block shows `image`; returns the page.
+  defp page_showing(title, language, ref) do
+    page = Factory.insert(:page, title: title, language: language)
+    Brando.Content.create_identifier(Page, page)
+    source = "Elixir.Brando.Pages.Page.Blocks"
+    block = Brando.Repo.insert!(%Brando.Content.Block{type: :module, source: source, uid: Brando.Utils.generate_uid()})
+    Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    Factory.insert(:ref, Keyword.put(ref, :block_id, block.id))
+    page
+  end
+
+  # The prompt's list of entries showing the image, one per line.
+  defp uses(prompt) do
+    case Regex.run(~r/The entries on the site that show it:\n((?:- .*\n?)+)/, prompt) do
+      [_, lines] -> String.split(lines, "\n", trim: true)
+      nil -> []
+    end
+  end
+
+  test "the prompt names the image's folder by its path in the library, but not the library's root" do
+    folder = Brando.Repo.insert!(%Folder{scope: "images", name: "acme-rebrand", path: "cases/acme-rebrand"})
+    root = Brando.Repo.insert!(%Folder{scope: "images", name: "images", path: "images"})
+    filed = Factory.insert(:image, folder_id: folder.id)
+    at_root = Factory.insert(:image, folder_id: root.id)
+
+    prompt = AltText.prompt(filed, ["en"])
+    assert prompt =~ "\n\nThe media folder it is filed in: cases/acme-rebrand\n\n"
+    assert prompt =~ "never guess"
+    assert prompt =~ "may name the project, client or product"
+
+    # A site's own prompt is given the folder too.
+    assert AltText.prompt(filed, ["en"], prompt: "Describe the boats only.") =~ "cases/acme-rebrand"
+    refute AltText.prompt(at_root, ["en"]) =~ "media folder"
+  end
+
+  test "the prompt names five entries showing the image, by distinct title, those in the languages written first" do
+    image = Factory.insert(:image)
+    for title <- ~w(Alpha Bravo Charlie Delta Echo), do: page_showing(title, :en, image_id: image.id)
+    page_showing("Alpha", :no, image_id: image.id)
+    page_showing("Zulu", :no, image_id: image.id)
+
+    trashed = page_showing("Aardvark", :en, image_id: image.id)
+    Brando.Repo.update_all(from(p in Page, where: p.id == ^trashed.id), set: [deleted_at: DateTime.utc_now()])
+
+    assert uses(AltText.prompt(image, ["no"])) == [
+             "- Alpha (Norsk)",
+             "- Zulu (Norsk)",
+             "- Bravo (English)",
+             "- Charlie (English)",
+             "- Delta (English)"
+           ]
+
+    assert uses(AltText.prompt(image, ["en"])) == [
+             "- Alpha (English)",
+             "- Bravo (English)",
+             "- Charlie (English)",
+             "- Delta (English)",
+             "- Echo (English)"
+           ]
+  end
+
+  test "an image in a gallery is shown by the entries that show the gallery, not by the gallery" do
+    image = Factory.insert(:image)
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: image.id)
+    page_showing("Acme rebrand", :en, gallery_id: gallery.id)
+
+    assert uses(AltText.prompt(image, ["en"])) == ["- Acme rebrand (English)"]
+  end
+
+  test "an image in no folder and used nowhere gets the prompt it had before" do
+    image = Factory.insert(:image, title: %{"en" => "Oslo harbour"}, alt: %{"en" => "A ferry"})
+    prompt = AltText.prompt(image, ["no"])
+
+    assert prompt == AltText.prompt(Map.drop(image, [:id, :folder_id]), ["no"])
+    assert prompt =~ ~s({"no": "…"}\n\nThe image's title: Oslo harbour\n\nIts alt text in other languages:)
+    refute prompt =~ "project, client or product"
   end
 
   test "the alt site prompt in config drives the description and its model" do

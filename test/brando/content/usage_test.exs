@@ -59,6 +59,19 @@ defmodule Brando.Content.UsageTest do
     refute image.id in Enum.map(images, & &1.id)
   end
 
+  test "list_owners/2 names the entries showing a gallery, not the gallery" do
+    {page, block} = page_block("Acme rebrand")
+    image = Factory.insert(:image)
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: image.id)
+    Factory.insert(:ref, block_id: block.id, gallery_id: gallery.id)
+
+    assert [%{label: "Acme rebrand", url: url}] = Usage.list_owners(:image, [image.id])[image.id]
+    assert url =~ "#{page.id}"
+    assert [%{label: label}] = Usage.list(:image, [image.id])[image.id]
+    assert label =~ "#{gallery.id}"
+  end
+
   test "put/2 fills in each entry's usage, empty where it is used nowhere" do
     image = Factory.insert(:image)
     assert [%{usage: []}] = Usage.put([image], :image)
