@@ -250,6 +250,37 @@ defmodule Brando.Content.ProposalsTest do
     assert slot.file_id == file.id
   end
 
+  test "a media slot set to a new gallery and then to a picture holds the picture", c do
+    module =
+      module!(c.user, "Flexible", "<div>{% ref refs.slot %}</div>",
+        refs: [
+          Brando.ProposalFixtures.ref("slot", %{type: "media", data: %{available_blocks: ["picture", "gallery"]}})
+        ]
+      )
+
+    target = {Page, c.identity.id}
+    uid = Brando.Utils.generate_uid()
+    op = %InsertBlock{target: target, module: module.id, uid: uid, media: %{slot: {:image, c.image.id}}}
+    assert {:ok, proposal} = Proposals.propose([op], c.user)
+    assert {:ok, _} = approve_and_apply(proposal, c.user)
+    galleries = Repo.aggregate(Brando.Galleries.Gallery, :count)
+
+    ops = [
+      %SetBlockMedia{target: target, block_uid: uid, ref: :slot, asset: {:gallery, [{:image, c.image.id}]}},
+      %SetBlockMedia{target: target, block_uid: uid, ref: :slot, asset: {:image, c.image.id}}
+    ]
+
+    assert {:ok, proposal} = Proposals.propose(ops, c.user)
+    assert proposal.problems == []
+    assert {:ok, _} = approve_and_apply(proposal, c.user)
+
+    slot =
+      load(c.identity, c.user).entry_blocks |> List.last() |> then(& &1.block.refs) |> Enum.find(&(&1.name == "slot"))
+
+    assert {slot.data.type, slot.image_id, slot.gallery_id} == {"picture", c.image.id, nil}
+    assert Repo.aggregate(Brando.Galleries.Gallery, :count) == galleries
+  end
+
   test "media and values on saved blocks and blocks inserted earlier in the proposal", c do
     [first | _] = uids(c.identity, c.user)
     uid = Brando.Utils.generate_uid()

@@ -63,14 +63,18 @@ defmodule Brando.Content.BlockContent do
   # still holds the record its original's key points at. Ecto would insert the
   # copy with that record's key over the one set here, and raises instead, so
   # the record goes with the key: none for no key, and for a new key one left
-  # to load, as what renders the block does (`Brando.Villain.Parser`).
+  # to load, as what renders the block does (`Brando.Villain.Parser`). A
+  # record an earlier operation set (a new gallery) goes too, or Ecto would
+  # insert it and save its key next to this one.
   defp put_key(changeset, association, id) do
     data =
       if id,
         do: Ecto.reset_fields(changeset.data, [association]),
         else: Map.put(changeset.data, association, nil)
 
-    Changeset.put_change(%{changeset | data: data}, :"#{association}_id", id)
+    %{changeset | data: data}
+    |> Changeset.delete_change(association)
+    |> Changeset.put_change(:"#{association}_id", id)
   end
 
   # A gallery's objects are replaced in order; a ref or var without a gallery
