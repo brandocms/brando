@@ -23,7 +23,11 @@ defmodule BrandoAdmin.AssistantApplyFailureTest do
   # does not name.
   test "an apply that fails for a reason Brando did not foresee shows as a failed apply", c do
     editor = TestUsers.insert_user(role: :editor)
-    module = Brando.ProposalFixtures.module!(c.user, "Button", "<p>{% link to %}</p>", vars: [%{type: "link", key: "to", label: "To"}])
+
+    module =
+      Brando.ProposalFixtures.module!(c.user, "Button", "<p>{% link to %}</p>",
+        vars: [%{type: "link", key: "to", label: "To"}]
+      )
 
     op = %{
       "op" => "insert_block",
