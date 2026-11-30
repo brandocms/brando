@@ -183,6 +183,14 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
       assert identifier_url(Bootleg, bootleg) == "/bootlegs/The Other Band/Live"
     end
 
+    test "an album without an artist gives no URL, and the bootleg is saved", %{user: user} do
+      album = Brando.Repo.insert!(%Album{title: "Demos", creator_id: user.id})
+
+      assert {:ok, bootleg} = Music.create_bootleg(%{title: "Live", status: :published, album_id: album.id}, user)
+
+      assert identifier_url(Bootleg, bootleg) == nil
+    end
+
     test "a list is loaded with one query per association", %{album: album, other_album: other_album} do
       bootlegs =
         for {title, album} <- [{"Live", album}, {"Encore", other_album}, {"Soundcheck", album}],
