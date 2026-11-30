@@ -5,6 +5,8 @@ defmodule Brando.Villain.RefRenderingTest do
   alias Brando.Factory
   alias Brando.Utils
 
+  require Phoenix.LiveViewTest
+
   setup do
     user = Factory.insert(:random_user)
     image = Factory.insert(:image, creator: user)
@@ -1510,10 +1512,12 @@ defmodule Brando.Villain.RefRenderingTest do
         config_target: "default"
       }
 
-      &((Brando.HTML.Images.picture() / 1)
-        |> Phoenix.LiveViewTest.render_component(src: image, opts: Keyword.put(opts, :placeholder, :dominant_color_faded))
-        |> Floki.parse_fragment!()
-        |> Floki.attribute("picture", "style"))
+      opts = Keyword.put(opts, :placeholder, :dominant_color_faded)
+
+      (&Brando.HTML.Images.picture/1)
+      |> Phoenix.LiveViewTest.render_component(src: image, opts: opts)
+      |> Floki.parse_fragment!()
+      |> Floki.attribute("picture", "style")
     end
 
     test "sets the alpha for every call that sets none" do
