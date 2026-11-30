@@ -229,6 +229,7 @@ defmodule Brando.Blueprint.AbsoluteURL do
         UndefinedFunctionError -> nil
         ArgumentError -> nil
         KeyError -> nil
+        BadMapError -> nil
       end
 
       def __absolute_url_type__, do: :heex

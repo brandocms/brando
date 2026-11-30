@@ -106,7 +106,8 @@ defmodule Brando.Content.Identifier.Sync do
     entries_query =
       from(e in module, where: e.id not in ^current_identifiers, preload: ^preloads)
 
-    entries = Brando.Repo.all(entries_query)
+    # Loaded for the whole list here: each identifier is created on its own
+    entries = Content.preload_identifier(module, Brando.Repo.all(entries_query))
 
     Enum.flat_map(entries, fn entry ->
       attempt("#{inspect(module)} ##{entry.id}", fn -> create_identifier(module, entry) end)

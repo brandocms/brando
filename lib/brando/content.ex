@@ -1092,16 +1092,17 @@ defmodule Brando.Content do
 
   @doc """
   `entries`, an entry of `module` or a list of them, with the associations
-  their identifier reads (`__identifier_preloads__/0`) loaded where they
-  live, as the form does: one query per association for the whole list, and
-  none when the identifier reads no association. One already loaded is kept:
-  a save that moves a `belongs_to` unloads it.
+  their identifier and its URL read (`__identifier_preloads__/0` and
+  `__absolute_url_preloads__/0`) loaded where they live, as the form does:
+  one query per association for the whole list, and none when neither reads
+  an association. One already loaded is kept: a save that moves a
+  `belongs_to` unloads it.
 
   A list holds entries of one schema from one tenant: it is loaded with the
   first entry's prefix, as Ecto's preload does.
   """
   def preload_identifier(module, entries) do
-    case module.__identifier_preloads__() do
+    case Enum.uniq(module.__identifier_preloads__() ++ module.__absolute_url_preloads__()) do
       [] -> entries
       preloads -> Brando.Repo.preload(entries, preloads, prefix_opts(entries))
     end
