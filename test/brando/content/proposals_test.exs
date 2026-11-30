@@ -250,6 +250,37 @@ defmodule Brando.Content.ProposalsTest do
     assert slot.file_id == file.id
   end
 
+  test "a media slot set to a new gallery and then to a picture holds the picture", c do
+    module =
+      module!(c.user, "Flexible", "<div>{% ref refs.slot %}</div>",
+        refs: [
+          Brando.ProposalFixtures.ref("slot", %{type: "media", data: %{available_blocks: ["picture", "gallery"]}})
+        ]
+      )
+
+    target = {Page, c.identity.id}
+    uid = Brando.Utils.generate_uid()
+    op = %InsertBlock{target: target, module: module.id, uid: uid, media: %{slot: {:image, c.image.id}}}
+    assert {:ok, proposal} = Proposals.propose([op], c.user)
+    assert {:ok, _} = approve_and_apply(proposal, c.user)
+    galleries = Repo.aggregate(Brando.Galleries.Gallery, :count)
+
+    ops = [
+      %SetBlockMedia{target: target, block_uid: uid, ref: :slot, asset: {:gallery, [{:image, c.image.id}]}},
+      %SetBlockMedia{target: target, block_uid: uid, ref: :slot, asset: {:image, c.image.id}}
+    ]
+
+    assert {:ok, proposal} = Proposals.propose(ops, c.user)
+    assert proposal.problems == []
+    assert {:ok, _} = approve_and_apply(proposal, c.user)
+
+    slot =
+      load(c.identity, c.user).entry_blocks |> List.last() |> then(& &1.block.refs) |> Enum.find(&(&1.name == "slot"))
+
+    assert {slot.data.type, slot.image_id, slot.gallery_id} == {"picture", c.image.id, nil}
+    assert Repo.aggregate(Brando.Galleries.Gallery, :count) == galleries
+  end
+
   test "media and values on saved blocks and blocks inserted earlier in the proposal", c do
     [first | _] = uids(c.identity, c.user)
     uid = Brando.Utils.generate_uid()
@@ -375,6 +406,33 @@ defmodule Brando.Content.ProposalsTest do
     assert block_count() == blocks
     assert revisions(c.identity) == revisions
     assert Repo.all(Receipt) == []
+  end
+
+  # A link's text has room for 255 characters in the database, which no
+  # check before it knows: a longer one fails as the block is saved, with an
+  # error the apply does not name.
+  test "an apply that fails for a reason Brando did not foresee is an error, and rolls back", c do
+    module = module!(c.user, "Button", "<p>{% link to %}</p>", vars: [%{type: "link", key: "to", label: "To"}])
+    to = {:link, "https://example.com", %{text: String.duplicate("a", 256)}}
+
+    ops = [
+      %SetFields{target: {Page, c.naming.id}, fields: %{title: "Naming, renamed"}},
+      %InsertBlock{target: {Page, c.identity.id}, module: module.id, values: %{to: to}}
+    ]
+
+    assert {:ok, proposal} = Proposals.propose(ops, c.user)
+    assert proposal.problems == []
+    blocks = block_count()
+
+    log = Brando.Test.OwnLog.capture(fn -> assert {:error, _message} = approve_and_apply(proposal, c.user) end)
+    assert log =~ "[error] Applying proposal #{proposal.id} failed:"
+    assert log =~ "** (Postgrex.Error)"
+    assert log =~ "lib/ecto/repo/schema.ex"
+
+    assert Repo.get!(Page, c.naming.id).title == "Naming"
+    assert block_count() == blocks
+    assert Repo.all(Receipt) == []
+    assert {:ok, %{status: "approved"}} = Proposals.get(proposal.id, c.user)
   end
 
   test "another user or a revoked grant cannot apply the proposal", c do
@@ -1614,6 +1672,141 @@ defmodule Brando.Content.ProposalsTest do
       assert message =~ "expired"
       assert {:ok, %{status: "pending"}} = Proposals.get(proposal.id, c.user)
       assert Repo.aggregate(from(r in Proposals.Record, where: r.supersedes_id == ^proposal.id), :count) == 0
+    end
+  end
+
+  # A copy is made from the original as it is loaded, with the entry and the
+  # media its vars and refs point at. Setting the copy's own must not save
+  # the original's over them, or leave the original's in what renders.
+  describe "a copy's link and media, and its original's" do
+    setup c do
+      c = Brando.ProposalFixtures.multi_context(c)
+      {:ok, identity} = Brando.Content.create_identifier(Page, c.identity)
+      {:ok, naming} = Brando.Content.create_identifier(Page, c.naming)
+
+      module =
+        module!(c.user, "Linked", "<p>{% link to %}</p>",
+          vars: [
+            %{type: "link", key: "to", label: "To"},
+            %{type: "image", key: "picture", label: "Picture"},
+            %{type: "video", key: "clip", label: "Clip"},
+            %{type: "file", key: "attachment", label: "Attachment"}
+          ]
+        )
+
+      uid = Brando.Utils.generate_uid()
+
+      values = %{
+        to: {:entry, Page, c.identity.id},
+        picture: {:image, c.image.id},
+        clip: {:video, c.video.id},
+        attachment: {:file, file!(c.user).id}
+      }
+
+      applied!([%InsertBlock{target: {Page, c.work.id}, module: module.id, uid: uid, values: values}], c.user)
+      original = block(c, uid)
+
+      Map.merge(c, %{identity_id: identity.id, naming_id: naming.id, linked_uid: uid, original: original})
+    end
+
+    defp file!(user) do
+      Repo.insert!(%Brando.Files.File{
+        title: "Animation",
+        filename: "animation.json",
+        filesize: 1,
+        config_target: "default",
+        creator_id: user.id
+      })
+    end
+
+    defp applied!(ops, user) do
+      assert {:ok, proposal} = Proposals.propose(ops, user)
+      assert proposal.problems == []
+      assert {:ok, _} = approve_and_apply(proposal, user)
+    end
+
+    defp block(c, uid) do
+      blocks = load(c.work, c.user).entry_blocks |> Enum.map(& &1.block)
+      Enum.find(blocks ++ Enum.flat_map(blocks, & &1.children), &(&1.uid == uid))
+    end
+
+    defp var(block, key), do: Enum.find(block.vars, &(&1.key == key))
+
+    defp media(block),
+      do: {var(block, "picture").image_id, var(block, "clip").video_id, var(block, "attachment").file_id}
+
+    test "a copy's link set to another entry, or to a URL", c do
+      target = {Page, c.work.id}
+      [to_entry, to_url] = [Brando.Utils.generate_uid(), Brando.Utils.generate_uid()]
+
+      applied!(
+        [
+          %CopyBlock{target: target, block_uid: c.linked_uid, placement: :append, uid: to_entry},
+          %SetBlockValues{target: target, block_uid: to_entry, values: %{to: {:entry, Page, c.naming.id}}},
+          %CopyBlock{target: target, block_uid: c.linked_uid, placement: :append, uid: to_url},
+          %SetBlockValues{target: target, block_uid: to_url, values: %{to: "https://example.com"}}
+        ],
+        c.user
+      )
+
+      assert var(block(c, c.linked_uid), "to").identifier_id == c.identity_id
+      assert %{link_type: :identifier, identifier_id: naming_id} = var(block(c, to_entry), "to")
+      assert naming_id == c.naming_id
+      assert %{link_type: :url, identifier_id: nil, value: "https://example.com"} = var(block(c, to_url), "to")
+
+      rendered = Repo.get!(Page, c.work.id).rendered_blocks
+      assert rendered =~ ~r/<a [^>]*>Identity<\/a>/
+      assert rendered =~ ~r/<a [^>]*>Naming<\/a>/
+    end
+
+    test "a copy's image, video and file", c do
+      user = c.user
+      {image, video, file} = {Factory.insert(:image, creator_id: user.id), Factory.insert(:video), file!(user)}
+      copy = Brando.Utils.generate_uid()
+      target = {Page, c.work.id}
+      values = %{picture: {:image, image.id}, clip: {:video, video.id}, attachment: {:file, file.id}}
+
+      applied!(
+        [
+          %CopyBlock{target: target, block_uid: c.linked_uid, placement: :append, uid: copy},
+          %SetBlockValues{target: target, block_uid: copy, values: values}
+        ],
+        user
+      )
+
+      assert media(block(c, c.linked_uid)) == media(c.original)
+      assert media(block(c, copy)) == {image.id, video.id, file.id}
+    end
+
+    test "a copy's media ref", c do
+      [alpha | _] = c.child_uids
+      video = Factory.insert(:video)
+      copy = Brando.Utils.generate_uid()
+      target = {Page, c.work.id}
+
+      applied!(
+        [
+          %CopyBlock{target: target, block_uid: alpha, placement: :append, uid: copy},
+          %SetBlockMedia{target: target, block_uid: copy, ref: :clip, asset: {:video, video.id}}
+        ],
+        c.user
+      )
+
+      clip = &Enum.find(block(c, &1).refs, fn ref -> ref.name == "clip" end).video_id
+      assert {clip.(alpha), clip.(copy)} == {c.video.id, video.id}
+    end
+
+    test "a saved block's link and image", c do
+      image = Factory.insert(:image, creator_id: c.user.id)
+      values = %{to: {:entry, Page, c.naming.id}, picture: {:image, image.id}}
+      applied!([%SetBlockValues{target: {Page, c.work.id}, block_uid: c.linked_uid, values: values}], c.user)
+
+      saved = block(c, c.linked_uid)
+      assert {var(saved, "to").identifier_id, var(saved, "picture").image_id} == {c.naming_id, image.id}
+
+      rendered = Repo.get!(Page, c.work.id).rendered_blocks
+      assert rendered =~ ~r/<a [^>]*>Naming<\/a>/
+      refute rendered =~ ~r/<a [^>]*>Identity<\/a>/
     end
   end
 

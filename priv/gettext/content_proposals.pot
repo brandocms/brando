@@ -704,6 +704,11 @@ msgstr ""
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "The proposal could not be applied, and nothing was changed. The error is in the server log."
+msgstr ""
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "The proposal has problems, so it cannot be previewed: it copies a block that is not there."
 msgstr ""
 

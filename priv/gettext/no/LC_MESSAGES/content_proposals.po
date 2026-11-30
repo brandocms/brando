@@ -705,6 +705,11 @@ msgstr "Siden brukte for lang tid på å bli vist, og oversettelsen som ble lage
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "The proposal could not be applied, and nothing was changed. The error is in the server log."
+msgstr "Forslaget kunne ikke utføres, og ingenting ble endret. Feilen står i serverloggen."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "The proposal has problems, so it cannot be previewed: it copies a block that is not there."
 msgstr "Forslaget har problemer, så det kan ikke forhåndsvises: det kopierer en blokk som ikke finnes."
 
