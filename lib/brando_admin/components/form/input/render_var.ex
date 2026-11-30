@@ -1030,8 +1030,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
           <div id={"#{@var.id}-value"}>
             <Input.input type={:hidden} field={@var[:id]} />
             <Input.input type={:hidden} field={@var[:_persistent_id]} value={@var.index} />
-            <%!-- A var's *definition* — key, label, type, placement, layout —
-                  is copied from the module and never edited here; this screen
+            <%!-- A var's *definition* — key, label, type, placement, layout,
+                  a link's settings — is copied from the module and never edited here; this screen
                   only edits `value`. It has to round-trip anyway while the var
                   is unsaved, because `cast_assoc` matches by primary key and
                   rebuilds a pk-less record from whatever params arrive. Once
@@ -1048,6 +1048,16 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
               <Input.hidden_i18n field={@var[:instructions]} />
               <Input.input type={:hidden} field={@var[:placeholder]} />
               <Input.input type={:hidden} field={@var[:width]} />
+              <%= if @type == :link do %>
+                <Input.input type={:hidden} field={@var[:link_allow_custom_text]} />
+                <Input.input type={:hidden} field={@var[:link_default_type]} />
+                <input
+                  :for={schema <- @var[:link_identifier_schemas].value || []}
+                  type="hidden"
+                  name={@var[:link_identifier_schemas].name <> "[]"}
+                  value={schema}
+                />
+              <% end %>
             <% end %>
 
             <.render_value_inputs

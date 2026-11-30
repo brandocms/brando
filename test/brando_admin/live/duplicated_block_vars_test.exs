@@ -84,6 +84,71 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     assert {link.(uid), link.(copy)} == {c.first.id, c.second.id}
   end
 
+  # Unsaved, the copy's var posts back what its inputs hold, and its link
+  # settings have no input outside the module's var editor
+  test "a duplicated block's link settings", c do
+    module =
+      Brando.ProposalFixtures.module!(c.current_user, "Card", ~s(<p>{{ project.identifier.title }}</p>),
+        vars: [%{key: "project", type: "link", label: "Project", link_type: "identifier"}]
+      )
+
+    settings = %{
+      "link_identifier_schemas" => ["Brando.Pages.Page"],
+      "link_allow_custom_text" => false,
+      "link_default_type" => "identifier"
+    }
+
+    var = link_var("project") |> Map.merge(settings) |> Map.merge(%{"sequence" => 0, "identifier_id" => c.first.id})
+    uid = insert_block!(c, module, %{"vars" => [var]})
+
+    view = open(c.conn, c.page)
+    copy = duplicate(view, uid)
+    refute link_text_input?(view, copy), "before"
+    set(view, copy, @vars ++ ["0", "identifier_id"], to_string(c.second.id))
+    refute link_text_input?(view, copy), "after"
+    save(view)
+
+    [saved] = saved(copy, c.page).vars
+
+    assert {saved.link_identifier_schemas, saved.link_allow_custom_text, saved.link_default_type} ==
+             {["Brando.Pages.Page"], false, :identifier}
+  end
+
+  test "a block inserted from a module keeps the module's link settings", c do
+    module =
+      Brando.ProposalFixtures.module!(c.current_user, "Card", ~s(<p>{{ project.identifier.title }}</p>),
+        vars: [
+          %{
+            key: "project",
+            type: "link",
+            label: "Project",
+            link_identifier_schemas: ["Brando.Pages.Page"],
+            link_allow_custom_text: false,
+            link_default_type: "identifier"
+          }
+        ]
+      )
+
+    page = Factory.insert(:page, creator: c.current_user, title: "Empty", uri: "empty")
+    view = open_empty(c.conn, page)
+    view |> element(~s([data-testid="all-modules"])) |> render_click()
+    view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])) |> render_click()
+    [uid] = block_forms(view)
+
+    refute link_text_input?(view, uid), "before"
+    set(view, uid, @vars ++ ["0", "identifier_id"], to_string(c.second.id))
+    refute link_text_input?(view, uid), "after"
+    save(view)
+
+    [saved] = saved(uid, page).vars
+
+    assert {saved.identifier_id, saved.link_identifier_schemas, saved.link_allow_custom_text, saved.link_default_type} ==
+             {c.second.id, ["Brando.Pages.Page"], false, :identifier}
+  end
+
+  defp link_text_input?(view, uid),
+    do: has_element?(view, ~s(#entry_block_form-#{uid} input[name$="[link_text]"]))
+
   defp link_var(key),
     do: %{
       "key" => key,
@@ -118,6 +183,12 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
   defp open(conn, page) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
+    view
+  end
+
+  defp open_empty(conn, page) do
+    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
+    await_selector(view, ~s([data-testid="all-modules"]))
     view
   end
 
