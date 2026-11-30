@@ -45,8 +45,9 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
     identifier.url
   end
 
-  # The queries `fun` sends from this process
-  defp count_queries(fun) do
+  # The queries `fun` sends from this process: all of them, or those that
+  # read from the table `source`
+  defp count_queries(fun, source \\ nil) do
     test = self()
     counter = :counters.new(1, [])
     id = {__MODULE__, make_ref()}
@@ -54,7 +55,9 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
     :telemetry.attach(
       id,
       [:brando_integration, :repo, :query],
-      fn _event, _measurements, _meta, _config -> if self() == test, do: :counters.add(counter, 1, 1) end,
+      fn _event, _measurements, meta, _config ->
+        if self() == test and source in [nil, meta[:source]], do: :counters.add(counter, 1, 1)
+      end,
       nil
     )
 
@@ -223,6 +226,19 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
 
       assert identifier_url(Bootleg, missing) == "/bootlegs/The Band/Live"
       assert identifier_url(Bootleg, stale) == "/bootlegs/The Other Band/Encore"
+    end
+
+    test "syncing reads what the missing identifiers' URLs need once for the list", %{
+      album: album,
+      other_album: other_album
+    } do
+      for {title, album} <- [{"Live", album}, {"Encore", other_album}, {"Soundcheck", album}],
+          do: Brando.Repo.insert!(%Bootleg{title: title, status: :published, album_id: album.id})
+
+      missing = fn -> capture_io(fn -> assert :ok = Brando.Content.Identifier.Sync.sync(modules: [Bootleg]) end) end
+      {_output, artist_reads} = count_queries(missing, "nested_identifier_artists")
+
+      assert artist_reads == 1
     end
   end
 end
