@@ -4118,12 +4118,13 @@ defmodule E2EFixtureController do
   defp create_alt_text_context do
     user = get_admin_user()
 
-    folder = fn path ->
-      Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: Path.basename(path), path: path})
-    end
+    acme = BrandoAdmin.Images.FolderBrowser.folder_id_for("cases/acme-rebrand", "images")
 
-    acme = folder.("cases/acme-rebrand")
-    deep = folder.("clients/nordic-shipping-company/annual-report-2026/print-and-digital-campaign")
+    deep =
+      BrandoAdmin.Images.FolderBrowser.folder_id_for(
+        "clients/nordic-shipping-company/annual-report-2026/print-and-digital-campaign",
+        "images"
+      )
 
     image = fn folder_id, title ->
       {_name, image} = create_directory_avatar()
@@ -4160,10 +4161,10 @@ defmodule E2EFixtureController do
       Brando.Content.create_identifier(E2eProject.Projects.Project, project)
     end
 
-    once = image.(acme.id, "acme-cards.jpg")
+    once = image.(acme, "acme-cards.jpg")
     project.("Acme rebrand", :en, once.id)
 
-    many = image.(acme.id, "acme-signage.jpg")
+    many = image.(acme, "acme-signage.jpg")
 
     for {title, language} <- [
           {"Acme rebrand", :en},
@@ -4175,7 +4176,7 @@ defmodule E2EFixtureController do
         ],
         do: project.(title, language, many.id)
 
-    image.(deep.id, "report-spread.jpg")
+    image.(deep, "report-spread.jpg")
     image.(nil, "loose-upload.jpg")
     user
   end
