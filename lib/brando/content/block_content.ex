@@ -47,16 +47,30 @@ defmodule Brando.Content.BlockContent do
 
         ref
         |> Changeset.put_change(:data, template(definition, type))
-        |> Changeset.put_change(:image_id, nil)
-        |> Changeset.put_change(:video_id, nil)
-        |> Changeset.put_change(:gallery_id, nil)
-        |> Changeset.put_change(:file_id, nil)
+        |> put_key(:image, nil)
+        |> put_key(:video, nil)
+        |> put_key(:gallery, nil)
+        |> put_key(:file, nil)
       end
 
     # A list of items makes a new gallery; an id is a saved one, used as is
     if kind == :gallery and is_list(value),
       do: put_gallery(ref, value, "ref:gallery", user),
-      else: Changeset.put_change(ref, :"#{kind}_id", value)
+      else: put_key(ref, kind, value)
+  end
+
+  # A ref or var copied from a block (`Brando.Content.Blocks.duplicate_block/2`)
+  # still holds the record its original's key points at. Ecto would insert the
+  # copy with that record's key over the one set here, and raises instead, so
+  # the record goes with the key: none for no key, and for a new key one left
+  # to load, as what renders the block does (`Brando.Villain.Parser`).
+  defp put_key(changeset, association, id) do
+    data =
+      if id,
+        do: Ecto.reset_fields(changeset.data, [association]),
+        else: Map.put(changeset.data, association, nil)
+
+    Changeset.put_change(%{changeset | data: data}, :"#{association}_id", id)
   end
 
   # A gallery's objects are replaced in order; a ref or var without a gallery
@@ -147,7 +161,7 @@ defmodule Brando.Content.BlockContent do
   defp put_value(var, :gallery, {:gallery, items}, user), do: put_gallery(var, items, "default", user)
 
   defp put_value(var, kind, {kind, id}, _user) when kind in [:image, :video, :file],
-    do: Changeset.put_change(var, :"#{kind}_id", id)
+    do: put_key(var, kind, id)
 
   defp put_value(var, :link, {:link, target, opts}, user) do
     var = if target, do: put_value(var, :link, if(target != :none, do: target), user), else: var
@@ -156,12 +170,12 @@ defmodule Brando.Content.BlockContent do
 
   defp put_value(var, :link, {:entry, schema, id}, _user) do
     {:ok, identifier} = Content.get_identifier(schema, %{id: id})
-    Changeset.change(var, link_type: :identifier, identifier_id: identifier.id)
+    var |> Changeset.change(link_type: :identifier) |> put_key(:identifier, identifier.id)
   end
 
   # A URL link holds no entry, and no link holds neither.
   defp put_value(var, :link, url, _user) when is_binary(url) or is_nil(url),
-    do: Changeset.change(var, link_type: :url, value: url, identifier_id: nil)
+    do: var |> Changeset.change(link_type: :url, value: url) |> put_key(:identifier, nil)
 
   defp put_value(var, _type, value, _user), do: Changeset.put_change(var, :value, value)
 
