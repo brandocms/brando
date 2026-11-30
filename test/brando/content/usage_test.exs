@@ -129,6 +129,35 @@ defmodule Brando.Content.UsageTest do
     assert thumbnail.id in Usage.used_ids(:image)
   end
 
+  test "a variable of a page in the trash still uses its image, though Used in leaves the page out" do
+    page = Factory.insert(:page, title: "Old campaign")
+    Brando.Content.create_identifier(Page, page)
+    in_var = Factory.insert(:image)
+    in_gallery = Factory.insert(:image)
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: in_gallery.id)
+
+    for {key, asset} <- [image: [image_id: in_var.id], gallery: [gallery_id: gallery.id]] do
+      Brando.Repo.insert!(
+        struct(Var, [{:type, key}, {:key, "#{key}"}, {:label, %{"en" => "Hero"}}, {:page_id, page.id} | asset])
+      )
+    end
+
+    assert [%{label: "Old campaign"}] = Usage.list(:image, [in_var.id])[in_var.id]
+    Brando.Repo.update_all(from(p in Page, where: p.id == ^page.id), set: [deleted_at: DateTime.utc_now()])
+
+    assert Usage.list(:image, [in_var.id]) == %{}
+    assert Usage.owners(:image, [in_var.id, in_gallery.id]) == %{}
+    assert Usage.list_owners(:image, [in_var.id, in_gallery.id]) == %{}
+    assert Usage.placements(:image, [in_var.id]) == []
+
+    assert Usage.owners(:image, [in_var.id, in_gallery.id], include_deleted: true) ==
+             %{in_var.id => [{Page, page.id}], in_gallery.id => [{Page, page.id}]}
+
+    assert in_var.id in Usage.used_ids(:image)
+    assert Usage.used?(:image, in_var.id)
+  end
+
   test "an asset an open recovery draft holds is used; a discarded draft's is not" do
     user = Factory.insert(:random_user)
     [in_ref, in_field, discarded] = for _ <- 1..3, do: Factory.insert(:image)
@@ -212,7 +241,7 @@ defmodule Brando.Content.UsageTest do
       BrandoIntegration.Repo.query!(~s(CREATE SCHEMA "#{@prefix}"))
 
       # Not every table: projects, say, has not been migrated in this site.
-      for table <- ~w(files videos content_blocks content_refs content_vars content_table_rows content_identifiers) do
+      for table <- ~w(files videos pages content_blocks content_refs content_vars content_table_rows content_identifiers) do
         BrandoIntegration.Repo.query!(~s|CREATE TABLE "#{@prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)|)
       end
 

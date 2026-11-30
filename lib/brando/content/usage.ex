@@ -227,7 +227,7 @@ defmodule Brando.Content.Usage do
       kind
       |> in_block_vars(ids)
       |> credit_blocks([])
-      |> Kernel.++(in_vars(kind, ids))
+      |> Kernel.++(in_vars(kind, ids, []))
       |> Kernel.++(in_fields(kind, ids, []))
       |> Enum.map(&{elem(&1, 0), :direct})
 
@@ -288,7 +288,9 @@ defmodule Brando.Content.Usage do
   defp references(_kind, [], _opts), do: []
 
   defp references(kind, ids, opts) do
-    Enum.uniq(in_blocks(kind, ids, opts) ++ in_vars(kind, ids) ++ in_galleries(kind, ids) ++ in_fields(kind, ids, opts))
+    Enum.uniq(
+      in_blocks(kind, ids, opts) ++ in_vars(kind, ids, opts) ++ in_galleries(kind, ids) ++ in_fields(kind, ids, opts)
+    )
   end
 
   # A form is only ever in a variable, of a block or of a block's table row.
@@ -367,8 +369,11 @@ defmodule Brando.Content.Usage do
     |> Enum.flat_map(&(&1 |> where_ids(fk(kind), ids) |> Brando.Repo.all()))
   end
 
-  defp in_vars(kind, ids) do
-    pages = by_ids(from(v in "content_vars", where: not is_nil(v.page_id)), kind, ids, :page_id)
+  # A page in the trash uses its variables' assets only with `include_deleted: true`.
+  defp in_vars(kind, ids, opts) do
+    page_vars = from(v in "content_vars", join: p in "pages", on: p.id == v.page_id)
+    page_vars = if opts[:include_deleted], do: page_vars, else: where(page_vars, [_v, p], is_nil(p.deleted_at))
+    pages = by_ids(page_vars, kind, ids, :page_id)
     sets = by_ids(from(v in "content_vars", where: not is_nil(v.global_set_id)), kind, ids, :global_set_id)
 
     Enum.map(pages, fn {id, page_id} -> {id, {@page, page_id}} end) ++
