@@ -248,6 +248,20 @@ defmodule Brando.Translations.TextLinksTest do
     end
   end
 
+  test "a link to an entry whose schema has no versions in other languages waits for none" do
+    %{id: id} =
+      Repo.insert!(%Identifier{
+        entry_id: 1,
+        schema: Brando.Users.User,
+        title: "Kari",
+        status: :published,
+        language: :no,
+        url: "/no/kari"
+      })
+
+    assert Translations.text_link_map([id], "en") == %{}
+  end
+
   test "save_work writes a translated text with the link to this language's version at once", c do
     en_id = english_version(c.other, "/en/other", c)
     %{source: source, path: path} = source_with("<p>Les #{link(c.other_id, "/no/annen", "mer")}</p>", c)

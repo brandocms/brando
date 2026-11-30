@@ -77,6 +77,7 @@ defmodule Brando.RichText.IdentifierLinksTest do
       for html <- [
             ~s(<a href="/no" data-identifier-id=" 34">a</a>),
             ~s(<a href="/no" data-identifier-id="34x">a</a>),
+            ~s(<a href="/no" data-identifier-id="34\n">a</a>),
             ~s(<p>x</p><a href="/no" data-identifier-id="34"),
             ~s(<a href="/no" data-identifier-id="35">a</a>),
             ~s(<abbr data-identifier-id="34">a</abbr>)
@@ -97,6 +98,12 @@ defmodule Brando.RichText.IdentifierLinksTest do
     html = ~s(<a data-identifier-id="7">a</a><A HREF="/x" Data-Identifier-Id='34'>b</A><a data-identifier-id=7>c</a>)
     assert IdentifierLinks.ids(html) == [7, 34]
     assert IdentifierLinks.ids(nil) == []
+  end
+
+  test "ids/1 leaves out a value that is not a whole number an id can be" do
+    for value <- ["34\n", "99999999999999999999"] do
+      assert IdentifierLinks.ids(~s(<a href="/no" data-identifier-id="#{value}">a</a>)) == []
+    end
   end
 
   describe "target/1" do

@@ -215,10 +215,11 @@ defmodule Brando.RichText.IdentifierLinks do
     if pos < byte_size(html) and :binary.at(html, pos) in @space, do: skip_space(html, pos + 1), else: pos
   end
 
-  # The first of a repeated attribute is the one browsers keep
+  # The first of a repeated attribute is the one browsers keep. An id is at
+  # most 18 digits, which an identifier's key always is and a bigint holds.
   defp anchor(attrs, acc) do
     with {_, value, {start, length, _} = span} <- List.keyfind(attrs, "data-identifier-id", 0),
-         true <- value =~ ~r/^\d+$/ do
+         true <- value =~ ~r/\A\d{1,18}\z/ do
       href = with {_, _, span} <- List.keyfind(attrs, "href", 0), do: span
       [%{id: String.to_integer(value), id_value: span, id_attr_end: start + length, href: href} | acc]
     else

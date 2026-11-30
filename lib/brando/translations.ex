@@ -1553,8 +1553,9 @@ defmodule Brando.Translations do
   `:text_links`): `{id, url}` of the same content's version in `language`,
   with the address the link picker writes, or nil when there is no such
   version yet. An id is left out when its link stays as it is: no such
-  identifier, one in `language` or without a language, or a version without
-  an address the link picker accepts.
+  identifier, one in `language` or without a language, one whose schema has
+  no versions in other languages, or a version without an address the link
+  picker accepts.
   """
   def text_link_map([], _language), do: %{}
 
@@ -1565,7 +1566,8 @@ defmodule Brando.Translations do
     |> Map.new()
   end
 
-  defp text_link(identifier, nil), do: [{identifier.id, nil}]
+  # Nothing to wait for when the schema cannot have another version
+  defp text_link(identifier, nil), do: if(alternates?(identifier.schema), do: [{identifier.id, nil}], else: [])
   defp text_link(%{id: id}, id), do: []
 
   defp text_link(identifier, counterpart) do
