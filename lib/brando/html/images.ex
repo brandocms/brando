@@ -42,9 +42,13 @@ defmodule Brando.HTML.Images do
     * `placeholder` - for lazyloading.
       - :svg for svg placeholder
       - :dominant_color
-      - :dominant_color_faded for dominant color but with low opacity
+      - :dominant_color_faded for dominant color at low opacity (0x11, about 0.07),
+        unless `placeholder_opacity` or the site's `faded_placeholder_opacity` sets one
       - :micro for blur-up
       - :none for nothing
+    * `placeholder_opacity` - the strength of `:dominant_color_faded`, from 0 to 1.
+      Overrides `config :brando, Brando.Images, faded_placeholder_opacity: 0.25`
+      for this call; does nothing with any other placeholder.
     * `img_class` - class added to the img element. I.e img_class: "img-fluid"
     * `img_attrs` - list of attributes to add to img element. I.e img_attrs: [data_test: true]
     * `cache` - key to cache by, i.e `cache: schema.updated_at`
@@ -583,18 +587,18 @@ defmodule Brando.HTML.Images do
   defp add_dominant_color(attrs, image_struct) do
     case Keyword.get(attrs.opts, :placeholder) do
       pl when pl in [:dominant_color, "dominant_color"] ->
-        apply_dominant_color(attrs, image_struct.dominant_color, false)
+        apply_dominant_color(attrs, image_struct.dominant_color, "")
 
       pl when pl in [:dominant_color_faded, "dominant_color_faded"] ->
-        apply_dominant_color(attrs, image_struct.dominant_color, true)
+        apply_dominant_color(attrs, image_struct.dominant_color, faded_alpha(attrs.opts))
 
       _ ->
         attrs
     end
   end
 
-  defp apply_dominant_color(attrs, dominant_color, faded?) do
-    color = normalize_color(dominant_color, faded?)
+  defp apply_dominant_color(attrs, dominant_color, alpha) do
+    color = normalize_color(dominant_color, alpha)
     style = "background-color: #{color}"
 
     attrs
@@ -602,10 +606,30 @@ defmodule Brando.HTML.Images do
     |> put_in([:figure, "data-placeholder"], "dominant_color")
   end
 
-  defp normalize_color(nil, _faded?), do: "transparent"
-  defp normalize_color("transparent", _faded?), do: "transparent"
-  defp normalize_color(color, true), do: color <> "11"
-  defp normalize_color(color, false), do: color
+  defp normalize_color(nil, _alpha), do: "transparent"
+  defp normalize_color("transparent", _alpha), do: "transparent"
+  defp normalize_color(color, alpha), do: color <> alpha
+
+  # The call's `placeholder_opacity`, else the site's `faded_placeholder_opacity`,
+  # as a hex alpha. A value that is not a number is passed over, and with
+  # neither set the alpha is 0x11 (about 7 %).
+  defp faded_alpha(opts) do
+    site_opacity = Brando.config(Brando.Images)[:faded_placeholder_opacity]
+
+    case Enum.find([opts[:placeholder_opacity], site_opacity], &is_number/1) do
+      nil ->
+        "11"
+
+      opacity ->
+        opacity
+        |> max(0)
+        |> min(1)
+        |> Kernel.*(255)
+        |> round()
+        |> Integer.to_string(16)
+        |> String.pad_leading(2, "0")
+    end
+  end
 
   defp resolve_src_key(nil, _image_struct), do: :original
   defp resolve_src_key(:original, _image_struct), do: :original

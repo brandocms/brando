@@ -4,6 +4,7 @@ defmodule Brando.Villain.Tags.Picture do
     sizes: 'auto',
     lazyload: true,
     placeholder: 'dominant_color_faded',
+    placeholder_opacity: 0.25,
     srcset: 'MyApp.Projects.Project:cover.default',
     prefix: '/media'
   } %}

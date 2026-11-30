@@ -1,0 +1,1 @@
+- The `dominant_color_faded` placeholder's strength can be set for a site with `config :brando, Brando.Images, faded_placeholder_opacity: 0.25` and for one picture with `placeholder_opacity: 0.25` on `<.picture>` or `{% picture %}`; without either it stays as faint as before.
