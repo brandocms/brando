@@ -256,7 +256,7 @@ defmodule Brando.Content.UsageTest do
       BrandoIntegration.Repo.query!(~s(CREATE SCHEMA "#{@prefix}"))
 
       # Not every table: projects, say, has not been migrated in this site.
-      for table <- ~w(files videos pages content_blocks content_refs content_vars content_table_rows content_identifiers) do
+      for table <- ~w(files videos content_blocks content_refs content_vars content_table_rows content_identifiers) do
         BrandoIntegration.Repo.query!(~s|CREATE TABLE "#{@prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)|)
       end
 

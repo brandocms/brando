@@ -378,15 +378,27 @@ defmodule Brando.Content.Usage do
     |> Enum.flat_map(&(&1 |> where_ids(fk(kind), ids) |> Brando.Repo.all()))
   end
 
-  # A page in the trash uses its variables' assets only with `include_deleted: true`.
   defp in_vars(kind, ids, opts) do
-    page_vars = from(v in "content_vars", join: p in "pages", on: p.id == v.page_id)
-    page_vars = if opts[:include_deleted], do: page_vars, else: where(page_vars, [_v, p], is_nil(p.deleted_at))
-    pages = by_ids(page_vars, kind, ids, :page_id)
+    pages = by_ids(from(v in "content_vars", where: not is_nil(v.page_id)), kind, ids, :page_id)
+    pages = if opts[:include_deleted], do: pages, else: out_of_trash(pages)
     sets = by_ids(from(v in "content_vars", where: not is_nil(v.global_set_id)), kind, ids, :global_set_id)
 
     Enum.map(pages, fn {id, page_id} -> {id, {@page, page_id}} end) ++
       Enum.map(sets, fn {id, set_id} -> {id, {@global_set, set_id}} end)
+  end
+
+  # The {id, page_id} rows whose page is not in the trash.
+  defp out_of_trash([]), do: []
+
+  defp out_of_trash(rows) do
+    page_ids = rows |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    kept =
+      from(p in "pages", where: p.id in ^page_ids and is_nil(p.deleted_at), select: p.id)
+      |> Brando.Repo.all()
+      |> MapSet.new()
+
+    Enum.filter(rows, &MapSet.member?(kept, elem(&1, 1)))
   end
 
   defp in_galleries(kind, ids) when kind in [:image, :video] do
