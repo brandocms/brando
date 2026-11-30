@@ -4573,7 +4573,7 @@ defmodule Brando.Content.Proposals do
 
   defp do_apply(id, version, actor, opts) do
     result =
-      Error.protect(fn ->
+      protect_apply(id, fn ->
         record = record!(id, actor)
 
         if record.status == "applied" and !opts[:auto],
@@ -4585,6 +4585,23 @@ defmodule Brando.Content.Proposals do
       Enum.each(saved, &after_apply(&1, actor))
       {:ok, receipt}
     end
+  end
+
+  # An exception `Error.protect/1` does not know has rolled the apply back by
+  # the time it gets here. The reviewer reads that it failed, as any failed
+  # apply, and the exception goes to the log with where it was raised.
+  defp protect_apply(id, fun) do
+    Error.protect(fun)
+  rescue
+    exception ->
+      require Logger
+      Logger.error("Applying proposal #{id} failed:\n" <> Exception.format(:error, exception, __STACKTRACE__))
+
+      {:error,
+       dgettext(
+         "content_proposals",
+         "The proposal could not be applied, and nothing was changed. The error is in the server log."
+       )}
   end
 
   # Applied without review: the stored, pending version, when its frozen

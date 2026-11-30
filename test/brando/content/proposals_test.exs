@@ -377,6 +377,33 @@ defmodule Brando.Content.ProposalsTest do
     assert Repo.all(Receipt) == []
   end
 
+  # A link's text has room for 255 characters in the database, which no
+  # check before it knows: a longer one fails as the block is saved, with an
+  # error the apply does not name.
+  test "an apply that fails for a reason Brando did not foresee is an error, and rolls back", c do
+    module = module!(c.user, "Button", "<p>{% link to %}</p>", vars: [%{type: "link", key: "to", label: "To"}])
+    to = {:link, "https://example.com", %{text: String.duplicate("a", 256)}}
+
+    ops = [
+      %SetFields{target: {Page, c.naming.id}, fields: %{title: "Naming, renamed"}},
+      %InsertBlock{target: {Page, c.identity.id}, module: module.id, values: %{to: to}}
+    ]
+
+    assert {:ok, proposal} = Proposals.propose(ops, c.user)
+    assert proposal.problems == []
+    blocks = block_count()
+
+    log = Brando.Test.OwnLog.capture(fn -> assert {:error, _message} = approve_and_apply(proposal, c.user) end)
+    assert log =~ "[error] Applying proposal #{proposal.id} failed:"
+    assert log =~ "** (Postgrex.Error)"
+    assert log =~ "lib/ecto/repo/schema.ex"
+
+    assert Repo.get!(Page, c.naming.id).title == "Naming"
+    assert block_count() == blocks
+    assert Repo.all(Receipt) == []
+    assert {:ok, %{status: "approved"}} = Proposals.get(proposal.id, c.user)
+  end
+
   test "another user or a revoked grant cannot apply the proposal", c do
     ops = [%InsertBlock{target: {Page, c.identity.id}, module: c.case_module.id}]
     assert {:ok, proposal} = Proposals.propose(ops, c.user)

@@ -318,9 +318,11 @@ defmodule BrandoAdmin.Components.Content.SelectIdentifier do
         <span class="identifier-scope-label">{gettext("All content")}</span>
         <span class="menu-item-hint">{Enum.sum(Map.values(@schema_counts))}</span>
       </button>
+      <%!-- No :key: keyed by schema, LiveView's diff raised "found duplicate
+           key" for a link var's picker in a block duplicated in the editor, as
+           its form changed (BrandoAdmin.DuplicatedBlockVarsTest) --%>
       <button
         :for={{label, schema} <- @available_schemas}
-        :key={schema}
         type="button"
         class={["menu-item identifier-picker-option", @selected_schema_raw == to_string(schema) && "is-selected"]}
         aria-pressed={to_string(@selected_schema_raw == to_string(schema))}
