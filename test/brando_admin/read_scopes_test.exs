@@ -322,6 +322,17 @@ defmodule BrandoAdmin.ReadScopesTest do
       assert [%{label: @secret}] = Usage.list(:image, [c.image.id])[c.image.id]
     end
 
+    test "an alt text draft names the entries the account may read; a job with no scope names every one", c do
+      as(insert_user(permissions: ~w(brando.admin.access brando.images.read)))
+      refute Brando.Images.AltText.prompt(c.image, ["en"]) =~ @secret
+
+      as(insert_user(permissions: ["brando.admin.access" | @page_read]))
+      assert Brando.Images.AltText.prompt(c.image, ["en"]) =~ "- #{@secret}"
+
+      Boundary.put_scope(nil)
+      assert Brando.Images.AltText.prompt(c.image, ["en"]) =~ "- #{@secret}"
+    end
+
     test "the query count does not grow with the assets or the entries", c do
       as(insert_user(permissions: ["brando.admin.access" | @page_read]))
 

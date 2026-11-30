@@ -25,6 +25,7 @@ defmodule Brando.Images.AltText do
   import Ecto.Query, only: [from: 2, dynamic: 1, dynamic: 2]
 
   alias Brando.AI
+  alias Brando.Authorization.Boundary
   alias Brando.Content.Usage
   alias Brando.Images.Image
   alias BrandoAdmin.Images.FolderBrowser
@@ -232,7 +233,8 @@ defmodule Brando.Images.AltText do
   object. Alt text the image already has in other languages is included, so
   the new ones say the same thing. So are the image's folder and up to
   #{@max_uses} titles of the entries that show it, those in `languages`
-  first, from which the text may name the project, client or product.
+  first, from which the text may name the project, client or product. With a
+  reader's scope, only the entries it may read are named.
   """
   @spec prompt(map(), [String.t()], keyword()) :: String.t()
   def prompt(image, languages, ai_opts \\ []) do
@@ -304,14 +306,17 @@ defmodule Brando.Images.AltText do
   end
 
   # One line per title, those in the languages being written first. An image
-  # in a gallery is shown by the entries that show the gallery. An entry with
-  # no title of its own is left out.
+  # in a gallery is shown by the entries that show the gallery. With a
+  # reader's scope (an editor's draft), only the entries it may read; an entry
+  # with no title of its own is left out.
   defp uses(image, languages) do
     case Map.get(image, :id) do
       id when is_integer(id) ->
         :image
         |> Usage.owners([id])
         |> Map.get(id, [])
+        |> Boundary.readable_entries()
+        |> MapSet.to_list()
         |> Usage.labels()
         |> Enum.reject(fn {entry, usage} -> Usage.untitled?(entry, usage) end)
         |> Enum.map(&elem(&1, 1))
