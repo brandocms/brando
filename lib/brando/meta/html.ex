@@ -60,19 +60,38 @@ defmodule Brando.Meta.HTML do
 
   @doc """
   The title, description and image keys `render_meta/1` gives a page that set
-  `metas`, for the identity and SEO settings of `language`: each the page's,
-  else the identity's custom meta, else the SEO settings' fallback.
+  `metas`, for the identity and SEO settings of `language`, the `twitter:*`
+  ones X reads included: each the page's, else the identity's custom meta,
+  else the SEO settings' fallback.
 
-  `og:image` is the image record or URL its source gave, before `render_meta/1`
-  writes out the URL it shares.
+  An image URL is the one the head writes. An image record stays the record,
+  where the head writes the URL of its `:largest` size.
   """
   @spec shared_metas([{String.t(), term()}], String.t()) :: %{String.t() => term()}
   def shared_metas(metas, language) do
-    %Plug.Conn{assigns: %{language: language}, private: %{brando_meta: metas}}
-    |> put_sourced_metas(language, Brando.Cache.SEO.get(language))
+    conn =
+      put_sourced_metas(
+        %Plug.Conn{assigns: %{language: language}, private: %{brando_meta: metas}},
+        language,
+        Brando.Cache.SEO.get(language)
+      )
+
+    conn = if is_binary(get_meta(conn, "og:image")), do: maybe_put_meta_image(conn), else: conn
+
+    conn
+    |> put_x_card()
     |> get_meta()
     |> Enum.reduce(%{}, fn {key, value}, acc -> Map.put_new(acc, key, value) end)
-    |> Map.take(["title", "og:title", "description", "og:description", "og:image"])
+    |> Map.take(~w(title og:title description og:description og:image twitter:title twitter:image))
+  end
+
+  @doc """
+  The URL the head shares for an image URL: one without a scheme gets the
+  site's host in front.
+  """
+  @spec image_url(String.t()) :: String.t()
+  def image_url(url) when is_binary(url) do
+    if String.contains?(url, "://"), do: url, else: Utils.hostname(url)
   end
 
   # Each key from its source: the page, then the identity's custom metas,
@@ -255,9 +274,7 @@ defmodule Brando.Meta.HTML do
   end
 
   defp put_meta_image(conn, meta_image) when is_binary(meta_image) do
-    img =
-      (String.contains?(meta_image, "://") && meta_image) ||
-        Utils.hostname(meta_image)
+    img = image_url(meta_image)
 
     conn
     |> put_meta_if_missing("image", img)

@@ -127,5 +127,52 @@ defmodule Brando.SEO.SharePreviewTest do
       assert %{title: "Own title", description: "Own description", image: ^image} =
                SharePreview.values(Brando.Pages.Page, page, "en")
     end
+
+    test "the X card shows the custom twitter:* metas the head gives X, the Open Graph card its og:* ones" do
+      custom_metas!([
+        %{key: "og:title", value: "Brand title"},
+        %{key: "og:image", value: "https://cdn.example.com/og.jpg"},
+        %{key: "twitter:title", value: "X title"},
+        %{key: "twitter:image", value: "https://cdn.example.com/x.jpg"}
+      ])
+
+      assert %{
+               title: "Brand title",
+               image: "https://cdn.example.com/og.jpg",
+               x_title: "X title",
+               x_image: "https://cdn.example.com/x.jpg"
+             } = SharePreview.values(Brando.Pages.Page, @bare, "en")
+    end
+
+    test "without custom twitter:* metas the X card shows the Open Graph title and image" do
+      image = %Brando.Images.Image{path: "images/pages/own.jpg", width: 1200, height: 630}
+      page = %{@bare | meta_title: "Own title", meta_image: image}
+
+      assert %{title: "Own title", image: ^image, x_title: "Own title", x_image: ^image} =
+               SharePreview.values(Brando.Pages.Page, page, "en")
+    end
+
+    test "an entry's own image wins over a custom twitter:image, as in the head" do
+      custom_metas!([%{key: "twitter:image", value: "https://cdn.example.com/x.jpg"}])
+      image = %Brando.Images.Image{path: "images/pages/own.jpg", width: 1200, height: 630}
+
+      assert %{image: ^image, x_image: ^image} =
+               SharePreview.values(Brando.Pages.Page, %{@bare | meta_image: image}, "en")
+    end
+
+    test "a custom og:image without a scheme is shown from the site's host, as the head writes it" do
+      for path <- ["images/share.jpg", "/images/share.jpg"] do
+        custom_metas!([%{key: "og:image", value: path}])
+
+        assert %{image: url, x_image: url} = SharePreview.values(Brando.Pages.Page, @bare, "en")
+        assert url == Brando.Utils.hostname(path)
+        assert String.starts_with?(url, Brando.Utils.hostname())
+      end
+    end
+  end
+
+  defp custom_metas!(metas) do
+    {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: metas}, :system)
   end
 end

@@ -105,7 +105,7 @@ defmodule BrandoAdmin.Components.Form.MetaPreviews do
       |> assign(:host, host)
       |> assign(:crumbs, crumbs(assigns.loaded, host))
       |> assign(:open_graph, SharePreview.frame(assigns.values.image, :open_graph))
-      |> assign(:x, SharePreview.frame(assigns.values.image, :x))
+      |> assign(:x, SharePreview.frame(assigns.values.x_image, :x))
       |> assign(:image_source, image_source(assigns))
 
     ~H"""
@@ -150,7 +150,7 @@ defmodule BrandoAdmin.Components.Form.MetaPreviews do
               <.share_image frame={@x} kind="x" />
               <span class="meta-preview-x-host">{@host}</span>
             </div>
-            <p class="meta-preview-x-title">{@values.title || gettext("No title")}</p>
+            <p class="meta-preview-x-title">{@values.x_title || gettext("No title")}</p>
           </section>
         </div>
       </div>
@@ -261,8 +261,11 @@ defmodule BrandoAdmin.Components.Form.MetaPreviews do
 
   defp custom_image?(url, form) when is_binary(url) do
     case Brando.Cache.Identity.get(form_language(form)) do
-      %{metas: metas} when is_list(metas) -> Enum.any?(metas, &(&1.key == "og:image" and &1.value == url))
-      _ -> false
+      %{metas: metas} when is_list(metas) ->
+        Enum.any?(metas, &(&1.key == "og:image" and is_binary(&1.value) and Brando.Meta.HTML.image_url(&1.value) == url))
+
+      _ ->
+        false
     end
   end
 

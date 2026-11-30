@@ -89,4 +89,42 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
     assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{url}']")
     assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{url}']")
   end
+
+  test "the X card shows the identity's custom twitter:title and twitter:image", %{conn: conn} do
+    preserve_cache(:identity)
+    {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    og = "https://cdn.example.com/og.jpg"
+    x = "https://cdn.example.com/x.jpg"
+
+    metas = [
+      %{key: "og:image", value: og},
+      %{key: "twitter:title", value: "Example Hotel on X"},
+      %{key: "twitter:image", value: x}
+    ]
+
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: metas}, :system)
+
+    page = Factory.insert(:page, title: "Example Hotel", uri: "example-hotel", language: :en)
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
+
+    previews = "[id$='-meta-drawer-previews']"
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{og}']")
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{x}']")
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-x]", "Example Hotel on X")
+    refute has_element?(view, "#{previews} [data-testid=meta-preview-open-graph]", "Example Hotel on X")
+  end
+
+  test "a custom og:image without a scheme is shown from the site's host", %{conn: conn} do
+    preserve_cache(:identity)
+    {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: [%{key: "og:image", value: "/images/share.jpg"}]}, :system)
+
+    page = Factory.insert(:page, title: "Example Hotel", uri: "example-hotel", language: :en)
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
+
+    url = Brando.Utils.hostname("/images/share.jpg")
+    previews = "[id$='-meta-drawer-previews']"
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{url}']")
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{url}']")
+  end
 end

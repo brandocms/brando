@@ -6,9 +6,10 @@ defmodule Brando.SEO.SharePreview do
 
   The values are the ones `Brando.Meta.HTML.render_meta/1` gives the page
   (`Brando.Meta.HTML.shared_metas/2`): the blueprint's `meta_schema` first,
-  then the identity's custom metas, then the SEO settings' fallbacks. The
-  image is the one `og:image` names, in the size `render_meta` shares
-  (`:largest`), or the URL a custom `og:image` gives.
+  then the identity's custom metas, then the SEO settings' fallbacks. The X
+  card shows the `twitter:*` values, the Open Graph card the `og:*` ones. An
+  image is the one its tag names, in the size `render_meta` shares
+  (`:largest`), or the URL the head writes for a custom one.
 
   When that size is cropped (`"crop" => true`, as `trait :meta`'s meta image
   is), Brando cut it from the original around the image's focal point. The
@@ -36,13 +37,16 @@ defmodule Brando.SEO.SharePreview do
 
   @doc """
   The title, description and image `render_meta` gives an entry's page in
-  `language`, and the title a search result shows. `entry` may be unsaved.
+  `language`, the title and image it gives X, and the title a search result
+  shows. `entry` may be unsaved.
   """
   @spec values(module(), map(), String.t()) :: %{
           title: term(),
           search_title: term(),
           description: term(),
-          image: term()
+          image: term(),
+          x_title: term(),
+          x_image: term()
         }
   def values(schema, entry, language) do
     seo = Brando.Cache.SEO.get(language)
@@ -56,7 +60,9 @@ defmodule Brando.SEO.SharePreview do
       # from the entry's own title when its meta schema gives none.
       search_title: present(page["title"]) || present(Map.get(entry, :title)) || present(seo.fallback_meta_title),
       description: present(head["og:description"]) || present(head["description"]),
-      image: image(head["og:image"])
+      image: image(head["og:image"]),
+      x_title: present(head["twitter:title"]),
+      x_image: image(head["twitter:image"])
     }
   end
 
