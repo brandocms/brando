@@ -860,7 +860,8 @@ defmodule Brando.Blueprint do
       Module.concat(["Brando", "Pages", "Fragment"])
     ]
 
-    list_blueprints() ++ load_modules(brando_blueprints)
+    # Brando's own tests run as the application :brando, which holds them too
+    Enum.uniq(list_blueprints() ++ load_modules(brando_blueprints))
   end
 
   def get_singular(module) do

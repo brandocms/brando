@@ -19,6 +19,14 @@ defmodule Brando.Blueprint.BlueprintTest do
     assert Brando.Pages.Fragment in blueprints
   end
 
+  # In Brando's own tests the application is :brando, whose modules hold Page
+  # and Fragment too
+  test "lists each blueprint once" do
+    blueprints = Brando.Blueprint.list_blueprints(:include_brando)
+
+    assert blueprints == Enum.uniq(blueprints)
+  end
+
   test "does not import listing row components into every blueprint" do
     refute Brando.BlueprintTest.Project.__listing_components_imported__?()
   end
