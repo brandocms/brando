@@ -291,6 +291,48 @@ For a plain URL, use
 The helper honors the asset's CDN state and configuration; concatenating
 `image.path` with a hostname does not handle size or CDN selection.
 
+### Placeholders
+
+`placeholder:` sets what a lazyloaded picture shows before its file has loaded:
+
+| Placeholder | Shows |
+| --- | --- |
+| `:dominant_color` | the image's dominant colour as the picture's background |
+| `:dominant_color_faded` | the dominant colour at low opacity |
+| `:svg` | a faint grey SVG of the image's size |
+| `:micro` | the `micro` size, for a blur-up |
+| `:none` | nothing |
+
+Picture and gallery blocks and module refs have the same choices in their
+settings. The faded colour is drawn at an opacity of about 0.07 unless the
+site sets another, from 0 to 1, for every faded placeholder, blocks and refs
+included:
+
+```elixir
+config :brando, Brando.Images, faded_placeholder_opacity: 0.25
+```
+
+Blocks and module refs are rendered when their entry is saved, so entries
+saved before the setting changed keep the old strength until they are
+rendered again: `mix brando.entries.resave` does that for all of them.
+
+One picture can set its own with `placeholder_opacity`, which wins over the
+site's value:
+
+```heex
+<Brando.HTML.picture
+  src={@entry.cover}
+  opts={[lazyload: true, placeholder: :dominant_color_faded, placeholder_opacity: 0.4]}
+/>
+```
+
+```liquid
+{% picture entry.cover { lazyload: true, placeholder: 'dominant_color_faded', placeholder_opacity: 0.4 } %}
+```
+
+A value above 1 or below 0 counts as 1 or 0, and one that is not a number is
+ignored. `placeholder_opacity` does nothing with another placeholder.
+
 ## Add a PDF download
 
 In the same `assets` section:

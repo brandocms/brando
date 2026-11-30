@@ -5,6 +5,8 @@ defmodule Brando.Villain.RefRenderingTest do
   alias Brando.Factory
   alias Brando.Utils
 
+  require Phoenix.LiveViewTest
+
   setup do
     user = Factory.insert(:random_user)
     image = Factory.insert(:image, creator: user)
@@ -1489,6 +1491,71 @@ defmodule Brando.Villain.RefRenderingTest do
 
       assert html =~ "data-gallery"
       refute html =~ "<picture"
+    end
+  end
+
+  # The site's `faded_placeholder_opacity` is application config, so these
+  # tests are here, in a module that does not run async.
+  describe "the site's dominant_color_faded strength" do
+    defp put_site_opacity(opacity) do
+      images_config = Application.get_env(:brando, Brando.Images)
+      put_test_env(Brando.Images, Keyword.put(images_config, :faded_placeholder_opacity, opacity))
+    end
+
+    defp faded_style(opts) do
+      image = %Brando.Images.Image{
+        path: "images/ferry.jpg",
+        sizes: %{"xlarge" => "images/xlarge/ferry.jpg"},
+        width: 300,
+        height: 200,
+        dominant_color: "#3E3121",
+        config_target: "default"
+      }
+
+      opts = Keyword.put(opts, :placeholder, :dominant_color_faded)
+
+      (&Brando.HTML.Images.picture/1)
+      |> Phoenix.LiveViewTest.render_component(src: image, opts: opts)
+      |> Floki.parse_fragment!()
+      |> Floki.attribute("picture", "style")
+    end
+
+    test "sets the alpha for every call that sets none" do
+      put_site_opacity(0.25)
+      assert faded_style([]) == ["background-color: #3E312140"]
+    end
+
+    test "gives way to the call's placeholder_opacity" do
+      put_site_opacity(0.25)
+      assert faded_style(placeholder_opacity: 0.5) == ["background-color: #3E312180"]
+    end
+
+    test "is clamped to 0 to 1" do
+      put_site_opacity(2)
+      assert faded_style([]) == ["background-color: #3E3121FF"]
+    end
+
+    test "falls back to the default when it is not a number" do
+      put_site_opacity("0.25")
+      assert faded_style([]) == ["background-color: #3E312111"]
+      assert faded_style(placeholder_opacity: 0.5) == ["background-color: #3E312180"]
+    end
+
+    test "is the fallback for a call's placeholder_opacity that is not a number" do
+      put_site_opacity(0.25)
+      assert faded_style(placeholder_opacity: "0.5") == ["background-color: #3E312140"]
+    end
+
+    test "applies to a module ref with the stored dominant_color_faded setting", %{user: user} do
+      put_site_opacity(0.25)
+
+      html =
+        render_picture_ref(user, %Brando.Villain.Blocks.PictureBlock.Data{
+          lazyload: true,
+          placeholder: :dominant_color_faded
+        })
+
+      assert html =~ "background-color: #11223340"
     end
   end
 end

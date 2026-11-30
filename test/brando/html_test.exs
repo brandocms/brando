@@ -1559,6 +1559,79 @@ defmodule Brando.HTMLTest do
            |> assert_attr("src", ["/media/images/avatars/27i97a.jpeg"])
   end
 
+  describe "the dominant_color_faded placeholder's strength" do
+    # Tests that set the site's `faded_placeholder_opacity` are in
+    # Brando.Villain.RefRenderingTest, which does not run async.
+    defp faded_image do
+      %Brando.Images.Image{
+        path: "images/ferry.jpg",
+        sizes: %{"xlarge" => "images/xlarge/ferry.jpg"},
+        width: 300,
+        height: 200,
+        dominant_color: "#3E3121",
+        config_target: "default"
+      }
+    end
+
+    defp placeholder_style(opts) do
+      assigns = %{image: faded_image(), opts: opts}
+
+      ~H"""
+      <.picture src={@image} opts={@opts} />
+      """
+      |> rendered_to_string()
+      |> Floki.parse_fragment!()
+      |> Floki.attribute("picture", "style")
+    end
+
+    test "is 0x11 when neither the call nor the site sets one" do
+      assert placeholder_style(placeholder: :dominant_color_faded) == ["background-color: #3E312111"]
+      assert placeholder_style(placeholder: "dominant_color_faded") == ["background-color: #3E312111"]
+    end
+
+    test "placeholder_opacity sets it for the call" do
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: 0.25) ==
+               ["background-color: #3E312140"]
+
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: 0) ==
+               ["background-color: #3E312100"]
+    end
+
+    test "placeholder_opacity outside 0 to 1 is clamped" do
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: 1.5) ==
+               ["background-color: #3E3121FF"]
+
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: -0.5) ==
+               ["background-color: #3E312100"]
+    end
+
+    test "a placeholder_opacity that is not a number falls back to the default" do
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: "0.25") ==
+               ["background-color: #3E312111"]
+
+      assert placeholder_style(placeholder: :dominant_color_faded, placeholder_opacity: nil) ==
+               ["background-color: #3E312111"]
+    end
+
+    test "placeholder_opacity does nothing with another placeholder" do
+      assert placeholder_style(placeholder: :dominant_color, placeholder_opacity: 0.25) ==
+               ["background-color: #3E3121"]
+
+      assert placeholder_style(placeholder: :svg, placeholder_opacity: 0.25) == []
+    end
+
+    test "{% picture %} takes placeholder_opacity as a float" do
+      html =
+        Brando.Villain.parse_and_render(
+          "{% picture image { placeholder: 'dominant_color_faded', placeholder_opacity: 0.5 } %}",
+          Liquex.Context.new(%{"image" => faded_image()})
+        )
+
+      assert html |> Floki.parse_fragment!() |> Floki.attribute("picture", "style") ==
+               ["background-color: #3E312180"]
+    end
+  end
+
   test "svg_fallback" do
     assert Brando.HTML.Images.svg_fallback(%{}, nil, width: 200, height: 200) ==
              "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27200%27%20height%3D%27200%27%20style%3D%27background%3Argba%280%2C0%2C0%2C%29%27%2F%3E"

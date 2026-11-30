@@ -4,6 +4,7 @@ defmodule Brando.Villain.Tags.Picture do
     sizes: 'auto',
     lazyload: true,
     placeholder: 'dominant_color_faded',
+    placeholder_opacity: 0.25,
     srcset: 'MyApp.Projects.Project:cover.default',
     prefix: '/media'
   } %}
@@ -33,7 +34,7 @@ defmodule Brando.Villain.Tags.Picture do
     evaled_args =
       Enum.map(args, fn arg ->
         {key, val} = eval_option(arg, context)
-        {String.to_existing_atom(key), val}
+        {option_key(key), val}
       end)
 
     # The entry's language, so an image's text renders in it rather than in
@@ -50,6 +51,11 @@ defmodule Brando.Villain.Tags.Picture do
 
     {[html], context}
   end
+
+  # Named here because `Brando.HTML.Images`, the only other module with this
+  # atom, may not be loaded when a node renders its first tag.
+  defp option_key("placeholder_opacity"), do: :placeholder_opacity
+  defp option_key(key), do: String.to_existing_atom(key)
 
   defp eval_option({:keyword, [key, _]} = arg, context) when key in @typed_options,
     do: TemplateView.eval_typed(arg, context)
