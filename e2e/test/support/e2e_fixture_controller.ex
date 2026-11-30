@@ -130,6 +130,10 @@ defmodule E2EFixtureController do
         "content-transfer-media" ->
           create_content_transfer_media()
 
+        # Images → Alt text with a suggestion for each kind of context
+        "alt-text-context" ->
+          create_alt_text_context()
+
         "gallery-repeated-image" ->
           create_repeated_gallery_page()
 
@@ -4106,6 +4110,74 @@ defmodule E2EFixtureController do
       })
 
     {name, avatar}
+  end
+
+  # Four alt text suggestions: an image in a case's folder shown by one
+  # project, one shown by six, one in a deep folder and shown nowhere, and
+  # one in no folder and shown nowhere.
+  defp create_alt_text_context do
+    user = get_admin_user()
+
+    folder = fn path ->
+      Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: Path.basename(path), path: path})
+    end
+
+    acme = folder.("cases/acme-rebrand")
+    deep = folder.("clients/nordic-shipping-company/annual-report-2026/print-and-digital-campaign")
+
+    image = fn folder_id, title ->
+      {_name, image} = create_directory_avatar()
+
+      image =
+        image
+        |> Ecto.Changeset.change(config_target: "default", folder_id: folder_id)
+        |> Brando.Repo.update!()
+
+      Brando.Repo.insert!(%Brando.SEO.Suggestion{
+        schema: inspect(Brando.Images.Image),
+        entry_id: image.id,
+        language: to_string(Brando.Languages.default_language()),
+        field: :alt,
+        title: title,
+        values: %{"en" => "Business cards with a green logo on white", "no" => "Visittkort med grønn logo på hvitt"},
+        status: :pending
+      })
+
+      image
+    end
+
+    project = fn title, language, image_id ->
+      project =
+        Brando.Repo.insert!(%E2eProject.Projects.Project{
+          title: title,
+          slug: "alt-#{System.unique_integer([:positive])}",
+          language: language,
+          status: :published,
+          creator_id: user.id,
+          listing_image_id: image_id
+        })
+
+      Brando.Content.create_identifier(E2eProject.Projects.Project, project)
+    end
+
+    once = image.(acme.id, "acme-cards.jpg")
+    project.("Acme rebrand", :en, once.id)
+
+    many = image.(acme.id, "acme-signage.jpg")
+
+    for {title, language} <- [
+          {"Acme rebrand", :en},
+          {"Acme ny profil", :no},
+          {"Selected work 2026", :en},
+          {"Utvalgte arbeider", :no},
+          {"Wayfinding for Acme headquarters", :en},
+          {"Annual report", :en}
+        ],
+        do: project.(title, language, many.id)
+
+    image.(deep.id, "report-spread.jpg")
+    image.(nil, "loose-upload.jpg")
+    user
   end
 
   defp create_figma_guidance do

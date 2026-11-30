@@ -164,7 +164,7 @@ defmodule BrandoAdmin.Images.AltTextLive do
     ~H"""
     <small :if={@folder} class="alt-text-folder">
       <.icon name="folder" /><span class="workspace-sr-only">{gettext("Folder")}</span>
-      {String.replace(@folder, "/", " › ")}
+      <span>{String.replace(@folder, "/", " › ")}</span>
     </small>
     <BrandoAdmin.Components.Usage.inline usages={@usages} />
     """
