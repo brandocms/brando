@@ -97,13 +97,20 @@ defmodule Brando.RichText.IdentifierLinks do
     rest = binary_part(html, at, byte_size(html) - at)
 
     case rest do
-      "<!-->" <> _ -> scan(html, at + 5, acc)
-      "<!--->" <> _ -> scan(html, at + 6, acc)
-      "<!--" <> _ -> scan(html, after_match(html, at + 4, "-->"), acc)
+      "<!--" <> _ -> scan(html, comment_end(html, at), acc)
       "</" <> <<c, _::binary>> when c in ?a..?z or c in ?A..?Z -> tag(html, at + 2, acc, false)
       <<?<, c, _::binary>> when c in [?!, ?/, ??] -> scan(html, after_match(html, at + 1, ">"), acc)
       <<?<, c, _::binary>> when c in ?a..?z or c in ?A..?Z -> tag(html, at + 1, acc, true)
       _ -> scan(html, at + 1, acc)
+    end
+  end
+
+  # `<!-->` and `<!--->` are whole comments
+  defp comment_end(html, at) do
+    case binary_part(html, at, min(6, byte_size(html) - at)) do
+      "<!-->" <> _ -> at + 5
+      "<!--->" -> at + 6
+      _ -> after_match(html, at + 4, "-->")
     end
   end
 
@@ -155,14 +162,16 @@ defmodule Brando.RichText.IdentifierLinks do
         {name, after_name} = take_name(html, pos)
         value_at = skip_space(html, after_name)
 
-        if value_at < byte_size(html) and :binary.at(html, value_at) == ?= do
-          case value(html, skip_space(html, value_at + 1)) do
-            :eof -> :eof
-            {value, span, value_end} -> attributes(html, value_end, [{String.downcase(name), value, span} | attrs])
-          end
-        else
-          attributes(html, after_name, [{String.downcase(name), "", {after_name, 0, :bare}} | attrs])
-        end
+        if value_at < byte_size(html) and :binary.at(html, value_at) == ?=,
+          do: attribute_value(html, String.downcase(name), skip_space(html, value_at + 1), attrs),
+          else: attributes(html, after_name, [{String.downcase(name), "", {after_name, 0, :bare}} | attrs])
+    end
+  end
+
+  defp attribute_value(html, name, pos, attrs) do
+    case value(html, pos) do
+      :eof -> :eof
+      {value, span, value_end} -> attributes(html, value_end, [{name, value, span} | attrs])
     end
   end
 

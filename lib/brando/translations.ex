@@ -1561,14 +1561,18 @@ defmodule Brando.Translations do
   def text_link_map(ids, language) do
     from(i in Identifier, where: i.id in ^ids)
     |> Repo.all()
-    |> Enum.flat_map(fn identifier ->
-      case counterpart_id(identifier, language) do
-        nil -> [{identifier.id, nil}]
-        id when id == identifier.id -> []
-        id -> if link = IdentifierLinks.target(Repo.get(Identifier, id)), do: [{identifier.id, link}], else: []
-      end
-    end)
+    |> Enum.flat_map(&text_link(&1, counterpart_id(&1, language)))
     |> Map.new()
+  end
+
+  defp text_link(identifier, nil), do: [{identifier.id, nil}]
+  defp text_link(%{id: id}, id), do: []
+
+  defp text_link(identifier, counterpart) do
+    case IdentifierLinks.target(Repo.get(Identifier, counterpart)) do
+      nil -> []
+      link -> [{identifier.id, link}]
+    end
   end
 
   @doc """

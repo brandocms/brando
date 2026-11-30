@@ -1384,24 +1384,24 @@ defmodule Brando.Translations.Sync do
           ids != [],
           reduce: {%{}, []} do
         {texts, items} ->
-          targets = for id <- ids, {:ok, {_id, _url} = target} <- [Map.fetch(links, id)], into: %{}, do: {id, target}
-          waiting = for id <- ids, Map.fetch(links, id) == {:ok, nil}, do: awaiting_item("#{path}/identifier/#{id}")
-
-          if targets == %{} do
-            {texts, items ++ waiting}
-          else
-            text = IdentifierLinks.repoint(value, targets)
-
-            relinked =
-              for {_id, {new_id, _url}} <- targets,
-                  uniq: true,
-                  do: item("#{path}/identifiers/#{new_id}", :relinked, digest(text))
-
-            {Map.put(texts, path, text), items ++ relinked ++ waiting}
-          end
+          {text, text_items} = repoint_text(path, value, ids, links)
+          {if(text == value, do: texts, else: Map.put(texts, path, text)), items ++ text_items}
       end
 
     {put_texts(payload, spec, texts), items}
+  end
+
+  # The text with its links repointed, a `:relinked` item per entry it now
+  # links to and an `:awaiting_translation` item per entry without a version
+  defp repoint_text(path, value, ids, links) do
+    targets = for id <- ids, {:ok, {_id, _url} = target} <- [Map.fetch(links, id)], into: %{}, do: {id, target}
+    waiting = for id <- ids, Map.fetch(links, id) == {:ok, nil}, do: awaiting_item("#{path}/identifier/#{id}")
+    text = IdentifierLinks.repoint(value, targets)
+
+    relinked =
+      for {_id, {new_id, _url}} <- targets, uniq: true, do: item("#{path}/identifiers/#{new_id}", :relinked, digest(text))
+
+    {text, relinked ++ waiting}
   end
 
   @doc """
