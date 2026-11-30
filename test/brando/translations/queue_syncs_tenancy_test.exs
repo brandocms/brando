@@ -5,6 +5,7 @@ defmodule Brando.Translations.QueueSyncsTenancyTest do
 
   @moduletag :capture_log
 
+  alias Brando.Repo
   alias Brando.SyncTest.Article
   alias Brando.Tenant
   alias Brando.Translations
