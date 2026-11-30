@@ -312,6 +312,10 @@ included:
 config :brando, Brando.Images, faded_placeholder_opacity: 0.25
 ```
 
+Blocks and module refs are rendered when their entry is saved, so entries
+saved before the setting changed keep the old strength until they are
+rendered again: `mix brando.entries.resave` does that for all of them.
+
 One picture can set its own with `placeholder_opacity`, which wins over the
 site's value:
 
