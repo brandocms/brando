@@ -38,8 +38,9 @@ defmodule Brando.Images.AltText do
   # Per requested language: the reply's sentence, and the prompt's mention.
   @reply_tokens_per_language 60
   @prompt_tokens_per_language 25
-  # The folder and uses for a typical image: a folder path and three titles.
-  @context_prompt_tokens 90
+  # The folder and uses for a typical image: a folder path and three titles,
+  # about 400 characters at 4 to a token.
+  @context_prompt_tokens 100
   @max_uses 5
   # The rendition sent: the smallest configured size at least this wide.
   @target_width 512
