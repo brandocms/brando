@@ -90,4 +90,42 @@ defmodule Brando.SEO.SharePreviewTest do
       assert fallback.description == seo.fallback_meta_description
     end
   end
+
+  describe "values with the identity's custom metas" do
+    setup do
+      preserve_cache([:seo, :identity])
+      Brando.Cache.SEO.set()
+      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+
+      {:ok, _} =
+        Brando.Sites.update_identity(
+          identity,
+          %{
+            metas: [
+              %{key: "og:title", value: "Brand title"},
+              %{key: "og:description", value: "Brand description"},
+              %{key: "og:image", value: "https://cdn.example.com/share.jpg"}
+            ]
+          },
+          :system
+        )
+
+      :ok
+    end
+
+    @bare %Brando.Pages.Page{title: nil, meta_title: nil, meta_description: nil, meta_image: nil, language: :en}
+
+    test "an entry without its own title, description or image shows the custom ones, as the head does" do
+      assert %{title: "Brand title", description: "Brand description", image: "https://cdn.example.com/share.jpg"} =
+               SharePreview.values(Brando.Pages.Page, @bare, "en")
+    end
+
+    test "an entry's own title, description and image win over the custom ones" do
+      image = %Brando.Images.Image{path: "images/pages/own.jpg", width: 1200, height: 630}
+      page = %{@bare | meta_title: "Own title", meta_description: "Own description", meta_image: image}
+
+      assert %{title: "Own title", description: "Own description", image: ^image} =
+               SharePreview.values(Brando.Pages.Page, page, "en")
+    end
+  end
 end

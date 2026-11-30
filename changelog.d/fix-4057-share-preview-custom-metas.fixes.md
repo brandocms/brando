@@ -1,0 +1,1 @@
+- The share preview in an entry's Meta drawer shows the title, description and image the identity's custom metas give the page's head, when the entry has none of its own.

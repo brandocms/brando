@@ -4,9 +4,11 @@ defmodule Brando.SEO.SharePreview do
   Open Graph card (Facebook, LinkedIn) and the X card, for the meta drawer's
   Previews tab.
 
-  The values follow `Brando.Meta.HTML.render_meta/1`: the blueprint's
-  `meta_schema` first, then the SEO settings' fallbacks. The image is the one
-  `og:image` names, in the size `render_meta` shares (`:largest`).
+  The values are the ones `Brando.Meta.HTML.render_meta/1` gives the page
+  (`Brando.Meta.HTML.shared_metas/2`): the blueprint's `meta_schema` first,
+  then the identity's custom metas, then the SEO settings' fallbacks. The
+  image is the one `og:image` names, in the size `render_meta` shares
+  (`:largest`), or the URL a custom `og:image` gives.
 
   When that size is cropped (`"crop" => true`, as `trait :meta`'s meta image
   is), Brando cut it from the original around the image's focal point. The
@@ -33,9 +35,8 @@ defmodule Brando.SEO.SharePreview do
   def ratio(platform), do: Map.fetch!(@ratios, platform)
 
   @doc """
-  The title, description and image `render_meta` gives an entry's page, with
-  the SEO settings for `language` as fallbacks, and the title a search result
-  shows. `entry` may be unsaved.
+  The title, description and image `render_meta` gives an entry's page in
+  `language`, and the title a search result shows. `entry` may be unsaved.
   """
   @spec values(module(), map(), String.t()) :: %{
           title: term(),
@@ -45,27 +46,25 @@ defmodule Brando.SEO.SharePreview do
         }
   def values(schema, entry, language) do
     seo = Brando.Cache.SEO.get(language)
-    meta = meta(schema, entry)
+    page = meta(schema, entry)
+    head = Brando.Meta.HTML.shared_metas(page, language)
+    page = Map.new(page)
 
     %{
-      title: present(meta["og:title"]) || present(meta["title"]) || present(seo.fallback_meta_title),
+      title: present(head["og:title"]) || present(head["title"]),
       # A search result shows the page's <title>, which controllers usually set
       # from the entry's own title when its meta schema gives none.
-      search_title: present(meta["title"]) || present(Map.get(entry, :title)) || present(seo.fallback_meta_title),
-      description:
-        present(meta["og:description"]) || present(meta["description"]) || present(seo.fallback_meta_description),
-      image: image(meta["og:image"]) || image(seo.fallback_meta_image)
+      search_title: present(page["title"]) || present(Map.get(entry, :title)) || present(seo.fallback_meta_title),
+      description: present(head["og:description"]) || present(head["description"]),
+      image: image(head["og:image"])
     }
   end
 
   defp meta(schema, entry) do
     entry = Map.put(entry, :__meta__, %{current_url: nil, language: Map.get(entry, :language)})
-
-    schema
-    |> Brando.Blueprint.Meta.extract_meta(entry)
-    |> Map.new()
+    Brando.Blueprint.Meta.extract_meta(schema, entry)
   rescue
-    _ -> %{}
+    _ -> []
   end
 
   defp present(value) when is_binary(value) do

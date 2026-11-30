@@ -75,4 +75,18 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
     assert markdown =~ "# Example Hotel"
     assert markdown =~ "Reopened in *2025*."
   end
+
+  test "a page without its own image shows the identity's custom og:image", %{conn: conn} do
+    preserve_cache(:identity)
+    {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    url = "https://cdn.example.com/share.jpg"
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: [%{key: "og:image", value: url}]}, :system)
+
+    page = Factory.insert(:page, title: "Example Hotel", uri: "example-hotel", language: :en)
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
+
+    previews = "[id$='-meta-drawer-previews']"
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{url}']")
+    assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{url}']")
+  end
 end

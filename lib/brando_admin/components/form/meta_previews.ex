@@ -242,19 +242,32 @@ defmodule BrandoAdmin.Components.Form.MetaPreviews do
       fallback_image?(image, form) ->
         gettext("The fallback image from the SEO settings, as it is shared.")
 
+      custom_image?(image, form) ->
+        gettext("The image set in the identity's custom metas, as it is shared.")
+
       true ->
         gettext("The image this content type shares, as it is shared.")
     end
   end
 
   defp fallback_image?(%Brando.Images.Image{id: id}, form) do
-    language = to_string(Changeset.get_field(form.source, :language, nil) || Brando.Languages.default_language())
-
-    case Brando.Cache.SEO.get(language).fallback_meta_image do
+    case Brando.Cache.SEO.get(form_language(form)).fallback_meta_image do
       %Brando.Images.Image{id: ^id} -> true
       _ -> false
     end
   end
 
   defp fallback_image?(_image, _form), do: false
+
+  defp custom_image?(url, form) when is_binary(url) do
+    case Brando.Cache.Identity.get(form_language(form)) do
+      %{metas: metas} when is_list(metas) -> Enum.any?(metas, &(&1.key == "og:image" and &1.value == url))
+      _ -> false
+    end
+  end
+
+  defp custom_image?(_image, _form), do: false
+
+  defp form_language(form),
+    do: to_string(Changeset.get_field(form.source, :language, nil) || Brando.Languages.default_language())
 end
