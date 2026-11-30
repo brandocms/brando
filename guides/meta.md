@@ -265,12 +265,12 @@ When the entry has a [Markdown version](markdown_alternates.md),
 The meta drawer's **Previews** tab shows the page as a search result, as an
 Open Graph card (Facebook, LinkedIn) and as an X card, with the values
 `render_meta` would write: the `meta_schema` first, then the identity's custom
-metas for the entry's language, then the SEO settings' fallbacks. The X card
-shows the `twitter:*` title and image the head gives X, the other card the
-`og:*` ones. The cards follow the form as it is edited. A custom `og:image`
-is shown from the URL the head writes, with the site's host in front of a
-path, and a custom `twitter:image` as it is written.
-Any other image is the one its tag names, in the size that is shared
+metas for the entry's language, then the SEO settings' fallbacks. The search
+result shows the `description`. The X card shows the `twitter:*` title and
+image the head gives X, the other card the `og:*` ones. The cards follow the
+form as it is edited. A custom `og:image` is shown from the URL the head
+writes, with the site's host in front of a path, and a custom `twitter:image`
+as it is written. Any other image is the one its tag names, in the size that is shared
 (`:largest`); when that size is cropped, as the meta image's is, Brando cut it
 around the image's focal point, and the card shows that file cut to the card's
 shape the way the platform does, with a ring where the focal point lands

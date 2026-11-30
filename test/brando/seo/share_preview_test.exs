@@ -103,7 +103,7 @@ defmodule Brando.SEO.SharePreviewTest do
           %{
             metas: [
               %{key: "og:title", value: "Brand title"},
-              %{key: "og:description", value: "Brand description"},
+              %{key: "description", value: "Brand description"},
               %{key: "og:image", value: "https://cdn.example.com/share.jpg"}
             ]
           },
@@ -168,6 +168,14 @@ defmodule Brando.SEO.SharePreviewTest do
         assert url == Brando.Utils.hostname(path)
         assert String.starts_with?(url, Brando.Utils.hostname())
       end
+    end
+
+    test "the search result shows the head's description, not the custom og:description" do
+      custom_metas!([%{key: "og:description", value: "Visit this weekend"}])
+      fallback = Brando.Cache.SEO.get("en").fallback_meta_description
+      assert is_binary(fallback)
+
+      assert %{description: ^fallback} = SharePreview.values(Brando.Pages.Page, @bare, "en")
     end
   end
 

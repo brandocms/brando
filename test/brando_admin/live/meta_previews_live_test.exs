@@ -127,4 +127,19 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
     assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{url}']")
     assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{url}']")
   end
+
+  test "the search result shows the description, not the identity's custom og:description", %{conn: conn} do
+    preserve_cache(:identity)
+    {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    metas = [%{key: "og:description", value: "Visit this weekend"}]
+    {:ok, _} = Brando.Sites.update_identity(identity, %{metas: metas}, :system)
+
+    page = Factory.insert(:page, title: "Example Hotel", uri: "example-hotel", meta_description: nil, language: :en)
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
+
+    previews = "[id$='-meta-drawer-previews']"
+    search = view |> element("#{previews} [data-testid=meta-preview-search]") |> render()
+    refute search =~ "Visit this weekend"
+    assert search =~ Brando.Cache.SEO.get("en").fallback_meta_description
+  end
 end

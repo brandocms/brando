@@ -36,8 +36,8 @@ defmodule Brando.SEO.SharePreview do
   def ratio(platform), do: Map.fetch!(@ratios, platform)
 
   @doc """
-  The title, description and image `render_meta` gives an entry's page in
-  `language`, the title and image it gives X, and the title a search result
+  The title and image `render_meta` gives an entry's page in `language`, the
+  title and image it gives X, and the title and description a search result
   shows. `entry` may be unsaved.
   """
   @spec values(module(), map(), String.t()) :: %{
@@ -59,7 +59,7 @@ defmodule Brando.SEO.SharePreview do
       # A search result shows the page's <title>, which controllers usually set
       # from the entry's own title when its meta schema gives none.
       search_title: present(page["title"]) || present(Map.get(entry, :title)) || present(seo.fallback_meta_title),
-      description: present(head["og:description"]) || present(head["description"]),
+      description: present(head["description"]),
       image: image(head["og:image"]),
       x_title: present(head["twitter:title"]),
       x_image: image(head["twitter:image"])

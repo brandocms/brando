@@ -82,7 +82,7 @@ defmodule Brando.Meta.HTML do
     |> put_x_card()
     |> get_meta()
     |> Enum.reduce(%{}, fn {key, value}, acc -> Map.put_new(acc, key, value) end)
-    |> Map.take(~w(title og:title description og:description og:image twitter:title twitter:image))
+    |> Map.take(~w(title og:title description og:image twitter:title twitter:image))
   end
 
   @doc """
