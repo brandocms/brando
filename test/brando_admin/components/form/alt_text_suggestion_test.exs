@@ -21,10 +21,13 @@ defmodule BrandoAdmin.Components.Form.AltTextSuggestionTest do
 
     Ecto.Adapters.SQL.query!(BrandoIntegration.Repo, ~s|CREATE SCHEMA "#{@prefix}"|)
 
-    Ecto.Adapters.SQL.query!(
-      BrandoIntegration.Repo,
-      ~s|CREATE TABLE "#{@prefix}"."images" (LIKE public."images" INCLUDING ALL)|
-    )
+    # The prompt names the entries showing the image, looked up in these.
+    for table <- ~w(images content_refs content_vars content_table_rows galleries_gallery_objects) do
+      Ecto.Adapters.SQL.query!(
+        BrandoIntegration.Repo,
+        ~s|CREATE TABLE "#{@prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|
+      )
+    end
 
     Tenant.put_prefix(@prefix)
     sizes = Map.new(~w(thumb small medium large xlarge), &{&1, "images/alt-env/#{&1}.jpg"})
