@@ -127,7 +127,8 @@ defmodule Brando.NestedIdentifierTest.Single do
   end
 end
 
-# On the singles' table: only these tests write it
+# On the singles' table, which only these tests write, under its own
+# authorization key
 defmodule Brando.NestedIdentifierTest.Bootleg do
   @moduledoc false
   use Brando.Blueprint,
@@ -139,6 +140,7 @@ defmodule Brando.NestedIdentifierTest.Bootleg do
     gettext_module: Brando.Gettext
 
   table "nested_identifier_singles"
+  authorization key: "brando.nested_identifier_bootlegs"
 
   trait :status
   trait :timestamped
