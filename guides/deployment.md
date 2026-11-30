@@ -1043,6 +1043,7 @@ server. These have a release form:
 | `mix brando.modules plan --release` / `apply --release` | `bin/my_app rpc "Brando.Content.Definitions.Release.status()"` / `"Brando.Content.Definitions.Release.apply!([\"uid\"], user: 1)"` ([Applying a release's definitions](module_definitions.md#applying-a-release-s-definitions)) |
 | `mix brando.identifiers.sync` | Configuration → Utilities → Sync identifiers, in each environment with tenancy |
 | `mix brando.translations.split_galleries` | `bin/my_app rpc "Brando.Translations.SharedGalleries.repair()"` |
+| `mix brando.translations.resync` | `bin/my_app rpc "Brando.Translations.queue_syncs()"` |
 | `mix brando.doctor` | Configuration → Utilities, the System check card |
 | `mix run -e "Brando.Release.forget_unreadable()"` | `bin/my_app eval "Brando.Release.forget_unreadable()"` ([Copying a database between environments](#copying-a-database-between-environments)) |
 | `mix run -e 'Brando.Release.reset_two_factor("…")'` | `bin/my_app eval 'Brando.Release.reset_two_factor("…")'` |

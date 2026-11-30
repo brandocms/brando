@@ -37,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   alias Brando.Translations
   alias Brando.Translations.Labels
   alias Brando.Translations.PendingVersion
+  alias Brando.Translations.Sync
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.TranslationFill
@@ -595,17 +596,36 @@ defmodule BrandoAdmin.Components.Form.Translation do
     Enum.find_value(blocks, [], fn {_identity, block} -> block.uid == uid && block.identifier_ids end)
   end
 
+  # A link in rich text: its path names the entry the text now links to
+  defp linked_ids(%{kind: :relinked} = item, _target, _blocks) do
+    case Sync.relinked_text_link(item) do
+      {_text_path, id} -> [id]
+      nil -> []
+    end
+  end
+
   defp linked_ids(_item, _target, _blocks), do: []
 
+  # A link in rich text may hold any id the editor pasted: its entry is named
+  # only when the reader may read it, as the link picker shows it
   defp linked_titles(items, blocks) do
     ids = items |> Enum.flat_map(&linked_ids(&1, Labels.target(&1.path, blocks), blocks)) |> Enum.uniq()
+    text_ids = for item <- items, id <- text_link_ids(item, blocks), uniq: true, do: id
 
     if ids == [] do
       %{}
     else
       import Ecto.Query
 
-      from(i in Brando.Content.Identifier, where: i.id in ^ids)
+      hidden =
+        if text_ids == [] do
+          []
+        else
+          readable = from(i in Brando.Content.Identifier, where: i.id in ^text_ids, select: i.id)
+          text_ids -- (readable |> Brando.Authorization.Boundary.identifiers() |> Brando.Repo.all())
+        end
+
+      from(i in Brando.Content.Identifier, where: i.id in ^(ids -- hidden))
       |> Brando.Repo.all()
       |> Map.new(fn i ->
         {i.id,
@@ -617,6 +637,12 @@ defmodule BrandoAdmin.Components.Form.Translation do
       end)
     end
   end
+
+  defp text_link_ids(%{kind: kind, path: path} = item, blocks) when kind in [:awaiting_translation, :relinked] do
+    if Labels.text_link?(path, blocks), do: linked_ids(item, nil, blocks), else: []
+  end
+
+  defp text_link_ids(_item, _blocks), do: []
 
   defp kind_order(:translate), do: 0
   defp kind_order(:review), do: 1

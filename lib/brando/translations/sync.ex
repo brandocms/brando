@@ -53,6 +53,7 @@ defmodule Brando.Translations.Sync do
   alias Brando.Content.Var.FollowLinkDefault
   alias Brando.Galleries.Gallery
   alias Brando.Query.Mutations
+  alias Brando.RichText.IdentifierLinks
   alias Brando.Villain.Blocks.GalleryBlock
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.HtmlBlock
@@ -105,6 +106,18 @@ defmodule Brando.Translations.Sync do
   `:awaiting_translation` item until the translation exists. Without the
   option, links are copied as they are.
 
+  `:text_links` maps the identifier ids the target's texts link to
+  (`text_link_ids/3`) for the links in rich text: to `{id, url}` of the same
+  content in the target's language, to nil when that version does not exist
+  yet, or not at all when the link stays as it is. A text that is the
+  translation's own (one the target holds that is not in `:untranslated`, and
+  none with `:translate_all`) has its links repointed
+  (`Brando.RichText.IdentifierLinks.repoint/2`), with a `:relinked` item per
+  entry it now links to (`<text path>/identifiers/<id>`); a link with no
+  version yet stays, with an `:awaiting_translation` item
+  (`<text path>/identifier/<id>`). A copy of the source's text is left as it
+  is: changing it would make it look translated.
+
   `:fragments` maps the fragments the source's blocks embed (`fragment_ids/2`)
   to their versions in the target's language: a fragment block follows the
   source, embedding that version, or the source's fragment when it has none.
@@ -126,10 +139,18 @@ defmodule Brando.Translations.Sync do
     {payload, awaiting} = resolve_identifiers(payload, spec, Keyword.get(opts, :identifiers))
     {payload, awaiting} = resolve_tree(payload, target, spec, Keyword.get(opts, :entries), awaiting)
     payload = resolve_fragments(payload, spec, Keyword.get(opts, :fragments))
-    payload = reseed(payload, source, spec, Keyword.get(opts, :untranslated, MapSet.new()))
+    untranslated = Keyword.get(opts, :untranslated, MapSet.new())
+    payload = reseed(payload, source, spec, untranslated)
 
     source_rows = flatten(source, spec)
     target_rows = flatten(target, spec)
+
+    own_texts =
+      if Keyword.get(opts, :translate_all, false),
+        do: MapSet.new(),
+        else: for({path, :text, _} <- target_rows, not MapSet.member?(untranslated, path), into: MapSet.new(), do: path)
+
+    {payload, link_items} = repoint_text_links(payload, spec, own_texts, Keyword.get(opts, :text_links))
     payload_rows = flatten(payload, spec)
 
     work =
@@ -137,10 +158,10 @@ defmodule Brando.Translations.Sync do
         baseline_texts: Keyword.get(opts, :baseline_texts) || %{},
         minor?: minor?,
         translate_all?: Keyword.get(opts, :translate_all, false),
-        untranslated: Keyword.get(opts, :untranslated, MapSet.new())
+        untranslated: untranslated
       )
 
-    work_items = work ++ awaiting
+    work_items = work ++ awaiting ++ link_items
     fingerprint = fingerprint(payload_rows)
     base_fingerprint = fingerprint(target_rows)
 
@@ -256,6 +277,17 @@ defmodule Brando.Translations.Sync do
   end
 
   defp var_relations(spec), do: for(%{key: :key, name: name} <- spec.subforms, do: name)
+
+  @doc "The ids of every identifier the links in `entry`'s texts point to (`Brando.RichText.IdentifierLinks`)."
+  def text_link_ids(entry, schema, module_uids \\ %{}) do
+    entry
+    |> flatten(spec(schema, schema.__translatable_config__(), module_uids))
+    |> Enum.flat_map(fn
+      {_path, :text, value} -> IdentifierLinks.ids(value)
+      _row -> []
+    end)
+    |> Enum.uniq()
+  end
 
   @doc "A short, stable digest of any term."
   def digest(term) do
@@ -1339,6 +1371,52 @@ defmodule Brando.Translations.Sync do
         {%{unload(var, :identifier) | identifier_id: target_id}, awaiting}
     end
   end
+
+  # --- Links in text ---------------------------------------------------------
+
+  defp repoint_text_links(payload, _spec, _own_texts, nil), do: {payload, []}
+
+  defp repoint_text_links(payload, spec, own_texts, links) do
+    {texts, items} =
+      for {path, :text, value} <- flatten(payload, spec),
+          MapSet.member?(own_texts, path),
+          ids = IdentifierLinks.ids(value),
+          ids != [],
+          reduce: {%{}, []} do
+        {texts, items} ->
+          {text, text_items} = repoint_text(path, value, ids, links)
+          {if(text == value, do: texts, else: Map.put(texts, path, text)), items ++ text_items}
+      end
+
+    {put_texts(payload, spec, texts), items}
+  end
+
+  # The text with its links repointed, a `:relinked` item per entry it now
+  # links to and an `:awaiting_translation` item per entry without a version
+  defp repoint_text(path, value, ids, links) do
+    targets = for id <- ids, {:ok, {_id, _url} = target} <- [Map.fetch(links, id)], into: %{}, do: {id, target}
+    waiting = for id <- ids, Map.fetch(links, id) == {:ok, nil}, do: awaiting_item("#{path}/identifier/#{id}")
+    text = IdentifierLinks.repoint(value, targets)
+
+    relinked =
+      for {_id, {new_id, _url}} <- targets, uniq: true, do: item("#{path}/identifiers/#{new_id}", :relinked, digest(text))
+
+    {text, relinked ++ waiting}
+  end
+
+  @doc """
+  The text path of a rich-text link's `:relinked` item (`compute_pending/4`'s
+  `:text_links`) and the identifier id the text now links to, or nil for any
+  other item.
+  """
+  def relinked_text_link(%{kind: :relinked, path: path}) do
+    case Regex.run(~r{^(.+)/identifiers/(\d+)$}, path) do
+      [_, text_path, id] -> {text_path, String.to_integer(id)}
+      nil -> nil
+    end
+  end
+
+  def relinked_text_link(_item), do: nil
 
   # The preloaded association is the source's; the id alone now says where the
   # link points.

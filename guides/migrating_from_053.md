@@ -1326,6 +1326,18 @@ server's database, or against a copy you then restore to the server
    scheduled job is cancelled and Activity says why): schedule a newer revision
    instead. A content transfer that creates a fragment from such a key is
    refused too; change the key in the transfer's preview.
+10. **Optional: point the links in synchronized translations' rich text at
+    their language.** A synchronized translation's links to entries in rich
+    text now follow its language, as its block links do (see
+    [Synchronized translations](i18n.md#synchronized-translations)). For
+    translations made before, run `mix brando.translations.resync` (in a
+    release, `bin/my_app rpc "Brando.Translations.queue_syncs()"`), once,
+    with the server running: it queues the sync of every synchronized
+    translation, in every environment, and each gets a pending version with
+    those links pointed at its language, listed in its work list until it is
+    next saved. It writes no entry. A pending version an editor has open is
+    replaced, as a save of its source replaces it, so run it when no one is
+    translating.
 
 `mix brando.doctor` reports migrations that have not run, in `public` and in
 each environment, and Oban queues that are missing. Under Module entry paths it
