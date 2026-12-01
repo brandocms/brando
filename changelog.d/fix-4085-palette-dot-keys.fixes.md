@@ -1,0 +1,1 @@
+- An entry form with a container block whose palette uses the same hex value for two colours opens again, instead of failing with a duplicate key error.
