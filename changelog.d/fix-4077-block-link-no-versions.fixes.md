@@ -1,0 +1,1 @@
+- A synchronized translation's block link or link variable to an entry that cannot have versions in other languages keeps its link and no longer waits for a translation that can never come. A translation already waiting on such a link stops at its next sync, which a save of its source or `mix brando.translations.resync` starts.

@@ -1339,6 +1339,85 @@ defmodule Brando.TranslationsTest do
     end
   end
 
+  describe "links to content that cannot have versions in other languages" do
+    # A user has a language and no versions in other languages
+    setup c do
+      %{id: identifier_id} =
+        Repo.insert!(%Brando.Content.Identifier{
+          entry_id: c.user.id,
+          schema: Brando.Users.User,
+          title: "Kari",
+          status: :published,
+          language: :no,
+          url: "/no/kari"
+        })
+
+      link = %{"type" => "link", "key" => "person", "label" => %{"en" => "Person"}, "link_type" => "identifier"}
+
+      {:ok, module} =
+        Brando.Content.create_module(
+          Factory.params_for(:module,
+            name: %{"en" => "Person"},
+            namespace: %{"en" => "Content"},
+            help_text: %{},
+            code: "{{ person }}",
+            vars: [link]
+          ),
+          c.user
+        )
+
+      block =
+        add_raw_block(
+          c.source,
+          c,
+          %{
+            "module_id" => module.id,
+            "block_identifiers" => [%{"identifier_id" => identifier_id}],
+            "vars" => [Map.put(link, "identifier_id", identifier_id)]
+          },
+          2
+        )
+
+      %{identifier_id: identifier_id, block: block}
+    end
+
+    defp person_block(version), do: Translations.decode_payload(version).entry_blocks |> List.last() |> Map.get(:block)
+
+    test "a block link and a link variable keep their link and wait for nothing", c do
+      {:ok, en} = Translations.create_target(Article, c.source.id, :en, c.user)
+
+      version = pending(en)
+      refute Enum.any?(version.work_items, &(&1.kind == :awaiting_translation))
+
+      block = person_block(version)
+      assert Enum.map(block.block_identifiers, & &1.identifier_id) == [c.identifier_id]
+      assert [%{key: "person", identifier_id: identifier_id}] = block.vars
+      assert identifier_id == c.identifier_id
+      assert Translations.identifier_map(load(c.source.id), Article, "en")[c.identifier_id] == c.identifier_id
+    end
+
+    test "a translation already waiting on such a link stops waiting at its next sync", c do
+      {:ok, en} = Translations.create_target(Article, c.source.id, :en, c.user)
+      %{group_id: group_id, id: member_id} = Translations.get_member(Article, en.id)
+      version = pending(en)
+
+      # What a sync before the fix recorded
+      for path <- ["identifiers/#{c.identifier_id}", "vars/person/identifier/#{c.identifier_id}"] do
+        Repo.insert!(%Brando.Translations.WorkItem{
+          pending_version_id: version.id,
+          path: "entry_blocks/#{c.block.uid}/#{path}",
+          kind: :awaiting_translation
+        })
+      end
+
+      assert {:ok, _} = Translations.resync_target(group_id, member_id)
+
+      version = pending(en)
+      refute Enum.any?(version.work_items, &(&1.kind == :awaiting_translation))
+      assert Enum.map(person_block(version).block_identifiers, & &1.identifier_id) == [c.identifier_id]
+    end
+  end
+
   describe "trait validation" do
     alias Brando.Exception.BlueprintError
     alias Brando.Trait.Translatable

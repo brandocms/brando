@@ -1536,15 +1536,16 @@ defmodule Brando.Translations do
 
   @doc """
   Maps every identifier `source` links to onto the identifier of the same
-  content in `language`: itself when it is already in that language or has
-  none, its alternate in that language, or nil when there is no such version.
+  content in `language`: itself when it is already in that language, has
+  none or its schema has no versions in other languages, its alternate in
+  that language, or nil when there is no such version yet.
   """
   def identifier_map(source, schema, language) do
     ids = Sync.identifier_ids(source, schema)
 
     from(i in Identifier, where: i.id in ^ids)
     |> Repo.all()
-    |> Map.new(&{&1.id, counterpart_id(&1, language)})
+    |> Map.new(&{&1.id, link_target_id(&1, language)})
   end
 
   @doc """
@@ -1562,12 +1563,11 @@ defmodule Brando.Translations do
   def text_link_map(ids, language) do
     from(i in Identifier, where: i.id in ^ids)
     |> Repo.all()
-    |> Enum.flat_map(&text_link(&1, counterpart_id(&1, language)))
+    |> Enum.flat_map(&text_link(&1, link_target_id(&1, language)))
     |> Map.new()
   end
 
-  # Nothing to wait for when the schema cannot have another version
-  defp text_link(identifier, nil), do: if(alternates?(identifier.schema), do: [{identifier.id, nil}], else: [])
+  defp text_link(identifier, nil), do: [{identifier.id, nil}]
   defp text_link(%{id: id}, id), do: []
 
   defp text_link(identifier, counterpart) do
@@ -1659,6 +1659,16 @@ defmodule Brando.Translations do
   defp count_dropped(dropped) do
     :counters.add(dropped, 1, 1)
     []
+  end
+
+  # Where a link to `identifier` points in `language`, or nil while it waits
+  # for a version there. A link to an entry whose schema cannot have another
+  # version stays: nothing would ever end the wait.
+  defp link_target_id(identifier, language) do
+    case counterpart_id(identifier, language) do
+      nil -> if alternates?(identifier.schema), do: nil, else: identifier.id
+      id -> id
+    end
   end
 
   defp counterpart_id(%Identifier{} = identifier, language) do
