@@ -235,7 +235,13 @@ defmodule Brando.Content.Identifier.DependentsTest do
       [live, trashed] =
         for {slug, deleted_at} <- [{"live", nil}, {"trashed", DateTime.truncate(DateTime.utc_now(), :second)}] do
           project =
-            Brando.Repo.insert!(%Project{title: slug, slug: slug, language: :en, creator_id: user.id, deleted_at: deleted_at})
+            Brando.Repo.insert!(%Project{
+              title: slug,
+              slug: slug,
+              language: :en,
+              creator_id: user.id,
+              deleted_at: deleted_at
+            })
 
           {:ok, identifier} = Content.create_identifier(Project, %{project | deleted_at: nil})
           Brando.Repo.update_all(from(i in Content.Identifier, where: i.id == ^identifier.id), set: [title: "Stale"])

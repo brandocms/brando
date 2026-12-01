@@ -98,7 +98,9 @@ defmodule Brando.Content.Identifier.DependentsTenancyTest do
   test "a shared user's save rebuilds the identifiers that read it in every environment", %{user: user} do
     for prefix <- [@production, @staging] do
       Tenant.with_prefix(prefix, fn ->
-        project = Brando.Repo.insert!(%Project{id: @entry_id, title: "Work", slug: "work", language: :en, creator_id: user.id})
+        project =
+          Brando.Repo.insert!(%Project{id: @entry_id, title: "Work", slug: "work", language: :en, creator_id: user.id})
+
         {:ok, identifier} = Content.create_identifier(Project, project)
         Brando.Repo.update_all(from(i in Content.Identifier, where: i.id == ^identifier.id), set: [title: "Stale"])
       end)
