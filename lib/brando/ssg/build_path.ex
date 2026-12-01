@@ -33,16 +33,17 @@ defmodule Brando.SSG.BuildPath do
   # Plain segments alone keep the path inside the root. `Path.safe_relative/1`
   # would resolve its symbolic links against the current directory, which
   # holds a release's own (`media`), not the build's: `regular_file?/2`
-  # refuses those in the build.
+  # refuses those in the build. `Path.type/1` reads the path alone, and
+  # refuses a Windows drive name (`D:app.js`), which no segment rule catches.
   def relative(segments) when is_list(segments) do
-    if Enum.all?(segments, &plain_segment?/1) do
-      path = Path.join(segments)
-
+    with true <- Enum.all?(segments, &plain_segment?/1),
+         path = Path.join(segments),
+         :relative <- Path.type(path) do
       if Path.extname(path) == "",
         do: {:ok, Path.join(path, "index.html")},
         else: {:ok, path}
     else
-      :error
+      _unsafe -> :error
     end
   end
 
