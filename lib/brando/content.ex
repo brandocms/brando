@@ -1133,21 +1133,8 @@ defmodule Brando.Content do
     with {:ok, :has_identifier} <- has_identifier(module),
          {:ok, :persist_identifier} <- persist_identifier(module),
          {:ok, identifier} <- get_identifier(module, entry) do
-      new_identifier = render_identifier(module, entry)
-      language = new_identifier.language && to_string(new_identifier.language)
-
-      updated_identifier_data = %{
-        title: new_identifier.title,
-        language: language,
-        status: new_identifier.status,
-        cover: new_identifier.cover,
-        updated_at: new_identifier.updated_at,
-        url: new_identifier.url,
-        external_url: new_identifier.external_url
-      }
-
       identifier
-      |> Ecto.Changeset.change(updated_identifier_data)
+      |> identifier_changes(render_identifier(module, entry))
       |> save_identifier_changes()
     else
       {:error, {:identifier, :not_found}} ->
@@ -1156,6 +1143,40 @@ defmodule Brando.Content do
       _err ->
         {:ok, false}
     end
+  end
+
+  @doc """
+  Rebuilds the stored identifier of `module`'s `entry`, which has the
+  associations its identifier reads loaded (`preload_identifier/2`), as
+  `update_identifier/2` does, stored links and all. It creates none.
+
+  Returns `{:ok, identifier}` when the identifier changed, and `{:ok, nil}`
+  when it already held what the entry gives, which writes nothing, or when
+  the entry has none.
+  """
+  def rebuild_identifier(module, entry) do
+    case get_identifier(module, entry) do
+      {:ok, identifier} ->
+        changeset = identifier_changes(identifier, module.__identifier__(entry))
+        if changeset.changes == %{}, do: {:ok, nil}, else: save_identifier_changes(changeset)
+
+      {:error, {:identifier, :not_found}} ->
+        {:ok, nil}
+    end
+  end
+
+  # The rendered identifier holds each field as the stored one loads it, the
+  # language as an atom, so a field that did not change is no change
+  defp identifier_changes(identifier, new_identifier) do
+    Ecto.Changeset.change(identifier, %{
+      title: new_identifier.title,
+      language: new_identifier.language,
+      status: new_identifier.status,
+      cover: new_identifier.cover,
+      updated_at: new_identifier.updated_at,
+      url: new_identifier.url,
+      external_url: new_identifier.external_url
+    })
   end
 
   defp save_identifier_changes(changeset) do

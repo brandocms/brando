@@ -15534,7 +15534,7 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON."
+msgid "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON. A change applies to builds made from then on."
 msgstr ""
 
 #: lib/brando_admin/live/content/module_form_live.ex
@@ -21410,7 +21410,7 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "The address the live site is linked by. Empty means the live environment's domain."
+msgid "The address the live site is linked by. Empty means the live environment's domain. A change applies to builds made from then on."
 msgstr ""
 
 #: lib/brando_admin/live/users/user_update_password_live.ex

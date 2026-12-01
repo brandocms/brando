@@ -22,7 +22,8 @@ defmodule Brando.SSG.SSH do
   tested: the target, port, the site's key and the accepted host keys
   (`connection/1`). It stops counting when any of them changes, so nothing
   has to clear it. Making or rotating the key and accepting host keys leave
-  a record that no test succeeded, written before the change itself.
+  a record that no test succeeded, written before the change itself, and a
+  save of another strategy, target or port one written after it.
 
   Each acts for someone who may configure the site's publishing
   (`Brando.SSG.Builds.can_configure?/2`), on the site's settings as stored,
@@ -270,7 +271,14 @@ defmodule Brando.SSG.SSH do
   defp outcome(%{dry_run: {:error, _reason}}), do: :failed
   defp outcome(_test), do: :untested
 
-  defp forget_connection(site), do: write_connection(site, %{tested: nil, result: :untested, at: nil})
+  @doc """
+  Leaves a record that no connection test succeeded for the site
+  (`connection/1`), as a save of another strategy, target or port does
+  (`Brando.SSG.Builds.update_deploy_config/3`). Called under the lock of the
+  site's deploy files (`Brando.SSG.DeployFiles.with_lock/2`).
+  """
+  @spec forget_connection(Site.t()) :: :ok | {:error, term()}
+  def forget_connection(%Site{} = site), do: write_connection(site, %{tested: nil, result: :untested, at: nil})
 
   defp write_connection(site, record), do: DeployFiles.write(site, :connection, :erlang.term_to_binary(record))
 

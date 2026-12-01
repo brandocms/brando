@@ -248,9 +248,17 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       assert has_element?(view, ~s(select[name="target[target]"] option[value="#{@target}"][selected]))
       assert has_element?(view, ~s(select[name="target[target]"] option[value="web@static.example.test:/srv/site"]))
 
-      # The options never change it
+      # The options save, and never change it
       render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
-      assert Registry.get_site(context.site.id).deploy_config.target == @target
+      assert %{target: @target, retention_count: 5} = Registry.get_site(context.site.id).deploy_config
+
+      # A save that names the target is checked, though it names the saved one
+      assert {:error, %Ecto.Changeset{}} =
+               Builds.update_deploy_config(
+                 Registry.get_site(context.site.id),
+                 %{strategy: :rsync, target: @target},
+                 context.current_user
+               )
     end
 
     test "a save keeps the options and the keep list, also from a tab opened before they changed", context do
@@ -331,6 +339,42 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       render_submit(view, "save_target", %{"target" => %{"strategy" => "s3", "target" => "s3://publishing-site/releases"}})
 
       assert Registry.get_site(context.site.id).deploy_config.strategy == :rsync
+    end
+
+    test "a saved Cloudflare Pages delivery stays when the target is saved as shown", context do
+      {:ok, view, _html} = live(context.conn, @path)
+      render_submit(view, "save_target", %{"target" => %{"strategy" => "cloudflare_pages"}})
+      assert Registry.get_site(context.site.id).deploy_config.strategy == :rsync
+
+      {:ok, _site} = Registry.update_site(context.site, %{deploy_config: %{strategy: :cloudflare_pages}})
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> form("#delivery-target-form") |> render_submit()
+      assert Registry.get_site(context.site.id).deploy_config.strategy == :cloudflare_pages
+    end
+
+    # A site set up before tests were kept has no record
+    test "saving another target or port leaves a record that no test succeeded; the options do not", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+      File.rm!(DeployFiles.path(context.site, :connection))
+      {:ok, view, _html} = live(context.conn, @path)
+
+      render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
+      assert SSH.connection(Registry.get_site(context.site.id)) == :none
+
+      render_submit(view, "save_target", %{"target" => %{"strategy" => "rsync", "target" => @target, "port" => "2222"}})
+      assert SSH.connection(Registry.get_site(context.site.id)) == :untested
+    end
+
+    # Its key step says why no key is kept there
+    test "a target is saved where the site's deploy files may not be kept", context do
+      put_test_env(:sites_path, Path.join(Application.fetch_env!(:brando, :media_path), "sites"))
+
+      assert {:ok, %{deploy_config: %{port: 2200}}} =
+               Builds.update_deploy_config(
+                 Registry.get_site(context.site.id),
+                 %{strategy: :rsync, target: @target, port: 2200},
+                 context.current_user
+               )
     end
   end
 
@@ -580,6 +624,45 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
 
       assert step_state(view, "connection") == "current"
       assert view |> element("#setup-step-connection [data-testid=dry-run-failed]") |> render() =~ "authorized_keys"
+    end
+
+    # A scan without an answer leaves the stored success
+    test "a test again that fails after a success shows its error beside the success", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+
+      DeployFiles.write(
+        context.site,
+        :known_hosts,
+        "[example.test]:2222 ssh-ed25519 #{Brando.SSGSSHFixtures.host_key()}\n"
+      )
+
+      assert {:ok, %{dry_run: :ok}} = SSH.test_connection(context.site, context.current_user)
+      put_test_env(:ssg_deploy_runner, fn "ssh-keyscan", _args, _opts -> {"", 0} end)
+
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> element("#setup-step-connection button[phx-click=test_connection]") |> render_click()
+      render_async(view)
+
+      assert step_state(view, "connection") == "done"
+      assert has_element?(view, "#setup-step-connection [data-testid=dry-run-ok]")
+      assert has_element?(view, "#setup-step-connection [data-testid=dry-run-failed]")
+    end
+
+    test "a scan shown is dropped when a refresh finds another target", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> element("#setup-step-host_key button[phx-click=test_connection]") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#setup-step-host_key .delivery-keys dd", "SHA256:")
+
+      # Another admin saves another host meanwhile
+      {:ok, _site} =
+        Registry.update_site(Registry.get_site(context.site.id), %{
+          deploy_config: %{target: "web@static.example.test:/srv/site"}
+        })
+
+      render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
+      refute has_element?(view, "#setup-step-host_key .delivery-keys dd")
     end
   end
 

@@ -365,6 +365,9 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         <p :if={!match?({:connected, _at}, @connection)} data-testid="dry-run-ok">
           {gettext("Connected: ssh, the site's key and rsync on the host work.")}
         </p>
+        <div :if={@failure} class="delivery-notice delivery-notice--error" role="alert" data-testid="dry-run-failed">
+          <p>{connection_error(@failure, @site)}</p>
+        </div>
       <% @state == :waiting -> %>
         <p>
           {gettext("Signs in with the site's key and runs rsync without changing anything. Needs an accepted host key.")}
@@ -614,7 +617,11 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         <div class="delivery-option">
           <div>
             <h3><label for="delivery-public-url">{gettext("Public URL")}</label></h3>
-            <p>{gettext("The address the live site is linked by. Empty means the live environment's domain.")}</p>
+            <p>
+              {gettext(
+                "The address the live site is linked by. Empty means the live environment's domain. A change applies to builds made from then on."
+              )}
+            </p>
           </div>
           <div>
             <input
@@ -668,7 +675,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
             <h3><label for="delivery-webhook">{gettext("Completion webhook")}</label></h3>
             <p>
               {gettext(
-                "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON."
+                "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON. A change applies to builds made from then on."
               )}
             </p>
           </div>
@@ -901,6 +908,8 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
       case strategy do
         :rsync -> %{strategy: :rsync, target: blank_to_nil(params["target"]), port: parse_integer(params["port"], 22)}
         :s3 -> %{strategy: :s3, target: blank_to_nil(params["target"])}
+        # Offered only as the saved one, which the save leaves as it is
+        :cloudflare_pages -> %{}
         strategy -> %{strategy: strategy}
       end
 
@@ -1134,6 +1143,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         |> assign(:site, site)
         |> assign(:status, DeliverySetup.status(site))
         |> assign(:connection, SSH.connection(site))
+        |> forget_other_scan(site)
         |> assign_key(site)
         |> assign_accepted(site)
         |> assign_target(site)
@@ -1196,6 +1206,15 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
   defp key_or_problem({:error, :unreadable_key}), do: {nil, :unreadable_key}
 
   defp forget_test(socket), do: assign(socket, test: nil, test_ref: nil, test_step: nil)
+
+  # A scan shown is of the target and port it scanned
+  defp forget_other_scan(%{assigns: %{test: {:ok, %{target: target, port: port}}}} = socket, site) do
+    if match?(%{strategy: :rsync, target: ^target}, site.deploy_config) and (site.deploy_config.port || 22) == port,
+      do: socket,
+      else: forget_test(socket)
+  end
+
+  defp forget_other_scan(socket, _site), do: socket
 
   defp assign_strategy(socket) do
     strategy = deploy_value(socket.assigns.site, :strategy)
@@ -1424,6 +1443,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
   defp deploy_strategy("local"), do: :local
   defp deploy_strategy("rsync"), do: :rsync
   defp deploy_strategy("s3"), do: :s3
+  defp deploy_strategy("cloudflare_pages"), do: :cloudflare_pages
   defp deploy_strategy(_none), do: nil
 
   defp parse_integer(value, default) do

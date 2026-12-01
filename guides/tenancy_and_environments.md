@@ -2564,9 +2564,10 @@ The options:
 - **The host is Apache or LiteSpeed**, for rsync
   ([Apache and LiteSpeed targets](#apache-and-litespeed-targets));
 - **Public URL**, optional: the address the live site is linked by, in
-  Publishing's **Live now** (**Address** and **Open site**). A build keeps the one saved when it was
-  made; with none, the link takes the live environment's domain, with the
-  admin's scheme and port, and without a domain there is no link;
+  Publishing's **Live now** (**Address** and **Open site**). A build keeps
+  the one saved when it was made; with none, the link takes the live
+  environment's domain, over `https` (with the admin's scheme and port for a
+  site this installation serves), and without a domain there is no link;
 - **Deploy new builds automatically**, offered once the site has a strategy
   and a target (a build never deploys without one), the default of **Deploy
   when the build succeeds** in Publishing's **New build**, now or at a set
@@ -2579,7 +2580,8 @@ The options:
   succeeds. Like a [webhook](webhooks.md), it must be `https` to a host with
   only public addresses; Brando checks it when it is set or changed, and again
   before each post, and does not follow redirects. The build log says when the
-  post failed, not the answer.
+  post failed, not the answer. A build keeps the one saved when it was made,
+  so a change applies to builds made from then on.
 
 An rsync target is a remote destination, `[user@]host:/absolute/path`. The
 deploy mirrors the build there with `--delete`, over SSH with the site's own

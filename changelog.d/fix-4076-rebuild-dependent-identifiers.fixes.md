@@ -1,0 +1,1 @@
+- An identifier whose title or URL reads another entry (`{@entry.album.artist.name}`, `/{@entry.category.slug}/{@entry.slug}`) follows a save of that entry: a background job rebuilds it, so search, pickers, link variables and stored links show the new title and address without saving each entry again.
