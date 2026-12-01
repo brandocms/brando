@@ -99,7 +99,7 @@ defmodule Brando.Content.Identifier.Dependents do
     changed = changed + batch_changed
 
     if length(ids) == @batch_size,
-      do: rebuild_batches(module, paths, schema, entry_id, List.last(ids), changed),
+      do: rebuild_batches(module, paths, schema, entry_id, Enum.max(ids), changed),
       else: changed
   end
 
