@@ -253,7 +253,7 @@
     display: block;
     padding: 0;
 
-    td { display: flex; flex-direction: column; gap: 12px; }
+    td { display: block; }
   }
 
   .publishing-panel {
