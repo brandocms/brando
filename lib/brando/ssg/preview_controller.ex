@@ -62,8 +62,11 @@ defmodule Brando.SSG.PreviewController do
     file_path = Path.join(build.build_path, relative_path)
     content_type = MIME.from_path(file_path)
 
+    # The build's public files, read-only on GET: `protect_from_forgery`'s
+    # cross-origin check would refuse every script a `<script>` tag loads
     conn =
       conn
+      |> put_private(:plug_skip_csrf_protection, true)
       |> put_resp_header("cache-control", "private, no-store")
       |> put_resp_header("content-security-policy", @content_security_policy)
       |> put_resp_header("x-content-type-options", "nosniff")

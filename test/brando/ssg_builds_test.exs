@@ -13,6 +13,27 @@ defmodule Brando.SSGBuildsTest.TenantRouter do
   end
 end
 
+defmodule Brando.SSGBuildsTest.BrowserRouter do
+  @moduledoc false
+  # An installation's browser pipeline, `protect_from_forgery` included,
+  # before Brando's page routes
+  use Phoenix.Router
+  import Brando.Router
+
+  pipeline :browser do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug Brando.Plug.Tenant
+  end
+
+  scope "/" do
+    pipe_through :browser
+    page_routes(catch_all: false)
+  end
+end
+
 defmodule Brando.SSGBuildsTest do
   use Brando.ConnCase
 
@@ -1009,6 +1030,55 @@ defmodule Brando.SSGBuildsTest do
 
     # A path the build has no file for answers the build's own error page
     assert response(preview(build, host, "missing"), 404) == ~s(<a href="#{prefix}/">Back</a>)
+  end
+
+  # A `<script>` tag loads it with a plain GET, which `protect_from_forgery`'s
+  # cross-origin JavaScript check refuses for a protected response. Built
+  # with `Plug.Test`: `Phoenix.ConnTest.build_conn/2` skips that check.
+  test "a preview's scripts load through the browser pipeline", context do
+    build = ready_build(context.site, context.environment)
+    File.mkdir_p!(Path.join(build.build_path, "assets"))
+    File.write!(Path.join([build.build_path, "assets", "app.js"]), "console.log(1)")
+
+    conn =
+      Plug.Test.conn(:get, "/__ssg_preview__/#{build.preview_token}/assets/app.js")
+      |> Plug.Test.init_test_session(%{})
+      |> Map.put(:host, "#{context.site.key}.test")
+      |> Brando.SSGBuildsTest.BrowserRouter.call(Brando.SSGBuildsTest.BrowserRouter.init([]))
+
+    assert response(conn, 200) == "console.log(1)"
+    assert response_content_type(conn, :js) =~ "javascript"
+  end
+
+  test "a preview serves the build's media whatever the current directory holds", context do
+    build = ready_build(context.site, context.environment)
+    File.mkdir_p!(Path.join([build.build_path, "media", "images"]))
+    File.write!(Path.join([build.build_path, "media", "images", "a.jpg"]), "jpeg")
+    File.write!(Path.join([build.build_path, "media", "index.html"]), "media page")
+    release = Brando.Test.ReleaseCwd.make!(context.root)
+    host = "#{context.site.key}.test"
+
+    image = Brando.Test.ReleaseCwd.within(release, fn -> preview(build, host, "media/images/a.jpg") end)
+    assert response(image, 200) == "jpeg"
+
+    page = Brando.Test.ReleaseCwd.within(release, fn -> preview(build, host, "media") end)
+    assert response(page, 200) == "media page"
+  end
+
+  test "a preview refuses a path that could leave the build, and a file reached through a link", context do
+    build = ready_build(context.site, context.environment)
+    host = "#{context.site.key}.test"
+    outside = Path.join(context.root, "outside")
+    File.mkdir_p!(outside)
+    File.write!(Path.join(outside, "secret.txt"), "secret")
+    File.ln_s!(Path.join(outside, "secret.txt"), Path.join(build.build_path, "linked.txt"))
+    File.ln_s!(outside, Path.join(build.build_path, "linked"))
+    File.write!(Path.join(build.build_path, "a\\b.txt"), "backslash")
+
+    for path <- ~w(%2E%2E/outside/secret.txt assets/%2E%2E/%2E%2E/outside/secret.txt a%2Fb.txt a%5Cb.txt a%00b.txt
+                   linked.txt linked/secret.txt) do
+      assert response(preview(build, host, path), 404) == "Static preview not found", path
+    end
   end
 
   test "a preview's file is counted by the bytes of the build's file", context do
