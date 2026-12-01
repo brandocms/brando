@@ -311,6 +311,29 @@ defmodule Brando.Content.Identifier.DependentsTest do
       assert identifier(Note, broken).title == "Broken (Parent)"
       assert identifier(Note, child).title == "Child (Renamed)"
     end
+
+    test "rebuilds the rest when one's write fails in the database", %{user: user, section: section} do
+      # Its URL outgrows the identifier's column
+      broken = chapter(section, slug: "broken")
+      Brando.Repo.update_all(from(c in Chapter, where: c.id == ^broken.id), set: [slug: String.duplicate("x", 300)])
+      chapter = chapter(section, slug: "install")
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        log =
+          capture_log(fn ->
+            assert {:ok, _} = Dependents.update_dependent_section(section.id, %{slug: "manuals"}, user)
+            rebuild(Section, section)
+          end)
+
+        assert log =~ "##{broken.id}"
+        assert identifier(Chapter, chapter).url == "/manuals/install"
+        assert identifier(Chapter, broken).url == "/guides/broken"
+        assert [cascade] = jobs(EntryCascade, Chapter)
+        assert cascade.args["entry_id"] == chapter.id
+        assert [index] = jobs(Brando.Worker.SearchIndexer, Chapter)
+        assert index.args["entry_id"] == chapter.id
+      end)
+    end
   end
 
   describe "the rebuild job" do

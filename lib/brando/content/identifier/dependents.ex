@@ -168,12 +168,24 @@ defmodule Brando.Content.Identifier.Dependents do
     end
   end
 
+  # In a savepoint: a write the database refuses would otherwise abort the
+  # batch's transaction, and every dependent after it with it
   defp attempt(module, entry) do
-    Content.rebuild_identifier(module, entry)
-  rescue
-    exception ->
-      Logger.error("[DependentIdentifiers] Skipping #{inspect(module)} ##{entry.id}: #{Exception.message(exception)}")
+    Repo.repo().query!("SAVEPOINT brando_dependent_identifier", [])
 
-      :error
+    try do
+      Content.rebuild_identifier(module, entry)
+    rescue
+      exception ->
+        Repo.repo().query!("ROLLBACK TO SAVEPOINT brando_dependent_identifier", [])
+        Repo.repo().query!("RELEASE SAVEPOINT brando_dependent_identifier", [])
+        Logger.error("[DependentIdentifiers] Skipping #{inspect(module)} ##{entry.id}: #{Exception.message(exception)}")
+
+        :error
+    else
+      result ->
+        Repo.repo().query!("RELEASE SAVEPOINT brando_dependent_identifier", [])
+        result
+    end
   end
 end
