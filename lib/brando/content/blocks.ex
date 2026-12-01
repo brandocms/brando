@@ -1638,13 +1638,20 @@ defmodule Brando.Content.Blocks do
   `render_entry: true` says the save changed what its own blocks show and did
   not render them: a status change outside the form, for blocks that link to
   the entry itself (`get_entry`).
+
+  The cascade also rebuilds the identifiers that read the entry
+  (`Brando.Content.Identifier.Dependents`), unless `dependents: false` says
+  the write was such a rebuild: their paths are whole, so the entries that
+  read a rebuilt one were found from the entry saved.
   """
   def enqueue_entry_cascade(module, entry, identifier_id, opts \\ []) do
     render_entry? = Keyword.get(opts, :render_entry, false)
+    dependents? = Keyword.get(opts, :dependents, true)
 
     changeset =
       %{schema: to_string(module), entry_id: entry.id, identifier_id: identifier_id}
       |> then(&if(render_entry?, do: Map.put(&1, :render_entry, true), else: &1))
+      |> then(&if(dependents?, do: &1, else: Map.put(&1, :dependents, false)))
       |> Brando.Tenant.Job.attach()
       |> Brando.Worker.EntryCascade.new()
       |> Brando.Content.RenderRun.tag()
@@ -1656,6 +1663,7 @@ defmodule Brando.Content.Blocks do
       args
       |> Map.update("identifier_id", identifier_id, &(&1 || identifier_id))
       |> then(&if(render_entry?, do: Map.put(&1, "render_entry", true), else: &1))
+      |> then(&if(dependents?, do: Map.delete(&1, "dependents"), else: &1))
     end)
   end
 

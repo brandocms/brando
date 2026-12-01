@@ -246,6 +246,28 @@ at them, as `:entries` relations, the link picker and content transfer do.
 table: they are still built for selects, but entries of the schema cannot be
 picked in those places.
 
+A stored identifier follows the entries it reads. When an entry is saved
+with changes, a background job (`Brando.Worker.DependentIdentifiers` on the
+`default` queue) rebuilds the stored identifiers whose title or URL reads it,
+at any depth: renaming an artist renames the tracks named with
+`{@entry.album.artist.name}`, and a category's new slug gives entries with
+`absolute_url ~H"/{@entry.category.slug}/{@entry.slug}"` their new URL.
+Stored links to those entries, the blocks that show them and their search
+documents follow, as after their own save. Their old URLs get no redirect:
+the form offers one when an editor changes an entry's own address
+([permalink redirects](blueprint_traits.md#permalink-redirects)), and a
+background rebuild has no editor to confirm it.
+
+Two cases wait until the entry is saved again or
+`mix brando.identifiers.sync` runs:
+
+* a path through a to-many association, such as a parent named with its
+  children: a child that moves to another parent, or stops matching, is
+  found from the parent it now has, and the one it left keeps its identifier;
+* an entry edited inside another entry's form (a subform): the save is the
+  form entry's, so identifiers that read the edited entry directly stay as
+  they were.
+
 The fields the identifier shows are also the only required fields of a
 [draft](#drafts).
 

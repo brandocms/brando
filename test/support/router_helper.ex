@@ -441,6 +441,28 @@ defmodule BrandoAdmin.SavedElsewhereTest.ShelfFormLive do
   end
 end
 
+defmodule BrandoAdmin.DependentIdentifiersTest.DependentChapterFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.DependentIdentifiersTest.Chapter
+
+  alias BrandoAdmin.Components.Form
+
+  def render(assigns) do
+    ~H"""
+    <.live_component
+      module={Form}
+      id="chapter_form"
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+    >
+      <:header>Chapter</:header>
+    </.live_component>
+    """
+  end
+end
+
 defmodule BrandoAdmin.TransformerSaveTest.AlbumFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TransformerSaveTest.Album
@@ -669,6 +691,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/shelves/update/:entry_id", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :default
     live "/shelves/update/:entry_id/title-only", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :title_only
     live "/albums/update/:entry_id", BrandoAdmin.TransformerSaveTest.AlbumFormLive, :update
+    live "/chapters/update/:entry_id", BrandoAdmin.DependentIdentifiersTest.DependentChapterFormLive, :update
     live "/reels/create", BrandoAdmin.TransformerSaveTest.ReelFormLive, :create
     live "/reels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ReelFormLive, :update
     live "/showreels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ShowreelFormLive, :update

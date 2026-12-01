@@ -566,6 +566,15 @@ defmodule Brando.VillainTest do
             type: :has_many
           }
         ],
+        # Blocks that link to the entry itself (Identifier.DependentsTest)
+        "Elixir.Brando.DependentIdentifiersTest.Chapter": [
+          %Brando.Blueprint.Relations.Relation{
+            __identifier__: :blocks,
+            name: :blocks,
+            opts: %{module: :blocks},
+            type: :has_many
+          }
+        ],
         "Elixir.Brando.Pages.Fragment": [
           %Brando.Blueprint.Relations.Relation{
             __identifier__: :blocks,
