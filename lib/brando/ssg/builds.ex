@@ -406,12 +406,13 @@ defmodule Brando.SSG.Builds do
           {:ok, Site.t()}
           | {:error, Ecto.Changeset.t() | :forbidden | :not_static | :site_not_found | {:connection_not_recorded, term()}}
   def update_deploy_config(%Site{id: id} = site, attrs, user) do
-    DeployFiles.with_lock(site, fn ->
-      case Brando.Tenant.Registry.get_site(id) do
-        nil -> {:error, :site_not_found}
-        site -> if can_configure?(user, site), do: save_deploy_config(site, attrs), else: {:error, :forbidden}
-      end
-    end)
+    DeployFiles.with_lock(site, fn -> save_deploy_config(Brando.Tenant.Registry.get_site(id), attrs, user) end)
+  end
+
+  defp save_deploy_config(nil, _attrs, _user), do: {:error, :site_not_found}
+
+  defp save_deploy_config(site, attrs, user) do
+    if can_configure?(user, site), do: save_deploy_config(site, attrs), else: {:error, :forbidden}
   end
 
   defp save_deploy_config(%Site{delivery_mode: :static} = site, attrs) do
