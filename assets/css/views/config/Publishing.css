@@ -1,0 +1,309 @@
+/* Publishing (`BrandoAdmin.Sites.PublishingLive`): what is live beside the
+   new build form, then the builds, at most 1120px wide as Utilities. */
+.publishing-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 1120px;
+  padding: 38px 0 64px;
+  color: var(--brando-ink);
+  font-size: var(--brando-text-md);
+  line-height: 1.55;
+
+  *, *::before, *::after { box-sizing: border-box; }
+  h1, h2, h3, p, ul, dl, dd, fieldset, legend { margin: 0; padding: 0; }
+  h1, h2, h3 { font-weight: 500; letter-spacing: -.01em; text-transform: none; }
+  fieldset { border: 0; min-width: 0; }
+  pre { font-family: var(--brando-font-mono); font-size: var(--brando-text-xs); }
+  a:not(.btn) { color: var(--brando-accent); text-decoration: underline; text-underline-offset: 3px; }
+  :is(button, input, select, a):focus-visible { outline: 2px solid var(--brando-accent); outline-offset: 2px; }
+
+  .publishing-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+
+    h1 { font-size: var(--brando-text-6xl); line-height: 1.2; letter-spacing: -.025em; margin: 8px 0; }
+    p { color: var(--brando-muted); font-size: var(--brando-text-md); }
+  }
+
+  .publishing-heading-actions { display: flex; flex: none; gap: 8px; }
+
+  .publishing-eyebrow {
+    display: block;
+    color: var(--brando-muted);
+    font-size: var(--brando-text-2xs);
+    font-weight: 500;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    line-height: 1.5;
+  }
+
+  /* What the delivery setup lacks, what a deploy found on the target, and
+     the other lines about the screen as a whole */
+  .publishing-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--brando-attention-line);
+    border-radius: 8px;
+    background: var(--brando-attention);
+    color: var(--brando-attention-ink);
+    font-size: var(--brando-text-sm);
+    line-height: 1.55;
+
+    p { max-width: 80ch; }
+    strong { font-weight: 500; }
+    .btn { flex: none; }
+  }
+
+  .publishing-notice--quiet { border-color: var(--brando-line); background: var(--brando-surface-shaded); color: var(--brando-ink); }
+
+  /* Live now beside the new build form */
+  .publishing-top {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+    gap: 16px;
+  }
+
+  .publishing-card {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+    padding: 20px 24px;
+    border: 1px solid var(--brando-line);
+    border-radius: 8px;
+    background: var(--brando-surface);
+
+    h2 { font-size: var(--brando-text-lg); line-height: 1.3; }
+    > p { max-width: 60ch; color: var(--brando-muted); font-size: var(--brando-text-sm); line-height: 1.6; }
+  }
+
+  .publishing-card--work { background: var(--brando-surface-shaded); }
+
+  .publishing-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .publishing-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 24px;
+
+    > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    dt { color: var(--brando-muted); font-size: var(--brando-text-xs); }
+    dd { font-size: var(--brando-text-md); overflow-wrap: anywhere; }
+    dd strong { font-weight: 500; }
+    dd small { display: block; color: var(--brando-muted); font-size: var(--brando-text-sm); }
+  }
+
+  .publishing-time { font-family: var(--brando-font-mono); font-size: var(--brando-text-xs); }
+
+  /* The new build form: parent gaps own its spacing */
+  .publishing-form {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .publishing-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .publishing-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+
+    > label, > legend { font-size: var(--brando-text-sm); font-weight: 500; }
+    > legend { margin-bottom: 6px; }
+    em { font-style: normal; font-weight: 400; color: var(--brando-muted); }
+  }
+
+  .publishing-input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+    padding: 0 14px;
+    font: var(--brando-text-md)/20px var(--brando-font-sans);
+    color: var(--brando-ink);
+    border: 1px solid var(--brando-input-border);
+    border-radius: var(--brando-input-radius);
+    box-shadow: var(--brando-input-shadow);
+    background: var(--brando-surface);
+    text-overflow: ellipsis;
+
+    &::placeholder { color: var(--brando-faint); }
+    &:focus-visible { border-color: var(--brando-accent); box-shadow: var(--brando-input-focus-shadow); }
+  }
+
+  .publishing-radios {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+  }
+
+  .publishing-radios label,
+  .publishing-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: var(--brando-text-sm);
+    line-height: 1.5;
+    cursor: pointer;
+
+    input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; }
+    input:disabled + span { color: var(--brando-muted); }
+  }
+
+  .publishing-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: auto;
+    padding-top: 4px;
+  }
+
+  .publishing-section-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 12px;
+
+    h2 { display: flex; align-items: center; gap: 8px; font-size: var(--brando-text-2xl); line-height: 1.3; }
+    p { max-width: 72ch; color: var(--brando-muted); font-size: var(--brando-text-sm); }
+  }
+
+  .publishing-builds {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+
+    > .publishing-section-head { margin-bottom: 0; }
+  }
+
+  /* One bordered list: a row per build on the heading row's columns
+     (subgrid, so the actions' width is the widest row's), and the build's
+     log and failed pages under it */
+  .publishing-list {
+    display: grid;
+    grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(190px, auto);
+    column-gap: 16px;
+    border: 1px solid var(--brando-line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--brando-surface);
+    font-size: var(--brando-text-sm);
+
+    thead, tbody, tr {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+
+    tbody { border-top: 1px solid var(--brando-line); }
+
+    tr {
+      align-items: center;
+      padding: 12px 20px;
+    }
+
+    th, td { min-width: 0; padding: 0; border: 0; text-align: left; font-weight: 400; }
+    thead tr { padding: 8px 20px; background: var(--brando-surface-shaded); }
+    th { color: var(--brando-muted); font-size: var(--brando-text-xs); }
+    th:last-child { text-align: right; }
+    small { display: block; margin-top: 2px; color: var(--brando-muted); font-size: var(--brando-text-xs); }
+  }
+
+  .publishing-build {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+
+    strong { font-size: var(--brando-text-lg); font-weight: 500; }
+    span { overflow: hidden; color: var(--brando-muted); text-overflow: ellipsis; white-space: nowrap; }
+  }
+
+  .publishing-list .publishing-pages-failed { color: var(--brando-error-ink); }
+  .publishing-build-work { margin-top: 4px; }
+
+  .publishing-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Empty until a panel is opened */
+  .publishing-list tr.publishing-build-more {
+    display: block;
+    padding: 0;
+
+    td { display: block; }
+  }
+
+  .publishing-panel {
+    max-height: 320px;
+    margin: 0 20px 16px;
+    padding: 12px 14px;
+    overflow: auto;
+    border: 1px solid var(--brando-line);
+    border-radius: 8px;
+    background: var(--brando-surface-shaded);
+    font-size: var(--brando-text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  ul.publishing-panel { list-style: none; white-space: normal; font-family: var(--brando-font-mono); }
+  .publishing-panel[hidden] { display: none; }
+
+  /* The cards stack; each build is a block with its actions under it */
+  @media (max-width: 900px) {
+    .publishing-top, .publishing-fields { grid-template-columns: 1fr; }
+    .publishing-radios { flex-direction: column; }
+    .publishing-list, .publishing-list tbody { display: block; }
+    .publishing-list { position: relative; }
+    /* Out of sight, still read out with the cells */
+    .publishing-list thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .publishing-list tbody:first-of-type { border-top: 0; }
+
+    .publishing-list tr {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 16px;
+      padding: 14px 16px;
+    }
+
+    .publishing-list td.publishing-build,
+    .publishing-list td.publishing-row-actions { grid-column: 1 / -1; }
+
+    .publishing-row-actions { justify-content: flex-start; padding-top: 6px; }
+    .publishing-panel { margin: 0 16px 16px; }
+  }
+
+  @media (max-width: 600px) {
+    .publishing-heading { flex-direction: column; align-items: flex-start; }
+    .publishing-notice { flex-direction: column; align-items: flex-start; }
+  }
+}

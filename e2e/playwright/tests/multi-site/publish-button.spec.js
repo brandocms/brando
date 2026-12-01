@@ -37,6 +37,8 @@ test('publishes the changes from the panel, and says published', async ({ page }
   await expect(page).toHaveURL(/\/admin\/config\/publishing/)
   await syncLV(page)
   // The build it made is the deployed one
-  await expect(page.locator('tr[id^="ssg-build-"]')).toHaveCount(1)
-  await expect(page.locator('tr[id^="ssg-build-"] .badge-dot')).toHaveCount(1)
+  await expect(page.locator('tbody[id^="ssg-build-"]')).toHaveCount(1)
+  await expect(page.locator('tbody[id^="ssg-build-"] .badge-dot')).toHaveCount(1)
+  // and Live now says so
+  await expect(page.locator('#publishing-live dl')).toBeVisible()
 })

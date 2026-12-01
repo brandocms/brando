@@ -1,0 +1,1 @@
+- Publishing shows what is live now (the build, when it was deployed, its content's environment and the site's address) beside one New build form, built now or at a set time with a note either way, and lists the builds in editors' words: Live, Earlier, Files removed, Pages and Content from.

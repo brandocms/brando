@@ -2438,6 +2438,28 @@ Publishing screen's header and the site's Delivery section under **Sites**
 open. It works on the site the admin is working in; the button under Sites
 switches to that site first.
 
+The screen has three parts:
+
+- **Live now**: the deployed build, its note, when it was deployed, the
+  environment its content came from and the address the live site is linked
+  by (the delivery setup's **Public URL**, else the live environment's
+  domain), with **Open site**. Before the first deploy it says that nothing
+  is live yet.
+- **New build**: **When** (**Now**, or **At a set time** with a date and
+  time), the environment the content comes from, an optional note, kept for a
+  scheduled build too, and **Deploy when the build succeeds**, shown with a
+  deploy target and preset from the site's automatic deployment. **At a set
+  time** is for those who may schedule as well as build.
+- **Builds**, newest first: each build's version and note, its environment,
+  its pages (built of the total, and how many failed), its state and when it
+  was made. The states are **Queued** (with **Starts** and the time for a
+  build waiting for its set time), **Building**, **Ready**, **Live**,
+  **Failed** and **Earlier** (a build deployed before the live one), with
+  **Files removed** once retention has deleted a build's files. The row's
+  actions are **Preview**, **Deploy** on a ready build (the main action on
+  the newest one), **Roll back** on an earlier one, **Failed pages**, and
+  **Log** for those who may configure.
+
 Who may do what, with capabilities on: **Build**, **Schedule** and **Deploy**
 on Builds & deployments make builds, schedule them, and deploy and roll them
 back; **Configure** opens the delivery setup (see
@@ -2541,14 +2563,15 @@ The options:
 
 - **The host is Apache or LiteSpeed**, for rsync
   ([Apache and LiteSpeed targets](#apache-and-litespeed-targets));
-- **Public URL**, optional: the address the live site is linked by, next to
-  the deployed build (**Open site**). A build keeps the one saved when it was
-  made; with none, the link takes the live environment's domain, over
-  `https` (with the admin's scheme and port for a site this installation
-  serves), and without a domain there is no link;
+- **Public URL**, optional: the address the live site is linked by, in
+  Publishing's **Live now** (**Address** and **Open site**). A build keeps
+  the one saved when it was made; with none, the link takes the live
+  environment's domain, over `https` (with the admin's scheme and port for a
+  site this installation serves), and without a domain there is no link;
 - **Deploy new builds automatically**, offered once the site has a strategy
-  and a target (a build never deploys without one), the default for **Build
-  now** and scheduled builds;
+  and a target (a build never deploys without one), the default of **Deploy
+  when the build succeeds** in Publishing's **New build**, now or at a set
+  time;
 - **Builds to keep**, from 1 through 100 (10 by default): after each build,
   that many of the newest builds keep their files, and the deployed build
   always does. An older build stays in the list without its files, and can no

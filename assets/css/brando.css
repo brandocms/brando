@@ -134,6 +134,7 @@
 @import "./views/config/SEO.css";
 @import "./views/config/Utils.css";
 @import "./views/config/DeliverySetup.css";
+@import "./views/config/Publishing.css";
 @import "./views/config/StaleBlocks.css";
 @import "./views/config/Activity.css";
 @import "./views/config/Integrations.css";

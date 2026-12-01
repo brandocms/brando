@@ -58,11 +58,6 @@ msgstr "%{browser} på %{system}"
 msgid "%{built} of %{total} pages built"
 msgstr "%{built} av %{total} sider bygget"
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "%{built}/%{total} built"
-msgstr "%{built}/%{total} bygget"
-
 #: lib/brando/content/module.ex
 #, elixir-autogen, elixir-format
 msgid "%{child} has no ref %{ref}"
@@ -169,7 +164,6 @@ msgstr[0] "%{count} botforsøk"
 msgstr[1] "%{count} botforsøk"
 
 #: lib/brando_admin/live/sites/asset_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} build"
 msgid_plural "%{count} builds"
@@ -794,6 +788,13 @@ msgstr "%{count} ord"
 msgid "%{day}: %{requests} requests"
 msgstr "%{day}: %{requests} forespørsler"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{done} of %{count} page"
+msgid_plural "%{done} of %{count} pages"
+msgstr[0] "%{done} av %{count} side"
+msgstr[1] "%{done} av %{count} sider"
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
@@ -1334,6 +1335,11 @@ msgstr "(neste)"
 #, elixir-autogen, elixir-format
 msgid "(no description — the site fallback is shown)"
 msgstr "(ingen beskrivelse — nettstedets standardbeskrivelse vises)"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "(optional)"
+msgstr "(valgfritt)"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -2705,6 +2711,11 @@ msgstr "La til Figma-tilgangstokenet"
 msgid "Adding…"
 msgstr "Legger til…"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Address"
+msgstr "Adresse"
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Adds 1 module"
@@ -3590,11 +3601,6 @@ msgstr "Arkivet ble gjenopprettet som %{name}."
 msgid "Archive the current live environment and promote %{name}?"
 msgstr "Arkivere gjeldende live-miljø og forfremme %{name}?"
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Archived"
-msgstr "Arkivert"
-
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgctxt "site status"
@@ -3640,11 +3646,6 @@ msgstr "Rundt 155 tegn. Lengre beskrivelser kuttes i søkeresultatene."
 #, elixir-autogen, elixir-format
 msgid "Article"
 msgstr "Artikkel"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Artifacts are stored outside the OTP release and survive blue/green switches."
-msgstr "Artefakter lagres utenfor OTP-utgivelsen og overlever blå/grønn-bytter."
 
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
@@ -3734,6 +3735,11 @@ msgstr "Assistent"
 #, elixir-autogen, elixir-format
 msgid "Assistant guidance"
 msgstr "Veiledning for assistenten"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "At a set time"
+msgstr "På et bestemt tidspunkt"
 
 #: lib/brando_admin/live/images/alt_text_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -4282,6 +4288,7 @@ msgid "Browse this location"
 msgstr "Bla gjennom denne mappen"
 
 #: lib/brando_admin/live/sites/asset_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-format, elixir-autogen
 msgid "Build"
@@ -4298,7 +4305,6 @@ msgid "Build %{version} is ready"
 msgstr "Bygg %{version} er klart"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Build and preview only"
 msgstr "Kun bygg og forhåndsvisning"
@@ -4307,11 +4313,6 @@ msgstr "Kun bygg og forhåndsvisning"
 #, elixir-autogen, elixir-format
 msgid "Build failed — see Publishing"
 msgstr "Bygging feilet – se Publisering"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Build history"
-msgstr "Bygghistorikk"
 
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
@@ -4333,6 +4334,11 @@ msgstr "Bygg nå"
 msgid "Build queued"
 msgstr "Bygging satt i kø"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Build the site, preview a build and deploy it."
+msgstr "Bygg nettstedet, forhåndsvis et bygg og publiser det."
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Build with AI"
@@ -4342,11 +4348,6 @@ msgstr "Bygg med KI"
 #, elixir-autogen, elixir-format
 msgid "Build your gallery"
 msgstr "Bygg galleriet ditt"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Build, preview, deploy, and roll back versioned static artifacts"
-msgstr "Bygg, forhåndsvis, publiser og rull tilbake versjonerte statiske artefakter"
 
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -4364,6 +4365,11 @@ msgstr "Byggeklosser"
 #, elixir-autogen, elixir-format
 msgid "Building static version %{version}"
 msgstr "Bygger statisk versjon %{version}"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Builds"
+msgstr "Bygg"
 
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -5595,6 +5601,7 @@ msgstr "Konfigurasjonsmål"
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/menu.ex
@@ -5946,8 +5953,8 @@ msgstr "Standardverdier for innhold"
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Content environment"
-msgstr "Innholdsmiljø"
+msgid "Content from"
+msgstr "Innhold fra"
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
@@ -6873,6 +6880,11 @@ msgstr "Dato"
 msgid "Date & time"
 msgstr "Dato og klokkeslett"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time"
+msgstr "Dato og tid"
+
 #: lib/brando_admin/components/form/input/render_var.ex
 #, elixir-autogen, elixir-format
 msgid "Datetime"
@@ -7353,16 +7365,6 @@ msgstr "Publiser"
 msgid "Deploy %{version}?"
 msgstr "Publisere %{version}?"
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploy automatically"
-msgstr "Publiser automatisk"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploy automatically after a successful build"
-msgstr "Publiser automatisk etter et vellykket bygg"
-
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploy new builds automatically"
@@ -7385,8 +7387,8 @@ msgstr "Ta konfigurasjonen i bruk først etter at du har gjennomgått gruppene, 
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Deploy via %{strategy} to %{target}"
-msgstr "Publiser via %{strategy} til %{target}"
+msgid "Deploy when the build succeeds"
+msgstr "Publiser når bygget lykkes"
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
@@ -7433,11 +7435,6 @@ msgstr "Publiseringer avviser denne leveringen på denne installasjonen."
 #, elixir-autogen, elixir-format
 msgid "Deploys to"
 msgstr "Publiseres til"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploys via %{strategy}"
-msgstr "Publiseres med %{strategy}"
 
 #: lib/brando_admin/live/images/alt_text_live.ex
 #, elixir-autogen, elixir-format
@@ -8180,6 +8177,11 @@ msgstr "Hvert steg trenger det før. Publisering virker når alle fem er gjort."
 msgid "Each user decides for themselves."
 msgstr "Hver bruker bestemmer selv."
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Earlier"
+msgstr "Tidligere"
+
 #: lib/brando_admin/components/content/list/row.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/subform.ex
@@ -8797,7 +8799,6 @@ msgstr "Oppføring gjengitt på nytt"
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr "Miljø"
@@ -9214,11 +9215,6 @@ msgstr "Facebook, LinkedIn"
 msgid "Failed"
 msgstr "Mislyktes"
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Failed URLs"
-msgstr "Adresser som feilet"
-
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Failed attempt"
@@ -9228,6 +9224,11 @@ msgstr "Mislykket forsøk"
 #, elixir-autogen, elixir-format
 msgid "Failed jobs"
 msgstr "Feilede jobber"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Failed pages"
+msgstr "Sider som feilet"
 
 #: lib/brando/ai.ex
 #, elixir-autogen, elixir-format
@@ -9479,6 +9480,11 @@ msgstr "Filer som passer til «%{query}»"
 #, elixir-autogen, elixir-format
 msgid "Files on the target"
 msgstr "Filer på målet"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Files removed"
+msgstr "Filene er slettet"
 
 #: lib/brando/forms/messages.ex
 #, elixir-autogen, elixir-format
@@ -11993,6 +11999,7 @@ msgstr "Lister opp hva målet inneholder, så den første publiseringen bare sle
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Live"
 msgstr "Live"
@@ -12001,6 +12008,11 @@ msgstr "Live"
 #, elixir-autogen, elixir-format
 msgid "Live Preview could not render this entry. The server log has the details."
 msgstr "Live Preview kunne ikke vise denne oppføringen. Detaljene står i serverloggen."
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live now"
+msgstr "Live nå"
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -13280,6 +13292,11 @@ msgstr "Ny %{type}"
 msgid "New blocks start with this HTML. Only superusers see and change it."
 msgstr "Nye blokker starter med denne HTML-en. Bare superbrukere ser og endrer den."
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "New build"
+msgstr "Nytt bygg"
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "New conversation"
@@ -13571,11 +13588,6 @@ msgstr "Ingen levering er valgt ennå"
 #, elixir-autogen, elixir-format
 msgid "No delivery is chosen yet."
 msgstr "Ingen levering er valgt ennå."
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "No deployment target configured; builds and previews remain available."
-msgstr "Ingen publiseringsmål er konfigurert; bygg og forhåndsvisninger er fortsatt tilgjengelige."
 
 #: lib/brando_admin/components/authorization_tools.ex
 #: lib/brando_admin/components/form/module_props.ex
@@ -14589,12 +14601,12 @@ msgstr "Ikke besøkt"
 
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/live/sites/environment_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Note"
 msgstr "Notat"
 
 #: lib/brando_admin/live/sites/environment_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Note (optional)"
 msgstr "Notat (valgfritt)"
@@ -14702,6 +14714,11 @@ msgstr "Ingenting er skjult."
 #, elixir-autogen, elixir-format
 msgid "Nothing in this apply can be reverted without a migration. Keep it instead."
 msgstr "Ingenting av endringene kan tilbakestilles uten en migrering. Behold dem i stedet."
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing is live yet. Build the site, preview the build, then deploy it."
+msgstr "Ingenting er live ennå. Bygg nettstedet, forhåndsvis bygget og publiser det."
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -14932,6 +14949,7 @@ msgstr "Varsler vises her når de sendes, eller når du sender en test."
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Now"
 msgstr "Nå"
@@ -15674,6 +15692,7 @@ msgstr "Forhåndsvisning av %{title}"
 
 #: lib/brando_admin/components/content/list.ex
 #: lib/brando_admin/live/search_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Pages"
@@ -16234,6 +16253,11 @@ msgstr "Tilstedeværelse"
 msgid "Preview"
 msgstr "Forhåndsvisning"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Preview a build before it goes live. Deploy puts a ready build live; Roll back returns to an earlier one."
+msgstr "Forhåndsvis et bygg før det går live. Publiser gjør et klart bygg live; Rull tilbake går tilbake til et tidligere."
+
 #: lib/brando_admin/components/form/input/blocks/markdown_source_block.ex
 #, elixir-autogen, elixir-format
 msgid "Preview a version"
@@ -16372,11 +16396,6 @@ msgstr "Prosesserer. Vennligst vent…"
 #, elixir-autogen, elixir-format
 msgid "Processing…"
 msgstr "Prosesserer…"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Progress"
-msgstr "Fremdrift"
 
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
@@ -19014,11 +19033,6 @@ msgstr "Forespørsler fra skannere: kjente angrepsstier, og URL-er som oftest bl
 msgid "Schedule"
 msgstr "Legg i kø"
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Schedule a build"
-msgstr "Planlegg et bygg"
-
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Schedule copy"
@@ -19091,6 +19105,11 @@ msgstr "Planlagt versjon for publisering"
 #, elixir-autogen, elixir-format
 msgid "Scheduled static build %{version}"
 msgstr "Planla statisk bygg %{version}"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduling…"
+msgstr "Planlegger …"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -19688,21 +19707,10 @@ msgid "Served"
 msgstr "Betjenes"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Served by this installation"
 msgstr "Levert av denne installasjonen"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Served by this installation on %{domain}."
-msgstr "Levert av denne installasjonen på %{domain}."
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Served by this installation once the live environment has a domain."
-msgstr "Levert av denne installasjonen når live-miljøet har et domene."
 
 #: lib/brando_admin/components/form/meta_previews.ex
 #, elixir-autogen, elixir-format
@@ -20581,6 +20589,11 @@ msgstr "Starter Live Preview..."
 msgid "Starting content"
 msgstr "Startinnhold"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Starts %{time}"
+msgstr "Starter %{time}"
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
@@ -20621,11 +20634,6 @@ msgstr "Statisk bygg %{version} er klart, men publiseringen mislyktes"
 #, elixir-autogen, elixir-format
 msgid "Static build %{version} was cancelled"
 msgstr "Statisk bygg %{version} ble avbrutt"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Static delivery"
-msgstr "Statisk levering"
 
 #: lib/brando_admin/components/content/select_identifier.ex
 #: lib/brando_admin/components/form/entry_header.ex
@@ -21562,6 +21570,11 @@ msgstr "Blueprinten kobler ikke noe bilde. En utvikler kan legge til et med felt
 #, elixir-autogen, elixir-format
 msgid "The build failed"
 msgstr "Bygget mislyktes"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The build was not queued: the form changed as it was sent. Send it again."
+msgstr "Bygget ble ikke lagt i kø: skjemaet endret seg mens det ble sendt. Send det på nytt."
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -25061,7 +25074,6 @@ msgid "Verifying %{done} of %{total} entries"
 msgstr "Verifiserer %{done} av %{total} oppføringer"
 
 #: lib/brando_admin/live/ai/assistant_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Version"
 msgstr "Versjon"
@@ -25544,6 +25556,11 @@ msgstr "Dette blir publisert"
 #, elixir-autogen, elixir-format
 msgid "What you sent"
 msgstr "Det du sendte"
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "When"
+msgstr "Når"
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -26351,11 +26368,6 @@ msgstr "og legger til %{count}"
 #, elixir-autogen, elixir-format
 msgid "another leftover in this block is moved into %{key}"
 msgstr "noe annet som er til overs i denne blokken, flyttes til %{key}"
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "artifact pruned"
-msgstr "artefakt slettet"
 
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
