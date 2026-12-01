@@ -134,7 +134,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
                   <option
                     :for={environment <- @environments}
                     value={environment.id}
-                    selected={"#{environment.id}" == @build_params["environment_id"]}
+                    selected={"#{environment.id}" == chosen_environment(@build_params, @environments)}
                   >
                     {environment.name}{if environment.live, do: " • live", else: ""}
                   </option>
@@ -463,13 +463,13 @@ defmodule BrandoAdmin.Sites.PublishingLive do
     {:noreply, put_build_params(socket, params)}
   end
 
-  # Sent before the reply to At a set time changed the form's event: the
-  # editor meant it for later, so it builds nothing now
-  def handle_event("request_build", %{"build" => %{"when" => "later"} = params}, socket) do
-    socket
-    |> put_build_params(params)
-    |> toast_error(gettext("The build was not queued: the form changed to At a set time as it was sent. Send it again."))
-  end
+  # Sent before the reply to a change of When gave the form its other event:
+  # the editor meant the other one, so nothing is queued
+  def handle_event("request_build", %{"build" => %{"when" => "later"} = params}, socket),
+    do: sent_while_changing(socket, params)
+
+  def handle_event("schedule_build", %{"build" => %{"when" => "now"} = params}, socket),
+    do: sent_while_changing(socket, params)
 
   def handle_event("request_build", %{"build" => params}, socket) do
     queue_build(socket, params, nil)
@@ -544,6 +544,19 @@ defmodule BrandoAdmin.Sites.PublishingLive do
       {:error, reason} when reason in @set_up_by_configure -> toast_error(socket, set_up_by_configure(reason))
       _error -> toast_error(socket, gettext("Could not queue the static build."))
     end
+  end
+
+  defp sent_while_changing(socket, params) do
+    socket
+    |> put_build_params(params)
+    |> toast_error(gettext("The build was not queued: the form changed as it was sent. Send it again."))
+  end
+
+  # One option is always marked: a select drawn again with none marked shows
+  # no environment, and being required it then stops the form
+  defp chosen_environment(params, environments) do
+    ids = Enum.map(environments, &"#{&1.id}")
+    if params["environment_id"] in ids, do: params["environment_id"], else: List.first(ids)
   end
 
   # What the editor entered, kept for when the form is drawn again (LiveView

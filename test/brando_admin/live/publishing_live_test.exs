@@ -172,6 +172,36 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert has_element?(view, ~s(#build-note[value="Friday"]))
   end
 
+  test "a build for now sent as a scheduled one schedules nothing and keeps the form at Now", context do
+    put_test_env(:ssg_builder, Builder)
+    Brando.endpoint().subscribe("user:#{context.current_user.id}")
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    view |> form("#build-static-site", build: %{when: "later"}) |> render_change()
+
+    render_submit(view, "schedule_build", %{
+      "build" => %{
+        "when" => "now",
+        "environment_id" => "#{context.environment.id}",
+        "scheduled_at" => "2099-01-01T09:00",
+        "note" => "Today"
+      }
+    })
+
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error}}
+    assert Builds.list_builds(context.site) == []
+    assert has_element?(view, ~s(#build-static-site[phx-submit="request_build"]))
+    assert has_element?(view, ~s(#build-note[value="Today"]))
+  end
+
+  # A select drawn again with no option marked shows none, and is required
+  test "Content from always has an environment chosen, also before the form is touched", context do
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    assert has_element?(view, "#build-environment option[selected]")
+
+    send(view.pid, {:ssg_build_updated, nil})
+    assert has_element?(view, "#build-environment option[selected]")
+  end
+
   test "Schedule, like Build now, is disabled while the form is sent", context do
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
     assert has_element?(view, "#build-static-site button[type=submit][phx-disable-with]")

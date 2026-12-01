@@ -21573,8 +21573,8 @@ msgstr "Bygget mislyktes"
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "The build was not queued: the form changed to At a set time as it was sent. Send it again."
-msgstr "Bygget ble ikke lagt i kø: skjemaet byttet til «På et bestemt tidspunkt» mens det ble sendt. Send det på nytt."
+msgid "The build was not queued: the form changed as it was sent. Send it again."
+msgstr "Bygget ble ikke lagt i kø: skjemaet endret seg mens det ble sendt. Send det på nytt."
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
