@@ -319,9 +319,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
         <td>{@build.environment_name}</td>
         <td class="publishing-pages">
           <span :if={pages?(@build)}>
-            {ngettext("%{done} of %{count} page", "%{done} of %{count} pages", @build.url_count,
-              done: @build.processed_urls
-            )}
+            {ngettext("%{done} of %{count} page", "%{done} of %{count} pages", @build.url_count, done: @build.processed_urls)}
           </span>
           <small :if={failed_urls?(@build)} class="publishing-pages-failed">
             {gettext("%{count} failed", count: length(@build.failed_urls))}
