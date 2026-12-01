@@ -21571,6 +21571,11 @@ msgstr ""
 msgid "The build failed"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The build was not queued: the form changed to At a set time as it was sent. Send it again."
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "The changes are saved. Pages are re-rendered in the background."

@@ -108,6 +108,70 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert BrandoAdmin.Dates.short(build.scheduled_at) == BrandoAdmin.Dates.short(at)
   end
 
+  # LiveView keeps only the focused field's value when the form is drawn again
+  test "the New build form keeps what the editor entered through a switch of When and a build update", context do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, _site} = Registry.update_site(context.site, %{deploy_config: %{auto_deploy: true}})
+    {:ok, staging} = Registry.create_environment(context.site, %{name: "Staging", key: "staging", live: false})
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    assert has_element?(view, ~s|#build-static-site input[name="build[auto_deploy]"][value=true][checked]|)
+
+    entered = %{"environment_id" => "#{staging.id}", "note" => "Held back", "auto_deploy" => "false"}
+    form = element(view, "#build-static-site")
+    render_change(form, %{"build" => Map.put(entered, "when", "now")})
+    render_change(form, %{"build" => Map.put(entered, "when", "later")})
+
+    kept = fn ->
+      assert has_element?(view, ~s(#build-note[value="Held back"]))
+      assert has_element?(view, ~s(#build-environment option[value="#{staging.id}"][selected]))
+      refute has_element?(view, ~s|#build-static-site input[name="build[auto_deploy]"][value=true][checked]|)
+    end
+
+    kept.()
+    assert has_element?(view, "#build-scheduled-at")
+
+    friday = Brando.timezone() |> DateTime.now!() |> DateTime.add(4, :day) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+    entered = Map.put(entered, "scheduled_at", friday)
+    render_change(form, %{"build" => Map.put(entered, "when", "later")})
+    render_change(form, %{"build" => entered |> Map.delete("scheduled_at") |> Map.put("when", "now")})
+    refute has_element?(view, "#build-scheduled-at")
+    render_change(form, %{"build" => entered |> Map.delete("scheduled_at") |> Map.put("when", "later")})
+    assert has_element?(view, ~s(#build-scheduled-at[value="#{friday}"]))
+
+    {:ok, other} = Builds.request_build(context.site, context.environment, [])
+    send(view.pid, {:ssg_build_updated, other})
+    kept.()
+    assert has_element?(view, ~s(#build-scheduled-at[value="#{friday}"]))
+
+    render_submit(form, %{"build" => Map.put(entered, "when", "later")})
+    assert [%{note: "Held back", auto_deploy: false} = scheduled, _other] = Builds.list_builds(context.site)
+    assert scheduled.environment_id == staging.id
+
+    # Sent, the form starts over
+    refute has_element?(view, "#build-scheduled-at")
+    refute has_element?(view, ~s(#build-note[value="Held back"]))
+    refute has_element?(view, ~s(#build-environment option[value="#{staging.id}"][selected]))
+    assert has_element?(view, ~s|#build-static-site input[name="build[auto_deploy]"][value=true][checked]|)
+  end
+
+  # The submit event changes with the reply to When: sent before it, the form
+  # names the one and is sent as the other
+  test "a build for later sent as a build now builds nothing and keeps the form at a set time", context do
+    put_test_env(:ssg_builder, Builder)
+    Brando.endpoint().subscribe("user:#{context.current_user.id}")
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+
+    render_submit(view, "request_build", %{
+      "build" => %{"when" => "later", "environment_id" => "#{context.environment.id}", "note" => "Friday"}
+    })
+
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error}}
+    assert Builds.list_builds(context.site) == []
+    assert has_element?(view, ~s(#build-static-site[phx-submit="schedule_build"]))
+    assert has_element?(view, "#build-scheduled-at")
+    assert has_element?(view, ~s(#build-note[value="Friday"]))
+  end
+
   test "Schedule, like Build now, is disabled while the form is sent", context do
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
     assert has_element?(view, "#build-static-site button[type=submit][phx-disable-with]")
@@ -598,9 +662,12 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert has_element?(view, ~s(#build-static-site[phx-submit="request_build"]))
 
       render_submit(view, "schedule_build", params)
-      # The form sent as a build now builds now
+      # Sent as a build now, a build for later builds nothing either
       render_submit(view, "request_build", params)
+      assert Builds.list_builds(context.site) == []
+      refute has_element?(view, "#build-scheduled-at")
 
+      render_submit(view, "request_build", %{"build" => %{params["build"] | "when" => "now"}})
       assert [%{scheduled_at: nil}] = Builds.list_builds(context.site)
     end
 

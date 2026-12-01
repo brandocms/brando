@@ -47,6 +47,8 @@ defmodule BrandoAdmin.Sites.PublishingLive do
          |> assign(:site, site)
          |> assign(:admin_uri, socket.host_uri)
          |> assign(:scheduled?, false)
+         |> assign(:build_params, %{})
+         |> assign(:default_scheduled_at, nil)
          |> assign_authority()
          |> refresh()}
 
@@ -121,7 +123,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
                 class="publishing-input"
                 type="datetime-local"
                 name="build[scheduled_at]"
-                value={@default_scheduled_at}
+                value={@build_params["scheduled_at"]}
                 required
               />
             </div>
@@ -129,7 +131,11 @@ defmodule BrandoAdmin.Sites.PublishingLive do
               <div class="publishing-field">
                 <label for="build-environment">{gettext("Content from")}</label>
                 <select id="build-environment" class="admin-select" name="build[environment_id]" required>
-                  <option :for={environment <- @environments} value={environment.id}>
+                  <option
+                    :for={environment <- @environments}
+                    value={environment.id}
+                    selected={"#{environment.id}" == @build_params["environment_id"]}
+                  >
                     {environment.name}{if environment.live, do: " • live", else: ""}
                   </option>
                 </select>
@@ -140,16 +146,22 @@ defmodule BrandoAdmin.Sites.PublishingLive do
                   id="build-note"
                   class="publishing-input"
                   name="build[note]"
+                  value={@build_params["note"]}
                   placeholder={gettext("Homepage campaign update")}
                 />
               </div>
             </div>
             <label :if={deploy_configured?(@site)} class="publishing-check">
+              <%!-- Sent unticked too, so the form keeps the editor's choice --%>
+              <input type="hidden" name="build[auto_deploy]" value="false" />
               <input
                 type="checkbox"
                 name="build[auto_deploy]"
                 value="true"
-                checked={auto_deploy?(@site) && BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
+                checked={
+                  Map.get(@build_params, "auto_deploy", "#{auto_deploy?(@site)}") == "true" &&
+                    BrandoAdmin.Authorization.allowed?(:deploy, :publishing)
+                }
                 disabled={!BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
               />
               <span>{gettext("Deploy when the build succeeds")}</span>
@@ -450,15 +462,15 @@ defmodule BrandoAdmin.Sites.PublishingLive do
   # "Now" or "At a set time": the form submits as the one or the other, so
   # scheduling is refused by its own permission however the form is sent
   def handle_event("change_build", %{"build" => params}, socket) do
-    scheduled? = socket.assigns.can_schedule? and params["when"] == "later"
+    {:noreply, put_build_params(socket, params)}
+  end
 
-    # The time field opens at ten minutes from now, not from when the screen opened
-    socket =
-      if scheduled? and not socket.assigns.scheduled?,
-        do: assign(socket, :default_scheduled_at, default_scheduled_at()),
-        else: socket
-
-    {:noreply, assign(socket, :scheduled?, scheduled?)}
+  # Sent before the reply to At a set time changed the form's event: the
+  # editor meant it for later, so it builds nothing now
+  def handle_event("request_build", %{"build" => %{"when" => "later"} = params}, socket) do
+    socket
+    |> put_build_params(params)
+    |> toast_error(gettext("The build was not queued: the form changed to At a set time as it was sent. Send it again."))
   end
 
   def handle_event("request_build", %{"build" => params}, socket) do
@@ -528,12 +540,33 @@ defmodule BrandoAdmin.Sites.PublishingLive do
            ) do
       # An immediate build reports on its row (BrandoAdmin.Work); a scheduled one waits
       if scheduled_at, do: send(self(), {:toast, gettext("Scheduled static build %{version}", version: build.version)})
-      {:noreply, refresh(socket)}
+      {:noreply, socket |> assign(build_params: %{}, scheduled?: false) |> refresh()}
     else
       {:error, :site_not_found} -> {:noreply, redirect(socket, to: "/admin")}
       {:error, reason} when reason in @set_up_by_configure -> toast_error(socket, set_up_by_configure(reason))
       _error -> toast_error(socket, gettext("Could not queue the static build."))
     end
+  end
+
+  # What the editor entered, kept for when the form is drawn again (LiveView
+  # keeps only the focused field's value). A field the form does not show
+  # keeps its value, so the time set is there when At a set time comes back.
+  defp put_build_params(socket, params) do
+    params = Map.merge(socket.assigns.build_params, params)
+    scheduled? = socket.assigns.can_schedule? and params["when"] == "later"
+
+    # The time field opens at ten minutes from now, not from when the screen
+    # opened, until the editor sets a time
+    {params, default} =
+      if scheduled? and not socket.assigns.scheduled? and
+           params["scheduled_at"] in [nil, socket.assigns.default_scheduled_at] do
+        default = default_scheduled_at()
+        {Map.put(params, "scheduled_at", default), default}
+      else
+        {params, socket.assigns.default_scheduled_at}
+      end
+
+    assign(socket, build_params: params, scheduled?: scheduled?, default_scheduled_at: default)
   end
 
   defp environment(socket, id) when is_binary(id) do
