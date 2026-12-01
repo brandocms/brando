@@ -1814,6 +1814,11 @@ msgstr "En kopi av kilden i oversettelsesgruppen, ikke publisert. Tekstene er me
 msgid "A date and time value"
 msgstr "En dato og et klokkeslett"
 
+#: lib/brando_admin/components/form/module_props.ex
+#, elixir-autogen, elixir-format
+msgid "A date value"
+msgstr "En dato"
+
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "A date, picked from a calendar"
@@ -6871,6 +6876,8 @@ msgid "Datasource"
 msgstr "Datakilde"
 
 #: lib/brando_admin/components/form/input/form_fields.ex
+#: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "Date"
 msgstr "Dato"

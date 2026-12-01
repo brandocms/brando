@@ -679,6 +679,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp control_value(:datetime, %Date{} = value), do: value
   defp control_value(:datetime, _value), do: DateTime.utc_now()
 
+  defp control_value(:date, value) when is_binary(value), do: value
+  defp control_value(:date, _value), do: ""
+
   defp control_value(:boolean, value) when is_boolean(value), do: value
   defp control_value(:boolean, _value), do: false
 
@@ -831,6 +834,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                           options: [
                             %{label: gettext("Boolean"), value: "boolean"},
                             %{label: gettext("Color"), value: "color"},
+                            %{label: gettext("Date"), value: "date"},
                             %{label: gettext("Datetime"), value: "datetime"},
                             %{label: gettext("File"), value: "file"},
                             %{label: gettext("Form"), value: "form"},
@@ -1219,6 +1223,14 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
         instructions={@instructions}
         opts={if @edit, do: [], else: [alt_format: "j M Y, H:i"]}
       />
+    </div>
+    """
+  end
+
+  def render_value_inputs(%{type: :date} = assigns) do
+    ~H"""
+    <div class="brando-input">
+      <Input.date field={@var[:value]} label={@label} instructions={@instructions} />
     </div>
     """
   end

@@ -45,6 +45,7 @@ defmodule BrandoAdmin.Components.Form.ModuleProps do
     %{value: "boolean", label: gettext_noop("Boolean"), description: gettext_noop("An on/off choice")},
     %{value: "select", label: gettext_noop("Select"), description: gettext_noop("A choice from predefined options")},
     %{value: "link", label: gettext_noop("Link"), description: gettext_noop("A URL or content link")},
+    %{value: "date", label: gettext_noop("Date"), description: gettext_noop("A date value")},
     %{value: "datetime", label: gettext_noop("Date & time"), description: gettext_noop("A date and time value")},
     %{value: "color", label: gettext_noop("Color"), description: gettext_noop("A palette or custom color")},
     %{value: "image", label: gettext_noop("Image"), description: gettext_noop("A reusable image value")},

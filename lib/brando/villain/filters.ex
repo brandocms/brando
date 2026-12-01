@@ -1047,19 +1047,11 @@ defmodule Brando.Villain.Filters do
 
   def date(%NaiveDateTime{} = value, format, _), do: Utils.Datetime.format_datetime(value, format, nil)
 
+  def date(nil, _format, _context), do: ""
   def date("now", format, context), do: date(DateTime.utc_now(), format, context)
   def date("today", format, context), do: date(Date.utc_today(), format, context)
 
-  # `DateTime.from_iso8601/1` answers `{:ok, datetime, offset}` or
-  # `{:error, reason}`, neither of which `format_datetime/3` accepts — this
-  # raised a FunctionClauseError for every ISO8601 string. Unparseable input
-  # renders as-is rather than taking down the whole template.
-  def date(value, format, context) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, datetime, _offset} -> date(datetime, format, context)
-      {:error, _reason} -> value
-    end
-  end
+  def date(value, format, context) when is_binary(value), do: format_string(value, &date(&1, format, context))
 
   # {{ entry.inserted_at | date:"%-d. %B %Y","no" }}
   # = 4. januar 2022
@@ -1067,8 +1059,38 @@ defmodule Brando.Villain.Filters do
     Utils.Datetime.format_datetime(value, format, locale)
   end
 
+  def date("now", format, locale, context), do: date(DateTime.utc_now(), format, locale, context)
+  def date("today", format, locale, context), do: date(Date.utc_today(), format, locale, context)
+
+  def date(value, format, locale, context) when is_binary(value),
+    do: format_string(value, &date(&1, format, locale, context))
+
   def date(value, format, locale, _) do
     Utils.Datetime.format_datetime(value, format, locale)
+  end
+
+  # A string that is no date renders as it is rather than taking down the whole
+  # template, and so does a date alone under a format that asks for its time.
+  defp format_string(value, format) do
+    case parse_date(value) do
+      {:ok, date} -> format.(date)
+      :error -> value
+    end
+  rescue
+    KeyError -> value
+  end
+
+  # An ISO 8601 date and time, with or without an offset, or a date alone:
+  # what a `datetime` and a `date` variable hold
+  defp parse_date(value) do
+    with {:error, _} <- DateTime.from_iso8601(value),
+         {:error, _} <- NaiveDateTime.from_iso8601(value),
+         {:error, _} <- Date.from_iso8601(value) do
+      :error
+    else
+      {:ok, datetime, _offset} -> {:ok, datetime}
+      {:ok, date} -> {:ok, date}
+    end
   end
 
   # Escaped, with credentials left out: it prints whole structs

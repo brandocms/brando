@@ -255,8 +255,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     assert Enum.sort(fields -- named) == [], "name each new Var field in this test, and post it if a type uses it"
     assert Enum.sort(named -- fields) == []
 
-    # The module editor offers no date var, and the block editor shows none
-    types = Brando.Content.Var.Type.values() -- [:date]
+    types = Brando.Content.Var.Type.values()
 
     vars =
       for {type, sequence} <- Enum.with_index(types) do

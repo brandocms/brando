@@ -1,0 +1,1 @@
+- A module with a `date` variable no longer crashes the entry form: the variable is edited with a date input, the module editor offers the type, and the `date` filter formats its value (and prints nothing for an empty one) instead of failing.
