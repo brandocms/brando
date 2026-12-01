@@ -809,6 +809,49 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
       assert view |> element(button) |> render() =~ "stop getting published build v1"
     end
 
+    # Each site's summary is its own, whichever site the admin works in
+    test "a static site's setup shows its next step, and opens it, switching to the site first when it is another",
+         %{conn: conn, site: site, current_user: user} do
+      target = "deploy@example.test:/srv/www"
+      put_test_env(Brando.Sites.DeployConfig, rsync_targets: [target])
+      config = %{strategy: :rsync, target: target}
+      {:ok, site} = Registry.update_site(site, %{delivery_mode: :static, deploy_config: config})
+
+      {:ok, other} =
+        Registry.create_site(%{
+          name: "Other Site",
+          key: "other-site-dashboard",
+          languages: ["en"],
+          default_language: "en",
+          status: :active,
+          delivery_mode: :static,
+          deploy_config: config
+        })
+
+      {:ok, _environment} =
+        Registry.create_environment(other, %{name: "Production", key: "production", live: true}, actor: :system)
+
+      {:ok, _key} = Brando.SSG.SSH.ensure_key(other, user)
+
+      {:ok, view, _html} = live(conn, "/admin/sites?site=#{site.key}&brando_site_key=#{site.key}")
+      assert has_element?(view, "#delivery-setup-site-#{site.id}[data-next=key]")
+      assert has_element?(view, ~s(#delivery-site-#{site.id} a[href="/admin/config/publishing/setup"]))
+
+      {:ok, view, _html} = live(conn, "/admin/sites?site=#{other.key}&brando_site_key=#{site.key}")
+      assert has_element?(view, "#delivery-setup-site-#{other.id}[data-next=host_key]")
+      refute has_element?(view, ~s(#delivery-site-#{other.id} a[href="/admin/config/publishing/setup"]))
+
+      assert has_element?(
+               view,
+               ~s(#delivery-site-#{other.id} form[action="/admin/environment"] input[name=site_key][value="#{other.key}"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#delivery-site-#{other.id} form input[name=return_to][value="/admin/config/publishing/setup"])
+             )
+    end
+
     test "is shown in the navigation's menu as it changes", %{conn: conn, site: site} do
       {:ok, view, _html} = live(conn, "/admin/sites?site=#{site.key}&brando_site_key=#{site.key}")
       nav = find_live_child(view, "brando-nav")

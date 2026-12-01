@@ -781,6 +781,10 @@ sender first, before the first compile.
   group View, Build and Deploy; an existing site's Editor group stays as it
   is: tick Build and Deploy for it under Users → Groups to let editors
   publish. See [Scopes and defaults](authorization.md#scopes-and-defaults).
+  Without groups, configuring publishing is a superuser's: a site's Admin
+  still builds, deploys and rolls back, but no longer changes the delivery
+  setup or reads a build's log. The setup moved from Publishing to its own
+  screen, Delivery setup (`/admin/config/publishing/setup`).
 - **When a static site's content changed.** `brando_250` adds
   `ssg_content_changes` in `public`, when each environment's content last
   changed, and `ssg_builds.started_at`, when a build began. Both start

@@ -110,8 +110,8 @@ defmodule Brando.SSG.SSHTest do
       assert {:ok, rotated} = SSH.rotate_key(c.site, c.superuser)
       refute rotated == public_key
       assert {:ok, ^rotated} = SSH.public_key(c.site)
-      # Nothing left of the write beside the key
-      assert File.ls!(DeployFiles.dir(c.site)) == ["id_ed25519"]
+      # Nothing left of the writes beside the key and the record that no test succeeded with it
+      assert Enum.sort(File.ls!(DeployFiles.dir(c.site))) == ["connection", "id_ed25519"]
     end
 
     test "is one OpenSSH reads, and derives the public key shown", c do
@@ -179,20 +179,42 @@ defmodule Brando.SSG.SSHTest do
       refute_received {:ran, _, _}
     end
 
-    test "with one site in legacy mode, an editor is refused and an admin may", c do
+    test "with one site in legacy mode, an editor and an admin are refused and a superuser may", c do
       put_test_env(:tenancy_mode, :single)
       refused_everything(c, Brando.Factory.insert(:random_user, role: :editor))
+      refused_everything(c, Brando.Factory.insert(:random_user, role: :admin))
 
-      assert {:ok, _public_key} = SSH.ensure_key(c.site, Brando.Factory.insert(:random_user, role: :admin))
+      assert {:ok, _public_key} = SSH.ensure_key(c.site, c.superuser)
     end
 
-    test "with several sites in legacy mode, another site's manager is refused", c do
+    # The site's administrator builds and deploys; the setup is a superuser's
+    test "with several sites in legacy mode, a site's administrator is refused", c do
       manager = Brando.Factory.insert(:random_user, role: :editor)
       {:ok, _} = Access.grant(manager, c.other, :admin)
       assert Builds.can_manage?(manager, c.other)
 
       refused_everything(c, manager)
-      assert {:ok, _public_key} = SSH.ensure_key(c.other, manager)
+      assert {:error, :forbidden} = SSH.ensure_key(c.other, manager)
+    end
+
+    test "in legacy mode, the role stored now counts, on a site that may be entered", c do
+      demoted = Brando.Factory.insert(:random_user, role: :superuser)
+      assert Builds.can_configure?(demoted, c.site)
+
+      # A struct an open view mounted with, from before the demotion
+      Brando.Repo.update!(Ecto.Changeset.change(demoted, role: :admin))
+      refute Builds.can_configure?(demoted, c.site)
+      refused_everything(c, demoted)
+
+      {:ok, suspended} = Registry.update_site(c.site, %{status: :suspended})
+      refute Builds.can_configure?(c.superuser, suspended)
+      assert {:error, :forbidden} = SSH.ensure_key(suspended, c.superuser)
+    end
+
+    test "a site switched to dynamic delivery is refused", c do
+      {:ok, _site} = Registry.update_site(c.site, %{delivery_mode: :dynamic})
+      assert {:error, :not_static} = SSH.ensure_key(c.site, c.superuser)
+      refute File.exists?(DeployFiles.dir(c.site))
     end
 
     # A new site's Editor group may build and deploy, not configure
@@ -278,9 +300,17 @@ defmodule Brando.SSG.SSHTest do
       refute_received {:ran, "rsync", _}
     end
 
-    test "an empty answer is no host keys", c do
+    test "an answer with no keys is no host keys", c do
       assert {:error, {:no_host_keys, _output}} =
                SSH.test_connection(c.site, c.superuser, runner: runner("# example.test:2222 SSH-2.0\n"))
+    end
+
+    # ssh-keyscan prints nothing when the host does not answer in time, or
+    # drops its connections, as flood protection does
+    test "no answer at all is not said to be the host's", c do
+      assert {:error, :host_did_not_answer} = SSH.test_connection(c.site, c.superuser, runner: runner(""))
+      assert SSH.failure_message(:host_did_not_answer) =~ "did not answer in time"
+      refute SSH.failure_message(:host_did_not_answer) =~ "answered"
     end
 
     test "accepts what it showed, then connects with a dry run that sends nothing", c do
@@ -441,6 +471,98 @@ defmodule Brando.SSG.SSHTest do
     "ssh -i #{DeployFiles.path(site, :key)} -p #{port} -F none -o IdentitiesOnly=yes -o IdentityAgent=none " <>
       "-o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=#{DeployFiles.path(site, :known_hosts)} " <>
       "-o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no -o ConnectTimeout=10"
+  end
+
+  describe "the record of the last test" do
+    setup c do
+      {:ok, _public_key} = SSH.ensure_key(c.site, c.superuser)
+      :ok = DeployFiles.write(c.site, :known_hosts, keyscan_line("[example.test]:2222") <> "\n")
+      %{scan: keyscan_line("[example.test]:2222")}
+    end
+
+    test "keeps a success for what it tested, until the key, target, port or host keys change", c do
+      assert SSH.connection(c.site) == :untested
+      {:ok, %{dry_run: :ok}} = SSH.test_connection(c.site, c.superuser, runner: runner(c.scan))
+      assert {:connected, %DateTime{}} = SSH.connection(c.site)
+
+      {:ok, _key} = SSH.rotate_key(c.site, c.superuser)
+      assert SSH.connection(c.site) == :untested
+
+      {:ok, %{dry_run: :ok}} = SSH.test_connection(c.site, c.superuser, runner: runner(c.scan))
+      {:ok, moved} = Registry.update_site(c.site, %{deploy_config: %{port: 22}})
+      assert SSH.connection(moved) == :untested
+    end
+
+    test "loses a success to a failed dry run, and keeps what found other host keys", c do
+      {:ok, %{dry_run: :ok}} = SSH.test_connection(c.site, c.superuser, runner: runner(c.scan))
+
+      {:ok, %{dry_run: {:error, _reason}}} =
+        SSH.test_connection(c.site, c.superuser, runner: runner(c.scan, {"Permission denied (publickey).", 255}))
+
+      assert SSH.connection(c.site) == :untested
+
+      other = keyscan_line("[example.test]:2222", other_host_key())
+      {:ok, %{host_key_state: :changed} = test} = SSH.test_connection(c.site, c.superuser, runner: runner(other))
+      assert SSH.connection(c.site) == :host_keys_changed
+
+      # Accepting them leaves a record that no test succeeded with them
+      :ok = SSH.accept_host_keys(c.site, c.superuser, test)
+      assert SSH.connection(c.site) == :untested
+    end
+
+    test "a site with no record has none, and an idempotent key leaves it so", c do
+      File.rm!(DeployFiles.path(c.site, :connection))
+      assert {:ok, _same} = SSH.ensure_key(c.site, c.superuser)
+      assert SSH.connection(c.site) == :none
+    end
+
+    test "is not written for settings changed while the test ran", c do
+      test_pid = self()
+
+      waiting = fn
+        "ssh-keyscan", _args, _opts ->
+          send(test_pid, {:scanning, self()})
+
+          receive do
+            :answer -> {c.scan, 0}
+          end
+
+        "rsync", _args, _opts ->
+          {"", 0}
+      end
+
+      for change <- [
+            fn -> SSH.rotate_key(c.site, c.superuser) end,
+            fn -> Registry.update_site(Registry.get_site(c.site.id), %{deploy_config: %{port: 2223}}) end,
+            fn -> DeployFiles.write(c.site, :known_hosts, keyscan_line("[example.test]:2222", other_host_key())) end,
+            fn -> Registry.update_site(Registry.get_site(c.site.id), %{delivery_mode: :dynamic}) end
+          ] do
+        {:ok, site} =
+          Registry.update_site(Registry.get_site(c.site.id), %{delivery_mode: :static, deploy_config: %{port: 2222}})
+
+        :ok = DeployFiles.write(site, :known_hosts, c.scan <> "\n")
+        {:ok, _key} = SSH.rotate_key(site, c.superuser)
+
+        task = Task.async(fn -> SSH.test_connection(site, c.superuser, runner: waiting) end)
+        assert_receive {:scanning, scanner}
+        change.()
+        send(scanner, :answer)
+
+        assert {:error, :settings_changed} = Task.await(task)
+        assert SSH.connection(Registry.get_site(c.site.id)) in [:untested, :none]
+      end
+    end
+
+    # Written before the key: a key without its record would count as connected
+    # by the rule for sites set up before tests were kept
+    test "a rotation whose record cannot be written leaves the key as it was", c do
+      {:ok, before} = SSH.public_key(c.site)
+      File.rm!(DeployFiles.path(c.site, :connection))
+      File.mkdir_p!(Path.join(DeployFiles.path(c.site, :connection), "taken"))
+
+      assert {:error, _reason} = SSH.rotate_key(c.site, c.superuser)
+      assert {:ok, ^before} = SSH.public_key(c.site)
+    end
   end
 
   describe "a deploy" do

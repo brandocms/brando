@@ -18,8 +18,15 @@ defmodule Brando.SSG.SSH do
   from an empty directory, so nothing is sent or deleted).
   `accept_host_keys/3` stores the keys a test showed.
 
+  A test's outcome is kept in the deploy files (`:connection`), for what it
+  tested: the target, port, the site's key and the accepted host keys
+  (`connection/1`). It stops counting when any of them changes, so nothing
+  has to clear it. Making or rotating the key and accepting host keys leave
+  a record that no test succeeded, written before the change itself.
+
   Each acts for someone who may configure the site's publishing
-  (`Brando.SSG.Builds.can_configure?/2`), on the site's settings as stored.
+  (`Brando.SSG.Builds.can_configure?/2`), on the site's settings as stored,
+  while the site has static delivery.
   Commands run through the deploy's runner (`:runner`, or the `:brando,
   :ssg_deploy_runner` config, `System.cmd/3` by default) with time limits.
   """
@@ -114,7 +121,8 @@ defmodule Brando.SSG.SSH do
     {:ECPrivateKey, _version, private, {:namedCurve, _oid}, public, _attributes} =
       :public_key.generate_key({:namedCurve, :ed25519})
 
-    with :ok <- DeployFiles.write(site, :key, encode_private_key(private, public, comment(site))),
+    with :ok <- forget_connection(site),
+         :ok <- DeployFiles.write(site, :key, encode_private_key(private, public, comment(site))),
          do: public_key(site)
   end
 
@@ -158,6 +166,11 @@ defmodule Brando.SSG.SSH do
   does (`Brando.Sites.DeployConfig.check_rsync_target/2`) before connecting,
   fetches the host's keys, and with accepted keys runs a dry run. Takes the
   deploy's `:runner`.
+
+  The outcome is recorded (`connection/1`) when the target, port, key and
+  accepted host keys are still those it started with, and the site still has
+  static delivery; otherwise it is dropped with `:settings_changed`. A scan
+  that gets no answer records nothing.
   """
   @spec test_connection(Site.t(), term(), keyword()) :: {:ok, test_result()} | {:error, term()}
   def test_connection(%Site{} = site, actor, opts \\ []) do
@@ -165,22 +178,101 @@ defmodule Brando.SSG.SSH do
       with {:ok, target, port} <- stored_target(site),
            :ok <- check_target(target, site),
            {:ok, _public_key} <- public_key(site),
-           {:ok, host_keys} <- scan(target, port, opts) do
-        accepted = accepted_keys(site, target, port)
-        state = host_key_state(host_keys, accepted)
-
-        {:ok,
-         %{
-           target: target,
-           port: port,
-           host_keys: host_keys,
-           accepted_keys: accepted,
-           host_key_state: state,
-           dry_run: if(state == :accepted, do: dry_run(site, target, port, opts))
-         }}
+           tested = tested(site),
+           {:ok, host_keys} <- scan(target, port, opts),
+           result = connect(site, target, port, host_keys, opts),
+           :ok <- record_test(site, tested, result) do
+        {:ok, result}
       end
     end)
   end
+
+  # What the scan found, and with accepted keys the dry run
+  defp connect(site, target, port, host_keys, opts) do
+    accepted = accepted_keys(site, target, port)
+    state = host_key_state(host_keys, accepted)
+
+    %{
+      target: target,
+      port: port,
+      host_keys: host_keys,
+      accepted_keys: accepted,
+      host_key_state: state,
+      dry_run: if(state == :accepted, do: dry_run(site, target, port, opts))
+    }
+  end
+
+  @doc """
+  What the site's last connection test says of its target as stored now:
+  `{:connected, at}` when it succeeded for the target, port, key and
+  accepted host keys the site has now, `:host_keys_changed` when it found
+  other host keys than those still accepted, else `:untested`. `:none` when
+  nothing has left a record, as for a site set up before tests were kept.
+  """
+  @spec connection(Site.t()) :: :none | :untested | :host_keys_changed | {:connected, DateTime.t()}
+  def connection(%Site{} = site) do
+    case DeployFiles.read(site, :connection) do
+      {:ok, binary} -> binary |> decode_connection() |> connection_now(site)
+      {:error, :enoent} -> :none
+      {:error, _reason} -> :untested
+    end
+  end
+
+  defp decode_connection(binary) do
+    case :erlang.binary_to_term(binary, [:safe]) do
+      %{tested: _, result: _, at: _} = record -> record
+      _other -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp connection_now(%{tested: tested, result: result, at: at}, site) when not is_nil(tested) do
+    case {tested == tested(site), result} do
+      {true, :connected} -> {:connected, at}
+      {true, :host_keys_changed} -> :host_keys_changed
+      _other -> :untested
+    end
+  end
+
+  defp connection_now(_record, _site), do: :untested
+
+  # What a test is of: the stored target and port, the site's key and the
+  # host keys accepted for them
+  defp tested(site) do
+    with {:ok, target, port} <- stored_target(site),
+         {:ok, public_key} <- public_key(site) do
+      keys = for key <- accepted_keys(site, target, port), do: {key.type, key.data}
+      %{target: target, port: port, key: :crypto.hash(:sha256, public_key), host_keys: Enum.sort(keys)}
+    else
+      _none -> nil
+    end
+  end
+
+  # Under the lock the key and host keys change under, against the site as
+  # stored now
+  defp record_test(site, tested, test) do
+    DeployFiles.with_lock(site, fn ->
+      with %Site{delivery_mode: :static} = stored <- Registry.get_site(site.id),
+           true <- tested(stored) == tested,
+           record = %{tested: tested, result: outcome(test), at: DateTime.utc_now()},
+           {:error, reason} <- write_connection(stored, record) do
+        {:error, {:connection_not_recorded, reason}}
+      else
+        :ok -> :ok
+        _changed -> {:error, :settings_changed}
+      end
+    end)
+  end
+
+  defp outcome(%{dry_run: :ok}), do: :connected
+  defp outcome(%{host_key_state: :changed}), do: :host_keys_changed
+  defp outcome(%{dry_run: {:error, _reason}}), do: :failed
+  defp outcome(_test), do: :untested
+
+  defp forget_connection(site), do: write_connection(site, %{tested: nil, result: :untested, at: nil})
+
+  defp write_connection(site, record), do: DeployFiles.write(site, :connection, :erlang.term_to_binary(record))
 
   @doc """
   Accepts the host keys a connection test showed (`test_connection/3`), for
@@ -218,9 +310,11 @@ defmodule Brando.SSG.SSH do
   end
 
   defp accept_unchanged(site, %{target: target, port: port} = test) do
-    if key_set(accepted_keys(site, target, port)) == key_set(test.accepted_keys),
-      do: write_known_hosts(site, target, port, test.host_keys),
-      else: {:error, :host_keys_changed}
+    if key_set(accepted_keys(site, target, port)) == key_set(test.accepted_keys) do
+      with :ok <- forget_connection(site), do: write_known_hosts(site, target, port, test.host_keys)
+    else
+      {:error, :host_keys_changed}
+    end
   end
 
   defp same_target({:ok, target, port}, target, port), do: {:ok, target, port}
@@ -293,7 +387,11 @@ defmodule Brando.SSG.SSH do
             uniq: true,
             do: key
 
-      if keys == [], do: {:error, {:no_host_keys, remote_output(output)}}, else: {:ok, keys}
+      cond do
+        keys != [] -> {:ok, keys}
+        String.trim(output) == "" -> {:error, :host_did_not_answer}
+        true -> {:error, {:no_host_keys, remote_output(output)}}
+      end
     end
   end
 
@@ -471,13 +569,17 @@ defmodule Brando.SSG.SSH do
 
   ## Who acts, and what is said
 
-  # The site as stored, for someone who may configure its publishing
+  # The site as stored, for someone who may configure its publishing, while
+  # it has static delivery
   defp acting(%Site{id: id}, actor, fun) do
     case Registry.get_site(id) do
-      %Site{} = site -> if Builds.can_configure?(actor, site), do: fun.(site), else: {:error, :forbidden}
       nil -> {:error, :site_not_found}
+      site -> if Builds.can_configure?(actor, site), do: static(site, fun), else: {:error, :forbidden}
     end
   end
+
+  defp static(%Site{delivery_mode: :static} = site, fun), do: fun.(site)
+  defp static(%Site{}, _fun), do: {:error, :not_static}
 
   @doc """
   What a remote host said (rsync's or ssh's output), to show: cut to a
@@ -491,16 +593,15 @@ defmodule Brando.SSG.SSH do
   @doc """
   Why a deploy was refused for a reason of this module's, to write in the
   build log and say on the screen; nil for other reasons. A refusal is not
-  retried: the step it names on the Publishing screen must be taken first.
+  retried: the step it names in the delivery setup must be taken first.
   """
   @spec refusal_message(term()) :: String.t() | nil
   def refusal_message(:deploy_key_missing),
     do:
-      "the site has no SSH key. On Publishing, save the deployment settings to make one, add its public key to the host's authorized_keys, then use Test connection."
+      "the site has no SSH key. In the delivery setup, make one, add its public key to the host's authorized_keys, then test the connection."
 
   def refusal_message(:host_key_not_accepted),
-    do:
-      "no host key is accepted for the target's host and port. On Publishing, use Test connection and accept the host key."
+    do: "no host key is accepted for the target's host and port. In the delivery setup, scan the host and accept its key."
 
   def refusal_message(:build_target_changed),
     do:
@@ -508,7 +609,7 @@ defmodule Brando.SSG.SSH do
 
   def refusal_message(:host_key_rejected),
     do:
-      "the host's key is not the one accepted for it. On Publishing, use Test connection to compare the fingerprints, and accept the new key only if you know why the host changed."
+      "the host's key is not the one accepted for it. In the delivery setup, scan the host to compare the fingerprints, and accept the new key only if you know why the host changed."
 
   def refusal_message(:deploy_files_served),
     do:
@@ -527,5 +628,10 @@ defmodule Brando.SSG.SSH do
     do: "rsync exited with status #{status}: #{remote_output(output)}"
 
   def failure_message({:no_host_keys, output}), do: "the host answered with no SSH host keys: #{output}"
+
+  def failure_message(:host_did_not_answer),
+    do:
+      "the host did not answer in time, or refused the scan. Try again. If it keeps failing, the host may need to allow this server's address."
+
   def failure_message(reason), do: refusal_message(reason) || inspect(reason)
 end

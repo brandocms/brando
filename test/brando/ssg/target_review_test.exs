@@ -490,11 +490,11 @@ defmodule Brando.SSG.TargetReviewTest do
       refused_everything(c, Brando.Factory.insert(:random_user, role: :editor))
     end
 
-    test "with several sites, another site's manager is refused", c do
+    test "with several sites, a site's administrator is refused, on their own site too", c do
       manager = Brando.Factory.insert(:random_user, role: :editor)
       {:ok, _} = Access.grant(manager, c.other, :admin)
       refused_everything(c, manager)
-      assert {:ok, %{reviewed: false}} = TargetReview.status(c.other, manager)
+      assert {:error, :forbidden} = TargetReview.status(c.other, manager)
     end
 
     # A new site's Editor group may build and deploy, not configure

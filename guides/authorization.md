@@ -149,15 +149,19 @@ Builds and deployments of a static site (`brando.publishing`) has five
 actions. **View** opens the Publishing screen. **Build** makes a build to
 preview, **Schedule** makes one at a set time, and **Deploy** puts a build
 online, rolls back to an earlier one, and lets a build deploy as soon as it is
-ready. **Configure** sets where and how the site deploys: the deployment
-settings (strategy, target, port, CDN and webhook URLs, automatic deployment,
-retention, the Apache option), the site's SSH key and the host keys it
-accepts, and what a deploy may delete on the target (its review and keep
-list). Build, Deploy and Schedule do not include Configure. Deleting the
-files a review left on the target takes Configure and Deploy, as it deploys.
-Without Configure the screen shows the builds, the strategy and whether
-builds deploy automatically, and none of the target, its URLs, the SSH and
-target panels or a build's log, which names the server and its paths.
+ready. **Configure** opens the Delivery setup screen, which sets where and
+how the site deploys: the strategy, target and port, the options (public URL,
+webhook URL, automatic deployment, builds to keep, the Apache option), the
+site's SSH key and the host keys it accepts, and what a deploy may delete on
+the target (its review and keep list). Build, Deploy and Schedule do not
+include Configure. Deleting the files a review left on the target takes
+Configure and Deploy, as it deploys. Without Configure, Publishing shows the
+builds and which setup step deploys still wait for, and none of the target,
+its host, the setup or a build's log, which names the server and its paths.
+
+Without groups, configuring publishing is a Superuser's, by the role stored
+now and on a site that may be entered: a site's Admin builds, deploys and
+rolls back, and sees a failed build's pages but not its log.
 
 Build and Deploy together show the **Publish** button in the navigation,
 under the site switcher, on a static site with a deploy target: it builds

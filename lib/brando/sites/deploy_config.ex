@@ -615,6 +615,33 @@ defmodule Brando.Sites.DeployConfig do
   end
 
   @doc """
+  What a target field for `strategy` (`:rsync` or `:s3`) offers `site`
+  (see `t:site/0`): `:any` when nothing restricts the target (one site, with
+  the operator's setting unset), else the entries that allow one, the
+  site's own and the operator's for it, with `{site_key}` filled in.
+  `{:exact, entries}` when each names one destination, of those a save
+  accepts; `{:within, entries}` when one is a parent (ending in `/`), which
+  allows what lies under it and not itself. An explicit empty list, a site
+  a per-site map does not name and a setting that cannot be read give
+  `{:exact, []}`. A save checks the target with the same rule whatever the
+  field showed.
+  """
+  @spec target_choice(:rsync | :s3, site()) :: :any | {:exact, [String.t()]} | {:within, [String.t()]}
+  def target_choice(strategy, site) when strategy in [:rsync, :s3] do
+    setting = if strategy == :rsync, do: :rsync_targets, else: :s3_targets
+    {site_key, own} = grant(site)
+
+    configured = if is_binary(site_key), do: configured_entries(setting, site_key), else: []
+    entries = Enum.uniq(own_entries(own, setting) ++ configured)
+
+    cond do
+      is_nil(setting_value(setting)) and Brando.Tenant.mode() != :multi -> :any
+      Enum.any?(entries, &String.ends_with?(&1, "/")) -> {:within, entries}
+      true -> {:exact, Enum.filter(entries, &allowed_target?(strategy, &1, site))}
+    end
+  end
+
+  @doc """
   Whether `target` passes for `site` as a save checks it, without looking
   its host up: for `:rsync` or `:s3`. A deploy also looks an rsync host up.
   """

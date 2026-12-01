@@ -370,9 +370,9 @@ defmodule BrandoAdmin.StaleAuthorityTest do
 
       {:ok, _} = Access.grant(manager, site, :editor)
 
-      render_submit(view, "save_deploy_config", %{"deploy" => %{"strategy" => "rsync", "target" => "x@y.test:/z"}})
+      render_submit(view, "request_build", %{"build" => %{"environment_id" => to_string(c.environment.id)}})
 
-      refute Registry.get_site(site.id).deploy_config.target == "x@y.test:/z"
+      assert Brando.SSG.Builds.list_builds(site) == []
     end
   end
 

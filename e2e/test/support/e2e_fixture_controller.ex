@@ -384,6 +384,12 @@ defmodule E2EFixtureController do
         "multi-site-rsync-unknown" ->
           MultiSiteHosts.setup(get_admin_user(), rsync: :unknown)
 
+        "multi-site-rsync-choice" ->
+          MultiSiteHosts.setup(get_admin_user(), rsync: :choice)
+
+        "multi-site-rsync-site-admin" ->
+          MultiSiteHosts.setup(get_admin_user(), rsync: true, site_admin: true)
+
         "multi-site-rsync-publisher" ->
           MultiSiteHosts.setup(get_admin_user(), rsync: :unknown, publisher: true)
 

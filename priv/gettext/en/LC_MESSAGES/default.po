@@ -314,7 +314,7 @@ msgstr ""
 #: lib/brando_admin/components/file_picker.ex
 #: lib/brando_admin/live/files/file_list_live.ex
 #: lib/brando_admin/live/sites/asset_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} file"
 msgid_plural "%{count} files"
@@ -794,6 +794,12 @@ msgstr ""
 msgid "%{day}: %{requests} requests"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{done} of %{total} steps done"
+msgstr ""
+
 #: lib/brando/users/user.ex
 #, elixir-autogen, elixir-format
 msgid "%{email} gets an email with a link to choose a new password. The current password works until then."
@@ -856,6 +862,11 @@ msgstr ""
 msgid "%{fragment} (translated as %{translations})"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{host} answered with these keys. Compare the fingerprints with the host's own before you accept them: deploys then connect only to a host that has these keys."
+msgstr ""
+
 #: lib/brando/environments/environment.ex
 #, elixir-autogen, elixir-format
 msgid "%{host} cannot be both the domain and one of its redirect hosts."
@@ -866,7 +877,7 @@ msgstr ""
 msgid "%{host} matches %{pattern}, which the installation keeps for static sites' build previews."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{host}, port %{port}"
 msgstr ""
@@ -884,6 +895,11 @@ msgstr ""
 #: lib/brando/images/size_run.ex
 #, elixir-autogen, elixir-format
 msgid "%{images}, %{pages}"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{items} and %{last}"
 msgstr ""
 
 #: lib/brando/content/definition/drops.ex
@@ -1136,7 +1152,7 @@ msgstr ""
 msgid "%{name}’s edit stays and this module is left out of the apply. The release file is then out of date: Block modules marks it until a developer exports the module (Block modules → Export, or mix brando.modules export) and commits it to priv/modules."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{program} is not installed on this server."
 msgstr ""
@@ -1243,6 +1259,11 @@ msgstr ""
 msgid "%{subject}: blocks %{blocks} hold a value of %{from} that is not one of %{to}'s options"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{target} (no longer allowed)"
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{title} (no address yet)"
@@ -1299,9 +1320,24 @@ msgstr ""
 msgid "(copy)"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "(done)"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "(next)"
+msgstr ""
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "(no description — the site fallback is shown)"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "(waiting)"
 msgstr ""
 
 #: lib/brando_admin/components/form/image_drawer.ex
@@ -1782,17 +1818,12 @@ msgstr ""
 msgid "A definition in this apply was applied again since. Review the revert again."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "A deploy deletes only files Brando uploaded or that you confirmed here, and never a path on the keep list. Other files on the target stay."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A deploy is running. Try again when it has finished."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A deploy of the deployed build is queued: it deletes the entries you did not tick"
 msgstr ""
@@ -1909,7 +1940,7 @@ msgstr ""
 msgid "A password reset link was sent to %{email}."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A path to keep is relative, of letters, digits and . _ ~ + @ , - and spaces, with no . or .. segment."
 msgstr ""
@@ -2056,6 +2087,11 @@ msgstr ""
 msgid "A superuser maintains this SVG."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A superuser sets the targets this site may deploy to under Sites."
+msgstr ""
+
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "A test event was sent."
@@ -2166,12 +2202,12 @@ msgstr ""
 msgid "Accept all"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Accept host key"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Accept these host keys for %{host}?"
 msgstr ""
@@ -2181,7 +2217,19 @@ msgstr ""
 msgid "Accept update"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Accepted for %{host}: %{key} and %{count} more."
+msgid_plural "Accepted for %{host}: %{key} and %{count} more."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Accepted for %{host}: %{key}."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Accepted keys"
 msgstr ""
@@ -2360,7 +2408,6 @@ msgstr ""
 #: lib/brando_admin/components/assets/media_field.ex
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #: lib/brando_admin/components/form/input/render_var.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Add"
@@ -2548,6 +2595,11 @@ msgstr ""
 msgid "Add parameter"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Add path"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/multi_select.ex
 #, elixir-autogen, elixir-format
 msgid "Add preset…"
@@ -2581,6 +2633,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
 msgid "Add text, a source or supporting media from this collection’s module set."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Add the key to %{file} for %{user} on the host. On cPanel, import it under SSH Access → Manage SSH Keys, and Authorize it there."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block.ex
@@ -2713,6 +2770,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "After"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "After each build, this many of the newest builds keep their files, and the deployed build always does. An older build stays in the list, but its files are removed: it can no longer be previewed, deployed or rolled back to."
 msgstr ""
 
 #: lib/brando/users/user_notifier.ex
@@ -2942,6 +3004,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Allowed rsync targets"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Allowed: %{entries}. An entry ending in / allows what lies under it."
 msgstr ""
 
 #: lib/brando_admin/components/activity.ex
@@ -3576,11 +3643,6 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Artifact retention"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
 msgid "Artifacts are stored outside the OTP release and survive blue/green switches."
 msgstr ""
 
@@ -3637,6 +3699,11 @@ msgstr ""
 #: lib/brando_admin/command_palette.ex
 #, elixir-autogen, elixir-format
 msgid "Ask the Assistant about “%{query}”"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ask your developer to finish the setup."
 msgstr ""
 
 #: lib/brando_admin/components/form/image_drawer.ex
@@ -3748,11 +3815,6 @@ msgstr ""
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Automatic"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Automatic deployment"
 msgstr ""
 
 #: lib/brando_admin/components/activity.ex
@@ -4160,12 +4222,17 @@ msgstr ""
 msgid "Brando could not read the app's description from its website. Try again in a moment."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Brando does not deploy to Cloudflare Pages: deploys refuse this delivery."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Brando keeps no SSH key for this site: its deploy directory is inside a directory the installation serves (media or static files). Set :sites_path in the config outside them."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Brando keeps no SSH key for this site: the path of its deploy directory has characters ssh reads specially. Set :sites_path in the config to a path of letters, digits and . _ + @ - /."
 msgstr ""
@@ -4230,6 +4297,7 @@ msgstr ""
 msgid "Build %{version} is ready"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Build and preview only"
@@ -4300,6 +4368,16 @@ msgstr ""
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Builds & deployments"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Builds and previews work."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Builds to keep"
 msgstr ""
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -4405,6 +4483,7 @@ msgstr ""
 #: lib/brando_admin/live/calendar_live.ex
 #: lib/brando_admin/live/content/module_form_live.ex
 #: lib/brando_admin/live/mcp/consent_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -4537,6 +4616,7 @@ msgstr ""
 #: lib/brando_admin/components/assets/media_field.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen
 msgid "Change"
 msgstr ""
@@ -5482,9 +5562,9 @@ msgstr ""
 msgid "Completed"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Completion webhook (optional)"
+msgid "Completion webhook"
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -5510,6 +5590,7 @@ msgstr ""
 
 #: lib/brando_admin/live/ai/guidance_live.ex
 #: lib/brando_admin/live/sites/activity_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/identity_live.ex
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -5577,7 +5658,6 @@ msgstr ""
 msgid "Configure video"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/reauth.ex
 #, elixir-autogen, elixir-format
 msgid "Confirm"
@@ -5606,12 +5686,17 @@ msgstr ""
 msgid "Confirm new password"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Confirm review"
+msgstr ""
+
 #: lib/brando_admin/live/user_two_factor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Confirm with your passkey: your fingerprint, face, PIN or security key."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Confirm? The first deploy deletes every entry you did not tick."
 msgstr ""
@@ -5680,6 +5765,11 @@ msgstr ""
 msgid "Connected %{date}."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Connected %{time}: ssh, the site's key and rsync on the host work."
+msgstr ""
+
 #: lib/brando_admin/live/mcp/consent_live.ex
 #: lib/brando_admin/live/mcp/watch_live.ex
 #: lib/brando_admin/live/sites/integrations_live.ex
@@ -5744,7 +5834,7 @@ msgstr ""
 msgid "Connected tools then read Figma with the access token ending in %{hint} again. The app stays, to connect again."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Connected: ssh, the site's key and rsync on the host work."
 msgstr ""
@@ -5759,6 +5849,7 @@ msgstr ""
 msgid "Connecting..."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Connection"
@@ -5975,7 +6066,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/structured_data.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Copied"
@@ -6003,7 +6094,7 @@ msgid "Copied from another entry"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Copy"
@@ -6130,7 +6221,7 @@ msgstr ""
 msgid "Could not generate a suggestion. Try again."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not list the target: %{reason}"
 msgstr ""
@@ -6263,7 +6354,7 @@ msgstr ""
 msgid "Could not switch preview"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not test the connection."
 msgstr ""
@@ -6835,11 +6926,6 @@ msgstr ""
 msgid "Default leaves it to the page or block showing the video. On and Off apply wherever it's shown, unless a block overrides them."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Default new builds to automatic deployment"
-msgstr ""
-
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Default plays as the page asks, else Automatic: streamed with controls or a play button, an MP4 for a loop."
@@ -6893,9 +6979,9 @@ msgstr ""
 #: lib/brando_admin/components/form/var_layout.ex
 #: lib/brando_admin/live/content/shared_library_live.ex
 #: lib/brando_admin/live/forms/submissions_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/notifications_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #: lib/brando_admin/live_view/listing/delete_description.ex
@@ -7028,7 +7114,7 @@ msgstr ""
 msgid "Delete selected"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete the entries you did not tick? A deploy of the deployed build deletes them."
 msgstr ""
@@ -7038,7 +7124,7 @@ msgstr ""
 msgid "Delete the job?"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete the rest"
 msgstr ""
@@ -7237,6 +7323,7 @@ msgstr ""
 msgid "Deliveries to %{names} failed for a day. Check the receiver, then resume it."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delivery"
@@ -7247,6 +7334,12 @@ msgstr ""
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delivery log"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delivery setup"
 msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
@@ -7268,6 +7361,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploy automatically after a successful build"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deploy new builds automatically"
 msgstr ""
 
 #: lib/brando/workers/ssg_deploy.ex
@@ -7308,17 +7406,27 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Deployment target"
+msgid "Deploys are not set up."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploys connect with this site's own key, and only to a host whose key you accepted here. Add the public key to the authorized_keys file of the target's user on the host, then test the connection."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploys leave them. Keep the ticked ones, or delete the rest with a new deploy of the deployed build."
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deploys refuse the delivery saved for this site on this installation."
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deploys refuse this delivery here"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deploys refuse this delivery on this installation."
 msgstr ""
 
 #: lib/brando_admin/live/sites/site_live.ex
@@ -8037,7 +8145,7 @@ msgstr ""
 msgid "Dynamic is served directly by Phoenix. Static requires a configured SSG build and deploy pipeline."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Each deploy writes the redirects, the 404 page and caching into Brando's block in the target's .htaccess, and leaves _redirects.json out. The host's own lines stay. Open the site after the first deploy: a host that forbids these directives answers 500."
 msgstr ""
@@ -8060,6 +8168,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Each row holds 12 units. A section starts a new group of fields."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Each step needs the one before it. Deploys start working when all five are done."
 msgstr ""
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
@@ -9172,6 +9285,16 @@ msgstr ""
 msgid "Fetches for a user"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Fetches the host's keys for you to compare and accept. Needs the site's key."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Fetches the keys %{host} answers with, for you to compare and accept."
+msgstr ""
+
 #: lib/brando_admin/components/content/list.ex
 #, elixir-autogen, elixir-format
 msgid "Fetching entry..."
@@ -9352,7 +9475,7 @@ msgstr ""
 msgid "Files matching “%{query}”"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Files on the target"
 msgstr ""
@@ -9463,6 +9586,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Finding Markdown files…"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Finish setup"
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -10258,9 +10386,19 @@ msgstr ""
 msgid "Hide URL input"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hide files and keep list"
+msgstr ""
+
 #: lib/brando_admin/components/form/var_layout.ex
 #, elixir-autogen, elixir-format
 msgid "Hide from editors — template only"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Hide keys"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
@@ -10306,14 +10444,14 @@ msgstr ""
 msgid "Horizontal rule"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Host key accepted"
+msgid "Host key"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Host keys"
+msgid "Host key accepted"
 msgstr ""
 
 #: lib/brando_admin/components/form/module_props.ex
@@ -10324,6 +10462,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Hosts"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "How %{site}'s builds reach the host. This is set up once; building and deploying happen on Publishing."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -10966,7 +11109,7 @@ msgid_plural "They could not be deleted."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "It could not be fetched."
 msgstr ""
@@ -11004,7 +11147,7 @@ msgstr[1] ""
 msgid "It is kept, but not shown on the page."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "It is larger than 256 KB and is not shown."
 msgstr ""
@@ -11251,7 +11394,7 @@ msgstr ""
 msgid "Keep it under 70 characters, with the words people search for."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep list"
 msgstr ""
@@ -11291,7 +11434,7 @@ msgstr ""
 msgid "Keep this apply?"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep ticked"
 msgstr ""
@@ -11304,11 +11447,6 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Keeps the version here"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Kept"
 msgstr ""
 
 #: lib/brando_admin/live/content/release_changes_live.ex
@@ -11338,6 +11476,11 @@ msgstr[1] ""
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kept static builds"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kept: %{paths}."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/html_params.ex
@@ -11801,6 +11944,16 @@ msgstr ""
 msgid "List"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "List the target"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "List the target again"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "List types"
@@ -11819,6 +11972,21 @@ msgstr ""
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Listing"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Listing…"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Lists what the target holds, so the first deploy deletes only what you allow."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Lists what the target holds, so the first deploy deletes only what you allow. Needs a working connection."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
@@ -12237,7 +12405,7 @@ msgstr ""
 msgid "Make independent"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Make key"
 msgstr ""
@@ -13251,6 +13419,31 @@ msgstr "Next page"
 msgid "Next week"
 msgstr ""
 
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: accept the host key"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: make the SSH key"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: review the files on the target"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: save a target"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: test the connection"
+msgstr ""
+
 #: lib/brando/content/stale_blocks.ex
 #: lib/brando/forms/display.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -13369,6 +13562,16 @@ msgstr ""
 msgid "No copy or live-switch operations are pending."
 msgstr ""
 
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "No delivery is chosen yet"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No delivery is chosen yet."
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "No deployment target configured; builds and previews remain available."
@@ -13471,19 +13674,14 @@ msgstr ""
 msgid "No hidden fields."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "No host key is accepted for %{host}. Compare these fingerprints with the host's own before you accept them."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "No host key is accepted for the target's host and port."
 msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "No host key is accepted for the target. Someone who may configure publishing tests the connection here and accepts the host's key."
+msgid "No host key is accepted for the target. Someone who may configure publishing accepts the host's key in the delivery setup."
 msgstr ""
 
 #: lib/brando_admin/components/form/meta_previews.ex
@@ -13862,6 +14060,11 @@ msgstr ""
 #: lib/brando_admin/live/forms/submissions_live.ex
 #, elixir-autogen, elixir-format
 msgid "No submissions yet"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No target this site may deploy to is saved."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
@@ -14500,6 +14703,11 @@ msgstr ""
 msgid "Nothing in this apply can be reverted without a migration. Keep it instead."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing is on the keep list."
+msgstr ""
+
 #: lib/brando_admin/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nothing is planned this month."
@@ -14767,7 +14975,6 @@ msgstr ""
 #: lib/brando_admin/components/form/input.ex
 #: lib/brando_admin/components/form/input/playback_flag.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
@@ -14799,11 +15006,15 @@ msgstr ""
 #: lib/brando_admin/components/form/input/playback_flag.ex
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "On"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "On the keep list"
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -15069,9 +15280,15 @@ msgid "Open %{url} in a new tab"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open Publishing"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Open delivery setup"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
@@ -15301,6 +15518,11 @@ msgstr ""
 msgid "Optional. A type schema.org doesn't have, as a URL — e.g. Wikidata's “visual artist”: https://www.wikidata.org/wiki/Q3391743"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON."
+msgstr ""
+
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Optional. Used for the Markdown version of entries, which AI tools and search engines can read. The same refs and variables apply, and refs are given as Markdown. Empty turns this module's HTML into Markdown."
@@ -15308,8 +15530,14 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Options"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Options saved"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -15356,7 +15584,7 @@ msgid_plural "Other content still refers to them."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Other host keys were accepted after the test. Test the connection again."
 msgstr ""
@@ -15596,7 +15824,7 @@ msgstr "Paste encoded modules"
 msgid "Paste this into the app as the MCP server's URL."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Path added to the keep list"
 msgstr ""
@@ -15611,19 +15839,19 @@ msgstr ""
 msgid "Path from the repository root. Use From a folder to add several files at once."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Path removed from the keep list"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Path to keep"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Paths relative to the target, a directory ending in /. A deploy never deletes them."
+msgid "Paths a deploy never deletes, relative to the target. A directory ends in /."
 msgstr ""
 
 #: lib/brando_admin/live/sites/notifications_live.ex
@@ -16242,12 +16470,12 @@ msgstr ""
 msgid "Prune to three"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Public CDN URL (optional)"
+msgid "Public URL"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Public key"
 msgstr ""
@@ -17091,8 +17319,8 @@ msgstr ""
 #: lib/brando_admin/components/form/input/select.ex
 #: lib/brando_admin/components/form/transformer.ex
 #: lib/brando_admin/components/form/video_drawer.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
@@ -17462,7 +17690,7 @@ msgstr ""
 msgid "Replace the live content, if the target is the live environment"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Replace the site's key with a new one? Deploys use the new key at once: add it to the host before the next deploy. The old key stays authorized on the host until you remove it from authorized_keys there."
 msgstr ""
@@ -18022,11 +18250,6 @@ msgstr ""
 msgid "Review and edit group permissions and memberships before enabling group authorization."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Review before the first deploy"
-msgstr ""
-
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -18036,6 +18259,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "Review everything"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Review files"
 msgstr ""
 
 #: lib/brando_admin/components/authorization_tools.ex
@@ -18079,11 +18307,6 @@ msgstr ""
 msgid "Review the module definitions a release brings, apply them, and keep or revert an apply. It writes the release's templates, which are code, without making the person a superuser."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Review the target before its first deploy: once the connection test connects, it lists what the target holds."
-msgstr ""
-
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
 #, elixir-format, elixir-autogen
 msgid "Review upcoming content and manage the publishing queue."
@@ -18119,15 +18342,22 @@ msgstr ""
 msgid "Reviewed"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reviewed. The last deploy found no files on the target that Brando did not put there."
+msgid "Reviewed."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reviewed. The next deploy deletes what you confirmed, and nothing else Brando did not upload."
+msgid "Reviewed. Deploys delete only files Brando uploaded."
 msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reviewed. The next deploy deletes %{count} entry you confirmed."
+msgid_plural "Reviewed. The next deploy deletes %{count} entries you confirmed."
+msgstr[0] ""
+msgstr[1] ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -18302,7 +18532,7 @@ msgstr ""
 msgid "Root folder"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rotate key"
 msgstr ""
@@ -18336,6 +18566,16 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Rows can be dragged in this order"
 msgstr "Rows can be dragged in this order"
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rsync deploy"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rsync to %{target}, port %{port}."
+msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -18395,12 +18635,12 @@ msgstr ""
 msgid "SEO settings"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "SSH access"
+msgid "SSH key"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "SSH port"
 msgstr ""
@@ -18444,6 +18684,11 @@ msgstr ""
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save access"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save an rsync target first."
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -18494,11 +18739,6 @@ msgstr ""
 msgid "Save deploy targets"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Save deployment settings"
-msgstr ""
-
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save group"
@@ -18536,6 +18776,12 @@ msgstr ""
 msgid "Save options"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgctxt "delivery setup"
+msgid "Save options"
+msgstr ""
+
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save policy"
@@ -18546,14 +18792,14 @@ msgstr ""
 msgid "Save route"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Save rsync deployment settings first."
-msgstr ""
-
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save source"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save target"
 msgstr ""
 
 #: lib/brando_admin/components/form/block_field.ex
@@ -18736,9 +18982,24 @@ msgstr ""
 msgid "Saving…"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Scan again"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Scan host key"
+msgstr ""
+
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Scan the host first."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -19426,6 +19687,7 @@ msgstr ""
 msgid "Served"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
@@ -19580,6 +19842,7 @@ msgid "Set to leave every proposal for review"
 msgstr ""
 
 #: lib/brando_admin/live/sites/integrations_live.ex
+#: lib/brando_admin/live/sites/site_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set up"
@@ -19623,6 +19886,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
 #, elixir-autogen, elixir-format
 msgid "Settings for this use of the video"
+msgstr ""
+
+#: lib/brando_admin/live/sites/site_live.ex
+#, elixir-autogen, elixir-format
+msgid "Setup"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -19780,6 +20048,11 @@ msgstr ""
 msgid "Show controls"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Show files and keep list"
+msgstr ""
+
 #: lib/brando_admin/components/form/notes_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Show in the editor"
@@ -19798,6 +20071,11 @@ msgstr ""
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Show keyboard shortcuts"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Show keys"
 msgstr ""
 
 #: lib/brando_admin/live/forms/submissions_live.ex
@@ -19943,6 +20221,16 @@ msgstr ""
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Signing secret"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signs in with the site's key and runs rsync without changing anything."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signs in with the site's key and runs rsync without changing anything. Needs an accepted host key."
 msgstr ""
 
 #: lib/brando_admin/components/form/module_props.ex
@@ -20160,11 +20448,6 @@ msgstr ""
 msgid "Someone is mentioned in a note."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Someone who may configure publishing changes where and how the site deploys."
-msgstr ""
-
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sort"
@@ -20344,11 +20627,6 @@ msgstr ""
 msgid "Static delivery"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Static deployment settings saved"
-msgstr ""
-
 #: lib/brando_admin/components/content/select_identifier.ex
 #: lib/brando_admin/components/form/entry_header.ex
 #: lib/brando_admin/components/form/input.ex
@@ -20428,11 +20706,6 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Store current editor state"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Strategy"
 msgstr ""
 
 #: lib/brando/videos/playback.ex
@@ -20720,10 +20993,15 @@ msgstr ""
 msgid "Taking over editing from the other tab…"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Target"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Target saved"
 msgstr ""
 
 #: lib/brando_admin/live/sites/integrations_live.ex
@@ -20792,7 +21070,12 @@ msgstr ""
 msgid "Test"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Test again"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Test connection"
 msgstr ""
@@ -20812,12 +21095,7 @@ msgstr ""
 msgid "Test notification from %{site}"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Test the connection first."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Testing…"
 msgstr ""
@@ -21131,6 +21409,11 @@ msgstr ""
 msgid "The address is on a private network"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The address the live site is linked by. Empty means the live environment's domain."
+msgstr ""
+
 #: lib/brando_admin/live/users/user_update_password_live.ex
 #, elixir-autogen, elixir-format
 msgid "The administrator has set a mandatory password change on first login for this website."
@@ -21330,6 +21613,16 @@ msgstr ""
 msgid "The connection could not be changed."
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The connection to %{host} is not tested yet."
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The connection to the host is not tested yet."
+msgstr ""
+
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "The connection was revoked."
@@ -21363,6 +21656,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "The current secret stops working at once. Deliveries fail to verify until the receiver has the new one."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The default for Build now and scheduled builds. It can be changed for each build."
 msgstr ""
 
 #: lib/brando_admin/components/module_files.ex
@@ -21401,7 +21699,7 @@ msgstr ""
 msgid "The deploy failed"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The deployment settings changed after the test. Test the connection again."
 msgstr ""
@@ -21532,6 +21830,21 @@ msgstr ""
 msgid "The file's contents do not match its type."
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The files on the target are not reviewed yet."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The first deploy deletes %{names}."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The first deploy deletes nothing on the target."
+msgstr ""
+
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has been deleted."
@@ -21568,14 +21881,29 @@ msgstr ""
 msgid "The frontend packaged with the current release remains active until Florist registers a build."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The host answered with no SSH host keys: %{output}"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The host did not answer in time, or refused the scan. Try again. If it keeps failing, the host may need to allow this server's address."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The host is Apache or LiteSpeed"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The host key for %{host} is not accepted yet."
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The host key is not accepted yet."
 msgstr ""
 
 #: lib/brando_admin/live/sites/notifications_live.ex
@@ -21584,12 +21912,17 @@ msgstr ""
 msgid "The host name could not be found"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "The host's key is not the one accepted for it. Test the connection to compare the fingerprints."
+msgid "The host refused the site's key (Permission denied, publickey). Check that the key from step 2 is in authorized_keys for %{user}. On cPanel the key must also be Authorized under SSH Access → Manage SSH Keys."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The host's key is not the one accepted for it. Scan the host to compare the fingerprints."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The host's keys are not the ones accepted for %{host}. Accept them only if you know why the host changed, such as a rebuilt server."
 msgstr ""
@@ -21659,6 +21992,11 @@ msgstr ""
 msgid "The languages the site’s content is written in, in the order the admin lists them."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The last test found other keys than the ones accepted for %{host}. Scan the host to compare them."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "The latest 20 changes to this group."
@@ -21718,12 +22056,12 @@ msgstr ""
 msgid "The live environment cannot be deleted."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The live environment's domain answers from %{version}, the published build."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The live environment's domain answers from the published build. Until a build is deployed, it answers as it does now."
 msgstr ""
@@ -21806,6 +22144,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "The notification route was saved."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The one target this site may deploy to."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -22033,6 +22376,11 @@ msgstr ""
 msgid "The row was saved or moved"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved target is not one this site may deploy to."
+msgstr ""
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "The schedule was cancelled"
@@ -22088,6 +22436,11 @@ msgstr ""
 msgid "The served hosts file could not be written. The reverse proxy may not have heard of new hosts."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The settings changed while the test ran. Test again."
+msgstr ""
+
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The shape the video is shown in. Original uses the video's own size."
@@ -22123,11 +22476,12 @@ msgstr ""
 msgid "The site could not be built, so nothing was published. The site online is unchanged."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site has a new SSH key"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site has no SSH key yet."
@@ -22135,7 +22489,7 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "The site has no SSH key yet. Someone who may configure publishing makes one here and adds it to the host before the first deploy."
+msgid "The site has no SSH key yet. Someone who may configure publishing makes one in the delivery setup and adds it to the host before the first deploy."
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -22154,6 +22508,16 @@ msgstr ""
 msgid "The site is built, then deployed. Changes saved meanwhile go out with the next publish."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The site no longer exists."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The site no longer has static delivery."
+msgstr ""
+
 #: lib/brando/notifications/message.ex
 #, elixir-autogen, elixir-format
 msgid "The site online is unchanged. The build's log says why."
@@ -22169,12 +22533,12 @@ msgstr ""
 msgid "The site's"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site's SSH key could not be read. Rotate it to make a new one."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site's SSH key could not be written."
 msgstr ""
@@ -22182,6 +22546,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site's address must use https before the endpoint can be turned on."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The site's own key, which deploys sign in with. Needs a saved target."
 msgstr ""
 
 #: lib/brando_admin/live/sites/site_live.ex
@@ -22256,35 +22625,42 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
+msgid "The target holds %{count} entry Brando did not put there. Deploys leave it."
+msgid_plural "The target holds %{count} entries Brando did not put there. Deploys leave them."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
 msgid "The target holds %{count} paths, more than the %{limit} Brando lists, so it cannot be reviewed here."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target holds files Brando did not put there"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "The target holds these entries. Tick what to keep: the first deploy deletes the rest. Deeper paths can be added to the keep list below."
+msgid "The target holds these entries. Tick what to keep: the first deploy deletes the rest. After that, a deploy deletes only files Brando uploaded."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target is empty."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target is not one this site may deploy to."
 msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "The target is not reviewed. Someone who may configure publishing reviews what it holds here before the first deploy."
+msgid "The target is not reviewed. Someone who may configure publishing reviews what it holds in the delivery setup before the first deploy."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target is reviewed. Deploys delete only what Brando uploads from now on."
 msgstr ""
@@ -22294,19 +22670,29 @@ msgstr ""
 msgid "The target is the live environment: copying replaces what visitors see. Tick “Replace the live content” to go ahead."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target's host could not be looked up. Try again in a moment."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target's state could not be read. Test the connection to review the target again."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The target, port or accepted host keys changed. Test the connection again."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The targets this site may deploy to. A superuser changes the list under Sites."
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The test's outcome could not be written to the site's deploy files."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
@@ -22324,7 +22710,7 @@ msgstr ""
 msgid "The thumbnail was set on the video it was picked for"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The ticked entries are on the keep list"
 msgstr ""
@@ -22933,6 +23319,11 @@ msgstr "This imports independent module copies with new identities. Use Content 
 msgid "This installation"
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "This installation no longer serves builds itself: deploys refuse this delivery."
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "This installation's seeder, %{seeder}, decides what a new site starts with, so unticking this changes nothing."
@@ -23093,11 +23484,6 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "This proposal was undone elsewhere."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "This publishes static artifacts only. Florist continues to deploy and roll back the Phoenix application release."
 msgstr ""
 
 #: lib/brando_admin/components/definition_file.ex
@@ -25097,7 +25483,7 @@ msgstr ""
 msgid "What the site stores, measured once a day, and the requests this installation answered on the site’s hosts, per UTC day."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the target holds changed since this page showed it. Look at the current list before you confirm."
 msgstr ""
@@ -25177,9 +25563,14 @@ msgstr ""
 msgid "Where the link dialog opens while no link is set. Editors can still switch."
 msgstr ""
 
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Where the site's builds go."
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
-msgid "Where the site’s deploys may go, besides what this installation’s config allows. Its administrators choose a target on the Publishing screen, but cannot change this list. Each entry is an exact destination, or a parent ending in / that allows everything under it, not the parent itself."
+msgid "Where the site’s deploys may go, besides what this installation’s config allows. Its delivery setup chooses a target from them, and cannot change this list. Each entry is an exact destination, or a parent ending in / that allows everything under it, not the parent itself."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
@@ -25666,7 +26057,7 @@ msgstr ""
 msgid "You may no longer manage these settings, so Figma was not connected."
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "You may not change this site's deployment settings."
 msgstr ""
@@ -26049,7 +26440,7 @@ msgstr ""
 msgid "cannot be seeded: the installation has no superuser to create its content as"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "cannot go on the keep list: tick it to leave it on the target"
 msgstr ""
@@ -26937,7 +27328,7 @@ msgstr ""
 msgid "retrying"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "rsync exited with status %{status}: %{output}"
 msgstr ""
@@ -27018,6 +27409,11 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "the system"
+msgstr ""
+
+#: lib/brando_admin/live/sites/delivery_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "the target's user"
 msgstr ""
 
 #: lib/brando_admin/live/content/release_changes_live.ex
