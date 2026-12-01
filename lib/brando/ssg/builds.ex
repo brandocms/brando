@@ -412,15 +412,16 @@ defmodule Brando.SSG.Builds do
 
   @doc """
   The address the live site is linked by next to a deployed `build`: the
-  public URL saved when it was made (`:cdn_url`), else the live
-  environment's domain, with the scheme and port of `base_uri`, the
-  admin's. Nil with neither.
+  public URL saved when it was made (`:cdn_url`), else `https://` and the
+  live environment's domain, with the scheme and port of `base_uri`, the
+  admin's, for a build this installation serves (`local`). Nil with neither.
   """
   @spec public_url(Build.t(), Site.t(), URI.t() | nil) :: String.t() | nil
   def public_url(%Build{deploy_config: config}, %Site{} = site, base_uri) do
-    case config["cdn_url"] do
-      url when is_binary(url) and url != "" -> url
-      _none -> live_url(site, base_uri)
+    cond do
+      config["cdn_url"] not in [nil, ""] -> config["cdn_url"]
+      config["strategy"] == "local" -> live_url(site, base_uri)
+      true -> live_url(site, URI.parse("https://"))
     end
   end
 

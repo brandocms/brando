@@ -2543,8 +2543,9 @@ The options:
   ([Apache and LiteSpeed targets](#apache-and-litespeed-targets));
 - **Public URL**, optional: the address the live site is linked by, next to
   the deployed build (**Open site**). A build keeps the one saved when it was
-  made; with none, the link takes the live environment's domain, with the
-  admin's scheme and port, and without a domain there is no link;
+  made; with none, the link takes the live environment's domain, over
+  `https` (with the admin's scheme and port for a site this installation
+  serves), and without a domain there is no link;
 - **Deploy new builds automatically**, offered once the site has a strategy
   and a target (a build never deploys without one), the default for **Build
   now** and scheduled builds;

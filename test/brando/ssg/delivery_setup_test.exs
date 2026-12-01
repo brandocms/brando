@@ -201,9 +201,10 @@ defmodule Brando.SSG.DeliverySetupTest do
           actor: :system
         )
 
-      %{site: Registry.get_site(c.site.id), base: URI.parse("https://admin.example.test")}
+      %{site: Registry.get_site(c.site.id), base: URI.parse("http://admin.example.test:4000")}
     end
 
+    # The admin's scheme and port only for a site this installation serves
     test "is the one saved with the build, else the live environment's domain", c do
       build = %Brando.SSG.Build{deploy_config: %{"cdn_url" => "https://cdn.acme.test"}}
       assert Builds.public_url(build, c.site, c.base) == "https://cdn.acme.test"
@@ -211,6 +212,9 @@ defmodule Brando.SSG.DeliverySetupTest do
       for config <- [%{"cdn_url" => nil, "strategy" => "rsync"}, %{"cdn_url" => "", "strategy" => "s3"}] do
         assert Builds.public_url(%Brando.SSG.Build{deploy_config: config}, c.site, c.base) == "https://www.acme.test/"
       end
+
+      local = %Brando.SSG.Build{deploy_config: %{"strategy" => "local"}}
+      assert Builds.public_url(local, c.site, c.base) == "http://www.acme.test:4000/"
     end
 
     test "is none without either", c do
