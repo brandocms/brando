@@ -679,8 +679,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp control_value(:datetime, %Date{} = value), do: value
   defp control_value(:datetime, _value), do: DateTime.utc_now()
 
-  defp control_value(:date, %Date{} = value), do: value
-  defp control_value(:date, _value), do: Date.utc_today()
+  defp control_value(:date, value) when is_binary(value), do: value
+  defp control_value(:date, _value), do: ""
 
   defp control_value(:boolean, value) when is_boolean(value), do: value
   defp control_value(:boolean, _value), do: false

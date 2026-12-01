@@ -1051,13 +1051,7 @@ defmodule Brando.Villain.Filters do
   def date("now", format, context), do: date(DateTime.utc_now(), format, context)
   def date("today", format, context), do: date(Date.utc_today(), format, context)
 
-  # Unparseable input renders as-is rather than taking down the whole template.
-  def date(value, format, context) when is_binary(value) do
-    case parse_date(value) do
-      {:ok, date} -> date(date, format, context)
-      :error -> value
-    end
-  end
+  def date(value, format, context) when is_binary(value), do: format_string(value, &date(&1, format, context))
 
   # {{ entry.inserted_at | date:"%-d. %B %Y","no" }}
   # = 4. januar 2022
@@ -1065,21 +1059,32 @@ defmodule Brando.Villain.Filters do
     Utils.Datetime.format_datetime(value, format, locale)
   end
 
-  def date(value, format, locale, context) when is_binary(value) do
-    case parse_date(value) do
-      {:ok, date} -> date(date, format, locale, context)
-      :error -> value
-    end
-  end
+  def date("now", format, locale, context), do: date(DateTime.utc_now(), format, locale, context)
+  def date("today", format, locale, context), do: date(Date.utc_today(), format, locale, context)
+
+  def date(value, format, locale, context) when is_binary(value),
+    do: format_string(value, &date(&1, format, locale, context))
 
   def date(value, format, locale, _) do
     Utils.Datetime.format_datetime(value, format, locale)
   end
 
-  # An ISO 8601 date and time, or a date alone: what a `datetime` and a `date`
-  # variable hold
+  # A string that is no date renders as it is rather than taking down the whole
+  # template, and so does a date alone under a format that asks for its time.
+  defp format_string(value, format) do
+    case parse_date(value) do
+      {:ok, date} -> format.(date)
+      :error -> value
+    end
+  rescue
+    KeyError -> value
+  end
+
+  # An ISO 8601 date and time, with or without an offset, or a date alone:
+  # what a `datetime` and a `date` variable hold
   defp parse_date(value) do
     with {:error, _} <- DateTime.from_iso8601(value),
+         {:error, _} <- NaiveDateTime.from_iso8601(value),
          {:error, _} <- Date.from_iso8601(value) do
       :error
     else

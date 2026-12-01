@@ -11,6 +11,7 @@ defmodule Brando.Villain.DateVarTest do
   alias Brando.Pages.Page
   alias Brando.Utils
   alias Brando.Villain
+  alias Brando.Villain.Filters
 
   setup do
     {:ok, %{user: Factory.insert(:random_user)}}
@@ -42,6 +43,21 @@ defmodule Brando.Villain.DateVarTest do
 
   test "formats the date through the date filter with a locale", %{user: user} do
     assert render(user, ~s(<p>{{ day | date: "%d.%m.%Y", "no" }}</p>), "2026-12-01") =~ "<p>01.12.2026</p>"
+  end
+
+  test "prints the date as stored under a format that asks for a time", %{user: user} do
+    assert render(user, ~s(<p>{{ day | date: "%d.%m.%Y %H:%M" }}</p>), "2026-12-01") =~ "<p>2026-12-01</p>"
+    assert render(user, ~s(<p>{{ day | date: "%d.%m.%Y %H:%M", "no" }}</p>), "2026-12-01") =~ "<p>2026-12-01</p>"
+  end
+
+  test "formats a date and time without an offset" do
+    assert Filters.date("2026-12-01T10:00:00", "%d.%m.%Y", %{}) == "01.12.2026"
+    assert Filters.date("2026-12-01T10:00:00", "%d.%m.%Y", "no", %{}) == "01.12.2026"
+  end
+
+  test "formats now and today with a language" do
+    assert Filters.date("now", "%Y", "no", %{}) =~ ~r/^\d{4}$/
+    assert Filters.date("today", "%Y", "no", %{}) =~ ~r/^\d{4}$/
   end
 
   test "prints nothing for an empty date", %{user: user} do
