@@ -174,7 +174,9 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     vars =
       @media_vars
       |> Enum.with_index()
-      |> Enum.map(fn {var, sequence} -> var |> Map.merge(@media_settings[var["key"]]) |> Map.put("sequence", sequence) end)
+      |> Enum.map(fn {var, sequence} ->
+        var |> Map.merge(@media_settings[var["key"]]) |> Map.put("sequence", sequence)
+      end)
 
     uid = insert_block!(c, module, %{"vars" => vars})
 
@@ -272,12 +274,12 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
       |> Brando.LiveCase.form_params("#entry_block_form-#{uid}")
       |> get_in(@vars)
       |> Map.values()
-      |> Map.new(&{String.to_existing_atom(&1["type"]), &1 |> Map.keys() |> Enum.map(fn k -> String.to_atom(k) end)})
+      |> Map.new(&{&1["type"], Map.keys(&1)})
 
     missing =
       for type <- types,
           field <- @every_type ++ for({field, by} <- @by_type, type in by, do: field),
-          field not in posted[type],
+          to_string(field) not in posted[to_string(type)],
           do: {type, field}
 
     assert missing == []
