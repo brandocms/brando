@@ -1,7 +1,8 @@
 defmodule Brando.Worker.EntryCascade do
   @moduledoc """
   Background worker that performs merged datasource + identifier cascade
-  discovery and enqueues EntryRenderer jobs.
+  discovery and enqueues EntryRenderer jobs, and queues the rebuild of the
+  identifiers that read the entry (`Brando.Worker.DependentIdentifiers`).
 
   Moves the expensive cascade queries (~13 DB queries + recursive CTE + Oban inserts)
   out of the synchronous save path.
@@ -21,6 +22,7 @@ defmodule Brando.Worker.EntryCascade do
   alias Brando.Content.RenderRun
   alias Brando.Datasource.Registry
   alias Brando.Tenant.Job, as: TenantJob
+  alias Brando.Worker.DependentIdentifiers
 
   @impl Oban.Worker
   # The renders it queues belong to the runs this one does (`Brando.Content.RenderRun`)
@@ -47,6 +49,10 @@ defmodule Brando.Worker.EntryCascade do
     |> showing_block_ids(identifier_id)
     |> BlockReferences.reject_blocks_belonging_to_entry(rendered)
     |> RenderQueue.enqueue_map()
+
+    # The identifiers that read the entry, unless this cascade is for one
+    # such rebuild (`Brando.Content.Blocks.enqueue_entry_cascade/4`)
+    if entry && args["dependents"] != false, do: DependentIdentifiers.enqueue(schema, entry_id)
 
     :ok
   end

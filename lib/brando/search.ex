@@ -122,11 +122,17 @@ defmodule Brando.Search do
   reads the entry as it is when it runs.
   """
   @impl Brando.ContentEvents.Subscriber
-  def handle_event(%Event{schema: schema, entry_id: id}) when is_integer(id) do
+  def handle_event(%Event{schema: schema, entry_id: id}) when is_integer(id), do: entry_changed(schema, id)
+  def handle_event(_event), do: :ok
+
+  @doc """
+  Queues `schema` entry `id` for indexing as a content event for it does:
+  when saves keep the index up to date and entries of `schema` are indexed.
+  """
+  @spec entry_changed(module(), integer()) :: :ok | {:error, term()}
+  def entry_changed(schema, id) do
     if enabled?() and searchable?(schema), do: queue_entry(schema, id), else: :ok
   end
-
-  def handle_event(_event), do: :ok
 
   @doc "Queues `schema` entry `id` to be indexed again (or removed)."
   @spec queue_entry(module(), integer()) :: :ok | {:error, term()}

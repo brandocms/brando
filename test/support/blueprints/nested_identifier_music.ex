@@ -219,15 +219,21 @@ defmodule Brando.NestedIdentifierTest do
   import Ecto.Query
 
   alias Brando.NestedIdentifierTest.Album
+  alias Brando.NestedIdentifierTest.Artist
   alias Brando.NestedIdentifierTest.Bootleg
   alias Brando.NestedIdentifierTest.Single
   alias Brando.NestedIdentifierTest.Track
 
   query :list, Album, do: fn query -> from(q in query) end
+  query :single, Artist, do: fn query -> from(q in query) end
   query :single, Album, do: fn query -> from(q in query) end
   query :single, Track, do: fn query -> from(q in query) end
   query :single, Single, do: fn query -> from(q in query) end
   query :single, Bootleg, do: fn query -> from(q in query) end
+
+  matches Artist do
+    fn {:id, id}, query -> from t in query, where: t.id == ^id end
+  end
 
   matches Album do
     fn {:id, id}, query -> from t in query, where: t.id == ^id end
@@ -245,6 +251,7 @@ defmodule Brando.NestedIdentifierTest do
     fn {:id, id}, query -> from t in query, where: t.id == ^id end
   end
 
+  mutation :update, Artist
   mutation :create, Album
   mutation :update, Album
   mutation :create, Track
