@@ -2852,7 +2852,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                 :key={idx}
                 class="circle tiny"
                 style={"background-color:#{color.hex_value}"}
-                data-popover={"#{color.name}"}
+                data-tooltip={color.name}
               ></span>
             </div>
             <div :if={@block[:anchor].value} class="container-target">

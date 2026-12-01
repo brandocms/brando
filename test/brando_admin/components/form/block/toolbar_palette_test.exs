@@ -36,7 +36,7 @@ defmodule BrandoAdmin.Components.Form.Block.ToolbarPaletteTest do
 
     dots = Regex.scan(~r/class="circle tiny"/, html)
     assert length(dots) == 3
-    assert html =~ ~s(data-popover="Text")
-    assert html =~ ~s(data-popover="Accent")
+    assert html =~ ~s(data-tooltip="Text")
+    assert html =~ ~s(data-tooltip="Accent")
   end
 end
