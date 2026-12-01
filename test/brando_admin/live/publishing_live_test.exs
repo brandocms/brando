@@ -108,6 +108,13 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert BrandoAdmin.Dates.short(build.scheduled_at) == BrandoAdmin.Dates.short(at)
   end
 
+  test "Schedule, like Build now, is disabled while the form is sent", context do
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    assert has_element?(view, "#build-static-site button[type=submit][phx-disable-with]")
+    view |> form("#build-static-site", build: %{when: "later"}) |> render_change()
+    assert has_element?(view, "#build-static-site button[type=submit][phx-disable-with]")
+  end
+
   test "Live now shows the deployed build, when it went live and its address", context do
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
     assert has_element?(view, "#publishing-live p")

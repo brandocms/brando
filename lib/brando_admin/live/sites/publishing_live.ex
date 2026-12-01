@@ -164,7 +164,13 @@ defmodule BrandoAdmin.Sites.PublishingLive do
               >
                 {gettext("Build now")}
               </button>
-              <button :if={@scheduled?} type="submit" class="btn btn--primary" disabled={!@can_schedule?}>
+              <button
+                :if={@scheduled?}
+                type="submit"
+                class="btn btn--primary"
+                disabled={!@can_schedule?}
+                phx-disable-with={gettext("Scheduling…")}
+              >
                 {gettext("Schedule")}
               </button>
             </div>

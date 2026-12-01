@@ -19106,6 +19106,11 @@ msgstr "Planlagt versjon for publisering"
 msgid "Scheduled static build %{version}"
 msgstr "Planla statisk bygg %{version}"
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduling…"
+msgstr "Planlegger …"
+
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Schema"
