@@ -1031,7 +1031,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
             <Input.input type={:hidden} field={@var[:id]} />
             <Input.input type={:hidden} field={@var[:_persistent_id]} value={@var.index} />
             <%!-- A var's *definition* — key, label, type, placement, layout,
-                  a link's settings — is copied from the module and never edited here; this screen
+                  a link's or a media var's settings — is copied from the module and never edited here; this screen
                   only edits `value`. It has to round-trip anyway while the var
                   is unsaved, because `cast_assoc` matches by primary key and
                   rebuilds a pk-less record from whatever params arrive. Once
@@ -1056,6 +1056,24 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                   type="hidden"
                   name={@var[:link_identifier_schemas].name <> "[]"}
                   value={schema}
+                />
+                <%!-- The text the module gives a link that keeps its text
+                      for itself: `link_modal/1` has no input for it --%>
+                <Input.input
+                  :if={!get_field(@var.source, :link_allow_custom_text)}
+                  type={:hidden}
+                  field={@var[:link_text]}
+                />
+              <% end %>
+              <Input.input :if={@type in [:image, :file, :video]} type={:hidden} field={@var[:config_target]} />
+              <%= if @type == :gallery do %>
+                <Input.input type={:hidden} field={@var[:gallery_image_config_target]} />
+                <Input.input type={:hidden} field={@var[:gallery_video_config_target]} />
+                <input
+                  :for={type <- @var[:gallery_allowed_types].value || []}
+                  type="hidden"
+                  name={@var[:gallery_allowed_types].name <> "[]"}
+                  value={type}
                 />
               <% end %>
             <% end %>
