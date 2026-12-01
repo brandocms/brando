@@ -1,0 +1,1 @@
+- Copying an entry to another language keeps a related entry whose schema cannot have versions in other languages, instead of leaving it out.

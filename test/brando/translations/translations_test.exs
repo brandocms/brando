@@ -847,6 +847,24 @@ defmodule Brando.TranslationsTest do
       assert length(load(c.source.id).related_entries) == 2
     end
 
+    test "a translation keeps a related entry that cannot have versions", c do
+      user_identifier = user_identifier(c.user)
+      Repo.insert!(%Article.RelatedEntriesIdentifier{parent_id: c.source.id, identifier_id: user_identifier, sequence: 0})
+
+      {:ok, en} = Translations.create_target(Article, c.source.id, :en, c.user)
+
+      {:ok, copy} =
+        SyncTest.duplicate_article(
+          c.source.id,
+          c.user,
+          [change_fields: [slug: "copy", language: :en]] ++ Translations.language_copy_opts(:en)
+        )
+
+      for entry <- [en, copy] do
+        assert [%{identifier_id: ^user_identifier}] = load(entry.id).related_entries
+      end
+    end
+
     test "a translation whose URI the language already uses gets a free one", c do
       alias Brando.Pages.Page
 
@@ -1225,6 +1243,26 @@ defmodule Brando.TranslationsTest do
       assert error.function == :duplicate_person
     end
 
+    test "keeps a link to an entry that cannot have versions, and counts one to an entry with none yet", c do
+      user_identifier = user_identifier(c.user)
+      Repo.insert!(%Article.RelatedEntriesIdentifier{parent_id: c.hotel.id, identifier_id: user_identifier})
+
+      author_link =
+        hd(Repo.get_by!(SyncTest.ArticleAuthor, article_id: c.hotel.id) |> Repo.preload(:links) |> Map.get(:links))
+
+      Repo.insert!(%SyncTest.ArticleAuthorLink.RelatedEntriesIdentifier{
+        parent_id: author_link.id,
+        identifier_id: user_identifier
+      })
+
+      # The annex is not copied with it: both links to it are left out
+      assert %{failed: [], dropped_links: 2} = copy_batch(c, [c.hotel.id])
+
+      {hotel_en, link} = english_copy(c.hotel)
+      assert [%{identifier_id: ^user_identifier}] = hotel_en.related_entries
+      assert [%{identifier_id: ^user_identifier}] = link.related_entries
+    end
+
     test "links an entry related to itself to its own copy", c do
       link_to(Article.RelatedEntriesIdentifier, c.hotel.id, c.hotel)
 
@@ -1339,18 +1377,21 @@ defmodule Brando.TranslationsTest do
     end
   end
 
+  # A user has a language and no versions in other languages
+  defp user_identifier(user) do
+    Repo.insert!(%Brando.Content.Identifier{
+      entry_id: user.id,
+      schema: Brando.Users.User,
+      title: "Kari",
+      status: :published,
+      language: :no,
+      url: "/no/kari"
+    }).id
+  end
+
   describe "links to content that cannot have versions in other languages" do
-    # A user has a language and no versions in other languages
     setup c do
-      %{id: identifier_id} =
-        Repo.insert!(%Brando.Content.Identifier{
-          entry_id: c.user.id,
-          schema: Brando.Users.User,
-          title: "Kari",
-          status: :published,
-          language: :no,
-          url: "/no/kari"
-        })
+      identifier_id = user_identifier(c.user)
 
       link = %{"type" => "link", "key" => "person", "label" => %{"en" => "Person"}, "link_type" => "identifier"}
 

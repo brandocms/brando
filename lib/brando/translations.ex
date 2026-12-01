@@ -1625,6 +1625,7 @@ defmodule Brando.Translations do
 
   # An `:entries` relation's join rows, pointed at the same entries' versions
   # in `language`. The copy inserts them as rows of its own. A row whose entry
+  # cannot have versions stays as it is (`link_target_id/2`). One whose entry
   # has no version there is left out and counted on `dropped`, unless its
   # identifier is in `kept` (an entry copied in the same batch, linked once its
   # copy exists).
@@ -1639,7 +1640,7 @@ defmodule Brando.Translations do
     rows
     |> Enum.flat_map(fn row ->
       identifier = identifiers[row.identifier_id]
-      relate_row(row, identifier && counterpart_id(identifier, language), kept, dropped)
+      relate_row(row, identifier && link_target_id(identifier, language), kept, dropped)
     end)
     |> Enum.uniq_by(& &1.identifier_id)
   end
@@ -2675,7 +2676,8 @@ defmodule Brando.Translations do
   Duplicate options for copying an entry into `language`, besides its
   `change_fields`: the copy's related entries (`:entries` relations, its
   subform rows' included) point at their versions in `language`, and one
-  with no version in it yet is left out. A relation the entry's own
+  with no version in it yet is left out. One whose schema cannot have
+  versions in other languages stays as it is. A relation the entry's own
   `change_fields` name is left to them. Later changes to the source's related
   entries are not synchronized.
   """
@@ -2691,7 +2693,8 @@ defmodule Brando.Translations do
   selected to a language" does.
 
   A related entry copied in the same batch is linked as its copy. One with no
-  version in `language` that was not copied with it is left out, and counted.
+  version in `language` that was not copied with it is left out, and counted,
+  unless its schema cannot have versions in other languages: that one stays.
   Returns the ids that could not be copied, each with its error, and the
   number of links left out.
   """
