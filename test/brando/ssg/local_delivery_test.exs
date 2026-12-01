@@ -887,6 +887,24 @@ defmodule Brando.SSG.LocalDeliveryTest do
       refute request(context.host, "/media/image.jpg").halted
     end
 
+    # A release deployed with Florist runs in a directory holding a `media`
+    # link to the shared media directory
+    test "the build's media files, whatever the current directory holds", context do
+      release = Brando.Test.ReleaseCwd.make!(context.root)
+      context |> ready_build(%{"media/index.html" => "media page"}) |> deploy!()
+
+      page = Brando.Test.ReleaseCwd.within(release, fn -> request(context.host, "/media") end)
+      assert page.status == 200
+      assert sent_body(page) == "media page"
+
+      # With media served from another path, the build answers its `media/`
+      put_test_env(:media_url, "/uploads")
+      context |> ready_build() |> deploy!()
+      image = Brando.Test.ReleaseCwd.within(release, fn -> request(context.host, "/media/image.jpg") end)
+      assert image.status == 200
+      assert sent_body(image) == "copied media"
+    end
+
     test "an application's own paths", context do
       assert request(context.host, "/api/things").status == 404
       put_test_env(Brando.SSG.LocalDelivery, dynamic_paths: ["/api"])
