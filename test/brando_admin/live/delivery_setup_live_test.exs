@@ -332,6 +332,17 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
 
       assert Registry.get_site(context.site.id).deploy_config.strategy == :rsync
     end
+
+    test "a saved Cloudflare Pages delivery stays when the target is saved as shown", context do
+      {:ok, view, _html} = live(context.conn, @path)
+      render_submit(view, "save_target", %{"target" => %{"strategy" => "cloudflare_pages"}})
+      assert Registry.get_site(context.site.id).deploy_config.strategy == :rsync
+
+      {:ok, _site} = Registry.update_site(context.site, %{deploy_config: %{strategy: :cloudflare_pages}})
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> form("#delivery-target-form") |> render_submit()
+      assert Registry.get_site(context.site.id).deploy_config.strategy == :cloudflare_pages
+    end
   end
 
   describe "the rsync target's host is looked up on save, not while typing" do

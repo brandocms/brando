@@ -904,6 +904,8 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
       case strategy do
         :rsync -> %{strategy: :rsync, target: blank_to_nil(params["target"]), port: parse_integer(params["port"], 22)}
         :s3 -> %{strategy: :s3, target: blank_to_nil(params["target"])}
+        # Offered only as the saved one, which the save leaves as it is
+        :cloudflare_pages -> %{}
         strategy -> %{strategy: strategy}
       end
 
@@ -1427,6 +1429,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
   defp deploy_strategy("local"), do: :local
   defp deploy_strategy("rsync"), do: :rsync
   defp deploy_strategy("s3"), do: :s3
+  defp deploy_strategy("cloudflare_pages"), do: :cloudflare_pages
   defp deploy_strategy(_none), do: nil
 
   defp parse_integer(value, default) do
