@@ -130,7 +130,8 @@ defmodule Brando.Sites.DeployConfig do
 
   @doc """
   Changeset for the deployment settings of `site`: a site key, or the site
-  with its own allowed targets (see `t:site/0`).
+  with its own allowed targets (see `t:site/0`). The target is checked when
+  the change sets the strategy or the target.
   With `lookup_host: true`, for a save that changes the strategy or the
   target, an rsync target's host is looked up too (see the moduledoc);
   without it, as while a form validates, it is not.
@@ -193,7 +194,15 @@ defmodule Brando.Sites.DeployConfig do
   @spec local_delivery_allowed?() :: boolean()
   def local_delivery_allowed?, do: Application.get_env(:brando, __MODULE__, [])[:local_delivery] != false
 
+  # A save that leaves the strategy and target as stored keeps them, allowed
+  # or not: each deploy checks the target again
   defp validate_strategy_target(changeset, site, lookup) do
+    if changed?(changeset, :strategy) or changed?(changeset, :target),
+      do: check_strategy_target(changeset, site, lookup),
+      else: changeset
+  end
+
+  defp check_strategy_target(changeset, site, lookup) do
     case {get_field(changeset, :strategy), get_field(changeset, :target)} do
       {:s3, target} when is_binary(target) ->
         case s3_target_error(target, site) do

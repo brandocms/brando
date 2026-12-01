@@ -248,9 +248,9 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       assert has_element?(view, ~s(select[name="target[target]"] option[value="#{@target}"][selected]))
       assert has_element?(view, ~s(select[name="target[target]"] option[value="web@static.example.test:/srv/site"]))
 
-      # The options never change it
+      # The options save, and never change it
       render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
-      assert Registry.get_site(context.site.id).deploy_config.target == @target
+      assert %{target: @target, retention_count: 5} = Registry.get_site(context.site.id).deploy_config
     end
 
     test "a save keeps the options and the keep list, also from a tab opened before they changed", context do
