@@ -33,6 +33,8 @@ defmodule Brando.Search do
   the entry again and writes or removes its document. The event itself is
   not trusted: a later event, a retry or a repeat finds the entry as it is
   now, which makes the subscriber idempotent. Saves never wait for the index.
+  An identifier rebuilt because an entry it reads changed
+  (`Brando.Worker.DependentIdentifiers`) queues its entry the same way.
 
   `rebuild/1`, run by `Brando.Worker.SearchIndexRebuild` from Configuration
   → Utilities, indexes every entry of the current site and environment again
