@@ -617,7 +617,11 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         <div class="delivery-option">
           <div>
             <h3><label for="delivery-public-url">{gettext("Public URL")}</label></h3>
-            <p>{gettext("The address the live site is linked by. Empty means the live environment's domain.")}</p>
+            <p>
+              {gettext(
+                "The address the live site is linked by. Empty means the live environment's domain. A change applies to builds made from then on."
+              )}
+            </p>
           </div>
           <div>
             <input
@@ -671,7 +675,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
             <h3><label for="delivery-webhook">{gettext("Completion webhook")}</label></h3>
             <p>
               {gettext(
-                "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON."
+                "Optional. After a deploy or rollback succeeds, Brando posts the build's version to this address as JSON. A change applies to builds made from then on."
               )}
             </p>
           </div>

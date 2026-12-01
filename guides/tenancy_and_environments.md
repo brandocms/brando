@@ -2557,7 +2557,8 @@ The options:
   succeeds. Like a [webhook](webhooks.md), it must be `https` to a host with
   only public addresses; Brando checks it when it is set or changed, and again
   before each post, and does not follow redirects. The build log says when the
-  post failed, not the answer.
+  post failed, not the answer. A build keeps the one saved when it was made,
+  so a change applies to builds made from then on.
 
 An rsync target is a remote destination, `[user@]host:/absolute/path`. The
 deploy mirrors the build there with `--delete`, over SSH with the site's own
