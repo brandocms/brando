@@ -124,7 +124,7 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert has_element?(view, "#publishing-live dd", "Campaign")
     assert has_element?(view, "#publishing-live dd", "Production")
     assert has_element?(view, "#publishing-live .publishing-time", BrandoAdmin.Dates.short(deployed_at))
-    assert has_element?(view, ~s(#publishing-live dd a[href="http://www.acme.test/"]), "www.acme.test")
+    assert has_element?(view, ~s(#publishing-live dd a[href="https://www.acme.test/"]), "www.acme.test")
   end
 
   test "Deploy is the primary action on the newest ready build only", context do
@@ -470,8 +470,8 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, deployed} = Builds.update(build, %{status: :deployed, built_at: DateTime.utc_now()})
 
       {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
-      assert has_element?(view, ~s(#publishing-live a.btn[href^="http://www.acme.test"]))
-      refute has_element?(view, ~s(#ssg-build-#{deployed.id} a[href="http://www.acme.test/"]))
+      assert has_element?(view, ~s(#publishing-live a.btn[href="https://www.acme.test/"]))
+      refute has_element?(view, ~s(#ssg-build-#{deployed.id} a[href="https://www.acme.test/"]))
     end
   end
 
