@@ -12,7 +12,11 @@ defmodule BrandoAdmin.DateVarTest do
 
   setup %{current_user: user} do
     page = Factory.insert(:page, creator: user, title: "Events", uri: "events")
-    module = Brando.ProposalFixtures.module!(user, "Event", ~s(<p>{{ day }}</p>), vars: [%{key: "day", type: "date", label: "Day"}])
+
+    module =
+      Brando.ProposalFixtures.module!(user, "Event", ~s(<p>{{ day }}</p>),
+        vars: [%{key: "day", type: "date", label: "Day"}]
+      )
 
     %{page: page, module: module}
   end
