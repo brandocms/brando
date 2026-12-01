@@ -171,9 +171,7 @@ defmodule Brando.Content.Identifier.Dependents do
     Content.rebuild_identifier(module, entry)
   rescue
     exception ->
-      Logger.error("""
-      [DependentIdentifiers] Skipping #{inspect(module)} ##{entry.id}: #{Exception.message(exception)}
-      """)
+      Logger.error("[DependentIdentifiers] Skipping #{inspect(module)} ##{entry.id}: #{Exception.message(exception)}")
 
       :error
   end

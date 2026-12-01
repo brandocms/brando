@@ -290,11 +290,15 @@ defmodule Brando.LanguagesTest do
     test "an editor with content language no who switches to the English-only site works in English", %{conn: conn} do
       user = Brando.Factory.insert(:random_user, role: :superuser, config: %{content_language: "no"})
 
+      # The user's save queues jobs in every environment, whose schemas this
+      # test does not create
       conn =
-        conn
-        |> init_test_session(%{"brando_site_key" => "beta", "brando_environment_key" => "production"})
-        |> Plug.Conn.assign(:current_user, user)
-        |> Brando.Plug.AdminTenant.call([])
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          conn
+          |> init_test_session(%{"brando_site_key" => "beta", "brando_environment_key" => "production"})
+          |> Plug.Conn.assign(:current_user, user)
+          |> Brando.Plug.AdminTenant.call([])
+        end)
 
       assert conn.assigns.current_user.config.content_language == "en"
       assert Brando.Repo.get!(Brando.Users.User, user.id).config.content_language == "en"
