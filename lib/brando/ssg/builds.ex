@@ -16,6 +16,8 @@ defmodule Brando.SSG.Builds do
   alias Brando.Sites.DeployConfig
   alias Brando.Sites.Site
   alias Brando.SSG.Build
+  alias Brando.SSG.DeployFiles
+  alias Brando.SSG.SSH
   alias Brando.Tenant
   alias Brando.Tenant.Lock
   alias Brando.Tenant.Storage
@@ -395,20 +397,45 @@ defmodule Brando.SSG.Builds do
   Saves the deployment settings in `attrs` for `user` (`can_configure?/2`),
   over the site's as stored: what `attrs` leaves out stays. Refused for a
   site that no longer has static delivery (`:not_static`).
+
+  A save that gives an rsync site another strategy, target or port leaves a
+  record that no connection test succeeded (`Brando.SSG.SSH.connection/1`),
+  under the lock tests are recorded under.
   """
   @spec update_deploy_config(Site.t(), map(), term()) ::
-          {:ok, Site.t()} | {:error, Ecto.Changeset.t() | :forbidden | :not_static | :site_not_found}
-  def update_deploy_config(%Site{id: id}, attrs, user) do
-    case Brando.Tenant.Registry.get_site(id) do
-      nil -> {:error, :site_not_found}
-      site -> if can_configure?(user, site), do: save_deploy_config(site, attrs), else: {:error, :forbidden}
+          {:ok, Site.t()}
+          | {:error, Ecto.Changeset.t() | :forbidden | :not_static | :site_not_found | {:connection_not_recorded, term()}}
+  def update_deploy_config(%Site{id: id} = site, attrs, user) do
+    DeployFiles.with_lock(site, fn ->
+      case Brando.Tenant.Registry.get_site(id) do
+        nil -> {:error, :site_not_found}
+        site -> if can_configure?(user, site), do: save_deploy_config(site, attrs), else: {:error, :forbidden}
+      end
+    end)
+  end
+
+  defp save_deploy_config(%Site{delivery_mode: :static} = site, attrs) do
+    with {:ok, saved} <- Brando.Tenant.Registry.update_site(site, %{deploy_config: attrs}),
+         :ok <- forget_connection(site, saved),
+         do: {:ok, saved}
+  end
+
+  defp save_deploy_config(%Site{}, _attrs), do: {:error, :not_static}
+
+  defp forget_connection(site, saved) do
+    with true <- match?(%DeployConfig{strategy: :rsync}, saved.deploy_config),
+         true <- delivery_target(saved) != delivery_target(site),
+         {:error, reason} <- SSH.forget_connection(saved) do
+      {:error, {:connection_not_recorded, reason}}
+    else
+      _kept_or_written -> :ok
     end
   end
 
-  defp save_deploy_config(%Site{delivery_mode: :static} = site, attrs),
-    do: Brando.Tenant.Registry.update_site(site, %{deploy_config: attrs})
+  defp delivery_target(%Site{deploy_config: %DeployConfig{strategy: strategy, target: target, port: port}}),
+    do: {strategy, target, port || 22}
 
-  defp save_deploy_config(%Site{}, _attrs), do: {:error, :not_static}
+  defp delivery_target(%Site{}), do: nil
 
   @doc """
   The address the live site is linked by next to a deployed `build`: the

@@ -343,6 +343,19 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       view |> form("#delivery-target-form") |> render_submit()
       assert Registry.get_site(context.site.id).deploy_config.strategy == :cloudflare_pages
     end
+
+    # A site set up before tests were kept has no record
+    test "saving another target or port leaves a record that no test succeeded; the options do not", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+      File.rm!(DeployFiles.path(context.site, :connection))
+      {:ok, view, _html} = live(context.conn, @path)
+
+      render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
+      assert SSH.connection(Registry.get_site(context.site.id)) == :none
+
+      render_submit(view, "save_target", %{"target" => %{"strategy" => "rsync", "target" => @target, "port" => "2222"}})
+      assert SSH.connection(Registry.get_site(context.site.id)) == :untested
+    end
   end
 
   describe "the rsync target's host is looked up on save, not while typing" do
