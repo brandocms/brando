@@ -423,10 +423,12 @@ defmodule Brando.SSG.Builds do
 
   defp save_deploy_config(%Site{}, _attrs), do: {:error, :not_static}
 
+  # Where the site's deploy files may not be kept there is no record to
+  # forget: the saved target stands, and the key step says why
   defp forget_connection(site, saved) do
     with true <- match?(%DeployConfig{strategy: :rsync}, saved.deploy_config),
          true <- delivery_target(saved) != delivery_target(site),
-         {:error, reason} <- SSH.forget_connection(saved) do
+         {:error, reason} when reason not in [:served, :unsafe_path] <- SSH.forget_connection(saved) do
       {:error, {:connection_not_recorded, reason}}
     else
       _kept_or_written -> :ok

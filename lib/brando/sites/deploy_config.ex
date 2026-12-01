@@ -194,10 +194,12 @@ defmodule Brando.Sites.DeployConfig do
   @spec local_delivery_allowed?() :: boolean()
   def local_delivery_allowed?, do: Application.get_env(:brando, __MODULE__, [])[:local_delivery] != false
 
-  # A save that leaves the strategy and target as stored keeps them, allowed
-  # or not: each deploy checks the target again
-  defp validate_strategy_target(changeset, site, lookup) do
-    if changed?(changeset, :strategy) or changed?(changeset, :target),
+  # A save that names neither the strategy nor the target (the options, the
+  # keep list) keeps them as stored, allowed or not: each deploy checks the
+  # target again. One that names them is checked, also when it names the
+  # stored ones
+  defp validate_strategy_target(%Ecto.Changeset{params: params} = changeset, site, lookup) do
+    if Map.has_key?(params, "strategy") or Map.has_key?(params, "target"),
       do: check_strategy_target(changeset, site, lookup),
       else: changeset
   end

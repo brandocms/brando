@@ -251,6 +251,14 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       # The options save, and never change it
       render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
       assert %{target: @target, retention_count: 5} = Registry.get_site(context.site.id).deploy_config
+
+      # A save that names the target is checked, though it names the saved one
+      assert {:error, %Ecto.Changeset{}} =
+               Builds.update_deploy_config(
+                 Registry.get_site(context.site.id),
+                 %{strategy: :rsync, target: @target},
+                 context.current_user
+               )
     end
 
     test "a save keeps the options and the keep list, also from a tab opened before they changed", context do
@@ -355,6 +363,18 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
 
       render_submit(view, "save_target", %{"target" => %{"strategy" => "rsync", "target" => @target, "port" => "2222"}})
       assert SSH.connection(Registry.get_site(context.site.id)) == :untested
+    end
+
+    # Its key step says why no key is kept there
+    test "a target is saved where the site's deploy files may not be kept", context do
+      put_test_env(:sites_path, Path.join(Application.fetch_env!(:brando, :media_path), "sites"))
+
+      assert {:ok, %{deploy_config: %{port: 2200}}} =
+               Builds.update_deploy_config(
+                 Registry.get_site(context.site.id),
+                 %{strategy: :rsync, target: @target, port: 2200},
+                 context.current_user
+               )
     end
   end
 
