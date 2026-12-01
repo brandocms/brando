@@ -1814,6 +1814,11 @@ msgstr ""
 msgid "A date and time value"
 msgstr ""
 
+#: lib/brando_admin/components/form/module_props.ex
+#, elixir-autogen, elixir-format
+msgid "A date value"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "A date, picked from a calendar"
@@ -6871,6 +6876,8 @@ msgid "Datasource"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
+#: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "Date"
 msgstr ""

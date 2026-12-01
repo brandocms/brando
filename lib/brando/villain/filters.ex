@@ -1047,6 +1047,7 @@ defmodule Brando.Villain.Filters do
 
   def date(%NaiveDateTime{} = value, format, _), do: Utils.Datetime.format_datetime(value, format, nil)
 
+  def date(nil, _format, _context), do: ""
   def date("now", format, context), do: date(DateTime.utc_now(), format, context)
   def date("today", format, context), do: date(Date.utc_today(), format, context)
 

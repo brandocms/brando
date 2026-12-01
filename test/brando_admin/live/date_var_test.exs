@@ -49,9 +49,10 @@ defmodule BrandoAdmin.DateVarTest do
 
     assert has_element?(view, ~s|#module_form [phx-hook="Brando.DatePicker"][data-name="module[vars][0][value]"]|)
 
+    # What the date picker writes to its hidden input
     view
-    |> form("#module_form-el form.main-form", %{"module" => %{"vars" => %{"0" => %{"value" => "2026-12-24"}}}})
-    |> render_submit()
+    |> form("#module_form-el form.main-form")
+    |> render_submit(%{"module" => %{"vars" => %{"0" => %{"value" => "2026-12-24"}}}})
 
     vars = Repo.preload(Repo.get!(Brando.Content.Module, c.module.id), :vars, force: true).vars
     assert %{type: :date, value: "2026-12-24"} = Enum.find(vars, &(&1.key == "date"))
