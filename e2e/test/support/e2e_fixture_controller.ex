@@ -140,6 +140,11 @@ defmodule E2EFixtureController do
         "gallery-video-playback" ->
           create_gallery_video_page()
 
+        # A page with a container block whose palette gives two colours the
+        # same hex value (#4085)
+        "palette-repeated-hex" ->
+          create_palette_repeated_hex_page()
+
         "gallery-preview" ->
           {_filename, image} = create_directory_avatar()
           [gallery | _] = Brando.Repo.all(Brando.Galleries.Gallery)
@@ -2249,6 +2254,47 @@ defmodule E2EFixtureController do
 
     objects = [%Brando.Galleries.GalleryObject{video_id: video.id, sequence: 0}]
     insert_gallery_page("Gallery video", "gallery-video", objects, overrides)
+  end
+
+  defp create_palette_repeated_hex_page do
+    user = get_admin_user()
+
+    palette =
+      Brando.Repo.insert!(%Brando.Content.Palette{
+        uid: Brando.Utils.generate_uid(),
+        name: "Repeated hex",
+        key: "repeated_hex",
+        namespace: "general",
+        status: :published,
+        creator_id: user.id,
+        colors: [
+          %Brando.Content.Palette.Color{key: "bg", name: "Background", hex_value: "#465238"},
+          %Brando.Content.Palette.Color{key: "fg", name: "Text", hex_value: "#f8eece"},
+          %Brando.Content.Palette.Color{key: "accent", name: "Accent", hex_value: "#f8eece"}
+        ]
+      })
+
+    page =
+      Brando.Repo.insert!(%Brando.Pages.Page{
+        title: "Repeated hex palette",
+        uri: "repeated-hex-palette",
+        language: :en,
+        status: :published,
+        template: "default.html",
+        creator_id: user.id
+      })
+
+    block =
+      Brando.Repo.insert!(%Brando.Content.Block{
+        uid: Brando.Utils.generate_uid(),
+        type: :container,
+        palette_id: palette.id,
+        source: Brando.Pages.Page.Blocks,
+        creator_id: user.id
+      })
+
+    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    user
   end
 
   defp insert_gallery_page(title, uri, gallery_objects, overrides) do
