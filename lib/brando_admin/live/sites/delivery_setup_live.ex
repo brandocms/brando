@@ -365,6 +365,9 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         <p :if={!match?({:connected, _at}, @connection)} data-testid="dry-run-ok">
           {gettext("Connected: ssh, the site's key and rsync on the host work.")}
         </p>
+        <div :if={@failure} class="delivery-notice delivery-notice--error" role="alert" data-testid="dry-run-failed">
+          <p>{connection_error(@failure, @site)}</p>
+        </div>
       <% @state == :waiting -> %>
         <p>
           {gettext("Signs in with the site's key and runs rsync without changing anything. Needs an accepted host key.")}

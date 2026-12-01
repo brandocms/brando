@@ -581,6 +581,28 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       assert step_state(view, "connection") == "current"
       assert view |> element("#setup-step-connection [data-testid=dry-run-failed]") |> render() =~ "authorized_keys"
     end
+
+    # A scan without an answer leaves the stored success
+    test "a test again that fails after a success shows its error beside the success", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+
+      DeployFiles.write(
+        context.site,
+        :known_hosts,
+        "[example.test]:2222 ssh-ed25519 #{Brando.SSGSSHFixtures.host_key()}\n"
+      )
+
+      assert {:ok, %{dry_run: :ok}} = SSH.test_connection(context.site, context.current_user)
+      put_test_env(:ssg_deploy_runner, fn "ssh-keyscan", _args, _opts -> {"", 0} end)
+
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> element("#setup-step-connection button[phx-click=test_connection]") |> render_click()
+      render_async(view)
+
+      assert step_state(view, "connection") == "done"
+      assert has_element?(view, "#setup-step-connection [data-testid=dry-run-ok]")
+      assert has_element?(view, "#setup-step-connection [data-testid=dry-run-failed]")
+    end
   end
 
   describe "files on the target" do
