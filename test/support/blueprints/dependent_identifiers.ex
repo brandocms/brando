@@ -1,8 +1,8 @@
 # Identifiers that read another entry, rebuilt when it is saved
 # (`Brando.Content.Identifier.DependentsTest`), all on the
 # `synctest_articles` table through its `parent_id`, each under its own
-# authorization key: a chapter is named with its section's title and has its
-# slug in its URL, a note with its parent note's title (and fails to be named
+# authorization key: a chapter is named with its section's title, has its
+# slug in its URL and has blocks of its own, a note with its parent note's title (and fails to be named
 # without a title of its own), and a ping and a pong each with the other's.
 defmodule Brando.DependentIdentifiersTest.Section do
   @moduledoc false
@@ -42,6 +42,7 @@ defmodule Brando.DependentIdentifiersTest.Chapter do
   authorization(key: "brando.dependent_identifiers_test.chapter")
 
   trait :timestamped
+  trait :blocks
 
   identifier ~H"{@entry.title} ({@entry.parent.title})"
   absolute_url ~H"/{@entry.parent.slug}/{@entry.slug}"
@@ -53,6 +54,7 @@ defmodule Brando.DependentIdentifiersTest.Chapter do
 
   relations do
     relation :parent, :belongs_to, module: Brando.DependentIdentifiersTest.Section
+    relation :blocks, :has_many, module: :blocks
   end
 
   # An editor of its own, so the search index holds it

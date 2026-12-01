@@ -90,6 +90,14 @@ defmodule Brando.Content.Identifier.DependentsTest do
 
   # A page whose one module block links to `identifier`, rendered
   defp linking_page(user, identifier) do
+    page = Factory.insert(:page, creator: user, uri: "linking-#{System.unique_integer([:positive])}")
+    link_from(user, Page, page, identifier)
+    page
+  end
+
+  # Gives `schema` entry `entry` one module block that links to
+  # `identifier`, and renders it
+  defp link_from(user, schema, entry, identifier) do
     {:ok, module} =
       Content.create_module(
         Factory.params_for(:module, %{
@@ -102,7 +110,7 @@ defmodule Brando.Content.Identifier.DependentsTest do
     block =
       Brando.Repo.insert!(%Content.Block{
         type: :module,
-        source: "Elixir.Brando.Pages.Page.Blocks",
+        source: to_string(Module.concat(schema, Blocks)),
         module_id: module.id,
         uid: Brando.Utils.generate_uid(),
         creator_id: user.id,
@@ -118,13 +126,12 @@ defmodule Brando.Content.Identifier.DependentsTest do
         ]
       })
 
-    page = Factory.insert(:page, creator: user, uri: "linking-#{System.unique_integer([:positive])}")
-    Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
-    {:ok, _} = Content.Blocks.render_entry(Page, page.id)
-    page
+    Brando.Repo.insert!(struct(Module.concat(schema, Blocks), entry_id: entry.id, block_id: block.id, sequence: 0))
+    {:ok, _} = Content.Blocks.render_entry(schema, entry.id)
   end
 
-  defp rendered(page), do: Brando.Repo.get!(Page, page.id).rendered_blocks
+  defp rendered(page), do: rendered(Page, page)
+  defp rendered(schema, entry), do: Brando.Repo.get!(schema, entry.id).rendered_blocks
 
   describe "a saved entry that identifiers read" do
     test "gives them its new URL, and stored links to them follow", %{user: user, section: section} do
@@ -185,6 +192,20 @@ defmodule Brando.Content.Identifier.DependentsTest do
         )
 
       assert document == "Setup (Manuals)"
+    end
+
+    test "renders its own blocks that show it", %{user: user, section: section} do
+      chapter = chapter(section)
+      link_from(user, Chapter, chapter, identifier(Chapter, chapter))
+      assert rendered(Chapter, chapter) =~ "Setup (Guides)"
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Dependents.update_dependent_section(section.id, %{title: "Manuals"}, user)
+        rebuild(Section, section)
+        Oban.drain_queue(queue: :default, with_recursion: true)
+      end)
+
+      assert rendered(Chapter, chapter) =~ "Setup (Manuals)"
     end
 
     test "with search off, queues no indexing", %{user: user, section: section} do

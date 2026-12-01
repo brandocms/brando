@@ -73,8 +73,8 @@ defmodule Brando.Content.Identifier.Dependents do
   lock on the saved entry, so two rebuilds for it do not interleave and the
   one that writes last has read the last committed state. With each changed
   identifier it queues what the dependent's own save queues for those who
-  show it: the entry cascade, which renders the blocks that show it, and its
-  search document. Those jobs commit with the identifier.
+  show it: the entry cascade, which renders the blocks that show it, its own
+  among them, and its search document. Those jobs commit with the identifier.
 
   A dependent in the trash, or without an identifier, is left as it is. One
   whose identifier raises is logged and skipped. Returns how many
@@ -158,7 +158,8 @@ defmodule Brando.Content.Identifier.Dependents do
   defp rebuild_entry(module, entry) do
     case attempt(module, entry) do
       {:ok, %Content.Identifier{} = identifier} ->
-        Content.Blocks.enqueue_entry_cascade(module, entry, identifier.id, dependents: false)
+        # No save of its own rendered its blocks, which may show it too
+        Content.Blocks.enqueue_entry_cascade(module, entry, identifier.id, dependents: false, render_entry: true)
         Brando.Search.entry_changed(module, entry.id)
         true
 
