@@ -163,7 +163,8 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
 
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
 
-    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-pages", "1 of 3")
+    # Stacked on a narrow screen, the count is read without its column's heading
+    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-pages", "1 of 3 pages")
     assert has_element?(view, "#ssg-build-#{failed.id} .publishing-pages-failed", "2 failed")
     assert has_element?(view, "#ssg-build-#{raised.id} .publishing-pages", "39 of 100")
     refute has_element?(view, "#ssg-build-#{raised.id} .publishing-pages-failed")

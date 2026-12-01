@@ -790,8 +790,10 @@ msgstr "%{day}: %{requests} forespørsler"
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{done} of %{total}"
-msgstr "%{done} av %{total}"
+msgid "%{done} of %{count} page"
+msgid_plural "%{done} of %{count} pages"
+msgstr[0] "%{done} av %{count} side"
+msgstr[1] "%{done} av %{count} sider"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/site_live.ex

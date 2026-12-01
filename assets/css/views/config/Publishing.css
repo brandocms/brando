@@ -277,7 +277,16 @@
     .publishing-top, .publishing-fields { grid-template-columns: 1fr; }
     .publishing-radios { flex-direction: column; }
     .publishing-list, .publishing-list tbody { display: block; }
-    .publishing-list thead { display: none; }
+    .publishing-list { position: relative; }
+    /* Out of sight, still read out with the cells */
+    .publishing-list thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
     .publishing-list tbody:first-of-type { border-top: 0; }
 
     .publishing-list tr {
