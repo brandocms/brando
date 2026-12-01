@@ -44,6 +44,9 @@ defmodule E2E.MultiSiteHosts do
   with `:published`, puts the navigation's Publish button in a state:
   `:changes` (two pages created since the deploy), `:ready` (a build made
   without deploying it), `:failed` or `:publishing` (a build halfway).
+  `:every_state`, with `:static`, gives Acme a build in each state the
+  publishing screen shows: one earlier with its files removed, one earlier,
+  a failed one, the live one, a ready one, one building and one scheduled.
   """
 
   @behaviour Brando.Tenant.ServedHosts.Resolver
@@ -168,6 +171,7 @@ defmodule E2E.MultiSiteHosts do
 
     if opts[:no_preview_host], do: unbind(acme)
     if opts[:publish], do: publish_state(acme, acme_live, admin, opts[:publish])
+    if opts[:every_state], do: every_state(acme, acme_live, admin)
 
     if opts[:rsync], do: deploy_with_rsync(acme, admin, opts[:rsync])
     if opts[:publisher], do: publisher(acme, acme_live, admin)
@@ -296,6 +300,58 @@ defmodule E2E.MultiSiteHosts do
         prefix: "public"
       )
     end)
+  end
+
+  # Each deploy makes the build before it earlier (archived)
+  defp every_state(site, live, admin) do
+    deploy = fn note ->
+      ready = build(site, live, admin)
+      {:ok, ready} = Brando.SSG.Builds.update(ready, %{note: note})
+      {:ok, deployed} = Brando.SSG.Deploy.deploy(ready, creator: admin)
+      deployed
+    end
+
+    pruned = deploy.(nil)
+    {:ok, _pruned} = Brando.SSG.Builds.update(pruned, %{pruned_at: DateTime.utc_now()})
+    deploy.("Opening hours")
+
+    {:ok, _failed} =
+      Brando.SSG.Builds.update(build(site, live, admin, false), %{
+        status: :failed,
+        built_at: DateTime.utc_now(),
+        url_count: 12,
+        processed_urls: 9,
+        failed_urls: ["/en/shop (HTTP 500)", "/en/shop/gifts (HTTP 500)", "/en/contact (HTTP 500)"],
+        build_log: "Build failed: 3 URLs failed\n"
+      })
+
+    deploy.("Homepage campaign update")
+    {:ok, _ready} = Brando.SSG.Builds.update(build(site, live, admin), %{note: "Christmas campaign"})
+
+    # Their jobs wait: the E2E server would run them at once
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      {:ok, building} = Brando.SSG.Builds.request_build(Registry.get_site(site.id), live, creator: admin)
+
+      {:ok, _building} =
+        Brando.SSG.Builds.update(building, %{
+          status: :building,
+          started_at: DateTime.utc_now(),
+          url_count: 12,
+          processed_urls: 5
+        })
+
+      tomorrow = Brando.timezone() |> DateTime.now!() |> DateTime.add(1, :day)
+      at = %{tomorrow | hour: 6, minute: 0, second: 0, microsecond: {0, 6}}
+
+      {:ok, _scheduled} =
+        Brando.SSG.Builds.request_build(Registry.get_site(site.id), live,
+          creator: admin,
+          note: "Christmas opening hours",
+          scheduled_at: at
+        )
+    end)
+
+    Cache.warm()
   end
 
   defp deploy_with_rsync(site, admin, found) do

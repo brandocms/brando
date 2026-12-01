@@ -195,24 +195,29 @@
     > .publishing-section-head { margin-bottom: 0; }
   }
 
-  /* One bordered list: a grid row per build, the same columns as the
-     heading row, and the build's log and failed pages under it */
+  /* One bordered list: a row per build on the heading row's columns
+     (subgrid, so the actions' width is the widest row's), and the build's
+     log and failed pages under it */
   .publishing-list {
-    display: block;
+    display: grid;
+    grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(190px, auto);
+    column-gap: 16px;
     border: 1px solid var(--brando-line);
     border-radius: 8px;
     overflow: hidden;
     background: var(--brando-surface);
     font-size: var(--brando-text-sm);
 
-    thead, tbody { display: block; }
+    thead, tbody, tr {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+
     tbody { border-top: 1px solid var(--brando-line); }
 
     tr {
-      display: grid;
-      grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(190px, auto);
       align-items: center;
-      gap: 16px;
       padding: 12px 20px;
     }
 
@@ -271,6 +276,7 @@
   @media (max-width: 900px) {
     .publishing-top, .publishing-fields { grid-template-columns: 1fr; }
     .publishing-radios { flex-direction: column; }
+    .publishing-list, .publishing-list tbody { display: block; }
     .publishing-list thead { display: none; }
     .publishing-list tbody:first-of-type { border-top: 0; }
 

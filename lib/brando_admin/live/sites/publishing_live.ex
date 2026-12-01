@@ -48,7 +48,6 @@ defmodule BrandoAdmin.Sites.PublishingLive do
          |> assign(:admin_uri, socket.host_uri)
          |> assign(:scheduled?, false)
          |> assign_authority()
-         |> assign(:default_scheduled_at, default_scheduled_at())
          |> refresh()}
 
       true ->
@@ -443,7 +442,15 @@ defmodule BrandoAdmin.Sites.PublishingLive do
   # "Now" or "At a set time": the form submits as the one or the other, so
   # scheduling is refused by its own permission however the form is sent
   def handle_event("change_build", %{"build" => params}, socket) do
-    {:noreply, assign(socket, :scheduled?, socket.assigns.can_schedule? and params["when"] == "later")}
+    scheduled? = socket.assigns.can_schedule? and params["when"] == "later"
+
+    # The time field opens at ten minutes from now, not from when the screen opened
+    socket =
+      if scheduled? and not socket.assigns.scheduled?,
+        do: assign(socket, :default_scheduled_at, default_scheduled_at()),
+        else: socket
+
+    {:noreply, assign(socket, :scheduled?, scheduled?)}
   end
 
   def handle_event("request_build", %{"build" => params}, socket) do

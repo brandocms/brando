@@ -56,11 +56,6 @@ msgstr ""
 msgid "%{built} of %{total} pages built"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "%{built}/%{total} built"
-msgstr ""
-
 #: lib/brando/content/module.ex
 #, elixir-autogen, elixir-format
 msgid "%{child} has no ref %{ref}"
@@ -167,7 +162,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} build"
 msgid_plural "%{count} builds"
@@ -792,6 +786,11 @@ msgstr ""
 msgid "%{day}: %{requests} requests"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{done} of %{total}"
+msgstr ""
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
@@ -1331,6 +1330,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "(no description — the site fallback is shown)"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "(optional)"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -2703,6 +2707,11 @@ msgstr ""
 msgid "Adding…"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Address"
+msgstr ""
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Adds 1 module"
@@ -3588,11 +3597,6 @@ msgstr ""
 msgid "Archive the current live environment and promote %{name}?"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Archived"
-msgstr ""
-
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgctxt "site status"
@@ -3637,11 +3641,6 @@ msgstr ""
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #, elixir-autogen, elixir-format
 msgid "Article"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Artifacts are stored outside the OTP release and survive blue/green switches."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex
@@ -3731,6 +3730,11 @@ msgstr ""
 #: lib/brando_admin/menu.ex
 #, elixir-autogen, elixir-format
 msgid "Assistant guidance"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "At a set time"
 msgstr ""
 
 #: lib/brando_admin/live/images/alt_text_live.ex
@@ -4280,6 +4284,7 @@ msgid "Browse this location"
 msgstr ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-format, elixir-autogen
 msgid "Build"
@@ -4296,7 +4301,6 @@ msgid "Build %{version} is ready"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Build and preview only"
 msgstr ""
@@ -4304,11 +4308,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Build failed — see Publishing"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Build history"
 msgstr ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
@@ -4331,6 +4330,11 @@ msgstr ""
 msgid "Build queued"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Build the site, preview a build and deploy it."
+msgstr ""
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Build with AI"
@@ -4339,11 +4343,6 @@ msgstr ""
 #: lib/brando_admin/components/form/input/render_var.ex
 #, elixir-autogen, elixir-format
 msgid "Build your gallery"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Build, preview, deploy, and roll back versioned static artifacts"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
@@ -4361,6 +4360,11 @@ msgstr ""
 #: lib/brando/workers/ssg_build.ex
 #, elixir-autogen, elixir-format
 msgid "Building static version %{version}"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Builds"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -5593,6 +5597,7 @@ msgstr ""
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/menu.ex
@@ -5944,7 +5949,7 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Content environment"
+msgid "Content from"
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -6871,6 +6876,11 @@ msgstr ""
 msgid "Date & time"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/render_var.ex
 #, elixir-autogen, elixir-format
 msgid "Datetime"
@@ -7351,16 +7361,6 @@ msgstr ""
 msgid "Deploy %{version}?"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploy automatically"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploy automatically after a successful build"
-msgstr ""
-
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploy new builds automatically"
@@ -7383,7 +7383,7 @@ msgstr ""
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Deploy via %{strategy} to %{target}"
+msgid "Deploy when the build succeeds"
 msgstr ""
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -7430,11 +7430,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploys to"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Deploys via %{strategy}"
 msgstr ""
 
 #: lib/brando_admin/live/images/alt_text_live.ex
@@ -8178,6 +8173,11 @@ msgstr ""
 msgid "Each user decides for themselves."
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Earlier"
+msgstr ""
+
 #: lib/brando_admin/components/content/list/row.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/subform.ex
@@ -8795,7 +8795,6 @@ msgstr ""
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr ""
@@ -9212,11 +9211,6 @@ msgstr ""
 msgid "Failed"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Failed URLs"
-msgstr ""
-
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Failed attempt"
@@ -9225,6 +9219,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Failed jobs"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Failed pages"
 msgstr ""
 
 #: lib/brando/ai.ex
@@ -9476,6 +9475,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Files on the target"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Files removed"
 msgstr ""
 
 #: lib/brando/forms/messages.ex
@@ -11991,6 +11995,7 @@ msgstr ""
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/environment_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Live"
 msgstr ""
@@ -11998,6 +12003,11 @@ msgstr ""
 #: lib/brando/live_preview.ex
 #, elixir-autogen, elixir-format
 msgid "Live Preview could not render this entry. The server log has the details."
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live now"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -13278,6 +13288,11 @@ msgstr ""
 msgid "New blocks start with this HTML. Only superusers see and change it."
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "New build"
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "New conversation"
@@ -13568,11 +13583,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "No delivery is chosen yet."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "No deployment target configured; builds and previews remain available."
 msgstr ""
 
 #: lib/brando_admin/components/authorization_tools.ex
@@ -14587,12 +14597,12 @@ msgstr ""
 
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/live/sites/environment_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Note"
 msgstr ""
 
 #: lib/brando_admin/live/sites/environment_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Note (optional)"
 msgstr ""
@@ -14699,6 +14709,11 @@ msgstr ""
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nothing in this apply can be reverted without a migration. Keep it instead."
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing is live yet. Build the site, preview the build, then deploy it."
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -14930,6 +14945,7 @@ msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Now"
 msgstr ""
@@ -15672,6 +15688,7 @@ msgstr ""
 
 #: lib/brando_admin/components/content/list.ex
 #: lib/brando_admin/live/search_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Pages"
@@ -16232,6 +16249,11 @@ msgstr ""
 msgid "Preview"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Preview a build before it goes live. Deploy puts a ready build live; Roll back returns to an earlier one."
+msgstr ""
+
 #: lib/brando_admin/components/form/input/blocks/markdown_source_block.ex
 #, elixir-autogen, elixir-format
 msgid "Preview a version"
@@ -16369,11 +16391,6 @@ msgstr ""
 #: lib/brando_admin/live/upload_manager.ex
 #, elixir-autogen, elixir-format
 msgid "Processing…"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Progress"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
@@ -19012,11 +19029,6 @@ msgstr ""
 msgid "Schedule"
 msgstr ""
 
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Schedule a build"
-msgstr ""
-
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Schedule copy"
@@ -19686,20 +19698,9 @@ msgid "Served"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Served by this installation"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Served by this installation on %{domain}."
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Served by this installation once the live environment has a domain."
 msgstr ""
 
 #: lib/brando_admin/components/form/meta_previews.ex
@@ -20579,6 +20580,11 @@ msgstr ""
 msgid "Starting content"
 msgstr ""
 
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Starts %{time}"
+msgstr ""
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
@@ -20618,11 +20624,6 @@ msgstr ""
 #: lib/brando/workers/ssg_build.ex
 #, elixir-autogen, elixir-format
 msgid "Static build %{version} was cancelled"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "Static delivery"
 msgstr ""
 
 #: lib/brando_admin/components/content/select_identifier.ex
@@ -25057,7 +25058,6 @@ msgid "Verifying %{done} of %{total} entries"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
-#: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Version"
 msgstr ""
@@ -25539,6 +25539,11 @@ msgstr ""
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "What you sent"
+msgstr ""
+
+#: lib/brando_admin/live/sites/publishing_live.ex
+#, elixir-autogen, elixir-format
+msgid "When"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -26346,11 +26351,6 @@ msgstr ""
 #: lib/brando/content/stale_blocks.ex
 #, elixir-autogen, elixir-format
 msgid "another leftover in this block is moved into %{key}"
-msgstr ""
-
-#: lib/brando_admin/live/sites/publishing_live.ex
-#, elixir-autogen, elixir-format
-msgid "artifact pruned"
 msgstr ""
 
 #: lib/brando_admin/components/form/module_props.ex
