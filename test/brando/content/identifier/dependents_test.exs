@@ -328,6 +328,23 @@ defmodule Brando.Content.Identifier.DependentsTest do
       end)
     end
 
+    test "counts one waiting to retry as waiting", %{user: user, section: section} do
+      chapter(section)
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Dependents.update_dependent_section(section.id, %{title: "Manuals"}, user)
+        run_cascade(Section, section)
+        assert [job] = jobs(DependentIdentifiers, Section)
+        Brando.Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [state: "retryable"])
+
+        assert {:ok, _} = Dependents.update_dependent_section(section.id, %{title: "Handbooks"}, user)
+        run_cascade(Section, section)
+
+        assert [%{state: "retryable"}] =
+                 Brando.Repo.all(from(j in Oban.Job, where: j.worker == ^inspect(DependentIdentifiers)))
+      end)
+    end
+
     test "is queued only for a schema an identifier reads", %{user: user, section: section} do
       chapter = chapter(section)
 

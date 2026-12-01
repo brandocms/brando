@@ -13,8 +13,12 @@ defmodule Brando.Worker.DependentIdentifiers do
     queue: :default,
     max_attempts: 3,
     # Not running: one that has started may have read the entries before the
-    # write that queues another
-    unique: [keys: [:tenant_prefix, :schema, :entry_id], period: :infinity, states: [:available, :scheduled]]
+    # write that queues another. One waiting to retry scans from the start.
+    unique: [
+      keys: [:tenant_prefix, :schema, :entry_id],
+      period: :infinity,
+      states: [:available, :scheduled, :retryable]
+    ]
 
   alias Brando.Content.Identifier.Dependents
   alias Brando.Tenant.Job, as: TenantJob
