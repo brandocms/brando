@@ -42,6 +42,7 @@ defmodule BrandoAdmin.Authorization do
     "Elixir.BrandoAdmin.Sites.SiteLive" => {:read, :sites},
     "Elixir.BrandoAdmin.Sites.EnvironmentLive" => {:read, :environments},
     "Elixir.BrandoAdmin.Sites.PublishingLive" => {:read, :publishing},
+    "Elixir.BrandoAdmin.Sites.DeliverySetupLive" => {:configure, :publishing},
     "Elixir.BrandoAdmin.Sites.AssetLive" => {:read, :frontend_assets},
     "Elixir.BrandoAdmin.Content.SharedLibraryLive" => {:read, :shared_library},
     "Elixir.BrandoAdmin.Sites.IdentityLive" => {:update, Brando.Sites.Identity},

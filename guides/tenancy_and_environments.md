@@ -2431,18 +2431,27 @@ write a redirect on a listed path as a relative path, or take the path off the
 SSG module's list. A custom `:fetcher` gets `redirect: false` and returns a
 redirect with its `:headers`.
 
-Open `/admin/config/publishing` while a static site is selected. Who may do
-what there, with capabilities on: **Build**, **Schedule** and **Deploy** on
-Builds & deployments make builds, schedule them, and deploy and roll them back;
-**Configure** saves the deployment settings below, makes and rotates the SSH
-key, accepts host keys and reviews the target's files (see
+Open `/admin/config/publishing` while a static site is selected: it builds,
+previews, deploys and rolls back. Where and how the site deploys is set up
+once, on **Delivery setup** (`/admin/config/publishing/setup`), which the
+Publishing screen's header and the site's Delivery section under **Sites**
+open. It works on the site the admin is working in; the button under Sites
+switches to that site first.
+
+Who may do what, with capabilities on: **Build**, **Schedule** and **Deploy**
+on Builds & deployments make builds, schedule them, and deploy and roll them
+back; **Configure** opens the delivery setup (see
 [Groups and authorization](authorization.md#scopes-and-defaults)). Without
-Configure the screen shows the builds, the strategy and whether builds deploy
-automatically, but not the target, its URLs or a build's log; a deploy, or a
-build that deploys itself, to a target that waits for a key, a host key or a
-review is refused at once and says that someone who may configure publishing
-has to set it up. Without capabilities, whoever manages the site
-(an admin, a site's manager with several sites, a superuser) does all of it.
+capabilities, whoever manages the site (an admin, a site's manager with
+several sites, a superuser) builds, deploys and rolls back, and the delivery
+setup is a superuser's, by the role stored now and on a site that may be
+entered. Someone who may not configure sees the builds, a line naming the
+first setup step deploys still wait for, without the target or its host, and
+how many entries a deploy found on the target that Brando did not put there;
+not the target, its URLs, the setup or a build's log, which names the server
+and its paths. A deploy, or a build that deploys itself, to a target that
+waits for a key, a host key or a review is refused at once and says that
+someone who may configure publishing has to set it up.
 
 ### The Publish button
 
@@ -2501,24 +2510,55 @@ notification routes that send failed jobs
 ([notifications](notifications.md)), with a link to the build; with
 `failed_jobs: false`, nowhere.
 
-The deployment form supports:
+The delivery setup saves the **Target** (the strategy, the target and the
+SSH port) and the **Options** apart: each save writes only its own fields
+over what is stored, also from a page opened before another admin saved the
+other half. The strategies:
 
+- **Build and preview only**, with nothing to deploy to;
 - **Served by this installation** (`local`), with no target: the live
   environment's domain answers from the published build
   ([Served by this installation](#served-by-this-installation));
 - `rsync`, with a target such as `deploy@example.com:/srv/www` and its SSH
   port (22 by default; see
   [SSH for rsync targets](#ssh-for-rsync-targets));
-- `s3`, with `s3://bucket/prefix` or, for a bucket of its own, `s3://bucket`;
-- an optional public CDN URL;
-- an optional completion webhook, posted after each deploy or rollback. Like
-  a [webhook](webhooks.md), it must be `https` to a host with only public
-  addresses; Brando checks it when it is set or changed, and again before each
-  post, and does not follow redirects. The build log says when the post failed, not the
-  answer;
-- automatic deployment after successful builds, offered once the site has a
-  strategy and a target (a build never deploys without one); and
-- artifact retention from 1 through 100 builds (10 by default).
+- `s3`, with `s3://bucket/prefix` or, for a bucket of its own, `s3://bucket`.
+
+A strategy the select does not offer (`cloudflare_pages`, which deploys
+refuse, or **Served by this installation** after the installation stopped
+allowing it) shows as the saved one, with what a deploy would say.
+
+The target field offers what the site may use (see
+[A site's allowed deploy targets](#a-site-s-allowed-deploy-targets)): with
+exactly one exact entry and no parent, it is filled in; with several, a
+choice; with a parent entry ending in `/`, or nothing restricting the target
+(one site, with the operator's setting unset), free text naming the entries.
+A saved target that is no longer allowed stays, marked as such, among the
+allowed ones, and is never replaced without a choice. A save checks the
+target with the same rule whatever the field showed.
+
+The options:
+
+- **The host is Apache or LiteSpeed**, for rsync
+  ([Apache and LiteSpeed targets](#apache-and-litespeed-targets));
+- **Public URL**, optional: the address the live site is linked by, next to
+  the deployed build (**Open site**). A build keeps the one saved when it was
+  made; with none, the link takes the live environment's domain, over
+  `https` (with the admin's scheme and port for a site this installation
+  serves), and without a domain there is no link;
+- **Deploy new builds automatically**, offered once the site has a strategy
+  and a target (a build never deploys without one), the default for **Build
+  now** and scheduled builds;
+- **Builds to keep**, from 1 through 100 (10 by default): after each build,
+  that many of the newest builds keep their files, and the deployed build
+  always does. An older build stays in the list without its files, and can no
+  longer be previewed, deployed or rolled back to;
+- **Completion webhook**, optional, posted after each deploy or rollback that
+  succeeds. Like a [webhook](webhooks.md), it must be `https` to a host with
+  only public addresses; Brando checks it when it is set or changed, and again
+  before each post, and does not follow redirects. The build log says when the
+  post failed, not the answer. A build keeps the one saved when it was made,
+  so a change applies to builds made from then on.
 
 An rsync target is a remote destination, `[user@]host:/absolute/path`. The
 deploy mirrors the build there with `--delete`, over SSH with the site's own
@@ -2579,7 +2619,7 @@ that names it exactly, such as `s3://{site_key}-static`; `s3://bucket/` allows
 every prefix in the bucket but not the bucket itself. Brando checks a target
 when the settings are saved and again each time a build deploys, since a build
 keeps the configuration it was made with. A refused deploy or rollback says so
-in the build's log, and a refused target on the Publishing screen says a
+in the build's log, and a refused target in the delivery setup says a
 superuser sets the site's allowed targets under Sites. If the target is of the
 right form, fix the list and the build deploys; change a site's target and it takes a new build. An older build
 whose target no longer fits cannot be rolled back until its target is listed
@@ -2784,24 +2824,43 @@ configuration over with `config :brando, :oban_defaults, false`, keeps it at
 
 ### SSH for rsync targets
 
+With rsync, the delivery setup is five numbered steps: **Target**, **SSH
+key**, **Host key**, **Connection** and **Files on the target**. Each shows its
+state; a step that is done folds to one line that says what is set, the first
+that is not is open, and a later one says what it waits for. The steps are
+judged one by one from what is stored, without touching the network, so a
+rotated key opens the connection again while the review stays done:
+
+1. **Target**: rsync and a target saved, which the site may still use;
+2. **SSH key**: the site has a key that can be read;
+3. **Host key**: keys are accepted for the target's host and port, and no
+   test has found others since;
+4. **Connection**: the last connection test succeeded for the target, port,
+   key and accepted host keys the site has now. A site set up before tests
+   were kept has no record of one, and counts as connected while its target
+   is reviewed, until its key, target, port or host keys change;
+5. **Files on the target**: the target is reviewed.
+
 Each site deploys with its own SSH key, to a host whose key an admin accepted
-for it on the Publishing screen. The server user's SSH config, keys, agent and
+for it in the delivery setup. The server user's SSH config, keys, agent and
 known hosts play no part, so the target names the real host, and a port other
 than 22 goes in the **SSH port** field beside it: an alias from
 `~/.ssh/config` does not resolve.
 
-When rsync settings are first saved, Brando makes the site an ed25519 key
-pair. **SSH access** on the Publishing screen shows its public key, one line
-with the comment `brando-<site key>`, with a copy button: add it to
-`~/.ssh/authorized_keys` of the target's user on the host. A site saved with
-rsync before it had a key shows **Make key** instead, which keeps a key made
-meanwhile from another screen. **Rotate key**, after a confirmation, replaces
-the key, and deploys use the new one at once. The old public key stays
-authorized on the host until someone removes it from `authorized_keys` there.
-With capabilities on, SSH access takes Configure on publishing, as saving the
-deployment settings does.
+When an rsync target is first saved, Brando makes the site an ed25519 key
+pair. The **SSH key** step shows its public key, one line with the comment
+`brando-<site key>`, with a copy button, also once the step is done: add it
+to `~/.ssh/authorized_keys` of the target's user on the host. On cPanel,
+import it under SSH Access → Manage SSH Keys and **Authorize** it there: until
+it is authorized the dry run fails with `Permission denied (publickey…)`,
+and the **Connection** step says so. A site saved with rsync before it had a
+key shows **Make key** instead, which keeps a key made meanwhile from another
+screen. **Rotate key**, after a confirmation, replaces the key, and deploys
+use the new one at once. The old public key stays authorized on the host
+until someone removes it from `authorized_keys` there.
 
-**Test connection** checks the target as a deploy does, then fetches the host's
+**Scan host key** (step 3) and **Test connection** (step 4) run the one
+connection test. It checks the target as a deploy does, then fetches the host's
 keys with `ssh-keyscan` on the target's port and shows their SHA256
 fingerprints. Compare them with the host's own (`ssh-keygen -lf` on its host
 key files, or what the hosting provider lists) and press **Accept host key**:
@@ -2812,8 +2871,9 @@ accepted (`ssh-keyscan` may lose one of its connections). When the host
 offers a key that is not among those accepted, the test shows both, and
 accepting the new ones is for a host you know was rebuilt or replaced; it
 waits for a running deploy, and asks to try again when that takes more than a
-few seconds. A test's answer is not shown when the settings were saved or the key rotated
-while it ran. With accepted keys, the test runs `rsync -an` from an empty
+few seconds. A scan that gets no answer at all says the host did not answer in
+time or refused the scan: try again, and when it keeps failing, the host may
+need to allow this server's address. With accepted keys, the test runs `rsync -an` from an empty
 directory to the target, which sends and deletes nothing, and says whether
 ssh, the key and rsync on the host work, or what the host answered; for a
 target not reviewed yet, it then lists what the target holds (see
@@ -2822,6 +2882,18 @@ runs beside the screen, with a time limit on each step. `ssh-keyscan` opens
 one connection for each type of host key without logging in, which OpenSSH
 9.8 and later counts against the source (`PerSourcePenalties`): pressed many
 times in a row, the test can be turned away by the host for a while.
+
+What the test found is kept with the site's deploy files
+(`sites/{site_key}/ssg/deploy/connection`), with the target, port, key and
+accepted host keys it tested, so every screen shows the same state. A test
+whose dry run succeeds marks step 4 done; one that fails, or finds other host
+keys than those accepted, makes its step open again on every screen until a
+test succeeds. The record counts only while the site's target, port, key and
+accepted host keys are the ones it tested. Making or rotating the key and
+accepting host keys leave a record that no test has succeeded since. A test
+whose settings were saved elsewhere, whose key was rotated or whose host keys
+were accepted while it ran, or whose site was switched to dynamic delivery, is
+dropped: it records nothing and says to test again.
 
 Every rsync to the target runs with these ssh options and a five-minute limit
 on silence (`--timeout=300`):
@@ -2837,7 +2909,7 @@ A build keeps the port it was made with, as it keeps its target: change the
 port and it takes a new build. The key and the accepted host keys are read
 when the deploy runs. A deploy for a site with no key, to a host and port with
 no accepted key, or to a host whose key is not the accepted one, is refused:
-the build's log names the step on the Publishing screen (for a build made for
+the build's log names the step in the delivery setup (for a build made for
 another target or port than the site's settings, a new build), the deploy is not
 tried again, and after an automatic deploy the build stays ready.
 
@@ -2845,7 +2917,7 @@ The key and the accepted host keys are files in the site's
 `sites/{site_key}/ssg/deploy/` (`id_ed25519` and `known_hosts`), beside its
 builds and deleted with the site. The directory is readable by the server's
 user alone, and only the private key is kept: the public key shown is derived
-from it. No key is made, and **SSH access** says why, when that directory is
+from it. No key is made, and the **SSH key** step says why, when that directory is
 inside the media directory or the endpoint's `priv/static` (links followed),
 which the installation serves, or when its path holds characters other than
 letters, digits and `. _ + @ - /`, which ssh or rsync read specially: set
@@ -2857,9 +2929,10 @@ keys with Erlang's `:ssh` application, which a release includes; an Erlang
 installed from a distribution's split packages needs its `ssh` package
 (`erlang-ssh` on Debian and Ubuntu) where the release is built.
 
-Making, rotating, testing and accepting are for those who may save the deploy
-settings (Configure); rotating and accepting ask for the password, a code or a passkey
-when the session has not confirmed lately.
+Making, rotating, testing and accepting are for those who may configure the
+site's publishing; rotating and accepting, like saving the target or the
+options, ask for the password, a code or a passkey when the session has not
+confirmed lately.
 
 ### What an rsync deploy deletes
 
@@ -2871,7 +2944,7 @@ moment, also while the deploy runs, stays. A shared host's document root
 keeps what the host put there: certificate validation files under
 `.well-known/`, `cgi-bin/`, a `.htaccess`.
 
-The **keep list**, under **Files on the target** on the Publishing screen,
+The **keep list**, under **Files on the target** in the delivery setup,
 holds paths relative to the target, a directory's ending in `/`:
 `.well-known/` and `cgi-bin/` unless changed, at most 100, of letters, digits,
 `. _ ~ + @ , -` and spaces inside a name, with no `.` or `..` segment. A kept
@@ -2879,20 +2952,21 @@ path is never deleted, whatever else says it may be, and an entry keeps its
 path and everything under it, with or without the `/`; a file of the same name
 in the build is still uploaded. The list stays when the target changes.
 
-**Before the first deploy to a target**, review it. Once **Test connection**
+**Before the first deploy to a target**, review it. Once the connection test
 connects, it lists everything the target holds (a dry run with `--delete`
 from an empty directory, which deletes nothing) and fetches a `.htaccess` at
 its root to show (up to 256 KB). The screen shows the top-level entries with
 the number of files in each, those the keep list covers and a `.htaccess`
 ticked: tick what else to keep, add deeper paths to the keep list, and press
-**Confirm**. Ticked
+**Confirm review**. Ticked
 entries go on the keep list (a ticked name with characters the list does not
 take is not confirmed, so it stays, but it shows again among the unknown
 files); the first deploy deletes the rest.
 Confirm names the listing the screen showed, with the keep list that marked
 it: when another admin's test has listed the target again since, or the keep
 list changed, it is refused and the screen shows the current listing. A
-listing that failed, or found more than 100,000 paths, cannot be confirmed.
+listing that failed, or found more than 100,000 paths, cannot be confirmed:
+the step shows the error and **List the target again**.
 
 A deploy to a target that is not the reviewed one is refused, the automatic
 deploy after a build too, with a build-log line that names the review and the
@@ -2918,7 +2992,8 @@ Each deploy, holding the site's deploy lock:
    failure here does not fail the deploy.
 
 **Unknown files** show under **Files on the target**, top-level entries with
-their counts. Deploys leave them. **Keep ticked** puts the ticked ones on the
+their counts, and Publishing says how many there are, with **Review files**
+for those who may configure. Deploys leave them. **Keep ticked** puts the ticked ones on the
 keep list. **Delete the rest** confirms the others, as Confirm does for the
 listing it names, and queues a deploy of whichever build is deployed when the
 job runs: a newer deploy in between stays live, and deletes them itself. A
@@ -2929,8 +3004,7 @@ Brando uploaded and those confirmed, and the last listing) is the file
 `sites/{site_key}/ssg/deploy/target_state`, written whole. Names on the target
 come from the host and are shown escaped and cut; a name rsync prints in a way
 that cannot be read back is shown, but never confirmed. Reviewing, keeping,
-deleting and the keep list are for those who may save the deploy settings
-(Configure); **Delete the rest** deploys, so it also takes Deploy, and is
+deleting and the keep list are for those who may configure publishing; **Delete the rest** deploys, so it also takes Deploy, and is
 refused before it confirms anything without it. A deploy keeps the list of
 what it uploaded itself, whoever runs it. Confirming, deleting and taking a path off the keep list ask for a recent
 confirmation. A file the host puts at a path where the build has a directory
@@ -2944,7 +3018,7 @@ that says how many paths it found.
 Apache and LiteSpeed serve files and nothing else: without help, the build's
 redirects answer 404, a missing path gets the server's own 404 page instead of
 the build's `404.html`, and `_redirects.json` is served to anyone who asks.
-Tick **The host is Apache or LiteSpeed** beside the rsync target, and save:
+Tick **The host is Apache or LiteSpeed** in the delivery setup's options, and save them:
 each deploy then writes what the installation would answer for the build into
 Brando's block in the `.htaccess` at the target's root, and leaves
 `_redirects.json` out. The option is read from the site when the deploy runs,
@@ -3035,7 +3109,7 @@ save is refused, the form shows the lists as they are saved now, and a note
 beside them repeats what was typed, to make the change again on them.
 They are stored on the site, and only a superuser, or trusted code acting as
 `:system`, can change them (`Brando.Tenant.Registry.update_site_deploy_targets/4`).
-The Publishing screen, and anything else a site administrator can reach,
+The delivery setup, and anything else a site administrator can reach,
 cannot.
 
 Each entry is an exact destination or a parent ending in `/`, held to the
@@ -3314,8 +3388,9 @@ the CDN revalidates them with the installation on each request and a deploy or
 rollback shows at once; content-addressed assets are cached for a year. To let
 the CDN keep pages longer, purge its cache from the deployment webhook, which
 is posted after each deploy and rollback. Let `POST` and the paths that still
-reach Phoenix through uncached. Set the CDN's URL as the public CDN URL, so the
-Publishing screen's **Open site** links to it.
+reach Phoenix through uncached. Set the CDN's URL as the site's **Public URL**
+in the delivery setup, so Publishing's **Open site** links to it; left empty,
+it links the live environment's domain.
 
 ## Copy an existing installation into tenancy
 

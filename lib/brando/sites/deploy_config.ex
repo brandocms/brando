@@ -130,7 +130,8 @@ defmodule Brando.Sites.DeployConfig do
 
   @doc """
   Changeset for the deployment settings of `site`: a site key, or the site
-  with its own allowed targets (see `t:site/0`).
+  with its own allowed targets (see `t:site/0`). The target is checked when
+  the change sets the strategy or the target.
   With `lookup_host: true`, for a save that changes the strategy or the
   target, an rsync target's host is looked up too (see the moduledoc);
   without it, as while a form validates, it is not.
@@ -193,7 +194,17 @@ defmodule Brando.Sites.DeployConfig do
   @spec local_delivery_allowed?() :: boolean()
   def local_delivery_allowed?, do: Application.get_env(:brando, __MODULE__, [])[:local_delivery] != false
 
-  defp validate_strategy_target(changeset, site, lookup) do
+  # A save that names neither the strategy nor the target (the options, the
+  # keep list) keeps them as stored, allowed or not: each deploy checks the
+  # target again. One that names them is checked, also when it names the
+  # stored ones
+  defp validate_strategy_target(%Ecto.Changeset{params: params} = changeset, site, lookup) do
+    if Map.has_key?(params, "strategy") or Map.has_key?(params, "target"),
+      do: check_strategy_target(changeset, site, lookup),
+      else: changeset
+  end
+
+  defp check_strategy_target(changeset, site, lookup) do
     case {get_field(changeset, :strategy), get_field(changeset, :target)} do
       {:s3, target} when is_binary(target) ->
         case s3_target_error(target, site) do
@@ -611,6 +622,33 @@ defmodule Brando.Sites.DeployConfig do
 
       _unset_or_unreadable ->
         []
+    end
+  end
+
+  @doc """
+  What a target field for `strategy` (`:rsync` or `:s3`) offers `site`
+  (see `t:site/0`): `:any` when nothing restricts the target (one site, with
+  the operator's setting unset), else the entries that allow one, the
+  site's own and the operator's for it, with `{site_key}` filled in.
+  `{:exact, entries}` when each names one destination, of those a save
+  accepts; `{:within, entries}` when one is a parent (ending in `/`), which
+  allows what lies under it and not itself. An explicit empty list, a site
+  a per-site map does not name and a setting that cannot be read give
+  `{:exact, []}`. A save checks the target with the same rule whatever the
+  field showed.
+  """
+  @spec target_choice(:rsync | :s3, site()) :: :any | {:exact, [String.t()]} | {:within, [String.t()]}
+  def target_choice(strategy, site) when strategy in [:rsync, :s3] do
+    setting = if strategy == :rsync, do: :rsync_targets, else: :s3_targets
+    {site_key, own} = grant(site)
+
+    configured = if is_binary(site_key), do: configured_entries(setting, site_key), else: []
+    entries = Enum.uniq(own_entries(own, setting) ++ configured)
+
+    cond do
+      is_nil(setting_value(setting)) and Brando.Tenant.mode() != :multi -> :any
+      Enum.any?(entries, &String.ends_with?(&1, "/")) -> {:within, entries}
+      true -> {:exact, Enum.filter(entries, &allowed_target?(strategy, &1, site))}
     end
   end
 

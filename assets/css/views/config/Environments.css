@@ -982,238 +982,44 @@
     }
   }
 
-  /* The deployment settings, for those who may not change them */
-  .publishing-settings {
+  /* What the delivery setup lacks, or what a deploy found on the target */
+  .publishing-setup-notice {
     display: flex;
-    flex-wrap: wrap;
-    gap: 16px 40px;
-    margin: 16px 0;
-
-    dt {
-      @font mono;
-      margin-bottom: 4px;
-      color: color-mix(in srgb, var(--brando-ink) 62%, transparent);
-      font-size: var(--brando-text-2xs);
-      font-weight: 500;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
-    dd {
-      margin: 0;
-    }
-  }
-
-  /* An rsync target's port beside it, narrow: it holds five digits */
-  .publishing-target {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 128px;
+    align-items: center;
+    justify-content: space-between;
     gap: 16px;
-
-    > label:only-child {
-      grid-column: 1 / -1;
-    }
-  }
-
-  /* The Apache option: a checkbox with what it does under it */
-  .publishing-htaccess-option {
-    display: grid;
-    gap: 6px;
-
-    > p {
-      margin: 0;
-      padding-left: 21px;
-      font-size: var(--brando-text-sm);
-      color: color-mix(in srgb, var(--brando-ink) 62%, transparent);
-    }
-  }
-
-  /* The site's SSH access: its key, the test and what the test found */
-  .publishing-ssh > p + * {
-    margin-top: 24px;
-  }
-
-  .publishing-ssh > * + * {
-    margin-top: 16px;
-  }
-
-  .publishing-public-key {
-    display: flex;
-    align-items: flex-end;
-    gap: 12px;
-
-    label {
-      flex: 1;
-      min-width: 0;
-    }
-
-    input {
-      @font mono;
-      font-size: var(--brando-text-sm);
-      text-overflow: ellipsis;
-    }
-
-    .btn {
-      min-height: 40px;
-    }
-  }
-
-  .publishing-ssh-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .publishing-ssh-result {
-    display: grid;
-    gap: 16px;
-  }
-
-  .publishing-fingerprints {
-    display: grid;
-    gap: 16px;
-    margin: 0;
-
-    dt {
-      @font mono;
-      margin-bottom: 4px;
-      color: color-mix(in srgb, var(--brando-ink) 62%, transparent);
-      font-size: var(--brando-text-2xs);
-      font-weight: 500;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
-    dd {
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
-
-    code {
-      font-size: var(--brando-text-sm);
-    }
-  }
-
-  /* What a deploy may delete on the target: the listing, the keep list */
-  .publishing-review > p + * {
-    margin-top: 24px;
-  }
-
-  .publishing-review > * + * {
-    margin-top: 24px;
-  }
-
-  .publishing-review h3 {
-    margin: 0;
-    font-size: var(--brando-text-md);
-    font-weight: 600;
-  }
-
-  .publishing-review h3 + p {
-    max-width: 62ch;
-    margin: 4px 0 0;
-    color: color-mix(in srgb, var(--brando-ink) 55%, transparent);
+    padding: 12px 16px;
+    border: 1px solid var(--brando-attention-line);
+    border-radius: 8px;
+    background: var(--brando-attention);
+    color: var(--brando-attention-ink);
     font-size: var(--brando-text-sm);
     line-height: 1.55;
-  }
 
-
-  .publishing-review-files,
-  .publishing-keep {
-    display: grid;
-    gap: 16px;
-  }
-
-  .publishing-entries {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    border: 1px solid var(--brando-line);
-    border-radius: 6px;
-
-    li {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
-      min-height: 44px;
-      padding: 8px 12px;
+    p {
+      max-width: 80ch;
+      margin: 0;
     }
 
-    li + li {
-      border-top: 1px solid var(--brando-line);
-    }
-
-    label {
-      flex: 1;
-      min-width: 0;
-    }
-
-    li > code {
-      margin-right: auto;
-    }
-
-    code {
-      font-size: var(--brando-text-sm);
-      overflow-wrap: anywhere;
-    }
-  }
-
-  .publishing-htaccess summary {
-    cursor: pointer;
-    font-size: var(--brando-text-sm);
-    font-weight: 500;
-  }
-
-  .publishing-entry-files,
-  .publishing-entry-note {
-    color: color-mix(in srgb, var(--brando-ink) 62%, transparent);
-    font-size: var(--brando-text-sm);
-  }
-
-  .publishing-htaccess pre {
-    max-height: 320px;
-    margin: 8px 0 0;
-    overflow: auto;
-    font-size: var(--brando-text-sm);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .publishing-review-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .publishing-keep-add {
-    display: flex;
-    align-items: flex-end;
-    gap: 12px;
-
-    label {
-      flex: 1;
-      min-width: 0;
+    strong {
+      font-weight: 500;
     }
 
     .btn {
-      min-height: 40px;
+      flex: none;
     }
+  }
+
+  .publishing-setup-notice--quiet {
+    border-color: var(--brando-line);
+    background: var(--brando-surface-shaded);
+    color: var(--brando-ink);
   }
 
   @media (max-width: 600px) {
-    .publishing-target {
-      grid-template-columns: 1fr;
-    }
-
-    .publishing-keep-add {
+    .publishing-setup-notice {
       flex-direction: column;
-      align-items: stretch;
-    }
-
-    .publishing-public-key {
-      flex-direction: column;
-      align-items: stretch;
+      align-items: flex-start;
     }
   }
 

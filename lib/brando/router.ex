@@ -435,6 +435,7 @@ defmodule Brando.Router do
       live "/assets", BrandoAdmin.Sites.AssetLive
       live "/environments", BrandoAdmin.Sites.EnvironmentLive
       live "/publishing", BrandoAdmin.Sites.PublishingLive
+      live "/publishing/setup", BrandoAdmin.Sites.DeliverySetupLive
       live "/markdown-sources", BrandoAdmin.Sites.MarkdownSourcesLive
       live "/forms", BrandoAdmin.Forms.FormListLive
       live "/forms/create", BrandoAdmin.Forms.FormFormLive, :create

@@ -30,9 +30,10 @@ defmodule Brando.SSG.TargetReview do
     the site's deployed build when the job runs.
 
   Each acts for someone who may configure the site's publishing
-  (`Brando.SSG.Builds.can_configure?/2`), on the site as stored;
-  `confirm/5` with `:unknown` and `delete_unknown/4` also for someone who
-  may deploy it.
+  (`Brando.SSG.Builds.can_configure?/2`), on the site as stored while it has
+  static delivery; `confirm/5` with `:unknown` and `delete_unknown/4` also
+  for someone who may deploy it. `summary/1` answers anyone, with counts
+  and no paths.
   """
 
   alias Brando.Sites.DeployConfig
@@ -73,21 +74,25 @@ defmodule Brando.SSG.TargetReview do
           block: boolean()
         }
 
-  @typedoc "What the Publishing screen shows of the site's target."
+  @typedoc """
+  What the delivery setup shows of the site's target: whether it is
+  reviewed, what it was last found to hold, the paths confirmed for the next
+  deploy to delete, and the keep list.
+  """
   @type status :: %{
           target: String.t(),
           port: pos_integer(),
           reviewed: boolean(),
           found: found() | nil,
+          confirmed: [TargetPaths.path()],
           keep: [TargetPaths.path()]
         }
 
   ## The screen
 
   @doc """
-  What the Publishing screen shows `actor` of the site's stored rsync
-  target: whether it is reviewed, what it was last found to hold, and the
-  keep list. Nil without rsync settings.
+  What the delivery setup shows `actor` of the site's stored rsync target
+  (`t:status/0`). Nil without rsync settings.
   """
   @spec status(Site.t(), term()) :: {:ok, status() | nil} | {:error, term()}
   def status(%Site{} = site, actor) do
@@ -102,6 +107,7 @@ defmodule Brando.SSG.TargetReview do
            port: port,
            reviewed: match?(%{reviewed: true}, current),
            found: current && current.found && shown(current.found, site),
+           confirmed: (current && current.confirmed) || [],
            keep: keep_paths(site)
          }}
       else
@@ -109,6 +115,28 @@ defmodule Brando.SSG.TargetReview do
         error -> error
       end
     end)
+  end
+
+  @doc """
+  Whether the site's stored rsync target is reviewed, and how many top-level
+  entries Brando did not put there the last deploy found on it, off the keep
+  list: for anyone who sees the site's publishing, as it names no path. Nil
+  without rsync settings or a state that can be read.
+  """
+  @spec summary(Site.t()) :: %{reviewed: boolean(), unknown: non_neg_integer()} | nil
+  def summary(%Site{} = site) do
+    with {:ok, target, port} <- stored_target(site),
+         {:ok, state} <- read_state(site) do
+      case for_target(state, target, port, host_keys(site, target, port)) do
+        %{reviewed: true, found: %{paths: paths}} ->
+          %{reviewed: true, unknown: paths |> TargetPaths.top_level(keep_paths(site)) |> Enum.count(&(not &1.kept))}
+
+        current ->
+          %{reviewed: match?(%{reviewed: true}, current), unknown: 0}
+      end
+    else
+      _none -> nil
+    end
   end
 
   @doc """
@@ -451,11 +479,13 @@ defmodule Brando.SSG.TargetReview do
          {:ok, paths} <- limited(TargetPaths.parse_listing(output, nonce)),
          found = %{paths: paths, digest: TargetPaths.digest({state.target, state.port, state.host_keys, paths})},
          :ok <- write_state(site, %{state | found: found}) do
-      if paths == [], do: [], else: ["The target holds #{length(paths)} paths Brando did not put there: see Publishing"]
+      if paths == [],
+        do: [],
+        else: ["The target holds #{length(paths)} paths Brando did not put there: see the delivery setup"]
     else
       # The build is copied by now: this listing only tells the screen
       {:error, {:listing_cut_short, count, limit}} ->
-        ["The target holds #{count} paths Brando did not put there, more than the #{limit} Publishing lists"]
+        ["The target holds #{count} paths Brando did not put there, more than the #{limit} the delivery setup lists"]
 
       {:error, reason} ->
         ["Could not list what the target holds beyond the build: #{failure_message(reason)}"]
@@ -552,13 +582,17 @@ defmodule Brando.SSG.TargetReview do
 
   defp stored_target(%Site{}), do: {:error, :not_rsync}
 
-  # The site as stored, for someone who may configure its publishing
+  # The site as stored, for someone who may configure its publishing, while
+  # it has static delivery
   defp acting(%Site{id: id}, actor, fun) do
     case Registry.get_site(id) do
-      %Site{} = site -> if Builds.can_configure?(actor, site), do: fun.(site), else: {:error, :forbidden}
       nil -> {:error, :site_not_found}
+      site -> if Builds.can_configure?(actor, site), do: static(site, fun), else: {:error, :forbidden}
     end
   end
+
+  defp static(%Site{delivery_mode: :static} = site, fun), do: fun.(site)
+  defp static(%Site{}, _fun), do: {:error, :not_static}
 
   ## What is said
 
@@ -582,14 +616,14 @@ defmodule Brando.SSG.TargetReview do
   @spec refusal_message(term()) :: String.t() | nil
   def refusal_message(:target_not_reviewed),
     do:
-      "the target is not reviewed for its host keys. On Publishing, use Test connection and confirm what the target holds before the first deploy."
+      "the target is not reviewed for its host keys. In the delivery setup, test the connection and confirm what the target holds before the first deploy."
 
   def refusal_message({:target_collision, path}),
     do:
-      "the build and the target have a file and a directory at #{display(path)}, and the target's holds what Brando may not delete. Keep or delete it on the host, or confirm it on Publishing."
+      "the build and the target have a file and a directory at #{display(path)}, and the target's holds what Brando may not delete. Keep or delete it on the host, or confirm it in the delivery setup."
 
   def refusal_message({:target_state_unreadable, _reason}),
-    do: "the target's state could not be read. On Publishing, test the connection and review the target again."
+    do: "the target's state could not be read. In the delivery setup, test the connection and review the target again."
 
   def refusal_message({:target_state_not_written, :uploaded_list, reason}),
     do: "the list of files Brando uploads could not be written (#{inspect(reason)}), so nothing was copied."

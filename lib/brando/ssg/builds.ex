@@ -16,6 +16,8 @@ defmodule Brando.SSG.Builds do
   alias Brando.Sites.DeployConfig
   alias Brando.Sites.Site
   alias Brando.SSG.Build
+  alias Brando.SSG.DeployFiles
+  alias Brando.SSG.SSH
   alias Brando.Tenant
   alias Brando.Tenant.Lock
   alias Brando.Tenant.Storage
@@ -375,27 +377,95 @@ defmodule Brando.SSG.Builds do
   def can_manage?(_user, _site), do: false
 
   @doc """
-  Whether `user` may configure `site`'s publishing: its deployment settings,
-  its SSH key and accepted host keys, and the target's review and keep list.
-  With capabilities on, `:configure` on publishing, which building, deploying
-  and scheduling do not give; else as `can_manage?/2`.
+  Whether `user` may configure `site`'s publishing (the delivery setup): its
+  deployment settings, its SSH key and accepted host keys, and the target's
+  review and keep list. With capabilities on, `:configure` on publishing,
+  which building, deploying and scheduling do not give; else a superuser, by
+  the role stored now, on a site that may be entered
+  (`Brando.Tenant.Access.role_for/2`).
   """
   @spec can_configure?(term(), Site.t()) :: boolean()
   def can_configure?(%Brando.Users.User{} = user, %Site{} = site) do
     if Brando.Authorization.enabled?(),
       do: Brando.Authorization.can?(Brando.Authorization.Scope.site(user, site), :configure, :publishing),
-      else: can_manage?(user, site)
+      else: Brando.Tenant.Access.role_for(user, site) == :superuser
   end
 
   def can_configure?(_user, _site), do: false
 
-  @doc "Saves `site`'s deployment settings, for `user` (`can_configure?/2`)."
-  @spec update_deploy_config(Site.t(), map(), term()) :: {:ok, Site.t()} | {:error, Ecto.Changeset.t() | :forbidden}
-  def update_deploy_config(%Site{} = site, attrs, user) do
-    if can_configure?(user, site),
-      do: Brando.Tenant.Registry.update_site(site, %{deploy_config: attrs}),
-      else: {:error, :forbidden}
+  @doc """
+  Saves the deployment settings in `attrs` for `user` (`can_configure?/2`),
+  over the site's as stored: what `attrs` leaves out stays. Refused for a
+  site that no longer has static delivery (`:not_static`).
+
+  A save that gives an rsync site another strategy, target or port leaves a
+  record that no connection test succeeded (`Brando.SSG.SSH.connection/1`),
+  under the lock tests are recorded under.
+  """
+  @spec update_deploy_config(Site.t(), map(), term()) ::
+          {:ok, Site.t()}
+          | {:error, Ecto.Changeset.t() | :forbidden | :not_static | :site_not_found | {:connection_not_recorded, term()}}
+  def update_deploy_config(%Site{id: id} = site, attrs, user) do
+    DeployFiles.with_lock(site, fn -> save_deploy_config(Brando.Tenant.Registry.get_site(id), attrs, user) end)
   end
+
+  defp save_deploy_config(nil, _attrs, _user), do: {:error, :site_not_found}
+
+  defp save_deploy_config(site, attrs, user) do
+    if can_configure?(user, site), do: save_deploy_config(site, attrs), else: {:error, :forbidden}
+  end
+
+  defp save_deploy_config(%Site{delivery_mode: :static} = site, attrs) do
+    with {:ok, saved} <- Brando.Tenant.Registry.update_site(site, %{deploy_config: attrs}),
+         :ok <- forget_connection(site, saved),
+         do: {:ok, saved}
+  end
+
+  defp save_deploy_config(%Site{}, _attrs), do: {:error, :not_static}
+
+  # Where the site's deploy files may not be kept there is no record to
+  # forget: the saved target stands, and the key step says why
+  defp forget_connection(site, saved) do
+    with true <- match?(%DeployConfig{strategy: :rsync}, saved.deploy_config),
+         true <- delivery_target(saved) != delivery_target(site),
+         {:error, reason} when reason not in [:served, :unsafe_path] <- SSH.forget_connection(saved) do
+      {:error, {:connection_not_recorded, reason}}
+    else
+      _kept_or_written -> :ok
+    end
+  end
+
+  defp delivery_target(%Site{deploy_config: %DeployConfig{strategy: strategy, target: target, port: port}}),
+    do: {strategy, target, port || 22}
+
+  defp delivery_target(%Site{}), do: nil
+
+  @doc """
+  The address the live site is linked by next to a deployed `build`: the
+  public URL saved when it was made (`:cdn_url`), else `https://` and the
+  live environment's domain, with the scheme and port of `base_uri`, the
+  admin's, for a build this installation serves (`local`). Nil with neither.
+  """
+  @spec public_url(Build.t(), Site.t(), URI.t() | nil) :: String.t() | nil
+  def public_url(%Build{deploy_config: config}, %Site{} = site, base_uri) do
+    cond do
+      config["cdn_url"] not in [nil, ""] -> config["cdn_url"]
+      config["strategy"] == "local" -> live_url(site, base_uri)
+      true -> live_url(site, URI.parse("https://"))
+    end
+  end
+
+  defp live_url(%Site{environments: environments}, %URI{} = uri) when is_list(environments) do
+    case Enum.find(environments, & &1.live) do
+      %Environment{domain: domain} when is_binary(domain) and domain != "" ->
+        URI.to_string(%{uri | host: domain, path: "/", query: nil, fragment: nil})
+
+      _none ->
+        nil
+    end
+  end
+
+  defp live_url(_site, _uri), do: nil
 
   @doc """
   Whether a site's deployment settings say where builds deploy to: a strategy

@@ -1,7 +1,8 @@
 defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
   # Someone who may configure one site's publishing reaches only that site's
-  # destination: the deploy runs with the server's one SSH identity and one set
-  # of S3 credentials, and the other site's rights are never consulted.
+  # destination in its delivery setup: the deploy runs with the server's one
+  # SSH identity and one set of S3 credentials, and the other site's rights
+  # are never consulted.
   use Brando.LiveCase
 
   alias Brando.Authorization.Groups
@@ -9,7 +10,6 @@ defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
   alias Brando.Authorization.Scope
   alias Brando.Factory
   alias Brando.Sites.DeployConfig
-  alias Brando.Tenant.Access
   alias Brando.Tenant.Cache
   alias Brando.Tenant.Registry
 
@@ -76,25 +76,24 @@ defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
     user
   end
 
-  defp legacy_site_admin(context) do
+  # Without groups the setup is a superuser's
+  defp legacy_superuser(_context) do
     put_test_env(:authorization_mode, :legacy)
-    user = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
-    {:ok, _} = Access.grant(user, context.site_a, :admin)
-    user
+    Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
   end
 
   defp save(view, strategy, target) do
-    render_submit(form(view, "#static-deploy-config"), %{"deploy" => %{"strategy" => strategy, "target" => target}})
+    render_submit(view, "save_target", %{"target" => %{"strategy" => strategy, "target" => target}})
   end
 
   defp saved_target(site), do: Registry.get_site(site.id).deploy_config.target
 
-  for {mode, person} <- [groups: :configure_holder, legacy: :legacy_site_admin] do
+  for {mode, person} <- [groups: :configure_holder, legacy: :legacy_superuser] do
     describe "#{mode} mode" do
       test "a person on one site cannot save another site's destination", context do
         own = saved_target(context.site_a)
         user = unquote(person)(context)
-        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing")
+        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing/setup")
 
         save(view, "rsync", "#{@rsync_parent}/#{context.site_b.key}")
         assert saved_target(context.site_a) == own
@@ -124,7 +123,7 @@ defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
         )
 
         user = unquote(person)(context)
-        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing")
+        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing/setup")
 
         save(view, "rsync", "deploy@beta-www.example.test:/srv/www")
         assert saved_target(context.site_a) == own
@@ -143,7 +142,7 @@ defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
         own = saved_target(context.site_a)
         put_test_env(DeployConfig, [])
         user = unquote(person)(context)
-        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing")
+        {:ok, view, _html} = live(log_in_user(build_conn(), user), "/admin/config/publishing/setup")
 
         save(view, "rsync", "#{@rsync_parent}/#{context.site_b.key}")
         assert saved_target(context.site_a) == own

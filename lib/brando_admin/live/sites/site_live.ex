@@ -26,6 +26,8 @@ defmodule BrandoAdmin.Sites.SiteLive do
   alias Brando.Sites.Usage
   alias Brando.Sites.Usage.Day
   alias Brando.Sites.Usage.Measure
+  alias Brando.SSG.Builds
+  alias Brando.SSG.DeliverySetup
   alias Brando.SSG.LocalDelivery
   alias Brando.Tenant.Access
   alias Brando.Tenant.Registry
@@ -95,7 +97,11 @@ defmodule BrandoAdmin.Sites.SiteLive do
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :site, Enum.find(assigns.sites, &(&1.id == assigns.selected)))
+    assigns =
+      assign(assigns,
+        site: Enum.find(assigns.sites, &(&1.id == assigns.selected)),
+        current_site_id: assigns[:current_site] && assigns.current_site.id
+      )
 
     ~H"""
     <div class="admin-workspace settings-workspace site-workspace">
@@ -155,6 +161,8 @@ defmodule BrandoAdmin.Sites.SiteLive do
             superuser?={@superuser?}
             usage={@usage}
             usage_free={@usage_free}
+            current_user={@current_user}
+            current?={@current_site_id == @site.id}
           />
         </div>
       </div>
@@ -466,6 +474,8 @@ defmodule BrandoAdmin.Sites.SiteLive do
       <.delivery_section
         site={@site}
         superuser?={@superuser?}
+        current_user={@current_user}
+        current?={@current?}
         draft={Map.get(@drafts, {:deploy_targets, @site.id})}
         typed={Map.get(@drafts, {:deploy_targets_typed, @site.id})}
       />
@@ -827,17 +837,22 @@ defmodule BrandoAdmin.Sites.SiteLive do
 
   attr :site, Site, required: true
   attr :superuser?, :boolean, required: true
+  attr :current_user, User, required: true
+  attr :current?, :boolean, required: true, doc: "whether the site is the one the admin works in"
   attr :draft, :map, default: nil
   attr :typed, :map, default: nil
 
   defp delivery_section(assigns) do
     target = other_delivery(assigns.site.delivery_mode)
+    static? = assigns.site.delivery_mode == :static
 
     assigns =
       assign(assigns,
         target: target,
         effect: delivery_effect(assigns.site, target),
-        state: Setup.delivery_state(assigns.site)
+        state: Setup.delivery_state(assigns.site),
+        setup: if(static?, do: DeliverySetup.status(assigns.site)),
+        configure?: static? and Builds.can_configure?(assigns.current_user, assigns.site)
       )
 
     ~H"""
@@ -859,8 +874,26 @@ defmodule BrandoAdmin.Sites.SiteLive do
           <dt>{gettext("Published build")}</dt>
           <dd>{@site.published_build || gettext("None yet")}</dd>
         </div>
+        <div :if={@setup} id={"delivery-setup-site-#{@site.id}"} data-next={@setup.next}>
+          <dt>{gettext("Setup")}</dt>
+          <dd>
+            <span class={["badge", if(DeliverySetup.set_up?(@setup), do: "badge--success", else: "badge--attention")]}>
+              {setup_badge(@setup)}
+            </span>
+            {setup_next(@setup)}
+          </dd>
+        </div>
       </dl>
       <div class="site-actions">
+        <.link :if={@configure? && @current?} class="btn btn--primary" navigate="/admin/config/publishing/setup">
+          {gettext("Open delivery setup")}
+        </.link>
+        <form :if={@configure? && !@current?} action="/admin/environment" method="post">
+          <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+          <input type="hidden" name="return_to" value="/admin/config/publishing/setup" />
+          <input type="hidden" name="site_key" value={@site.key} />
+          <button type="submit" class="btn btn--primary">{gettext("Open delivery setup")}</button>
+        </form>
         <button
           type="button"
           id={"delivery-switch-#{@site.id}"}
@@ -920,7 +953,7 @@ defmodule BrandoAdmin.Sites.SiteLive do
         <h4>{gettext("Allowed deploy targets")}</h4>
         <p>
           {gettext(
-            "Where the site’s deploys may go, besides what this installation’s config allows. Its administrators choose a target on the Publishing screen, but cannot change this list. Each entry is an exact destination, or a parent ending in / that allows everything under it, not the parent itself."
+            "Where the site’s deploys may go, besides what this installation’s config allows. Its delivery setup chooses a target from them, and cannot change this list. Each entry is an exact destination, or a parent ending in / that allows everything under it, not the parent itself."
           )}
         </p>
       </header>
@@ -1666,6 +1699,22 @@ defmodule BrandoAdmin.Sites.SiteLive do
     do: gettext("Cloudflare Pages, %{target}", target: target)
 
   defp strategy_label(_none), do: gettext("Not set up")
+
+  # How far the site's delivery is set up (`Brando.SSG.DeliverySetup`), as
+  # anyone who reads the screen may see it: no host or path
+  defp setup_badge(%{strategy: :rsync, done: done}),
+    do: gettext("%{done} of %{total} steps done", done: done, total: length(DeliverySetup.steps()))
+
+  defp setup_badge(setup), do: if(DeliverySetup.set_up?(setup), do: gettext("Set up"), else: gettext("Not set up"))
+
+  defp setup_next(%{next: nil}), do: nil
+  defp setup_next(%{next: :strategy}), do: gettext("No delivery is chosen yet")
+  defp setup_next(%{next: :unavailable}), do: gettext("Deploys refuse this delivery here")
+  defp setup_next(%{next: :target}), do: gettext("Next: save a target")
+  defp setup_next(%{next: :key}), do: gettext("Next: make the SSH key")
+  defp setup_next(%{next: :host_key}), do: gettext("Next: accept the host key")
+  defp setup_next(%{next: :connection}), do: gettext("Next: test the connection")
+  defp setup_next(%{next: :review}), do: gettext("Next: review the files on the target")
 
   defp switch_label(:static), do: gettext("Switch to static delivery")
   defp switch_label(:dynamic), do: gettext("Switch to dynamic delivery")

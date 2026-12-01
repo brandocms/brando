@@ -29,9 +29,10 @@ defmodule E2E.MultiSiteHosts do
   environments screen the pending copy. `:deploy_targets` makes Acme static
   with two allowed S3 targets, for the sites screen's lists. `:rsync` makes
   Acme static, deploying with rsync to an allowed target, with its SSH key
-  made, for the publishing screen's SSH access; `rsync: :review` adds its
-  host key accepted and a listing of the target to review, `rsync: :unknown`
-  a reviewed target with files Brando did not put there. `:publisher`, with
+  made, for the delivery setup's SSH key; `rsync: :review` adds its host
+  key accepted, a connection test that succeeded and a listing of the target
+  to review, `rsync: :unknown` the same with the target reviewed and files
+  Brando did not put there, `rsync: :choice` a second allowed target. `:publisher`, with
   `:rsync` and groups authorization (`BRANDO_AUTHORIZATION_MODE=groups`),
   adds a ready and a failed build and makes the E2E admin an editor of Acme
   who may build and deploy, not configure publishing. `:many_sites` adds
@@ -299,9 +300,11 @@ defmodule E2E.MultiSiteHosts do
 
   defp deploy_with_rsync(site, admin, found) do
     target = "deploy@static.example.com:/srv/sites/acme"
+    next = "deploy@static.example.com:/srv/sites/acme-next"
+    allowed = if found == :choice, do: [target, next], else: [target]
 
     {:ok, site} =
-      Registry.update_site_deploy_targets(Registry.get_site(site.id), %{allowed_rsync_targets: [target]}, :system)
+      Registry.update_site_deploy_targets(Registry.get_site(site.id), %{allowed_rsync_targets: allowed}, :system)
 
     {:ok, site} =
       Registry.update_site(site, %{
@@ -309,6 +312,8 @@ defmodule E2E.MultiSiteHosts do
         deploy_config: %{strategy: :rsync, target: target, port: 2222}
       })
 
+    # Deploy files are on disk, outside the sandbox: an earlier run's would stay
+    File.rm_rf!(Brando.SSG.DeployFiles.dir(site))
     {:ok, _public_key} = Brando.SSG.SSH.ensure_key(site, admin)
     if found in [:review, :unknown], do: target_found(site, target, found)
     Cache.warm()
@@ -387,6 +392,19 @@ defmodule E2E.MultiSiteHosts do
     }
 
     :ok = DeployFiles.write(site, :target_state, :erlang.term_to_binary(state))
+
+    # The record of a connection test that succeeded (`Brando.SSG.SSH.connection/1`)
+    {:ok, public_key} = Brando.SSG.SSH.public_key(site)
+
+    tested = %{
+      target: target,
+      port: 2222,
+      key: :crypto.hash(:sha256, public_key),
+      host_keys: [{"ssh-ed25519", @host_key}]
+    }
+
+    connection = %{tested: tested, result: :connected, at: DateTime.utc_now()}
+    :ok = DeployFiles.write(site, :connection, :erlang.term_to_binary(connection))
   end
 
   # Jobs the inline Oban of the E2E server would run at once

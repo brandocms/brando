@@ -166,7 +166,9 @@ defmodule BrandoAdmin.ReauthTest do
     @guarded [
       {BrandoAdmin.Sites.SiteLive,
        ~w(create_site activate_site delete suspend archive grant revoke set_library_group save_languages save_delivery save_deploy_targets)},
-      {BrandoAdmin.Sites.PublishingLive, ~w(save_deploy_config deploy rollback request_build schedule_build)},
+      {BrandoAdmin.Sites.PublishingLive, ~w(deploy rollback request_build schedule_build)},
+      {BrandoAdmin.Sites.DeliverySetupLive,
+       ~w(save_target save_options make_deploy_key rotate_deploy_key accept_host_keys confirm_target_review delete_unknown_files remove_keep_path)},
       {BrandoAdmin.Sites.EnvironmentLive,
        ~w(delete_environment queue_set_live schedule_set_live prune_archives queue_copy schedule_copy update_domain create_environment rollback cancel_operation)},
       {BrandoAdmin.Sites.UtilsLive, ~w(authorization_apply authorization_backfill)},
