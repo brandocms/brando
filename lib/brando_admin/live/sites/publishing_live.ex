@@ -27,7 +27,6 @@ defmodule BrandoAdmin.Sites.PublishingLive do
   alias Brando.Tenant.Registry
   alias Brando.Worker.SSGBuild
   alias Brando.Worker.SSGDeploy
-  alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Work, as: WorkComponent
   alias BrandoAdmin.Work
 
@@ -47,6 +46,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
          |> assign(:socket_connected, true)
          |> assign(:site, site)
          |> assign(:admin_uri, socket.host_uri)
+         |> assign(:scheduled?, false)
          |> assign_authority()
          |> assign(:default_scheduled_at, default_scheduled_at())
          |> refresh()}
@@ -64,48 +64,88 @@ defmodule BrandoAdmin.Sites.PublishingLive do
 
   def render(assigns) do
     ~H"""
-    <div class="environment-screen">
-      <Content.header
-        title={gettext("Publishing")}
-        subtitle={gettext("Build, preview, deploy, and roll back versioned static artifacts")}
-      >
-        <.link :if={@can_configure?} class="btn" navigate="/admin/config/publishing/setup">
-          {gettext("Delivery setup")}
-        </.link>
-        <button type="button" class="btn" phx-click="refresh">{gettext("Refresh")}</button>
-      </Content.header>
-
-      <div class="environment-management-live">
-        <div :if={!@can_manage? && !@can_configure?} class="environment-notice warning">
-          {gettext("Only site administrators and superusers can publish static builds.")}
+    <div class="publishing-screen">
+      <header class="publishing-heading">
+        <div>
+          <span class="publishing-eyebrow">{gettext("Configuration")}</span>
+          <h1>{gettext("Publishing")}</h1>
+          <p>{gettext("Build the site, preview a build and deploy it.")}</p>
         </div>
+        <div class="publishing-heading-actions">
+          <.link :if={@can_configure?} class="btn" navigate="/admin/config/publishing/setup">
+            {gettext("Delivery setup")}
+          </.link>
+          <button type="button" class="btn" phx-click="refresh">{gettext("Refresh")}</button>
+        </div>
+      </header>
 
-        <.setup_notice :if={@setup.next} setup={@setup} site={@site} can_configure?={@can_configure?} />
-        <.unknown_notice :if={@setup.unknown > 0} setup={@setup} can_configure?={@can_configure?} />
+      <div
+        :if={!@can_manage? && !@can_configure?}
+        id="publishing-read-only"
+        class="publishing-notice"
+        role="status"
+      >
+        <p>{gettext("Only site administrators and superusers can publish static builds.")}</p>
+      </div>
 
-        <section class="environment-panel environment-overview publishing-overview">
-          <header>
-            <div>
-              <h2>{@site.name}</h2>
-              <p>{deploy_summary(@site, @can_configure?)}</p>
+      <.setup_notice :if={@setup.next} setup={@setup} site={@site} can_configure?={@can_configure?} />
+      <.unknown_notice :if={@setup.unknown > 0} setup={@setup} can_configure?={@can_configure?} />
+
+      <div class="publishing-top">
+        <.live_now live={@live} url={@live && Builds.public_url(@live, @site, @admin_uri)} />
+
+        <section class="publishing-card publishing-card--work" aria-labelledby="publishing-new-build">
+          <h2 id="publishing-new-build">{gettext("New build")}</h2>
+          <form
+            id="build-static-site"
+            class="publishing-form"
+            phx-change="change_build"
+            phx-submit={if @scheduled?, do: "schedule_build", else: "request_build"}
+          >
+            <fieldset :if={@can_schedule?} class="publishing-field">
+              <legend>{gettext("When")}</legend>
+              <div class="publishing-radios">
+                <label>
+                  <input type="radio" name="build[when]" value="now" checked={!@scheduled?} />
+                  <span>{gettext("Now")}</span>
+                </label>
+                <label>
+                  <input type="radio" name="build[when]" value="later" checked={@scheduled?} />
+                  <span>{gettext("At a set time")}</span>
+                </label>
+              </div>
+            </fieldset>
+            <div :if={@scheduled?} class="publishing-field">
+              <label for="build-scheduled-at">{gettext("Date and time")}</label>
+              <input
+                id="build-scheduled-at"
+                class="publishing-input"
+                type="datetime-local"
+                name="build[scheduled_at]"
+                value={@default_scheduled_at}
+                required
+              />
             </div>
-            <span class="badge badge--success"><span class="badge-dot"></span>{gettext("Static delivery")}</span>
-          </header>
-
-          <form id="build-static-site" phx-submit="request_build">
-            <label>
-              <span>{gettext("Content environment")}</span>
-              <select name="build[environment_id]" required>
-                <option :for={environment <- @environments} value={environment.id}>
-                  {environment.name}{if environment.live, do: " • live", else: ""}
-                </option>
-              </select>
-            </label>
-            <label>
-              <span>{gettext("Note (optional)")}</span>
-              <input name="build[note]" placeholder={gettext("Homepage campaign update")} />
-            </label>
-            <label :if={deploy_configured?(@site)} class="environment-check">
+            <div class="publishing-fields">
+              <div class="publishing-field">
+                <label for="build-environment">{gettext("Content from")}</label>
+                <select id="build-environment" class="admin-select" name="build[environment_id]" required>
+                  <option :for={environment <- @environments} value={environment.id}>
+                    {environment.name}{if environment.live, do: " • live", else: ""}
+                  </option>
+                </select>
+              </div>
+              <div class="publishing-field">
+                <label for="build-note">{gettext("Note")} <em>{gettext("(optional)")}</em></label>
+                <input
+                  id="build-note"
+                  class="publishing-input"
+                  name="build[note]"
+                  placeholder={gettext("Homepage campaign update")}
+                />
+              </div>
+            </div>
+            <label :if={deploy_configured?(@site)} class="publishing-check">
               <input
                 type="checkbox"
                 name="build[auto_deploy]"
@@ -113,10 +153,11 @@ defmodule BrandoAdmin.Sites.PublishingLive do
                 checked={auto_deploy?(@site) && BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
                 disabled={!BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
               />
-              <span>{gettext("Deploy automatically after a successful build")}</span>
+              <span>{gettext("Deploy when the build succeeds")}</span>
             </label>
-            <div class="environment-actions">
+            <div class="publishing-actions">
               <button
+                :if={!@scheduled?}
                 type="submit"
                 class="btn btn--primary"
                 disabled={!@can_manage? || !BrandoAdmin.Authorization.allowed?(:build, :publishing)}
@@ -124,188 +165,232 @@ defmodule BrandoAdmin.Sites.PublishingLive do
               >
                 {gettext("Build now")}
               </button>
+              <button :if={@scheduled?} type="submit" class="btn btn--primary" disabled={!@can_schedule?}>
+                {gettext("Schedule")}
+              </button>
             </div>
           </form>
-
-          <form id="schedule-static-site" phx-submit="schedule_build">
-            <label>
-              <span>{gettext("Schedule a build")}</span>
-              <input type="datetime-local" name="build[scheduled_at]" value={@default_scheduled_at} required />
-            </label>
-            <label>
-              <span>{gettext("Content environment")}</span>
-              <select name="build[environment_id]" required>
-                <option :for={environment <- @environments} value={environment.id}>
-                  {environment.name}{if environment.live, do: " • live", else: ""}
-                </option>
-              </select>
-            </label>
-            <label :if={deploy_configured?(@site)} class="environment-check">
-              <input
-                type="checkbox"
-                name="build[auto_deploy]"
-                value="true"
-                checked={auto_deploy?(@site) && BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
-                disabled={!BrandoAdmin.Authorization.allowed?(:deploy, :publishing)}
-              />
-              <span>{gettext("Deploy automatically")}</span>
-            </label>
-            <button
-              type="submit"
-              class="btn"
-              disabled={
-                !@can_manage? || !BrandoAdmin.Authorization.allowed?(:build, :publishing) ||
-                  !BrandoAdmin.Authorization.allowed?(:schedule, :publishing)
-              }
-            >
-              {gettext("Schedule")}
-            </button>
-          </form>
-        </section>
-
-        <section class="environment-panel publishing-builds">
-          <header>
-            <div>
-              <h2>{gettext("Build history")}</h2>
-              <p>{gettext("Artifacts are stored outside the OTP release and survive blue/green switches.")}</p>
-            </div>
-            <span class="badge">
-              {ngettext("%{count} build", "%{count} builds", length(@builds))}
-            </span>
-          </header>
-
-          <div :if={@builds == []} class="environment-notice">
-            {gettext("No static builds have been requested yet.")}
-          </div>
-
-          <div
-            :if={no_preview_host?(@builds, @site, @admin_uri)}
-            id="publishing-no-preview-host"
-            class="environment-notice warning publishing-no-preview-host"
-          >
-            <div>
-              {gettext(
-                "This site has no host for previews. An environment domain routed to this installation, or the installation's preview_host setting, gives it one."
-              )}
-            </div>
-            <a
-              href="https://hexdocs.pm/brando/tenancy_and_environments.html#preview-hosts"
-              target="_blank"
-              rel="noopener"
-            >
-              {gettext("Preview hosts in the guide")} ↗
-            </a>
-          </div>
-
-          <div :if={@builds != []} class="environment-table-wrap environment-stacking">
-            <table>
-              <thead>
-                <tr>
-                  <th>{gettext("Version")}</th>
-                  <th>{gettext("Environment")}</th>
-                  <th>{gettext("Progress")}</th>
-                  <th>{gettext("State")}</th>
-                  <th>{gettext("Created")}</th>
-                  <th class="environment-actions">{gettext("Actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr :for={build <- @builds} id={"ssg-build-#{build.id}"}>
-                  <td>
-                    <strong>{build.version}</strong>
-                    <code>{build.note || asset_name(build)}</code>
-                  </td>
-                  <td>{build.environment_name}</td>
-                  <td class="publishing-progress">
-                    <span class="publishing-progress__label">{gettext("Progress")}</span>
-                    <span :if={!failed_urls?(build)}>{build.processed_urls}/{build.url_count}</span>
-                    <span :if={failed_urls?(build)}>
-                      {gettext("%{built}/%{total} built", built: build.processed_urls, total: build.url_count)}
-                    </span>
-                    <span :if={failed_urls?(build)} class="publishing-progress__failed">
-                      {gettext("%{count} failed", count: length(build.failed_urls))}
-                    </span>
-                  </td>
-                  <td>
-                    <span class={["badge", build_tone(build.status)]}>
-                      <span :if={build.status == :deployed} class="badge-dot"></span>
-                      {human_status(build.status)}
-                    </span>
-                    <small :if={published?(build, @site)} class="publishing-served">{gettext("served by this installation")}</small>
-                    <small :if={build.pruned_at}>{gettext("artifact pruned")}</small>
-                    <WorkComponent.status
-                      key={SSGBuild.work_key(build.id)}
-                      work={@work[SSGBuild.work_key(build.id)]}
-                      global
-                      class="publishing-build-work"
-                    />
-                  </td>
-                  <td>{format_datetime(build.scheduled_at || build.inserted_at)}</td>
-                  <td class="environment-actions">
-                    <a
-                      :if={previewable?(build) && Builds.preview_url(build, @site, @admin_uri)}
-                      class="btn btn--sm"
-                      href={Builds.preview_url(build, @site, @admin_uri)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {gettext("Preview")}
-                    </a>
-                    <a
-                      :if={build.status == :deployed && Builds.public_url(build, @site, @admin_uri)}
-                      class="btn btn--sm"
-                      href={Builds.public_url(build, @site, @admin_uri)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {gettext("Open site")}
-                    </a>
-                    <button
-                      :if={build.status == :ready && is_nil(build.pruned_at)}
-                      type="button"
-                      class="btn btn--sm btn--primary"
-                      disabled={
-                        !@can_manage? || !BrandoAdmin.Authorization.allowed?(:deploy, :publishing) ||
-                          !deploy_configured?(@site)
-                      }
-                      phx-click="deploy"
-                      phx-value-id={build.id}
-                      data-confirm={gettext("Deploy %{version}?", version: build.version)}
-                      data-confirm-ok={gettext("Deploy")}
-                    >
-                      {gettext("Deploy")}
-                    </button>
-                    <button
-                      :if={build.status == :archived && is_nil(build.pruned_at)}
-                      type="button"
-                      class="btn btn--sm"
-                      disabled={
-                        !@can_manage? || !BrandoAdmin.Authorization.allowed?(:deploy, :publishing) ||
-                          !deploy_configured?(@site)
-                      }
-                      phx-click="rollback"
-                      phx-value-id={build.id}
-                      data-confirm={gettext("Roll back to %{version}?", version: build.version)}
-                      data-confirm-ok={gettext("Roll back")}
-                    >
-                      {gettext("Roll back")}
-                    </button>
-                    <%!-- The log names the server and its paths --%>
-                    <details :if={(@can_configure? && build.build_log != "") || build.failed_urls != []}>
-                      <summary>{if @can_configure?, do: gettext("Log"), else: gettext("Failed URLs")}</summary>
-                      <pre :if={@can_configure?}>{build.build_log}</pre>
-                      <ul :if={build.failed_urls != []}>
-                        <li :for={failed_url <- build.failed_urls}>{failed_url}</li>
-                      </ul>
-                    </details>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
         </section>
       </div>
+
+      <section class="publishing-builds" aria-labelledby="publishing-builds-heading">
+        <div class="publishing-section-head">
+          <h2 id="publishing-builds-heading">
+            {gettext("Builds")} <span class="badge badge--count">{length(@builds)}</span>
+          </h2>
+          <p>
+            {gettext(
+              "Preview a build before it goes live. Deploy puts a ready build live; Roll back returns to an earlier one."
+            )}
+          </p>
+        </div>
+
+        <div :if={@builds == []} class="publishing-notice publishing-notice--quiet">
+          <p>{gettext("No static builds have been requested yet.")}</p>
+        </div>
+
+        <div
+          :if={no_preview_host?(@builds, @site, @admin_uri)}
+          id="publishing-no-preview-host"
+          class="publishing-notice"
+          role="status"
+        >
+          <p>
+            {gettext(
+              "This site has no host for previews. An environment domain routed to this installation, or the installation's preview_host setting, gives it one."
+            )}
+          </p>
+          <a
+            class="btn"
+            href="https://hexdocs.pm/brando/tenancy_and_environments.html#preview-hosts"
+            target="_blank"
+            rel="noopener"
+          >
+            {gettext("Preview hosts in the guide")} ↗
+          </a>
+        </div>
+
+        <table :if={@builds != []} class="publishing-list">
+          <thead>
+            <tr>
+              <th scope="col">{gettext("Build")}</th>
+              <th scope="col">{gettext("Content from")}</th>
+              <th scope="col">{gettext("Pages")}</th>
+              <th scope="col">{gettext("State")}</th>
+              <th scope="col">{gettext("Created")}</th>
+              <th scope="col">{gettext("Actions")}</th>
+            </tr>
+          </thead>
+          <.build_row
+            :for={build <- @builds}
+            build={build}
+            site={@site}
+            admin_uri={@admin_uri}
+            work={@work[SSGBuild.work_key(build.id)]}
+            can_manage?={@can_manage?}
+            can_configure?={@can_configure?}
+            newest_ready?={build.id == @newest_ready_id}
+          />
+        </table>
+      </section>
     </div>
+    """
+  end
+
+  attr :live, Build, default: nil
+  attr :url, :string, default: nil
+
+  # The build the site's visitors get, wherever it is served from
+  defp live_now(assigns) do
+    ~H"""
+    <section id="publishing-live" class="publishing-card" aria-labelledby="publishing-live-heading">
+      <div class="publishing-card-head">
+        <h2 id="publishing-live-heading">{gettext("Live now")}</h2>
+        <a :if={@url} class="btn" href={@url} target="_blank" rel="noreferrer">{gettext("Open site")}</a>
+      </div>
+      <p :if={!@live}>{gettext("Nothing is live yet. Build the site, preview the build, then deploy it.")}</p>
+      <dl :if={@live} class="publishing-facts">
+        <div>
+          <dt>{gettext("Build")}</dt>
+          <dd><strong>{@live.version}</strong><small :if={@live.note}>{@live.note}</small></dd>
+        </div>
+        <div>
+          <dt>{gettext("Deployed")}</dt>
+          <dd><span class="publishing-time">{format_datetime(@live.deployed_at)}</span></dd>
+        </div>
+        <div>
+          <dt>{gettext("Content from")}</dt>
+          <dd>{@live.environment_name}</dd>
+        </div>
+        <div :if={@url}>
+          <dt>{gettext("Address")}</dt>
+          <dd><a href={@url} target="_blank" rel="noreferrer">{address(@url)}</a></dd>
+        </div>
+      </dl>
+    </section>
+    """
+  end
+
+  attr :build, Build, required: true
+  attr :site, Site, required: true
+  attr :admin_uri, URI, required: true
+  attr :work, :any, default: nil
+  attr :can_manage?, :boolean, required: true
+  attr :can_configure?, :boolean, required: true
+  attr :newest_ready?, :boolean, required: true
+
+  # A build's row, with its log and failed pages under it, opened from the
+  # row's buttons. The id is what notifications and the Publish panel link to.
+  defp build_row(assigns) do
+    assigns =
+      assigns
+      |> assign(:id, "ssg-build-#{assigns.build.id}")
+      |> assign(
+        :preview_url,
+        previewable?(assigns.build) && Builds.preview_url(assigns.build, assigns.site, assigns.admin_uri)
+      )
+      |> assign(:log?, assigns.can_configure? && assigns.build.build_log != "")
+      |> assign(:failed_pages?, assigns.build.failed_urls != [])
+
+    ~H"""
+    <tbody id={@id}>
+      <tr>
+        <td class="publishing-build">
+          <strong>{@build.version}</strong>
+          <span>{@build.note || asset_name(@build)}</span>
+        </td>
+        <td>{@build.environment_name}</td>
+        <td class="publishing-pages">
+          <span :if={pages?(@build)}>
+            {gettext("%{done} of %{total}", done: @build.processed_urls, total: @build.url_count)}
+          </span>
+          <small :if={failed_urls?(@build)} class="publishing-pages-failed">
+            {gettext("%{count} failed", count: length(@build.failed_urls))}
+          </small>
+        </td>
+        <td class="publishing-state">
+          <span class={["badge", state_tone(@build.status)]}>
+            <span :if={@build.status == :deployed} class="badge-dot"></span>
+            {state_label(@build.status)}
+          </span>
+          <small :if={starts_at(@build)}>
+            {gettext("Starts %{time}", time: format_datetime(starts_at(@build)))}
+          </small>
+          <small :if={published?(@build, @site)}>{gettext("served by this installation")}</small>
+          <small :if={@build.pruned_at}>{gettext("Files removed")}</small>
+          <WorkComponent.status key={SSGBuild.work_key(@build.id)} work={@work} global class="publishing-build-work" />
+        </td>
+        <td><span class="publishing-time">{format_datetime(@build.inserted_at)}</span></td>
+        <td class="publishing-row-actions">
+          <a :if={@preview_url} class="btn btn--sm" href={@preview_url} target="_blank" rel="noreferrer">
+            {gettext("Preview")}
+          </a>
+          <button
+            :if={@build.status == :ready && is_nil(@build.pruned_at)}
+            type="button"
+            class={["btn btn--sm", @newest_ready? && "btn--primary"]}
+            disabled={
+              !@can_manage? || !BrandoAdmin.Authorization.allowed?(:deploy, :publishing) ||
+                !deploy_configured?(@site)
+            }
+            phx-click="deploy"
+            phx-value-id={@build.id}
+            data-confirm={gettext("Deploy %{version}?", version: @build.version)}
+            data-confirm-ok={gettext("Deploy")}
+          >
+            {gettext("Deploy")}
+          </button>
+          <button
+            :if={@build.status == :archived && is_nil(@build.pruned_at)}
+            type="button"
+            class="btn btn--sm"
+            disabled={
+              !@can_manage? || !BrandoAdmin.Authorization.allowed?(:deploy, :publishing) ||
+                !deploy_configured?(@site)
+            }
+            phx-click="rollback"
+            phx-value-id={@build.id}
+            data-confirm={gettext("Roll back to %{version}?", version: @build.version)}
+            data-confirm-ok={gettext("Roll back")}
+          >
+            {gettext("Roll back")}
+          </button>
+          <.panel_toggle :if={@failed_pages?} panel={"#{@id}-failed"}>{gettext("Failed pages")}</.panel_toggle>
+          <%!-- The log names the server and its paths --%>
+          <.panel_toggle :if={@log?} panel={"#{@id}-log"}>{gettext("Log")}</.panel_toggle>
+        </td>
+      </tr>
+      <tr :if={@failed_pages? || @log?} class="publishing-build-more">
+        <td colspan="6">
+          <ul :if={@failed_pages?} id={"#{@id}-failed"} class="publishing-panel" hidden>
+            <li :for={failed_url <- @build.failed_urls}>{failed_url}</li>
+          </ul>
+          <pre :if={@log?} id={"#{@id}-log"} class="publishing-panel" hidden>{@build.build_log}</pre>
+        </td>
+      </tr>
+    </tbody>
+    """
+  end
+
+  attr :panel, :string, required: true
+  slot :inner_block, required: true
+
+  # Opens and closes a panel under the row; the state is the browser's, kept
+  # through the screen's updates (JS commands are sticky)
+  defp panel_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="btn btn--sm btn--quiet"
+      aria-expanded="false"
+      aria-controls={@panel}
+      phx-click={
+        JS.toggle_attribute({"hidden", "hidden"}, to: "##{@panel}")
+        |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+      }
+    >
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 
@@ -317,7 +402,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
   # with the target's host for those who may configure
   defp setup_notice(assigns) do
     ~H"""
-    <div class="publishing-setup-notice" id="publishing-setup-notice" data-next={@setup.next} role="status">
+    <div class="publishing-notice" id="publishing-setup-notice" data-next={@setup.next} role="status">
       <p>
         <strong>{gettext("Deploys are not set up.")}</strong>
         {setup_missing(@setup.next, @site, @can_configure?)}
@@ -337,7 +422,7 @@ defmodule BrandoAdmin.Sites.PublishingLive do
   # What a deploy found on the target that Brando did not put there: a count
   defp unknown_notice(assigns) do
     ~H"""
-    <div class="publishing-setup-notice publishing-setup-notice--quiet" id="publishing-unknown-notice" role="status">
+    <div class="publishing-notice publishing-notice--quiet" id="publishing-unknown-notice" role="status">
       <p>
         {ngettext(
           "The target holds %{count} entry Brando did not put there. Deploys leave it.",
@@ -354,6 +439,12 @@ defmodule BrandoAdmin.Sites.PublishingLive do
 
   @impl Phoenix.LiveView
   def handle_event("refresh", _params, socket), do: {:noreply, refresh(socket)}
+
+  # "Now" or "At a set time": the form submits as the one or the other, so
+  # scheduling is refused by its own permission however the form is sent
+  def handle_event("change_build", %{"build" => params}, socket) do
+    {:noreply, assign(socket, :scheduled?, socket.assigns.can_schedule? and params["when"] == "later")}
+  end
 
   def handle_event("request_build", %{"build" => params}, socket) do
     queue_build(socket, params, nil)
@@ -444,7 +535,18 @@ defmodule BrandoAdmin.Sites.PublishingLive do
     user = socket.assigns.current_user
     site = socket.assigns.site
 
-    assign(socket, can_manage?: can_manage?(user, site), can_configure?: Builds.can_configure?(user, site))
+    can_manage? = can_manage?(user, site)
+
+    can_schedule? =
+      can_manage? and BrandoAdmin.Authorization.allowed?(:build, :publishing) and
+        BrandoAdmin.Authorization.allowed?(:schedule, :publishing)
+
+    assign(socket,
+      can_manage?: can_manage?,
+      can_configure?: Builds.can_configure?(user, site),
+      can_schedule?: can_schedule?,
+      scheduled?: socket.assigns.scheduled? and can_schedule?
+    )
   end
 
   # A site deleted while the screen is open goes where the mount sends it
@@ -457,7 +559,8 @@ defmodule BrandoAdmin.Sites.PublishingLive do
         socket
         |> assign(:site, site)
         |> assign(:environments, site.environments |> Enum.sort_by(&{not &1.live, &1.name}))
-        |> assign(:builds, Builds.list_builds(site))
+        |> assign_builds(Builds.list_builds(site))
+        |> assign(:live, Builds.deployed_build(site.id))
         |> assign(:setup, DeliverySetup.status(site))
     end
   end
@@ -551,50 +654,16 @@ defmodule BrandoAdmin.Sites.PublishingLive do
 
   defp auto_deploy?(site), do: site.deploy_config && site.deploy_config.auto_deploy
 
-  defp deploy_value(%{deploy_config: nil}, _field), do: nil
-  defp deploy_value(%{deploy_config: config}, field), do: Map.get(config, field)
-
   defp deploy_configured?(site), do: Builds.deploy_target?(site)
 
-  # The target is for those who may configure publishing: it names the
-  # server and its path
-  defp deploy_summary(site, false = _can_configure?) do
-    if deploy_configured?(site) and deploy_value(site, :strategy) in [:rsync, :s3],
-      do: gettext("Deploys via %{strategy}", strategy: strategy_label(site)),
-      else: deploy_summary(site)
+  # Deploy is the step to take on the newest ready build only
+  defp assign_builds(socket, builds) do
+    newest_ready = Enum.find(builds, &(&1.status == :ready and is_nil(&1.pruned_at)))
+    assign(socket, builds: builds, newest_ready_id: newest_ready && newest_ready.id)
   end
 
-  defp deploy_summary(site, true), do: deploy_summary(site)
-
-  defp deploy_summary(%{deploy_config: %{strategy: :local}} = site) do
-    case live_domain(site) do
-      nil -> gettext("Served by this installation once the live environment has a domain.")
-      domain -> gettext("Served by this installation on %{domain}.", domain: domain)
-    end
-  end
-
-  defp deploy_summary(%{deploy_config: %{strategy: strategy, target: target}})
-       when strategy != nil and target not in [nil, ""],
-       do: gettext("Deploy via %{strategy} to %{target}", strategy: strategy, target: target)
-
-  defp deploy_summary(_site), do: gettext("No deployment target configured; builds and previews remain available.")
-
-  defp strategy_label(site) do
-    case deploy_value(site, :strategy) do
-      :local -> gettext("Served by this installation")
-      :rsync -> "Rsync"
-      :s3 -> "Amazon S3"
-      :cloudflare_pages -> "Cloudflare Pages"
-      nil -> gettext("Build and preview only")
-    end
-  end
-
-  defp live_domain(site) do
-    case Enum.find(site.environments, & &1.live) do
-      %{domain: domain} when is_binary(domain) and domain != "" -> domain
-      _none -> nil
-    end
-  end
+  # The address as a visitor types it
+  defp address(url), do: url |> String.replace(~r{^https?://}, "") |> String.trim_trailing("/")
 
   defp asset_name(%Build{asset_set: nil}), do: gettext("release assets")
   defp asset_name(%Build{asset_set: asset_set}), do: asset_set.name
@@ -617,16 +686,28 @@ defmodule BrandoAdmin.Sites.PublishingLive do
 
   defp published?(build, site), do: Site.local_delivery?(site) and site.published_build == build.version
 
-  defp build_tone(:deployed), do: "badge--success"
-  defp build_tone(:failed), do: "badge--error"
-  defp build_tone(_status), do: nil
+  defp state_tone(:deployed), do: "badge--success"
+  defp state_tone(:failed), do: "badge--error"
+  defp state_tone(:archived), do: "badge--outline"
+  defp state_tone(_status), do: nil
 
-  defp human_status(:queued), do: gettext("Queued")
-  defp human_status(:building), do: gettext("Building")
-  defp human_status(:ready), do: gettext("Ready")
-  defp human_status(:deployed), do: gettext("Deployed")
-  defp human_status(:failed), do: gettext("Failed")
-  defp human_status(:archived), do: gettext("Archived")
+  # The editor's words for the stored statuses, on this screen only
+  defp state_label(:queued), do: gettext("Queued")
+  defp state_label(:building), do: gettext("Building")
+  defp state_label(:ready), do: gettext("Ready")
+  defp state_label(:deployed), do: gettext("Live")
+  defp state_label(:failed), do: gettext("Failed")
+  defp state_label(:archived), do: gettext("Earlier")
+
+  # A queued build waiting for its set time
+  defp starts_at(%Build{status: :queued, scheduled_at: %DateTime{} = at}) do
+    if DateTime.after?(at, DateTime.utc_now()), do: at
+  end
+
+  defp starts_at(_build), do: nil
+
+  # A queued build has counted no pages yet
+  defp pages?(build), do: build.status != :queued
 
   # A build stopped by an error partway has URLs it never got to, which did not fail
   defp failed_urls?(build), do: build.status == :failed and build.failed_urls != []

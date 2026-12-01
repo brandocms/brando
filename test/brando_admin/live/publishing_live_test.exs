@@ -57,7 +57,6 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     {:ok, view, html} = live(context.conn, "/admin/config/publishing")
 
     assert html =~ "Publishing"
-    assert html =~ "Publishing Acme"
     assert has_element?(view, "#build-static-site")
 
     Oban.Testing.with_testing_mode(:manual, fn ->
@@ -83,6 +82,68 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert has_element?(view, "#ssg-build-#{build.id} .work-status[data-status=finished]", "Static build v1 is ready")
   end
 
+  test "a build scheduled from the one build form keeps its note", context do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    refute has_element?(view, "#build-scheduled-at")
+
+    view |> form("#build-static-site", build: %{when: "later"}) |> render_change()
+    assert has_element?(view, "#build-scheduled-at")
+    assert has_element?(view, ~s(#build-static-site[phx-submit="schedule_build"]))
+
+    at = Brando.timezone() |> DateTime.now!() |> DateTime.add(1, :day)
+
+    view
+    |> form("#build-static-site",
+      build: %{
+        when: "later",
+        scheduled_at: Calendar.strftime(at, "%Y-%m-%dT%H:%M"),
+        environment_id: context.environment.id,
+        note: "Christmas opening hours"
+      }
+    )
+    |> render_submit()
+
+    assert [%{note: "Christmas opening hours", scheduled_at: %DateTime{}} = build] = Builds.list_builds(context.site)
+    assert BrandoAdmin.Dates.short(build.scheduled_at) == BrandoAdmin.Dates.short(at)
+  end
+
+  test "Live now shows the deployed build, when it went live and its address", context do
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    assert has_element?(view, "#publishing-live p")
+    refute has_element?(view, "#publishing-live dl")
+    refute has_element?(view, "#publishing-live a")
+
+    {:ok, _environment} = Registry.update_environment(context.environment, %{domain: "www.acme.test"}, actor: :system)
+    {:ok, build} = Builds.request_build(Registry.get_site(context.site.id), context.environment, note: "Campaign")
+    deployed_at = ~U[2026-11-30 09:12:00.000000Z]
+    {:ok, _deployed} = Builds.update(build, %{status: :deployed, deployed_at: deployed_at})
+
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    refute has_element?(view, "#publishing-live > p")
+    assert has_element?(view, "#publishing-live dd", "Campaign")
+    assert has_element?(view, "#publishing-live dd", "Production")
+    assert has_element?(view, "#publishing-live .publishing-time", BrandoAdmin.Dates.short(deployed_at))
+    assert has_element?(view, ~s(#publishing-live dd a[href="http://www.acme.test/"]), "www.acme.test")
+  end
+
+  test "Deploy is the primary action on the newest ready build only", context do
+    builds =
+      for _n <- 1..3 do
+        {:ok, build} = Builds.request_build(context.site, context.environment, [])
+        {:ok, ready} = Builds.update(build, %{status: :ready, built_at: DateTime.utc_now()})
+        ready
+      end
+
+    [older, newest, pruned] = builds
+    {:ok, _pruned} = Builds.update(pruned, %{pruned_at: DateTime.utc_now()})
+
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
+    assert has_element?(view, "#ssg-build-#{newest.id} button.btn--primary[phx-click=deploy]")
+    assert has_element?(view, "#ssg-build-#{older.id} button[phx-click=deploy]")
+    refute has_element?(view, "#ssg-build-#{older.id} button.btn--primary")
+  end
+
   test "a failed build's progress says what was built and how many failed", context do
     {:ok, ready} = Builds.request_build(context.site, context.environment, [])
     {:ok, ready} = Builds.update(ready, %{status: :ready, url_count: 3, processed_urls: 3})
@@ -102,13 +163,11 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
 
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
 
-    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-progress", "1/3 built")
-    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-progress__failed", "2 failed")
-    assert view |> element("#ssg-build-#{raised.id} .publishing-progress") |> render() =~ "39/100"
-    refute has_element?(view, "#ssg-build-#{raised.id} .publishing-progress__failed")
-    assert view |> element("#ssg-build-#{ready.id} .publishing-progress") |> render() =~ "3/3"
-    # Labelled for the stacked layout, where the table's headings are hidden
-    assert has_element?(view, "#ssg-build-#{ready.id} .publishing-progress__label", "Progress")
+    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-pages", "1 of 3")
+    assert has_element?(view, "#ssg-build-#{failed.id} .publishing-pages-failed", "2 failed")
+    assert has_element?(view, "#ssg-build-#{raised.id} .publishing-pages", "39 of 100")
+    refute has_element?(view, "#ssg-build-#{raised.id} .publishing-pages-failed")
+    assert has_element?(view, "#ssg-build-#{ready.id} .publishing-pages", "3 of 3")
   end
 
   test "a deploy reports on the build's row", context do
@@ -292,12 +351,12 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
   test "offers automatic deployment only with a deployment target", context do
     {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
     assert has_element?(view, ~s(#build-static-site input[name="build[auto_deploy]"]))
-    assert has_element?(view, ~s(#schedule-static-site input[name="build[auto_deploy]"]))
+    view |> form("#build-static-site", build: %{when: "later"}) |> render_change()
+    assert has_element?(view, ~s(#build-static-site input[name="build[auto_deploy]"]))
 
     {:ok, _site} = Registry.update_site(context.site, %{deploy_config: %{strategy: nil, target: nil}})
-    {:ok, view, html} = live(context.conn, "/admin/config/publishing")
+    {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
 
-    assert html =~ "No deployment target configured"
     refute has_element?(view, ~s(input[name="build[auto_deploy]"]))
   end
 
@@ -350,7 +409,7 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
       assert has_element?(view, "#publishing-setup-notice[data-next=key]")
       assert has_element?(view, ~s(#publishing-setup-notice a[href="/admin/config/publishing/setup"]))
-      assert has_element?(view, ~s(#content-header a[href="/admin/config/publishing/setup"]))
+      assert has_element?(view, ~s(.publishing-heading a[href="/admin/config/publishing/setup"]))
     end
 
     # Without groups a site's administrator builds and deploys: the setup and
@@ -411,7 +470,8 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, deployed} = Builds.update(build, %{status: :deployed, built_at: DateTime.utc_now()})
 
       {:ok, view, _html} = live(context.conn, "/admin/config/publishing")
-      assert has_element?(view, ~s(#ssg-build-#{deployed.id} a[href^="http://www.acme.test"]))
+      assert has_element?(view, ~s(#publishing-live a.btn[href^="http://www.acme.test"]))
+      refute has_element?(view, ~s(#ssg-build-#{deployed.id} a[href="http://www.acme.test/"]))
     end
   end
 
@@ -482,7 +542,7 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       # What the setup lacks, without the host, and no way into it
       assert has_element?(view, "#publishing-setup-notice[data-next=host_key]")
       refute has_element?(view, ~s(a[href^="/admin/config/publishing/setup"]))
-      refute has_element?(view, ".environment-notice.warning")
+      refute has_element?(view, "#publishing-read-only")
       assert has_element?(view, "#ssg-build-#{failed.id}")
       assert has_element?(view, "#build-static-site button[type=submit]:not([disabled])")
       # The per-build tick is the deploy's
@@ -497,18 +557,43 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, view, html} = open_as(context, member(context, "brando.publishing.configure"))
 
       assert html =~ "log-sentinel"
-      assert has_element?(view, "#ssg-build-#{failed.id} details pre")
-      assert has_element?(view, ~s(#content-header a[href="/admin/config/publishing/setup"]))
+      assert has_element?(view, "#ssg-build-#{failed.id}-log", "log-sentinel")
+      assert has_element?(view, ~s(.publishing-heading a[href="/admin/config/publishing/setup"]))
       assert has_element?(view, ~s(#publishing-setup-notice a[href="/admin/config/publishing/setup"]))
       assert has_element?(view, "#publishing-setup-notice", "example.test")
-      refute has_element?(view, ".environment-notice.warning")
+      refute has_element?(view, "#publishing-read-only")
       # Building is not configuring's
       assert has_element?(view, "#build-static-site button[type=submit][disabled]")
     end
 
     test "the notice that nothing can be done here is for someone who may only view", context do
       {:ok, view, _html} = open_as(context, member(context, []))
-      assert has_element?(view, ".environment-notice.warning")
+      assert has_element?(view, "#publishing-read-only")
+    end
+
+    test "only someone who may schedule gets At a set time, and a crafted schedule is refused", context do
+      put_test_env(:ssg_builder, Builder)
+
+      {:ok, view, _html} =
+        open_as(context, member(context, ["brando.publishing.build", "brando.publishing.schedule"]))
+
+      assert has_element?(view, ~s(#build-static-site input[name="build[when]"][value="later"]))
+
+      {:ok, view, _html} = open_as(context, publisher(context))
+      refute has_element?(view, ~s(#build-static-site input[name="build[when]"]))
+
+      at = Brando.timezone() |> DateTime.now!() |> DateTime.add(1, :day) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+      params = %{"build" => %{"when" => "later", "scheduled_at" => at, "environment_id" => "#{context.environment.id}"}}
+
+      render_change(view, "change_build", params)
+      refute has_element?(view, "#build-scheduled-at")
+      assert has_element?(view, ~s(#build-static-site[phx-submit="request_build"]))
+
+      render_submit(view, "schedule_build", params)
+      # The form sent as a build now builds now
+      render_submit(view, "request_build", params)
+
+      assert [%{scheduled_at: nil}] = Builds.list_builds(context.site)
     end
 
     test "a crafted event to configure from someone who may build and deploy writes nothing", context do

@@ -405,6 +405,8 @@ defmodule BrandoAdmin.Authorization do
   # Anything but building and deploying configures how the site publishes
   defp event_action(:publishing, event) do
     case event do
+      # Switching the build form between now and a set time stores nothing
+      "change_build" -> :read
       "request_build" -> :build
       "schedule_build" -> :schedule
       event when event in ["deploy", "rollback"] -> :deploy
