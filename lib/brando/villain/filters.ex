@@ -1050,14 +1050,11 @@ defmodule Brando.Villain.Filters do
   def date("now", format, context), do: date(DateTime.utc_now(), format, context)
   def date("today", format, context), do: date(Date.utc_today(), format, context)
 
-  # `DateTime.from_iso8601/1` answers `{:ok, datetime, offset}` or
-  # `{:error, reason}`, neither of which `format_datetime/3` accepts — this
-  # raised a FunctionClauseError for every ISO8601 string. Unparseable input
-  # renders as-is rather than taking down the whole template.
+  # Unparseable input renders as-is rather than taking down the whole template.
   def date(value, format, context) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, datetime, _offset} -> date(datetime, format, context)
-      {:error, _reason} -> value
+    case parse_date(value) do
+      {:ok, date} -> date(date, format, context)
+      :error -> value
     end
   end
 
@@ -1067,8 +1064,27 @@ defmodule Brando.Villain.Filters do
     Utils.Datetime.format_datetime(value, format, locale)
   end
 
+  def date(value, format, locale, context) when is_binary(value) do
+    case parse_date(value) do
+      {:ok, date} -> date(date, format, locale, context)
+      :error -> value
+    end
+  end
+
   def date(value, format, locale, _) do
     Utils.Datetime.format_datetime(value, format, locale)
+  end
+
+  # An ISO 8601 date and time, or a date alone: what a `datetime` and a `date`
+  # variable hold
+  defp parse_date(value) do
+    with {:error, _} <- DateTime.from_iso8601(value),
+         {:error, _} <- Date.from_iso8601(value) do
+      :error
+    else
+      {:ok, datetime, _offset} -> {:ok, datetime}
+      {:ok, date} -> {:ok, date}
+    end
   end
 
   # Escaped, with credentials left out: it prints whole structs
