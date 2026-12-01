@@ -1139,6 +1139,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
         |> assign(:site, site)
         |> assign(:status, DeliverySetup.status(site))
         |> assign(:connection, SSH.connection(site))
+        |> forget_other_scan(site)
         |> assign_key(site)
         |> assign_accepted(site)
         |> assign_target(site)
@@ -1201,6 +1202,15 @@ defmodule BrandoAdmin.Sites.DeliverySetupLive do
   defp key_or_problem({:error, :unreadable_key}), do: {nil, :unreadable_key}
 
   defp forget_test(socket), do: assign(socket, test: nil, test_ref: nil, test_step: nil)
+
+  # A scan shown is of the target and port it scanned
+  defp forget_other_scan(%{assigns: %{test: {:ok, %{target: target, port: port}}}} = socket, site) do
+    if match?(%{strategy: :rsync, target: ^target}, site.deploy_config) and (site.deploy_config.port || 22) == port,
+      do: socket,
+      else: forget_test(socket)
+  end
+
+  defp forget_other_scan(socket, _site), do: socket
 
   defp assign_strategy(socket) do
     strategy = deploy_value(socket.assigns.site, :strategy)

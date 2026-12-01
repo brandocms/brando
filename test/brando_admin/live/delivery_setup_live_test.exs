@@ -627,6 +627,23 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       assert has_element?(view, "#setup-step-connection [data-testid=dry-run-ok]")
       assert has_element?(view, "#setup-step-connection [data-testid=dry-run-failed]")
     end
+
+    test "a scan shown is dropped when a refresh finds another target", context do
+      {:ok, _key} = SSH.ensure_key(context.site, context.current_user)
+      {:ok, view, _html} = live(context.conn, @path)
+      view |> element("#setup-step-host_key button[phx-click=test_connection]") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#setup-step-host_key .delivery-keys dd", "SHA256:")
+
+      # Another admin saves another host meanwhile
+      {:ok, _site} =
+        Registry.update_site(Registry.get_site(context.site.id), %{
+          deploy_config: %{target: "web@static.example.test:/srv/site"}
+        })
+
+      render_submit(view, "save_options", %{"options" => %{"retention_count" => "5"}})
+      refute has_element?(view, "#setup-step-host_key .delivery-keys dd")
+    end
   end
 
   describe "files on the target" do
