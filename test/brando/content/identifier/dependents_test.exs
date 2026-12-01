@@ -220,6 +220,26 @@ defmodule Brando.Content.Identifier.DependentsTest do
       assert identifier(Track, track) == before
     end
 
+    test "changes nothing it would not change for one with a language", %{user: user} do
+      # A project's URL reads its creator's slug, not the creator's name
+      project = Brando.Repo.insert!(%Project{title: "live", slug: "live", language: :en, creator_id: user.id})
+      {:ok, _} = Content.create_identifier(Project, project)
+      before = identifier(Project, project)
+      assert before.language == :en
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Brando.Users.update_user(user.id, %{name: "Renamed"}, user)
+        run_cascade(Brando.Users.User, user)
+        assert [job] = jobs(DependentIdentifiers, Brando.Users.User)
+
+        assert identifier_updates(fn -> :ok = perform_job(DependentIdentifiers, job.args) end) == 0
+        assert [] = jobs(EntryCascade, Project)
+        assert [] = jobs(Brando.Worker.SearchIndexer, Project)
+      end)
+
+      assert identifier(Project, project) == before
+    end
+
     test "creates no identifier for an entry without one", %{user: user, section: section} do
       chapter = chapter(section)
       unnamed = Brando.Repo.insert!(%Chapter{title: "Install", slug: "install", parent_id: section.id})

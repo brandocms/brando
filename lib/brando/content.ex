@@ -1165,10 +1165,12 @@ defmodule Brando.Content do
     end
   end
 
+  # The rendered identifier holds each field as the stored one loads it, the
+  # language as an atom, so a field that did not change is no change
   defp identifier_changes(identifier, new_identifier) do
     Ecto.Changeset.change(identifier, %{
       title: new_identifier.title,
-      language: new_identifier.language && to_string(new_identifier.language),
+      language: new_identifier.language,
       status: new_identifier.status,
       cover: new_identifier.cover,
       updated_at: new_identifier.updated_at,
