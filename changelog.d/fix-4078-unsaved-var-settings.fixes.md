@@ -1,0 +1,1 @@
+- A block duplicated in the editor, or newly inserted from a module, keeps its media variables' config targets, its gallery variables' allowed media, and the link text its module gives a link variable when the block is first saved.
