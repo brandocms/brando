@@ -2845,8 +2845,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             </button>
             <div class="circle-stack">
               <span
-                :for={color <- Enum.reverse(Brando.Content.Palette.css_colors(@palette.colors))}
-                :key={color.hex_value}
+                :for={
+                  {color, idx} <-
+                    Enum.with_index(Enum.reverse(Brando.Content.Palette.css_colors(@palette.colors)))
+                }
+                :key={idx}
                 class="circle tiny"
                 style={"background-color:#{color.hex_value}"}
                 data-popover={"#{color.name}"}
