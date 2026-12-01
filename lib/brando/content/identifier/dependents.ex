@@ -181,7 +181,7 @@ defmodule Brando.Content.Identifier.Dependents do
         Repo.repo().query!("RELEASE SAVEPOINT brando_dependent_identifier", [])
         Logger.error("[DependentIdentifiers] Skipping #{inspect(module)} ##{entry.id}: #{Exception.message(exception)}")
 
-        :error
+        {:error, exception}
     else
       result ->
         Repo.repo().query!("RELEASE SAVEPOINT brando_dependent_identifier", [])
