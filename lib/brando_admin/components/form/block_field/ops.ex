@@ -103,10 +103,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @typedoc """
   Where one field sits in a block's diff: map keys, list items by identity
   (`{:at, key, identity, skeleton}`, the skeleton being the whole list's
-  identities in case the diff has no list yet) and `{:map, key, default}`
-  for a map the diff may lack (an embed, whose default is its full value).
+  identities in case the diff has no list yet), `{:map, key, default}`
+  for a map the diff may lack (an embed, whose default is its full value)
+  and `{:merge, key}` for a selection's metas, whose entry and field follow
+  it (`Brando.Content.IdentifierMetas`).
   """
-  @type field_path :: [String.t() | {:at, String.t(), term(), [map()]} | {:map, String.t(), map()}]
+  @type field_path :: [
+          String.t() | {:at, String.t(), term(), [map()]} | {:map, String.t(), map()} | {:merge, String.t()}
+        ]
 
   @typedoc "The blocks before and after a place in the root order, `nil` at either end."
   @type neighbours :: {uid() | nil, uid() | nil}
