@@ -36,7 +36,8 @@ defmodule Brando.Drafts.Params do
     end
   end
 
-  def snapshot(value) when is_map(value), do: value |> Map.new(fn {k, v} -> {to_string(k), snapshot(v)} end) |> clean()
+  def snapshot(value) when is_map(value),
+    do: value |> Map.new(fn {k, v} -> {to_string(k), snapshot_field(to_string(k), v)} end) |> clean()
 
   def snapshot(value) when is_list(value) do
     value
@@ -46,6 +47,18 @@ defmodule Brando.Drafts.Params do
 
   def snapshot(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
   def snapshot(value), do: value
+
+  # A block's selection metas (`identifier_metas`) hold entries and their
+  # fields, named by the data and the datasource: none of them is a schema
+  # field to leave out, whatever its name.
+  defp snapshot_field("identifier_metas", value), do: data(value)
+  defp snapshot_field(_key, value), do: snapshot(value)
+
+  defp data(value) when is_map(value) and not is_struct(value),
+    do: Map.new(value, fn {k, v} -> {to_string(k), data(v)} end)
+
+  defp data(value) when is_list(value), do: Enum.map(value, &data/1)
+  defp data(value), do: snapshot(value)
 
   # Library assets already exist before they are selected. Store their FK even
   # when a picker used put_assoc, so recovery never inserts a duplicate asset.
@@ -66,7 +79,7 @@ defmodule Brando.Drafts.Params do
         Map.put(params, to_string(fk), asset && Map.get(asset, :id))
 
       _ ->
-        Map.put(params, to_string(key), snapshot(value))
+        Map.put(params, to_string(key), snapshot_field(to_string(key), value))
     end
   end
 
@@ -75,7 +88,7 @@ defmodule Brando.Drafts.Params do
   def preserve_invalid(params, %Changeset{} = cs) do
     Enum.reduce(cs.errors, params, fn {field, _}, acc ->
       key = to_string(field)
-      if cs.params && Map.has_key?(cs.params, key), do: Map.put(acc, key, snapshot(cs.params[key])), else: acc
+      if cs.params && Map.has_key?(cs.params, key), do: Map.put(acc, key, snapshot_field(key, cs.params[key])), else: acc
     end)
   end
 

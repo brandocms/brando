@@ -1,0 +1,1 @@
+- Two editors who change a selection datasource block's meta values at nearly the same moment both keep their changes, also when one of them takes an entry out of the selection or the edit session restarts; a meta field named `rendered_at` or `rendered_html` can be edited.
