@@ -633,11 +633,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
   end
 
   # What one event in the root's form sends: the form before it, the block's
-  # metas as the browser posts them after it
-  defp metas_keystroke(entry_block, metas, user) do
-    {:ok, op} = Ops.field_op(Changeset.change(entry_block), posted(entry_block, metas, user), entry_block.block.uid)
+  # metas as the browser posts them after it. `target`, `{entry, field}`,
+  # is the input the event names (`_target`).
+  defp metas_keystroke(entry_block, metas, user, target \\ nil) do
+    target = with {entry, field} <- target, do: ["entry_block", "block", "identifier_metas", entry, field]
+    before = Changeset.change(entry_block)
+
+    {:ok, op} = Ops.field_op(before, posted(entry_block, metas, user), entry_block.block.uid, nil, target)
     op
   end
+
+  # The root as its editor's form holds it, with these metas
+  defp showing(entry_block, metas), do: put_in(entry_block.block.identifier_metas, metas)
 
   defp saved_metas(page) do
     [intro | _] = rows(page)
@@ -747,9 +754,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {:ok, params} = Ops.materialize_root(set_last, intro.block.uid)
       assert Changeset.apply_changes(Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)).block
 
+      # the entry holds only what was set after the removal
       save(c.work, rows, set_last, c.user)
-      assert saved_metas(c.work)[@one]["day"] == "by B"
-      assert saved_metas(c.work)[@two] == @metas[@two]
+      assert saved_metas(c.work) == %{@one => %{"day" => "by B"}, @two => @metas[@two]}
+    end
+
+    # An editor takes an entry out and puts it back: its inputs are blank,
+    # so nothing is sent until a value is typed. The stored values the
+    # editor no longer saw do not come back with it.
+    test "an entry put back in the selection holds only the values set since", c do
+      [intro | _] = rows = put_metas(c.work, @metas)
+
+      left = metas_keystroke(intro, Map.delete(@metas, @one), c.user)
+      back = showing(intro, Map.delete(@metas, @one))
+      day = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "again", "starts_at" => ""}), c.user)
+      starts = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "", "starts_at" => "11:00"}), c.user)
+
+      base = Ops.from_entry_blocks(rows)
+      state = base |> apply!(left) |> apply!(day)
+      {:ok, params} = Ops.materialize_root(state, intro.block.uid)
+      cast = Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)
+      assert Changeset.apply_changes(cast).block.identifier_metas == %{@one => %{"day" => "again"}, @two => @metas[@two]}
+
+      # a later value in the entry is set beside it, also when carried
+      # onto a session that holds the removal alone
+      state = apply!(state, starts)
+      {carried, []} = Ops.carry(state, base, apply!(base, left), lists: :merge, rows: base)
+
+      for state <- [state, carried] do
+        save(c.work, rows, state, c.user)
+
+        assert saved_metas(c.work) == %{@one => %{"day" => "again", "starts_at" => "11:00"}, @two => @metas[@two]}
+        put_metas(c.work, @metas)
+      end
     end
 
     test "a field that leaves an entry is removed, and the entry's others stay", c do

@@ -8,7 +8,9 @@ defmodule Brando.Content.IdentifierMetas do
   (`BrandoAdmin.Components.Form.BlockField.Ops`). Its diff holds
   `{:merge, changes}`: a map of the changed entries, under each the changed
   fields with their values. An entry, or a field of one, that left the
-  selection is `removed/0` in place of its map or value.
+  selection is `removed/0` in place of its map or value. An entry that left
+  and had values set after (`replaced/1`) is `{:replace, fields}`: it holds
+  those values alone, not the stored ones the editor no longer saw.
 
   The block's cast puts the changes over the stored map (`cast_param/2`),
   so what the cast holds is a whole, plain map again. The marker never
@@ -18,15 +20,46 @@ defmodule Brando.Content.IdentifierMetas do
   @removed :removed
 
   @typedoc "What the block editor's diff holds for the field"
-  @type changes :: %{optional(String.t()) => %{optional(String.t()) => term()} | :removed} | nil
+  @type changes ::
+          %{optional(String.t()) => %{optional(String.t()) => term()} | :removed | {:replace, map()}} | nil
 
   @doc "What an entry, or a field of one, that left the selection is in the diff"
   @spec removed() :: :removed
   def removed, do: @removed
 
   @doc """
+  What an entry is in the diff after it left the selection and had `fields`
+  set: those values in place of the stored entry
+  """
+  @spec replaced(map()) :: {:replace, map()}
+  def replaced(fields), do: {:replace, fields}
+
+  @doc """
+  `changes` with `value` set at `keys` (an entry, or an entry and a field),
+  as one edit after the others. A field set in an entry the changes hold as
+  removed makes the entry `replaced/1`.
+  """
+  @spec put(map(), [String.t()], term()) :: map()
+  def put(changes, [entry], value), do: Map.put(changes, entry, value)
+
+  def put(changes, [entry, field], value) do
+    entry_change =
+      case Map.get(changes, entry) do
+        # a field removed from a removed entry leaves it removed
+        @removed when value == @removed -> @removed
+        @removed -> replaced(%{field => value})
+        {:replace, fields} -> replaced(put_fields(fields, %{field => value}))
+        %{} = fields when not is_struct(fields) -> Map.put(fields, field, value)
+        _ -> %{field => value}
+      end
+
+    Map.put(changes, entry, entry_change)
+  end
+
+  @doc """
   `changes` put over `stored`: each changed value set, each removed entry or
-  field taken out. Changes that are not a map (`nil`) are the field's value.
+  field taken out, each replaced entry set to its values alone. Changes that
+  are not a map (`nil`) are the field's value, returned as they are.
 
   ## Examples
 
@@ -36,7 +69,7 @@ defmodule Brando.Content.IdentifierMetas do
       %{"P_1" => %{"day" => "3", "time" => "9"}}
 
   """
-  @spec merge(map() | nil, changes() | {:merge, changes()}) :: map() | nil
+  @spec merge(map() | nil, {:merge, changes()} | changes() | value) :: map() | nil | value when value: term()
   def merge(stored, {:merge, changes}), do: merge(stored, changes)
 
   def merge(stored, %{} = changes) when not is_struct(changes) do
@@ -44,6 +77,9 @@ defmodule Brando.Content.IdentifierMetas do
       Enum.reduce(changes, if(is_map(stored), do: stored, else: %{}), fn
         {entry, %{} = fields}, acc when not is_struct(fields) ->
           Map.put(acc, entry, put_fields(fields_of(acc, entry), fields))
+
+        {entry, {:replace, fields}}, acc ->
+          Map.put(acc, entry, put_fields(%{}, fields))
 
         # an entry is a map of fields, or it is not there
         {entry, _removed}, acc ->
@@ -55,10 +91,8 @@ defmodule Brando.Content.IdentifierMetas do
 
   def merge(_stored, changes), do: changes
 
-  @doc false
   # An entry's fields, none where it holds no map
-  @spec fields_of(map(), String.t()) :: map()
-  def fields_of(metas, entry) do
+  defp fields_of(metas, entry) do
     case Map.get(metas, entry) do
       %{} = fields when not is_struct(fields) -> fields
       _ -> %{}

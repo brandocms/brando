@@ -1952,19 +1952,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # changed by leaf, put over the stored map when the block is cast
   # (`Brando.Content.IdentifierMetas`). A whole map (or nil), as a new
   # block's snapshot or a whole-form update holds them, replaces the stored
-  # one, and a leaf set after it is put in it.
-  defp put_metas(:error, keys, value), do: {:merge, put_meta(%{}, keys, value)}
-  defp put_metas({:ok, {:merge, changes}}, keys, value), do: {:merge, put_meta(changes, keys, value)}
-  defp put_metas({:ok, whole}, keys, value), do: IdentifierMetas.merge(whole, put_meta(%{}, keys, value))
-
-  defp put_meta(changes, [entry], value), do: Map.put(changes, entry, value)
-
-  defp put_meta(changes, [entry, field], value) do
-    Map.put(changes, entry, changes |> IdentifierMetas.fields_of(entry) |> Map.put(field, value))
-  end
+  # one, and a leaf set after it is put in it. A value set in an entry the
+  # changes hold as removed makes the entry hold that value alone
+  # (`IdentifierMetas.put/3`): the stored values the editor no longer saw
+  # stay out.
+  defp put_metas(:error, keys, value), do: {:merge, IdentifierMetas.put(%{}, keys, value)}
+  defp put_metas({:ok, {:merge, changes}}, keys, value), do: {:merge, IdentifierMetas.put(changes, keys, value)}
+  defp put_metas({:ok, whole}, keys, value), do: IdentifierMetas.merge(whole, IdentifierMetas.put(%{}, keys, value))
 
   # `value`'s leaves put over `now`, as they would be set one by one: the
-  # later side's changes win, the earlier side's other changes stay.
+  # later side's changes win, the earlier side's other changes stay. A
+  # replaced entry is set whole, as its removal and the values after it.
   defp combine_metas(now, {:merge, changes}) do
     changes
     |> Enum.flat_map(fn

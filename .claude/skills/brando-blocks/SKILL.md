@@ -735,7 +735,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
   changed value under its entry, and an entry or field that left the
   selection as `Brando.Content.IdentifierMetas.removed/0` (never nil: the
-  JSON type cannot dump a nil entry). The block's cast puts them over the
+  JSON type cannot dump a nil entry). A value set in a removed entry makes
+  it `{:replace, fields}` (`IdentifierMetas.put/3`): it holds what was set
+  since, never the stored values the editor no longer saw. The block's cast puts them over the
   stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
   save, a materialized form, preview and a recovery copy all get a whole,
   plain map. A whole map in the diff (a new block's snapshot, an
