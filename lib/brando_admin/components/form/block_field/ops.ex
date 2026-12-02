@@ -1487,6 +1487,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   ## Fields
 
   @render_artifacts ~w(rendered_html rendered_at)
+  # A block's map fields saved as one JSON value: a save casts what the diff
+  # holds over the whole of it, so the diff starts from the editor's map
+  @whole_maps ~w(identifier_metas)
 
   # What `Brando.Trait.Creator` stamps on each row a changeset edits: the
   # second the changeset was cast in. Two forms an event apart differ there
@@ -1618,9 +1621,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # The block of a root's entry-block diff is partial by nature (its rows
   # are matched by id); a map below a list item is an embed and needs its
-  # whole value if the stored diff has none.
+  # whole value if the stored diff has none, and so does a map the block
+  # stores as one value (`@whole_maps`).
   defp key_changes(key, %{} = old, %{} = new, raw, acc, level) when not is_struct(old) and not is_struct(new) do
-    segment = if level == :item, do: {:map, key, new}, else: key
+    segment = if level == :item or key in @whole_maps, do: {:map, key, new}, else: key
     leaf_changes(old, new, raw ++ [key], [segment | acc], :inner)
   end
 

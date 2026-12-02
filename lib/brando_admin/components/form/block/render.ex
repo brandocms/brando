@@ -3451,7 +3451,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <% :date -> %>
               <Input.date field={@meta_form[field.key]} opts={field.opts} label={field.label} />
             <% :datetime -> %>
-              <Input.date field={@meta_form[field.key]} opts={field.opts} label={field.label} />
+              <Input.datetime field={@meta_form[field.key]} opts={field.opts} label={field.label} />
           <% end %>
         </div>
       </div>

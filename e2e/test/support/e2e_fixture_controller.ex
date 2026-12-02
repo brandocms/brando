@@ -34,6 +34,9 @@ defmodule E2EFixtureController do
         "single-datasource-modules" ->
           create_single_datasource_modules()
 
+        "dated-meta-page" ->
+          create_dated_meta_page()
+
         "template-video-page" ->
           create_template_video_page()
 
@@ -795,6 +798,68 @@ defmodule E2EFixtureController do
     end
 
     get_admin_user()
+  end
+
+  # A published page (`/dated-projects`) whose Liquid module lists the projects
+  # chosen from the `dated` datasource, with each one's start time as stored
+  # and through the `date` filter. Alpha is chosen, and its start time holds a
+  # date alone, as the date picker wrote it before the field had the date and
+  # time picker.
+  defp create_dated_meta_page do
+    user = get_admin_user()
+    alpha = E2eProject.Repo.get_by!(E2eProject.Projects.Project, slug: "test-project-alpha")
+
+    identifier =
+      Brando.Repo.get_by!(Brando.Content.Identifier, schema: E2eProject.Projects.Project, entry_id: alpha.id)
+
+    module =
+      Brando.Repo.insert!(%Brando.Content.Module{
+        uid: Brando.Utils.generate_uid(),
+        type: :liquid,
+        name: %{"en" => "Dated projects", "no" => "Daterte prosjekter"},
+        namespace: %{"en" => "03 DATASOURCE", "no" => "03 DATAKILDE"},
+        class: "dated-projects",
+        code: """
+        {% for item in entries_with_meta %}<p class="starts">{{ item.meta.starts_at }}</p>\
+        <p class="starts-formatted">{{ item.meta.starts_at | date: "%d.%m.%Y %H:%M" }}</p>{% endfor %}
+        """,
+        datasource: true,
+        datasource_module: "Elixir.E2eProject.Projects.Project",
+        datasource_type: :selection,
+        datasource_query: "dated"
+      })
+
+    page =
+      Brando.Repo.insert!(%Brando.Pages.Page{
+        title: "Dated projects",
+        uri: "dated-projects",
+        language: :en,
+        status: :published,
+        template: "default.html",
+        creator_id: user.id
+      })
+
+    params = %{
+      "uid" => Brando.Utils.generate_uid(),
+      "type" => "module",
+      "module_id" => module.id,
+      "creator_id" => user.id,
+      "source" => to_string(Brando.Pages.Page.Blocks),
+      "block_identifiers" => [%{"identifier_id" => identifier.id, "sequence" => 0}],
+      "identifier_metas" => %{
+        "#{inspect(E2eProject.Projects.Project)}_#{alpha.id}" => %{"day" => nil, "starts_at" => "2026-12-01"}
+      }
+    }
+
+    block =
+      %Brando.Content.Block{}
+      |> Brando.Content.Block.recursive_block_changeset(params, user)
+      |> Brando.Repo.insert!()
+
+    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+
+    Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
+    user
   end
 
   # A Slack notification route posting to the E2E receiver, paused after its

@@ -6,6 +6,17 @@ const LOCALES = {
   no: Norwegian
 }
 
+// A date alone, as the date picker writes it (`2026-12-01`): a field that
+// was a date before it became a date and time still holds one
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// Flatpickr reads a date alone as midnight UTC, the day before west of
+// Greenwich; the picker shows it as that day at midnight where the editor is
+const parseValue = value => {
+  const match = DATE_ONLY.exec(value)
+  return match ? new Date(match[1], match[2] - 1, match[3]) : value
+}
+
 export default app => ({
   mounted() {
     this.locale = this.el.dataset.locale
@@ -28,10 +39,18 @@ export default app => ({
     // The named input lives inside the ignored Flatpickr subtree. Applying a
     // server value must update both controls without emitting another edit.
     if (value) {
-      this.flatpickrInstance.setDate(value, false)
+      this.flatpickrInstance.setDate(parseValue(value), false)
+      this.keepStoredValue(value)
     } else {
       this.flatpickrInstance.clear(false)
     }
+  },
+
+  // Showing a value must not change it: flatpickr writes the date and time it
+  // read into the named input, where the next change in the form would save
+  // it. A date alone stays as stored until the editor picks another.
+  keepStoredValue(value) {
+    if (DATE_ONLY.test(value)) this.$targetEl.value = value
   },
 
   destroyed() {
@@ -50,6 +69,7 @@ export default app => ({
       // A caller can still ask for its own (`alt_format:` on the input)
       altFormat: this.el.dataset.altFormat || 'D d/m/y @ H:i',
       dateFormat: 'Z',
+      defaultDate: parseValue(this.serverValue),
       allowInput: true
     }
 
@@ -62,6 +82,7 @@ export default app => ({
     this.$btnClear = Dom.find(this.el, 'button.clear-datetime')
     this.$targetEl = Dom.find(this.el, '.flatpickr')
     this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
+    this.keepStoredValue(this.serverValue)
 
     this.$timezoneEl.textContent = this.timezone
 
