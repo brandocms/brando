@@ -1026,6 +1026,11 @@ defmodule Brando.Villain.Filters do
   @doc """
   Converts `value` timestamp into another date `format`.
   The format for this syntax is the same as strftime. The input uses the same format as Ruby’s Time.parse.
+
+  Month and weekday names follow the language given as a second argument:
+  `%B` and `%A` in full (`desember`, `tirsdag`), `%b` and `%a` abbreviated
+  (`Dec` and `Tue` in English, `des.` and `tir.` in Norwegian, a name of three
+  letters or fewer written out: `mai`).
   ## Examples
       iex> Brando.Villain.Filters.date(~D[2000-01-01], "%m/%d/%Y", %{})
       "01/01/2000"
