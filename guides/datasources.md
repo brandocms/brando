@@ -173,6 +173,20 @@ That metadata belongs to the selected entry's placement. Render adapters expose
 `meta` is nil when no placement metadata was stored. For the caption above, use
 `get_in(item, [:meta, "caption"])` and render an empty/missing caption conditionally.
 
+A meta field's type is one of `:text`, `:textarea`, `:rich_text`, `:toggle`,
+`:date` and `:datetime`, and picks its input in the block editor. Templates get
+each value as the string stored. A `:date` holds a date (`2026-12-01`); a
+`:datetime` holds an ISO 8601 date and time in UTC (`2026-12-01T09:30:00.000Z`),
+or a date alone when it was stored as one. The `date` filter formats both, a
+date and time in the site's time zone; a date alone under a format that asks
+for its time prints as stored:
+
+```liquid
+{% for item in entries_with_meta %}
+  {{ item.meta.starts_at | date: "%d.%m.%Y %H:%M" }}
+{% endfor %}
+```
+
 A single datasource lists identifiers for the picker and resolves the chosen
 identifier to `{:ok, entry}`:
 

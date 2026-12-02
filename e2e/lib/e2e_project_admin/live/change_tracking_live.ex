@@ -11,7 +11,9 @@ defmodule E2eProjectAdmin.ChangeTrackingLive do
      |> assign(:changes, 0)
      |> assign(:tick, 0)
      |> assign(:show?, true)
-     |> assign(:submitted, nil)}
+     |> assign(:submitted, nil)
+     |> assign(:typed, to_form(%{}, as: "typed"))
+     |> assign(:typed_cast, nil)}
   end
 
   def render(assigns) do
@@ -32,6 +34,13 @@ defmodule E2eProjectAdmin.ChangeTrackingLive do
         </div>
         <button id="submit-values" type="submit">Save values</button>
       </.form>
+      <%!-- A typed date and time whose default is a date alone: what it
+           submits must cast to the field's type --%>
+      <.form :if={@show?} for={@typed} id="typed-form" phx-submit="save_typed">
+        <Input.datetime field={@typed[:starts_at]} label="Starts" opts={[default: ~D[2026-12-01]]} />
+        <button id="submit-typed" type="submit">Save typed</button>
+      </.form>
+      <output id="typed-cast">{@typed_cast}</output>
     </section>
     """
   end
@@ -51,6 +60,16 @@ defmodule E2eProjectAdmin.ChangeTrackingLive do
 
   def handle_event("save", %{"tracking" => params}, socket),
     do: {:noreply, assign(socket, :submitted, Jason.encode!(params))}
+
+  def handle_event("save_typed", %{"typed" => %{"starts_at" => value}}, socket) do
+    cast =
+      case Ecto.Type.cast(:utc_datetime, value) do
+        {:ok, datetime} -> DateTime.to_iso8601(datetime)
+        :error -> "invalid: #{value}"
+      end
+
+    {:noreply, assign(socket, :typed_cast, cast)}
+  end
 
   defp values("original"),
     do: %{"date" => "2026-09-01", "datetime" => "2026-09-01T12:00:00Z", "code" => "original source"}

@@ -550,4 +550,63 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     [intro | _] = rows(c.work)
     assert [%{data: %{data: %{text: "<p>By id</p>"}}}] = intro.block.refs
   end
+
+  # A selection's meta values are one JSON field. An edit to one of them
+  # sets that value, and the save keeps the others: the other fields of that
+  # entry and every other entry's.
+  test "an edit to one meta value keeps the block's others", c do
+    metas = %{
+      "Brando.Pages.Page_1" => %{"day" => nil, "starts_at" => "2026-12-01"},
+      "Brando.Pages.Page_2" => %{"day" => "2026-11-30", "starts_at" => nil}
+    }
+
+    [intro | _] = rows(c.work)
+    intro.block |> Changeset.change(identifier_metas: metas) |> Brando.Repo.update!()
+    [intro | _] = rows = rows(c.work)
+
+    day = root_keystroke(intro, c.user, ["block", "identifier_metas", "Brando.Pages.Page_1", "day"], "2026-12-02")
+    starts = root_keystroke(intro, c.user, ["block", "identifier_metas", "Brando.Pages.Page_2", "starts_at"], "x")
+
+    base = Ops.from_entry_blocks(rows)
+    one_way = base |> apply!(day) |> apply!(starts)
+    other_way = base |> apply!(starts) |> apply!(day)
+    assert Ops.materialize_root(one_way, intro.block.uid) == Ops.materialize_root(other_way, intro.block.uid)
+
+    save(c.work, rows, apply!(base, day), c.user)
+    [intro | _] = rows(c.work)
+    assert intro.block.identifier_metas == put_in(metas, ["Brando.Pages.Page_1", "day"], "2026-12-02")
+
+    rows = rows(c.work)
+    save(c.work, rows, one_way, c.user)
+    [intro | _] = rows(c.work)
+
+    assert intro.block.identifier_metas == %{
+             "Brando.Pages.Page_1" => %{"day" => "2026-12-02", "starts_at" => "2026-12-01"},
+             "Brando.Pages.Page_2" => %{"day" => "2026-11-30", "starts_at" => "x"}
+           }
+  end
+
+  # An entry taken out of the selection loses its meta inputs, so the next
+  # post of the block's form has no meta for it: the meta map without it is
+  # the map the editor has, set whole.
+  test "an edit after an entry left the selection saves the metas without it", c do
+    metas = %{
+      "Brando.Pages.Page_1" => %{"day" => nil, "starts_at" => "2026-12-01"},
+      "Brando.Pages.Page_2" => %{"day" => "2026-11-30", "starts_at" => nil}
+    }
+
+    [intro | _] = rows(c.work)
+    intro.block |> Changeset.change(identifier_metas: metas) |> Brando.Repo.update!()
+    [intro | _] = rows = rows(c.work)
+
+    left = %{"Brando.Pages.Page_1" => %{"day" => "2026-12-02", "starts_at" => "2026-12-01"}}
+    op = root_keystroke(intro, c.user, ["block", "identifier_metas"], left)
+
+    state = rows |> Ops.from_entry_blocks() |> apply!(op)
+    assert {:ok, %{"block" => %{"identifier_metas" => ^left}}} = Ops.materialize_root(state, intro.block.uid)
+
+    save(c.work, rows, state, c.user)
+    [intro | _] = rows(c.work)
+    assert intro.block.identifier_metas == left
+  end
 end

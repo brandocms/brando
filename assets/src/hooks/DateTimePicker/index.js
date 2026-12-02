@@ -6,6 +6,17 @@ const LOCALES = {
   no: Norwegian
 }
 
+// A date alone, as the date picker writes it (`2026-12-01`): a field that
+// was a date before it became a date and time still holds one
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// Flatpickr reads a date alone as midnight UTC, the day before west of
+// Greenwich; the picker shows it as that day at midnight where the editor is
+const parseValue = value => {
+  const match = DATE_ONLY.exec(value)
+  return match ? new Date(match[1], match[2] - 1, match[3]) : value
+}
+
 export default app => ({
   mounted() {
     this.locale = this.el.dataset.locale
@@ -25,13 +36,34 @@ export default app => ({
     if (value === this.serverValue) return
 
     this.serverValue = value
+    this.keepStoredValue(value)
     // The named input lives inside the ignored Flatpickr subtree. Applying a
     // server value must update both controls without emitting another edit.
     if (value) {
-      this.flatpickrInstance.setDate(value, false)
+      this.flatpickrInstance.setDate(parseValue(value), false)
     } else {
       this.flatpickrInstance.clear(false)
     }
+  },
+
+  // Showing a value must not change it: flatpickr writes the date and time it
+  // shows into the named input when it reads the value, when its calendar
+  // closes and when a time field loses focus, where the next change in the
+  // form would save it. A field stored as text (`data-keep-date`) keeps a date
+  // alone for as long as the picker shows that day at midnight, whichever of
+  // those wrote it; any other date and time is written in full. A typed field
+  // always takes the date and time, which is what it casts.
+  keepStoredValue(value) {
+    const keep = this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value)
+    this.keptDate = keep ? { value, time: parseValue(value).getTime() } : null
+  },
+
+  // Flatpickr formats every value it writes or shows through here: the
+  // named input's (`Z`), the visible input's and the calendar's labels
+  formatDate(date, format, locale) {
+    const kept = this.keptDate
+    if (kept && format === 'Z' && date.getTime() === kept.time) return kept.value
+    return Flatpickr.formatDate(date, format, locale)
   },
 
   destroyed() {
@@ -50,7 +82,13 @@ export default app => ({
       // A caller can still ask for its own (`alt_format:` on the input)
       altFormat: this.el.dataset.altFormat || 'D d/m/y @ H:i',
       dateFormat: 'Z',
-      allowInput: true
+      defaultDate: parseValue(this.serverValue),
+      allowInput: true,
+      formatDate: (date, format, locale) => this.formatDate(date, format, locale),
+      // On a phone flatpickr hands over to the browser's own picker and
+      // formats the value without `formatDate`; a field that keeps a date
+      // alone keeps flatpickr's calendar there
+      disableMobile: this.el.dataset.keepDate !== undefined
     }
 
     if (this.locale !== 'en') {
@@ -61,6 +99,7 @@ export default app => ({
     this.$timezoneEl = Dom.find(this.el, '.timezone [data-timezone]')
     this.$btnClear = Dom.find(this.el, 'button.clear-datetime')
     this.$targetEl = Dom.find(this.el, '.flatpickr')
+    this.keepStoredValue(this.serverValue)
     this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
 
     this.$timezoneEl.textContent = this.timezone

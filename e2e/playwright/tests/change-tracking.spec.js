@@ -61,3 +61,10 @@ test('unrelated patches preserve local edits and removing controls destroys thei
   await expect(page.locator('.flatpickr-calendar')).toHaveCount(0)
   expect(await page.evaluate(() => window.trackingEditor.destroyed)).toBe(true)
 })
+
+// A typed field's date and time picker given a date alone for its default
+// submits a date and time, which the field casts
+test('a datetime input whose default is a date alone submits a date and time', async ({ page }) => {
+  await page.locator('#submit-typed').click()
+  await expect(page.locator('#typed-cast')).toHaveText(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+})

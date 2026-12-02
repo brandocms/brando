@@ -3451,7 +3451,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <% :date -> %>
               <Input.date field={@meta_form[field.key]} opts={field.opts} label={field.label} />
             <% :datetime -> %>
-              <Input.date field={@meta_form[field.key]} opts={field.opts} label={field.label} />
+              <%!-- Meta values are text: a date alone stays as stored --%>
+              <Input.datetime
+                field={@meta_form[field.key]}
+                opts={Keyword.put(field.opts || [], :keep_date, true)}
+                label={field.label}
+              />
           <% end %>
         </div>
       </div>

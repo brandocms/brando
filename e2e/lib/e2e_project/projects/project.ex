@@ -383,6 +383,30 @@ defmodule E2eProject.Projects.Project do
         {:ok, E2eProject.Repo.all(results)}
       end
     end
+
+    # The featured projects, each with a day and a start time for its
+    # placement: the meta types with a date picker.
+    datasource :dated do
+      type :selection
+
+      list fn module, _language, _vars ->
+        Brando.Content.list_identifiers(module, %{status: :published})
+      end
+
+      get fn identifiers ->
+        entry_ids = Enum.map(identifiers, & &1.entry_id)
+
+        results =
+          from t in __MODULE__,
+            where: t.id in ^entry_ids,
+            order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
+
+        {:ok, E2eProject.Repo.all(results)}
+      end
+
+      meta :day, :date, label: "Day"
+      meta :starts_at, :datetime, label: "Starts"
+    end
   end
 
   # The creator is credited as the author; the cover video and preloaded
