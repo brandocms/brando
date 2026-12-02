@@ -40,17 +40,25 @@ export default app => ({
     // server value must update both controls without emitting another edit.
     if (value) {
       this.flatpickrInstance.setDate(parseValue(value), false)
-      this.keepStoredValue(value)
     } else {
       this.flatpickrInstance.clear(false)
     }
+    this.keepStoredValue(value)
   },
 
   // Showing a value must not change it: flatpickr writes the date and time it
-  // read into the named input, where the next change in the form would save
-  // it. A date alone stays as stored until the editor picks another.
+  // shows into the named input when it reads the value and whenever its
+  // calendar closes, where the next change in the form would save it. A field
+  // stored as text (`data-keep-date`) keeps a date alone until the editor
+  // picks, types or clears one: flatpickr's change. A typed field takes the
+  // date and time, which is what it casts.
   keepStoredValue(value) {
-    if (DATE_ONLY.test(value)) this.$targetEl.value = value
+    this.keptDate = this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value) ? value : null
+    this.restoreKeptDate()
+  },
+
+  restoreKeptDate() {
+    if (this.keptDate) this.$targetEl.value = this.keptDate
   },
 
   destroyed() {
@@ -70,7 +78,11 @@ export default app => ({
       altFormat: this.el.dataset.altFormat || 'D d/m/y @ H:i',
       dateFormat: 'Z',
       defaultDate: parseValue(this.serverValue),
-      allowInput: true
+      allowInput: true,
+      onChange: () => {
+        this.keptDate = null
+      },
+      onClose: () => this.restoreKeptDate()
     }
 
     if (this.locale !== 'en') {

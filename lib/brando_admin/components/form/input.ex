@@ -242,7 +242,11 @@ defmodule BrandoAdmin.Components.Form.Input do
         value: assigns.field.value || get_default(assigns.opts),
         class: assigns.opts[:class],
         locale: Gettext.get_locale(),
-        alt_format: assigns.opts[:alt_format]
+        alt_format: assigns.opts[:alt_format],
+        # A value stored as text, where a date alone stays as stored until
+        # the editor picks a date and time; a typed field casts what the
+        # picker writes
+        keep_date: assigns.opts[:keep_date] == true
       )
 
     ~H"""
@@ -262,6 +266,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         data-name={@field.name}
         data-locale={@locale}
         data-alt-format={@alt_format}
+        data-keep-date={@keep_date}
         data-value={@value || ""}
       >
         <div id={"#{@field.id}-datetimepicker-flatpickr"} phx-update="ignore">

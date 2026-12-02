@@ -51,6 +51,25 @@ defmodule BrandoAdmin.Components.Form.Block.IdentifierMetaTest do
     assert stored(html) == ["2026-12-01"]
   end
 
+  # A meta value is text: the picker keeps a date alone as stored
+  # (`data-keep-date`). A typed field's picker writes the date and time it
+  # shows, which the field casts.
+  test "a datetime field keeps a date alone, a typed datetime input does not" do
+    html = render(:datetime, "2026-12-01")
+    assert html |> picker("Brando.DateTimePicker") |> LazyHTML.attribute("data-keep-date") == [""]
+
+    form = Phoenix.Component.to_form(%{}, as: "entry")
+
+    typed =
+      (&BrandoAdmin.Components.Form.Input.datetime/1)
+      |> render_component(field: form[:starts_at], label: "Starts", opts: [default: ~D[2026-12-01]])
+      |> LazyHTML.from_fragment()
+      |> picker("Brando.DateTimePicker")
+
+    assert LazyHTML.attribute(typed, "data-value") == ["2026-12-01"]
+    assert LazyHTML.attribute(typed, "data-keep-date") == []
+  end
+
   test "a date field keeps the date picker" do
     html = render(:date, "2026-12-01")
 
