@@ -2329,10 +2329,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # rows over would therefore resurrect deleted refs, which is the same class of
   # bug in the opposite direction. A row with no identity on either side can't be
   # correlated, so it is taken from the new list as-is.
+  #
+  # A selection's metas are one value: changes by leaf (`{:merge, changes}`)
+  # are put over what the diff holds, and a whole map replaces it, as it
+  # replaces the stored map at the cast (`Brando.Content.IdentifierMetas`).
   defp deep_merge_params(old, {:merge, _} = new), do: combine_metas(old, new)
 
   defp deep_merge_params(old, new) when is_map(old) and is_map(new) do
-    Map.merge(old, new, fn _key, old_value, new_value -> deep_merge_params(old_value, new_value) end)
+    Map.merge(old, new, fn
+      "identifier_metas", _old_value, new_value when not is_tuple(new_value) -> new_value
+      _key, old_value, new_value -> deep_merge_params(old_value, new_value)
+    end)
   end
 
   defp deep_merge_params(old, new) when is_list(old) and is_list(new) do

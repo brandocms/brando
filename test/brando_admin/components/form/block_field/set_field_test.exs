@@ -832,6 +832,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert saved_metas(c.work) == %{@one => %{"featured" => "false", "note" => "false"}}
     end
 
+    # A child's update merges onto its diff, field by field; its whole metas
+    # map is one value, and replaces the one it held.
+    test "a whole update of a child replaces its metas", c do
+      [_intro, multi] = rows = rows(c.work)
+      alpha = hd(multi.block.children)
+
+      params =
+        alpha
+        |> Changeset.change()
+        |> Params.snapshot()
+        |> Params.without_identity()
+        |> Map.drop(["children", "refs", "vars", "table_rows"])
+        |> Map.merge(%{"uid" => "metas-child", "identifier_metas" => @metas})
+
+      update = Map.put(params, "identifier_metas", Map.take(@metas, [@two]))
+
+      state =
+        rows
+        |> Ops.from_entry_blocks()
+        |> apply!({:insert_child, multi.block.uid, "metas-child", :end, params})
+        |> apply!({:update, "metas-child", update})
+
+      save(c.work, rows, state, c.user)
+
+      [_intro, multi] = rows(c.work)
+      assert Enum.find(multi.block.children, &(&1.uid == "metas-child")).identifier_metas == Map.take(@metas, [@two])
+    end
+
     test "a field that leaves an entry is removed, and the entry's others stay", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
