@@ -740,7 +740,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   since, never the stored values the editor no longer saw. The block's cast puts them over the
   stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
   save, a materialized form, preview and a recovery copy all get a whole,
-  plain map. A whole map in the diff (a new block's snapshot, an
+  plain map; `Brando.Drafts.Params.snapshot/1` keeps every entry and field
+  in it, whatever its name (a meta field may be called `updated_at`). A whole map in the diff (a new block's snapshot, an
   `{:update, ...}`, a child's too, whose other fields merge) replaces the
   stored one and the diff's. A meta value left empty, or a
   toggle left unchecked (`"false"`), where the entry or field is missing or

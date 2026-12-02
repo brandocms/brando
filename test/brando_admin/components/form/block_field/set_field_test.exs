@@ -860,6 +860,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert Enum.find(multi.block.children, &(&1.uid == "metas-child")).identifier_metas == Map.take(@metas, [@two])
     end
 
+    # Meta fields are the datasource's, named by whoever set it up: a name
+    # a snapshot leaves out of a row is a field like any other below the
+    # metas, in a recovery copy as in the save that applies it.
+    test "a recovery copy keeps meta fields of any name", c do
+      fields = %{
+        "password" => "p",
+        "updated_at" => "u",
+        "inserted_at" => "i",
+        "rendered_at" => "r",
+        "rendered_x" => "x",
+        "__x" => "_"
+      }
+
+      metas = %{@one => fields, "__entry" => %{"day" => "1"}}
+      [intro | _] = rows = put_metas(c.work, metas)
+
+      assert get_in(Params.snapshot(intro), ["block", "identifier_metas"]) == metas
+
+      # a copy of a form that changed them, as the recovery capture takes it
+      metas = put_in(metas, [@one, "password"], "q")
+      copy = intro |> posted(metas, c.user) |> Params.snapshot()
+      assert get_in(copy, ["block", "identifier_metas"]) == metas
+      # the block's own fields of those names are still left out
+      refute Map.has_key?(copy["block"], "updated_at")
+      refute Map.has_key?(copy["block"], "rendered_html")
+
+      save(c.work, rows, apply!(Ops.from_entry_blocks(rows), {:update, intro.block.uid, copy}), c.user)
+      assert saved_metas(c.work) == metas
+    end
+
     test "a field that leaves an entry is removed, and the entry's others stay", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
