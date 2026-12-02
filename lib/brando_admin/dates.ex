@@ -51,7 +51,7 @@ defmodule BrandoAdmin.Dates do
   def long(datetime) do
     locale = locale()
     local = local(datetime)
-    month = month_abbreviation(local.month, locale)
+    month = Datetime.month_abbreviation(local.month, locale)
 
     if locale == "en",
       do: "#{local.day} #{month} #{local.year}, #{Calendar.strftime(local, "%H:%M")}",
@@ -73,7 +73,7 @@ defmodule BrandoAdmin.Dates do
   def day(datetime) do
     locale = locale()
     local = local(datetime)
-    month = month_abbreviation(local.month, locale)
+    month = Datetime.month_abbreviation(local.month, locale)
     this_year? = local.year == DateTime.now!(Brando.timezone()).year
 
     case {locale, this_year?} do
@@ -107,18 +107,6 @@ defmodule BrandoAdmin.Dates do
     do: datetime |> DateTime.from_naive!("Etc/UTC") |> DateTime.shift_zone!(Brando.timezone())
 
   defp local(%DateTime{} = datetime), do: DateTime.shift_zone!(datetime, Brando.timezone())
-
-  # English "Sep"; Norwegian "sep.", but a month of three letters or fewer
-  # ("mai") is written out.
-  defp month_abbreviation(month, locale) do
-    name = Datetime.get_month_name(month, locale)
-
-    cond do
-      locale == "en" -> String.slice(name, 0, 3)
-      String.length(name) <= 3 -> name
-      true -> String.slice(name, 0, 3) <> "."
-    end
-  end
 
   defp locale, do: Gettext.get_locale(Brando.Gettext)
 end

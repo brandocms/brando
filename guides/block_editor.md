@@ -381,6 +381,15 @@ data, also inside a list, and a filter given that record gets its credential
 fields empty. A tag of your own reads its argument with
 `Brando.Villain.TemplateView.eval/2`, and escapes what it prints.
 
+The `date` filter takes a `strftime` format and a language:
+`{{ entry.publish_at | date: "%a %-d. %b %Y", "no" }}` prints `tir. 1. des. 2026`.
+`%A` and `%B` print the weekday and month in full (`tirsdag`, `desember`);
+`%a` and `%b` shorten them, in English to three letters (`Tue`, `Dec`) and in
+Norwegian to three letters and a full stop (`tir.`, `des.`), a name of three
+letters or fewer written out (`mai`). A language Brando has no month and
+weekday names for prints them in English. Without a language the filter uses
+the current Gettext locale.
+
 An option a tag prints as markup (`caption` on `{% picture %}` and
 `{% video %}`, `title` and `play_button` on `{% video %}`) reads its value as
 `{{ }}` does: a plain field's text is escaped, a rich-text field prints as
