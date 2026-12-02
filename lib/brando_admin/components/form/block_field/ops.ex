@@ -1545,11 +1545,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def field_op(%Changeset{} = previous, %Changeset{} = changeset, uid, replaced \\ nil, target \\ nil) do
     before = fields_snapshot(previous)
     now = fields_snapshot(changeset)
+    target = target_path(target)
 
     changes =
       before
       |> leaf_changes(now, [], [], :top)
-      |> reject_stale(replaced, target_path(target))
+      |> reject_unset_metas(before, target)
+      |> reject_stale(replaced, target)
 
     case changes do
       [] -> {:ok, nil}
@@ -1566,9 +1568,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     stale = fields_snapshot(stale)
     replacing = fields_snapshot(replacing)
 
-    Enum.reject(changes, fn {raw, _path, value} ->
+    changes
+    |> reject_unset_metas(stale, target)
+    |> Enum.reject(fn {raw, _path, value} ->
       old = dom_get(stale, raw)
       not targets?(target, raw) and old != dom_get(replacing, raw) and old == as_shown(value)
+    end)
+  end
+
+  # A selection's meta inputs post a value whether or not the editor touched
+  # them: blank for a text input, "false" for an unchecked toggle (the hidden
+  # input of `Input.checkbox`). Where `form` (the form before the event, or
+  # the stale one the browser showed) holds no value for the field, such a
+  # value is the form's, not the editor's, unless the event names its input:
+  # it would otherwise clear or turn off another editor's first value.
+  @unset_metas [nil, "", "false"]
+
+  defp reject_unset_metas(changes, form, target) do
+    Enum.reject(changes, fn {raw, path, value} ->
+      value in @unset_metas and Enum.any?(path, &match?({:merge, _}, &1)) and not targets?(target, raw) and
+        blank_meta?(dom_get(form, raw))
     end)
   end
 

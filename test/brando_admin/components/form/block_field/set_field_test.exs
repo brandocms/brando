@@ -789,6 +789,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       end
     end
 
+    # B sets a first value for `day` and saves. A's next event comes from the
+    # form A had before, which posts `day` blank: no change of A's, unless
+    # `day` is the input A changed.
+    test "a blank posted from the stale form keeps another editor's first value", c do
+      [shown_row | _] = put_metas(c.work, %{@one => %{"starts_at" => "09:00"}})
+      [saved_row | _] = rows = put_metas(c.work, %{@one => %{"day" => "Monday", "starts_at" => "09:00"}})
+
+      shown = Changeset.change(shown_row)
+      replacing = Changeset.change(saved_row)
+      mine = posted(saved_row, %{@one => %{"day" => "", "starts_at" => "10:00"}}, c.user)
+      target = &["entry_block", "block", "identifier_metas", @one, &1]
+
+      for {field, saved} <- [{nil, "Monday"}, {"starts_at", "Monday"}, {"day", ""}] do
+        {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing}, field && target.(field))
+        save(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
+
+        assert saved_metas(c.work) == %{@one => %{"day" => saved, "starts_at" => "10:00"}}
+        put_metas(c.work, %{@one => %{"day" => "Monday", "starts_at" => "09:00"}})
+      end
+    end
+
+    # A meta toggle posts "false" unchecked. A checks it; B, whose form has
+    # no value for it, edits another field. B's "false" is no change.
+    test "an untouched toggle keeps another editor's first check", c do
+      [intro | _] = rows = rows(c.work)
+      assert intro.block.identifier_metas == nil
+
+      checked = metas_keystroke(intro, %{@one => %{"featured" => "true", "starts_at" => ""}}, c.user, {@one, "featured"})
+      typed = metas_keystroke(intro, %{@one => %{"featured" => "false", "starts_at" => "12:00"}}, c.user)
+
+      save(c.work, rows, rows |> Ops.from_entry_blocks() |> apply!(checked) |> apply!(typed), c.user)
+      assert saved_metas(c.work) == %{@one => %{"featured" => "true", "starts_at" => "12:00"}}
+
+      # unchecked on purpose, or "false" typed in a text field: the event's
+      # target, a change
+      put_metas(c.work, nil)
+      unchecked = metas_keystroke(intro, %{@one => %{"featured" => "false"}}, c.user, {@one, "featured"})
+      typed = metas_keystroke(intro, %{@one => %{"note" => "false"}}, c.user, {@one, "note"})
+
+      save(c.work, rows, rows |> Ops.from_entry_blocks() |> apply!(unchecked) |> apply!(typed), c.user)
+      assert saved_metas(c.work) == %{@one => %{"featured" => "false", "note" => "false"}}
+    end
+
     test "a field that leaves an entry is removed, and the entry's others stay", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 

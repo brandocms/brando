@@ -741,8 +741,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
   save, a materialized form, preview and a recovery copy all get a whole,
   plain map. A whole map in the diff (a new block's snapshot, an
-  `{:update, ...}`) replaces the stored one. A meta value left empty where
-  the entry or field is missing is no change. Within a
+  `{:update, ...}`) replaces the stored one. A meta value left empty, or a
+  toggle left unchecked (`"false"`), where the entry or field is missing or
+  blank is no change, in the form before the event or the stale one a
+  `replace_form` replaced; it is one when it is the event's `_target`. Within a
   second of a `replace_form` the event can carry the browser's old values for what that
   change touched: `@replaced` keeps the form before AND the one that replaced it, and a
   leaf is dropped only where the two differ and the event sets it back to the old value
