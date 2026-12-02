@@ -1622,10 +1622,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The block of a root's entry-block diff is partial by nature (its rows
   # are matched by id); a map below a list item is an embed and needs its
   # whole value if the stored diff has none, and so does a map the block
-  # stores as one value (`@whole_maps`).
+  # stores as one value (`@whole_maps`). A key that map lost (an entry taken
+  # out of a selection loses its metas) has no value to set: the map is set
+  # whole, as the editor has it.
   defp key_changes(key, %{} = old, %{} = new, raw, acc, level) when not is_struct(old) and not is_struct(new) do
-    segment = if level == :item or key in @whole_maps, do: {:map, key, new}, else: key
-    leaf_changes(old, new, raw ++ [key], [segment | acc], :inner)
+    cond do
+      key in @whole_maps and Enum.any?(Map.keys(old), &(not is_map_key(new, &1))) ->
+        [{raw ++ [key], Enum.reverse([key | acc]), new}]
+
+      level == :item or key in @whole_maps ->
+        leaf_changes(old, new, raw ++ [key], [{:map, key, new} | acc], :inner)
+
+      true ->
+        leaf_changes(old, new, raw ++ [key], [key | acc], :inner)
+    end
   end
 
   defp key_changes(key, old, new, raw, acc, _level) when is_list(old) and is_list(new) do
