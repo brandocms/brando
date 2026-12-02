@@ -731,7 +731,16 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   items have no identity, or two items named alike, is set whole, last arrival wins. A row's
   `id` comes first; an item without one is named by what it holds: a select var's option by
   its `value`, a new gallery object by its `image_id`/`video_id` (`identity/2`). Nothing
-  extra is stored. Within a
+  extra is stored. A selection's metas (`identifier_metas`, one JSON map
+  saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
+  changed value under its entry, and an entry or field that left the
+  selection as `Brando.Content.IdentifierMetas.removed/0` (never nil: the
+  JSON type cannot dump a nil entry). The block's cast puts them over the
+  stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
+  save, a materialized form, preview and a recovery copy all get a whole,
+  plain map. A whole map in the diff (a new block's snapshot, an
+  `{:update, ...}`) replaces the stored one. A meta value left empty where
+  the entry or field is missing is no change. Within a
   second of a `replace_form` the event can carry the browser's old values for what that
   change touched: `@replaced` keeps the form before AND the one that replaced it, and a
   leaf is dropped only where the two differ and the event sets it back to the old value
