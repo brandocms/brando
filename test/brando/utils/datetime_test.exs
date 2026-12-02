@@ -50,4 +50,32 @@ defmodule Brando.Utils.DatetimeTest do
     assert Datetime.format_datetime(@date, "%A %-d. %B", "no") == "tirsdag 1. desember"
     assert Datetime.format_datetime(@date, "%A %-d %B", "en") == "Tuesday 1 December"
   end
+
+  # The admin pins the editor's language on `Brando.Gettext` itself, and a
+  # locale pinned on the backend wins over the process-wide one.
+  test "the language given wins over a locale pinned on Brando.Gettext" do
+    Gettext.with_locale(Brando.Gettext, "en", fn ->
+      assert Datetime.format_datetime(@date, "%a %d %b %A %B", "no") ==
+               "tir. 01 des. tirsdag desember"
+    end)
+
+    Gettext.with_locale(Brando.Gettext, "no", fn ->
+      assert Datetime.format_datetime(@date, "%a %d %b %A %B", "en") ==
+               "Tue 01 Dec Tuesday December"
+    end)
+  end
+
+  test "without a language, names follow the locale Brando.Gettext uses" do
+    Gettext.with_locale("no", fn ->
+      assert Datetime.format_datetime(@date, "%a %d %b %A", nil) == "tir. 01 des. tirsdag"
+
+      Gettext.with_locale(Brando.Gettext, "en", fn ->
+        assert Datetime.format_datetime(@date, "%a %d %b %A", nil) == "Tue 01 Dec Tuesday"
+      end)
+    end)
+
+    Gettext.with_locale(Brando.Gettext, "no", fn ->
+      assert Datetime.format_datetime(@date, "%a %d %b %A", nil) == "tir. 01 des. tirsdag"
+    end)
+  end
 end

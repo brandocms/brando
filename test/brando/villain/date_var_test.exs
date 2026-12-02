@@ -50,6 +50,18 @@ defmodule Brando.Villain.DateVarTest do
     assert render(user, ~s(<p>{{ day | date: "%a %d %b", "en" }}</p>), "2026-12-01") =~ "<p>Tue 01 Dec</p>"
   end
 
+  test "the date filter's language wins over a locale pinned on Brando.Gettext", %{user: user} do
+    Gettext.with_locale(Brando.Gettext, "en", fn ->
+      assert render(user, ~s(<p>{{ day | date: "%a %d %b %B", "no" }}</p>), "2026-12-01") =~
+               "<p>tir. 01 des. desember</p>"
+    end)
+
+    Gettext.with_locale(Brando.Gettext, "no", fn ->
+      assert render(user, ~s(<p>{{ day | date: "%a %d %b %B", "en" }}</p>), "2026-12-01") =~
+               "<p>Tue 01 Dec December</p>"
+    end)
+  end
+
   test "prints the date as stored under a format that asks for a time", %{user: user} do
     assert render(user, ~s(<p>{{ day | date: "%d.%m.%Y %H:%M" }}</p>), "2026-12-01") =~ "<p>2026-12-01</p>"
     assert render(user, ~s(<p>{{ day | date: "%d.%m.%Y %H:%M", "no" }}</p>), "2026-12-01") =~ "<p>2026-12-01</p>"
