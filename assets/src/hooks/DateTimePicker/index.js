@@ -36,6 +36,7 @@ export default app => ({
     if (value === this.serverValue) return
 
     this.serverValue = value
+    this.keepStoredValue(value)
     // The named input lives inside the ignored Flatpickr subtree. Applying a
     // server value must update both controls without emitting another edit.
     if (value) {
@@ -43,22 +44,26 @@ export default app => ({
     } else {
       this.flatpickrInstance.clear(false)
     }
-    this.keepStoredValue(value)
   },
 
   // Showing a value must not change it: flatpickr writes the date and time it
-  // shows into the named input when it reads the value and whenever its
-  // calendar closes, where the next change in the form would save it. A field
-  // stored as text (`data-keep-date`) keeps a date alone until the editor
-  // picks, types or clears one: flatpickr's change. A typed field takes the
-  // date and time, which is what it casts.
+  // shows into the named input when it reads the value, when its calendar
+  // closes and when a time field loses focus, where the next change in the
+  // form would save it. A field stored as text (`data-keep-date`) keeps a date
+  // alone for as long as the picker shows that day at midnight, whichever of
+  // those wrote it; any other date and time is written in full. A typed field
+  // always takes the date and time, which is what it casts.
   keepStoredValue(value) {
-    this.keptDate = this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value) ? value : null
-    this.restoreKeptDate()
+    const keep = this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value)
+    this.keptDate = keep ? { value, time: parseValue(value).getTime() } : null
   },
 
-  restoreKeptDate() {
-    if (this.keptDate) this.$targetEl.value = this.keptDate
+  // Flatpickr formats every value it writes or shows through here: the
+  // named input's (`Z`), the visible input's and the calendar's labels
+  formatDate(date, format, locale) {
+    const kept = this.keptDate
+    if (kept && format === 'Z' && date.getTime() === kept.time) return kept.value
+    return Flatpickr.formatDate(date, format, locale)
   },
 
   destroyed() {
@@ -79,10 +84,7 @@ export default app => ({
       dateFormat: 'Z',
       defaultDate: parseValue(this.serverValue),
       allowInput: true,
-      onChange: () => {
-        this.keptDate = null
-      },
-      onClose: () => this.restoreKeptDate()
+      formatDate: (date, format, locale) => this.formatDate(date, format, locale)
     }
 
     if (this.locale !== 'en') {
@@ -93,8 +95,8 @@ export default app => ({
     this.$timezoneEl = Dom.find(this.el, '.timezone [data-timezone]')
     this.$btnClear = Dom.find(this.el, 'button.clear-datetime')
     this.$targetEl = Dom.find(this.el, '.flatpickr')
-    this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
     this.keepStoredValue(this.serverValue)
+    this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
 
     this.$timezoneEl.textContent = this.timezone
 

@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { awaitBlockDebounce, syncLV } from '../../utils'
 
 // West of Greenwich, where a date alone read as midnight UTC falls on the day
 // before
@@ -118,4 +118,96 @@ test('a date typed into a datetime meta field holding a date alone is saved', as
   await save(page)
 
   expect(await rendered(page)).toContain('<p class="starts">2026-12-03T14:30:00.000Z</p>')
+})
+
+// Another field in the same block posts the whole block form, the start
+// time with it
+const changeOtherField = async page => {
+  const meta = page.locator('.identifier-meta')
+  await meta.getByRole('button', { name: 'Day', exact: true }).click()
+  await meta.locator('[phx-hook="Brando.DatePicker"] input').filter({ visible: true }).click()
+  await page
+    .locator('.flatpickr-calendar.open .flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)')
+    .first()
+    .click()
+  await syncLV(page)
+}
+
+const clickElsewhere = page => page.locator('#brando-main').click({ position: { x: 5, y: 5 } })
+
+// Flatpickr reads the text when a click elsewhere closes the picker, without
+// its change: the date and time typed is the value all the same
+test('a date and time typed into a datetime meta field and left by a click elsewhere is saved', async ({
+  page
+}) => {
+  await setup(page)
+  await open(page)
+  const { stored, shown } = startsAt(page)
+  await expect(stored).toHaveValue('2026-12-01')
+
+  await shown.click()
+  await shown.fill('Tue 01/12/26 @ 14:00')
+  await clickElsewhere(page)
+  await expect(page.locator('.flatpickr-calendar.open')).toHaveCount(0)
+  await expect(shown).toHaveValue('Tue 01/12/26 @ 14:00')
+  await expect(stored).toHaveValue('2026-12-01T19:00:00.000Z')
+
+  await changeOtherField(page)
+  await expect(stored).toHaveValue('2026-12-01T19:00:00.000Z')
+  await save(page)
+
+  expect(await rendered(page)).toContain('<p class="starts">2026-12-01T19:00:00.000Z</p>')
+})
+
+// The hour field writes the date and time when it loses focus, after the
+// calendar has closed; unchanged, the date alone stays
+test('focusing the hour of a datetime meta field holding a date alone does not change it', async ({
+  page
+}) => {
+  await setup(page)
+  await open(page)
+  const { stored, shown } = startsAt(page)
+  await expect(stored).toHaveValue('2026-12-01')
+
+  await shown.click()
+  await page.locator('.flatpickr-calendar.open .flatpickr-hour').click()
+  await clickElsewhere(page)
+  await expect(page.locator('.flatpickr-calendar.open')).toHaveCount(0)
+  await expect(page.locator('.flatpickr-hour:focus')).toHaveCount(0)
+  await expect(stored).toHaveValue('2026-12-01')
+
+  await changeOtherField(page)
+  await expect(stored).toHaveValue('2026-12-01')
+  await save(page)
+
+  expect(await rendered(page)).toContain('<p class="starts">2026-12-01</p>')
+})
+
+// Flatpickr sends a time change 300 ms after it, when the calendar may
+// already have closed: here by Escape, which leaves the hour field first
+test('a time changed just before the picker closes is saved', async ({ page }) => {
+  await setup(page)
+  await open(page)
+  const { stored, shown } = startsAt(page)
+  await expect(stored).toHaveValue('2026-12-01')
+
+  await shown.click()
+  const hourUp = page.locator('.flatpickr-calendar.open .numInputWrapper:has(.flatpickr-hour) .arrowUp')
+  // The value the form receives with flatpickr's delayed change
+  const sent = stored.evaluate(
+    input =>
+      new Promise(resolve =>
+        input.addEventListener('input', () => resolve(input.value), { once: true })
+      )
+  )
+  await hourUp.click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.flatpickr-calendar.open')).toHaveCount(0)
+  await expect(shown).toHaveValue('Tue 01/12/26 @ 01:00')
+  expect(await sent).toBe('2026-12-01T06:00:00.000Z')
+  await expect(stored).toHaveValue('2026-12-01T06:00:00.000Z')
+  await awaitBlockDebounce(page)
+  await save(page)
+
+  expect(await rendered(page)).toContain('<p class="starts">2026-12-01T06:00:00.000Z</p>')
 })
