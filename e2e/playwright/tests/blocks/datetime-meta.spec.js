@@ -211,3 +211,28 @@ test('a time changed just before the picker closes is saved', async ({ page }) =
 
   expect(await rendered(page)).toContain('<p class="starts">2026-12-01T06:00:00.000Z</p>')
 })
+
+// On a phone flatpickr hands over to the browser's own picker and formats the
+// value itself. The meta field keeps flatpickr's calendar there, so a date
+// alone stays as stored, as on a desktop.
+test('a datetime meta field holding a date alone keeps it on a phone', async ({ page }) => {
+  await page.addInitScript(() => {
+    const userAgent = `${navigator.userAgent} iPhone`
+    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent })
+  })
+  await setup(page)
+  await open(page)
+  const meta = page.locator('.identifier-meta')
+  const { stored, shown } = startsAt(page)
+  await expect(stored).toHaveValue('2026-12-01')
+  await expect(shown).toHaveValue('Tue 01/12/26 @ 00:00')
+
+  // The date picker is the browser's own on a phone
+  await meta.getByRole('button', { name: 'Day', exact: true }).click()
+  await meta.locator('[phx-hook="Brando.DatePicker"] input.flatpickr-mobile').fill('2026-12-05')
+  await syncLV(page)
+  await expect(stored).toHaveValue('2026-12-01')
+  await save(page)
+
+  expect(await rendered(page)).toContain('<p class="starts">2026-12-01</p>')
+})

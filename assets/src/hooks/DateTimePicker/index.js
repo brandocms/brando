@@ -84,7 +84,11 @@ export default app => ({
       dateFormat: 'Z',
       defaultDate: parseValue(this.serverValue),
       allowInput: true,
-      formatDate: (date, format, locale) => this.formatDate(date, format, locale)
+      formatDate: (date, format, locale) => this.formatDate(date, format, locale),
+      // On a phone flatpickr hands over to the browser's own picker and
+      // formats the value without `formatDate`; a field that keeps a date
+      // alone keeps flatpickr's calendar there
+      disableMobile: this.el.dataset.keepDate !== undefined
     }
 
     if (this.locale !== 'en') {
