@@ -43,8 +43,7 @@ defmodule Brando.Content.IdentifierMetas do
     merged =
       Enum.reduce(changes, if(is_map(stored), do: stored, else: %{}), fn
         {entry, %{} = fields}, acc when not is_struct(fields) ->
-          current = with %{} = current <- Map.get(acc, entry), do: current, else: (_ -> %{})
-          Map.put(acc, entry, put_fields(current, fields))
+          Map.put(acc, entry, put_fields(fields_of(acc, entry), fields))
 
         # an entry is a map of fields, or it is not there
         {entry, _removed}, acc ->
@@ -55,6 +54,16 @@ defmodule Brando.Content.IdentifierMetas do
   end
 
   def merge(_stored, changes), do: changes
+
+  @doc false
+  # An entry's fields, none where it holds no map
+  @spec fields_of(map(), String.t()) :: map()
+  def fields_of(metas, entry) do
+    case Map.get(metas, entry) do
+      %{} = fields when not is_struct(fields) -> fields
+      _ -> %{}
+    end
+  end
 
   defp put_fields(current, fields) do
     Enum.reduce(fields, current, fn

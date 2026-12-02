@@ -1688,18 +1688,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     (Map.keys(fields) ++ Map.keys(old_fields))
     |> Enum.uniq()
-    |> Enum.flat_map(fn field ->
-      case {Map.fetch(old_fields, field), Map.fetch(fields, field)} do
-        {{:ok, _}, :error} ->
-          [metas_leaf(raw, acc, [entry, field], IdentifierMetas.removed())]
+    |> Enum.flat_map(&field_change(entry, Map.fetch(old_fields, &1), Map.fetch(fields, &1), raw, acc, &1))
+  end
 
-        {same, same} ->
-          []
+  defp field_change(entry, {:ok, _}, :error, raw, acc, field),
+    do: [metas_leaf(raw, acc, [entry, field], IdentifierMetas.removed())]
 
-        {was, {:ok, value}} ->
-          if blank_meta?(was) and value in [nil, ""], do: [], else: [metas_leaf(raw, acc, [entry, field], value)]
-      end
-    end)
+  defp field_change(_entry, same, same, _raw, _acc, _field), do: []
+
+  defp field_change(entry, was, {:ok, value}, raw, acc, field) do
+    if blank_meta?(was) and value in [nil, ""], do: [], else: [metas_leaf(raw, acc, [entry, field], value)]
   end
 
   defp blank_meta?({:ok, value}), do: value in [nil, ""]
@@ -1962,8 +1960,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp put_meta(changes, [entry], value), do: Map.put(changes, entry, value)
 
   defp put_meta(changes, [entry, field], value) do
-    fields = with %{} = fields <- Map.get(changes, entry), do: fields, else: (_ -> %{})
-    Map.put(changes, entry, Map.put(fields, field, value))
+    Map.put(changes, entry, changes |> IdentifierMetas.fields_of(entry) |> Map.put(field, value))
   end
 
   # `value`'s leaves put over `now`, as they would be set one by one: the
