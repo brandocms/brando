@@ -61,6 +61,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   state: no process, no database, no clock.
   """
 
+  alias Brando.Content.IdentifierMetas
   alias BrandoAdmin.Components.Form.BlockField.FractionalKey
   alias Ecto.Changeset
 
@@ -1271,6 +1272,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp carry_merge(_now, value, _at), do: value
 
+  defp carry_merge(_key, now, {:merge, _} = value, _at), do: combine_metas(now, value)
   defp carry_merge(key, now, value, at) when is_list(now) and is_list(value), do: carry_list(key, now, value, at)
   defp carry_merge("block", now, value, {:block, _} = at), do: carry_merge(now, value, at)
   defp carry_merge(_key, now, value, _at), do: carry_merge(now, value, :nested)
@@ -1487,9 +1489,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   ## Fields
 
   @render_artifacts ~w(rendered_html rendered_at)
-  # A block's map fields saved as one JSON value: a save casts what the diff
-  # holds over the whole of it, so the diff starts from the editor's map
-  @whole_maps ~w(identifier_metas)
+  # The levels of a snapshot that hold the block's own fields: a child's
+  # top, and the block below a root's entry block. Render artifacts are
+  # left out there only; a map below may have a key of that name.
+  @own_levels [:top, :block]
 
   # What `Brando.Trait.Creator` stamps on each row a changeset edits: the
   # second the changeset was cast in. Two forms an event apart differ there
@@ -1565,8 +1568,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     Enum.reject(changes, fn {raw, _path, value} ->
       old = dom_get(stale, raw)
-      not targets?(target, raw) and old != dom_get(replacing, raw) and old == {:ok, list_after(value)}
+      not targets?(target, raw) and old != dom_get(replacing, raw) and old == as_shown(value)
     end)
+  end
+
+  # What a change sets, as a form shows it: a removal is a key it lacks
+  defp as_shown(value) do
+    if value == IdentifierMetas.removed(), do: :error, else: {:ok, list_after(value)}
   end
 
   # The input the event names (`_target`, without the form's name) is what
@@ -1585,7 +1593,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # (they are other blocks, with their own forms): on a block with many
   # children the snapshot is otherwise most of a keystroke's cost.
   defp fields_snapshot(changeset),
-    do: changeset |> without_children() |> snapshot_params() |> drop_unedited()
+    do: changeset |> without_children() |> snapshot_params() |> drop_unedited(:top)
 
   defp without_children(%Changeset{changes: changes, data: data} = changeset) do
     changes =
@@ -1613,28 +1621,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp leaf_changes(%{} = before, %{} = now, raw, acc, level) do
     (Map.keys(now) ++ Map.keys(before))
     |> Enum.uniq()
-    |> Enum.reject(&(&1 in @render_artifacts or &1 == "children"))
+    |> Enum.reject(&((&1 in @render_artifacts and level in @own_levels) or &1 == "children"))
     |> Enum.flat_map(&key_changes(&1, Map.get(before, &1), Map.get(now, &1), raw, acc, level))
   end
 
   defp key_changes(_key, same, same, _raw, _acc, _level), do: []
 
+  # The selection's metas: each changed value, and each entry or field the
+  # editor's map lost, by leaf (`Brando.Content.IdentifierMetas`). The save
+  # puts them over the stored map.
+  defp key_changes("identifier_metas" = key, old, %{} = new, raw, acc, level)
+       when level in @own_levels and (is_nil(old) or (is_map(old) and not is_struct(old))) and not is_struct(new),
+       do: metas_changes(old || %{}, new, raw ++ [key], [{:merge, key} | acc])
+
   # The block of a root's entry-block diff is partial by nature (its rows
   # are matched by id); a map below a list item is an embed and needs its
-  # whole value if the stored diff has none, and so does a map the block
-  # stores as one value (`@whole_maps`). A key that map lost (an entry taken
-  # out of a selection loses its metas) has no value to set: the map is set
-  # whole, as the editor has it.
+  # whole value if the stored diff has none.
   defp key_changes(key, %{} = old, %{} = new, raw, acc, level) when not is_struct(old) and not is_struct(new) do
     cond do
-      key in @whole_maps and Enum.any?(Map.keys(old), &(not is_map_key(new, &1))) ->
-        [{raw ++ [key], Enum.reverse([key | acc]), new}]
-
-      level == :item or key in @whole_maps ->
-        leaf_changes(old, new, raw ++ [key], [{:map, key, new} | acc], :inner)
-
-      true ->
-        leaf_changes(old, new, raw ++ [key], [key | acc], :inner)
+      level == :item -> leaf_changes(old, new, raw ++ [key], [{:map, key, new} | acc], :inner)
+      level == :top and key == "block" -> leaf_changes(old, new, raw ++ [key], [key | acc], :block)
+      true -> leaf_changes(old, new, raw ++ [key], [key | acc], :inner)
     end
   end
 
@@ -1658,6 +1665,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp key_changes(key, _old, new, raw, acc, _level), do: [{raw ++ [key], Enum.reverse([key | acc]), new}]
+
+  # An entry the editor's map lost is removed. A value the editor's form
+  # shows empty where the entry or field is missing is no change: the form
+  # posts every field of every entry in the selection, empty but for the
+  # ones that were filled, and two editors filling different fields of an
+  # entry not yet stored both keep theirs.
+  defp metas_changes(old, new, raw, acc) do
+    (Map.keys(new) ++ Map.keys(old))
+    |> Enum.uniq()
+    |> Enum.flat_map(fn entry ->
+      case {Map.fetch(old, entry), Map.fetch(new, entry)} do
+        {{:ok, _}, :error} -> [metas_leaf(raw, acc, [entry], IdentifierMetas.removed())]
+        {_, {:ok, %{} = fields}} when not is_struct(fields) -> entry_changes(entry, Map.get(old, entry), fields, raw, acc)
+        {_, {:ok, value}} -> [metas_leaf(raw, acc, [entry], value)]
+      end
+    end)
+  end
+
+  defp entry_changes(entry, old_fields, fields, raw, acc) do
+    old_fields = if is_map(old_fields), do: old_fields, else: %{}
+
+    (Map.keys(fields) ++ Map.keys(old_fields))
+    |> Enum.uniq()
+    |> Enum.flat_map(fn field ->
+      case {Map.fetch(old_fields, field), Map.fetch(fields, field)} do
+        {{:ok, _}, :error} ->
+          [metas_leaf(raw, acc, [entry, field], IdentifierMetas.removed())]
+
+        {same, same} ->
+          []
+
+        {was, {:ok, value}} ->
+          if blank_meta?(was) and value in [nil, ""], do: [], else: [metas_leaf(raw, acc, [entry, field], value)]
+      end
+    end)
+  end
+
+  defp blank_meta?({:ok, value}), do: value in [nil, ""]
+  defp blank_meta?(:error), do: true
+
+  defp metas_leaf(raw, acc, keys, value), do: {raw ++ keys, Enum.reverse(acc) ++ keys, value}
 
   defp list_item_changes(key, old, new, identities, raw, acc) do
     skeleton = Enum.map(identities, &identity_map/1)
@@ -1683,14 +1731,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp dom_get(_value, _path), do: :error
 
-  # Render artifacts, and a saved row's edit stamps
-  defp drop_unedited(%{} = map) when not is_struct(map) do
-    keys = if is_map_key(map, "id"), do: @render_artifacts ++ @edit_stamps, else: @render_artifacts
-    map |> Map.drop(keys) |> Map.new(fn {k, v} -> {k, drop_unedited(v)} end)
+  # The block's render artifacts, and a saved row's edit stamps. `level` is
+  # as in `leaf_changes/5`: the artifacts are the block's own fields only.
+  defp drop_unedited(%{} = map, level) when not is_struct(map) do
+    artifacts = if level in @own_levels, do: @render_artifacts, else: []
+    keys = if is_map_key(map, "id"), do: artifacts ++ @edit_stamps, else: artifacts
+
+    map
+    |> Map.drop(keys)
+    |> Map.new(fn
+      {"block", v} when level == :top -> {"block", drop_unedited(v, :block)}
+      {k, v} -> {k, drop_unedited(v, :inner)}
+    end)
   end
 
-  defp drop_unedited(list) when is_list(list), do: Enum.map(list, &drop_unedited/1)
-  defp drop_unedited(other), do: other
+  defp drop_unedited(list, _level) when is_list(list), do: Enum.map(list, &drop_unedited(&1, :inner))
+  defp drop_unedited(other, _level), do: other
 
   # What names a list item whatever its index: its row id, its uid, its key
   # (a var), its sync uid (a table row). An item with none of them cannot be
@@ -1859,6 +1915,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     Map.put(map, key, put_path(Map.get(map, key), rest, value))
   end
 
+  defp put_path(map, [{:merge, key} | keys], value) do
+    map = as_map(map)
+    Map.put(map, key, put_metas(Map.fetch(map, key), keys, value))
+  end
+
   defp put_path(map, [{:map, key, default} | rest], value) do
     map = as_map(map)
 
@@ -1887,6 +1948,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       end
 
     Map.put(map, key, list)
+  end
+
+  # The selection's metas in a diff are `{:merge, changes}`: what editors
+  # changed by leaf, put over the stored map when the block is cast
+  # (`Brando.Content.IdentifierMetas`). A whole map (or nil), as a new
+  # block's snapshot or a whole-form update holds them, replaces the stored
+  # one, and a leaf set after it is put in it.
+  defp put_metas(:error, keys, value), do: {:merge, put_meta(%{}, keys, value)}
+  defp put_metas({:ok, {:merge, changes}}, keys, value), do: {:merge, put_meta(changes, keys, value)}
+  defp put_metas({:ok, whole}, keys, value), do: IdentifierMetas.merge(whole, put_meta(%{}, keys, value))
+
+  defp put_meta(changes, [entry], value), do: Map.put(changes, entry, value)
+
+  defp put_meta(changes, [entry, field], value) do
+    fields = with %{} = fields <- Map.get(changes, entry), do: fields, else: (_ -> %{})
+    Map.put(changes, entry, Map.put(fields, field, value))
+  end
+
+  # `value`'s leaves put over `now`, as they would be set one by one: the
+  # later side's changes win, the earlier side's other changes stay.
+  defp combine_metas(now, {:merge, changes}) do
+    changes
+    |> Enum.flat_map(fn
+      {entry, %{} = fields} when not is_struct(fields) and fields != %{} ->
+        Enum.map(fields, fn {field, value} -> {[entry, field], value} end)
+
+      {entry, value} ->
+        [{[entry], value}]
+    end)
+    |> Enum.reduce(now, &put_metas({:ok, &2}, elem(&1, 0), elem(&1, 1)))
   end
 
   # The rows of a list op name them as the editor had them; after a save
@@ -2224,6 +2315,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # rows over would therefore resurrect deleted refs, which is the same class of
   # bug in the opposite direction. A row with no identity on either side can't be
   # correlated, so it is taken from the new list as-is.
+  defp deep_merge_params(old, {:merge, _} = new), do: combine_metas(old, new)
+
   defp deep_merge_params(old, new) when is_map(old) and is_map(new) do
     Map.merge(old, new, fn _key, old_value, new_value -> deep_merge_params(old_value, new_value) end)
   end

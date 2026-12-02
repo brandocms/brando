@@ -587,8 +587,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
   end
 
   # An entry taken out of the selection loses its meta inputs, so the next
-  # post of the block's form has no meta for it: the meta map without it is
-  # the map the editor has, set whole.
+  # post of the block's form has no meta for it: it is removed from the
+  # stored map, and the value changed beside it is set.
   test "an edit after an entry left the selection saves the metas without it", c do
     metas = %{
       "Brando.Pages.Page_1" => %{"day" => nil, "starts_at" => "2026-12-01"},
@@ -603,7 +603,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     op = root_keystroke(intro, c.user, ["block", "identifier_metas"], left)
 
     state = rows |> Ops.from_entry_blocks() |> apply!(op)
-    assert {:ok, %{"block" => %{"identifier_metas" => ^left}}} = Ops.materialize_root(state, intro.block.uid)
+    {:ok, params} = Ops.materialize_root(state, intro.block.uid)
+    cast = Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)
+    assert Changeset.apply_changes(cast).block.identifier_metas == left
 
     save(c.work, rows, state, c.user)
     [intro | _] = rows(c.work)

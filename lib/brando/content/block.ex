@@ -211,6 +211,10 @@ defmodule Brando.Content.Block do
   # The block's own fields and rows, its module, refs and vars held to what
   # `user` may change (`Brando.Content.RefGuard`, `Brando.Content.VarGuard`)
   defp cast_block(block, attrs, user, opts) do
+    # the block editor's changes to the selection metadata, put over the
+    # stored map (`Brando.Content.IdentifierMetas`)
+    attrs = Brando.Content.IdentifierMetas.cast_param(attrs, stored_identifier_metas(block))
+
     changeset =
       block
       |> cast(attrs, @block_attrs)
@@ -234,6 +238,10 @@ defmodule Brando.Content.Block do
     |> cast_assoc(:refs, with: &ref_changeset(&1, &2, user))
     |> Brando.Content.RefGuard.guard(user)
   end
+
+  defp stored_identifier_metas(%Ecto.Changeset{} = changeset), do: Ecto.Changeset.get_field(changeset, :identifier_metas)
+  defp stored_identifier_metas(%{identifier_metas: metas}), do: metas
+  defp stored_identifier_metas(_block), do: nil
 
   # New (nil-id) blocks: strip :replace refs/vars changesets (they cause
   # update issues on insert) and FORCE action :insert — without it, a cast
