@@ -53,12 +53,12 @@ defmodule Brando.Migrations.MoveUidFromBlockDataToRef do
       """
     )
 
-    # Derive UIDs for refs that don't have one from their rows (shouldn't
-    # happen in practice)
+    # Derive UIDs for refs that don't have one from the site's application
+    # and their rows (shouldn't happen in practice)
     execute(
       """
       UPDATE content_refs
-      SET uid = md5('content_refs:' || id)
+      SET uid = md5(#{app_literal()} || ':content_refs:' || id)
       WHERE uid IS NULL;
       """,
       """
@@ -73,5 +73,12 @@ defmodule Brando.Migrations.MoveUidFromBlockDataToRef do
     alter table(:content_refs) do
       modify :uid, :string, null: false
     end
+  end
+
+  # The application the site's repo belongs to: another site's rows with the
+  # same ids get other uids
+  defp app_literal do
+    app = to_string(repo().config()[:otp_app])
+    "'" <> String.replace(app, "'", "''") <> "'"
   end
 end

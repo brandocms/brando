@@ -10,6 +10,12 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
   alias Brando.Content.Definitions
   alias Brando.Content.Definitions.Release
 
+  # Another site's repo: the templates read the application a uid belongs to
+  # from the repo they run in
+  defmodule AnotherSiteRepo do
+    use Ecto.Repo, otp_app: :another_site, adapter: Ecto.Adapters.Postgres
+  end
+
   # A module by what it was made from: its template, the template whose
   # entry template it is, or the Legacy Content Wrapper
   @module_key """
@@ -104,22 +110,61 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     assert length(later.modules) == length(first.modules) + 2
   end
 
-  test "modules and table templates the conversion did not give a uid get one from their row" do
-    load_schema()
-    insert_site()
+  test "two sites converted from the same rows get different uids", %{repo_config: repo_config} do
+    convert!()
+    brando = uids()
 
-    Enum.each(templates(103..108), &migrate/1)
+    reset!()
+    as_another_site(repo_config)
+    convert!()
+    another = uids()
 
-    # As the copies of brando_107 and brando_108 before the uids left them
-    rows("ALTER TABLE content_modules DROP COLUMN uid")
-    rows("ALTER TABLE content_table_templates DROP COLUMN uid")
+    reset!()
+    convert!()
+    assert uids() == another
 
-    Enum.each(templates(109..1000), &migrate/1)
+    for kind <- [:modules, :refs, :table_templates] do
+      assert without_uids(brando[kind]) == without_uids(another[kind])
 
-    assert [[8]] = rows("SELECT count(*) FROM content_modules WHERE uid = md5('content_modules:public:' || id)")
+      assert MapSet.disjoint?(uid_set(brando[kind]), uid_set(another[kind]))
+    end
+  end
+
+  test "modules and table templates the conversion did not give a uid get one from their row and their site",
+       %{repo_config: repo_config} do
+    old_copies = fn ->
+      load_schema()
+      insert_site()
+
+      Enum.each(templates(103..108), &migrate/1)
+
+      # As the copies of brando_107 and brando_108 before the uids left them
+      rows("ALTER TABLE content_modules DROP COLUMN uid")
+      rows("ALTER TABLE content_table_templates DROP COLUMN uid")
+
+      Enum.each(templates(109..1000), &migrate/1)
+
+      uids()
+    end
+
+    brando = old_copies.()
+
+    assert [[8]] = rows("SELECT count(*) FROM content_modules WHERE uid = md5('brando:content_modules:public:' || id)")
 
     assert [[4]] =
-             rows("SELECT count(*) FROM content_table_templates WHERE uid = md5('content_table_templates:public:' || id)")
+             rows(
+               "SELECT count(*) FROM content_table_templates WHERE uid = md5('brando:content_table_templates:public:' || id)"
+             )
+
+    reset!()
+    as_another_site(repo_config)
+    another = old_copies.()
+
+    assert [[8]] =
+             rows("SELECT count(*) FROM content_modules WHERE uid = md5('another_site:content_modules:public:' || id)")
+
+    assert MapSet.disjoint?(uid_set(brando.modules), uid_set(another.modules))
+    assert MapSet.disjoint?(uid_set(brando.table_templates), uid_set(another.table_templates))
   end
 
   test "an environment's modules and table templates get uids from their rows, apart from public's" do
@@ -158,6 +203,16 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
       assert MapSet.disjoint?(MapSet.new(tenant, fn [_id, uid] -> uid end), MapSet.new(public, fn [_id, uid] -> uid end))
     end
   end
+
+  # The site's repo from here on is one of another application
+  defp as_another_site(repo_config) do
+    start_supervised!({AnotherSiteRepo, Keyword.put(repo_config, :name, AnotherSiteRepo)})
+    put_test_env(:repo_module, AnotherSiteRepo)
+  end
+
+  defp uid_set(rows), do: MapSet.new(rows, &elem(&1, tuple_size(&1) - 1))
+
+  defp without_uids(rows), do: rows |> Enum.map(&Tuple.delete_at(&1, tuple_size(&1) - 1)) |> Enum.sort()
 
   defp convert!(opts \\ []) do
     load_schema()

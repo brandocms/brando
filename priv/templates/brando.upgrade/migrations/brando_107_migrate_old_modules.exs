@@ -15,10 +15,11 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
 
     flush()
 
-    # A module's uid is derived from its template's id, and the uids of what
-    # is made from it below from the module's uid, so converting the same
-    # site again gives the same uids and its exported definitions adopt them
-    execute "UPDATE content_modules SET uid = md5('module:' || id) WHERE uid IS NULL"
+    # A module's uid is derived from the site's application and its
+    # template's id, and the uids of what is made from it below from the
+    # module's uid, so converting the same site again gives the same uids and
+    # its exported definitions adopt them
+    execute "UPDATE content_modules SET uid = md5(#{app_literal()} || ':module:' || id) WHERE uid IS NULL"
 
     # Fix sequence — table was renamed from pages_modules/templates but sequence
     # may not have advanced if rows were inserted with explicit IDs
@@ -139,9 +140,15 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
 
   defp derived_uid(parts) do
     :md5
-    |> :crypto.hash(Enum.join(parts, ":"))
+    |> :crypto.hash(Enum.join([app() | parts], ":"))
     |> Base.encode16(case: :lower)
   end
+
+  # The application the site's repo belongs to: another site converted from
+  # rows with the same ids gets other uids
+  defp app, do: to_string(repo().config()[:otp_app])
+
+  defp app_literal, do: "'" <> String.replace(app(), "'", "''") <> "'"
 
   defp ref_uid(module_uid, ref), do: derived_uid(["ref", module_uid, ref["name"]])
 

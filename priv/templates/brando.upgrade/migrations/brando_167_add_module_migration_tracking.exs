@@ -19,7 +19,7 @@ defmodule Brando.Repo.Migrations.Brando167AddModuleMigrationTracking do
 
   def up do
     # brando_107 gives the modules it converts their uids; a module it did not
-    # convert gets one derived from its row
+    # convert gets one derived from the site's application and its row
     alter table(:content_modules) do
       add_if_not_exists :uid, :text
     end
@@ -28,7 +28,7 @@ defmodule Brando.Repo.Migrations.Brando167AddModuleMigrationTracking do
       add :module_version, :integer
     end
 
-    execute "UPDATE content_modules SET uid = md5('content_modules:public:' || id) WHERE uid IS NULL"
+    execute "UPDATE content_modules SET uid = md5(#{app_literal()} || ':content_modules:public:' || id) WHERE uid IS NULL"
 
     execute """
     UPDATE content_blocks b
@@ -50,7 +50,7 @@ defmodule Brando.Repo.Migrations.Brando167AddModuleMigrationTracking do
       LOOP
         IF to_regclass(format('%I.content_modules', tenant_schema)) IS NOT NULL THEN
           EXECUTE format('ALTER TABLE %I.content_modules ADD COLUMN IF NOT EXISTS uid text', tenant_schema);
-          EXECUTE format('UPDATE %I.content_modules SET uid = md5(%L || id) WHERE uid IS NULL', tenant_schema, 'content_modules:' || tenant_schema || ':');
+          EXECUTE format('UPDATE %I.content_modules SET uid = md5(%L || id) WHERE uid IS NULL', tenant_schema, #{app_literal()} || ':content_modules:' || tenant_schema || ':');
           EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON %I.content_modules (uid)', tenant_schema || '_content_modules_uid_index', tenant_schema);
         END IF;
         IF to_regclass(format('%I.content_blocks', tenant_schema)) IS NOT NULL THEN
@@ -94,5 +94,12 @@ defmodule Brando.Repo.Migrations.Brando167AddModuleMigrationTracking do
     alter table(:content_modules) do
       remove :uid
     end
+  end
+
+  # The application the site's repo belongs to: another site's rows with the
+  # same ids get other uids
+  defp app_literal do
+    app = to_string(repo().config()[:otp_app])
+    "'" <> String.replace(app, "'", "''") <> "'"
   end
 end

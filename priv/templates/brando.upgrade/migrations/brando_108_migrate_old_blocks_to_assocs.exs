@@ -517,10 +517,10 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
   end
 
   # As brando_107 derives them: the same site converted again gets the same
-  # uids
+  # uids, and another site converted from rows with the same ids other ones
   defp derived_uid(parts) do
     :md5
-    |> :crypto.hash(Enum.join(parts, ":"))
+    |> :crypto.hash(Enum.join([to_string(repo().config()[:otp_app]) | parts], ":"))
     |> Base.encode16(case: :lower)
   end
 
