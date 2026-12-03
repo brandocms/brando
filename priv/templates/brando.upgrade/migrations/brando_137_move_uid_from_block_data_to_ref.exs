@@ -53,11 +53,12 @@ defmodule Brando.Migrations.MoveUidFromBlockDataToRef do
       """
     )
 
-    # Generate UIDs for refs that don't have one (shouldn't happen in practice)
+    # Derive UIDs for refs that don't have one from their rows (shouldn't
+    # happen in practice)
     execute(
       """
       UPDATE content_refs
-      SET uid = gen_random_uuid()
+      SET uid = md5('content_refs:' || id)
       WHERE uid IS NULL;
       """,
       """
