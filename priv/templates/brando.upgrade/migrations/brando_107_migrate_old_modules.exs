@@ -6,9 +6,20 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
     alter table("content_modules") do
       add :type, :text, default: "liquid"
       add :parent_id, references(:content_modules, on_delete: :delete_all)
+      add_if_not_exists :uid, :text
+    end
+
+    alter table("content_table_templates") do
+      add_if_not_exists :uid, :text
     end
 
     flush()
+
+    # A module's uid is derived from the site's application and its
+    # template's id, and the uids of what is made from it below from the
+    # module's uid, so converting the same site again gives the same uids and
+    # its exported definitions adopt them
+    execute "UPDATE content_modules SET uid = md5(#{app_literal()} || ':module:' || id) WHERE uid IS NULL"
 
     # Fix sequence — table was renamed from pages_modules/templates but sequence
     # may not have advanced if rows were inserted with explicit IDs
@@ -62,7 +73,7 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
 
     query =
       from(m in "content_modules",
-        select: %{id: m.id, refs: m.refs},
+        select: %{id: m.id, uid: m.uid, refs: m.refs},
         where: not is_nil(m.refs),
         order_by: [desc: m.id]
       )
@@ -70,12 +81,16 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
     entries = Brando.Repo.all(query)
 
     for entry <- entries do
-      {table_template_id, new_refs} =
-        Enum.reduce(entry.refs, {nil, []}, fn
-          %{"data" => %{"type" => "table"}} = ref, {_, refs} ->
+      {table_template_id, new_refs, _} =
+        Enum.reduce(entry.refs, {nil, [], %{}}, fn
+          %{"data" => %{"type" => "table"}} = ref, {_, refs, seen} ->
+            # A second table ref of the same name gets its own uid
+            {key, seen} = table_template_key(ref["name"], seen)
+
             # create a new table template
             table_template = %{
               name: "Table template",
+              uid: derived_uid(["table_template", entry.uid, key]),
               inserted_at: DateTime.utc_now(),
               updated_at: DateTime.utc_now(),
               creator_id: 1
@@ -90,18 +105,18 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
             process_vars(:table_template_id, table_template_id, 1, old_cols)
 
             # we don't include this ref.
-            {table_template_id, refs}
+            {table_template_id, refs, seen}
 
-          ref, {table_template_id, refs} ->
+          ref, {table_template_id, refs, seen} ->
             updated_ref =
               ref
               |> put_in(["id"], Ecto.UUID.generate())
-              |> put_in(["data", "uid"], Ecto.UUID.generate())
+              |> put_in(["data", "uid"], ref_uid(entry.uid, ref))
               |> put_in(["data", "active"], !ref["data"]["hidden"])
               |> pop_in(["data", "hidden"])
               |> elem(1)
 
-            {table_template_id, refs ++ [updated_ref]}
+            {table_template_id, refs ++ [updated_ref], seen}
         end)
 
       update_args =
@@ -123,13 +138,36 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
   def down do
   end
 
-  defp fix_refs(refs) do
+  defp derived_uid(parts) do
+    :md5
+    |> :crypto.hash(Enum.join([app() | parts], ":"))
+    |> Base.encode16(case: :lower)
+  end
+
+  # The application the site's repo belongs to: another site converted from
+  # rows with the same ids gets other uids
+  defp app, do: to_string(repo().config()[:otp_app])
+
+  defp app_literal, do: "'" <> String.replace(app(), "'", "''") <> "'"
+
+  defp ref_uid(module_uid, ref), do: derived_uid(["ref", module_uid, ref["name"]])
+
+  # A ref name read from jsonb holds no NUL, so no name equals a numbered
+  # one. A ref without a name joins as an empty one, so the two count alike.
+  defp table_template_key(name, seen) do
+    name = name || ""
+    count = Map.get(seen, name, 0) + 1
+    key = if count == 1, do: name, else: "#{name}\0#{count}"
+    {key, Map.put(seen, name, count)}
+  end
+
+  defp fix_refs(refs, module_uid) do
     Enum.reduce(refs, [], fn
       ref, acc ->
         updated_ref =
           ref
           |> put_in([Access.key("id")], Ecto.UUID.generate())
-          |> put_in([Access.key("data"), Access.key("uid")], Brando.Utils.generate_uid())
+          |> put_in([Access.key("data"), Access.key("uid")], ref_uid(module_uid, ref))
           |> put_in([Access.key("data"), Access.key("active")], !ref["data"]["hidden"])
           |> pop_in([Access.key("data"), Access.key("hidden")])
           |> elem(1)
@@ -140,16 +178,19 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
 
   defp extract_entry_template(%{entry_template: entry_template} = entry)
        when not is_nil(entry_template) do
+    uid = derived_uid(["entry_template", entry.id])
+
     new_module =
       %{
         type: "liquid",
+        uid: uid,
         name: "#{entry.name} [Entry Template]",
         namespace: entry.namespace,
         parent_id: entry.id,
         inserted_at: DateTime.utc_now(),
         updated_at: DateTime.utc_now(),
         vars: Map.get(entry_template, "vars"),
-        refs: Map.get(entry_template, "refs") |> fix_refs(),
+        refs: Map.get(entry_template, "refs") |> fix_refs(uid),
         class: Map.get(entry_template, "class"),
         code: Map.get(entry_template, "code")
       }

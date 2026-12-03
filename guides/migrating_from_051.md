@@ -301,6 +301,35 @@ afterwards:
 - **Deleted refs.** A ref an editor deleted from a block on 0.51 stayed in its
   data and rendered nothing. It comes over inactive, so it still renders
   nothing, and the editor shows it as inactive.
+- **Module definitions.** The conversion derives the uids of the modules, of
+  their refs and of the table templates it makes from the site's application
+  (the `otp_app` of the repo the migrations run in) and the legacy rows: a
+  template's id, and for a ref or a table ref's table template the template
+  and the ref's name. Every rehearsal over a dump of the site, and the
+  cutover, gives the same uids, even after templates were renamed, moved to
+  another namespace or added in production since, so definitions exported
+  from a rehearsal are adopted at cutover without conflicts. Another site
+  converted from rows with the same ids gets other uids. The uids belong to
+  the application: rename it between a rehearsal and the cutover, and the
+  cutover gives other uids than the definitions you exported.
+
+  Earlier copies of `brando_107`, `brando_108`, `brando_137`, `brando_167`,
+  `brando_172` and `brando_174` gave random uids, and
+  `mix brando.migrations.check` lists a copy the database ran as differing
+  from its template. Definitions exported from a conversion with those copies
+  name uids no new conversion gives, and their import proposes every module
+  as new. If yours did:
+
+  1. `mix brando.gen.migrations --refresh`.
+  2. Convert again: restore a dump and migrate it, as in section 6.
+  3. Remove the earlier export, since an export only writes to a directory
+     that does not exist yet: `git rm -r priv/modules` (`rm -rf priv/modules`
+     if you never committed it).
+  4. `mix brando.modules export --out priv/modules --user ID`, with the id of
+     an active user who may export modules.
+  5. `git add priv/modules`, then `git diff --cached -- priv/modules` shows
+     the new export against the one you committed: apart from the uids, make
+     any change you made to those files by hand again in the new ones.
 - **Blocks for fields you have since changed.** `brando_108` converts every
   villain column, including ones the new Blueprint turns into plain text; those
   blocks stay behind, joined to nothing.

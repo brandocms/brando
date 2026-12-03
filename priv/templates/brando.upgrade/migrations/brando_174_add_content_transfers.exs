@@ -18,9 +18,10 @@ defmodule Brando.Repo.Migrations.Brando174AddContentTransfers do
 
     create index(:content_transfer_receipts, [:scope, :actor_id, :inserted_at], prefix: "public")
 
-    # Historical migration 107 inserts definitions before UID columns exist.
-    # Current changesets, definition imports and copy helpers supply UIDs.
-    # Fill only NULLs; existing lineage and version history must stay intact.
+    # Current changesets, definition imports and copy helpers supply UIDs; a
+    # row still without one gets one derived from the site's application and
+    # its row, as brando_167 and brando_172 give them. Fill only NULLs;
+    # existing lineage and version history must stay intact.
     execute """
     DO $$
     DECLARE definition_schema text; definition_table text;
@@ -32,7 +33,7 @@ defmodule Brando.Repo.Migrations.Brando174AddContentTransfers do
         FOREACH definition_table IN ARRAY ARRAY['content_modules', 'content_table_templates']
         LOOP
           IF to_regclass(format('%I.%I', definition_schema, definition_table)) IS NOT NULL THEN
-            EXECUTE format('UPDATE %I.%I SET uid = replace(gen_random_uuid()::text, ''-'', '''') WHERE uid IS NULL', definition_schema, definition_table);
+            EXECUTE format('UPDATE %I.%I SET uid = md5(%L || id) WHERE uid IS NULL', definition_schema, definition_table, #{app_literal()} || ':' || definition_table || ':' || definition_schema || ':');
             EXECUTE format('ALTER TABLE %I.%I ALTER COLUMN uid SET NOT NULL', definition_schema, definition_table);
           END IF;
         END LOOP;
@@ -61,5 +62,12 @@ defmodule Brando.Repo.Migrations.Brando174AddContentTransfers do
     """
 
     drop table(:content_transfer_receipts, prefix: "public")
+  end
+
+  # The application the site's repo belongs to: another site's rows with the
+  # same ids get other uids
+  defp app_literal do
+    app = to_string(repo().config()[:otp_app])
+    "'" <> String.replace(app, "'", "''") <> "'"
   end
 end

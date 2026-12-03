@@ -107,7 +107,7 @@ defmodule Brando.UpgradeFromVillainCase do
 
     put_test_env(:public_migrations_path, copies)
 
-    %{copies: copies}
+    %{copies: copies, repo_config: repo_config}
   end
 
   @doc "The migration version the templates run under, plus their number."
@@ -128,12 +128,13 @@ defmodule Brando.UpgradeFromVillainCase do
     String.to_integer(number)
   end
 
-  # `edit` changes the template's source before it is compiled
+  # `edit` changes the template's source before it is compiled. The
+  # templates run in the site's repo, as `mix brando.migrate` runs them.
   def migrate(path, edit \\ & &1) do
     module = load_template(path, path |> File.read!() |> edit.())
 
     try do
-      :ok = Ecto.Migrator.up(Repo, @version + number(path), module, log: false)
+      :ok = Ecto.Migrator.up(Brando.repo(), @version + number(path), module, log: false)
     rescue
       error -> reraise RuntimeError, "#{Path.basename(path)}: #{Exception.message(error)}", __STACKTRACE__
     after

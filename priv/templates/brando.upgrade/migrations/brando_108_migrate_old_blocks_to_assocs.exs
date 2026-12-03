@@ -11,6 +11,14 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
       add_if_not_exists :fragment_id, references(:pages_fragments, on_delete: :nilify_all)
     end
 
+    # brando_107 adds these; a database it ran on as an earlier copy has none
+    # yet, and brando_167 and brando_172 fill what stays empty
+    for table <- ["content_modules", "content_table_templates"] do
+      alter table(table) do
+        add_if_not_exists :uid, :text
+      end
+    end
+
     flush()
 
     # First, ensure we have a wrapper module for legacy free-standing blocks
@@ -465,10 +473,13 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
     if existing do
       {existing, false}
     else
+      uid = derived_uid(["legacy_wrapper"])
+
       module_refs = [
         %{
           "name" => "content",
           "data" => %{
+            "uid" => derived_uid(["ref", uid, "content"]),
             "type" => "text",
             "data" => %{"text" => "", "type" => "paragraph"}
           }
@@ -482,6 +493,7 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
           "content_modules",
           [
             %{
+              uid: uid,
               name: "Legacy Content Wrapper",
               namespace: "migration",
               class: "legacy-content",
@@ -502,6 +514,14 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
 
       {id, true}
     end
+  end
+
+  # As brando_107 derives them: the same site converted again gets the same
+  # uids, and another site converted from rows with the same ids other ones
+  defp derived_uid(parts) do
+    :md5
+    |> :crypto.hash(Enum.join([to_string(repo().config()[:otp_app]) | parts], ":"))
+    |> Base.encode16(case: :lower)
   end
 
   defp fix_refs(refs) do
@@ -576,7 +596,7 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
         %{rows: module_rows} =
           Brando.repo().query!(
             """
-            SELECT m.id, m.code, m.table_template_id
+            SELECT m.id, m.code, m.table_template_id, m.uid
             FROM content_modules m
             JOIN content_blocks b ON b.module_id = m.id
             WHERE b.id = $1
@@ -586,7 +606,7 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
           )
 
         case module_rows do
-          [[module_id, code, existing_template_id]] when is_binary(code) ->
+          [[module_id, code, existing_template_id, module_uid]] when is_binary(code) ->
             # Create table template if module doesn't have one yet
             template_id =
               if existing_template_id do
@@ -598,6 +618,7 @@ defmodule Brando.Repo.Migrations.MigrateOldBlocksToAssocs do
                     [
                       %{
                         name: "List item (#{ref_name})",
+                        uid: module_uid && derived_uid(["table_template", module_uid, ref_name]),
                         creator_id: 1,
                         inserted_at: now,
                         updated_at: now
