@@ -44,4 +44,10 @@ defmodule BrandoAdmin.Components.Form.Input.RadiosTest do
 
     assert submitted(doc) == "false"
   end
+
+  test "a group with no options posts nothing" do
+    doc = render_radios(nil, [])
+
+    assert doc |> LazyHTML.query(~s(input[name="entry[title]"])) |> Enum.count() == 0
+  end
 end

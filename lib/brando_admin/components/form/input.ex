@@ -466,7 +466,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       locked={@locked}
     >
       <:value>{option_text(@field, @input_options)}</:value>
-      <.posted_choice :if={@post_choice} field={@field} />
+      <.posted_choice :if={@post_choice and @input_options != []} field={@field} />
       <div
         :if={@input_options != []}
         class="radios-wrapper"
