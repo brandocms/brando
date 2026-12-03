@@ -145,9 +145,10 @@ defmodule Brando.Repo.Migrations.MigrateOldModules do
 
   defp ref_uid(module_uid, ref), do: derived_uid(["ref", module_uid, ref["name"]])
 
+  # A ref name read from jsonb holds no NUL, so no name equals a numbered one
   defp table_template_key(name, seen) do
     count = Map.get(seen, name, 0) + 1
-    key = if count == 1, do: name, else: "#{name}:#{count}"
+    key = if count == 1, do: name, else: "#{name}\0#{count}"
     {key, Map.put(seen, name, count)}
   end
 
