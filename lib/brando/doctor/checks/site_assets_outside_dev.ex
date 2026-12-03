@@ -1,11 +1,11 @@
 defmodule Brando.Doctor.Checks.SiteAssetsOutsideDev do
   @moduledoc """
   Whether the site loads its built assets under `:test`, `:e2e` and
-  `:staging`, each checked when its `config/<env>.exs` exists. Outside
-  production the site loads its assets from the Vite dev server unless the
-  application sets `hmr: false` (`Brando.HTML`), so an application that sets
-  `hmr` only in `dev.exs` and `prod.exs` renders its pages there with the
-  scripts and styles of whatever answers on Vite's port, or none.
+  `:staging`, each checked when its `config/<env>.exs` exists and can be
+  read. Outside production the site loads its assets from the Vite dev server
+  unless the application sets `hmr: false` (`Brando.HTML`), so an application
+  that sets `hmr` only in `dev.exs` and `prod.exs` renders its pages there
+  with the scripts and styles of whatever answers on Vite's port, or none.
 
   Each environment's configuration is read as
   `Brando.Doctor.Checks.TestDatabase` reads the test configuration. Runs in
@@ -49,14 +49,15 @@ defmodule Brando.Doctor.Checks.SiteAssetsOutsideDev do
     end
   end
 
-  # Each environment's `hmr`, or the first configuration that cannot be read
+  # The `hmr` of each environment whose configuration can be read; the first
+  # read error when none can
   defp hmr(root, envs, otp_app) do
-    Enum.reduce_while(envs, {:ok, []}, fn env, {:ok, hmr} ->
-      case TestDatabase.env_config(root, env) do
-        {:ok, config} -> {:cont, {:ok, hmr ++ [{env, config |> Keyword.get(otp_app, []) |> Keyword.get(:hmr)}]}}
-        error -> {:halt, error}
-      end
-    end)
+    configs = Enum.map(envs, &{&1, TestDatabase.env_config(root, &1)})
+
+    case for({env, {:ok, config}} <- configs, do: {env, config |> Keyword.get(otp_app, []) |> Keyword.get(:hmr)}) do
+      [] -> configs |> hd() |> elem(1)
+      hmr -> {:ok, hmr}
+    end
   end
 
   @doc "Whether each `{env, hmr}` loads the site's built assets: `hmr` is `false`."

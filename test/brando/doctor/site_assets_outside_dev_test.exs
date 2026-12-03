@@ -50,7 +50,15 @@ defmodule Brando.Doctor.SiteAssetsOutsideDevTest do
     refute summary =~ ":test"
   end
 
-  test "is skipped without the environments' files, or when their config cannot be read" do
+  test "an environment whose config cannot be read does not hide the others" do
+    files = Map.put(@ported, "config/staging.exs", "import Config\nraise \"no STAGING_DATABASE_URL\"\n")
+
+    assert %Result{status: :warning, summary: summary} = SiteAssetsOutsideDev.check(project(files), :lett)
+    assert summary =~ ":test, :e2e"
+    refute summary =~ ":staging"
+  end
+
+  test "is skipped without the environments' files, or when no config can be read" do
     assert %Result{status: :skipped} =
              SiteAssetsOutsideDev.check(project(Map.drop(@ported, ["config/test.exs", "config/e2e.exs"])), :lett)
 
