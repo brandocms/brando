@@ -46,9 +46,12 @@ defmodule Brando.Authorization.Migration do
   """
   def import_user(%Brando.Users.User{} = user), do: import_user(user, lock: true)
 
-  @doc false
-  # `lock: false` (`Brando.Test.Users`) takes the lock only when a preset group the import needs is
-  # missing, so imports into committed presets run concurrently. The role is then read without it.
+  @doc """
+  `import_user/1` with `lock: true`. With `lock: false`, as `Brando.Test`'s
+  role-user helpers call it, the authorization lock is taken only before a
+  missing preset group is created: imports into committed presets run
+  concurrently, and the role is read without the lock.
+  """
   def import_user(%Brando.Users.User{} = user, lock: lock?) do
     Repo.transaction(fn ->
       if lock?, do: Groups.lock!()
@@ -62,9 +65,13 @@ defmodule Brando.Authorization.Migration do
     end)
   end
 
-  @doc false
-  # `Brando.Test.seed_preset_groups/0`: creates the installation's Superuser group and the presets of
-  # the standalone scope, or of every site, and puts each preset's grants back at the defaults.
+  @doc """
+  Creates the installation's Superuser group and the preset groups of the
+  standalone scope, or of every site, that are missing, and puts every
+  preset's grants back at the defaults, under the lock, in one transaction.
+  This discards an administrator's grant edits: it is for test databases
+  (`Brando.Test.seed_preset_groups/0`), not for an installation.
+  """
   def reset_presets do
     Repo.transaction(fn ->
       Groups.lock!()
