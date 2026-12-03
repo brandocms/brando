@@ -64,6 +64,7 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
   describe "LockedFields.fields/3" do
     test "an image's technical fields for anyone but a superuser, its sizes for everyone" do
       blueprint = Image.__form__(:default)
+
       assert Enum.sort(LockedFields.fields(Image, blueprint, false)) ==
                Enum.sort([:path, :config_target, :width, :height, :cdn, :sizes, :formats, :status, :config_fingerprint])
 
