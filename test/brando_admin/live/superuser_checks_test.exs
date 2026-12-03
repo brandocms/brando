@@ -166,9 +166,10 @@ defmodule BrandoAdmin.SuperuserChecksTest do
     end
 
     # What the form shows is the view's answer; a save asks the database
-    test "a save decides on the membership stored now", %{article: article, outsider: outsider} do
-      view = open(outsider, article)
-      join_superusers(outsider)
+    test "a save decides on the membership stored now", %{article: article} do
+      editor = Users.insert_user(role: :editor, permissions: @group)
+      view = open(editor, article)
+      join_superusers(editor)
 
       save(view, %{"subtitle" => "Crafted"})
       assert Repo.get!(Article, article.id).subtitle == "Crafted"
