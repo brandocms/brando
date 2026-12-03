@@ -1,2 +1,3 @@
 - A save that fails without a status now marks the status input in the form's body and the compact one in a subform row, with its message, as other fields are marked.
 - `Brando.Test.save_form/4` and `form_errors/2` return the error of a required field a named form does not draw, by its name, instead of flunking.
+- A field's error in an inline subform row shows under its control; the table clipped it before.
