@@ -242,10 +242,31 @@ created with its default grants the first time, and a test that changes its
 grants keeps them. `insert_entry/3` without `user:` creates the entry as a
 new superuser, in both modes.
 
-Making a role user takes the authorization lock, which the test's sandbox
-transaction holds until the test ends. In groups mode the tests that make one
-therefore run one at a time, `async: true` or not; a user made with
-`permissions:` takes no lock.
+Creating a preset group takes the authorization lock, which the test's
+sandbox transaction holds until the test ends, so other tests that make a
+role user wait for it. Commit the preset groups once, before the suite, in
+`test/test_helper.exs`:
+
+```elixir
+ExUnit.start()
+Ecto.Adapters.SQL.Sandbox.mode(MyApp.Repo, :manual)
+Brando.Test.seed_preset_groups()
+```
+
+`seed_preset_groups/0` commits, in one transaction outside the sandbox, the
+installation's Superuser group and the Admin, Editor and User groups of the
+standalone scope, or of every site in the test database with
+`tenancy_mode: :single` or `:multi`. It also puts each one's grants back at
+the defaults, so a preset kept in the test database from an earlier run has
+the permissions of a Blueprint added since. A role user then joins a
+committed group without the lock, and the tests that make one run
+concurrently. Without the line, each test that makes a role user holds the
+lock until it ends, and in groups mode those tests run one at a time,
+`async: true` or not.
+
+A site a test makes itself (with several sites, or a single site inserted in
+the test) has no committed presets: the first role user of that test creates
+them and takes the lock. A user made with `permissions:` takes no lock.
 
 With `permissions:`, the user joins a group of their own with exactly those
 permissions and no other, whatever the role: a test of a refusal cannot pass

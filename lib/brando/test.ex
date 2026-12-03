@@ -28,6 +28,7 @@ defmodule Brando.Test do
   | `build_block/2`, `insert_block/3` | a block from a module, unsaved or added to an entry |
   | `params_for/3`, `build_entry/3`, `insert_entry/3` | valid entries for any blueprint |
   | `insert_user/1`, `grant_permissions/2` | users with a legacy role or group permissions |
+  | `seed_preset_groups/0` | commits the preset groups once, from `test_helper.exs` |
   | `log_in_user/2`, `log_in_as/2` | a conn logged in to the admin |
   | `open_form/3`, `fill_form/4`, `add_block/4`, `save_form/4`, `form_errors/2` | an entry's admin form |
   | `use_cassette/3` | recorded AI calls, see `Brando.AI.Cassette` |
@@ -63,6 +64,7 @@ defmodule Brando.Test do
   # Users
   defdelegate insert_user(attrs \\ []), to: Users
   defdelegate grant_permissions(user, permissions), to: Users
+  defdelegate seed_preset_groups, to: Users
   defdelegate log_in_user(conn, user), to: Users
   defdelegate log_in_as(conn, attrs \\ []), to: Users
 

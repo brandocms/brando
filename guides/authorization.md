@@ -26,6 +26,8 @@ and content transfer, see [User accounts and sessions](users.md).
    builds and deployments, so the editors of a static site can publish it, which
    legacy mode does not let them. Untick those for Editor to keep it as it was.
 4. Configure `config :brando, authorization_mode: :groups` and restart the application.
+   Add `Brando.Test.seed_preset_groups()` to `test/test_helper.exs`, so the tests
+   that make role users run concurrently ([Testing](testing.md#users-and-rights)).
 5. Test with representative accounts on every site and environment, including
    direct URLs and denied writes. Review `/admin/groups` for each scope.
 
