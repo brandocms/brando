@@ -67,7 +67,7 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
   end
 
   defp member(owner, keys) do
-    user = TestUsers.insert_user(role: :editor)
+    user = TestUsers.insert_user(role: :user)
     scope = Scope.standalone(owner)
     {:ok, group} = Groups.create(scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
     {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
