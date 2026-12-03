@@ -149,7 +149,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
       locked = Brando.SyncTest.Article.__form__(:locked)
 
       assert LockedFields.held_keys(Brando.SyncTest.Article, locked) ==
-               LockedFields.keys(Brando.SyncTest.Article, locked, nil)
+               LockedFields.keys(Brando.SyncTest.Article, locked, false)
     end
   end
 

@@ -208,7 +208,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       |> LockedFields.lock(
         socket.assigns.schema,
         blueprint,
-        socket.assigns.current_user,
+        BrandoAdmin.Authorization.superuser?(socket.assigns.current_user),
         socket.assigns[:locked_values] || {%{}, %{}},
         socket.assigns.entry
       )

@@ -191,7 +191,7 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
 
   defp fillable(%{schema: schema, form_blueprint: blueprint, current_user: user} = assigns, context) do
     rows = index_rows(context.rows, assigns[:translation])
-    locked = schema |> LockedFields.keys(blueprint, user) |> Enum.map(&to_string/1)
+    locked = schema |> LockedFields.keys(blueprint, BrandoAdmin.Authorization.superuser?(user)) |> Enum.map(&to_string/1)
     inputs = top_inputs(blueprint)
     meta = meta_fields(schema)
 

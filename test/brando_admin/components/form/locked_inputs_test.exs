@@ -292,7 +292,7 @@ defmodule BrandoAdmin.Components.Form.LockedInputsTest do
       for opts <- [[readonly: true], [disabled: true], [readonly: :unless_superuser]], user <- [@superuser, @editor] do
         opts = [source: :title] ++ opts
         html = render_top_level(:slug, :slug, opts, user)
-        locked = BrandoAdmin.Components.Form.LockedFields.locked_input?(%{type: :slug, opts: opts}, user)
+        locked = BrandoAdmin.Components.Form.LockedFields.locked_input?(%{type: :slug, opts: opts}, user == @superuser)
 
         assert locked?(html) == locked
         assert html =~ ~r/name="entry\[slug\]"[^>]*\breadonly\b/ == locked
