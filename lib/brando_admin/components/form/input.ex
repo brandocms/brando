@@ -1044,15 +1044,20 @@ defmodule BrandoAdmin.Components.Form.Input do
 
   # No radio is posted while no status is chosen, so the status would never
   # count as used (`used_input?/1`) and its error after a failed save would
-  # not show. This empty value is posted in its place: LiveView marks it
-  # unused until the form is submitted, as it does other inputs, and the
-  # status's error then shows where other fields' do until one is chosen.
-  # A checked radio comes after it and wins.
+  # not show. The form's value is posted in its place, empty while none is
+  # chosen: LiveView marks it unused until the form is submitted, as it does
+  # other inputs, and the status's error then shows where other fields' do
+  # until one is chosen. A checked radio comes after it and wins.
+  #
+  # It is the form's value and not always empty because a row's radios can
+  # come back with none checked: after its rows were dragged into a new
+  # order, a menu posted no status for the row that moved. Such a row posts
+  # the status it has.
   attr :field, FormField, required: true
 
   defp status_unchosen(assigns) do
     ~H"""
-    <input type="hidden" name={@field.name} value="" />
+    <input type="hidden" name={@field.name} value={@field.value} />
     """
   end
 
