@@ -93,7 +93,7 @@ defmodule Brando.Test.FormsTest do
     test "returns a required date's error", %{conn: conn} do
       {view, _html} = open_form(conn, Event)
 
-      # The date input starts at the current time, and a draft needs no date
+      # A draft needs no date
       assert {:error, %{edited_at: [_]}} =
                save_form(view, Event, status: :published, title: "Opening", edited_at: "")
     end

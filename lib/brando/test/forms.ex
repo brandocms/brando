@@ -168,9 +168,9 @@ defmodule Brando.Test.Forms do
   @doc """
   Save the form, with `attrs` filled in first (see `fill_form/4`).
 
-  Saving is two submits on a form with a block field, as in the browser: the
-  first collects the block fields and the second writes. A form without one
-  writes on the first. Returns `{:ok, path}` with the path the form went to
+  Saving is two submits on a form with block fields or transformers, as in
+  the browser: the first collects them and the second writes. A form
+  without either writes on the first. Returns `{:ok, path}` with the path the form went to
   after saving, or `{:error, errors}` with the validation errors the form
   shows, by field (see `form_errors/2`).
   """
@@ -213,8 +213,8 @@ defmodule Brando.Test.Forms do
     end
   end
 
-  # The form answers a submit with `b:submit` when it has block fields to
-  # collect first, and with a redirect when it saved.
+  # The form answers a submit with `b:submit` when it has collected its block
+  # fields and transformers, and with a redirect when it saved.
   defp await_save(%{proxy: {ref, topic, _}}, timeout) do
     receive do
       {^ref, {:push_event, "b:submit", _}} -> :collected
