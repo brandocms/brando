@@ -1115,6 +1115,11 @@ msgstr ""
 msgid "Running the checks…"
 msgstr ""
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "Site assets outside development"
+msgstr ""
+
 #: lib/brando/doctor/checks/sitemap.ex
 #, elixir-autogen, elixir-format
 msgid "Sitemap"
@@ -1295,6 +1300,11 @@ msgstr ""
 msgid "add %{queue} to the queues and %{cron} to the crontab in config :brando, Oban"
 msgstr ""
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "add config :%{app}, hmr: false to config/config.exs, and set hmr: true in config/dev.exs only"
+msgstr ""
+
 #: lib/brando/doctor/checks/image_srcsets.ex
 #, elixir-autogen, elixir-format
 msgid "add each size to default_config, or to the field's own sizes; until then its srcset is rendered without it"
@@ -1409,6 +1419,7 @@ msgstr ""
 msgid "checked in a production release, or with mix brando.doctor in the source tree"
 msgstr ""
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
 #: lib/brando/doctor/checks/test_database.ex
 #: lib/brando/doctor/checks/test_oban.ex
 #, elixir-autogen, elixir-format
@@ -1462,7 +1473,7 @@ msgstr ""
 
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
-msgid "could not read the test config: %{error}"
+msgid "could not read the %{env} config: %{error}"
 msgstr ""
 
 #: lib/brando/doctor.ex
@@ -1841,6 +1852,11 @@ msgstr ""
 #: lib/brando/doctor/checks/test_oban.ex
 #, elixir-autogen, elixir-format
 msgid "no config/test.exs"
+msgstr ""
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "no config/test.exs, e2e.exs or staging.exs"
 msgstr ""
 
 #: lib/brando/doctor/checks/video_providers.ex
@@ -2296,7 +2312,7 @@ msgstr ""
 
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
-msgid "the config files read Mix.env(), which cannot be read for :test from here"
+msgid "the config files read Mix.env(), which cannot be read for %{env} from here"
 msgstr ""
 
 #: lib/brando/doctor/checks/encrypted_data.ex
@@ -2342,6 +2358,16 @@ msgstr ""
 #: lib/brando/doctor/checks/preview_hosts.ex
 #, elixir-autogen, elixir-format
 msgid "the session cookie's domain %{domain} covers the preview hosts"
+msgstr ""
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "the site loads its assets from the Vite dev server under %{envs}"
+msgstr ""
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "the site loads its built assets under %{envs}"
 msgstr ""
 
 #: lib/brando/doctor/checks/fragment_pages.ex

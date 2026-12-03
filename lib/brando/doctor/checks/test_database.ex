@@ -54,7 +54,10 @@ defmodule Brando.Doctor.Checks.TestDatabase do
   it imports) and `config/runtime.exs` under `root`, read for `:test` in this
   shell's environment.
   """
-  def test_config(root) do
+  def test_config(root), do: env_config(root, :test)
+
+  @doc "The configuration `env` gets under `root`, read as `test_config/1` reads `:test`'s."
+  def env_config(root, env) do
     config = Path.join(root, "config/config.exs")
     runtime = Path.join(root, "config/runtime.exs")
 
@@ -63,18 +66,25 @@ defmodule Brando.Doctor.Checks.TestDatabase do
         {:error, dgettext("doctor", "no config/config.exs")}
 
       Enum.any?(Path.wildcard(Path.join(root, "config/*.exs")), &(File.read!(&1) =~ "Mix.env")) ->
-        {:error, dgettext("doctor", "the config files read Mix.env(), which cannot be read for :test from here")}
+        {:error,
+         dgettext("doctor", "the config files read Mix.env(), which cannot be read for %{env} from here",
+           env: inspect(env)
+         )}
 
       true ->
-        read = Reader.read!(config, env: :test, target: :host)
+        read = Reader.read!(config, env: env, target: :host)
 
         if File.exists?(runtime),
-          do: {:ok, Reader.merge(read, Reader.read!(runtime, env: :test, target: :host, imports: :disabled))},
+          do: {:ok, Reader.merge(read, Reader.read!(runtime, env: env, target: :host, imports: :disabled))},
           else: {:ok, read}
     end
   rescue
     exception ->
-      {:error, dgettext("doctor", "could not read the test config: %{error}", error: Exception.message(exception))}
+      {:error,
+       dgettext("doctor", "could not read the %{env} config: %{error}",
+         env: inspect(env),
+         error: Exception.message(exception)
+       )}
   end
 
   @doc "Compares the test Repo settings with the development Repo's."

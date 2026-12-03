@@ -64,6 +64,7 @@ defmodule Brando.Doctor do
     Checks.DependencySources,
     Checks.DeployHosts,
     Checks.PreviewHosts,
+    Checks.SiteAssetsOutsideDev,
     Checks.TestOban,
     Checks.TestDatabase
   ]

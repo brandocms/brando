@@ -1116,6 +1116,11 @@ msgstr "Kjør på nytt"
 msgid "Running the checks…"
 msgstr "Kjører kontrollene…"
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "Site assets outside development"
+msgstr "Nettstedets ressurser utenfor utvikling"
+
 #: lib/brando/doctor/checks/sitemap.ex
 #, elixir-autogen, elixir-format
 msgid "Sitemap"
@@ -1296,6 +1301,11 @@ msgstr "legg %{queues} til køene i config :brando, Oban (se Brando.Supervisor)"
 msgid "add %{queue} to the queues and %{cron} to the crontab in config :brando, Oban"
 msgstr "legg %{queue} til køene og %{cron} til crontab i config :brando, Oban"
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "add config :%{app}, hmr: false to config/config.exs, and set hmr: true in config/dev.exs only"
+msgstr "legg config :%{app}, hmr: false til config/config.exs, og sett hmr: true bare i config/dev.exs"
+
 #: lib/brando/doctor/checks/image_srcsets.ex
 #, elixir-autogen, elixir-format
 msgid "add each size to default_config, or to the field's own sizes; until then its srcset is rendered without it"
@@ -1410,6 +1420,7 @@ msgstr "se feilene til de forkastede jobbene"
 msgid "checked in a production release, or with mix brando.doctor in the source tree"
 msgstr "sjekkes i en produksjonsrelease, eller med mix brando.doctor i kildekoden"
 
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
 #: lib/brando/doctor/checks/test_database.ex
 #: lib/brando/doctor/checks/test_oban.ex
 #, elixir-autogen, elixir-format
@@ -1463,8 +1474,8 @@ msgstr "seksjon %{name}"
 
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
-msgid "could not read the test config: %{error}"
-msgstr "kunne ikke lese testkonfigurasjonen: %{error}"
+msgid "could not read the %{env} config: %{error}"
+msgstr "kunne ikke lese konfigurasjonen for %{env}: %{error}"
 
 #: lib/brando/doctor.ex
 #, elixir-autogen, elixir-format
@@ -1843,6 +1854,11 @@ msgstr "ingen config/config.exs"
 #, elixir-autogen, elixir-format
 msgid "no config/test.exs"
 msgstr "ingen config/test.exs"
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "no config/test.exs, e2e.exs or staging.exs"
+msgstr "ingen config/test.exs, e2e.exs eller staging.exs"
 
 #: lib/brando/doctor/checks/video_providers.ex
 #, elixir-autogen, elixir-format
@@ -2297,8 +2313,8 @@ msgstr "admin- og frontend-ressursene bygges med %{advice}"
 
 #: lib/brando/doctor/checks/test_database.ex
 #, elixir-autogen, elixir-format
-msgid "the config files read Mix.env(), which cannot be read for :test from here"
-msgstr "konfigurasjonsfilene leser Mix.env(), som ikke kan leses for :test herfra"
+msgid "the config files read Mix.env(), which cannot be read for %{env} from here"
+msgstr "konfigurasjonsfilene leser Mix.env(), som ikke kan leses for %{env} herfra"
 
 #: lib/brando/doctor/checks/encrypted_data.ex
 #, elixir-autogen, elixir-format
@@ -2344,6 +2360,16 @@ msgstr "samme verdi som endepunktets secret_key_base"
 #, elixir-autogen, elixir-format
 msgid "the session cookie's domain %{domain} covers the preview hosts"
 msgstr "sesjonscookiens domene %{domain} dekker vertene for forhåndsvisning"
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "the site loads its assets from the Vite dev server under %{envs}"
+msgstr "nettstedet laster ressursene sine fra Vites utviklingsserver under %{envs}"
+
+#: lib/brando/doctor/checks/site_assets_outside_dev.ex
+#, elixir-autogen, elixir-format
+msgid "the site loads its built assets under %{envs}"
+msgstr "nettstedet laster de bygde ressursene sine under %{envs}"
 
 #: lib/brando/doctor/checks/fragment_pages.ex
 #, elixir-autogen, elixir-format
