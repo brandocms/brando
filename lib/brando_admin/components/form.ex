@@ -2616,7 +2616,7 @@ defmodule BrandoAdmin.Components.Form do
   # view's authorization, which an `{:authorization_changed, _}` refreshes
   # before `"recheck_reads"` draws the fields again). A save decides on
   # `Boundary.superuser?/1` (`cast_entry_params/4`).
-  defp superuser?(socket), do: BrandoAdmin.Authorization.superuser?(socket.assigns.current_user)
+  defp superuser?(socket), do: BrandoAdmin.Authorization.superuser?(socket.assigns[:current_user])
 
   # The values the server put in the form for its locked inputs where they
   # differ from the entry (`LockedFields.server_values/5`): a new entry's
