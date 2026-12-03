@@ -5,7 +5,7 @@ defmodule Brando.Doctor.Checks.LockedEmbedInputs do
   embedded schema has no primary key. A save keeps a locked input in a row
   by matching the row to its stored one by id, so in these rows the lock
   is display only. The rule is the one behind the form's compile warning,
-  which only sees an embedded schema compiled before the Blueprint.
+  which is given only when the Blueprint compiles.
   """
   use Brando.Doctor.Check
   use Gettext, backend: Brando.Gettext

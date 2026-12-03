@@ -31,7 +31,7 @@ defmodule Brando.Doctor.LockedEmbedInputsTest do
   end
 
   # A Blueprint whose subforms lock `note`, and the compile warnings it gave
-  defp compile_holder(row) do
+  defp compile_holder(row, other_forms \\ nil) do
     module = Module.concat(__MODULE__, "Holder#{System.unique_integer([:positive])}")
 
     warnings =
@@ -75,6 +75,8 @@ defmodule Brando.Doctor.LockedEmbedInputsTest do
                     end
                   end
                 end
+
+                unquote(other_forms)
               end
             end
           end,
@@ -93,6 +95,29 @@ defmodule Brando.Doctor.LockedEmbedInputsTest do
 
     assert %Result{status: :warning, items: [item]} = LockedEmbedInputs.evaluate(LockedEmbedInputs.unmatched([holder]))
     assert item == "#{inspect(holder)}: relation :rows, :note"
+  end
+
+  test "names the inputs every form locks in the same rows" do
+    other_form =
+      quote do
+        form :titles do
+          tab "Content" do
+            fieldset do
+              inputs_for :rows do
+                cardinality :many
+                default %{}
+                input :title, :text, disabled: true
+                input :note, :text
+              end
+            end
+          end
+        end
+      end
+
+    {holder, warnings} = compile_holder(Row, other_form)
+
+    assert warnings =~ "inputs_for :rows locks :note, :title"
+    assert LockedEmbedInputs.unmatched([holder]) == [{holder, :rows, [:note, :title]}]
   end
 
   test "passes rows with an id" do

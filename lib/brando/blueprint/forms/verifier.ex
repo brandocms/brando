@@ -586,12 +586,15 @@ defmodule Brando.Blueprint.Forms.Verifier do
   The subforms among `inputs` over an `embeds_many` whose rows have no id
   (`@primary_key false`), with the inputs in them that a form locks for
   someone (`readonly:` or `disabled:`), as `{relation, [input name],
-  subform}`, one per relation. A save keeps a locked input in a row as the
-  server gives it by matching the row to its stored one by id
+  subform}`, one per relation, with the inputs every subform over it locks.
+  A save keeps a locked input in a row as the server gives it by matching
+  the row to its stored one by id
   (`BrandoAdmin.Components.Form.LockedFields.lock_rows/4`): these rows have
   none, so their locked inputs are display only. An embedded schema that
-  is not compiled yet is left out. The form's compile warning and
-  `mix brando.doctor` read this rule.
+  is not loaded is left out: the form's compile warning runs once the
+  project's modules are compiled (Spark's `@after_verify`), so it sees one
+  that compiles with it. `mix brando.doctor` reads the same rule, also for
+  a Blueprint that did not compile again after its embedded schema changed.
   """
   @spec unmatched_locked_embeds([Relations.Relation.t()], [struct()]) ::
           [{Relations.Relation.t(), [atom()], struct()}]
@@ -604,7 +607,10 @@ defmodule Brando.Blueprint.Forms.Verifier do
         names != [] do
       {relation, names, subform}
     end
-    |> Enum.uniq_by(fn {relation, _names, _subform} -> relation.name end)
+    |> Enum.group_by(fn {relation, _names, _subform} -> relation.name end)
+    |> Enum.map(fn {_name, [{relation, _names, subform} | _] = found} ->
+      {relation, found |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq(), subform}
+    end)
   end
 
   defp locks?(opts) when is_list(opts),
