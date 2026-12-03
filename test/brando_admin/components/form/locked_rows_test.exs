@@ -55,6 +55,26 @@ defmodule BrandoAdmin.Components.Form.LockedRowsTest do
     end
   end
 
+  # A row of a table: its id is an integer, and a string in the params
+  defmodule Card do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "cards" do
+      field :credit, :string
+      field :owner_id, :integer
+    end
+  end
+
+  defmodule Owner do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "owners" do
+      has_one :card, Card, foreign_key: :owner_id, on_replace: :delete
+    end
+  end
+
   alias Brando.Blueprint.Forms.{Fieldset, Form, Input, Subform, Tab}
   alias Brando.Content.Palette
   alias Brando.Content.Palette.Color
@@ -157,6 +177,24 @@ defmodule BrandoAdmin.Components.Form.LockedRowsTest do
                  lead(Map.merge(id, %{"label" => "New", "code" => "crafted", "slug" => "new"})).lead
       end
     end
+  end
+
+  test "a saved has_one row sent with its id is the stored row in the params the cast gets" do
+    entry = %Owner{id: 1, card: %Card{id: 5, credit: "Alice"}}
+
+    form =
+      form(%Subform{
+        name: :card,
+        cardinality: :one,
+        sub_fields: [%Input{name: :credit, type: :text, opts: [readonly: true, default: "n/a"]}]
+      })
+
+    params = %{"card" => %{"id" => "5", "credit" => "crafted"}}
+    card = LockedFields.lock_row_params(params, Owner, form, false, entry)["card"]
+
+    # Neither the posted value nor a new row's default
+    assert card["id"] == "5"
+    refute card["credit"] in ["crafted", "n/a"]
   end
 
   describe "a new row's own changeset" do

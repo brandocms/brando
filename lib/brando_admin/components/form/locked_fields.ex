@@ -287,7 +287,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
     if is_struct(stored, related) and
          (locked.on_replace == :update or related.__schema__(:primary_key) == [] or
-            row_id(stored, related) == param_id(row, related)),
+            Enum.map(row_id(stored, related), &to_param/1) == param_id(row, related)),
        do: lock_param_row(row, stored, locked, entry),
        else: lock_param_row(row, nil, locked, entry)
   end
