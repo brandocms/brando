@@ -167,6 +167,23 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     assert MapSet.disjoint?(uid_set(brando.table_templates), uid_set(another.table_templates))
   end
 
+  test "a table ref without a name and one with an empty name get table templates of their own" do
+    load_schema()
+    insert_villain_site()
+
+    insert!(
+      """
+      INSERT INTO content_modules (name, namespace, class, code, refs, vars, wrapper, inserted_at, updated_at)
+      VALUES ('Prices', 'general', 'prices', '', $1, '[]', false, now(), now())
+      """,
+      [[Map.delete(table_ref("rows", ["A"]), "name"), table_ref("", ["B"])]]
+    )
+
+    Enum.each(templates(103..1000), &migrate/1)
+
+    assert [[2]] = rows("SELECT count(DISTINCT uid) FROM content_table_templates WHERE name = 'Table template'")
+  end
+
   test "an environment's modules and table templates get uids from their rows, apart from public's" do
     tenant_uids = fn ->
       load_schema()
