@@ -110,7 +110,7 @@ test('every locked input type renders locked and takes no edit', async ({ page }
 
   const status = lockedField(page, 'Status')
   await clickThrough(page, status.locator('.status-label.draft'))
-  await expect(status.locator('input[value="published"]')).toBeChecked()
+  await expect(status.locator('input[type="radio"][value="published"]')).toBeChecked()
 
   // Neither the control nor the field's label, which is outside the inert
   // part, flips a toggle or a checkbox
