@@ -116,7 +116,10 @@ defmodule Brando.Test.FormsTest do
       assert {:error, %{status: [_]}} =
                save_form(view, Event, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
 
-      assert has_element?(view, ~s([data-testid="status-trigger"][aria-invalid="true"][aria-describedby="event_status-error"]))
+      assert has_element?(
+               view,
+               ~s([data-testid="status-trigger"][aria-invalid="true"][aria-describedby="event_status-error"])
+             )
 
       # Another field's edit leaves it marked
       fill_form(view, Event, title: "Opening night")

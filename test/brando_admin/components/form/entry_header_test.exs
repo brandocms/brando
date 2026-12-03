@@ -191,7 +191,9 @@ defmodule BrandoAdmin.Components.Form.EntryHeaderTest do
         |> rendered_to_string()
 
       assert html =~ ~r/<button[^>]*data-testid="status-trigger"[^>]*aria-invalid="true"/
-      assert html =~ ~r/<div id="page_status-error" class="field-errors" role="alert">\s*<span class="field-error">can&#39;t be blank<\/span>/
+
+      assert html =~
+               ~r/<div id="page_status-error" class="field-errors" role="alert">\s*<span class="field-error">can&#39;t be blank<\/span>/
     end
   end
 end
