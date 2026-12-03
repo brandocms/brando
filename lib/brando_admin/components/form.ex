@@ -2671,9 +2671,14 @@ defmodule BrandoAdmin.Components.Form do
   defp pending_rows(socket), do: socket.assigns[:pending_rows] || %{}
 
   # A save decides on the editor's superuser standing as stored now
-  # (`save_superuser?/1`), for the entry's fields and its rows'
-  defp cast_entry_params(socket, entry, params, stale, superuser?),
-    do: socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
+  # (`save_superuser?/1`), for the entry's fields and its rows'. The rows'
+  # locked inputs are cast as the server gives them, so the rows' own
+  # changesets see what is written (`LockedFields.lock_row_params/5`).
+  defp cast_entry_params(socket, entry, params, stale, superuser?) do
+    %{schema: schema} = socket.assigns
+    params = LockedFields.lock_row_params(params, schema, socket.assigns[:form_blueprint], superuser?, entry)
+    socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
+  end
 
   defp save_superuser?(socket), do: Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
 

@@ -341,15 +341,22 @@ Every input type reads these:
   users: a saved row keeps its value, found by the row's id wherever the
   row has moved, or its `default:` while that is empty; a new row takes
   the value the subform's `default` row gives it, else the input's
-  `default:`, and a locked `:slug` input in it is generated from its
-  `source` in the row. Editors still add, remove and reorder rows. Rows a
-  transformer delivers are kept too. An `embeds_many` whose embedded
-  schema has no primary key gives a save nothing to tell its rows apart
-  by: a locked input in it is shown locked but saved as sent, and the
-  form warns when it compiles (or, when the embedded schema compiles
-  after it, `mix brando.doctor` does). Only the form's save keeps a row's
-  locked inputs: restoring a revision, importing a transfer bundle and
-  applying a proposal keep top-level ones only.
+  `default:`, else a value the row's own changeset sets (a uid from
+  `trait :ensure_uid`), and a locked `:slug` input in it is generated
+  from its `source` in the row. The row's changeset validates these
+  values, so a required locked input left empty fails the save. A
+  `has_one` or `embeds_one` row the save replaces (one sent with another
+  id, unless the relation is `on_replace: :update`) is a new row. Editors
+  still add, remove and reorder rows. Rows a transformer delivers are
+  kept too. A locked input whose field is itself an embed or a relation
+  of the row (other than a media input) is kept from changing, and a new
+  row has it empty. An `embeds_many` whose embedded schema has no primary
+  key gives a save nothing to tell its rows apart by: a locked input in
+  it is shown locked but saved as sent, and the form warns when it
+  compiles (`mix brando.doctor` warns too, also when the Blueprint did
+  not compile again after the embedded schema changed). Only the form's
+  save keeps a row's locked inputs: restoring a revision, importing a
+  transfer bundle and applying a proposal keep top-level ones only.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds between keystrokes and validation. Default 300.

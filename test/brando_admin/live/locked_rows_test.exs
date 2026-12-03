@@ -213,6 +213,24 @@ defmodule BrandoAdmin.LockedRowsTest do
       assert [_, _, {"Three", "Desk"}] = quotes(ctx.article)
     end
 
+    test "takes in a new row what the row's changeset generates for it", ctx do
+      view = open(ctx.current_user, ctx.article, "locked_rows")
+      add_row(view, "quotes")
+      add_row(view, "quotes")
+
+      # The readonly input sends an empty uid; a crafted request another
+      save(view, [
+        {["quotes", "2", "text"], "Three"},
+        {["quotes", "3", "text"], "Four"},
+        {["quotes", "3", "uid"], "crafted"}
+      ])
+
+      assert [_, _, three, four] = Repo.get!(Article, ctx.article.id).quotes
+      assert {three.text, four.text} == {"Three", "Four"}
+      assert is_binary(three.uid) and three.uid != ""
+      assert is_binary(four.uid) and four.uid not in ["", "crafted"]
+    end
+
     test "keeps its stored value after a save that failed on another field", ctx do
       view = open(ctx.current_user, ctx.article, "locked_rows")
       crafted = [{["items", "0", "link"], "https://crafted.example"}, {["quotes", "0", "credit"], "Crafted"}]
