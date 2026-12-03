@@ -430,6 +430,15 @@ defmodule BrandoAdmin.Components.Form.Input do
   attr :id_prefix, :string
   attr :field, FormField
 
+  attr :post_choice, :boolean,
+    default: false,
+    doc: """
+    Post the field's value ahead of the radios, so a required group shows its
+    error after a failed save with nothing chosen. `Primitives.input/1` (a
+    Blueprint form's inputs and a subform row's) sets it. The block editor's
+    radios post nothing while none is checked, as its closed config does.
+    """
+
   def radios(assigns) do
     # A function is called with the form, as a select's is. It was otherwise
     # taken for the list: a 2-arity function is enumerable, as a reducer.
@@ -444,6 +453,8 @@ defmodule BrandoAdmin.Components.Form.Input do
       assigns
       |> prepare_input_component()
       |> assign(:input_options, input_options)
+      |> assign_new(:post_choice, fn -> false end)
+      |> assign_choice_a11y()
 
     ~H"""
     <Primitives.field_base
@@ -455,7 +466,15 @@ defmodule BrandoAdmin.Components.Form.Input do
       locked={@locked}
     >
       <:value>{option_text(@field, @input_options)}</:value>
-      <div :if={@input_options != []} class="radios-wrapper">
+      <.posted_choice :if={@post_choice and @input_options != []} field={@field} />
+      <div
+        :if={@input_options != []}
+        class="radios-wrapper"
+        role="radiogroup"
+        aria-label={group_label(@field, @label)}
+        aria-invalid={@aria_invalid}
+        aria-describedby={@aria_describedby}
+      >
         <div :for={opt <- @input_options} class="form-check">
           <.radio_opt id={@id} opt={opt} field={@field} />
         </div>
@@ -463,6 +482,10 @@ defmodule BrandoAdmin.Components.Form.Input do
     </Primitives.field_base>
     """
   end
+
+  # The label `Primitives.field_base/1` shows, which names the group
+  defp group_label(field, label) when label in [nil, :hidden], do: Brando.Utils.humanize(to_string(field.field))
+  defp group_label(_field, label), do: Options.label_text(label)
 
   def radio_opt(assigns) do
     id =
@@ -479,7 +502,14 @@ defmodule BrandoAdmin.Components.Form.Input do
 
     ~H"""
     <label class="form-check-label">
-      <input type="radio" id={@id} name={@field.name} class="form-check-input" value={@opt.value} checked={@checked} />
+      <input
+        type="radio"
+        id={@id}
+        name={@field.name}
+        class="form-check-input"
+        value={to_string(@opt.value)}
+        checked={@checked}
+      />
       <.icon :if={@opt[:icon]} name={@opt[:icon]} />
       <span class="label-text">
         {@label}
@@ -1042,28 +1072,30 @@ defmodule BrandoAdmin.Components.Form.Input do
   defp prepare_slug_for(_form, nil), do: false
   defp prepare_slug_for(%{form: form}, slug_for), do: "#{form.name}[#{slug_for}]"
 
-  # No radio is posted while no status is chosen, so the status would never
-  # count as used (`used_input?/1`) and its error after a failed save would
-  # not show. The form's value is posted in its place, empty while none is
+  # No radio is posted while none is chosen, so the field would never count
+  # as used (`used_input?/1`) and its error after a failed save would not
+  # show. The form's value is posted in its place, empty while none is
   # chosen: LiveView marks it unused until the form is submitted, as it does
-  # other inputs, and the status's error then shows where other fields' do
+  # other inputs, and the field's error then shows where other fields' do
   # until one is chosen. A checked radio comes after it and wins.
   #
   # It is the form's value and not always empty because a row's radios can
   # come back with none checked: after its rows were dragged into a new
   # order, a menu posted no status for the row that moved. Such a row posts
-  # the status it has.
+  # the choice it has. The value is sent as text, as the radios' are: a
+  # `false` attribute would leave the value out.
   attr :field, FormField, required: true
 
-  defp status_unchosen(assigns) do
+  defp posted_choice(assigns) do
     ~H"""
-    <input type="hidden" name={@field.name} value={@field.value} />
+    <input type="hidden" name={@field.name} value={@field.value != nil && to_string(@field.value)} />
     """
   end
 
   # The error and instructions containers are `Primitives.field_base/1`'s,
-  # which status/1 and status_compact/1 render with the field's own id.
-  defp assign_status_a11y(assigns) do
+  # which radios/1, status/1 and status_compact/1 render with the field's own
+  # id.
+  defp assign_choice_a11y(assigns) do
     field = assigns.field
 
     assigns
@@ -1084,7 +1116,7 @@ defmodule BrandoAdmin.Components.Form.Input do
           %{value: "disabled", label: gettext("Deactivated")}
         ]
       end)
-      |> assign_status_a11y()
+      |> assign_choice_a11y()
 
     if assigns.compact do
       status_compact(assigns)
@@ -1099,7 +1131,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         locked={@locked}
       >
         <:value>{option_text(@field, @statuses)}</:value>
-        <.status_unchosen field={@field} />
+        <.posted_choice field={@field} />
         <div
           class="radios-wrapper status"
           role="radiogroup"
@@ -1135,7 +1167,7 @@ defmodule BrandoAdmin.Components.Form.Input do
     assigns =
       assigns
       |> prepare_input_component()
-      |> assign_status_a11y()
+      |> assign_choice_a11y()
       |> assign(:current_status, assigns.field.value)
       |> assign(
         :id,
@@ -1169,7 +1201,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         }
         phx-click-away={@hide}
       >
-        <.status_unchosen field={@field} />
+        <.posted_choice field={@field} />
         <button
           id={"#{@id}-trigger"}
           class="status-trigger"

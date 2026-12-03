@@ -214,6 +214,8 @@ defmodule BrandoAdmin.Components.Form.Primitives do
       |> assign_new(:compact, fn -> Keyword.get(assigns.opts, :compact, false) end)
       |> assign_new(:size, fn -> Keyword.get(assigns.opts, :size, "full") end)
       |> assign_new(:component_target, fn -> input_target(assigns.type) end)
+      # See `Input.radios/1`
+      |> assign(:post_choice, true)
 
     ~H"""
     <%= if is_function(@component_target) do %>
