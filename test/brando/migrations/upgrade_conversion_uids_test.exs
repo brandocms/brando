@@ -34,7 +34,11 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
 
     # Five templates, two entry templates and the wrapper of the site's
     # free-standing blocks
-    assert first.modules |> Enum.map(&kind/1) |> Enum.frequencies() == %{"template" => 5, "entry template" => 2, "wrapper" => 1}
+    assert first.modules |> Enum.map(&kind/1) |> Enum.frequencies() == %{
+             "template" => 5,
+             "entry template" => 2,
+             "wrapper" => 1
+           }
 
     # Two table refs of the same name on one template, one more on a
     # template of the same name without a namespace, and a list a block of
@@ -113,7 +117,9 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     Enum.each(templates(109..1000), &migrate/1)
 
     assert [[8]] = rows("SELECT count(*) FROM content_modules WHERE uid = md5('content_modules:public:' || id)")
-    assert [[4]] = rows("SELECT count(*) FROM content_table_templates WHERE uid = md5('content_table_templates:public:' || id)")
+
+    assert [[4]] =
+             rows("SELECT count(*) FROM content_table_templates WHERE uid = md5('content_table_templates:public:' || id)")
   end
 
   test "an environment's modules and table templates get uids from their rows, apart from public's" do
@@ -180,7 +186,9 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     %{
       modules: tuples("SELECT #{@module_key}, m.uid FROM content_modules m ORDER BY 1"),
       refs:
-        tuples("SELECT #{@module_key}, r.name, r.uid FROM content_refs r JOIN content_modules m ON m.id = r.module_id ORDER BY 1, 2"),
+        tuples(
+          "SELECT #{@module_key}, r.name, r.uid FROM content_refs r JOIN content_modules m ON m.id = r.module_id ORDER BY 1, 2"
+        ),
       table_templates:
         tuples("""
         SELECT coalesce((SELECT #{@module_key} FROM content_modules m WHERE m.table_template_id = t.id), 'none'), t.name, t.uid
@@ -217,7 +225,13 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
       if(later?, do: "Tile", else: "Card"),
       "general",
       [text_ref("title", "Title"), table_ref("rows", ["A"]), table_ref("rows", ["B"])],
-      %{"name" => "Card entry", "class" => "card-entry", "code" => "{% ref refs.title %}", "refs" => [text_ref("title", "Entry")], "vars" => []}
+      %{
+        "name" => "Card entry",
+        "class" => "card-entry",
+        "code" => "{% ref refs.title %}",
+        "refs" => [text_ref("title", "Entry")],
+        "vars" => []
+      }
     )
 
     template.("Card", if(later?, do: "pages", else: nil), [text_ref("title", "Title"), table_ref("rows", ["C"])], nil)
@@ -263,7 +277,13 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
         "Quote",
         "general",
         [text_ref("title", "Quote")],
-        %{"name" => "Quote entry", "class" => "quote-entry", "code" => "", "refs" => [text_ref("title", "Entry")], "vars" => []}
+        %{
+          "name" => "Quote entry",
+          "class" => "quote-entry",
+          "code" => "",
+          "refs" => [text_ref("title", "Entry")],
+          "vars" => []
+        }
       )
     end
   end
