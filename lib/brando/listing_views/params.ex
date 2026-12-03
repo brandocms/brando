@@ -15,7 +15,6 @@ defmodule Brando.ListingViews.Params do
   """
 
   alias Brando.Trait.SoftDelete
-  alias Brando.Trait.Status
 
   @boolean_values ~w(true false off)
   @statuses ~w(published disabled draft pending)
@@ -83,7 +82,7 @@ defmodule Brando.ListingViews.Params do
 
   defp statuses(schema) do
     cond do
-      not schema.has_trait(Status) -> []
+      not Brando.Blueprint.publication_status?(schema) -> []
       schema.has_trait(SoftDelete) -> @statuses ++ ["deleted"]
       true -> @statuses
     end

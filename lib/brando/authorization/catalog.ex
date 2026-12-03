@@ -172,12 +172,9 @@ defmodule Brando.Authorization.Catalog do
 
   @doc """
   Whether entries of `schema` have a publication status, which takes the
-  `publish` permission to change: its Blueprint's `status` attribute is of the
-  `:status` type, declared by `Brando.Trait.Status` or by the Blueprint itself.
-  A `status` of another type, such as an image's processing state, is not one.
+  `publish` permission to change: `Brando.Blueprint.publication_status?/1`.
   """
-  def publication_status?(schema),
-    do: blueprint?(schema) and match?(%{type: :status}, Brando.Blueprint.Attributes.__attribute__(schema, :status))
+  defdelegate publication_status?(schema), to: Brando.Blueprint
 
   @superuser_fields %{Brando.Pages.Fragment => [:wrapper]}
 

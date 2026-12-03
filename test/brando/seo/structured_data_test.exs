@@ -123,6 +123,16 @@ defmodule Brando.SEO.StructuredDataTest do
     assert %{checked: 1} = StructuredData.check("en", [Brando.Pages.Page])
   end
 
+  test "a type whose status is an attribute, without the Status trait, is checked published only" do
+    notice = Brando.StatusAttributeTest.Notice
+    user = Factory.insert(:random_user)
+    {:ok, _} = Brando.StatusAttributeTest.create_notice(%{title: "Published", status: :published}, user)
+    {:ok, _} = Brando.StatusAttributeTest.create_notice(%{title: "Draft", status: :draft}, user)
+
+    assert notice in StructuredData.schemas()
+    assert %{checked: 1, per_schema: [{^notice, 1}]} = StructuredData.check("en", [notice])
+  end
+
   test "keeps the result for a while, and runs again on request" do
     user = Factory.insert(:random_user)
     create_page(user, %{title: "First", uri: "first"})

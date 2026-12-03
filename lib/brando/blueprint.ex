@@ -716,6 +716,18 @@ defmodule Brando.Blueprint do
   def blueprint?(module), do: Code.ensure_loaded?(module) and function_exported?(module, :__blueprint__, 0)
 
   @doc """
+  Whether entries of `module` have a publication status: its Blueprint's
+  `status` attribute is of the `:status` type, declared by `Brando.Trait.Status`
+  or by the Blueprint itself. A `status` of another type, such as an image's
+  processing state, is not one.
+  """
+  @spec publication_status?(module()) :: boolean()
+  def publication_status?(module),
+    do:
+      is_atom(module) and blueprint?(module) and
+        match?(%{type: :status}, Brando.Blueprint.Attributes.__attribute__(module, :status))
+
+  @doc """
   The Blueprint module `name` names (`"Elixir.MyApp.Projects.Project"` or
   `"MyApp.Projects.Project"`), or `nil`. For names from a request or stored
   content: a name no module has is `nil`, and no atom is created for it.

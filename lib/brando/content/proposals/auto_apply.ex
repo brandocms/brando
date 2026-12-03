@@ -200,7 +200,7 @@ defmodule Brando.Content.Proposals.AutoApply do
     now = DateTime.utc_now()
 
     for {{:new, _ref}, %schema{id: id}, _cs} <- saved,
-        not (schema.has_trait(Brando.Trait.Status) and draft?(Repo.get(schema, id), now)) do
+        not (Brando.Blueprint.publication_status?(schema) and draft?(Repo.get(schema, id), now)) do
       Error.fail!(would_publish())
     end
 

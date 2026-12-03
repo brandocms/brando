@@ -350,6 +350,12 @@ form gets no status input by itself: add `input :status, :status`. Drafts are
 validated more loosely; see [Drafts](guides/blueprints.md#drafts). See
 [Content status, deletion, and ordering](guides/content_lifecycle.md).
 
+A Blueprint that declares `attribute :status, :status` itself, without the
+trait, has the same publication status: the listing's status controls, the
+**Publish** permission, the site's render and the SEO report leave out its
+drafts, and proposals publish it as they do with the trait. A `status`
+attribute of another type, such as an `:enum`, is not a publication status.
+
 ### When trait hooks run
 
 A trait acts at three points:

@@ -1612,7 +1612,7 @@ defmodule Brando.Villain.Filters do
   defp shown?(schema, status), do: status == :published or not filter_status?(schema)
 
   defp filter_status?(schema),
-    do: not Brando.FrontendEdit.annotating?() and schema.has_trait(Brando.Trait.Status)
+    do: not Brando.FrontendEdit.annotating?() and Brando.Blueprint.publication_status?(schema)
 
   defp get_link_url(%{link_type: :url, value: url}), do: url
   defp get_link_url(%{link_type: :identifier, identifier: %{} = identifier}), do: Identifier.link_url(identifier)

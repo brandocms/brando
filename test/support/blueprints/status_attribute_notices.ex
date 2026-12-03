@@ -1,6 +1,9 @@
 # Notices whose status is an attribute of the `:status` type, without
 # `Brando.Trait.Status`: their own `publish` permission in groups mode
-# (`Brando.Authorization.StatusAttributeTest`).
+# (`Brando.Authorization.StatusAttributeTest`), and a publication status
+# wherever a type with the trait has one (#4121). An identifier, a page of
+# their own and a JSON-LD mapping take them through the render filter and
+# the SEO report.
 defmodule Brando.StatusAttributeTest.Notice do
   @moduledoc false
   use Brando.Blueprint,
@@ -17,11 +20,16 @@ defmodule Brando.StatusAttributeTest.Notice do
   trait :timestamped
 
   identifier "{{ entry.title }}"
-  persist_identifier false
+  absolute_url ~H"/notices/{@entry.id}"
 
   attributes do
     attribute :title, :string, required: true
     attribute :status, :status, required: true
+  end
+
+  json_ld_schema Brando.JSONLD.Schema.Article do
+    field :headline, :string, & &1.title
+    field :url, :current_url
   end
 
   listings do
