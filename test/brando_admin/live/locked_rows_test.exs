@@ -83,9 +83,13 @@ defmodule BrandoAdmin.LockedRowsTest do
     view
     |> render()
     |> form_params(@form)
-    |> then(&Enum.reduce(changes, &1, fn {path, value}, acc -> put_in(acc, ["article" | path], value) end))
+    |> then(&Enum.reduce(changes, &1, fn change, acc -> change_param(acc, change) end))
     |> Plug.Conn.Query.encode()
   end
+
+  # A disabled input sends nothing
+  defp change_param(params, {path, :unsent}), do: params |> pop_in(["article" | path]) |> elem(1)
+  defp change_param(params, {path, value}), do: put_in(params, ["article" | path], value)
 
   # "Save and continue editing", as the browser sends it
   defp save(view, changes) do
@@ -191,6 +195,22 @@ defmodule BrandoAdmin.LockedRowsTest do
              ]
 
       assert quotes(ctx.article) == [{"Two", "Second"}, {"Three", "Desk"}]
+    end
+
+    test "takes the server's value in a new row that sends none for it", ctx do
+      view = open(ctx.current_user, ctx.article, "locked_rows")
+      add_row(view, "items")
+      add_row(view, "quotes")
+
+      save(view, [
+        {["items", "2", "label"], "New row"},
+        {["items", "2", "link"], :unsent},
+        {["quotes", "2", "text"], "Three"},
+        {["quotes", "2", "credit"], :unsent}
+      ])
+
+      assert [_, _, {"New row", "https://example.com/default", _uid, nil}] = items(ctx.article)
+      assert [_, _, {"Three", "Desk"}] = quotes(ctx.article)
     end
 
     test "keeps its stored value after a save that failed on another field", ctx do

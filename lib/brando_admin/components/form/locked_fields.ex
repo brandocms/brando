@@ -230,8 +230,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   The rows of an `embeds_many` whose rows have no id are not locked: a
   removal or a reorder leaves nothing to match them by, and the form warns
-  (`Brando.Blueprint.Forms.Verifier.unmatched_locked_embeds/2`). Nor are rows added, removed or reordered:
-  the lock is on the field.
+  (`Brando.Blueprint.Forms.Verifier.unmatched_locked_embeds/2`). Nor are
+  rows added, removed or reordered: the lock is on the field.
   """
   @spec lock_rows(Changeset.t(), module(), struct() | nil, boolean()) :: Changeset.t()
   def lock_rows(%Changeset{} = changeset, schema, %Form{} = blueprint, superuser?) do
@@ -282,6 +282,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # or replaced it with a new one
   defp lock_subform(%Changeset{} = row, %{kind: :one} = locked, changeset) do
     case Map.get(changeset.data, locked.subform.name) do
+      %Ecto.Association.NotLoaded{} ->
+        lock_row(row, nil, locked, changeset)
+
       %{__struct__: _} = stored when row.action in [:insert, :update] ->
         lock_row(row, {:saved, stored}, locked, changeset)
 
@@ -339,23 +342,25 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # The server's value in place of the browser's. A value the row's
   # changeset set itself, for a field the browser did not send (a uid a
   # trait generates), is the server's too, as a top-level field's is once
-  # `lock/6` has dropped the param. Rows put in without params (a
+  # `lock/6` has dropped the param; a field neither set takes the server's
+  # value (a disabled input sends none). Rows put in without params (a
   # transformer's) have only the server's values.
   defp keep_server(row, input, related, server_value) do
     key = row_key(related, input.name)
 
-    if posted?(row, [input.name, key]) do
-      row = drop_row_change(row, input.name)
-
-      case key && server_value.(input, key) do
-        nil when key != nil -> drop_row_change(row, key)
-        nil -> row
-        value -> put_row_value(row, key, value)
-      end
-    else
-      row
+    cond do
+      not posted?(row, [input.name, key]) and (key == nil or Map.has_key?(row.changes, key)) -> row
+      key == nil -> drop_row_change(row, input.name)
+      posted?(row, [input.name, key]) -> replace_posted(drop_row_change(row, input.name), key, server_value.(input, key))
+      true -> put_server_value(row, key, server_value.(input, key))
     end
   end
+
+  defp replace_posted(row, key, nil), do: drop_row_change(row, key)
+  defp replace_posted(row, key, value), do: put_row_value(row, key, value)
+
+  defp put_server_value(row, _key, nil), do: row
+  defp put_server_value(row, key, value), do: put_row_value(row, key, value)
 
   defp posted?(%Changeset{params: nil}, _names), do: true
 
