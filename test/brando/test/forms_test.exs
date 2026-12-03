@@ -141,6 +141,63 @@ defmodule Brando.Test.FormsTest do
     end
   end
 
+  describe "a status in the form's body" do
+    # The failed saves are logged.
+    @tag :capture_log
+    test "shows its error after a save fails without one, until one is chosen", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/body-status")
+      refute has_element?(view, ~s([role="radiogroup"][aria-invalid]))
+
+      assert {:error, %{status: [_]}} = save_form(view, Event, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
+
+      assert has_element?(
+               view,
+               ~s([role="radiogroup"][aria-invalid="true"][aria-describedby="event_status-instructions event_status-error"])
+             )
+
+      # Another field's edit leaves it marked
+      fill_form(view, Event, title: "Opening night")
+      assert %{status: [_]} = form_errors(view, Event)
+
+      fill_form(view, Event, status: :draft)
+      refute has_element?(view, ~s([role="radiogroup"][aria-invalid]))
+      assert form_errors(view, Event) == %{}
+    end
+
+    @tag :capture_log
+    test "a subform row's compact status shows its error after a save fails without one", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/body-status")
+      view |> element(".add-entry-button") |> render_click()
+
+      refute has_element?(view, ~s(#status-dropdown-event_quotes_0_status-trigger[aria-invalid]))
+
+      assert {:error, %{"quotes_0_status" => [_]}} =
+               save_form(view, Event, status: :draft, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
+
+      assert has_element?(
+               view,
+               ~s(#status-dropdown-event_quotes_0_status-trigger[aria-invalid="true"][aria-describedby="event_quotes_0_status-instructions event_quotes_0_status-error"])
+             )
+    end
+  end
+
+  describe "a field the form does not draw" do
+    @tag :capture_log
+    test "returns its error from a failed save, by its name", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/without-date")
+
+      assert {:error, %{edited_at: [_]} = errors} = save_form(view, Event, status: :published, title: "Opening")
+      assert map_size(errors) == 1
+    end
+
+    test "has no error before a save", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/without-date")
+
+      fill_form(view, Event, title: "Opening")
+      assert form_errors(view, Event) == %{}
+    end
+  end
+
   describe "an entry's image" do
     # `:media` shows the article's cover in an image input
     defp open_media_form(conn, article),

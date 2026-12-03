@@ -82,14 +82,20 @@ defmodule Brando.Blueprint.ErrorTranslator do
   @spec undrawn_entry(Changeset.t(), atom(), module(), ({String.t(), keyword()} -> String.t())) ::
           {String.t(), String.t()}
   def undrawn_entry(%Changeset{} = changeset, error_key, schema, translate) do
-    messages =
-      changeset
-      |> Changeset.traverse_errors(translate)
-      |> Map.get(error_key, [])
-      |> messages()
-      |> Enum.uniq()
+    {undrawn_label(error_key, schema), changeset |> undrawn_messages(error_key, translate) |> Enum.join(", ")}
+  end
 
-    {undrawn_label(error_key, schema), Enum.join(messages, ", ")}
+  @doc """
+  The messages `changeset` holds for `error_key`, at any depth, each once,
+  translated with `translate`.
+  """
+  @spec undrawn_messages(Changeset.t(), atom(), ({String.t(), keyword()} -> String.t())) :: [String.t()]
+  def undrawn_messages(%Changeset{} = changeset, error_key, translate) do
+    changeset
+    |> Changeset.traverse_errors(translate)
+    |> Map.get(error_key, [])
+    |> messages()
+    |> Enum.uniq()
   end
 
   defp messages(message) when is_binary(message), do: [message]

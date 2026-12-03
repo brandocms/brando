@@ -71,6 +71,38 @@ defmodule E2eProject.Projects.Client do
       end
     end
 
+    # New clients and their rows start without a status, and the form is
+    # drawn outside the entry layout, so both status inputs are in the body
+    # (status-error.spec.js). Opened at /admin/projects/clients/create/unset-status.
+    form :unset_status do
+      tab gettext("Content") do
+        fieldset do
+          size :full
+          input :status, :status
+        end
+
+        fieldset do
+          size :half
+          input :name, :text, label: t("Name")
+          input :slug, :slug, source: :name, label: t("Slug")
+        end
+
+        fieldset do
+          size :full
+
+          inputs_for :inline_rows do
+            label "Rows"
+            style :inline
+            cardinality :many
+            default %{title: "New row"}
+
+            input :status, :status, compact: true
+            input :title, :text, label: "Title"
+          end
+        end
+      end
+    end
+
     # The same persisted rows through the transformer state/save path.
     form :transformer do
       tab gettext("Content") do

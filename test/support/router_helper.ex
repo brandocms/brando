@@ -518,6 +518,31 @@ defmodule BrandoAdmin.TestForms.EventFormLive do
   end
 end
 
+# A named form of the event: `:body_status` with `layout={:settings}`
+defmodule BrandoAdmin.TestForms.EventNamedFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.TestForms.Event
+
+  alias BrandoAdmin.Components.Form
+
+  def render(assigns) do
+    ~H"""
+    <.live_component
+      module={Form}
+      id="event_form"
+      name={@live_action}
+      layout={if @live_action == :body_status, do: :settings, else: :entry}
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+    >
+      <:header>Event</:header>
+    </.live_component>
+    """
+  end
+end
+
 defmodule BrandoAdmin.DependentIdentifiersTest.DependentChapterFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.DependentIdentifiersTest.Chapter
@@ -771,6 +796,8 @@ defmodule BrandoIntegrationWeb.Router do
     live "/events", BrandoAdmin.TestForms.EventListLive
     live "/events/create", BrandoAdmin.TestForms.EventFormLive, :create
     live "/events/update/:entry_id", BrandoAdmin.TestForms.EventFormLive, :update
+    live "/events/create/body-status", BrandoAdmin.TestForms.EventNamedFormLive, :body_status
+    live "/events/create/without-date", BrandoAdmin.TestForms.EventNamedFormLive, :without_date
     live "/shelves/update/:entry_id", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :default
     live "/shelves/update/:entry_id/title-only", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :title_only
     live "/albums/update/:entry_id", BrandoAdmin.TransformerSaveTest.AlbumFormLive, :update

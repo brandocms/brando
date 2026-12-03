@@ -65,10 +65,11 @@ export default app => ({
     })
 
     this.handleEvent('b:scroll_to_first_error', () => {
-      const $fieldErrors = Dom.all('.field-error')
-      if (!$fieldErrors.length) return
+      // The error of a field the form does not draw is rendered hidden: it
+      // has no place to scroll to and no control to focus.
+      const firstError = Array.from(Dom.all('.field-error')).find(($error) => !$error.closest('[hidden]'))
+      if (!firstError) return
 
-      const firstError = $fieldErrors[0]
       // A negative offset stops short of the field and leaves it clear of
       // the top edge.
       scrollToNode(firstError, -50)
@@ -80,8 +81,14 @@ export default app => ({
       // arrival. The wait lets the scroll settle first, otherwise focus()
       // fights it with its own jump.
       const wrapper = firstError.closest('.field-wrapper')
-      const control = wrapper && wrapper.querySelector('[aria-invalid="true"]')
-      if (!control) return
+      const invalid = wrapper && wrapper.querySelector('[aria-invalid="true"]')
+      if (!invalid) return
+
+      // A radio group carries the error for its radios and takes no focus
+      // itself.
+      const control =
+        (invalid.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) ||
+        invalid
 
       // The save error arrives as a modal alert (b:alert, pushed just before
       // this). While it is open the form is inert and focus() does nothing, and

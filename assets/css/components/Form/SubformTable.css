@@ -301,7 +301,14 @@
       white-space: nowrap;
     }
 
-    .field-errors:not(:empty):where(:not(.modal *)) {
+    /* In the row's flow, under the control: placed out of it (as outside a
+       table) the scroll box clips it below the row. The empty container
+       holds whitespace, so `:empty` would not leave it out. */
+    .field-errors:where(:not(.modal *)) {
+      position: static;
+    }
+
+    .field-errors:has(> .field-error):where(:not(.modal *)) {
       padding: 3px 9px 0;
     }
 

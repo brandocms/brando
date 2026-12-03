@@ -211,10 +211,7 @@ defmodule Brando.Test.Forms do
   defp shown_errors(view, schema) do
     case form_errors(view, schema) do
       errors when errors == %{} ->
-        flunk(
-          "the form neither saved nor showed an error. A required field the form does not show " <>
-            "fails without a message on screen; the log has the changeset errors"
-        )
+        flunk("the form neither saved nor showed an error; the log has the changeset errors")
 
       errors ->
         {:error, errors}
@@ -235,8 +232,9 @@ defmodule Brando.Test.Forms do
   @doc """
   The validation errors `view` (or rendered `html`) shows for `schema`'s
   form, as a map of field names to messages. Only fields the editor has
-  touched show errors, as in the browser, and the status in the entry's
-  heading once a save has failed on it.
+  touched show errors, as in the browser, and the status once a save has
+  failed on it. After a failed save, a field the form does not draw has its
+  errors here too; the editor reads them in the save's error dialog.
   """
   @spec form_errors(struct() | String.t(), module()) :: %{atom() => [String.t()]}
   def form_errors(%LiveViewTest.View{} = view, schema), do: view |> LiveViewTest.render() |> form_errors(schema)
