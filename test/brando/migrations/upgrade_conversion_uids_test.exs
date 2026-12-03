@@ -48,7 +48,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
 
     # The same ref name on two templates and on an entry template, a
     # module and a table template with the same id, all apart
-    all = Enum.map(first.modules ++ first.refs ++ first.table_templates, &List.last(Tuple.to_list(&1)))
+    all = Enum.map(first.modules ++ first.refs ++ first.table_templates, &elem(&1, tuple_size(&1) - 1))
     assert all == Enum.uniq(all)
     assert [[_]] = rows("SELECT 1 FROM content_modules m JOIN content_table_templates t ON t.id = m.id LIMIT 1")
     assert Enum.all?(all, &(&1 =~ ~r/\A[a-z0-9]{32}\z/))
@@ -155,7 +155,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     for {tenant, public} <- first do
       assert length(tenant) == length(public)
       assert Enum.all?(tenant, fn [_id, uid] -> is_binary(uid) end)
-      assert MapSet.disjoint?(MapSet.new(tenant, &List.last/1), MapSet.new(public, &List.last/1))
+      assert MapSet.disjoint?(MapSet.new(tenant, fn [_id, uid] -> uid end), MapSet.new(public, fn [_id, uid] -> uid end))
     end
   end
 
