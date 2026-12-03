@@ -1,0 +1,2 @@
+- Converting a 0.51 site's templates to modules gives its modules, their refs and the table templates the conversion makes the same uids every time the same site is converted, so module definitions exported from one rehearsal adopt the modules at cutover instead of conflicting with them.
+  A site in the middle of a port that converted with earlier copies: run `mix brando.gen.migrations --refresh`, convert from a dump again, then `mix brando.modules export --out priv/modules` again.

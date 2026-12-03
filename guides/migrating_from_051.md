@@ -301,6 +301,21 @@ afterwards:
 - **Deleted refs.** A ref an editor deleted from a block on 0.51 stayed in its
   data and rendered nothing. It comes over inactive, so it still renders
   nothing, and the editor shows it as inactive.
+- **Module definitions.** The conversion derives the uids of the modules, of
+  their refs and of the table templates it makes from the legacy rows: a
+  template's id, and for a ref or a table ref's table template the template
+  and the ref's name. Every rehearsal over a dump of the site, and the
+  cutover, gives the same uids, even after templates were renamed, moved to
+  another namespace or added in production since, so definitions exported
+  from a rehearsal (`mix brando.modules export --out priv/modules`) are
+  adopted at cutover without conflicts. Earlier copies of `brando_107`,
+  `brando_108`, `brando_137`, `brando_167`, `brando_172` and `brando_174` gave
+  random uids, and `mix brando.migrations.check` lists a copy the database
+  ran as differing from its template. If yours did, run
+  `mix brando.gen.migrations --refresh`, convert from a dump again and export
+  the definitions again: definitions exported from the earlier conversion
+  name uids no new conversion gives, and their import proposes every module
+  as new.
 - **Blocks for fields you have since changed.** `brando_108` converts every
   villain column, including ones the new Blueprint turns into plain text; those
   blocks stay behind, joined to nothing.
