@@ -3057,8 +3057,26 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:form, form)
     |> TranslationFill.assign_visibility()
     |> assign(:hidden_block_fields, hidden_block_fields)
+    |> assign(:undrawn_errors, undrawn_errors(socket, form))
     |> assign_header_status(form)
   end
+
+  # A field this form does not draw has no input to show a failed save's
+  # error under: the save's alert names it (`push_errors/5`). Its messages
+  # also go in a hidden error container under the field's id, as a drawn
+  # field's would, so `Brando.Test.form_errors/2` reads them.
+  defp undrawn_errors(
+         %{assigns: %{form_blueprint: blueprint, schema: schema}},
+         %{source: %Changeset{action: action} = changeset} = form
+       )
+       when action in [:insert, :update] do
+    {_drawn, undrawn} = split_error_keys(changeset, blueprint, schema)
+
+    for key <- undrawn,
+        do: {form[key].id, ErrorTranslator.undrawn_messages(changeset, key, &Primitives.translate_error/1)}
+  end
+
+  defp undrawn_errors(_socket, _form), do: []
 
   # The heading's status control reads these instead of `@form`, so a
   # keystroke in another field doesn't re-render it: `assign/3` marks them
@@ -5876,6 +5894,9 @@ defmodule BrandoAdmin.Components.Form do
               name="_relation_bases"
               value={relation_bases(@entry, @schema, @form_blueprint, @conflict_bases)}
             />
+            <div :for={{id, messages} <- @undrawn_errors} id={"#{id}-error"} class="field-errors" hidden>
+              <span :for={message <- messages} class="field-error">{message}</span>
+            </div>
             <Translation.panel
               :if={@translation}
               state={@translation}
@@ -9448,11 +9469,11 @@ defmodule BrandoAdmin.Components.Form do
 
     error_keys = Map.keys(traversed_errors)
 
-    {group_items, grouped_keys} = group_constraint_items(changeset, form, schema)
+    {group_items, _grouped_keys} = group_constraint_items(changeset, form, schema)
 
     # A field this form does not draw (a named form that leaves it out) can
     # still be refused: no input marks it, so the alert gives its messages
-    {drawn_keys, undrawn_keys} = Enum.split_with(error_keys -- grouped_keys, &ErrorTranslator.drawn?(&1, form, schema))
+    {drawn_keys, undrawn_keys} = split_error_keys(changeset, form, schema)
 
     tab_with_first_error =
       (drawn_keys ++ error_keys)
@@ -9511,6 +9532,15 @@ defmodule BrandoAdmin.Components.Form do
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
     |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
     |> push_event("b:scroll_to_first_error", %{})
+  end
+
+  # The fields `changeset` refuses, apart from those in a `one_of` or
+  # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.
+  defp split_error_keys(changeset, form, schema) do
+    {_items, grouped_keys} = group_constraint_items(changeset, form, schema)
+    error_keys = changeset |> traverse_errors(& &1) |> Map.keys()
+
+    Enum.split_with(error_keys -- grouped_keys, &ErrorTranslator.drawn?(&1, form, schema))
   end
 
   @doc false

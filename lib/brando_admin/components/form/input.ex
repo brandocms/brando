@@ -1042,6 +1042,30 @@ defmodule BrandoAdmin.Components.Form.Input do
   defp prepare_slug_for(_form, nil), do: false
   defp prepare_slug_for(%{form: form}, slug_for), do: "#{form.name}[#{slug_for}]"
 
+  # No radio is posted while no status is chosen, so the status would never
+  # count as used (`used_input?/1`) and its error after a failed save would
+  # not show. This empty value is posted in its place: LiveView marks it
+  # unused until the form is submitted, as it does other inputs, and the
+  # status's error then shows where other fields' do until one is chosen.
+  # A checked radio comes after it and wins.
+  attr :field, FormField, required: true
+
+  defp status_unchosen(assigns) do
+    ~H"""
+    <input type="hidden" name={@field.name} value="" />
+    """
+  end
+
+  # The error and instructions containers are `Primitives.field_base/1`'s,
+  # which status/1 and status_compact/1 render with the field's own id.
+  defp assign_status_a11y(assigns) do
+    field = assigns.field
+
+    assigns
+    |> assign(:aria_invalid, (field_invalid?(field) && "true") || nil)
+    |> assign(:aria_describedby, "#{field.id}-instructions #{field.id}-error")
+  end
+
   def status(assigns) do
     assigns =
       assigns
@@ -1055,6 +1079,7 @@ defmodule BrandoAdmin.Components.Form.Input do
           %{value: "disabled", label: gettext("Deactivated")}
         ]
       end)
+      |> assign_status_a11y()
 
     if assigns.compact do
       status_compact(assigns)
@@ -1069,7 +1094,14 @@ defmodule BrandoAdmin.Components.Form.Input do
         locked={@locked}
       >
         <:value>{option_text(@field, @statuses)}</:value>
-        <div class="radios-wrapper status">
+        <.status_unchosen field={@field} />
+        <div
+          class="radios-wrapper status"
+          role="radiogroup"
+          aria-label={@label || gettext("Status")}
+          aria-invalid={@aria_invalid}
+          aria-describedby={@aria_describedby}
+        >
           <div :for={status <- @statuses} :key={status.value} class="form-check">
             <label class="form-check-label">
               <input
@@ -1098,6 +1130,7 @@ defmodule BrandoAdmin.Components.Form.Input do
     assigns =
       assigns
       |> prepare_input_component()
+      |> assign_status_a11y()
       |> assign(:current_status, assigns.field.value)
       |> assign(
         :id,
@@ -1131,11 +1164,14 @@ defmodule BrandoAdmin.Components.Form.Input do
         }
         phx-click-away={@hide}
       >
+        <.status_unchosen field={@field} />
         <button
           id={"#{@id}-trigger"}
           class="status-trigger"
           type="button"
           aria-label={"#{@label || gettext("Status")}: #{@current_label}"}
+          aria-invalid={@aria_invalid}
+          aria-describedby={@aria_describedby}
           data-tooltip={@current_label}
           aria-controls={@id}
           aria-expanded="false"

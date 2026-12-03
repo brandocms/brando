@@ -214,8 +214,10 @@ end
   without either writes on the first. It returns `{:ok, path}` or
   `{:error, errors}`, with the errors the form shows by field.
 - `form_errors/2` reads the errors the form shows now: those of the fields
-  the editor has filled in, and the status in the heading once a save has
-  failed without one.
+  the editor has filled in, and the status once a save has failed without
+  one. After a failed save it also gives the errors of fields the form does
+  not draw (a named form that leaves out a required field), by field name:
+  the editor reads those in the save's error dialog.
 
 A named form takes `form_id:` (and `path:` for its route).
 

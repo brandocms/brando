@@ -1,7 +1,7 @@
 # A form without a block field for `Brando.Test`'s form helpers
 # (Brando.Test.FormsTest), on the `synctest_articles` table: a status with no
 # default, a `belongs_to` select and a required date, whose inputs keep their
-# values in hidden inputs.
+# values in hidden inputs; and a subform of quotes, each with a status.
 defmodule Brando.TestForms.Event do
   @moduledoc false
   use Brando.Blueprint,
@@ -29,6 +29,13 @@ defmodule Brando.TestForms.Event do
 
   relations do
     relation :parent, :belongs_to, module: Brando.SyncTest.Article
+
+    # The articles' `quotes` column
+    relation :quotes, :embeds_many,
+      module: Brando.TestForms.EventQuote,
+      on_replace: :delete,
+      sort_param: :sort_quotes_ids,
+      drop_param: :drop_quotes_ids
   end
 
   forms do
@@ -42,10 +49,66 @@ defmodule Brando.TestForms.Event do
         end
       end
     end
+
+    # The status in the form's body, with `layout={:settings}`, and the
+    # compact one in a subform row
+    form :body_status do
+      tab "Content" do
+        fieldset do
+          input :status, :status
+          input :title, :text
+          input :edited_at, :datetime
+
+          inputs_for :quotes do
+            label "Quotes"
+            style :inline
+            cardinality :many
+            default %{text: "New quote"}
+
+            input :status, :status, compact: true
+            input :text, :text
+          end
+        end
+      end
+    end
+
+    # Leaves out the required date
+    form :without_date do
+      tab "Content" do
+        fieldset do
+          input :status, :status
+          input :title, :text
+        end
+      end
+    end
   end
 
   def parent_options(_form, _opts) do
     for article <- Brando.Repo.all(Brando.SyncTest.Article), do: %{label: article.title, value: article.id}
+  end
+end
+
+defmodule Brando.TestForms.EventQuote do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "TestForms",
+    schema: "EventQuote",
+    singular: "event_quote",
+    plural: "event_quotes",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+
+  trait :ensure_uid
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :uid, :string
+    attribute :status, :status, required: true
+    attribute :text, :string
   end
 end
 
