@@ -3060,14 +3060,16 @@ defmodule BrandoAdmin.Components.Form do
     |> assign_header_status(form)
   end
 
-  # The heading's status control reads these two instead of `@form`, so a
+  # The heading's status control reads these instead of `@form`, so a
   # keystroke in another field doesn't re-render it: `assign/3` marks them
-  # changed only when the status or the choices do.
+  # changed only when the status, its errors or the choices do.
   defp assign_header_status(%{assigns: %{status_field: field}} = socket, form) when not is_nil(field) do
     %{source: changeset} = form
 
     socket
     |> assign(:status_input_name, "#{form.name}[#{field}]")
+    |> assign(:status_error_id, "#{form[field].id}-error")
+    |> assign(:status_errors, status_errors(socket, form[field]))
     |> assign(:entry_status, Changeset.get_field(changeset, field))
     |> assign(
       :status_options,
@@ -3076,6 +3078,17 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp assign_header_status(socket, _form), do: socket
+
+  # No radio is posted while no status is chosen, so `used_input?/1`, which
+  # gates the other fields' errors, never holds for a missing one. Its error
+  # shows from the save it failed until a status is chosen.
+  defp status_errors(socket, field) do
+    shown? =
+      Phoenix.Component.used_input?(field) or field.form.source.action in [:insert, :update] or
+        Map.get(socket.assigns, :status_errors, []) != []
+
+    if shown?, do: Enum.map(field.errors, &Primitives.translate_error/1), else: []
+  end
 
   defp build_block_map(%{assigns: %{has_blocks?: false}}), do: []
 
@@ -5516,6 +5529,8 @@ defmodule BrandoAdmin.Components.Form do
               name={@status_input_name}
               value={@entry_status}
               options={@status_options}
+              errors={@status_errors}
+              error_id={@status_error_id}
               disabled={!@blocks_ready? or !@tab_editing?}
             />
           </EntryHeader.header>

@@ -159,17 +159,39 @@ defmodule BrandoAdmin.Components.Form.EntryHeaderTest do
           name: "page[status]",
           value: :draft,
           options: EntryHeader.status_options(:draft, false),
+          error_id: "page_status-error",
           __changed__: nil
         }
         |> EntryHeader.status_control()
         |> rendered_to_string()
 
       assert html =~ ~s(data-status="draft")
+      assert html =~ ~s(aria-describedby="page_status-error")
+      refute html =~ "aria-invalid"
       assert html =~ ~s(aria-expanded="false")
       assert html =~ ~s(form="page_form_form")
       assert html =~ ~s(data-field-presence="page[status]")
       assert [_] = Regex.scan(~r/<input[^>]*value="draft"[^>]*checked/, html)
       assert [_] = Regex.scan(~r/<input[^>]*value="published"[^>]*disabled/, html)
+    end
+
+    test "marks the trigger invalid and shows its errors where other fields' go" do
+      html =
+        %{
+          id: "page_form-status",
+          form_id: "page_form_form",
+          name: "page[status]",
+          value: nil,
+          options: EntryHeader.status_options(nil, true),
+          errors: ["can't be blank"],
+          error_id: "page_status-error",
+          __changed__: nil
+        }
+        |> EntryHeader.status_control()
+        |> rendered_to_string()
+
+      assert html =~ ~r/<button[^>]*data-testid="status-trigger"[^>]*aria-invalid="true"/
+      assert html =~ ~r/<div id="page_status-error" class="field-errors" role="alert">\s*<span class="field-error">can&#39;t be blank<\/span>/
     end
   end
 end

@@ -77,14 +77,16 @@ defmodule Brando.Test.Forms do
 
       fill_form(view, Project, title: "Example Hotel", status: :draft, client: client.id)
 
-  Raises for a name the blueprint does not have, and, through
-  `Phoenix.LiveViewTest.form/3`, for a field the form does not show.
+  The values go with the change event, over the form's own, as the browser
+  sends a value its script set: a select or a date input keeps its value in
+  a hidden input, which `Phoenix.LiveViewTest.form/3` would refuse a new
+  value for. Raises for a name the blueprint does not have.
   """
   @spec fill_form(struct(), module(), map() | keyword(), keyword()) :: String.t()
   def fill_form(view, schema, attrs, opts \\ []) do
     view
-    |> LiveViewTest.form("##{opts[:form_id] || form_id(schema)}_form", form_params(schema, attrs))
-    |> LiveViewTest.render_change()
+    |> LiveViewTest.form("##{opts[:form_id] || form_id(schema)}_form")
+    |> LiveViewTest.render_change(form_params(schema, attrs))
   end
 
   @doc ~S|`attrs` as the form posts them: `%{"project" => %{"title" => …}}`.|
@@ -166,49 +168,67 @@ defmodule Brando.Test.Forms do
   @doc """
   Save the form, with `attrs` filled in first (see `fill_form/4`).
 
-  Saving is two submits, as in the browser: the first collects the block
-  fields and the second writes. Returns `{:ok, path}` with the path the form
-  went to after saving, or `{:error, errors}` with the validation errors the
-  form shows, by field (see `form_errors/2`).
+  Saving is two submits on a form with a block field, as in the browser: the
+  first collects the block fields and the second writes. A form without one
+  writes on the first. Returns `{:ok, path}` with the path the form went to
+  after saving, or `{:error, errors}` with the validation errors the form
+  shows, by field (see `form_errors/2`).
   """
   @spec save_form(struct(), module(), map() | keyword(), keyword()) ::
           {:ok, String.t()} | {:error, %{atom() => [String.t()]}}
   def save_form(view, schema, attrs \\ %{}, opts \\ []) do
     selector = "##{opts[:form_id] || form_id(schema)}_form"
     params = form_params(schema, attrs)
-    %{proxy: {ref, topic, _}} = view
+    timeout = Keyword.get(opts, :timeout, 2_000)
+    submit = fn -> view |> LiveViewTest.form(selector) |> LiveViewTest.render_submit(params) end
 
-    view |> LiveViewTest.form(selector, params) |> LiveViewTest.render_submit()
+    submit.()
 
-    receive do
-      {^ref, {:push_event, "b:submit", _}} -> :ok
-    after
-      Keyword.get(opts, :timeout, 2_000) -> flunk("the form did not collect its fields for saving")
+    result =
+      case await_save(view, timeout) do
+        :collected ->
+          submit.()
+          await_save(view, timeout)
+
+        result ->
+          result
+      end
+
+    case result do
+      {:ok, to} -> {:ok, to}
+      _not_saved -> shown_errors(view, schema)
     end
+  end
 
-    view |> LiveViewTest.form(selector, params) |> LiveViewTest.render_submit()
+  defp shown_errors(view, schema) do
+    case form_errors(view, schema) do
+      errors when errors == %{} ->
+        flunk(
+          "the form neither saved nor showed an error. A required field the form does not show " <>
+            "fails without a message on screen; the log has the changeset errors"
+        )
 
+      errors ->
+        {:error, errors}
+    end
+  end
+
+  # The form answers a submit with `b:submit` when it has block fields to
+  # collect first, and with a redirect when it saved.
+  defp await_save(%{proxy: {ref, topic, _}}, timeout) do
     receive do
+      {^ref, {:push_event, "b:submit", _}} -> :collected
       {^ref, {kind, ^topic, %{to: to}}} when kind in [:redirect, :live_redirect] -> {:ok, to}
     after
-      Keyword.get(opts, :timeout, 2_000) ->
-        case form_errors(view, schema) do
-          errors when errors == %{} ->
-            flunk(
-              "the form neither saved nor showed an error. A required field the form does not show " <>
-                "fails without a message on screen; the log has the changeset errors"
-            )
-
-          errors ->
-            {:error, errors}
-        end
+      timeout -> :not_saved
     end
   end
 
   @doc """
   The validation errors `view` (or rendered `html`) shows for `schema`'s
   form, as a map of field names to messages. Only fields the editor has
-  touched show errors, as in the browser.
+  touched show errors, as in the browser, and the status in the entry's
+  heading once a save has failed on it.
   """
   @spec form_errors(struct() | String.t(), module()) :: %{atom() => [String.t()]}
   def form_errors(%LiveViewTest.View{} = view, schema), do: view |> LiveViewTest.render() |> form_errors(schema)

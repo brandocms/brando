@@ -441,6 +441,36 @@ defmodule BrandoAdmin.SavedElsewhereTest.ShelfFormLive do
   end
 end
 
+# The listing a save goes to; not rendered in tests
+defmodule BrandoAdmin.TestForms.EventListLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Listing, schema: Brando.TestForms.Event
+
+  def render(assigns), do: ~H""
+end
+
+defmodule BrandoAdmin.TestForms.EventFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.TestForms.Event
+
+  alias BrandoAdmin.Components.Form
+
+  def render(assigns) do
+    ~H"""
+    <.live_component
+      module={Form}
+      id="event_form"
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+    >
+      <:header>Event</:header>
+    </.live_component>
+    """
+  end
+end
+
 defmodule BrandoAdmin.DependentIdentifiersTest.DependentChapterFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.DependentIdentifiersTest.Chapter
@@ -688,6 +718,9 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/update/:entry_id/author", BrandoAdmin.SyncTest.ArticleAuthorFormLive, :update
     live "/articles/update/:entry_id/elsewhere", BrandoAdmin.SyncTest.ArticleElsewhereFormLive, :update
     live "/meta-articles/update/:entry_id", BrandoAdmin.MetaDrawerTest.ActionsArticleFormLive, :update
+    live "/events", BrandoAdmin.TestForms.EventListLive
+    live "/events/create", BrandoAdmin.TestForms.EventFormLive, :create
+    live "/events/update/:entry_id", BrandoAdmin.TestForms.EventFormLive, :update
     live "/shelves/update/:entry_id", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :default
     live "/shelves/update/:entry_id/title-only", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :title_only
     live "/albums/update/:entry_id", BrandoAdmin.TransformerSaveTest.AlbumFormLive, :update
