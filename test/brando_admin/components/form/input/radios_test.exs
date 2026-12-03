@@ -50,4 +50,10 @@ defmodule BrandoAdmin.Components.Form.Input.RadiosTest do
 
     assert doc |> LazyHTML.query(~s(input[name="entry[title]"])) |> Enum.count() == 0
   end
+
+  test "a formatted label names the group as text" do
+    doc = render_radios(nil, [%{label: "High", value: "high"}], {:safe, "<em>Priority</em>"})
+
+    assert doc |> LazyHTML.query(~s([role="radiogroup"])) |> LazyHTML.attribute("aria-label") == ["Priority"]
+  end
 end
