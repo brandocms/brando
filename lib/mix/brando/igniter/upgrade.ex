@@ -9,6 +9,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.AIDependency
     alias Mix.Brando.Igniter.EncryptionSecret
     alias Mix.Brando.Igniter.Files
+    alias Mix.Brando.Igniter.HMRDefault
     alias Mix.Brando.Igniter.Install.Configuration
     alias Mix.Brando.Igniter.Install.Migrations
     alias Mix.Brando.Igniter.Install.PhoenixStatic
@@ -185,18 +186,23 @@ if Code.ensure_loaded?(Igniter) do
         # dependency upgrade to a 0.55 prerelease without a recipe. lazy_html,
         # optional too, becomes a runtime dependency the same way: those
         # builds parsed HTML with Floki, beside phx.new's test-only lazy_html.
+        # An application whose config.exs sets no hmr gets the installer's
+        # `hmr: false` there, so only development loads from Vite.
         # Brando.Crypto's secret is read from BRANDO_ENCRYPTION_SECRET when
         # set, for an application that configures none.
         igniter
         |> compose_recipes(from, to)
         |> AIDependency.plan()
         |> LazyHTMLDependency.plan()
+        |> hmr_default()
         |> EncryptionSecret.upgrade()
         |> AgentFiles.plan()
         |> installed_files()
         |> migrations()
       end
     end
+
+    defp hmr_default(igniter), do: HMRDefault.plan(igniter, Igniter.Project.Application.app_name(igniter))
 
     # What `mix brando.install` writes today and an application installed
     # earlier may lack: Brando's soft-delete functions in the repo, which

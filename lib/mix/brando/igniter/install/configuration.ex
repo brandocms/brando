@@ -9,6 +9,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Igniter.Code.Function, as: CodeFunction
     alias Igniter.Code.Keyword, as: CodeKeyword
     alias Igniter.Project.Config
+    alias Mix.Brando.Igniter.HMRDefault
     alias Sourceror.Zipper
 
     @namespaces [
@@ -147,8 +148,7 @@ if Code.ensure_loaded?(Igniter) do
 
       igniter
       |> image_configuration()
-      |> Config.configure_new("config.exs", project.otp_app, [:hmr], false)
-      |> Config.configure_new("dev.exs", project.otp_app, [:hmr], true)
+      |> HMRDefault.plan(project.otp_app)
       |> vite_watchers(project)
       |> Config.configure_new(
         "brando.exs",

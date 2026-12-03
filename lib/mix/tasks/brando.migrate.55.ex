@@ -6,6 +6,8 @@ if Code.ensure_loaded?(Igniter) do
     use Igniter.Mix.Task
 
     alias Mix.Brando.Igniter.Assets
+    alias Mix.Brando.Igniter.HMRDefault
+    alias Mix.Brando.Igniter.LazyHTMLDependency
     alias Mix.Brando.Igniter.Mailer
     alias Mix.Brando.Igniter.PersistIdentifiers
     alias Mix.Brando.Igniter.SoftDeleteRepo
@@ -154,6 +156,8 @@ if Code.ensure_loaded?(Igniter) do
       |> SourceUpgrade.start_endpoint_last()
       |> SoftDeleteRepo.plan(igniter.args.options[:repo])
       |> Mix.Brando.Igniter.EncryptionSecret.upgrade()
+      |> LazyHTMLDependency.plan()
+      |> HMRDefault.plan(Igniter.Project.Application.app_name(igniter))
       |> Mix.Brando.Igniter.Upgrade.prepare()
       |> add_notices()
       |> Assets.notice_native_europa()
