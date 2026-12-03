@@ -570,28 +570,34 @@ defmodule Mix.Brando.Igniter.UpgradeTest do
 
     # Ported sites set hmr in dev.exs and prod.exs only, so :test and :e2e
     # loaded the site's assets from the Vite dev server (brandocms/brando#4111)
-    test "a config.exs without hmr gets the installer's hmr: false, and dev.exs keeps or gets hmr: true, once" do
-      dev_true = "import Config\nconfig :studio, hmr: true\n"
-      config = "import Config\nimport_config \"\#{config_env()}.exs\"\n"
+    defp hmr_upgrade(:migrate55, files), do: {migrate55(files), "brando.migrate55", []}
 
-      for dev_exs <- [dev_true, "import Config\n"] do
-        files = %{"config/config.exs" => config, "config/dev.exs" => dev_exs, "config/prod.exs" => @prod_exs}
+    defp hmr_upgrade(:version_change, files),
+      do: {version_change(files), Mix.Tasks.Brando.Upgrade, ["0.54.0", installed_version()]}
 
-        for {result, task, argv} <- [
-              {migrate55(files), "brando.migrate55", []},
-              {version_change(files), Mix.Tasks.Brando.Upgrade, ["0.54.0", installed_version()]}
-            ] do
-          assert IgniterCase.source(result, "config/config.exs") =~ "config :studio, hmr: false"
-          assert IgniterCase.source(result, "config/dev.exs") =~ "config :studio, hmr: true"
-          refute IgniterCase.source(result, "config/dev.exs") =~ "hmr: false"
-          Igniter.Test.assert_unchanged(result, "config/prod.exs")
+    # One test per task and dev.exs: each runs the task twice, and four of them
+    # in one test passed the 60 s limit on CI
+    for {dev, dev_exs} <- [{"keeps its", "import Config\nconfig :studio, hmr: true\n"}, {"gets", "import Config\n"}],
+        upgrade <- [:migrate55, :version_change] do
+      test "#{upgrade}: a config.exs without hmr gets the installer's hmr: false, and dev.exs #{dev} hmr: true, once" do
+        files = %{
+          "config/config.exs" => "import Config\nimport_config \"\#{config_env()}.exs\"\n",
+          "config/dev.exs" => unquote(dev_exs),
+          "config/prod.exs" => @prod_exs
+        }
 
-          Igniter.Test.assert_unchanged(rerun(result, task, argv), [
-            "config/config.exs",
-            "config/dev.exs",
-            "config/prod.exs"
-          ])
-        end
+        {result, task, argv} = hmr_upgrade(unquote(upgrade), files)
+
+        assert IgniterCase.source(result, "config/config.exs") =~ "config :studio, hmr: false"
+        assert IgniterCase.source(result, "config/dev.exs") =~ "config :studio, hmr: true"
+        refute IgniterCase.source(result, "config/dev.exs") =~ "hmr: false"
+        Igniter.Test.assert_unchanged(result, "config/prod.exs")
+
+        Igniter.Test.assert_unchanged(rerun(result, task, argv), [
+          "config/config.exs",
+          "config/dev.exs",
+          "config/prod.exs"
+        ])
       end
     end
 
