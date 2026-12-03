@@ -170,6 +170,15 @@ defmodule Brando.Authorization.Catalog do
   def schema(schema) when is_atom(schema), do: if(schema in schemas() and for_schema(schema) != [], do: schema)
   def schema(_), do: nil
 
+  @doc """
+  Whether entries of `schema` have a publication status, which takes the
+  `publish` permission to change: its Blueprint's `status` attribute is of the
+  `:status` type, declared by `Brando.Trait.Status` or by the Blueprint itself.
+  A `status` of another type, such as an image's processing state, is not one.
+  """
+  def publication_status?(schema),
+    do: blueprint?(schema) and match?(%{type: :status}, Brando.Blueprint.Attributes.__attribute__(schema, :status))
+
   @superuser_fields %{Brando.Pages.Fragment => [:wrapper]}
 
   @doc """
@@ -294,7 +303,7 @@ defmodule Brando.Authorization.Catalog do
     |> maybe_add(:read in actions, :export)
     |> maybe_add(:update in actions and :sequence in fields, :reorder)
     |> maybe_add(:update in actions and :deleted_at in fields, :restore)
-    |> maybe_add(:update in actions and schema.has_trait(Brando.Trait.Status), :publish)
+    |> maybe_add(:update in actions and publication_status?(schema), :publish)
     |> maybe_add(:update in actions and :publish_at in fields, :schedule)
   end
 

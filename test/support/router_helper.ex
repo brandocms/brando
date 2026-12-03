@@ -200,6 +200,30 @@ defmodule BrandoAdmin.SyncTest.ArticleFiltersListLive do
   end
 end
 
+# A form for an entry type with a status attribute and no Status trait
+# (Brando.Authorization.StatusAttributeTest)
+defmodule BrandoAdmin.StatusAttributeTest.NoticeFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.StatusAttributeTest.Notice
+
+  alias BrandoAdmin.Components.Form
+
+  def render(assigns) do
+    ~H"""
+    <.live_component
+      module={Form}
+      id="notice_form"
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+    >
+      <:header>Notice</:header>
+    </.live_component>
+    """
+  end
+end
+
 defmodule BrandoAdmin.SyncTest.ArticleFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
@@ -680,6 +704,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/user-context", BrandoAdmin.SyncTest.ArticleUserContextListLive
     live "/articles/filters", BrandoAdmin.SyncTest.ArticleFiltersListLive
     live "/articles/create", BrandoAdmin.SyncTest.ArticleFormLive, :create
+    live "/status-attribute/notices/update/:entry_id", BrandoAdmin.StatusAttributeTest.NoticeFormLive, :update
     live "/articles/update/:entry_id", BrandoAdmin.SyncTest.ArticleFormLive, :update
     live "/articles/update/:entry_id/no-blocks", BrandoAdmin.SyncTest.ArticleNoBlocksFormLive, :update
     live "/articles/create/locked", BrandoAdmin.SyncTest.ArticleLockedFormLive, :create

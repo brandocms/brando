@@ -308,7 +308,11 @@ environments is cancelled, with a warning in the log.
 ### Resource metadata and policies
 
 Blueprint permissions use stable keys based on application, schema source, and
-operation, for example `brando.pages.update`. Labels and group names are display
+operation, for example `brando.pages.update`. An entry type has a **Publish**
+permission (`brando.pages.publish`) when its `status` attribute is of the
+`:status` type, from `trait :status` or declared in the Blueprint: publishing an
+entry, setting it to pending, and changing or unpublishing a published one take
+it as well as **Update**. Labels and group names are display
 text. The catalog is code-owned; database values cannot introduce executable
 operations or modules. Declare a stable key before renaming a resource:
 

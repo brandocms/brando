@@ -10,24 +10,30 @@ defmodule Brando.Test.Users do
     * **groups** (`config :brando, authorization_mode: :groups`) — permission
       keys such as `"my_app.projects.update"`, granted through groups.
 
-  `insert_user/1` takes either: `role:` sets the legacy role, `permissions:`
-  puts the user in a group with exactly those permissions.
+  `insert_user/1` takes either. `role:` sets the legacy role; in groups mode
+  the user also joins the groups `Brando.Authorization.Migration` gives that
+  role: Superuser for `:superuser`, the scope's preset group for the others.
+  `permissions:` instead puts the user in a group with exactly those
+  permissions, and no other.
 
       user = insert_user(role: :editor)
       user = insert_user(permissions: ["brando.admin.access", "my_app.projects.read", "my_app.projects.update"])
       {conn, user} = log_in_as(conn, permissions: ["my_app.projects.read"])
   """
 
-  alias Brando.Authorization.{Catalog, Grant, Group, Membership, Scope}
+  alias Brando.Authorization.{Catalog, Grant, Group, Membership, Migration, Scope}
   alias Brando.Users.{User, UserConfig}
 
   @password "brandocms"
 
   @doc """
   Insert an admin user. `attrs` sets fields on `Brando.Users.User`
-  (`role:` defaults to `:superuser`, the password is `"#{@password}"`), and
-  `permissions:` grants permission keys through a group of their own (groups
-  mode only; the role then defaults to `:user`).
+  (`role:` defaults to `:superuser`, the password is `"#{@password}"`). In
+  groups mode the user joins the groups the legacy backfill gives their role
+  (`Brando.Authorization.Migration.import_user/1`).
+
+  `permissions:` grants permission keys through a group of their own instead
+  (groups mode only; the role then defaults to `:user` and gives no groups).
   """
   @spec insert_user(keyword() | map()) :: User.t()
   def insert_user(attrs \\ []) do
@@ -52,8 +58,24 @@ defmodule Brando.Test.Users do
         )
       )
 
-    if permissions, do: grant_permissions(user, permissions)
+    cond do
+      permissions -> grant_permissions(user, permissions)
+      Brando.Authorization.enabled?() -> import_role!(user)
+      true -> :ok
+    end
+
     user
+  end
+
+  defp import_role!(user) do
+    case Migration.import_user(user) do
+      {:ok, :ok} ->
+        :ok
+
+      {:error, reason} ->
+        raise ArgumentError,
+              "could not give #{user.email} the groups of the role #{inspect(user.role)}: #{inspect(reason)}"
+    end
   end
 
   @doc """

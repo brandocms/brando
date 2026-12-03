@@ -228,12 +228,31 @@ A named form takes `form_id:` (and `path:` for its route).
 {conn, user} = log_in_as(conn, role: :editor)
 
 # Groups mode (config :brando, authorization_mode: :groups)
+{conn, superuser} = log_in_as(conn)
+{conn, editor} = log_in_as(conn, role: :editor)
 {conn, user} = log_in_as(conn, permissions: ["my_app.projects.read", "my_app.projects.update"])
 ```
 
+In groups mode a user made with a role, `:superuser` when none is given,
+joins the groups `mix brando.authorization.migrate` gives that role: the
+installation's Superuser group, or the Admin, Editor or User preset group of
+the site (with several sites, of each site the user is already assigned to
+when it is made; a site assigned afterwards adds no group). A preset group is
+created with its default grants the first time, and a test that changes its
+grants keeps them. `insert_entry/3` without `user:` creates the entry as a
+new superuser, in both modes.
+
+Making a role user takes the authorization lock, which the test's sandbox
+transaction holds until the test ends. In groups mode the tests that make one
+therefore run one at a time, `async: true` or not; a user made with
+`permissions:` takes no lock.
+
 With `permissions:`, the user joins a group of their own with exactly those
-permissions. `log_in_as/2` adds `brando.admin.access`, which every admin user
-needs. A key the permission catalogue does not have raises.
+permissions and no other, whatever the role: a test of a refusal cannot pass
+through a preset group. Only superusers hold some keys, so no group can grant
+them; give such a test a superuser. `log_in_as/2` adds
+`brando.admin.access`, which every admin user needs. A key the permission
+catalogue does not have raises.
 `log_in_user/2` logs in a user you already have.
 With `tenancy_mode: :multi`, both put a conn on Plug's default test host
 (`www.example.com`) on the endpoint's host, where the admin answers; a host

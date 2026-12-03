@@ -246,7 +246,7 @@ defmodule BrandoAdmin.AssistantUnloadableProposalTest do
     end
 
     defp member(c, keys) do
-      user = TestUsers.insert_user(role: :editor)
+      user = TestUsers.insert_user(role: :user)
       {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
       {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
       user
