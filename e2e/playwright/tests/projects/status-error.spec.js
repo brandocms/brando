@@ -76,6 +76,8 @@ test('a save without a status marks the status in the body and in a row', async 
   await alert.getByRole('button', { name: 'OK', exact: true }).click()
   await expect(alert).toBeHidden()
   await expect(statusErrors.locator('.field-error')).toBeVisible()
+  // The status is the first error, so focus lands on one of its choices
+  await expect(status.getByRole('radio').first()).toBeFocused()
   // In the row, not clipped by the table's scroll box
   await expect(page.locator('#client_inline_rows_0_status-error .field-error')).toBeInViewport({ ratio: 1 })
 
