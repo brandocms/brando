@@ -42,17 +42,21 @@ defmodule Brando.Doctor.Checks.SiteAssetsOutsideDev do
         skipped(dgettext("doctor", "no config/test.exs, e2e.exs or staging.exs"))
 
       envs ->
-        read = Enum.map(envs, &{&1, TestDatabase.env_config(root, &1)})
-
-        case Enum.find(read, &match?({_env, {:error, _reason}}, &1)) do
-          {_env, {:error, reason}} ->
-            skipped(reason)
-
-          nil ->
-            for({env, {:ok, config}} <- read, do: {env, config |> Keyword.get(otp_app, []) |> Keyword.get(:hmr)})
-            |> evaluate(otp_app)
+        case hmr(root, envs, otp_app) do
+          {:ok, hmr} -> evaluate(hmr, otp_app)
+          {:error, reason} -> skipped(reason)
         end
     end
+  end
+
+  # Each environment's `hmr`, or the first configuration that cannot be read
+  defp hmr(root, envs, otp_app) do
+    Enum.reduce_while(envs, {:ok, []}, fn env, {:ok, hmr} ->
+      case TestDatabase.env_config(root, env) do
+        {:ok, config} -> {:cont, {:ok, hmr ++ [{env, config |> Keyword.get(otp_app, []) |> Keyword.get(:hmr)}]}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   @doc "Whether each `{env, hmr}` loads the site's built assets: `hmr` is `false`."
