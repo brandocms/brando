@@ -1,0 +1,1 @@
+- A locked input in a subform's row (`readonly:` or `disabled:`, `:unless_superuser` included) keeps its value when the form saves, as a top-level one does: a value sent for it is no longer written. In an `embeds_many` whose rows have no id the lock stays display only, and the form's compile warning and `mix brando.doctor` name such inputs.

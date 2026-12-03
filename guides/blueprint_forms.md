@@ -335,6 +335,21 @@ Every input type reads these:
   A locked `:slug` input that is empty, as on a new entry, is generated
   from its `source` on the server, as an unlocked one is while
   editors type. A saved entry's locked slug stays as it is.
+
+  A locked input in a subform's row (`has_many`, `has_one`, `embeds_many`
+  or `embeds_one`) is kept the same way when the form saves, for the same
+  users: a saved row keeps its value, found by the row's id wherever the
+  row has moved, or its `default:` while that is empty; a new row takes
+  the value the subform's `default` row gives it, else the input's
+  `default:`, and a locked `:slug` input in it is generated from its
+  `source` in the row. Editors still add, remove and reorder rows. Rows a
+  transformer delivers are kept too. An `embeds_many` whose embedded
+  schema has no primary key gives a save nothing to tell its rows apart
+  by: a locked input in it is shown locked but saved as sent, and the
+  form warns when it compiles (or, when the embedded schema compiles
+  after it, `mix brando.doctor` does). Only the form's save keeps a row's
+  locked inputs: restoring a revision, importing a transfer bundle and
+  applying a proposal keep top-level ones only.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds between keystrokes and validation. Default 300.
@@ -1099,7 +1114,9 @@ Rows can be dragged into order when the relation has `sort_param:` and the
 related schema has `trait :sequenced` or the relation is an `embeds_many`.
 
 What a subform input cannot do: generate with `ai:`, use `update_relation:`
-on a select, take `:unless_superuser`, or carry footnotes.
+on a select, or carry footnotes. It can be locked with `readonly:` or
+`disabled:`, `:unless_superuser` included: see [Common
+options](#common-options) for what a save keeps.
 
 <!-- usage-rules:start -->
 

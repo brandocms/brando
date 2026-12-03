@@ -229,8 +229,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   field go with the value they were about.
 
   The rows of an `embeds_many` whose rows have no id are not locked: a
-  removal or a reorder leaves nothing to match them by
-  (`unmatched_locked_embeds/2`). Nor are rows added, removed or reordered:
+  removal or a reorder leaves nothing to match them by, and the form warns
+  (`Brando.Blueprint.Forms.Verifier.unmatched_locked_embeds/2`). Nor are rows added, removed or reordered:
   the lock is on the field.
   """
   @spec lock_rows(Changeset.t(), module(), struct() | nil, boolean()) :: Changeset.t()
@@ -247,24 +247,6 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   def lock_rows(changeset, _schema, _blueprint, _superuser?), do: changeset
-
-  @doc """
-  The subforms of `forms` over an `embeds_many` of `schema` whose rows have
-  no id, with the inputs in them that a form renders locked for someone, as
-  `{relation, [input name]}`: inputs `lock_rows/4` cannot protect. An
-  embedded schema that is not loaded is left out.
-  """
-  @spec unmatched_locked_embeds(module(), [struct()]) :: [{atom(), [atom()]}]
-  def unmatched_locked_embeds(schema, forms) do
-    for %Form{} = form <- forms,
-        %Subform{name: name, sub_fields: sub_fields} <- inputs(form),
-        %{cardinality: :many, related: related} <- [schema.__schema__(:embed, name)],
-        Code.ensure_loaded?(related) and related.__schema__(:primary_key) == [],
-        locked = for(input <- sub_fields, locked_input?(input, false), do: input.name),
-        locked != [],
-        uniq: true,
-        do: {name, locked}
-  end
 
   defp locked_subforms(schema, blueprint, superuser?) do
     for %Subform{name: name, sub_fields: sub_fields} = subform <- inputs(blueprint),
