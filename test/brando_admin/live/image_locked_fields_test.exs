@@ -64,13 +64,10 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
   describe "LockedFields.fields/3" do
     test "an image's technical fields for anyone but a superuser, its sizes for everyone" do
       blueprint = Image.__form__(:default)
-      editor = %Brando.Users.User{role: :editor}
-      superuser = %Brando.Users.User{role: :superuser}
-
-      assert Enum.sort(LockedFields.fields(Image, blueprint, editor)) ==
+      assert Enum.sort(LockedFields.fields(Image, blueprint, false)) ==
                Enum.sort([:path, :config_target, :width, :height, :cdn, :sizes, :formats, :status, :config_fingerprint])
 
-      assert Enum.sort(LockedFields.fields(Image, blueprint, superuser)) ==
+      assert Enum.sort(LockedFields.fields(Image, blueprint, true)) ==
                Enum.sort([:sizes, :formats, :status, :config_fingerprint])
     end
 
@@ -81,16 +78,16 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
       blueprint = %Forms.Form{tabs: [%Forms.Tab{fields: [%Forms.Fieldset{superuser: true, fields: [input]}]}]}
       params = %{"creator_id" => "1", "credits" => "Kept"}
 
-      assert LockedFields.drop(params, Image, blueprint, %Brando.Users.User{role: :editor}) == %{"credits" => "Kept"}
-      assert LockedFields.drop(params, Image, blueprint, %Brando.Users.User{role: :superuser}) == params
+      assert LockedFields.drop(params, Image, blueprint, false) == %{"credits" => "Kept"}
+      assert LockedFields.drop(params, Image, blueprint, true) == params
     end
 
     test "a superuser fieldset's fields for anyone but a superuser" do
       gallery = Brando.Galleries.Gallery
       blueprint = gallery.__form__(:default)
 
-      assert :config_target in LockedFields.fields(gallery, blueprint, %Brando.Users.User{role: :user})
-      refute :config_target in LockedFields.fields(gallery, blueprint, %Brando.Users.User{role: :superuser})
+      assert :config_target in LockedFields.fields(gallery, blueprint, false)
+      refute :config_target in LockedFields.fields(gallery, blueprint, true)
     end
   end
 end

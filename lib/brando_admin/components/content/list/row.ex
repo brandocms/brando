@@ -429,7 +429,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
           <span class="menu-item-hint"><.icon name="sparkles" /></span>
         </.action_button>
         <.action_button
-          :if={@has_blocks? && superuser?(@current_user) && BrandoAdmin.Authorization.allowed?(:publish, @entry)}
+          :if={@has_blocks? && BrandoAdmin.Authorization.allowed?(:publish, @entry)}
           id={"action_#{@listing.name}_rerender_entry_#{@entry.id}"}
           entry_id={@entry.id}
           language={@language}
@@ -1230,7 +1230,4 @@ defmodule BrandoAdmin.Components.Content.List.Row do
   end
 
   def with_copy_languages(entries), do: entries
-
-  defp superuser?(%{role: :superuser}), do: true
-  defp superuser?(_user), do: false
 end

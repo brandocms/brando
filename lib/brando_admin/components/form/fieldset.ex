@@ -25,7 +25,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
 
     ~H"""
     <fieldset
-      :if={!@fieldset.superuser or superuser?(@current_user)}
+      :if={!@fieldset.superuser or BrandoAdmin.Authorization.superuser?(@current_user)}
       class={[
         @fieldset.size,
         @fieldset.label && "labelled",
@@ -50,7 +50,4 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
     </fieldset>
     """
   end
-
-  defp superuser?(%{role: :superuser}), do: true
-  defp superuser?(_), do: false
 end

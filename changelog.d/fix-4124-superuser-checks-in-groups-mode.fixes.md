@@ -1,0 +1,2 @@
+- With group authorization, entry forms treat the Superuser group's members as superusers, whatever role their account has stored: they get `superuser` fieldsets and inputs locked `:unless_superuser`, and an account outside the group no longer does.
+- A listing row's "Re-render" action is offered to everyone who may publish the entry, not only to superusers, and re-renders only an entry the user may publish.

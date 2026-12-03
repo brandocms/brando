@@ -276,10 +276,9 @@ Fieldset options are written inside the block:
 * `style`: `:regular` (the default) or `:inline`, which places the inputs
   side by side.
 * `label`: a section heading, translated.
-* `superuser`: `true` renders the fieldset only for users with the
-  `:superuser` role, for technical settings editors have no use for. Other
-  users do not get it at all, and a save from them ignores any value sent
-  for its fields.
+* `superuser`: `true` renders the fieldset only for superusers, for
+  technical settings editors have no use for. Other users do not get it at
+  all, and a save from them ignores any value sent for its fields.
 * `component`: a one-arity function component rendered above the inputs,
   such as an SEO preview. It receives `form`, `fieldset`, `relations`,
   `current_user`, `form_cid`, `form_id` and `id`, and renders read-only
@@ -308,7 +307,9 @@ Every input type reads these:
 * `instructions`: help text under the input, translated.
 * `placeholder`: placeholder text, translated, for inputs that show one.
 * `disabled`: `true` locks the field for everyone, `:unless_superuser` for
-  everyone but superusers.
+  everyone but superusers. A superuser is a user with the `:superuser` role,
+  or with group authorization a member of the Superuser group, whatever role
+  the account has (see the authorization guide).
 * `readonly`: locks the field like `disabled`, with the same values.
 
   Every input type renders a locked field the same way: a lock after its

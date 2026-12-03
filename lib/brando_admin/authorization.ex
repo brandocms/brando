@@ -493,4 +493,24 @@ defmodule BrandoAdmin.Authorization do
   # Outside a mounted admin view there is nobody to ask: as before, allowed.
   defp legacy_allowed?(nil, _action, _subject), do: true
   defp legacy_allowed?(actor, action, subject), do: Boundary.role_allows?(actor, action, subject)
+
+  @doc """
+  Whether `user`, whom this admin view acts for, is a superuser, for
+  presentation and with no read: with groups, the view's snapshot
+  (`Boundary.presentation/0`), which follows a change of membership; in legacy
+  mode, the role the view holds. Without a snapshot of `user` it asks
+  `Boundary.superuser?/1`, which a write decides with.
+  """
+  def superuser?(nil), do: false
+
+  def superuser?(%{id: id} = user) do
+    if Engine.enabled?() do
+      case Boundary.presentation() do
+        %{user: %{id: ^id}, reason: nil, superuser?: superuser?} -> superuser?
+        _ -> Boundary.superuser?(user)
+      end
+    else
+      match?(%{role: :superuser}, user)
+    end
+  end
 end

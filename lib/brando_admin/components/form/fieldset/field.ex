@@ -103,7 +103,10 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
 
   # A top-level input renders locked exactly when a save ignores it
   # (`LockedFields`)
-  defp user_opts(input, user), do: Keyword.put(input.opts || [], :locked, LockedFields.locked_input?(input, user))
+  defp user_opts(input, user) do
+    locked? = LockedFields.locked_input?(input, BrandoAdmin.Authorization.superuser?(user))
+    Keyword.put(input.opts || [], :locked, locked?)
+  end
 
   defp hidden?(%BlueprintInput{opts: opts}, form), do: Visibility.hidden?(opts, form)
   defp hidden?(_, _), do: false

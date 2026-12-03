@@ -278,9 +278,11 @@ defmodule BrandoAdmin.Components.Form.Primitives do
 
   def lock_opts(opts, user) do
     if Enum.any?(opts, &unless_superuser?/1) do
+      locked? = not BrandoAdmin.Authorization.superuser?(user)
+
       opts =
         Enum.map(opts, fn
-          {key, :unless_superuser} when key in [:readonly, :disabled] -> {key, not match?(%{role: :superuser}, user)}
+          {key, :unless_superuser} when key in [:readonly, :disabled] -> {key, locked?}
           opt -> opt
         end)
 

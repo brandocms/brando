@@ -36,33 +36,32 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   alias BrandoAdmin.Components.Form.SlugHook
   alias Ecto.Changeset
 
-  # Anyone but a superuser, for a writer that has asked who the actor is
-  @not_superuser :not_superuser
-
   @doc """
-  `params` without the fields `user` may not change in `schema`'s `blueprint`
-  form. A locked input takes its value in `values` (`server_values/5`) when
+  `params` without the fields a user may not change in `schema`'s `blueprint`
+  form. `superuser?` answers for the user, with
+  `Brando.Authorization.Boundary.superuser?/1` when a save decides on it, as
+  in every function here that takes it. A locked input takes its value in `values` (`server_values/5`) when
   it differs from `entry`'s, or its default in `defaults` (`defaults/3`)
   while `entry`'s is empty, cast again.
   """
-  @spec lock(map() | nil, module(), struct() | nil, map() | atom(), {map(), map()}, struct()) :: map() | nil
-  def lock(params, schema, %Form{} = blueprint, user, {values, defaults}, entry) when is_map(params) do
-    params = drop(params, schema, blueprint, user)
-    Enum.reduce(locked_inputs(blueprint, user), params, &keep(&2, schema, &1, {values, defaults}, entry))
+  @spec lock(map() | nil, module(), struct() | nil, boolean(), {map(), map()}, struct()) :: map() | nil
+  def lock(params, schema, %Form{} = blueprint, superuser?, {values, defaults}, entry) when is_map(params) do
+    params = drop(params, schema, blueprint, superuser?)
+    Enum.reduce(locked_inputs(blueprint, superuser?), params, &keep(&2, schema, &1, {values, defaults}, entry))
   end
 
-  def lock(params, _schema, _blueprint, _user, _values, _entry), do: params
+  def lock(params, _schema, _blueprint, _superuser?, _values, _entry), do: params
 
   @doc """
-  `params` (after `lock/6`) with a slug for each of `user`'s locked `:slug`
+  `params` (after `lock/6`) with a slug for each locked `:slug`
   inputs that `changeset`, cast from them, leaves empty: generated from its
   `source:` fields in `changeset` as the browser's Slug hook generates one,
   with its `prefix:` and `camel_case:`. The Slug hook fills in an empty slug
   only, so a saved entry's slug stays its URL. Cast again when it differs.
   """
-  @spec derive_slugs(map() | nil, Changeset.t(), module(), struct() | nil, map() | atom()) :: map() | nil
-  def derive_slugs(params, %Changeset{} = changeset, schema, %Form{} = blueprint, user) when is_map(params) do
-    for %{type: :slug, name: name, opts: opts} <- locked_inputs(blueprint, user),
+  @spec derive_slugs(map() | nil, Changeset.t(), module(), struct() | nil, boolean()) :: map() | nil
+  def derive_slugs(params, %Changeset{} = changeset, schema, %Form{} = blueprint, superuser?) when is_map(params) do
+    for %{type: :slug, name: name, opts: opts} <- locked_inputs(blueprint, superuser?),
         is_list(opts) and opts[:source] != nil,
         key = key(schema, name),
         key != nil,
@@ -73,7 +72,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         do: (params -> Map.put(params, to_string(key), slug))
   end
 
-  def derive_slugs(params, _changeset, _schema, _blueprint, _user), do: params
+  def derive_slugs(params, _changeset, _schema, _blueprint, _superuser?), do: params
 
   # As `assets/src/hooks/Slug`: the sources' values joined with `-`, then
   # slugified, and the prefix in front of a slug that isn't empty
@@ -107,12 +106,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp blank?(value), do: value in [nil, ""]
 
   @doc """
-  The values `changeset`, which the server built, gives `user`'s locked
-  inputs where they differ from `entry`'s, by field: what `lock/6` keeps.
+  The values `changeset`, which the server built, gives the locked inputs
+  where they differ from `entry`'s, by field: what `lock/6` keeps.
   """
-  @spec server_values(Changeset.t(), module(), struct() | nil, map() | atom(), struct()) :: map()
-  def server_values(%Changeset{} = changeset, schema, %Form{} = blueprint, user, entry) do
-    for input <- locked_inputs(blueprint, user),
+  @spec server_values(Changeset.t(), module(), struct() | nil, boolean(), struct()) :: map()
+  def server_values(%Changeset{} = changeset, schema, %Form{} = blueprint, superuser?, entry) do
+    for input <- locked_inputs(blueprint, superuser?),
         key = key(schema, input.name),
         key != nil,
         value <- [Changeset.get_field(changeset, key)],
@@ -121,12 +120,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         do: {key, value}
   end
 
-  def server_values(_changeset, _schema, _blueprint, _user, _entry), do: %{}
+  def server_values(_changeset, _schema, _blueprint, _superuser?, _entry), do: %{}
 
-  @doc "The `default:` of each of `user`'s locked inputs that has one, resolved, by field."
-  @spec defaults(module(), struct() | nil, map() | atom()) :: map()
-  def defaults(schema, %Form{} = blueprint, user) do
-    for %{opts: opts} = input <- locked_inputs(blueprint, user),
+  @doc "The `default:` of each locked input that has one, resolved, by field."
+  @spec defaults(module(), struct() | nil, boolean()) :: map()
+  def defaults(schema, %Form{} = blueprint, superuser?) do
+    for %{opts: opts} = input <- locked_inputs(blueprint, superuser?),
         is_list(opts) and Keyword.has_key?(opts, :default),
         key = key(schema, input.name),
         key != nil,
@@ -134,15 +133,15 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         do: {key, resolve(Keyword.get(opts, :default))}
   end
 
-  def defaults(_schema, _blueprint, _user), do: %{}
+  def defaults(_schema, _blueprint, _superuser?), do: %{}
 
   defp resolve(default) when is_function(default, 0), do: default.()
   defp resolve(default), do: default
 
   @doc "The params keys `drop/4` takes out: the field names, and a media input's foreign key."
-  @spec keys(module(), struct() | nil, map() | atom()) :: [atom()]
-  def keys(schema, %Form{} = blueprint, user), do: params_for(schema, fields(schema, blueprint, user))
-  def keys(_schema, _blueprint, _user), do: []
+  @spec keys(module(), struct() | nil, boolean()) :: [atom()]
+  def keys(schema, %Form{} = blueprint, superuser?), do: params_for(schema, fields(schema, blueprint, superuser?))
+  def keys(_schema, _blueprint, _superuser?), do: []
 
   @doc """
   The params keys a writer past the form holds for anyone but a superuser:
@@ -151,15 +150,15 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   also those that form locks, whichever form offers them.
   """
   @spec held_keys(module(), struct() | nil) :: [atom()]
-  def held_keys(schema, %Form{} = form), do: Enum.uniq(keys(schema, form, @not_superuser) ++ held_keys(schema, nil))
+  def held_keys(schema, %Form{} = form), do: Enum.uniq(keys(schema, form, false) ++ held_keys(schema, nil))
 
   def held_keys(schema, nil) do
     forms = forms(schema)
-    locked = Enum.flat_map(forms, &fields(schema, &1, @not_superuser))
+    locked = Enum.flat_map(forms, &fields(schema, &1, false))
 
     offered =
       for form <- forms,
-          held = fields(schema, form, @not_superuser),
+          held = fields(schema, form, false),
           %{name: name} <- inputs(form),
           name not in held,
           do: name
@@ -177,7 +176,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
     defaults =
       for form <- forms(schema),
-          {key, value} <- defaults(schema, form, @not_superuser),
+          {key, value} <- defaults(schema, form, false),
           key in held,
           is_nil(Map.get(entry, key)),
           into: %{},
@@ -193,7 +192,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   """
   @spec derive_held_slugs(map(), Changeset.t(), module()) :: map()
   def derive_held_slugs(params, %Changeset{} = changeset, schema) do
-    Enum.reduce(forms(schema), params, &derive_slugs(&2, changeset, schema, &1, @not_superuser))
+    Enum.reduce(forms(schema), params, &derive_slugs(&2, changeset, schema, &1, false))
   end
 
   @doc """
@@ -216,19 +215,19 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     if Code.ensure_loaded?(schema) and function_exported?(schema, :__forms__, 0), do: schema.__forms__(), else: []
   end
 
-  @doc "`params` without the fields `user` may not change in `schema`'s `blueprint` form."
-  @spec drop(map() | nil, module(), struct() | nil, map() | atom()) :: map() | nil
-  def drop(params, schema, %Form{} = blueprint, user) when is_map(params),
-    do: Map.drop(params, schema |> keys(blueprint, user) |> Enum.map(&to_string/1))
+  @doc "`params` without the fields a user may not change in `schema`'s `blueprint` form."
+  @spec drop(map() | nil, module(), struct() | nil, boolean()) :: map() | nil
+  def drop(params, schema, %Form{} = blueprint, superuser?) when is_map(params),
+    do: Map.drop(params, schema |> keys(blueprint, superuser?) |> Enum.map(&to_string/1))
 
-  def drop(params, _schema, _blueprint, _user), do: params
+  def drop(params, _schema, _blueprint, _superuser?), do: params
 
   @doc "The field names `drop/4` takes out."
-  @spec fields(module(), struct(), map() | atom()) :: [atom()]
-  def fields(schema, %Form{} = blueprint, user) do
+  @spec fields(module(), struct(), boolean()) :: [atom()]
+  def fields(schema, %Form{} = blueprint, superuser?) do
     inputs = for %{name: name} <- inputs(blueprint), do: name
     derived = Creator.derived(schema) -- inputs
-    Enum.uniq(derived ++ Enum.map(locked_inputs(blueprint, user), & &1.name))
+    Enum.uniq(derived ++ Enum.map(locked_inputs(blueprint, superuser?), & &1.name))
   end
 
   # The top-level inputs and subforms of every fieldset, with the fieldset's
@@ -239,24 +238,19 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  defp locked_inputs(blueprint, user) do
-    superuser? = superuser?(user)
-
+  defp locked_inputs(blueprint, superuser?) do
     for input <- inputs(blueprint),
-        (input.superuser_fieldset and not superuser?) or locked_for?(input, superuser?),
+        (input.superuser_fieldset and not superuser?) or locked_input?(input, superuser?),
         do: input
   end
 
   @doc """
-  Whether `user` may not change top-level `input` by its own `readonly:` and
+  Whether a user may not change top-level `input` by its own `readonly:` and
   `disabled:` options: what the form renders locked. A superuser fieldset
   is not rendered for anyone else, so it is not asked here.
   """
-  @spec locked_input?(map(), map() | atom()) :: boolean()
-  def locked_input?(input, user), do: locked_for?(input, superuser?(user))
-
-  defp locked_for?(input, superuser?),
-    do: locked?(Map.get(input, :opts), superuser?)
+  @spec locked_input?(map(), boolean()) :: boolean()
+  def locked_input?(input, superuser?), do: locked?(Map.get(input, :opts), superuser?)
 
   defp locked?(opts, superuser?) when is_list(opts) do
     Enum.any?([:readonly, :disabled], fn key ->
@@ -310,7 +304,4 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       end
     end)
   end
-
-  defp superuser?(%{role: :superuser}), do: true
-  defp superuser?(_user), do: false
 end

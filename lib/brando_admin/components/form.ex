@@ -2609,8 +2609,14 @@ defmodule BrandoAdmin.Components.Form do
   defp refused_relation?(_socket, _path, _relation), do: false
 
   # The fields and foreign keys of the user's locked inputs
-  defp locked_keys(%{assigns: assigns}),
-    do: LockedFields.keys(assigns[:schema], assigns[:form_blueprint], assigns[:current_user])
+  defp locked_keys(%{assigns: assigns} = socket),
+    do: LockedFields.keys(assigns[:schema], assigns[:form_blueprint], superuser?(socket))
+
+  # Whether the editor is a superuser as the form shows it (no read: the
+  # view's authorization, which an `{:authorization_changed, _}` refreshes
+  # before `"recheck_reads"` draws the fields again). A save decides on
+  # `Boundary.superuser?/1` (`cast_entry_params/4`).
+  defp superuser?(socket), do: BrandoAdmin.Authorization.superuser?(socket.assigns.current_user)
 
   # The values the server put in the form for its locked inputs where they
   # differ from the entry (`LockedFields.server_values/5`): a new entry's
@@ -2622,16 +2628,18 @@ defmodule BrandoAdmin.Components.Form do
   defp locked_values(socket), do: socket.assigns[:locked_values] || {%{}, %{}}
 
   defp put_locked_values(socket, changeset) do
-    %{schema: schema, current_user: user, entry: entry} = socket.assigns
+    %{schema: schema, entry: entry} = socket.assigns
     {values, defaults} = locked_values(socket)
-    server = LockedFields.server_values(changeset, schema, socket.assigns[:form_blueprint], user, entry || struct(schema))
+    blueprint = socket.assigns[:form_blueprint]
+    server = LockedFields.server_values(changeset, schema, blueprint, superuser?(socket), entry || struct(schema))
     assign(socket, :locked_values, {Map.merge(values, server), defaults})
   end
 
   # A new entry's default params stay its values
   defp reset_locked_values(socket) do
     %{schema: schema, current_user: user} = socket.assigns
-    socket = assign(socket, :locked_values, {%{}, LockedFields.defaults(schema, socket.assigns[:form_blueprint], user)})
+    defaults = LockedFields.defaults(schema, socket.assigns[:form_blueprint], superuser?(socket))
+    socket = assign(socket, :locked_values, {%{}, defaults})
 
     case socket.assigns do
       %{entry: %{id: nil} = entry, default_params: params} when is_map(params) and map_size(params) > 0 ->
@@ -2658,14 +2666,18 @@ defmodule BrandoAdmin.Components.Form do
 
   defp pending_rows(socket), do: socket.assigns[:pending_rows] || %{}
 
-  defp cast_entry_params(socket, entry, params, stale),
-    do: socket |> cast_entry_edit(entry, params, nil, stale) |> elem(0)
+  # A save decides on the editor's superuser standing as stored now
+  defp cast_entry_params(socket, entry, params, stale) do
+    superuser? = Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
+    socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
+  end
 
   # The one place entry params become a changeset (validate, commit_tiptap,
   # recover_form and both save paths, which go through `cast_entry_params/4`).
   # Also returns the fields whose value was kept over the browser's old form,
   # sent before another editor's change reached it (`drop_echoes/4`).
-  # Fields the user may not change (`LockedFields`) are taken out first.
+  # Fields the user may not change (`LockedFields`, by `superuser?`) are
+  # taken out first.
   # `target` is the entry field the event names. The relations in `stale`
   # stay as the form has them: the browser sent the rows it showed before
   # another editor's save replaced them (`stale_relations/2`), so their
@@ -2676,7 +2688,7 @@ defmodule BrandoAdmin.Components.Form do
   # from the form (another editor's, which entered it with no cast) is
   # checked too.
   @decorate span("brando.form.cast", schema: [:socket, :assigns, :schema], entry_id: [:entry, :id])
-  defp cast_entry_edit(socket, entry, params, target, stale) do
+  defp cast_entry_edit(socket, entry, params, target, stale, superuser?) do
     %{schema: schema, current_user: current_user} = socket.assigns
     blueprint = socket.assigns[:form_blueprint]
     owned = owned_assets(socket)
@@ -2684,13 +2696,13 @@ defmodule BrandoAdmin.Components.Form do
 
     params =
       params
-      |> LockedFields.lock(schema, blueprint, current_user, locked_values(socket), entry)
+      |> LockedFields.lock(schema, blueprint, superuser?, locked_values(socket), entry)
       |> PendingRows.drop(schema, stale)
       |> owned_params(owned, current)
 
     entry
     |> schema.changeset(params, current_user)
-    |> derive_locked_slugs(entry, params, socket)
+    |> derive_locked_slugs(entry, params, socket, superuser?)
     |> reapply_owned_assets(owned, current)
     |> drop_echoes(current, replaced_values(socket), target)
     |> keep_fields(current, stale)
@@ -2712,10 +2724,10 @@ defmodule BrandoAdmin.Components.Form do
 
   # A locked slug left empty is generated from its source, which the cast
   # has, and cast with the rest (`LockedFields.derive_slugs/5`)
-  defp derive_locked_slugs(changeset, entry, params, socket) do
+  defp derive_locked_slugs(changeset, entry, params, socket, superuser?) do
     %{schema: schema, current_user: current_user} = socket.assigns
 
-    case LockedFields.derive_slugs(params, changeset, schema, socket.assigns[:form_blueprint], current_user) do
+    case LockedFields.derive_slugs(params, changeset, schema, socket.assigns[:form_blueprint], superuser?) do
       ^params -> changeset
       params -> schema.changeset(entry, params, current_user)
     end
@@ -9094,11 +9106,11 @@ defmodule BrandoAdmin.Components.Form do
       |> Enum.reduce(changeset, &delete_change(&2, &1))
       |> then(&Enum.reduce(server, &1, fn {key, value}, changeset -> put_change(changeset, key, value) end))
 
-    %{schema: schema, current_user: user, form_blueprint: blueprint} = socket.assigns
+    %{schema: schema, form_blueprint: blueprint} = socket.assigns
 
     changeset =
       %{}
-      |> LockedFields.derive_slugs(changeset, schema, blueprint, user)
+      |> LockedFields.derive_slugs(changeset, schema, blueprint, superuser?(socket))
       |> Enum.reduce(changeset, fn {key, slug}, changeset ->
         put_change(changeset, String.to_existing_atom(key), slug)
       end)
@@ -11659,7 +11671,7 @@ defmodule BrandoAdmin.Components.Form do
     listed_rows = Map.drop(listed_rows, stale)
     entry_or_default = entry || struct(schema)
 
-    {changeset, echoed} = cast_entry_edit(socket, entry_or_default, entry_params, target, stale)
+    {changeset, echoed} = cast_entry_edit(socket, entry_or_default, entry_params, target, stale, superuser?(socket))
     changeset = Map.put(changeset, :action, :validate)
 
     edit = %{previous: previous, echoed: echoed, target: target, params: params, entry_params: entry_params}

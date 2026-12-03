@@ -54,13 +54,14 @@ defmodule BrandoAdmin.Components.Form.FieldActions do
   @doc """
   Whether an input's options make it read-only or disabled for `user`:
   `true`, or `:unless_superuser` for anyone else. Actions are neither offered
-  nor run nor accepted on such an input.
+  nor run nor accepted on such an input: exactly those the form shows locked
+  (`BrandoAdmin.Authorization.superuser?/1`).
   """
   def locked?(opts, user) do
     Enum.any?([:readonly, :disabled], fn key ->
       case Keyword.get(opts || [], key) do
         true -> true
-        :unless_superuser -> not match?(%{role: :superuser}, user)
+        :unless_superuser -> not BrandoAdmin.Authorization.superuser?(user)
         _ -> false
       end
     end)

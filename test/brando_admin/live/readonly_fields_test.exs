@@ -259,49 +259,49 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
       entry = %Article{year: 2020}
       none = {%{}, %{}}
 
-      assert LockedFields.lock(params, Article, blueprint, %Brando.Users.User{role: :superuser}, none, entry) ==
+      assert LockedFields.lock(params, Article, blueprint, true, none, entry) ==
                %{"title" => "T"}
 
       # A slug in a superuser fieldset is locked for anyone else
       params = Map.put(params, "language", "x")
 
-      assert LockedFields.lock(params, Article, blueprint, %Brando.Users.User{role: :superuser}, none, entry) ==
+      assert LockedFields.lock(params, Article, blueprint, true, none, entry) ==
                %{"title" => "T", "language" => "x"}
 
-      assert LockedFields.lock(params, Article, blueprint, %Brando.Users.User{role: :editor}, none, entry) ==
+      assert LockedFields.lock(params, Article, blueprint, false, none, entry) ==
                %{"title" => "T"}
     end
 
     test "puts back the server's value, and a default while the entry's is empty", %{blueprint: blueprint} do
-      user = %Brando.Users.User{role: :superuser}
+      superuser? = true
       changeset = Ecto.Changeset.change(%Article{}, subtitle: "Set", cover_id: 7, title: "Not locked")
-      values = LockedFields.server_values(changeset, Article, blueprint, user, %Article{})
+      values = LockedFields.server_values(changeset, Article, blueprint, superuser?, %Article{})
       assert values == %{subtitle: "Set", cover_id: 7}
-      defaults = LockedFields.defaults(Article, blueprint, user)
+      defaults = LockedFields.defaults(Article, blueprint, superuser?)
       assert defaults == %{year: 2024}
 
-      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, user, {values, defaults}, %Article{}) ==
+      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, superuser?, {values, defaults}, %Article{}) ==
                %{"subtitle" => "Set", "year" => 2024, "cover_id" => 7}
 
       # Once the entry has them, there is nothing to put back
       saved = %Article{subtitle: "Set", cover_id: 7, year: 2020}
-      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, user, {values, defaults}, saved) == %{}
+      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, superuser?, {values, defaults}, saved) == %{}
     end
 
     test "keeps a server value that is false or nil", %{blueprint: blueprint} do
-      user = %Brando.Users.User{role: :superuser}
+      superuser? = true
       stored = %Article{subtitle: "Stored", year: 2024}
       changeset = Ecto.Changeset.change(stored, subtitle: nil)
-      values = LockedFields.server_values(changeset, Article, blueprint, user, stored)
+      values = LockedFields.server_values(changeset, Article, blueprint, superuser?, stored)
 
-      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, user, {values, %{}}, stored) ==
+      assert LockedFields.lock(%{"subtitle" => "x"}, Article, blueprint, superuser?, {values, %{}}, stored) ==
                %{"subtitle" => nil}
     end
   end
 
   describe "LockedFields.derive_slugs/5" do
     setup do
-      editor = %Brando.Users.User{role: :editor}
+      editor = false
 
       blueprint = fn opts ->
         fields = [%Forms.Input{name: :title, type: :text}, %Forms.Input{name: :slug, type: :slug, opts: opts}]
@@ -391,7 +391,7 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
       params = %{"title" => "New"}
       changeset = Ecto.Changeset.cast(%Article{}, params, [:title])
 
-      assert LockedFields.derive_slugs(params, changeset, Article, blueprint, %{editor | role: :superuser}) == params
+      assert LockedFields.derive_slugs(params, changeset, Article, blueprint, true) == params
 
       assert LockedFields.derive_slugs(params, changeset, Article, blueprint, editor) == %{
                "title" => "New",

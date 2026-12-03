@@ -521,6 +521,29 @@ defmodule Brando.SyncTest.Article do
       end
     end
 
+    # A superuser's fieldset and inputs locked for anyone else
+    # (SuperuserChecksTest): who is a superuser follows the mode, the
+    # Superuser group's members with groups
+    form :superuser_checks do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+
+          input :subtitle, :textarea,
+            readonly: :unless_superuser,
+            ai_actions: [shorten: [prompt: "Shorten the subtitle.", from: :subtitle]]
+
+          input :featured, :toggle, disabled: :unless_superuser
+        end
+
+        fieldset do
+          superuser true
+          input :year, :number
+        end
+      end
+    end
+
     # Locked for anyone but a superuser
     form :superuser_media do
       tab "Content" do

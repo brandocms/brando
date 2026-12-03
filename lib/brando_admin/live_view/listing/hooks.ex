@@ -495,13 +495,19 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
     end
   end
 
+  # The event check asks `:publish` of the listing's schema; the entry is
+  # asked here, as the row asks it before offering the action
   defp handle_listing_event("rerender_entry", %{"id" => entry_id}, socket, schema) do
-    case Brando.Content.Blocks.render_entry(schema, entry_id) do
-      {:ok, _entry} ->
-        send(self(), {:toast, gettext("Entry re-rendered")})
+    singular = schema.__naming__().singular
+    context = schema.__modules__().context
 
-      {:error, _} ->
-        send(self(), {:toast, gettext("Error re-rendering entry")})
+    with {:ok, entry} <- apply(context, :"get_#{singular}", [entry_id]),
+         :ok <- Brando.Authorization.Boundary.authorize(socket.assigns.current_user, :publish, entry),
+         {:ok, _entry} <- Brando.Content.Blocks.render_entry(schema, entry.id) do
+      send(self(), {:toast, gettext("Entry re-rendered")})
+    else
+      {:error, :forbidden} -> send(self(), {:toast, gettext("You do not have permission to do this.")})
+      {:error, _} -> send(self(), {:toast, gettext("Error re-rendering entry")})
     end
 
     {:halt, socket}
