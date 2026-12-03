@@ -276,25 +276,18 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   defp row_relation(schema, name) do
     case schema.__schema__(:association, name) do
-      %Ecto.Association.Has{cardinality: cardinality, related: related} ->
-        {cardinality, related}
-
-      nil ->
-        case schema.__schema__(:embed, name) do
-          %{cardinality: :one, related: related} ->
-            {:one, related}
-
-          %{cardinality: :many, related: related} ->
-            if related.__schema__(:primary_key) == [], do: :unmatched, else: {:many, related}
-
-          nil ->
-            :none
-        end
-
-      _other ->
-        :none
+      %Ecto.Association.Has{cardinality: cardinality, related: related} -> {cardinality, related}
+      nil -> embed_relation(schema.__schema__(:embed, name))
+      _other -> :none
     end
   end
+
+  defp embed_relation(%{cardinality: :one, related: related}), do: {:one, related}
+
+  defp embed_relation(%{cardinality: :many, related: related}),
+    do: if(related.__schema__(:primary_key) == [], do: :unmatched, else: {:many, related})
+
+  defp embed_relation(nil), do: :none
 
   defp lock_subform_rows(%{subform: %{name: name}} = locked, changeset) do
     case Map.fetch(changeset.changes, name) do
