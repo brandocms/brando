@@ -223,7 +223,11 @@ brando.gen.agents` adds them without an upgrade), and adds `{:req_llm, "~> 1.29"
 `mix.exs` when the application's config sets AI up (`config :brando, Brando.AI`
 models, providers, keys or prompts, an Assistant model, or keys under
 `config :req_llm`) and it has no `req_llm` of its own: Brando's AI features
-need it, and Brando does not bring it in. It adds `use Brando.SoftDelete.Repo`
+need it, and Brando does not bring it in. It makes `lazy_html` a dependency for
+every environment (dropping the `only: :test` `mix phx.new` writes), and writes
+the installer's `config :my_app, hmr: false` to `config/config.exs` (with
+`hmr: true` in `config/dev.exs`) when `config.exs` sets no `hmr`, so only
+development loads the site's assets from the Vite dev server. It adds `use Brando.SoftDelete.Repo`
 to Brando's Repo (the one `config :brando, repo_module:` names, or the only
 one) when it lacks it, which every delete needs, or says which line to add
 when it cannot tell which Repo is Brando's, and when the application's
