@@ -19,6 +19,8 @@ defmodule Brando.Test.PresetGroupsTest do
 
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn -> Repo.delete_all(from(g in Group, where: g.id not in ^before)) end)
+      # Registry.create_site/1 caches the sites these tests make for the whole node
+      Brando.Tenant.Cache.clear()
     end)
 
     :ok
@@ -123,6 +125,10 @@ defmodule Brando.Test.PresetGroupsTest do
 
         assert [%Group{site_id: site_id, preset: :editor}] = member_groups(user)
         assert site_id == site.id
+
+        Repo.delete_all(from(m in Membership, where: m.user_id == ^user.id))
+        assert {:ok, _} = Migration.run()
+        assert member_groups(user) == []
       end
 
       put_test_env(:site_key, "single-missing")

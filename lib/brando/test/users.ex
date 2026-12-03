@@ -89,8 +89,8 @@ defmodule Brando.Test.Users do
 
   It runs outside the SQL sandbox, in one transaction. A role user then
   joins a committed group without the authorization lock, so the tests that
-  make one run concurrently. Without it, each such test takes the lock and
-  holds it until it ends.
+  make one run concurrently. While a preset is missing, each such test
+  creates it, takes the lock and holds it until it ends.
   """
   @spec seed_preset_groups() :: :ok
   def seed_preset_groups do

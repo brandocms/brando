@@ -260,9 +260,10 @@ standalone scope, or of every site in the test database with
 the defaults, so a preset kept in the test database from an earlier run has
 the permissions of a Blueprint added since. A role user then joins a
 committed group without the lock, and the tests that make one run
-concurrently. Without the line, each test that makes a role user holds the
-lock until it ends, and in groups mode those tests run one at a time,
-`async: true` or not.
+concurrently. While a preset is missing from the test database, as it is
+before the line's first run, each test that makes a role user creates it and
+holds the lock until it ends, and in groups mode those tests run one at a
+time, `async: true` or not.
 
 A site a test makes itself (with several sites, or a single site inserted in
 the test) has no committed presets: the first role user of that test creates
