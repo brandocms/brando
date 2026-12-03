@@ -103,6 +103,34 @@ defmodule E2eProject.Projects.Client do
       end
     end
 
+    # The status drawn as plain radios, in the body and in each row, outside
+    # the entry layout (radio-error.spec.js). New clients and their rows
+    # start without a status. Opened at /admin/projects/clients/create/radio-status
+    # and /admin/projects/clients/update/:id/radio-status.
+    form :radio_status do
+      tab gettext("Content") do
+        fieldset do
+          size :half
+          input :status, :radios, label: "Status", options: &__MODULE__.status_options/2
+          input :name, :text, label: t("Name")
+        end
+
+        fieldset do
+          size :full
+
+          inputs_for :inline_rows do
+            label "Rows"
+            style :inline
+            cardinality :many
+            default %{title: "New row"}
+
+            input :status, :radios, label: "Status", options: &__MODULE__.status_options/2
+            input :title, :text, label: "Title"
+          end
+        end
+      end
+    end
+
     # The same persisted rows through the transformer state/save path.
     form :transformer do
       tab gettext("Content") do
@@ -208,6 +236,10 @@ defmodule E2eProject.Projects.Client do
       %{label: "Exhibition", value: "exhibition"},
       %{label: "Party", value: "party"}
     ]
+  end
+
+  def status_options(_form, _opts) do
+    [%{label: "Draft", value: "draft"}, %{label: "Published", value: "published"}]
   end
 
   def size_options(_form, _opts) do

@@ -1,0 +1,1 @@
+- A required radio group with nothing chosen is marked with its error after a failed save, as other fields are, until a choice is made.

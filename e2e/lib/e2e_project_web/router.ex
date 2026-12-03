@@ -105,6 +105,8 @@ defmodule E2eProjectWeb.Router do
       live "/clients/transformer/:entry_id", ClientTransformerFormLive, :update
       live "/clients/related_rows/:entry_id", ClientRelatedRowsFormLive, :update
       live "/clients/create/unset-status", ClientUnsetStatusFormLive, :create
+      live "/clients/create/radio-status", ClientRadioStatusFormLive, :create
+      live "/clients/update/:entry_id/radio-status", ClientRadioStatusFormLive, :update
       live "/categories", CategoryListLive
       live "/categories/create", CategoryFormLive, :create
       live "/categories/create/unset-status", CategoryUnsetStatusFormLive, :create
