@@ -1,0 +1,1 @@
+- `mix brando.doctor` warns when the site would load its assets from the Vite dev server under `:test`, `:e2e` or `:staging`.

@@ -2277,6 +2277,20 @@ has the fixes.
   part is left out for an environment whose configuration already sets
   `Brando.Crypto`'s secret. `mix brando.upgrade` does the same on every
   version change;
+- makes `lazy_html` a dependency for every environment: it drops the
+  `only: :test` from the line `mix phx.new` writes, or adds
+  `{:lazy_html, "~> 0.1.13"}` when `mix.exs` has none, as
+  `mix brando.install`, `mix brando.upgrade` and `scripts/prepare_055_deps.exs`
+  do. Without it the application stops at boot;
+- adds `config :my_app, hmr: false` to `config/config.exs` when it sets no
+  `hmr` for the application, and then `config :my_app, hmr: true` to
+  `config/dev.exs` when that sets none, as `mix brando.install` writes them.
+  Without `hmr: false`, every environment but production loads the site's
+  assets from the Vite dev server, `:test`, `:e2e` and `:staging` included.
+  An `hmr` in `config.exs` is left as it is, and so is every other file.
+  `mix brando.upgrade` does the same on every version change, and
+  `mix brando.doctor` warns while `:test`, `:e2e` or `:staging` gets no
+  `hmr: false`;
 - defaults an unconfigured Swoosh API client to `Swoosh.ApiClient.Req` and
   pins declared `phoenix_live_view` dependencies in `assets/**/package.json`
   to the loaded server version;

@@ -6,6 +6,8 @@ if Code.ensure_loaded?(Igniter) do
     use Igniter.Mix.Task
 
     alias Mix.Brando.Igniter.Assets
+    alias Mix.Brando.Igniter.HMRDefault
+    alias Mix.Brando.Igniter.LazyHTMLDependency
     alias Mix.Brando.Igniter.Mailer
     alias Mix.Brando.Igniter.PersistIdentifiers
     alias Mix.Brando.Igniter.SoftDeleteRepo
@@ -37,7 +39,10 @@ if Code.ensure_loaded?(Igniter) do
     `use Brando.SoftDelete.Repo` to Brando's Repo (`--repo MyApp.Repo`, else
     `config :brando, repo_module:`, else the application's only one) without
     it, has `Brando.Crypto` read the site's encryption secret from
-    `BRANDO_ENCRYPTION_SECRET` when it configures none, gives Villain parsers
+    `BRANDO_ENCRYPTION_SECRET` when it configures none, makes `lazy_html` a
+    dependency for every environment, writes the installer's `hmr: false` to
+    `config/config.exs` (and `hmr: true` to `config/dev.exs`) when
+    `config.exs` sets no `hmr`, gives Villain parsers
     back the `use Phoenix.Component`, imports and aliases they relied on from
     `use Brando.Villain.Parser`, configures Req as
     Swoosh's API client, points Brando at the application's mailer (creating
@@ -154,6 +159,8 @@ if Code.ensure_loaded?(Igniter) do
       |> SourceUpgrade.start_endpoint_last()
       |> SoftDeleteRepo.plan(igniter.args.options[:repo])
       |> Mix.Brando.Igniter.EncryptionSecret.upgrade()
+      |> LazyHTMLDependency.plan()
+      |> HMRDefault.plan(Igniter.Project.Application.app_name(igniter))
       |> Mix.Brando.Igniter.Upgrade.prepare()
       |> add_notices()
       |> Assets.notice_native_europa()

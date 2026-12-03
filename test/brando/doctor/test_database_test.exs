@@ -91,7 +91,7 @@ defmodule Brando.Doctor.TestDatabaseTest do
     assert {:error, "no config/config.exs"} = TestDatabase.test_repo_config(project(%{}), :lett, Lett.Repo)
 
     broken = project(%{"config/config.exs" => "import Config\nraise \"boom\"\n"})
-    assert {:error, "could not read the test config: " <> _} = TestDatabase.test_repo_config(broken, :lett, Lett.Repo)
+    assert {:error, "could not read the :test config: " <> _} = TestDatabase.test_repo_config(broken, :lett, Lett.Repo)
   end
 
   test "runs in development only" do

@@ -847,7 +847,12 @@ the same when it finishes, and writes no CSS.
 In development the installer sets `config :my_app, hmr: true` in
 `config/dev.exs`: the admin loads its assets from a Vite dev server for
 `assets/backend` on port 3333, and the site from one for `assets/frontend` on
-port 3000. The installer adds two endpoint watchers to `config/dev.exs`, so
+port 3000. Every other environment gets `config :my_app, hmr: false` from
+`config/config.exs` and loads the assets `pnpm build` writes to
+`priv/static`. Without that default, the site loads its assets from the Vite dev
+server under `:test`, `:e2e` and `:staging` too, whatever answers on port
+3000; `mix brando.migrate55` and `mix brando.upgrade` add it to an
+application that has none, and `mix brando.doctor` warns until it is there. The installer adds two endpoint watchers to `config/dev.exs`, so
 `mix phx.server` starts both servers and stops them when it stops:
 
 ```elixir
