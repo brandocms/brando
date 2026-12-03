@@ -68,6 +68,7 @@ defmodule Brando.Test.FormsTest do
   test "names a field the blueprint does not have", %{conn: conn, current_user: user} do
     {view, _html} = open_form(conn, insert_entry(Article, %{}, user: user))
     assert_raise ArgumentError, ~r/has no field :headline/, fn -> fill_form(view, Article, headline: "x") end
+    assert_raise ArgumentError, ~r/has no field :parnet_id/, fn -> fill_form(view, Article, parnet_id: 1) end
   end
 
   describe "a form without a block field" do
@@ -102,8 +103,10 @@ defmodule Brando.Test.FormsTest do
       parent = insert_entry(Article, %{title: "Parent"}, user: user)
       {view, _html} = open_form(conn, Event)
 
-      html = fill_form(view, Event, parent: parent.id)
-      assert html =~ ~r/<input[^>]*name="event\[parent_id\]"[^>]*value="#{parent.id}"/
+      for name <- [:parent, :parent_id] do
+        html = fill_form(view, Event, [{name, parent.id}])
+        assert html =~ ~r/<input[^>]*name="event\[parent_id\]"[^>]*value="#{parent.id}"/
+      end
     end
   end
 

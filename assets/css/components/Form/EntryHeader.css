@@ -170,6 +170,12 @@
   font-size: var(--brando-text-sm);
 }
 
+/* Without an error it would still be a flex item and add the wrapper's gap
+   after the pill. */
+.entry-status > .field-errors:not(:has(.field-error)) {
+  display: none;
+}
+
 /* The choices, in the top layer (`Brando.FloatingDropdown` places them). */
 .entry-status-options {
   position: fixed;

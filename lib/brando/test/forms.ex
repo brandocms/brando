@@ -103,9 +103,17 @@ defmodule Brando.Test.Forms do
       Attributes.__attribute__(schema, name) -> to_string(name)
       relation = Relations.__relation__(schema, name) -> relation_key(relation)
       Assets.__asset__(schema, name) -> "#{name}_id"
-      String.ends_with?(to_string(name), "_id") -> to_string(name)
+      foreign_key?(schema, name) -> to_string(name)
       true -> raise ArgumentError, "#{inspect(schema)} has no field #{inspect(name)}"
     end
+  end
+
+  # `client_id` for the `belongs_to` relation or the asset `client`
+  defp foreign_key?(schema, name) do
+    belongs_to = for %{type: :belongs_to, name: relation} <- Relations.__relations__(schema), do: relation
+    assets = for %{name: asset} <- Assets.__assets__(schema), do: asset
+
+    Enum.any?(belongs_to ++ assets, &("#{&1}_id" == to_string(name)))
   end
 
   defp relation_key(%{type: :belongs_to, name: name}), do: "#{name}_id"
