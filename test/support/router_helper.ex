@@ -767,6 +767,14 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/update/:entry_id/superuser_items", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_items
     live "/articles/update/:entry_id/superuser_checks", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_checks
     live "/articles/update/:entry_id/partial", BrandoAdmin.SyncTest.ArticleMediaFormLive, :partial
+    live "/articles/create/locked_rows", BrandoAdmin.SyncTest.ArticleMediaFormLive, :locked_rows
+    live "/articles/update/:entry_id/locked_rows", BrandoAdmin.SyncTest.ArticleMediaFormLive, :locked_rows
+    live "/articles/update/:entry_id/superuser_rows", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_rows
+
+    live "/articles/update/:entry_id/transformer_locked_items",
+         BrandoAdmin.SyncTest.ArticleMediaFormLive,
+         :transformer_locked_items
+
     live "/articles/update/:entry_id/rich_quotes", BrandoAdmin.SyncTest.ArticleMediaFormLive, :rich_quotes
     live "/articles/update/:entry_id/quote_listing", BrandoAdmin.SyncTest.ArticleMediaFormLive, :quote_listing
     live "/articles/update/:entry_id/entries", BrandoAdmin.SyncTest.ArticleMediaFormLive, :entries

@@ -2580,7 +2580,9 @@ defmodule BrandoAdmin.Components.Form do
   # missed. No locked
   # field ships to the other editors (`pending_changes/1`). `key` is the
   # field (`:cover`), its foreign key (`:cover_id`) or a gallery's name.
-  # Nested (subform) fields are not locked.
+  # A locked input in a subform's row is not asked here: its writers write
+  # it, and the save puts back the value the server gives it
+  # (`lock_rows/3`).
   defp locked_field?(socket, [], key) when is_atom(key) or is_binary(key) do
     key = to_string(key)
     socket |> locked_keys() |> Enum.any?(&(Atom.to_string(&1) == key))
@@ -2615,7 +2617,7 @@ defmodule BrandoAdmin.Components.Form do
   # Whether the editor is a superuser as the form shows it (no read: the
   # view's authorization, which an `{:authorization_changed, _}` refreshes
   # before `"recheck_reads"` draws the fields again). A save decides on
-  # `Boundary.superuser?/1` (`cast_entry_params/4`).
+  # `Boundary.superuser?/1` (`save_superuser?/1`).
   defp superuser?(socket), do: BrandoAdmin.Authorization.superuser?(socket.assigns[:current_user])
 
   # The values the server put in the form for its locked inputs where they
@@ -2669,13 +2671,20 @@ defmodule BrandoAdmin.Components.Form do
   defp pending_rows(socket), do: socket.assigns[:pending_rows] || %{}
 
   # A save decides on the editor's superuser standing as stored now
-  defp cast_entry_params(socket, entry, params, stale) do
-    superuser? = Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
-    socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
-  end
+  # (`save_superuser?/1`), for the entry's fields and its rows'
+  defp cast_entry_params(socket, entry, params, stale, superuser?),
+    do: socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
+
+  defp save_superuser?(socket), do: Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
+
+  # What the form renders locked in a subform's rows, its save protects: on
+  # the changeset the save writes, once the transformers' rows are in it
+  # (`LockedFields.lock_rows/4`)
+  defp lock_rows(changeset, socket, superuser?),
+    do: LockedFields.lock_rows(changeset, socket.assigns.schema, socket.assigns[:form_blueprint], superuser?)
 
   # The one place entry params become a changeset (validate, commit_tiptap,
-  # recover_form and both save paths, which go through `cast_entry_params/4`).
+  # recover_form and both save paths, which go through `cast_entry_params/5`).
   # Also returns the fields whose value was kept over the browser's old form,
   # sent before another editor's change reached it (`drop_echoes/4`).
   # Fields the user may not change (`LockedFields`, by `superuser?`) are
@@ -6800,10 +6809,11 @@ defmodule BrandoAdmin.Components.Form do
       PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
 
     entry_or_default = entry || struct(schema)
+    superuser? = save_superuser?(socket)
 
     changeset =
       socket
-      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params))
+      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params), superuser?)
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
 
@@ -6821,6 +6831,7 @@ defmodule BrandoAdmin.Components.Form do
       block_changesets
       |> assoc_all_block_fields(changeset)
       |> then(&assoc_all_transformer_fields(&1, socket.assigns.transformer_changesets, socket.assigns.form_blueprint))
+      |> lock_rows(socket, superuser?)
       |> Brando.Trait.Creator.stamp_if_edited(schema, current_user)
 
     fence = Blocks.render_fence(new_changeset)
@@ -6900,13 +6911,15 @@ defmodule BrandoAdmin.Components.Form do
       PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
 
     entry_or_default = entry || struct(schema)
+    superuser? = save_superuser?(socket)
 
     changeset =
       socket
-      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params))
+      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params), superuser?)
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
       |> assoc_all_transformer_fields(socket.assigns.transformer_changesets, form_blueprint)
+      |> lock_rows(socket, superuser?)
 
     singular = schema.__naming__().singular
     context = schema.__modules__().context

@@ -556,6 +556,88 @@ defmodule Brando.SyncTest.Article do
       end
     end
 
+    # Locked inputs in a subform's rows (LockedRowsTest): a save keeps what
+    # the server gives them, the stored value or, in a new row, the
+    # subform's default row, the input's `default:` or a derived slug
+    form :locked_rows do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+        end
+
+        fieldset do
+          inputs_for :items do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+            input :link, :text, readonly: true, default: "https://example.com/default"
+            input :uid, :slug, source: :label, disabled: true
+            input :cover, :image, readonly: true
+          end
+
+          inputs_for :quotes do
+            cardinality :many
+            style :inline
+            default %{credit: "Desk"}
+
+            input :text, :text
+            input :credit, :text, readonly: true
+          end
+        end
+      end
+    end
+
+    # The same rows locked for anyone but a superuser (LockedRowsTest)
+    form :superuser_rows do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+        end
+
+        fieldset do
+          inputs_for :items do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+            input :link, :text, readonly: :unless_superuser
+          end
+
+          inputs_for :quotes do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :text, :text
+            input :credit, :text, disabled: :unless_superuser
+          end
+        end
+      end
+    end
+
+    # A locked input in a transformer's rows (LockedRowsTest)
+    form :transformer_locked_items do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+
+          inputs_for :items do
+            cardinality :many
+            style {:transformer, :cover}
+
+            input :label, :text
+            input :link, :text, readonly: true
+          end
+        end
+      end
+    end
+
     # A translatable subform only superusers may change (TranslationAIFillTest)
     form :superuser_items do
       tab "Content" do
@@ -777,6 +859,8 @@ defmodule Brando.SyncTest.ArticleQuote do
   attributes do
     attribute :uid, :string
     attribute :text, :string
+    # Locked in form `:locked_rows` (LockedRowsTest)
+    attribute :credit, :string
   end
 end
 
