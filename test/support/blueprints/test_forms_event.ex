@@ -72,6 +72,28 @@ defmodule Brando.TestForms.Event do
       end
     end
 
+    # The status drawn as plain radios, in the body and in a subform row,
+    # with `layout={:settings}`
+    form :radio_status do
+      tab "Content" do
+        fieldset do
+          input :status, :radios, options: &__MODULE__.status_options/2
+          input :title, :text
+          input :edited_at, :datetime
+
+          inputs_for :quotes do
+            label "Quotes"
+            style :inline
+            cardinality :many
+            default %{text: "New quote"}
+
+            input :status, :radios, options: &__MODULE__.status_options/2
+            input :text, :text
+          end
+        end
+      end
+    end
+
     # Leaves out the required date
     form :without_date do
       tab "Content" do
@@ -81,6 +103,10 @@ defmodule Brando.TestForms.Event do
         end
       end
     end
+  end
+
+  def status_options(_form, _opts) do
+    [%{label: "Draft", value: :draft}, %{label: "Published", value: :published}]
   end
 
   def parent_options(_form, _opts) do

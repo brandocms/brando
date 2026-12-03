@@ -518,7 +518,8 @@ defmodule BrandoAdmin.TestForms.EventFormLive do
   end
 end
 
-# A named form of the event: `:body_status` with `layout={:settings}`
+# The named forms of the event: `:body_status` and `:radio_status` with
+# `layout={:settings}`
 defmodule BrandoAdmin.TestForms.EventNamedFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TestForms.Event
@@ -531,7 +532,7 @@ defmodule BrandoAdmin.TestForms.EventNamedFormLive do
       module={Form}
       id="event_form"
       name={@live_action}
-      layout={if @live_action == :body_status, do: :settings, else: :entry}
+      layout={if @live_action in [:body_status, :radio_status], do: :settings, else: :entry}
       entry_id={@entry_id}
       current_user={@current_user}
       presences={@presences}
@@ -797,6 +798,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/events/create", BrandoAdmin.TestForms.EventFormLive, :create
     live "/events/update/:entry_id", BrandoAdmin.TestForms.EventFormLive, :update
     live "/events/create/body-status", BrandoAdmin.TestForms.EventNamedFormLive, :body_status
+    live "/events/create/radio-status", BrandoAdmin.TestForms.EventNamedFormLive, :radio_status
     live "/events/create/without-date", BrandoAdmin.TestForms.EventNamedFormLive, :without_date
     live "/shelves/update/:entry_id", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :default
     live "/shelves/update/:entry_id/title-only", BrandoAdmin.SavedElsewhereTest.ShelfFormLive, :title_only

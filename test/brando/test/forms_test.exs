@@ -181,6 +181,52 @@ defmodule Brando.Test.FormsTest do
     end
   end
 
+  describe "a required radio group" do
+    @tag :capture_log
+    test "shows its error after a save fails with nothing chosen, until one is chosen", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/radio-status")
+      refute has_element?(view, ~s([role="radiogroup"][aria-invalid]))
+
+      assert {:error, %{status: [_]}} = save_form(view, Event, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
+
+      assert has_element?(
+               view,
+               ~s([role="radiogroup"][aria-label="Status"][aria-invalid="true"][aria-describedby="event_status-instructions event_status-error"])
+             )
+
+      # Another field's edit leaves it marked
+      fill_form(view, Event, title: "Opening night")
+      assert %{status: [_]} = form_errors(view, Event)
+
+      fill_form(view, Event, status: :draft)
+      refute has_element?(view, ~s([role="radiogroup"][aria-invalid]))
+      assert form_errors(view, Event) == %{}
+    end
+
+    @tag :capture_log
+    test "in a subform row shows its error after a save fails with nothing chosen", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/radio-status")
+      view |> element(".add-entry-button") |> render_click()
+
+      refute has_element?(view, ~s([role="radiogroup"][aria-invalid]))
+
+      assert {:error, %{"quotes_0_status" => [_]}} =
+               save_form(view, Event, status: :draft, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
+
+      assert has_element?(
+               view,
+               ~s([role="radiogroup"][aria-invalid="true"][aria-describedby="event_quotes_0_status-instructions event_quotes_0_status-error"])
+             )
+    end
+
+    test "posts the choice it has ahead of its radios", %{conn: conn} do
+      {view, _html} = open_form(conn, Event, path: "/admin/events/create/radio-status")
+      fill_form(view, Event, status: :published)
+
+      assert has_element?(view, ~s(input[type="hidden"][name="event[status]"][value="published"]))
+    end
+  end
+
   describe "a field the form does not draw" do
     @tag :capture_log
     test "returns its error from a failed save, by its name", %{conn: conn} do

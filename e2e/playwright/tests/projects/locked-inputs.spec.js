@@ -127,8 +127,8 @@ test('every locked input type renders locked and takes no edit', async ({ page }
   await expect(confirmed.locator('input[type="checkbox"]')).toBeChecked()
 
   const size = lockedField(page, 'Size')
-  await clickThrough(page, size.locator('input[value="l"]'))
-  await expect(size.locator('input[value="m"]')).toBeChecked()
+  await clickThrough(page, size.locator('input[type="radio"][value="l"]'))
+  await expect(size.locator('input[type="radio"][value="m"]')).toBeChecked()
 
   // The select's and the date picker's dialogs don't open
   const kind = lockedField(page, 'Kind')
