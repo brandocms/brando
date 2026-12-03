@@ -41,12 +41,18 @@ defmodule Brando.Authorization.Migration do
 
   @doc """
   Gives one user the memberships `run/1` gives their role, in the scopes it
-  picks, and records the import, so a later run leaves them as they are.
+  picks, and records the import, so a later run leaves them as they are. The
+  role is the stored one, read under the lock.
   """
   def import_user(%Brando.Users.User{} = user) do
     Repo.transaction(fn ->
       Groups.lock!()
-      import_users([user])
+
+      case Repo.get(Brando.Users.User, user.id) do
+        nil -> Repo.rollback(:user_not_found)
+        current -> import_users([current])
+      end
+
       :ok
     end)
   end

@@ -83,6 +83,14 @@ defmodule Brando.Test.UsersTest do
       assert memberships(editor) == [{:standalone, :editor}]
     end
 
+    test "the import goes by the stored role, not a struct loaded before a demotion" do
+      user = insert_user(role: :user, permissions: [])
+      stale = %{user | role: :superuser}
+
+      assert {:ok, :ok} = Brando.Authorization.Migration.import_user(stale)
+      refute Brando.Authorization.Engine.superuser?(user)
+    end
+
     test "with permissions:, a role gives no group" do
       user = insert_user(role: :superuser, permissions: ["brando.admin.access"])
       refute Brando.Authorization.Engine.superuser?(user)

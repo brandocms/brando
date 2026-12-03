@@ -60,11 +60,22 @@ defmodule Brando.Test.Users do
 
     cond do
       permissions -> grant_permissions(user, permissions)
-      Brando.Authorization.enabled?() -> {:ok, :ok} = Migration.import_user(user)
+      Brando.Authorization.enabled?() -> import_role!(user)
       true -> :ok
     end
 
     user
+  end
+
+  defp import_role!(user) do
+    case Migration.import_user(user) do
+      {:ok, :ok} ->
+        :ok
+
+      {:error, reason} ->
+        raise ArgumentError,
+              "could not give #{user.email} the groups of the role #{inspect(user.role)}: #{inspect(reason)}"
+    end
   end
 
   @doc """

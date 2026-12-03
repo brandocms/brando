@@ -231,10 +231,16 @@ A named form takes `form_id:` (and `path:` for its route).
 In groups mode a user made with a role, `:superuser` when none is given,
 joins the groups `mix brando.authorization.migrate` gives that role: the
 installation's Superuser group, or the Admin, Editor or User preset group of
-the site (with several sites, of each site the user is assigned to). A preset
-group is created with its default grants the first time, and a test that
-changes its grants keeps them. `insert_entry/3` without `user:` creates the
-entry as a new superuser, in both modes.
+the site (with several sites, of each site the user is already assigned to
+when it is made; a site assigned afterwards adds no group). A preset group is
+created with its default grants the first time, and a test that changes its
+grants keeps them. `insert_entry/3` without `user:` creates the entry as a
+new superuser, in both modes.
+
+Making a role user takes the authorization lock, which the test's sandbox
+transaction holds until the test ends. In groups mode the tests that make one
+therefore run one at a time, `async: true` or not; a user made with
+`permissions:` takes no lock.
 
 With `permissions:`, the user joins a group of their own with exactly those
 permissions and no other, whatever the role: a test of a refusal cannot pass
