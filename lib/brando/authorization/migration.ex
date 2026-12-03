@@ -39,14 +39,28 @@ defmodule Brando.Authorization.Migration do
     end
   end
 
+  @doc """
+  Gives one user the memberships `run/1` gives their role, in the scopes it
+  picks, and records the import, so a later run leaves them as they are.
+  """
+  def import_user(%Brando.Users.User{} = user) do
+    Repo.transaction(fn ->
+      Groups.lock!()
+      import_users([user])
+      :ok
+    end)
+  end
+
   defp backfill do
     Groups.lock!()
-    installation = Scope.installation(nil)
-    superuser = ensure_preset(installation, :superuser)
-    users = Repo.all(Brando.Users.User)
+    import_users(Repo.all(Brando.Users.User))
+    report()
+  end
+
+  defp import_users(users) do
+    superuser = ensure_preset(Scope.installation(nil), :superuser)
     Enum.each(users, &import_superuser(&1, superuser))
     migrate_scopes(users)
-    report()
   end
 
   defp import_superuser(user, superuser) do
@@ -99,15 +113,16 @@ defmodule Brando.Authorization.Migration do
         migrate_users(users, Scope.site(nil, site))
 
       :multi ->
-        Enum.each(Repo.all(Brando.Sites.Site), &migrate_site/1)
+        user_ids = Enum.map(users, & &1.id)
+        Enum.each(Repo.all(Brando.Sites.Site), &migrate_site(&1, user_ids))
     end
   end
 
-  defp migrate_site(site) do
+  defp migrate_site(site, user_ids) do
     scope = Scope.site(nil, site)
     presets = Map.new([:user, :editor, :admin], &{&1, ensure_preset(scope, &1)})
 
-    Repo.all(from(a in Brando.Users.UserSite, where: a.site_id == ^site.id))
+    Repo.all(from(a in Brando.Users.UserSite, where: a.site_id == ^site.id and a.user_id in ^user_ids))
     |> Enum.each(&import_site_assignment(&1, presets))
   end
 
