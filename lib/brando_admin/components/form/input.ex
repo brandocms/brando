@@ -502,7 +502,14 @@ defmodule BrandoAdmin.Components.Form.Input do
 
     ~H"""
     <label class="form-check-label">
-      <input type="radio" id={@id} name={@field.name} class="form-check-input" value={@opt.value} checked={@checked} />
+      <input
+        type="radio"
+        id={@id}
+        name={@field.name}
+        class="form-check-input"
+        value={to_string(@opt.value)}
+        checked={@checked}
+      />
       <.icon :if={@opt[:icon]} name={@opt[:icon]} />
       <span class="label-text">
         {@label}
@@ -1278,7 +1285,7 @@ defmodule BrandoAdmin.Components.Form.Input do
 
   # Each row's aria-label ends with its number, which the `Brando.StringList`
   # hook rewrites when rows are inserted or removed.
-  defp string_list_label(%{label: label}) when label not in [nil, :hidden], do: Options.label_text(label)
+  defp string_list_label(%{label: label}) when label not in [nil, :hidden], do: label
   defp string_list_label(%{field: field}), do: field.field |> to_string() |> Brando.Utils.humanize()
 
   defp drop_trailing_blanks(rows),
