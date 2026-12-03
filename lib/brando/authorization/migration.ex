@@ -44,9 +44,17 @@ defmodule Brando.Authorization.Migration do
   picks, and records the import, so a later run leaves them as they are. The
   role is the stored one, read under the lock.
   """
-  def import_user(%Brando.Users.User{} = user) do
+  def import_user(%Brando.Users.User{} = user), do: import_user(user, lock: true)
+
+  @doc """
+  `import_user/1` with `lock: true`. With `lock: false`, as `Brando.Test`'s
+  role-user helpers call it, the authorization lock is taken only before a
+  missing preset group is created: imports into committed presets run
+  concurrently, and the role is read without the lock.
+  """
+  def import_user(%Brando.Users.User{} = user, lock: lock?) do
     Repo.transaction(fn ->
-      Groups.lock!()
+      if lock?, do: Groups.lock!()
 
       case Repo.get(Brando.Users.User, user.id) do
         nil -> Repo.rollback(:user_not_found)
@@ -55,6 +63,36 @@ defmodule Brando.Authorization.Migration do
 
       :ok
     end)
+  end
+
+  @doc """
+  Creates the installation's Superuser group and the preset groups of the
+  standalone scope, or of every site, that are missing, and puts every
+  preset's grants back at the defaults, under the lock, in one transaction.
+  This discards an administrator's grant edits: it is for test databases
+  (`Brando.Test.seed_preset_groups/0`), not for an installation.
+  """
+  def reset_presets do
+    Repo.transaction(fn ->
+      Groups.lock!()
+
+      for {scope, preset} <- [{Scope.installation(nil), :superuser} | scope_presets()] do
+        group = ensure_preset(scope, preset)
+        Repo.delete_all(from(g in Grant, where: g.group_id == ^group.id))
+        insert_grants(group, preset, scope)
+      end
+
+      :ok
+    end)
+  end
+
+  defp scope_presets do
+    scopes =
+      if Brando.Tenant.mode() == :none,
+        do: [Scope.standalone(nil)],
+        else: Enum.map(Repo.all(Brando.Sites.Site), &Scope.site(nil, &1))
+
+    for scope <- scopes, preset <- [:user, :editor, :admin], do: {scope, preset}
   end
 
   defp backfill do
@@ -157,23 +195,33 @@ defmodule Brando.Authorization.Migration do
 
     case Repo.one(query) do
       nil ->
-        group =
-          Repo.insert!(%Group{
-            key: Atom.to_string(preset),
-            name: String.capitalize(Atom.to_string(preset)),
-            description: description(preset),
-            scope_kind: scope.kind,
-            site_id: scope.site_id,
-            preset: preset
-          })
-
-        grants = Enum.map(Catalog.preset_permissions(preset, scope.kind), &%{group_id: group.id, permission_key: &1})
-        Repo.insert_all(Grant, grants)
-        group
+        # Callers that took the lock already hold it; the others take it before creating
+        Groups.lock!()
+        Repo.one(query) || create_preset(scope, preset)
 
       group ->
         group
     end
+  end
+
+  defp create_preset(scope, preset) do
+    group =
+      Repo.insert!(%Group{
+        key: Atom.to_string(preset),
+        name: String.capitalize(Atom.to_string(preset)),
+        description: description(preset),
+        scope_kind: scope.kind,
+        site_id: scope.site_id,
+        preset: preset
+      })
+
+    insert_grants(group, preset, scope)
+    group
+  end
+
+  defp insert_grants(group, preset, scope) do
+    grants = Enum.map(Catalog.preset_permissions(preset, scope.kind), &%{group_id: group.id, permission_key: &1})
+    Repo.insert_all(Grant, grants)
   end
 
   defp insert_membership(user_id, group_id) do

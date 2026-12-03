@@ -68,13 +68,35 @@ defmodule Brando.Test.Users do
   end
 
   defp import_role!(user) do
-    case Migration.import_user(user) do
+    case Migration.import_user(user, lock: false) do
       {:ok, :ok} ->
         :ok
 
       {:error, reason} ->
         raise ArgumentError,
               "could not give #{user.email} the groups of the role #{inspect(user.role)}: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
+  Commit the preset groups role users join in groups mode, and put their
+  grants back at the defaults: the installation's Superuser group, and the
+  Admin, Editor and User groups of the standalone scope or of every site in
+  the test database. Call it once from `test_helper.exs`, after
+  `ExUnit.start()`:
+
+      Brando.Test.seed_preset_groups()
+
+  It runs outside the SQL sandbox, in one transaction. A role user then
+  joins a committed group without the authorization lock, so the tests that
+  make one run concurrently. While a preset is missing, each such test
+  creates it, takes the lock and holds it until it ends.
+  """
+  @spec seed_preset_groups() :: :ok
+  def seed_preset_groups do
+    case Ecto.Adapters.SQL.Sandbox.unboxed_run(Brando.Repo.repo(), &Migration.reset_presets/0) do
+      {:ok, :ok} -> :ok
+      {:error, reason} -> raise ArgumentError, "could not commit the preset groups: #{inspect(reason)}"
     end
   end
 
