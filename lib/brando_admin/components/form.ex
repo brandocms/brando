@@ -2635,10 +2635,12 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :locked_values, {Map.merge(values, server), defaults})
   end
 
-  # A new entry's default params stay its values
+  # A new entry's default params stay its values. The defaults are those of
+  # every input that can be locked: a save decides on the user's standing
+  # then, which may lock an input this form drew open.
   defp reset_locked_values(socket) do
     %{schema: schema, current_user: user} = socket.assigns
-    defaults = LockedFields.defaults(schema, socket.assigns[:form_blueprint], superuser?(socket))
+    defaults = LockedFields.defaults(schema, socket.assigns[:form_blueprint], false)
     socket = assign(socket, :locked_values, {%{}, defaults})
 
     case socket.assigns do
