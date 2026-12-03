@@ -203,14 +203,19 @@ end
 - `open_form/3` mounts the update form for an entry, or the create form for
   a schema, and waits until it has rendered.
 - `fill_form/4` fills fields by their blueprint names. A `belongs_to`
-  relation takes the related id (`client: client.id`). A name the blueprint
-  does not have raises.
+  relation takes the related id (`client: client.id`), and a date takes its
+  ISO 8601 text (`starts_at: "2026-03-19T17:00:00Z"`): the values go over
+  the form's own, as the browser's script sets a select's or a date's. A
+  name the blueprint does not have raises.
 - `add_block/4` adds a block from a module, as picking it in the block
   editor does, and returns the new block's uid.
-- `save_form/4` saves as the browser does: the first submit collects the
-  block fields, the second writes. It returns `{:ok, path}` or
+- `save_form/4` saves as the browser does: on a form with block fields or
+  transformers the first submit collects them and the second writes; a form
+  without either writes on the first. It returns `{:ok, path}` or
   `{:error, errors}`, with the errors the form shows by field.
-- `form_errors/2` reads the errors the form shows now.
+- `form_errors/2` reads the errors the form shows now: those of the fields
+  the editor has filled in, and the status in the heading once a save has
+  failed without one.
 
 A named form takes `form_id:` (and `path:` for its route).
 

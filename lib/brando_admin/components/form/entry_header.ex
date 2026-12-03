@@ -240,12 +240,15 @@ defmodule BrandoAdmin.Components.Form.EntryHeader do
   attr :value, :any, required: true
   attr :options, :list, required: true
   attr :disabled, :boolean, default: false, doc: "while the entry's blocks load"
+  attr :errors, :list, default: [], doc: "The status's error messages to show"
+  attr :error_id, :string, required: true, doc: "The id of the error container, `<field id>-error` as other fields'"
 
   @doc """
   The status as one control: a button with the status dot, its label and a
   chevron, opening the choices as radios of the entry form. Arrow keys move
   between them, Enter or a click chooses and closes, Escape closes
-  (`Brando.FloatingDropdown`).
+  (`Brando.FloatingDropdown`). Its errors show beside it, in the container
+  other fields have (`Primitives.error_tag/1`).
   """
   def status_control(assigns) do
     assigns =
@@ -269,11 +272,16 @@ defmodule BrandoAdmin.Components.Form.EntryHeader do
         aria-haspopup="true"
         aria-expanded="false"
         aria-label={gettext("Status: %{status}", status: (@current && @current.label) || status_label(nil))}
+        aria-invalid={@errors != [] && "true"}
+        aria-describedby={@error_id}
       >
         <.status_dot status={@current && @current.value} />
         <span class="entry-status-label">{(@current && @current.label) || status_label(nil)}</span>
         <.icon name="chevron-down" class="entry-status-chevron" />
       </button>
+      <div id={@error_id} class="field-errors" role="alert">
+        <span :for={error <- @errors} class="field-error">{error}</span>
+      </div>
       <span class="entry-status-presence" data-field-presence={@name}>
         <span class="field-presence" phx-update="ignore" id={"#{@id}-field-presence"}></span>
       </span>

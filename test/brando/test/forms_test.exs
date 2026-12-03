@@ -5,6 +5,7 @@ defmodule Brando.Test.FormsTest do
   alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.SyncTest.Article
+  alias Brando.TestForms.Event
 
   defmodule RequiredCover do
     use Brando.Blueprint,
@@ -67,6 +68,77 @@ defmodule Brando.Test.FormsTest do
   test "names a field the blueprint does not have", %{conn: conn, current_user: user} do
     {view, _html} = open_form(conn, insert_entry(Article, %{}, user: user))
     assert_raise ArgumentError, ~r/has no field :headline/, fn -> fill_form(view, Article, headline: "x") end
+    assert_raise ArgumentError, ~r/has no field :parnet_id/, fn -> fill_form(view, Article, parnet_id: 1) end
+  end
+
+  describe "a form without a block field" do
+    test "saves on the first submit, with a select and a date set", %{conn: conn, current_user: user} do
+      parent = insert_entry(Article, %{title: "Parent"}, user: user)
+      {view, _html} = open_form(conn, Event)
+
+      assert {:ok, "/admin/events"} =
+               save_form(view, Event,
+                 status: :draft,
+                 title: "Opening",
+                 edited_at: "2026-03-19T17:00:00Z",
+                 parent: parent.id
+               )
+
+      event = Brando.Repo.get_by!(Event, title: "Opening")
+      assert event.parent_id == parent.id
+      assert event.edited_at == ~U[2026-03-19 17:00:00Z]
+    end
+
+    # The failed save is logged.
+    @tag :capture_log
+    test "returns a required date's error", %{conn: conn} do
+      {view, _html} = open_form(conn, Event)
+
+      # A draft needs no date
+      assert {:error, %{edited_at: [_]}} =
+               save_form(view, Event, status: :published, title: "Opening", edited_at: "")
+    end
+
+    test "fills a select", %{conn: conn, current_user: user} do
+      parent = insert_entry(Article, %{title: "Parent"}, user: user)
+      {view, _html} = open_form(conn, Event)
+
+      for name <- [:parent, :parent_id] do
+        html = fill_form(view, Event, [{name, parent.id}])
+        assert html =~ ~r/<input[^>]*name="event\[parent_id\]"[^>]*value="#{parent.id}"/
+      end
+    end
+  end
+
+  describe "a create form saved without a status" do
+    # The failed save is logged.
+    @tag :capture_log
+    test "returns the status's error and marks the status until one is chosen", %{conn: conn} do
+      {view, _html} = open_form(conn, Event)
+
+      assert {:error, %{status: [_]}} =
+               save_form(view, Event, title: "Opening", edited_at: "2026-03-19T17:00:00Z")
+
+      assert has_element?(
+               view,
+               ~s([data-testid="status-trigger"][aria-invalid="true"][aria-describedby="event_status-error"])
+             )
+
+      # Another field's edit leaves it marked
+      fill_form(view, Event, title: "Opening night")
+      assert has_element?(view, ~s([data-testid="status-trigger"][aria-invalid="true"]))
+
+      fill_form(view, Event, status: :draft)
+      refute has_element?(view, ~s([data-testid="status-trigger"][aria-invalid]))
+      assert form_errors(view, Event) == %{}
+    end
+
+    test "does not mark the status before a save", %{conn: conn} do
+      {view, _html} = open_form(conn, Event)
+
+      fill_form(view, Event, title: "Opening")
+      refute has_element?(view, ~s([data-testid="status-trigger"][aria-invalid]))
+    end
   end
 
   describe "an entry's image" do

@@ -31,6 +31,23 @@ defmodule E2eProject.Projects.Category do
   end
 
   forms do
+    # New entries start without a status (status-error.spec.js). Opened at
+    # /admin/projects/categories/create/unset-status.
+    form :unset_status do
+      tab gettext("Content") do
+        fieldset do
+          size :full
+          input :status, :status
+        end
+
+        fieldset do
+          size :half
+          input :title, :text, label: t("Title")
+          input :slug, :slug, source: :title, label: t("Slug")
+        end
+      end
+    end
+
     form do
       default_params %{"status" => "published"}
 
