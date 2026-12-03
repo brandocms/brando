@@ -327,9 +327,9 @@ afterwards:
      if you never committed it).
   4. `mix brando.modules export --out priv/modules --user ID`, with the id of
      an active user who may export modules.
-  5. `git diff HEAD -- priv/modules` shows the new export against the one you
-     committed: apart from the uids, make any change you made to those files
-     by hand again in the new ones.
+  5. `git add priv/modules`, then `git diff --cached -- priv/modules` shows
+     the new export against the one you committed: apart from the uids, make
+     any change you made to those files by hand again in the new ones.
 - **Blocks for fields you have since changed.** `brando_108` converts every
   villain column, including ones the new Blueprint turns into plain text; those
   blocks stay behind, joined to nothing.
