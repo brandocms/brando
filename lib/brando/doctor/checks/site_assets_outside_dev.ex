@@ -69,7 +69,9 @@ defmodule Brando.Doctor.Checks.SiteAssetsOutsideDev do
             envs: Enum.join(dev_server, ", ")
           ),
           fix:
-            dgettext("doctor", "add config :%{app}, hmr: false to config/config.exs, and set hmr: true in config/dev.exs only",
+            dgettext(
+              "doctor",
+              "add config :%{app}, hmr: false to config/config.exs, and set hmr: true in config/dev.exs only",
               app: otp_app
             )
         )
