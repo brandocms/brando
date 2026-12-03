@@ -430,6 +430,15 @@ defmodule BrandoAdmin.Components.Form.Input do
   attr :id_prefix, :string
   attr :field, FormField
 
+  attr :post_choice, :boolean,
+    default: false,
+    doc: """
+    Post the field's value ahead of the radios, so a required group shows its
+    error after a failed save with nothing chosen. `Primitives.input/1` (a
+    Blueprint form's inputs and a subform row's) sets it. The block editor's
+    radios post nothing while none is checked, as its closed config does.
+    """
+
   def radios(assigns) do
     # A function is called with the form, as a select's is. It was otherwise
     # taken for the list: a 2-arity function is enumerable, as a reducer.
@@ -444,6 +453,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       assigns
       |> prepare_input_component()
       |> assign(:input_options, input_options)
+      |> assign_new(:post_choice, fn -> false end)
       |> assign_choice_a11y()
 
     ~H"""
@@ -456,7 +466,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       locked={@locked}
     >
       <:value>{option_text(@field, @input_options)}</:value>
-      <.posted_choice field={@field} />
+      <.posted_choice :if={@post_choice} field={@field} />
       <div
         :if={@input_options != []}
         class="radios-wrapper"
