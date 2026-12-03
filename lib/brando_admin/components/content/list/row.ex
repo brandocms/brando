@@ -893,7 +893,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
           not Brando.Translations.synchronized?(entry_schema)
       end)
       |> assign_new(:creator?, fn -> entry_schema.has_trait(Trait.Creator) end)
-      |> assign_new(:status?, fn -> entry_schema.has_trait(Trait.Status) end)
+      |> assign_new(:status?, fn -> Brando.Blueprint.publication_status?(entry_schema) end)
       |> assign_new(:soft_delete?, fn -> entry_schema.has_trait(Trait.SoftDelete) end)
       |> assign_new(:listing, fn ->
         listing_for_schema = Enum.find(child_listing, &(&1.schema == entry_schema))

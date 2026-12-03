@@ -55,7 +55,8 @@ attribute :name, type, options
 * `:uuid`: `Ecto.UUID`.
 * `:status`: the publishing status, stored as an integer: `:draft`,
   `:published`, `:pending` and `:disabled`. Usually added by
-  [`trait :status`](blueprint_traits.md#status).
+  [`trait :status`](blueprint_traits.md#status); a `status` attribute of this
+  type declared without the trait is the same publication status.
 * `:enum`: `Ecto.Enum` with the `values:` option. See [Enums](#enums).
 * `:language`: the entry's language, an `Ecto.Enum` of the configured
   languages. See [Languages](#languages).

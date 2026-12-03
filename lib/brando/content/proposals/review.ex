@@ -427,7 +427,7 @@ defmodule Brando.Content.Proposals.Review do
 
   # An entry without a status is always public.
   defp published?(entry) do
-    if entry.__struct__.has_trait(Brando.Trait.Status), do: Map.get(entry, :status) == :published, else: true
+    if Brando.Blueprint.publication_status?(entry.__struct__), do: Map.get(entry, :status) == :published, else: true
   end
 
   @placeholder ~r/\[\[(.+?)\]\]/s

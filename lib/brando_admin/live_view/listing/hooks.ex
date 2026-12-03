@@ -91,7 +91,9 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
          socket,
          schema
        ) do
-    if target_schema = Brando.Authorization.Catalog.schema(target_schema) do
+    target_schema = Brando.Authorization.Catalog.schema(target_schema)
+
+    if target_schema && Brando.Blueprint.publication_status?(target_schema) do
       Brando.Trait.Status.update_status(target_schema, id, status, socket.assigns.current_user)
       update_list_entries(schema)
     end

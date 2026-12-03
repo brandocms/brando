@@ -180,7 +180,7 @@ defmodule Brando.SEO.StructuredData do
     context = schema.__modules__().context
 
     args = %{}
-    args = if schema.has_trait(Brando.Trait.Status), do: Map.put(args, :status, :published), else: args
+    args = if Brando.Blueprint.publication_status?(schema), do: Map.put(args, :status, :published), else: args
     args = if schema.has_trait(Brando.Trait.Translatable), do: Map.put(args, :language, language), else: args
 
     case apply(context, list_function(schema), [args]) do

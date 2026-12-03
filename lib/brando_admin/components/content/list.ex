@@ -13,7 +13,6 @@ defmodule BrandoAdmin.Components.Content.List do
   alias Brando.Trait.Creator
   alias Brando.Trait.Sequenced
   alias Brando.Trait.SoftDelete
-  alias Brando.Trait.Status
   alias Brando.Trait.Translatable
   alias BrandoAdmin.Alert
   alias BrandoAdmin.Components.CircleDropdown
@@ -447,7 +446,7 @@ defmodule BrandoAdmin.Components.Content.List do
       |> assign_new(:plural, fn -> plural end)
       |> assign_new(:listings, fn -> listings end)
       |> assign_new(:soft_delete?, fn -> schema.has_trait(SoftDelete) end)
-      |> assign_new(:status?, fn -> schema.has_trait(Status) end)
+      |> assign_new(:status?, fn -> Brando.Blueprint.publication_status?(schema) end)
       |> assign_new(:alternates?, fn -> alternates_button?(schema) end)
       |> assign_new(:creator?, fn -> schema.has_trait(Creator) end)
       |> assign_new(:editor?, fn -> Brando.Blueprint.admin_editor?(schema) end)
@@ -1286,7 +1285,7 @@ defmodule BrandoAdmin.Components.Content.List do
       |> assign(:display_filters, display_filters(assigns.list_opts[:filter] || %{}, all_filters, assigns.hidden_filters))
       |> assign(:advanced_filters, adv_filters)
       |> assign(:has_active_advanced_filters?, has_active_advanced_filters?(assigns.list_opts, adv_filters))
-      |> assign_new(:has_status?, fn -> assigns.schema.has_trait(Brando.Trait.Status) end)
+      |> assign_new(:has_status?, fn -> Brando.Blueprint.publication_status?(assigns.schema) end)
       |> assign_new(:schema, fn -> assigns.schema end)
       |> assign_new(:listing, fn -> assigns.listing end)
       |> assign_new(:update_sort, fn -> assigns.update_sort end)

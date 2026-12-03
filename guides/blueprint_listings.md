@@ -1029,9 +1029,9 @@ handle custom events in the LiveView, as Brando's page listing does.
 
 Several traits change the listing without any listing declaration:
 
-* `trait :status`: status buttons in the tools bar (published, deactivated,
-  draft, pending) and a status dot on each row whose menu changes the status
-  when the user may publish.
+* `trait :status` (or `attribute :status, :status`): status buttons in the
+  tools bar (published, deactivated, draft, pending) and a status dot on each
+  row whose menu changes the status when the user may publish.
 * `trait :soft_delete`: deleted entries are left out. With `trait :status`
   too, a **Deleted** status button shows the trash, deleted rows name who
   deleted them, and each has **Undelete**. Without `trait :status` the trash

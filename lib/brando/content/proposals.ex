@@ -5173,7 +5173,8 @@ defmodule Brando.Content.Proposals do
       schema = target && proposal_schema(proposal, target)
 
       cond do
-        is_nil(schema) or not schema.has_trait(Brando.Trait.Status) or translation(proposal.operations, target) != nil or
+        is_nil(schema) or not Brando.Blueprint.publication_status?(schema) or
+          translation(proposal.operations, target) != nil or
             translated?(proposal.operations, target) ->
           Error.fail!(dgettext("content_proposals", "Only entries in this proposal that have a status can be published."))
 
