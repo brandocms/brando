@@ -2213,7 +2213,7 @@ defmodule Brando.Content.Proposals do
     old = entry && to_string(Map.get(entry, :status))
 
     cond do
-      :status not in schema.__schema__(:fields) ->
+      not Brando.Blueprint.publication_status?(schema) ->
         [problem(:protected_field, dgettext("content_proposals", "This content type has no status."))]
 
       new not in ~w(published draft disabled pending) ->

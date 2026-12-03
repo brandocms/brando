@@ -470,7 +470,7 @@ defmodule Brando.Content.Proposals.Tools do
       end
 
     status =
-      if :status in schema.__schema__(:fields),
+      if Brando.Blueprint.publication_status?(schema),
         do: [%{name: "status", type: "one of #{Enum.join(@statuses, ", ")}", required: false}],
         else: []
 
