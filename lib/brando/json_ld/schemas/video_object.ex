@@ -14,7 +14,8 @@ defmodule Brando.JSONLD.Schema.VideoObject do
     * `uploadDate` — when the video was added to Brando.
 
   `description` (the caption; `Brando.JSONLD` gives a video without one the
-  description of the entry that shows it), `duration` (ISO 8601), `contentUrl` (the file
+  `description` that the schema of the entry showing it maps), `duration`
+  (ISO 8601), `contentUrl` (the file
   or stream) and `embedUrl` (Bunny, Vimeo and YouTube players) are added when
   known. Only ready videos are described.
 

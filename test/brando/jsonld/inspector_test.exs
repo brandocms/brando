@@ -11,6 +11,7 @@ defmodule Brando.JSONLD.InspectorTest do
   alias Brando.JSONLD.Inspector
   alias Brando.JSONLDTest.Post
   alias Brando.JSONLDTest.QuietPost
+  alias Brando.JSONLDTest.Reel
   alias Brando.Users.User
   alias Brando.Videos.Video
 
@@ -133,6 +134,18 @@ defmodule Brando.JSONLD.InspectorTest do
     person = node(Inspector.build(Post, post()), "Person")
     assert row(person, "name").source == {:fields, [["name"]]}
     assert row(person, "jobTitle").source == {:fields, [["job_title"]]}
+  end
+
+  # An uncaptioned video takes the description the entry maps, so its row names
+  # that field after the caption.
+  test "a video's description names the caption, then the field the entry's description reads" do
+    reel = %Reel{title: "Engines", summary: "A year of engines.", cover_video: video(1)}
+    video = node(Inspector.build(Reel, reel), "VideoObject")
+    assert %{source: {:fields, [["caption"], ["summary"]]}, value: :set} = row(video, "description")
+
+    # Post maps no description, so its video has only its caption
+    captioned = node(Inspector.build(Post, post(cover_video: video(1, caption: "The engine room"))), "VideoObject")
+    assert row(captioned, "description").source == {:fields, [["caption"]]}
   end
 
   test "dashed nodes show what the page would gain" do

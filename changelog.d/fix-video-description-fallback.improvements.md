@@ -1,1 +1,1 @@
-- A video in an entry's JSON-LD that has no caption takes the entry's description, so Google no longer flags its `VideoObject` for a missing `description`.
+- A video in an entry's JSON-LD that has no caption takes the description the entry's schema maps, so Google no longer flags its `VideoObject` for a missing `description` on entries that have one.
