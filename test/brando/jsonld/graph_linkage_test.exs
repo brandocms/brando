@@ -11,6 +11,7 @@ defmodule Brando.JSONLD.GraphLinkageTest do
   alias Brando.JSONLDTest.Person, as: PeopleEntry
   alias Brando.JSONLDTest.Post
   alias Brando.JSONLDTest.QuietPost
+  alias Brando.JSONLDTest.Reel
   alias Brando.Users.User
   alias Brando.Videos.Video
   alias Brando.Villain.Blocks.VideoBlock
@@ -164,6 +165,31 @@ defmodule Brando.JSONLD.GraphLinkageTest do
     refute Map.has_key?(article, "author")
     assert nodes(graph, "VideoObject") == []
     refute json =~ "Grace Editor"
+  end
+
+  defp reel_video(reel) do
+    {_json, graph} = "/reel" |> conn() |> Brando.Plug.HTML.put_json_ld(Reel, reel) |> render_graph()
+    [video] = nodes(graph, "VideoObject")
+    video
+  end
+
+  describe "a video without a caption" do
+    test "takes the description of the entry that shows it" do
+      reel = %Reel{title: "Engines", summary: "  A year of engines.  ", cover_video: video(1, [])}
+      assert reel_video(reel)["description"] == "A year of engines."
+    end
+
+    test "keeps its own caption when it has one" do
+      reel = %Reel{title: "Engines", summary: "A year of engines.", cover_video: video(1, caption: "The engine room")}
+      assert reel_video(reel)["description"] == "The engine room"
+    end
+
+    test "has no description when the entry has none either" do
+      for summary <- [nil, " "] do
+        reel = %Reel{title: "Engines", summary: summary, cover_video: video(1, [])}
+        refute Map.has_key?(reel_video(reel), "description")
+      end
+    end
   end
 
   test "a person's own page is a ProfilePage about the same Person the article credits" do

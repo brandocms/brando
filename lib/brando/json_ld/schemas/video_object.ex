@@ -13,7 +13,9 @@ defmodule Brando.JSONLD.Schema.VideoObject do
       Cloudflare videos have no public poster frame.
     * `uploadDate` — when the video was added to Brando.
 
-  `description` (the caption), `duration` (ISO 8601), `contentUrl` (the file
+  `description` (the caption; `Brando.JSONLD` gives a video without one the
+  `description` that the schema of the entry showing it maps), `duration`
+  (ISO 8601), `contentUrl` (the file
   or stream) and `embedUrl` (Bunny, Vimeo and YouTube players) are added when
   known. Only ready videos are described.
 

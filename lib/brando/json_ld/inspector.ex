@@ -675,8 +675,22 @@ defmodule Brando.JSONLD.Inspector do
     do: Map.fetch!(@site_sources, role)
 
   defp source_table(%{type: "Person"}, _sources), do: @person_sources
-  defp source_table(%{type: "VideoObject"}, _sources), do: @video_sources
+
+  defp source_table(%{type: "VideoObject"}, sources),
+    do: Map.put(@video_sources, "description", video_description_source(sources))
+
   defp source_table(_node, _sources), do: %{}
+
+  # A video without a caption takes the description the entry maps
+  # (`Brando.JSONLD`), unless the blueprint maps `video` itself.
+  defp video_description_source(sources) when is_map_key(sources, :video), do: {:fields, [["caption"]]}
+
+  defp video_description_source(sources) do
+    case Map.get(sources, :description) do
+      {:fields, groups} -> {:fields, [["caption"] | groups]}
+      _ -> {:fields, [["caption"]]}
+    end
+  end
 
   defp default_source(%{role: role}, _sources) when role in [:identity, :website], do: :identity
   defp default_source(%{role: :service}, _sources), do: :identity

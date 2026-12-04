@@ -133,3 +133,34 @@ defmodule Brando.JSONLDTest.QuietPost do
     field :headline, :string, & &1.title
   end
 end
+
+defmodule Brando.JSONLDTest.Reel do
+  @moduledoc false
+  # Describes itself, so its uncaptioned videos take its description.
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "JSONLDTest",
+    schema: "Reel",
+    singular: "reel",
+    plural: "reels",
+    gettext_module: Brando.Gettext
+
+  alias Brando.JSONLD
+
+  identifier ~H"{@entry.title}"
+  absolute_url false
+
+  attributes do
+    attribute :title, :string, required: true
+    attribute :summary, :string
+  end
+
+  assets do
+    asset :cover_video, :video, cfg: [upload_path: "videos/reels"]
+  end
+
+  json_ld_schema JSONLD.Schema.Article do
+    field :headline, :string, & &1.title
+    field :description, :string, & &1.summary
+  end
+end
