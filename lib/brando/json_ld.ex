@@ -101,17 +101,28 @@ defmodule Brando.JSONLD do
   end
 
   # The videos the entry shows, on schemas with a `video` property, unless the
-  # blueprint maps `video` itself or opts out with `videos: false`.
+  # blueprint maps `video` itself or opts out with `videos: false`. A video
+  # without a caption is described by the entry that shows it.
   defp maybe_put_videos(struct, module, json_ld_data, fields, data) do
     with true <- Map.get(json_ld_data, :videos, true),
          true <- Map.has_key?(struct, :video),
          false <- Enum.any?(fields, &(&1.name == :video)),
          [_ | _] = videos <- Brando.JSONLD.Videos.from_entry(module, data) do
-      Map.put(struct, :video, single_or_list(videos))
+      description = Map.get(struct, :description)
+      Map.put(struct, :video, videos |> Enum.map(&describe_video(&1, description)) |> single_or_list())
     else
       _ -> struct
     end
   end
+
+  defp describe_video(%{description: nil} = video, description) when is_binary(description) do
+    case String.trim(description) do
+      "" -> video
+      trimmed -> %{video | description: trimmed}
+    end
+  end
+
+  defp describe_video(video, _description), do: video
 
   defp single_or_list([one]), do: one
   defp single_or_list(many), do: many

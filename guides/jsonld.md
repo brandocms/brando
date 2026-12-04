@@ -259,7 +259,7 @@ and a video missing any of them gets no node:
 | `name` | Yes | The video's title, or the video block's title |
 | `thumbnailUrl` | Yes | The video's thumbnail image, else the provider's poster frame (Mux, Bunny, Cloudflare Stream, Vimeo) |
 | `uploadDate` | Yes | When the video was added to Brando |
-| `description` | Recommended | The video's caption |
+| `description` | Recommended | The video's caption, else the `description` of the entry that shows it |
 | `duration` | Recommended | The duration the provider reported, as ISO 8601 (`PT2M10S`) |
 | `contentUrl` | Recommended | The file or stream: Mux, Bunny, Cloudflare and Vimeo HLS, uploads, external files |
 | `embedUrl` | Recommended | The player: Bunny, Vimeo and YouTube |
