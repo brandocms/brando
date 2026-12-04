@@ -162,6 +162,13 @@ msgid_plural "%{count} discarded in 24 h"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} embedded subform has locked inputs a save cannot keep"
+msgid_plural "%{count} embedded subforms have locked inputs a save cannot keep"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} error"
@@ -928,6 +935,11 @@ msgstr ""
 msgid "Liquid in editor text"
 msgstr ""
 
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "Locked inputs in embedded rows"
+msgstr ""
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "Mailer: %{mailer} does not exist"
@@ -1571,6 +1583,11 @@ msgstr ""
 #: lib/brando/doctor/checks/alt_text.ex
 #, elixir-autogen, elixir-format
 msgid "every image has alt text"
+msgstr ""
+
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "every locked input in a subform's rows is kept at save"
 msgstr ""
 
 #: lib/brando/doctor/checks/module_media_drop.ex
@@ -2383,6 +2400,11 @@ msgstr ""
 #: lib/brando/doctor/checks/module_media_drop.ex
 #, elixir-autogen, elixir-format
 msgid "their blocks show no drop zone: choose the child module and ref again under Block modules, or clear them"
+msgstr ""
+
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "their rows have no id, so a save cannot match a row to its stored one, and an editor can change a locked value by sending it. Give the embedded schema an id, or leave the inputs unlocked"
 msgstr ""
 
 #: lib/brando/doctor/checks/page_templates.ex

@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   """
 
   alias Brando.Blueprint.Forms.Form
+  alias Brando.Blueprint.Forms.Subform
   alias Brando.Trait.Creator
   alias BrandoAdmin.Components.Form.SlugHook
   alias Ecto.Changeset
@@ -210,6 +211,317 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       params -> cast.(params)
     end
   end
+
+  @doc """
+  `changeset`, the one a save writes, with the locked inputs of its
+  subforms' rows as the server gives them: what the form renders locked
+  (`locked_input?/2`) in a row of a `has_many` or `has_one` subform, or of an
+  `embeds_many` or `embeds_one` one. A row reaches the save from the
+  browser's params, a transformer or the form itself, so the rows are locked
+  here, on what is written, and not in the params.
+
+  A saved row keeps its stored value, its `default:` while that is empty;
+  the row is the one Ecto matched by its id, wherever it moved, and a
+  `has_one` or `embeds_one` row with another id is a new one. A new row
+  takes the value the subform's `default` row gives it, else its input's
+  `default:`, else one its own changeset set (a uid a trait generates),
+  else none. A locked `:slug` input left empty is derived from its source
+  in the row, as `derive_slugs/5` derives a top-level one. A locked
+  relation or embed in a row is kept from changing.
+
+  The browser's rows are cast with these values already
+  (`lock_row_params/5`), so their own validations see them. A row put in
+  past the cast (a transformer's) is corrected here, and its errors on a
+  locked field go with the value they were about.
+
+  The rows of an `embeds_many` whose rows have no id are not locked: a
+  removal or a reorder leaves nothing to match them by, and the form's
+  compile warning and `mix brando.doctor` name them. Nor are
+  rows added, removed or reordered: the lock is on the field.
+  """
+  @spec lock_rows(Changeset.t(), module(), struct() | nil, boolean()) :: Changeset.t()
+  def lock_rows(%Changeset{} = changeset, schema, %Form{} = blueprint, superuser?) do
+    case locked_subforms(schema, blueprint, superuser?) do
+      [] ->
+        changeset
+
+      subforms ->
+        subforms
+        |> Enum.reduce(changeset, &lock_subform_rows/2)
+        |> revalidate()
+    end
+  end
+
+  def lock_rows(changeset, _schema, _blueprint, _superuser?), do: changeset
+
+  @doc """
+  `params`, the browser's for `entry`, with the locked inputs of its
+  subforms' rows as `lock_rows/4` keeps them, so that a row's own changeset
+  casts and validates the values a save writes: a required locked input
+  that is empty fails on it, a derived slug passes, and a value the row's
+  changeset generates (a uid) is the one stored. A saved row's locked
+  params are dropped, and its `default:` put in while its value is empty.
+  A new row's are replaced by the value `lock_rows/4` gives it, else
+  dropped. A locked `:slug` input left empty is derived from its source in
+  the row's params.
+  """
+  @spec lock_row_params(map() | nil, module(), struct() | nil, boolean(), struct()) :: map() | nil
+  def lock_row_params(params, schema, %Form{} = blueprint, superuser?, entry) when is_map(params) do
+    schema
+    |> locked_subforms(blueprint, superuser?)
+    |> Enum.reduce(params, &lock_subform_params(&2, &1, entry))
+  end
+
+  def lock_row_params(params, _schema, _blueprint, _superuser?, _entry), do: params
+
+  defp lock_subform_params(params, %{subform: %{name: name}} = locked, entry) do
+    case Map.fetch(params, to_string(name)) do
+      {:ok, rows} -> Map.put(params, to_string(name), lock_params(rows, locked, entry))
+      :error -> params
+    end
+  end
+
+  # The row the cast will update, as `lock_subform/3` reads it
+  defp lock_params(row, %{kind: :one, related: related} = locked, entry) when is_map(row) do
+    stored = Map.get(entry, locked.subform.name)
+
+    if is_struct(stored, related) and
+         (locked.on_replace == :update or related.__schema__(:primary_key) == [] or
+            Enum.map(row_id(stored, related), &to_param/1) == param_id(row, related)),
+       do: lock_param_row(row, stored, locked, entry),
+       else: lock_param_row(row, nil, locked, entry)
+  end
+
+  defp lock_params(rows, %{kind: :many} = locked, entry) when is_map(rows) or is_list(rows) do
+    stored = for {id, {:saved, row}} <- stored_rows(entry, locked), into: %{}, do: {Enum.map(id, &to_param/1), row}
+
+    lock = fn row ->
+      if is_map(row), do: lock_param_row(row, Map.get(stored, param_id(row, locked.related)), locked, entry), else: row
+    end
+
+    if is_list(rows), do: Enum.map(rows, lock), else: Map.new(rows, fn {index, row} -> {index, lock.(row)} end)
+  end
+
+  defp lock_params(rows, _locked, _entry), do: rows
+
+  defp param_id(row, related),
+    do: Enum.map(related.__schema__(:primary_key), &(row |> Map.get(to_string(&1)) |> to_param()))
+
+  defp to_param(value) when value in [nil, ""], do: nil
+  defp to_param(value), do: to_string(value)
+
+  defp lock_param_row(row, stored, %{locked: inputs, related: related} = locked, entry) do
+    data = stored || struct(related)
+    server_row = if stored == nil, do: server_row(locked.subform.default, entry)
+
+    inputs
+    |> Enum.reduce(row, fn input, row ->
+      key = row_key(related, input.name)
+      row = Map.drop(row, Enum.reject([to_string(input.name), key && to_string(key)], &is_nil/1))
+
+      case key && param_value(input, key, stored, server_row, related) do
+        nil -> row
+        value -> Map.put(row, to_string(key), value)
+      end
+    end)
+    |> derive_param_slugs(data, locked)
+  end
+
+  # What `lock_row/4` keeps: a saved row's own value, put in only while it is
+  # empty; a new row's server value
+  defp param_value(input, key, nil, server_row, related),
+    do: with(nil <- server_row_value(server_row, key), do: input_default(input, related, key))
+
+  defp param_value(input, key, stored, _server_row, related),
+    do: if(Map.get(stored, key) == nil, do: input_default(input, related, key))
+
+  defp derive_param_slugs(row, data, %{locked: inputs, related: related}) do
+    for %{type: :slug, name: name, opts: opts} <- inputs,
+        is_list(opts) and opts[:source] != nil,
+        blank?(Map.get(row, to_string(name), Map.get(data, name))),
+        sources = opts[:source] |> List.wrap() |> Enum.filter(&(&1 in related.__schema__(:fields))),
+        slug = data |> Changeset.cast(row, sources) |> generate_slug(opts),
+        slug != "",
+        reduce: row,
+        do: (row -> Map.put(row, to_string(name), slug))
+  end
+
+  defp locked_subforms(schema, blueprint, superuser?) do
+    for %Subform{name: name, sub_fields: sub_fields} = subform <- inputs(blueprint),
+        {kind, related} <- [row_relation(schema, name)],
+        locked = Enum.filter(sub_fields, &locked_input?(&1, superuser?)),
+        locked != [],
+        do: %{subform: subform, kind: kind, related: related, locked: locked, on_replace: on_replace(schema, name)}
+  end
+
+  defp on_replace(schema, name),
+    do: Map.get(schema.__schema__(:association, name) || schema.__schema__(:embed, name), :on_replace)
+
+  defp row_relation(schema, name) do
+    case schema.__schema__(:association, name) do
+      %Ecto.Association.Has{cardinality: cardinality, related: related} -> {cardinality, related}
+      nil -> embed_relation(schema.__schema__(:embed, name))
+      _other -> :none
+    end
+  end
+
+  defp embed_relation(%{cardinality: :one, related: related}), do: {:one, related}
+
+  defp embed_relation(%{cardinality: :many, related: related}),
+    do: if(related.__schema__(:primary_key) == [], do: :unmatched, else: {:many, related})
+
+  defp embed_relation(nil), do: :none
+
+  defp lock_subform_rows(%{subform: %{name: name}} = locked, changeset) do
+    case Map.fetch(changeset.changes, name) do
+      {:ok, rows} -> %{changeset | changes: Map.put(changeset.changes, name, lock_subform(rows, locked, changeset))}
+      :error -> changeset
+    end
+  end
+
+  # A `:one` relation's row is the stored one when the cast updated it; an
+  # insert replaced it, unless the rows have no id to tell them apart
+  defp lock_subform(%Changeset{} = row, %{kind: :one, related: related} = locked, changeset) do
+    stored = Map.get(changeset.data, locked.subform.name)
+
+    if is_struct(stored, related) and
+         (row.action == :update or (row.action == :insert and related.__schema__(:primary_key) == [])),
+       do: lock_row(row, {:saved, stored}, locked, changeset),
+       else: lock_row(row, nil, locked, changeset)
+  end
+
+  defp lock_subform(rows, %{kind: :many} = locked, changeset) when is_list(rows) do
+    stored = stored_rows(changeset.data, locked)
+    Enum.map(rows, &lock_row(&1, Map.get(stored, row_id(&1, locked.related)), locked, changeset))
+  end
+
+  defp lock_subform(rows, _locked, _changeset), do: rows
+
+  defp stored_rows(data, %{subform: %{name: name}, related: related}) do
+    case Map.get(data, name) do
+      rows when is_list(rows) -> Map.new(rows, &{row_id(&1, related), {:saved, &1}})
+      _ -> %{}
+    end
+  end
+
+  defp row_id(%Changeset{data: data}, related), do: row_id(data, related)
+  defp row_id(row, related), do: Enum.map(related.__schema__(:primary_key), &Map.get(row, &1))
+
+  # A saved row the cast matched by its id; a transformer's carries the row
+  # it read, which may not be the one the entry holds
+  defp lock_row(%Changeset{action: :update, data: data} = row, nil, locked, changeset),
+    do: lock_row(row, {:saved, data}, locked, changeset)
+
+  defp lock_row(%Changeset{action: action} = row, {:saved, stored}, locked, _changeset)
+       when action in [:insert, :update] do
+    lock_inputs(row, locked, fn input, key ->
+      with nil <- Map.get(stored, key), do: input_default(input, locked.related, key)
+    end)
+  end
+
+  defp lock_row(%Changeset{action: :insert} = row, nil, locked, changeset) do
+    server_row = server_row(locked.subform.default, Changeset.apply_changes(changeset))
+
+    lock_inputs(row, locked, fn input, key ->
+      with nil <- server_row_value(server_row, key), do: input_default(input, locked.related, key)
+    end)
+  end
+
+  defp lock_row(row, _stored, _locked, _changeset), do: row
+
+  defp lock_inputs(row, %{locked: inputs, related: related}, server_value) do
+    inputs
+    |> Enum.reduce(row, &keep_server(&2, &1, related, server_value))
+    |> revalidate()
+  end
+
+  # The server's value in place of the browser's. A value the row's
+  # changeset set itself, for a field the browser did not send (a uid a
+  # trait generates), is the server's too, as a top-level field's is once
+  # `lock/6` has dropped the param. A row the browser sent already holds
+  # the server's values (`lock_row_params/5`) and is left as its changeset
+  # validated it; rows put in without params (a transformer's) have only
+  # the server's values, and a locked field's errors go with the value they
+  # were about. A locked relation or embed in a row is only kept from
+  # changing.
+  defp keep_server(row, input, related, server_value) do
+    key = row_key(related, input.name)
+
+    cond do
+      key == nil -> if posted?(row, [input.name]), do: drop_row_change(row, input.name), else: row
+      not posted?(row, [input.name, key]) and Map.has_key?(row.changes, key) -> row
+      key == input.name -> keep_value(row, input, key, server_value.(input, key))
+      true -> keep_value(drop_row_change(row, input.name), input, key, server_value.(input, key))
+    end
+  end
+
+  # A locked `:slug` input left empty is derived from its source in the row,
+  # as `derive_slugs/5` derives a top-level one
+  defp keep_value(row, %{type: :slug, opts: opts}, key, value) when is_list(opts) do
+    slug = if blank?(value) and opts[:source] != nil, do: generate_slug(row, opts), else: ""
+    put_kept(row, key, if(slug == "", do: value, else: slug))
+  end
+
+  defp keep_value(row, _input, key, value), do: put_kept(row, key, value)
+
+  # No value of the server's: the row's own
+  defp put_kept(row, key, nil), do: if(Map.has_key?(row.changes, key), do: drop_row_change(row, key), else: row)
+
+  defp put_kept(row, key, value),
+    do: if(Changeset.get_field(row, key) == value, do: row, else: put_row_value(row, key, value))
+
+  defp posted?(%Changeset{params: nil}, _names), do: true
+
+  defp posted?(%Changeset{params: params}, names),
+    do: Enum.any?(names, &(&1 != nil and Map.has_key?(params, to_string(&1))))
+
+  # The field a row's input writes: a media input's foreign key. A relation
+  # or an embed in a row has no value to put back; its change is dropped.
+  defp row_key(related, name) do
+    case related.__schema__(:association, name) do
+      %Ecto.Association.BelongsTo{owner_key: key} -> key
+      nil -> if name in related.__schema__(:fields) and related.__schema__(:embed, name) == nil, do: name
+      _many -> nil
+    end
+  end
+
+  defp drop_row_change(row, field),
+    do: %{row | changes: Map.delete(row.changes, field), errors: Keyword.delete(row.errors, field)}
+
+  defp put_row_value(row, key, value) do
+    row = drop_row_change(row, key)
+    if Map.get(row.data, key) == value, do: row, else: %{row | changes: Map.put(row.changes, key, value)}
+  end
+
+  # Cast as a top-level default is, in the params
+  defp input_default(%{opts: opts}, related, key) when is_list(opts) do
+    default = opts |> Keyword.get(:default) |> resolve()
+
+    case Ecto.Type.cast(related.__schema__(:type, key), default) do
+      {:ok, value} -> value
+      _ -> default
+    end
+  end
+
+  defp input_default(_input, _related, _key), do: nil
+
+  # The row the subform's **Add entry** makes, as `Subform` makes it
+  defp server_row(default, entry) when is_function(default, 2), do: default.(entry, nil)
+  defp server_row(default, _entry), do: default
+
+  defp server_row_value(%Changeset{} = row, key), do: Changeset.get_field(row, key)
+  defp server_row_value(%{} = row, key), do: Map.get(row, key)
+  defp server_row_value(_row, _key), do: nil
+
+  # Valid as Ecto makes it: no errors of its own and none in its changes.
+  # Only the locked rows are asked again: their errors on locked fields
+  # went with their values.
+  defp revalidate(%Changeset{} = changeset),
+    do: %{changeset | valid?: changeset.errors == [] and Enum.all?(Map.values(changeset.changes), &valid_change?/1)}
+
+  defp valid_change?(%Changeset{valid?: valid?}), do: valid?
+  defp valid_change?(rows) when is_list(rows), do: Enum.all?(rows, &valid_change?/1)
+  defp valid_change?(_value), do: true
 
   defp forms(schema) do
     if Code.ensure_loaded?(schema) and function_exported?(schema, :__forms__, 0), do: schema.__forms__(), else: []

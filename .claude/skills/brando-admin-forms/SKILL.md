@@ -56,7 +56,12 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `locked_field?/3` (`edit_asset_locked?/2` for a drawer) before writing it;
   a new writer does the same. Nor does a locked field ship to the other
   editors (`pending_changes`), who could save it
-  (`locked_media_deliveries_test.exs`).
+  (`locked_media_deliveries_test.exs`). A locked input in a subform's row is
+  not refused by its writers: the save casts the browser's rows with the
+  server's values (`LockedFields.lock_row_params/5`), so the rows'
+  validations see them, and puts them back on the changeset it writes,
+  after the transformers' rows (`LockedFields.lock_rows/4`,
+  `locked_rows_test.exs`).
 - Entry fields sync between editors as the fields each editor changed
   ("Entry field sync" in Form): `validate` marks the field `_target` names
   and other inputs whose value it changed; a change Form makes itself must

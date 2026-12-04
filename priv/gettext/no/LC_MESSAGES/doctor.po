@@ -163,6 +163,13 @@ msgid_plural "%{count} discarded in 24 h"
 msgstr[0] "%{count} forkastet siste døgn"
 msgstr[1] "%{count} forkastet siste døgn"
 
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} embedded subform has locked inputs a save cannot keep"
+msgid_plural "%{count} embedded subforms have locked inputs a save cannot keep"
+msgstr[0] "%{count} innebygd underskjema har låste felt som lagring ikke kan beholde"
+msgstr[1] "%{count} innebygde underskjema har låste felt som lagring ikke kan beholde"
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} error"
@@ -929,6 +936,11 @@ msgstr "Lenkeglobaler i HEEx"
 msgid "Liquid in editor text"
 msgstr "Liquid i redaktørtekst"
 
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "Locked inputs in embedded rows"
+msgstr "Låste felt i innebygde rader"
+
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "Mailer: %{mailer} does not exist"
@@ -1573,6 +1585,11 @@ msgstr "alle bilder og filer ligger i mediemappen"
 #, elixir-autogen, elixir-format
 msgid "every image has alt text"
 msgstr "alle bilder har alt-tekst"
+
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "every locked input in a subform's rows is kept at save"
+msgstr "alle låste felt i underskjemaenes rader beholdes ved lagring"
 
 #: lib/brando/doctor/checks/module_media_drop.ex
 #, elixir-autogen, elixir-format
@@ -2385,6 +2402,11 @@ msgstr "webmodulen har ingen static_paths/0"
 #, elixir-autogen, elixir-format
 msgid "their blocks show no drop zone: choose the child module and ref again under Block modules, or clear them"
 msgstr "blokkene deres viser ingen slippsone: velg barnemodulen og referansen på nytt under Blokkmoduler, eller fjern dem"
+
+#: lib/brando/doctor/checks/locked_embed_inputs.ex
+#, elixir-autogen, elixir-format
+msgid "their rows have no id, so a save cannot match a row to its stored one, and an editor can change a locked value by sending it. Give the embedded schema an id, or leave the inputs unlocked"
+msgstr "radene har ingen id, så lagring kan ikke koble en rad til den lagrede, og en redaktør kan endre en låst verdi ved å sende den. Gi det innebygde skjemaet en id, eller la feltene være ulåste"
 
 #: lib/brando/doctor/checks/page_templates.ex
 #, elixir-autogen, elixir-format

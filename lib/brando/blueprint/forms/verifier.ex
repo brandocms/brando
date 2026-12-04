@@ -27,7 +27,11 @@ defmodule Brando.Blueprint.Forms.Verifier do
     forms = Verifier.get_entities(dsl_state, [:forms])
 
     with :ok <- validate_entities(forms, &verify_form(context, &1)) do
-      case Enum.flat_map(forms, &deprecated_ai_warnings/1) ++ subform_control_warnings(context, forms) do
+      warnings =
+        Enum.flat_map(forms, &deprecated_ai_warnings/1) ++
+          subform_control_warnings(context, forms) ++ locked_embed_warnings(context, forms)
+
+      case warnings do
         [] -> :ok
         warnings -> {:warn, warnings}
       end
@@ -570,6 +574,55 @@ defmodule Brando.Blueprint.Forms.Verifier do
     "#{inspect(module)}: inputs_for #{inspect(name)} cannot #{lost} its rows: " <>
       "relation #{inspect(name)}, #{inspect(type)} has no #{Enum.join(missing, " or ")}, so the subform leaves " <>
       "that control out. Add `#{options}` to `relation #{inspect(name)}, #{inspect(type)}`."
+  end
+
+  defp locked_embed_warnings(%{module: module, relations: relations}, forms) do
+    for {relation, names, subform} <- unmatched_locked_embeds(relations, Enum.flat_map(forms, &form_inputs/1)) do
+      {unmatched_locked_message(module, relation, names), Entity.anno(subform)}
+    end
+  end
+
+  @doc """
+  The subforms among `inputs` over an `embeds_many` whose rows have no id
+  (`@primary_key false`), with the inputs in them that a form locks for
+  someone (`readonly:` or `disabled:`), as `{relation, [input name],
+  subform}`, one per relation, with the inputs every subform over it locks.
+  A save keeps a locked input in a row as the server gives it by matching
+  the row to its stored one by id
+  (`BrandoAdmin.Components.Form.LockedFields.lock_rows/4`): these rows have
+  none, so their locked inputs are display only. An embedded schema that
+  is not loaded is left out: the form's compile warning runs once the
+  project's modules are compiled (Spark's `@after_verify`), so it sees one
+  that compiles with it. `mix brando.doctor` reads the same rule, also for
+  a Blueprint that did not compile again after its embedded schema changed.
+  """
+  @spec unmatched_locked_embeds([Relations.Relation.t()], [struct()]) ::
+          [{Relations.Relation.t(), [atom()], struct()}]
+  def unmatched_locked_embeds(relations, inputs) do
+    for %Forms.Subform{name: name, sub_fields: sub_fields} = subform <- inputs,
+        %{type: :embeds_many, opts: %{module: related}} = relation <- [Enum.find(relations, &(&1.name == name))],
+        Code.ensure_loaded?(related) and function_exported?(related, :__schema__, 1),
+        related.__schema__(:primary_key) == [],
+        names = for(%Forms.Input{name: input, opts: opts} <- sub_fields, locks?(opts), do: input),
+        names != [] do
+      {relation, names, subform}
+    end
+    |> Enum.group_by(fn {relation, _names, _subform} -> relation.name end)
+    |> Enum.map(fn {_name, [{relation, _names, subform} | _] = found} ->
+      {relation, found |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq(), subform}
+    end)
+  end
+
+  defp locks?(opts) when is_list(opts),
+    do: Enum.any?([:readonly, :disabled], &(Keyword.get(opts, &1) in [true, :unless_superuser]))
+
+  defp locks?(_opts), do: false
+
+  defp unmatched_locked_message(module, %{name: name, opts: %{module: related}}, names) do
+    "#{inspect(module)}: inputs_for #{inspect(name)} locks #{Enum.map_join(names, ", ", &inspect/1)}, " <>
+      "but a save cannot keep a locked value in its rows: #{inspect(related)} has no primary key, " <>
+      "so a row cannot be told from another once rows are reordered or removed. Give #{inspect(related)} " <>
+      "an id, or leave the input unlocked."
   end
 
   # `ai:` on an input is deprecated: a warning at the input, with the
