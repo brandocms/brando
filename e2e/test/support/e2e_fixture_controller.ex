@@ -3094,11 +3094,26 @@ defmodule E2EFixtureController do
 
   # Media as an upload leaves it once processed, for specs whose subject is
   # not the upload. "files" names files in playwright/fixtures, and "type"
-  # what each becomes: a processed image (every size a copy of the file), an
-  # image in one gallery, a video record with no file, or a file in the file
-  # library. With "entry" (`{"schema", "id"}`), the asset field the config
-  # target names takes the image, the video or the gallery.
+  # what each becomes: a processed image (its sizes made by Brando's image
+  # processing once per server run, then copied), an image in one gallery, a
+  # video record with no file, or a file in the file library. With "entry"
+  # (`{"schema", "id"}`), the asset field the config target names takes the
+  # image, the video or the gallery.
   def seeded_media(conn, %{"type" => type, "config_target" => target, "files" => names} = params) do
+    if is_list(names) and names != [] and Enum.all?(names, &(&1 in seedable_fixtures())) do
+      seed_media(conn, type, target, names, params)
+    else
+      conn |> put_status(422) |> json(%{error: "files must name files in playwright/fixtures"})
+    end
+  end
+
+  @seed_fixtures Path.expand("../../playwright/fixtures", __DIR__)
+
+  defp seedable_fixtures do
+    @seed_fixtures |> File.ls!() |> Enum.filter(&File.regular?(Path.join(@seed_fixtures, &1)))
+  end
+
+  defp seed_media(conn, type, target, names, params) do
     allow_sandbox(conn)
     user = get_admin_user()
     assets = Enum.map(names, &seed_asset(type, target, &1, user))
@@ -3119,25 +3134,27 @@ defmodule E2EFixtureController do
 
   defp seed_asset(type, target, name, _user) when type in ["image", "gallery"] do
     {cfg, resolved_target} = Brando.Uploads.resolve_image_config(target)
-    source = Path.expand("../../playwright/fixtures/#{name}", __DIR__)
-    file = "e2e-seeded-#{System.unique_integer([:positive])}#{Path.extname(name)}"
+    root = "e2e-seeded-#{System.unique_integer([:positive])}"
+    processed = processed_fixture(name, cfg)
 
-    copy = fn folders ->
-      relative = Path.join([cfg.upload_path | folders] ++ [file])
-      path = Path.join(Brando.config(:media_path), relative)
-      File.mkdir_p!(Path.dirname(path))
-      File.cp!(source, path)
-      relative
+    # Each size's files (one per format) under this image's own name
+    copy = fn from, folder ->
+      to = Path.join([cfg.upload_path, folder, root <> Path.extname(from)])
+      File.mkdir_p!(Path.dirname(Brando.Images.Utils.media_path(to)))
+
+      for file <- Path.wildcard(Path.rootname(Brando.Images.Utils.media_path(from)) <> ".*") do
+        File.cp!(file, Path.rootname(Brando.Images.Utils.media_path(to)) <> Path.extname(file))
+      end
+
+      to
     end
 
-    {:ok, image} = Image.open(source)
-
     Brando.Repo.insert!(%Brando.Images.Image{
-      path: copy.([]),
-      sizes: Map.new(Map.keys(cfg.sizes), &{&1, copy.([&1])}),
-      width: Image.width(image),
-      height: Image.height(image),
-      formats: [:jpg],
+      path: copy.(processed.path, ""),
+      sizes: Map.new(processed.sizes, fn {size, from} -> {size, copy.(from, size)} end),
+      width: processed.width,
+      height: processed.height,
+      formats: processed.formats,
       status: :processed,
       config_target: resolved_target
     })
@@ -3160,7 +3177,7 @@ defmodule E2EFixtureController do
     filename = "e2e-seeded-#{System.unique_integer([:positive])}-#{name}"
     path = Path.join([Brando.config(:media_path), cfg.upload_path, filename])
     File.mkdir_p!(Path.dirname(path))
-    File.cp!(Path.expand("../../playwright/fixtures/#{name}", __DIR__), path)
+    File.cp!(Path.join(@seed_fixtures, name), path)
 
     {:ok, file} =
       Brando.Files.create_file(
@@ -3177,13 +3194,56 @@ defmodule E2EFixtureController do
     file
   end
 
+  # The fixture `name` with the sizes and formats of `cfg`, processed by
+  # Brando once per server run (or again if the media folder was cleared)
+  defp processed_fixture(name, cfg) do
+    key = {__MODULE__, :processed_fixture, name, cfg.sizes, cfg.formats}
+    processed = :persistent_term.get(key, nil)
+
+    if processed &&
+         Enum.all?(
+           [processed.path | Map.values(processed.sizes)],
+           &File.exists?(Brando.Images.Utils.media_path(&1))
+         ) do
+      processed
+    else
+      path = Path.join(["e2e-seeded-fixtures", Integer.to_string(:erlang.phash2(key)), name])
+      File.mkdir_p!(Path.dirname(Brando.Images.Utils.media_path(path)))
+      File.cp!(Path.join(@seed_fixtures, name), Brando.Images.Utils.media_path(path))
+      {:ok, image} = Image.open(Brando.Images.Utils.media_path(path))
+
+      source = %Brando.Images.Image{
+        id: 0,
+        path: path,
+        width: Image.width(image),
+        height: Image.height(image)
+      }
+
+      {:ok, operations} = Brando.Images.Operations.create(source, cfg, :system)
+      {:ok, %{0 => result}} = Brando.Images.Operations.perform(operations, :system, silent: true)
+
+      processed = %{
+        path: path,
+        sizes: result.sizes,
+        formats: result.formats,
+        width: source.width,
+        height: source.height
+      }
+
+      :persistent_term.put(key, processed)
+      processed
+    end
+  end
+
   defp seed_gallery(target, images) do
     Brando.Repo.insert!(%Brando.Galleries.Gallery{
       config_target: target,
       gallery_objects:
         images
         |> Enum.with_index()
-        |> Enum.map(fn {image, sequence} -> %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence} end)
+        |> Enum.map(fn {image, sequence} ->
+          %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence}
+        end)
     })
   end
 
