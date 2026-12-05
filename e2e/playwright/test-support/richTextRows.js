@@ -38,8 +38,9 @@ export async function append(page, row, text) {
 
 // As `pages/draft-reorder.spec.js`: Sortable's fallback drag starts once the
 // pointer has moved (`.sortable-fallback`), and reorders once it has crossed
-// the target's swap threshold, which the ghost (`is-sorting`) shows
-export async function drag(page, rows, from, to) {
+// the target's swap threshold, which the ghost (`is-sorting`) shows.
+// `held` runs while the row is still held at its new place.
+export async function drag(page, rows, from, to, { held } = {}) {
   await syncLV(page)
   const handle = rows(page).nth(from).locator('.subform-handle')
   await rows(page).nth(to).scrollIntoViewIfNeeded()
@@ -52,6 +53,7 @@ export async function drag(page, rows, from, to) {
   await expect(page.locator('.sortable-fallback')).toBeVisible()
   await page.mouse.move(target.x + target.width / 2, target.y + (to < from ? 2 : target.height - 2), { steps: 25 })
   await expect.poll(() => rows(page).evaluateAll(els => els.findIndex(el => el.classList.contains('is-sorting')))).toBe(to)
+  if (held) await held()
   await page.mouse.up()
   await syncLV(page)
 }

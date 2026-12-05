@@ -1,4 +1,5 @@
 import Sortable from 'sortablejs'
+import { detachFallback } from '../shared/sortableFallback'
 
 export default (app) => ({
   mounted() {
@@ -30,6 +31,7 @@ export default (app) => ({
       preventOnFilter: false,
       swapThreshold: 0.5,
       forceFallback: true,
+      onStart: (e) => detachFallback(e.item),
       onEnd: (e) => {
         if (this.sortableDispatchEvent) {
           let target
