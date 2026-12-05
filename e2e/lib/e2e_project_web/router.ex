@@ -67,6 +67,8 @@ defmodule E2eProjectWeb.Router do
       get "/webhook-receiver/:inbox", E2EWebhookReceiverController, :list
       post "/mcp/:action", E2EFixtureController, :mcp
       post "/field-ai/:action", E2EFixtureController, :field_ai
+      post "/synchronized-pages/:action", E2EFixtureController, :synchronized_pages
+      post "/translated-page", E2EFixtureController, :translated_page
       post "/trashed-projects", E2EFixtureController, :trashed_projects
       post "/alt-text-image", E2EFixtureController, :alt_text_image
       post "/text-sinks/:action", E2EFixtureController, :text_sinks

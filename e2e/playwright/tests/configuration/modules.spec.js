@@ -88,7 +88,63 @@ test('create a simple text module', async ({ page }) => {
 // the code is split into slots. The editor says so instead of staying silent.
 // The ref-in-conditional lint: var_label_translations_test.exs
 // Creating, duplicating, saving and deleting vars and refs:
-// module_editor_live_test.exs
+// module_editor_live_test.exs. What needs a browser: a delete asks first, in
+// the admin's dialog, and the confirmed click (confirm.js clicks again) must
+// still carry the button's drop param into the form's change.
+test('deletes a var and a ref through their confirmation dialogs', async ({ page }) => {
+  const name = 'Vars and refs to delete'
+  const variable = key => ({ type: 'string', key, label: key, placement: 'content', width: 'full' })
+  const ref = refName => ({ name: refName, description: refName, uid: `delete-${refName}`, data: { type: 'text', data: { text: refName } } })
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'Brando.Content.Module', creator_id: 1, fields: ['id'],
+      attributes: {
+        name: { en: name, no: name }, namespace: { en: 'general', no: 'general' }, help_text: { en: name },
+        class: 'vars-and-refs', type: 'liquid', code: '<div>{{ theme }}{% ref refs.intro_text %}</div>',
+        vars: [variable('theme'), variable('theme_copy')], refs: [ref('intro_text'), ref('intro_text_copy')],
+        multi: false, datasource: false,
+      },
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const { id } = await response.json()
+  await page.goto(`/admin/config/content/modules/update/${id}`)
+  await syncLV(page)
+
+  // A var chip's actions take clicks only while the chip is hovered
+  await openModuleTab(page, 'Variables')
+  const deleteVarButton = page.getByRole('button', { name: 'Delete variable theme_copy', exact: true })
+  const deleteVar = page.getByRole('dialog', { name: 'Delete variable theme_copy?' })
+  await expect(async () => {
+    if (await deleteVar.isVisible()) return
+    await page.locator('.var-chip').filter({ has: deleteVarButton }).hover()
+    await deleteVarButton.click({ timeout: 2000 })
+    await expect(deleteVar).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 15000 })
+  await deleteVar.getByRole('button', { name: 'Delete variable', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })).toHaveCount(0)
+
+  await openModuleTab(page, 'References')
+  await page.getByRole('button', { name: 'Delete reference intro_text_copy', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Delete reference intro_text_copy?' })
+    .getByRole('button', { name: 'Delete reference', exact: true })
+    .click()
+  await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toHaveCount(0)
+
+  await page.getByTestId('submit').click()
+  await page.locator('#module-destructive-modal').getByRole('button', { name: 'Save anyway' }).click()
+  await expect(page).toHaveURL('/admin/config/content/modules')
+  await page.goto(`/admin/config/content/modules/update/${id}`)
+  await syncLV(page)
+
+  await openModuleTab(page, 'Variables')
+  await expect(page.getByRole('button', { name: 'Edit variable theme', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })).toHaveCount(0)
+  await openModuleTab(page, 'References')
+  await expect(page.getByRole('button', { name: 'Edit reference intro_text', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toHaveCount(0)
+})
 
 // A module that pages use can't go to the trash: the seeded Index pages use
 // Example module, so its Delete names them, linked, and offers only OK (#3882).

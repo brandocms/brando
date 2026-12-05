@@ -99,6 +99,10 @@ test('utilities: full page and group import preview', async ({ page }, testInfo)
   await syncLV(page)
   await page.screenshot({ path: testInfo.outputPath('authorization-tools-desktop.png'), fullPage: true })
 
+  // The export holds the editor group once groups are prepared from the roles
+  await page.getByRole('button', { name: 'Run migration report' }).click()
+  await page.getByRole('button', { name: 'Prepare groups', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Groups prepared')
   await page.getByRole('button', { name: 'Prepare export' }).click()
   const downloadEvent = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Download configuration.json' }).click()

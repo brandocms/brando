@@ -42,7 +42,7 @@ test('keeps filtered grants and unsaved changes through navigation and keyboard 
   await expect(page.locator('#authorization-review-title')).toBeFocused()
   // The grant the filter hid is added; the one unchecked is not
   await expect(page.locator('.authorization-review')).toContainText('2 tillatelser lagt til')
-  await expect(page.locator('.authorization-diff li')).toHaveCount(2)
+  await expect(page.locator('.authorization-diff').getByRole('listitem')).toHaveText(['Administrasjon · Tilgang', 'Sider · Vis'])
   await page.screenshot({ path: testInfo.outputPath('norwegian-groups-desktop.png'), fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   // The resize is laid out after the call returns
