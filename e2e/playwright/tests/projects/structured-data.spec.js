@@ -23,7 +23,8 @@ async function seedProject(page, slug) {
 
 const node = (inspector, type) => inspector.locator(`[data-testid="structured-data-node-${type}"]`)
 
-// Structural locators only: labels are translated and must not be pinned.
+// Structural locators only: labels are translated and must not be pinned. An
+// unpublished entry's disabled Rich Results Test is in structured_data_test.exs.
 test('the structured data inspector shows the graph the page emits', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const project = await seedProject(page, 'structured-project')
@@ -136,23 +137,4 @@ test('the structured data inspector shows the graph the page emits', async ({ pa
   await expect(page.locator('[data-testid="meta-tab-structured-data"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(node(page.locator('.structured-data'), 'Article')).toBeVisible()
   await expect.poll(() => new URL(page.url()).hash).toBe('')
-})
-
-test('an unpublished entry cannot be sent to the Rich Results Test', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Draft client', slug: 'draft-client', status: 'published', language: 'en' })
-  const project = await factory(page, 'E2eProject.Projects.Project', {
-    title: 'Draft project', slug: 'draft-structured', client_id: client.id, status: 'draft', language: 'en', introduction: '<p>Intro</p>',
-  })
-
-  await page.goto(`/admin/projects/projects/update/${project.id}`)
-  await syncLV(page)
-  await page.locator('button.form-tool-meta').click()
-  await page.locator('[data-testid="meta-tab-structured-data"]').click()
-  await syncLV(page)
-
-  const rich = page.locator('.structured-data-mapping [data-rich-results]')
-  await expect(rich).toBeDisabled()
-  await expect(page.locator('.structured-data-disabled-reason')).toBeVisible()
-  await expect(rich).toHaveAttribute('aria-describedby', /rich-results-reason/)
 })
