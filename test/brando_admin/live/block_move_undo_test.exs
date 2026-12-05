@@ -66,6 +66,14 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
   defp roots(view, c), do: view |> render() |> order("base", [c.intro_uid, c.multi_uid | c.extra_uids])
   defp children(view, c), do: view |> render() |> order("child", c.child_uids)
 
+  defp root_forms(view) do
+    view
+    |> render()
+    |> Floki.parse_document!()
+    |> Floki.attribute("form[id^=entry_block_form-]", "id")
+    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
+  end
+
   defp notice?(view), do: has_element?(view, "[data-testid=block-moved]")
 
   defp delete_block(view, uid) do
@@ -154,6 +162,19 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
     # it names is no longer the newest change, so the delete stays
     a |> with_target(cid_of(a, "[data-undo]")) |> render_hook("undo_structure", %{"at" => at})
     assert children(a, c) == [beta, gamma]
+    assert has_element?(a, "[data-testid=block-bin]")
+  end
+
+  # An insert is not in the history: ⌘Z neither takes it out nor brings a
+  # block deleted before it back past it. The bin's Undo still can.
+  test "an insert ends what ⌘Z undoes", %{a: a} = c do
+    delete_block(a, c.intro_uid)
+    a |> element(".blocks-content > .block-plus-wrapper .block-plus") |> render_click()
+    a |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.text_module.id}"])) |> render_click()
+    [inserted] = root_forms(a) -- [c.multi_uid]
+
+    undo(a)
+    assert root_forms(a) == [c.multi_uid, inserted]
     assert has_element?(a, "[data-testid=block-bin]")
   end
 

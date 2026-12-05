@@ -2,9 +2,8 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, awaitBlockShip } from '../../utils'
 
 // Moving a saved block from one container to another in the block outline.
-// Under its new container the block is saved as a new row, and it used to
-// carry only its unsaved changes there: it came back without its module,
-// vars and refs.
+// What the move saves (below, at the same index, into an earlier container)
+// is in `block_outline_move_test.exs`; this is where the drop lands.
 test.describe('Block outline: moving a block between containers', () => {
   test.setTimeout(90000)
   test.use({ viewport: { width: 1280, height: 2000 } })
@@ -35,10 +34,11 @@ test.describe('Block outline: moving a block between containers', () => {
     await syncLV(page)
   }
 
-  // The Single Asset sits in container `from` (0 or 1) and moves to the
-  // other one, `position` relative to the Heading there.
-  const moveTest = async (page, title, uri, position, from = 0) => {
-    const to = 1 - from
+  // The Single Asset sits in the lower container and is dropped at the end
+  // of the upper one, below the Heading there.
+  const moveTest = async (page, title, uri) => {
+    const from = 1
+    const to = 0
     await page.goto('/admin/pages/create')
     await syncLV(page)
     await page.getByLabel('Title', { exact: true }).fill(title)
@@ -65,9 +65,7 @@ test.describe('Block outline: moving a block between containers', () => {
     const movedUid = await children(containers(page).nth(from)).first().getAttribute('data-uid')
     const targetUid = await containers(page).nth(to).getAttribute('data-block-uid')
     const headingUid = await children(containers(page).nth(to)).first().getAttribute('data-uid')
-    // the drop has to land where the test says: dropped below the Heading,
-    // a drop meant for the same index would pass as an ordinary move
-    const expectedOrder = position === 'above' ? [movedUid, headingUid] : [headingUid, movedUid]
+    const expectedOrder = [headingUid, movedUid]
     const targetOrder = () =>
       children(containers(page).nth(to)).evaluateAll(blocks => blocks.map(block => block.dataset.uid))
 
@@ -85,20 +83,18 @@ test.describe('Block outline: moving a block between containers', () => {
     const targetRow = targetList.locator('.outline-item-row').first()
     const sourceBox = await source.boundingBox()
     const targetBox = await targetRow.boundingBox()
-    const targetY = position === 'above' ? targetBox.y + 4 : targetBox.y + targetBox.height - 4
+    const targetY = targetBox.y + targetBox.height - 4
 
     await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
     await page.mouse.down()
     await page.waitForTimeout(100)
     await page.mouse.move(targetBox.x + targetBox.width / 2, targetY, { steps: 20 })
     await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
-    if (position === 'end') {
-      // on to the moved row itself, below the Heading, where the target
-      // list ends now that it has taken the row
-      const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
-      await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
-      await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
-    }
+    // on to the moved row itself, below the Heading, where the target list
+    // ends now that it has taken the row
+    const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
+    await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
+    await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
     await page.mouse.up()
     await syncLV(page)
     await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()
@@ -116,25 +112,10 @@ test.describe('Block outline: moving a block between containers', () => {
     await expect(moved.locator('.block-vars').getByLabel('String label')).toHaveValue('Kept across the move')
   }
 
-  test('a saved block moved below another container\'s block keeps its vars after saving', async ({ page }) => {
-    await moveTest(page, 'Outline Move Below', 'outline-move-below', 'below')
-  })
-
-  // The block lands at the index it left: the move is still a move.
-  test('a saved block moved to the same place in another container moves', async ({ page }) => {
-    await moveTest(page, 'Outline Move Above', 'outline-move-above', 'above')
-  })
-
-  // Roots are saved in order: the block's new row is written before its
-  // old one is deleted, under a uid that is unique.
-  test('a saved block moved into an earlier container saves', async ({ page }) => {
-    await moveTest(page, 'Outline Move Up', 'outline-move-up', 'below', 1)
-  })
-
   // Released over the row it fills at the end of the upper container: the
   // row going back to its own list for the server's render shrinks that
   // container, and the release used to read as outside it.
   test('a block dropped at the end of an earlier container moves there', async ({ page }) => {
-    await moveTest(page, 'Outline Move Up End', 'outline-move-up-end', 'end', 1)
+    await moveTest(page, 'Outline Move Up End', 'outline-move-up-end')
   })
 })
