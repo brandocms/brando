@@ -104,6 +104,65 @@ defmodule BrandoAdmin.VarLabelTranslationsTest do
     refute has_element?(view, ".module-code-lint")
   end
 
+  # The languages the admin does not list go with the form as hidden inputs:
+  # a save of something else keeps them, also in a var's label, and clearing
+  # a listed language does not bring its text back.
+  test "unlisted translations survive an unrelated edit, and a listed language can be cleared",
+       %{conn: conn, current_user: user} do
+    put_test_env(:admin_languages, [[value: "en", text: "English"], [value: "no", text: "Norsk"]])
+
+    {:ok, module} =
+      Brando.Content.create_module(
+        Factory.params_for(:module,
+          name: %{"en" => "Translations", "no" => "Oversettelser", "de" => "Übersetzungen"},
+          namespace: %{"en" => "Tests", "no" => "Tester"},
+          help_text: %{"en" => "Help", "no" => "Hjelp", "de" => "Erste Zeile\nZweite Zeile", "fr" => "Aide & détails"},
+          code: "<p>{{ caption }}</p>",
+          refs: [],
+          vars: [
+            %{
+              key: "caption",
+              type: "string",
+              label: %{"en" => "Caption", "no" => "Bildetekst", "de" => "Beschriftung", "fr" => "Légende"}
+            }
+          ]
+        ),
+        user
+      )
+
+    path = "/admin/config/content/modules/update/#{module.id}"
+    saved = fn -> Repo.preload(Repo.get!(Module, module.id), :vars, force: true) end
+
+    retained? = fn module ->
+      [var] = module.vars
+
+      module.name["de"] == "Übersetzungen" and module.help_text["de"] == "Erste Zeile\nZweite Zeile" and
+        module.help_text["fr"] == "Aide & détails" and var.label["de"] == "Beschriftung" and
+        var.label["fr"] == "Légende"
+    end
+
+    {:ok, view, _html} = live(conn, path)
+    edit = %{"class" => "edited", "vars" => %{"0" => %{"placeholder" => "Unrelated variable edit"}}}
+    view |> form("#module_form", %{"module" => edit}) |> render_change()
+    view |> form("#module_form") |> render_submit()
+
+    module = saved.()
+    assert module.class == "edited"
+    assert [%{placeholder: "Unrelated variable edit"}] = module.vars
+    assert retained?.(module)
+
+    {:ok, view, _html} = live(conn, path)
+    cleared = %{"name" => %{"en" => ""}, "help_text" => %{"en" => ""}, "vars" => %{"0" => %{"label" => %{"en" => ""}}}}
+    view |> form("#module_form", %{"module" => cleared}) |> render_change()
+    view |> form("#module_form") |> render_submit()
+
+    module = saved.()
+    assert module.name["en"] in [nil, ""]
+    assert module.help_text["en"] in [nil, ""]
+    assert hd(module.vars).label["en"] in [nil, ""]
+    assert retained?.(module)
+  end
+
   defp change_code(view, code) do
     view |> form("#module_form-el form.main-form", %{"module" => %{"code" => code}}) |> render_change()
   end

@@ -91,6 +91,7 @@ defmodule Brando.Content.DefinitionDropsTest do
   defp var(block, key), do: List.first(vars(block, key))
   defp ref(block, name), do: Repo.get_by(Ref, block_id: block.id, name: name)
   defp module(c), do: Repo.get!(Module, c.module.id)
+  defp rendered(page), do: Repo.get!(Page, page.id).rendered_blocks
 
   defp edit!(c, from, to, name \\ "teaser") do
     source = File.read!(exs(c, name))
@@ -162,6 +163,7 @@ defmodule Brando.Content.DefinitionDropsTest do
       %{batch: batch, result: result} = apply!(c, drops)
       assert result.dropped == %{c.module.uid => %{blocks: 1, values: 1}}
       assert var(holder, "tagline") == nil
+      refute rendered(c.identity) =~ "Kept words"
       assert StaleBlocks.count_with_leftovers(module(c)) == 0
       assert Blocks.list_stale_block_ids(module(c)) == []
       assert Drops.blocks(batch.batch_id) == 1
@@ -184,6 +186,8 @@ defmodule Brando.Content.DefinitionDropsTest do
       result = revert!(c, batch)
       assert %{"values" => 1, "blocks" => 1, "skipped" => %{}, "left" => 0} = result.dropped
       assert var(holder, "tagline").value == "Kept words"
+      # The page is rendered again with the value back
+      assert rendered(c.identity) =~ "<p>Kept words</p>"
       assert stored(batch) == []
       assert StaleBlocks.count(module(c)) == 0
       assert length(revisions(c.identity)) == before + 4

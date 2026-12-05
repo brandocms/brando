@@ -9,11 +9,12 @@
 // Options: --list prints the catalogue; --only <name>[,<name>…] retakes some
 // images (the name is the file name without .png, or a path suffix).
 //
-// Most images are taken by the E2E specs that cover their screens: the script
-// runs those tests (each in its own SQL sandbox, so nothing persists) through
-// scripts/admin-ui-references.config.cjs, then copies the named screenshot over
-// the reference. Screens no spec captures, or captures in a different frame,
-// live in scripts/admin-ui-references.spec.js. Chromium runs with
+// The script runs the tests that take the images (each in its own SQL sandbox,
+// so nothing persists) through scripts/admin-ui-references.config.cjs, then
+// copies the named screenshot over the reference. The flows live in
+// scripts/admin-ui-references.spec.js, outside the E2E suite, so pruning a
+// spec cannot drop a reference; an entry may still name an E2E spec that takes
+// its image in the right frame. Chromium runs with
 // --font-render-hinting=none. Every reference is 1× at the stated width; the
 // state column says what the image shows.
 import { spawnSync } from 'node:child_process'
@@ -27,7 +28,7 @@ const repo = path.resolve(playwrightDir, '../..')
 const outputDir = path.join(playwrightDir, 'test-results/admin-ui-references')
 
 const spec = {
-  authorization: ['tests/config/authorization-tools.spec.js', 'prepares groups and moves a reviewed configuration through export and import'],
+  utilities: ['scripts/admin-ui-references.spec.js', 'utilities: full page and group import preview'],
   imageRefProcessing: ['scripts/admin-ui-references.spec.js', 'image refs while processing'],
   relatedEntries: ['scripts/admin-ui-references.spec.js', 'related entries: picker and selected field'],
   assistantEmpty: ['scripts/admin-ui-references.spec.js', 'assistant: empty workspace'],
@@ -39,8 +40,8 @@ const spec = {
 // [reference path, test, screenshot the test writes, width, language, state]
 const D = 'docs/admin-ui/'
 const catalogue = [
-  [D + 'utilities-reference.png', 'authorization', 'authorization-tools-desktop.png', 1440, 'en', 'Utilities, full page, legacy roles active'],
-  [D + 'import-preview.png', 'authorization', 'authorization-import-preview.png', 1440, 'en', 'Utilities group import preview, editor group expanded (element)'],
+  [D + 'utilities-reference.png', 'utilities', 'authorization-tools-desktop.png', 1440, 'en', 'Utilities, full page, legacy roles active'],
+  [D + 'import-preview.png', 'utilities', 'authorization-import-preview.png', 1440, 'en', 'Utilities group import preview, editor group expanded (element)'],
   [D + 'image-ref-processing-portrait.png', 'imageRefProcessing', 'image-ref-processing-portrait.png', 1440, 'en', 'Portrait image ref while processing (element)'],
   [D + 'image-ref-processing-landscape.png', 'imageRefProcessing', 'image-ref-processing-landscape.png', 1440, 'en', 'Landscape image ref while processing (element)'],
   [D + 'related-entries-selected-1440.png', 'relatedEntries', 'related-entries-selected-1440.png', 1440, 'en', 'Related entries field with two selections (element)'],

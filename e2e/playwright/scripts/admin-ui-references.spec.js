@@ -4,6 +4,7 @@
 // SQL sandbox, so the data it creates is rolled back afterwards.
 import { test, expect } from '../test-support/setupAuth'
 import { syncLV } from '../utils'
+import { readFile } from 'node:fs/promises'
 
 const exampleHotel = 'Put image1 on the Index page and create a case called Example Hotel with image2'
 
@@ -88,6 +89,34 @@ test('assistant: proposal that needs changes', async ({ page }, testInfo) => {
   await proposeExampleHotel(page)
   await expect(page.getByRole('heading', { name: 'Needs changes' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('assistant-needs-changes-desktop.png') })
+})
+
+test('utilities: full page and group import preview', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1080 })
+  await page.goto('/admin/config/utils')
+  await syncLV(page)
+  await page.screenshot({ path: testInfo.outputPath('authorization-tools-desktop.png'), fullPage: true })
+
+  // The export holds the editor group once groups are prepared from the roles
+  await page.getByRole('button', { name: 'Run migration report' }).click()
+  await page.getByRole('button', { name: 'Prepare groups', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Groups prepared')
+  await page.getByRole('button', { name: 'Prepare export' }).click()
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download configuration.json' }).click()
+  const config = JSON.parse(await readFile(await (await downloadEvent).path(), 'utf8'))
+  const editor = config.groups.find(group => group.key === 'editor')
+  editor.name = 'Reviewed editorial team'
+  editor.description = 'Prepared in staging, ready for the next release.'
+  editor.permissions = ['brando.admin.access', 'brando.pages.read']
+  config.groups.push({ key: 'campaign-reviewers', name: 'Campaign reviewers', description: 'An extra pair of eyes.', preset: null, permissions: ['brando.admin.access', 'brando.pages.read'] })
+  await page.getByLabel('Group configuration JSON file').setInputFiles({ name: 'reviewed-groups.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)) })
+  await page.getByRole('button', { name: 'Preview import' }).click()
+  const preview = page.locator('#authorization-import-preview')
+  await expect(preview).toContainText('Campaign reviewers')
+  await preview.locator('summary').filter({ hasText: 'Reviewed editorial team' }).click()
+  await expect(preview).toContainText('Permissions removed')
+  await page.locator('.utils-transfer').screenshot({ path: testInfo.outputPath('authorization-import-preview.png') })
 })
 
 // The related-entries spec takes these too, but clicks its filter result before
