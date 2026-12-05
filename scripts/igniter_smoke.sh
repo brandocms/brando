@@ -9,6 +9,7 @@ set -euo pipefail
 #                        checkout, BrandoJS through Yalc. packaged: the Hex and npm
 #                        packages a release candidate would publish (see
 #                        scripts/igniter_smoke/packages.sh), with no checkout or Yalc.
+#   BRANDO_SMOKE_ROOT    a new folder for the run (default: a new one under TMPDIR).
 #   BRANDO_SMOKE_DEPS_CACHE  optional folder for the consumer's compiled third-party
 #                        dependencies (fresh bootstrap only; see restore_deps below).
 : "${BRANDO_SMOKE_PGPORT:?Set BRANDO_SMOKE_PGPORT to a disposable PostgreSQL service}"
@@ -20,7 +21,12 @@ smoke_source="${BRANDO_SMOKE_SOURCE:-checkout}"
 case "$smoke_source" in checkout|packaged) ;; *) echo 'Expected checkout or packaged source' >&2; exit 2 ;; esac
 framework_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 smoke_tmp="${TMPDIR:-/tmp}"
-smoke_root="$(mktemp -d "${smoke_tmp%/}/brando-igniter-smoke.XXXXXX")"
+if [[ -n "${BRANDO_SMOKE_ROOT:-}" ]]; then
+  mkdir "$BRANDO_SMOKE_ROOT"
+  smoke_root="$(cd "$BRANDO_SMOKE_ROOT" && pwd)"
+else
+  smoke_root="$(mktemp -d "${smoke_tmp%/}/brando-igniter-smoke.XXXXXX")"
+fi
 smoke_app="$smoke_root/consumer"
 smoke_database="brando_igniter_smoke_$(basename "$smoke_root" | tr '[:upper:].-' '[:lower:]__')"
 smoke_port="${BRANDO_SMOKE_PORT:-4482}"
@@ -52,13 +58,15 @@ phase() {
 }
 
 # BRANDO_SMOKE_DEPS_CACHE holds deps/ and the builds of the consumer's third-party
-# dependencies (_build/dev/lib without Brando and the consumer) from a passing run,
-# with the mix.lock of that run's first `mix deps.get`. A run whose first
-# `mix deps.get` resolves the same mix.lock starts from them; any other passing
-# run replaces them. Brando and the consumer always compile from scratch, and
-# Mix still recompiles a dependency whose configuration or Elixir changed. The
-# precompiled case compiles its dependencies without Igniter, then with it, and
-# from a cache Mix rebuilt every dependency at the second step: it takes none.
+# dependencies (_build/dev/lib without Brando and the consumer) as a passing run's
+# dry run left them, with the mix.lock of its first `mix deps.get`. A run whose
+# first `mix deps.get` resolves the same mix.lock starts from them; any other
+# passing run replaces them. Brando and the consumer always compile from scratch,
+# and Mix still recompiles a dependency whose configuration or Elixir changed.
+# Elixir also recompiles a dependency in full when its folder moved, so the cache
+# only helps runs in the same BRANDO_SMOKE_ROOT. The precompiled case compiles its
+# dependencies without Igniter first, which builds from a run with Igniter are
+# not: it takes no cache.
 deps_cache="${BRANDO_SMOKE_DEPS_CACHE:-}"
 if [[ "$smoke_bootstrap" == precompiled ]]; then deps_cache=''; fi
 deps_cache_used=''
@@ -73,16 +81,22 @@ restore_deps() {
     echo "Third-party dependencies from $deps_cache (same mix.lock)"
   fi
 }
-store_deps() {
+# Copies them aside after the dry run; store_deps puts them in the cache once the run passed.
+snapshot_deps() {
   if [[ -z "$deps_cache" || -n "$deps_cache_used" ]]; then return 0; fi
-  rm -rf "$deps_cache"
-  mkdir -p "$deps_cache/lib"
-  cp "$smoke_root/resolved.lock" "$deps_cache/mix.lock"
-  cp -a deps "$deps_cache/deps"
-  local build
+  local snapshot="$smoke_root/deps-snapshot" build
+  mkdir -p "$snapshot/lib"
+  cp "$smoke_root/resolved.lock" "$snapshot/mix.lock"
+  cp -a deps "$snapshot/deps"
   for build in _build/dev/lib/*; do
-    case "${build##*/}" in brando | igniter_smoke) ;; *) cp -a "$build" "$deps_cache/lib/" ;; esac
+    case "${build##*/}" in brando | igniter_smoke) ;; *) cp -a "$build" "$snapshot/lib/" ;; esac
   done
+}
+store_deps() {
+  if [[ ! -d "$smoke_root/deps-snapshot" ]]; then return 0; fi
+  rm -rf "$deps_cache"
+  mkdir -p "$(dirname "$deps_cache")"
+  mv "$smoke_root/deps-snapshot" "$deps_cache"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "deps_lock=$(shasum -a 256 "$deps_cache/mix.lock" | cut -c1-64)" >> "$GITHUB_OUTPUT"
   fi
@@ -168,6 +182,7 @@ elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/bef
 mix brando.install --dry-run --yes > "$smoke_root/logs/preview.log" 2>&1
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/after-preview"
 cmp "$smoke_root/before-preview" "$smoke_root/after-preview"
+snapshot_deps
 
 # A new install adds the CMS public site, which takes / from phx.new's
 # unchanged homepage.

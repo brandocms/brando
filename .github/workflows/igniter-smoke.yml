@@ -121,11 +121,13 @@ jobs:
       # uses them only when the consumer's freshly resolved mix.lock is the one
       # they were built from, and never caches Brando or the consumer. The key
       # holds what else their builds depend on: the runner image, Erlang and
-      # Elixir. Restoring takes the newest entry with the prefix.
+      # Elixir. Restoring takes the newest entry with the prefix. Elixir
+      # rebuilds a dependency whose folder moved, so every run puts the
+      # consumer in the same place.
       - name: Key the consumer's dependency cache
-        if: matrix.bootstrap == 'fresh'
         id: deps-key
         run: |
+          echo "BRANDO_SMOKE_ROOT=$RUNNER_TEMP/igniter-smoke" >> "$GITHUB_ENV"
           echo "BRANDO_SMOKE_DEPS_CACHE=$RUNNER_TEMP/consumer-deps" >> "$GITHUB_ENV"
           echo "prefix=igniter-consumer-deps-$ImageOS-$ImageVersion-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-${{ matrix.source }}-" >> "$GITHUB_OUTPUT"
       - name: Restore the consumer's dependencies

@@ -48,13 +48,17 @@ the dry run, after the installer adds its configuration and `lazy_html`, and
 again after `brando.install.secrets` changes `config :brando`, because Mix
 recompiles a path dependency in full when its own configuration changes).
 
-`BRANDO_SMOKE_DEPS_CACHE` optionally names a folder for the consumer's
-compiled third-party dependencies: a passing run stores `deps/`, their builds
-(`_build/dev/lib` without Brando and the consumer) and the `mix.lock` of its
-first `mix deps.get` there, and a later run whose first `mix deps.get`
-resolves the same `mix.lock` starts from them. Brando and the consumer always
-compile from scratch. The precompiled case ignores the folder. CI keeps it in
-the Actions cache, keyed on the runner image, Erlang, Elixir and the source.
+`BRANDO_SMOKE_ROOT` names a new folder for the run instead of a new one under
+`TMPDIR`. `BRANDO_SMOKE_DEPS_CACHE` optionally names a folder for the
+consumer's compiled third-party dependencies: a passing run stores `deps/` and
+their builds (`_build/dev/lib` without Brando and the consumer) as its dry run
+left them, with the `mix.lock` of its first `mix deps.get`, and a later run
+whose first `mix deps.get` resolves the same `mix.lock` starts from them.
+Brando and the consumer always compile from scratch. Elixir recompiles a
+dependency in full when its folder moved, so the cache only helps runs with
+the same `BRANDO_SMOKE_ROOT`. The precompiled case, which first compiles its
+dependencies without Igniter, ignores it. CI keeps it in the Actions cache,
+keyed on the runner image, Erlang, Elixir and the source.
 
 The consumer has no `req_llm`, Brando's optional AI dependency, which the
 installer adds only with `--ai`: the script checks that AI is unavailable,
