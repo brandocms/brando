@@ -327,4 +327,60 @@ defmodule BrandoAdmin.Users.GroupsLiveTest do
     {:ok, saved} = Groups.get(scope, target.id)
     assert Enum.map(saved.grants, & &1.permission_key) == ["brando.pages.read"]
   end
+
+  # A group's permissions decide what an editor gets of pages; a delete the
+  # listing doesn't offer, sent anyway, deletes nothing. Without any
+  # permission the routes are denied ("direct routes deny a user without
+  # backend access").
+  @page_reader ~w(brando.admin.access brando.profile.read brando.profile.update brando.pages.read brando.files.read brando.images.read)
+
+  for {role, keys} <- [
+        reader: @page_reader,
+        author:
+          @page_reader ++
+            ~w(brando.pages.create brando.pages.update brando.pages.duplicate brando.pages.reorder brando.content_modules.read
+               brando.content_module_sets.read brando.content_palettes.read brando.content_containers.read
+               brando.content_table_templates.read),
+        publisher: @page_reader ++ ~w(brando.pages.update brando.pages.publish brando.pages.schedule)
+      ] do
+    test "#{role}: the routes its permissions give, and no forged delete", %{conn: conn, scope: scope} do
+      user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
+      {:ok, group} = Groups.create(scope, %{name: "Test #{unquote(role)}"}, unquote(keys))
+      {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+      page = Factory.insert(:page, title: "Not to delete", uri: "not-to-delete")
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/admin/pages")
+      await_selector(view, "#list-row-#{page.id}")
+      refute has_element?(view, "#navigation a[href='/admin/groups']")
+      assert has_element?(view, "a", "Create page") == (unquote(role) == :author)
+
+      render_click(view, "delete_entry", %{"id" => to_string(page.id)})
+      refute Repo.get!(Brando.Pages.Page, page.id).deleted_at
+
+      case unquote(role) do
+        :reader ->
+          assert {:error, {:redirect, %{to: "/admin/access-denied"}}} = live(conn, "/admin/pages/update/#{page.id}")
+
+        _ ->
+          assert {:ok, _view, _html} = live(conn, "/admin/pages/update/#{page.id}")
+      end
+
+      assert {:error, {:redirect, %{to: "/admin/access-denied"}}} = live(conn, "/admin/users")
+    end
+  end
+
+  test "Share preview gives a time-limited link that opens the page", %{conn: conn} do
+    page = Factory.insert(:page, title: "Shared page", uri: "shared-page")
+    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
+    # The test app's default preview fails on purpose: share the listing
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("select_preview_target", %{"name" => "listing"})
+
+    view |> element("[phx-click*=share_link]") |> render_click()
+    assert_push_event(view, "b:alert", %{type: "info", html: html}, 2_000)
+    [url] = html |> Floki.parse_fragment!() |> Floki.attribute("a", "href")
+
+    shared = get(build_conn(), URI.parse(url).path)
+    assert html_response(shared, 200) =~ "Shared page"
+  end
 end

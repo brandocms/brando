@@ -1,10 +1,12 @@
 defmodule BrandoAdmin.AuthorizationSitesLiveTest do
   # Group permissions with sites and environments: an editor sees and changes
   # only what their access to each site allows, and an edit in one
-  # environment stays there. This was the first test of
-  # e2e/playwright/tests/users/authorization-sites.spec.js, which CI ran once
-  # with each tenancy mode. The private preview and simultaneous editing tests
-  # need a browser and stay there.
+  # environment stays there, also while editors in two environments have the
+  # same entry open. These were tests of
+  # e2e/playwright/tests/users/authorization-sites.spec.js, which CI runs once
+  # with each tenancy mode. The private preview test needs a browser and stays
+  # there. Synchronous: two editors' Presence lookups outlive an async test's
+  # sandbox.
   use Brando.LiveCase
 
   import Ecto.Query, only: [from: 2]
@@ -270,5 +272,72 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
 
   test "single-site: an edit in staging stays in staging", %{current_user: owner} do
     owner |> setup_sites(:single) |> edits_only_staging()
+  end
+
+  # Two editors of one page, the owner in Alpha's production and the site
+  # editor in its staging: the owner's title and new block reach no one in
+  # staging, and the staging editor's save writes only what staging had.
+  for mode <- [:multi, :single] do
+    test "#{mode}: simultaneous editors in two environments receive nothing of each other's", c do
+      {:ok, module} =
+        Brando.Content.create_module(
+          %{name: %{"en" => "Teaser"}, namespace: "general", help_text: "Help", class: "teaser", code: "<p>teaser</p>"},
+          c.current_user
+        )
+
+      data = setup_sites(c.current_user, unquote(mode))
+      path = "/admin/pages/update/#{data.page.id}"
+
+      {owner, _html} = live_form(c.conn, path)
+      assert title_value(owner) == ["Alpha production page"]
+
+      editor_conn = log_in_user(build_conn(), data.editor)
+      {:ok, _view, html} = live(editor_conn, path)
+      {editor_conn, _} = switch_to(editor_conn, html, "environment_key", "staging")
+      {editor, _html} = live_form(editor_conn, path)
+      assert title_value(editor) == ["Alpha staging page"]
+
+      form = with_target(owner, cid_of(owner, "#page_form-el"))
+      render_hook(form, "focus", %{"field" => "page[title]"})
+
+      params =
+        owner
+        |> render()
+        |> form_params("#page_form_form")
+        |> put_in(["page", "title"], "Private production draft")
+        |> Map.put("_target", ["page", "title"])
+
+      owner |> element("#page_form_form") |> render_change(params)
+      render_hook(form, "blur", %{"field" => "page[title]"})
+
+      Phoenix.LiveView.send_update(owner.pid, BrandoAdmin.Components.Form.BlockField,
+        id: "page_form-blocks-blocks",
+        event: "insert_block",
+        sequence: 0,
+        module_id: module.id
+      )
+
+      await_selector(owner, "[data-block-uid]")
+      settle(owner)
+      settle(editor)
+
+      assert title_value(editor) == ["Alpha staging page"]
+      refute has_element?(editor, "[data-block-uid]")
+
+      # Saving the staging editor would write anything that leaked into its form.
+      editor |> form("#page_form_form") |> render_submit()
+      assert_push_event(editor, "b:submit", %{}, 2_000)
+      editor |> form("#page_form_form") |> render_submit()
+      assert_redirect(editor, 3_000)
+
+      assert titles() == %{
+               "auth-alpha/staging" => "Alpha staging page",
+               "auth-alpha/production" => "Alpha production page",
+               "auth-beta/production" => "Beta production page"
+             }
+
+      staging_blocks = from(j in Page.Blocks, where: j.entry_id == ^data.page.id)
+      assert Repo.aggregate(staging_blocks, :count, prefix: Tenant.prefix("auth-alpha", "staging")) == 0
+    end
   end
 end

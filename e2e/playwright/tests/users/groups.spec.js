@@ -1,6 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
-import { e2eUrl } from '../../test-support/e2eUrl'
 
 test.skip(process.env.BRANDO_AUTHORIZATION_MODE !== 'groups', 'Requires explicit group mode')
 
@@ -128,57 +127,5 @@ test('keeps filtered grants and unsaved changes through navigation and keyboard 
 })
 
 // Selecting a whole permission row, its mixed state and the search's
-// boundaries: groups_live_test.exs
-
-for (const role of ['reader', 'author', 'publisher', 'none']) {
-  test(`${role} gets the expected routes and cannot forge listing mutations`, async ({ page, secondUserPage, sandboxUserAgent }) => {
-    const response = await fetch(e2eUrl(`/e2e/authorization/${role}`), { method: 'POST', headers: { 'user-agent': sandboxUserAgent } })
-    expect(response.ok, await response.text()).toBe(true)
-    await secondUserPage.goto('/admin/pages')
-    if (role === 'none') {
-      await expect(secondUserPage).toHaveURL('/admin/access-denied')
-      return
-    }
-    await syncLV(secondUserPage)
-    await expect(secondUserPage.getByRole('link', { name: 'Permissions', exact: true })).toHaveCount(0)
-    const create = secondUserPage.getByRole('link', { name: 'Create page', exact: true })
-    if (role === 'author') await expect(create).toBeVisible()
-    else await expect(create).toHaveCount(0)
-
-    // Send the same public LiveView event a forged browser could send.
-    await secondUserPage.evaluate(() => {
-      window.liveSocket.main.channel.push('event', { type: 'click', event: 'delete_entry', value: { id: '1' } })
-    })
-    await syncLV(secondUserPage)
-    await page.goto('/admin/pages')
-    await syncLV(page)
-    await expect(page.locator('#list-row-1')).toBeVisible()
-
-    await secondUserPage.goto('/admin/pages/update/1')
-    if (role === 'reader') await expect(secondUserPage).toHaveURL('/admin/access-denied')
-    else {
-      await syncLV(secondUserPage)
-      await expect(secondUserPage.getByTestId('submit')).toBeVisible()
-    }
-    await secondUserPage.goto('/admin/users')
-    await expect(secondUserPage).toHaveURL('/admin/access-denied')
-  })
-}
-
-
-test('creates an expiring shared preview through the authorized editor flow', async ({ page }) => {
-  await page.goto('/admin/pages/update/1')
-  await syncLV(page)
-  // Share is in the toolbar's More menu, which closes as it shares.
-  const more = page.getByRole('button', { name: 'More', exact: true })
-  await more.click()
-  await expect(more).toHaveAttribute('aria-expanded', 'true')
-  await page.getByRole('button', { name: 'Share preview', exact: true }).click()
-  await expect(more).toHaveAttribute('aria-expanded', 'false')
-  const dialog = page.getByRole('dialog', { name: 'Get shareable link' })
-  await expect(dialog).toBeVisible()
-  const url = await dialog.getByRole('link', { name: 'OPEN LINK' }).getAttribute('href')
-  const response = await page.request.get(url)
-  expect(response.status()).toBe(200)
-  expect(await response.text()).toContain('Welcome to Brando!')
-})
+// boundaries, what each role's permissions give, and Share preview:
+// groups_live_test.exs
