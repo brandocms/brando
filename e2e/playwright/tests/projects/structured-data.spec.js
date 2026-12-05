@@ -107,31 +107,10 @@ test('the structured data inspector shows the graph the page emits', async ({ pa
   await expect(node(inspector, 'Article')).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await page.screenshot({ path: testInfo.outputPath('structured-data-mobile.png'), animations: 'disabled' })
-})
 
-test('an unpublished entry cannot be sent to the Rich Results Test', async ({ page }) => {
+  // Content SEO lists the entry with its issues and links to the inspector.
+  // The count itself is in seo_live_test.exs.
   await page.setViewportSize({ width: 1440, height: 1000 })
-  const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Draft client', slug: 'draft-client', status: 'published', language: 'en' })
-  const project = await factory(page, 'E2eProject.Projects.Project', {
-    title: 'Draft project', slug: 'draft-structured', client_id: client.id, status: 'draft', language: 'en', introduction: '<p>Intro</p>',
-  })
-
-  await page.goto(`/admin/projects/projects/update/${project.id}`)
-  await syncLV(page)
-  await page.locator('button.form-tool-meta').click()
-  await page.locator('[data-testid="meta-tab-structured-data"]').click()
-  await syncLV(page)
-
-  const rich = page.locator('.structured-data-mapping [data-rich-results]')
-  await expect(rich).toBeDisabled()
-  await expect(page.locator('.structured-data-disabled-reason')).toBeVisible()
-  await expect(rich).toHaveAttribute('aria-describedby', /rich-results-reason/)
-})
-
-test('Content SEO counts entries with structured data issues and opens them in the inspector', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  const project = await seedProject(page, 'structured-seo-project')
-
   await page.goto('/admin/config/seo?tab=content')
   await syncLV(page)
 
@@ -154,8 +133,26 @@ test('Content SEO counts entries with structured data issues and opens them in t
   await syncLV(page)
 
   // Opened on the Structured data tab, with the hash dropped.
-  const tab = page.locator('[data-testid="meta-tab-structured-data"]')
-  await expect(tab).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-testid="meta-tab-structured-data"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(node(page.locator('.structured-data'), 'Article')).toBeVisible()
   await expect.poll(() => new URL(page.url()).hash).toBe('')
+})
+
+test('an unpublished entry cannot be sent to the Rich Results Test', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Draft client', slug: 'draft-client', status: 'published', language: 'en' })
+  const project = await factory(page, 'E2eProject.Projects.Project', {
+    title: 'Draft project', slug: 'draft-structured', client_id: client.id, status: 'draft', language: 'en', introduction: '<p>Intro</p>',
+  })
+
+  await page.goto(`/admin/projects/projects/update/${project.id}`)
+  await syncLV(page)
+  await page.locator('button.form-tool-meta').click()
+  await page.locator('[data-testid="meta-tab-structured-data"]').click()
+  await syncLV(page)
+
+  const rich = page.locator('.structured-data-mapping [data-rich-results]')
+  await expect(rich).toBeDisabled()
+  await expect(page.locator('.structured-data-disabled-reason')).toBeVisible()
+  await expect(rich).toHaveAttribute('aria-describedby', /rich-results-reason/)
 })

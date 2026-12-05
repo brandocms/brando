@@ -106,11 +106,14 @@ test.describe('Media in entry recovery copies', () => {
       const frame = JSON.parse(String(payload))
       if (frame[4]?.event === 'draft_capture') captures.push(frame[4].value)
     }))
+    // Time flows as usual; each window below jumps the page's clock past the
+    // removed 15-second polling interval, firing every timer due in it.
+    await page.clock.install()
     await page.goto('/admin/pages/create')
     await syncLV(page)
     await expect(page.getByTestId('draft-status')).toHaveText('No unsaved changes in this editor')
-    // Observe longer than the removed 15-second polling interval.
-    await page.waitForTimeout(16000)
+    await page.clock.runFor(16000)
+    await syncLV(page)
     expect(captures).toHaveLength(0)
     expect((await mediaState(page, 'page')).storage).toHaveLength(0)
 
@@ -126,7 +129,8 @@ test.describe('Media in entry recovery copies', () => {
       expect(state.storage[0].id).toBe(first.id)
     }
     const captureCount = captures.length
-    await page.waitForTimeout(16000)
+    await page.clock.runFor(16000)
+    await syncLV(page)
     expect(captures).toHaveLength(captureCount)
 
     const id = await savePage(page, 'Finished working copy')

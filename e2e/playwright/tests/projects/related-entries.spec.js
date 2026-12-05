@@ -7,7 +7,7 @@ async function factory(page, schema, attributes) {
   return response.json()
 }
 
-test('related entries can be cleared, saved and selected again without losing other fields', async ({ page }, testInfo) => {
+test('related entries are selected, saved and removed without losing other fields', async ({ page }, testInfo) => {
   const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Havglimt', slug: 'havglimt', status: 'published', language: 'en' })
   // Exercise a real identifier cover and a coverless entry in the same list.
   await page.route('**/media/images/identifier-cover.jpg', route => route.fulfill({ path: 'fixtures/image.jpg', contentType: 'image/jpeg' }))
@@ -88,21 +88,8 @@ test('related entries can be cleared, saved and selected again without losing ot
     await page.screenshot({ path: testInfo.outputPath(`project-media-fields-${width}.png`) })
   }
 
-  await field.getByRole('button', { name: 'Clear all', exact: true }).press('Enter')
-  await expect(selected).toHaveCount(0)
-  await expect(field.getByText('No selected entries', { exact: true })).toBeVisible()
-  await page.getByLabel('Title', { exact: true }).fill('Havglimt retreat, updated')
-  await syncLV(page)
-  await saveAndReopen()
-  await expect(selected).toHaveCount(0)
-  await expect(input).toHaveValue(introduction)
-  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Havglimt retreat, updated')
-  await select('The garden rooms')
-  await select('Beta')
-  await saveAndReopen()
-  await expect(selected).toHaveCount(2)
-  await expect(selected.first()).toContainText('The garden rooms')
-  await expect(input).toHaveValue(introduction)
+  // "Clear all" and a save of the empty list are in
+  // entries_input_subform_rows_test.exs.
 
   // A row can still be sliding closed when Save serializes the form.
   await page.emulateMedia({ reducedMotion: 'no-preference' })
