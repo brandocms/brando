@@ -641,3 +641,5 @@ nothing; use `datasource` entries.
 Content modules can also be written as declarative definitions and exported
 from the admin to the same format. See
 [Module definitions as files](module_definitions.md).
+
+<!-- Throwaway docs-only change for #4146: shows the E2E shards skipping. Not to be merged. -->
