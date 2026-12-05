@@ -276,6 +276,22 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       refute_remounted(ref)
     end
 
+    test "saving someone else's role leaves an editor's open form as it is, with what was typed", c do
+      page = Factory.insert(:page, title: "Before")
+      other = account(:editor)
+      conn = log_in_user(build_conn(), account(:editor))
+      {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
+      view |> form("#page_form_form", %{"page" => %{"title" => "Typed by an editor"}}) |> render_change()
+      ref = watch(view)
+      Phoenix.PubSub.subscribe(Brando.pubsub(), "brando:authorization")
+
+      {:ok, _} = Users.update_user(other.id, %{role: :admin}, c.current_user)
+
+      assert_receive {:authorization_changed, :all}
+      assert view |> element("input[name='page[title]']") |> render() =~ ~s(value="Typed by an editor")
+      refute_remounted(ref)
+    end
+
     test "the webhook screen creates nothing after a demotion", c do
       {:ok, view, _} = live(c.conn, "/admin/config/webhooks/new")
       lower_unannounced(c.current_user, :user)

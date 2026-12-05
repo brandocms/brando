@@ -2,11 +2,12 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 
 // A Norwegian source whose block has picture, gallery and file refs and image,
-// file and gallery variables, all filled but one empty picture
-// (E2EFixtureController :synchronized_translation_refs, filled=true), and its
-// English synchronized translation. Media in blocks follows the source, so
-// the translation shows it with a note and nothing that changes it; Configure
-// stays for a use's own caption, alt text and title.
+// file and gallery variables, all filled but one empty picture and an empty
+// media ref (E2EFixtureController :synchronized_translation_refs,
+// filled=true), and its English synchronized translation. Media in blocks
+// follows the source, so the translation shows it with a note and nothing
+// that changes it; Configure stays for a use's own caption, alt text and
+// title. The source keeps every control.
 
 async function openFixture(page) {
   const response = await page.request.post('/e2e/synchronized-translation-refs?filled=true')
@@ -27,8 +28,8 @@ async function takesDrag(locator) {
   })
 }
 
-test('media refs and variables show their media read-only in a synchronized translation', async ({ page }) => {
-  const { target_id: targetId } = await openFixture(page)
+test('media refs and variables are read-only in a synchronized translation, and keep every control in the source', async ({ page }) => {
+  const { source_id: sourceId, target_id: targetId } = await openFixture(page)
 
   await page.goto(`/admin/sync_test/articles/update/${targetId}`)
   await syncLV(page)
@@ -86,25 +87,43 @@ test('media refs and variables show their media read-only in a synchronized tran
   await expect(imagePanel.locator('.media-field-preview img')).toBeVisible()
   await expect(imagePanel.locator('.media-source-note')).toBeVisible()
   await expect(imagePanel.locator('button:visible')).toHaveCount(0)
-})
 
-test('the source keeps every control of its media refs', async ({ page }) => {
-  const { source_id: sourceId } = await openFixture(page)
+  // An empty media ref (a MediaBlock) says why it is empty instead of
+  // offering media types
+  const cover = locked.locator('[b-ref="cover"] .media-block .empty')
+  await expect(cover.locator('.media-block-source-note')).toBeVisible()
+  await expect(cover.locator('.instructions')).toBeHidden()
+  await expect(cover.locator('button:visible')).toHaveCount(0)
 
+  // The source
   await page.goto(`/admin/sync_test/articles/update/${sourceId}`)
   await syncLV(page)
 
-  const picture = page.locator('[b-ref="chosen"] .block-content .media-field')
-  await expect(picture.getByRole('button', { name: 'Configure' })).toBeVisible()
-  await expect(picture.getByRole('button', { name: 'Replace' })).toBeVisible()
-  await expect(picture.getByRole('button', { name: 'Remove' })).toBeVisible()
-  await expect(picture.locator('.media-source-note')).toBeHidden()
-  expect(await takesDrag(picture)).toBe(true)
+  const sourcePicture = page.locator('[b-ref="chosen"] .block-content .media-field')
+  await expect(sourcePicture.getByRole('button', { name: 'Configure' })).toBeVisible()
+  await expect(sourcePicture.getByRole('button', { name: 'Replace' })).toBeVisible()
+  await expect(sourcePicture.getByRole('button', { name: 'Remove' })).toBeVisible()
+  await expect(sourcePicture.locator('.media-source-note')).toBeHidden()
+  expect(await takesDrag(sourcePicture)).toBe(true)
 
-  const gallery = page.locator('[b-ref="slides"] .gallery-upload-wrapper')
-  await expect(gallery.locator('.gallery-buttons')).toBeVisible()
-  await expect(gallery.locator('.media-source-note')).toBeHidden()
-  expect(await takesDrag(gallery)).toBe(true)
+  const sourceGallery = page.locator('[b-ref="slides"] .gallery-upload-wrapper')
+  await expect(sourceGallery.locator('.gallery-buttons')).toBeVisible()
+  await expect(sourceGallery.locator('.media-source-note')).toBeHidden()
+  expect(await takesDrag(sourceGallery)).toBe(true)
 
   await expect(page.locator('.block-vars .variable.image .media-action-menu')).toBeVisible()
+
+  const sourceCover = page.locator('[b-ref="cover"] .media-block .empty')
+  await expect(sourceCover.locator('.instructions')).toBeVisible()
+  await expect(sourceCover.locator('button[phx-value-block]')).toHaveCount(2)
+  await expect(sourceCover.locator('.media-block-source-note')).toBeHidden()
+
+  // A one-line and a multi-line variable with the default layout: full
+  // width, each on a row of its own
+  const rows = page.locator('.block-vars .block-vars-row')
+  for (const type of ['string', 'text']) {
+    const row = rows.filter({ has: page.locator(`.variable.${type}`) })
+    await expect(row.locator('.variable')).toHaveCount(1)
+    await expect(row.locator('.variable')).toHaveAttribute('data-size', 'full')
+  }
 })

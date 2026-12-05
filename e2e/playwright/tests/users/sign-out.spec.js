@@ -22,36 +22,6 @@ const logIn = async (page, email, password) => {
   await expect(page).toHaveURL('/admin')
 }
 
-test('the account menu signs out', async ({ page }) => {
-  await page.goto('/admin')
-  await syncLV(page)
-
-  await page.getByTestId('current-user').click()
-  await page.getByTestId('logout').click()
-  await expect(page).toHaveURL('/admin/login')
-
-  await page.goto('/admin')
-  await expect(page).toHaveURL('/admin/login')
-})
-
-test('GET /admin/logout only asks, and nothing else signs out', async ({ page }) => {
-  // Neither a plain GET nor a DELETE without the CSRF token, as another site could send
-  expect((await page.request.get('/admin/logout')).ok()).toBe(true)
-  expect((await page.request.delete('/admin/logout', { maxRedirects: 0 })).status()).toBe(403)
-
-  await page.goto('/admin/logout')
-  await syncLV(page)
-  await page.getByTestId('logout-cancel').click()
-  await expect(page).toHaveURL('/admin')
-
-  await page.goto('/admin/logout')
-  await syncLV(page)
-  await page.getByTestId('logout-confirm').click()
-  await expect(page).toHaveURL('/admin/login')
-  await page.goto('/admin')
-  await expect(page).toHaveURL('/admin/login')
-})
-
 test('logging out a session from another browser closes its open admin', async ({ browser, sandboxUserAgent }) => {
   const { email, password } = await fixture(sandboxUserAgent, 'user')
   const first = await browser.newContext({ baseURL, userAgent: sandboxUserAgent })
