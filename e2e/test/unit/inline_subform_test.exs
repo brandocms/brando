@@ -16,12 +16,21 @@ defmodule E2eProjectWeb.InlineSubformTest do
 
   @form "#client_form_form"
 
-  defp query(view, selector), do: view |> render() |> LazyHTML.from_document() |> LazyHTML.query(selector)
+  defp query(view, selector),
+    do: view |> render() |> LazyHTML.from_document() |> LazyHTML.query(selector)
 
-  defp row_keys(view), do: view |> query(".subform--table .subform-entry[data-row-key]") |> LazyHTML.attribute("data-row-key")
+  defp row_keys(view),
+    do:
+      view
+      |> query(".subform--table .subform-entry[data-row-key]")
+      |> LazyHTML.attribute("data-row-key")
 
   # The rows' titles in the order shown
-  defp titles(view), do: view |> query(~s(.subform--table .subform-entry input[name$="[title]"])) |> LazyHTML.attribute("value")
+  defp titles(view),
+    do:
+      view
+      |> query(~s(.subform--table .subform-entry input[name$="[title]"]))
+      |> LazyHTML.attribute("value")
 
   # Typing in the row at `index`
   defp type_title(view, index, title) do
@@ -30,7 +39,8 @@ defmodule E2eProjectWeb.InlineSubformTest do
     |> render_change(%{"_target" => ["client", "inline_rows", to_string(index), "title"]})
   end
 
-  defp add_row(view), do: view |> element(".subform--table [phx-click*=add_subentry]") |> render_click()
+  defp add_row(view),
+    do: view |> element(".subform--table [phx-click*=add_subentry]") |> render_click()
 
   # A row's remove button sends the form with the row's index to drop
   defp remove_row(view, index) do
@@ -46,7 +56,10 @@ defmodule E2eProjectWeb.InlineSubformTest do
 
   test "entries are inserted between rows, removed, and saved in the order shown", %{conn: conn} do
     {conn, _user} = log_in_as(conn, role: :superuser)
-    {view, _html} = open_form(conn, Client, path: "/admin/projects/clients/create", form_id: "client_form")
+
+    {view, _html} =
+      open_form(conn, Client, path: "/admin/projects/clients/create", form_id: "client_form")
+
     view |> form(@form, %{"client" => %{"name" => "Inline client"}}) |> render_change()
 
     add_row(view)
@@ -73,7 +86,12 @@ defmodule E2eProjectWeb.InlineSubformTest do
     assert {:ok, _path} = save_form(view, Client, %{}, form_id: "client_form")
     client = Repo.get_by!(Client, name: "Inline client")
 
-    assert Repo.all(from r in InlineRow, where: r.client_id == ^client.id, order_by: [r.sequence, r.id], select: r.title) ==
+    assert Repo.all(
+             from r in InlineRow,
+               where: r.client_id == ^client.id,
+               order_by: [r.sequence, r.id],
+               select: r.title
+           ) ==
              ["First", "Second", "Third"]
   end
 end

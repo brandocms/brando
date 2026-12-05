@@ -19,17 +19,27 @@ defmodule E2eProjectWeb.PermalinkTest do
     on_exit(fn -> Brando.Cache.put(:seo, cached, :infinite) end)
 
     user = insert_user(role: :superuser)
-    category = insert_entry(Category, %{title: "Design", slug: "design", status: :published}, user: user)
+
+    category =
+      insert_entry(Category, %{title: "Design", slug: "design", status: :published}, user: user)
+
     {conn, _user} = log_in_as(conn, role: :superuser)
     %{conn: conn, category: category}
   end
 
   defp value(view, selector) do
-    [value] = Regex.run(~r/value="([^"]*)"/, view |> element(selector) |> render(), capture: :all_but_first)
+    [value] =
+      Regex.run(~r/value="([^"]*)"/, view |> element(selector) |> render(),
+        capture: :all_but_first
+      )
+
     value
   end
 
-  test "a changed slug offers a redirect, and continuing to edit stays on the form", %{conn: conn, category: category} do
+  test "a changed slug offers a redirect, and continuing to edit stays on the form", %{
+    conn: conn,
+    category: category
+  } do
     path = "/admin/projects/categories/update/#{category.id}"
     {view, _html} = open_form(conn, category, path: path, form_id: "category_form")
 
@@ -50,7 +60,9 @@ defmodule E2eProjectWeb.PermalinkTest do
     assert Process.alive?(view.pid)
 
     # The next save, of another field, prompts nothing and leaves the form
-    assert {:ok, _to} = save_form(view, Category, %{title: "Creative Design"}, form_id: "category_form")
+    assert {:ok, _to} =
+             save_form(view, Category, %{title: "Creative Design"}, form_id: "category_form")
+
     assert Brando.Repo.get!(Category, category.id).title == "Creative Design"
   end
 end

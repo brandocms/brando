@@ -80,11 +80,19 @@ defmodule E2eProjectWeb.LockedInputsTest do
   test "every other locked input is inert, and its label reads out its value", %{view: view} do
     for {name, value} <- @inert do
       assert has_element?(view, "#{field(name)} > .field-base[inert]"), "#{name} is inert"
-      assert has_element?(view, "#{field(name)} > .label-wrapper .field-lock"), "#{name} shows the lock"
-      assert has_element?(view, "#{field(name)} > .label-wrapper .control-label > .field-value"), "#{name} reads out"
+
+      assert has_element?(view, "#{field(name)} > .label-wrapper .field-lock"),
+             "#{name} shows the lock"
+
+      assert has_element?(view, "#{field(name)} > .label-wrapper .control-label > .field-value"),
+             "#{name} reads out"
 
       if value do
-        assert has_element?(view, "#{field(name)} > .label-wrapper .control-label > .field-value", value),
+        assert has_element?(
+                 view,
+                 "#{field(name)} > .label-wrapper .control-label > .field-value",
+                 value
+               ),
                "#{name} reads out #{value}"
       end
     end

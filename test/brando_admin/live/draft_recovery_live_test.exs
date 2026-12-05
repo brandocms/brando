@@ -355,7 +355,9 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     file = Repo.insert!(%Brando.Files.File{filename: "guide.pdf", filesize: 1, config_target: "default"})
     video = Factory.insert(:video)
     picked = %{"0" => {"image_id", image.id}, "1" => {"file_id", file.id}, "2" => {"video_id", video.id}}
-    counts = for schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video], do: Repo.aggregate(schema, :count)
+
+    counts =
+      for schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video], do: Repo.aggregate(schema, :count)
 
     path = "/admin/pages/update/#{page.id}"
     view = mount(conn, path)
@@ -386,6 +388,10 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
              "recovery_video" => {nil, nil, video.id}
            }
 
-    assert counts == for(schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video], do: Repo.aggregate(schema, :count))
+    assert counts ==
+             for(
+               schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video],
+               do: Repo.aggregate(schema, :count)
+             )
   end
 end

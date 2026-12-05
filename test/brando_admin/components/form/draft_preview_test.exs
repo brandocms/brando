@@ -193,7 +193,10 @@ defmodule BrandoAdmin.Components.Form.DraftPreviewTest do
         %{
           "block" => %{
             "refs" => [
-              %{"name" => "header", "data" => %{"type" => "header", "data" => %{"text" => text, "extensions" => ["bold"]}}}
+              %{
+                "name" => "header",
+                "data" => %{"type" => "header", "data" => %{"text" => text, "extensions" => ["bold"]}}
+              }
             ],
             "vars" => [%{"key" => "alignment", "label" => "Alignment", "type" => "select", "value" => "left"}]
           }

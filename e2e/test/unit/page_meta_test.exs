@@ -14,7 +14,11 @@ defmodule E2eProjectWeb.PageMetaTest do
     image =
       Repo.insert!(%Brando.Images.Image{
         path: "images/site/meta/hello.jpg",
-        sizes: Map.new(~w(micro thumb small medium large xlarge), &{&1, "images/site/meta/#{&1}/hello.jpg"}),
+        sizes:
+          Map.new(
+            ~w(micro thumb small medium large xlarge),
+            &{&1, "images/site/meta/#{&1}/hello.jpg"}
+          ),
         width: 1200,
         height: 630,
         status: :processed,

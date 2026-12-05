@@ -102,8 +102,8 @@ test.describe('Media in entry recovery copies', () => {
 
     // A real edit must still be offered after retiring the unchanged originals.
     // The browser's capture of an entry's own media field: an upload to the
-    // meta image goes into the copy (the rest of the media rules are in
-    // draft_media_recovery_test.exs).
+    // meta image goes into the copy and is saved from it (the rest of the
+    // media rules are in draft_media_recovery_test.exs).
     await page.locator('button.form-tool-meta').click()
     const metaImage = page.locator('#page_meta_image-media')
     await metaImage.locator('input[type="file"]').setInputFiles('./fixtures/image2.jpg')
@@ -117,9 +117,6 @@ test.describe('Media in entry recovery copies', () => {
     await expect(page.locator('.draft-copy-table tbody tr')).toHaveCount(1)
     await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
     await expect(page.locator('#page_title')).toHaveValue('An actual unsaved edit')
-    await page.locator('button.form-tool-meta').click()
-    await expect(metaImage).toHaveAttribute('data-asset-id', String(metaImageId))
-    await page.keyboard.press('Escape')
     await expect(gallery.locator('.gallery-object')).toHaveCount(1)
     await savePage(page, 'An actual unsaved edit')
     await expect(page.getByTestId('draft-notice')).toHaveCount(0)

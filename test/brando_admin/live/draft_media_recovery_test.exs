@@ -75,7 +75,12 @@ defmodule BrandoAdmin.DraftMediaRecoveryTest do
   defp asset_counts,
     do:
       Map.new(
-        [images: Brando.Images.Image, files: Brando.Files.File, videos: Brando.Videos.Video, galleries: Brando.Galleries.Gallery],
+        [
+          images: Brando.Images.Image,
+          files: Brando.Files.File,
+          videos: Brando.Videos.Video,
+          galleries: Brando.Galleries.Gallery
+        ],
         fn {key, schema} -> {key, Repo.aggregate(schema, :count)} end
       )
 
