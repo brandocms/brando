@@ -1097,13 +1097,9 @@ test/mix/brando/igniter/assets_test.exs	9.5
 test/mix/brando/igniter/auxiliary_test.exs	4.3
 test/mix/brando/igniter/dockerfile_frontend_test.exs	2.7
 test/mix/brando/igniter/dockerfile_template_test.exs	0.1
-test/mix/brando/igniter/encryption_secret_test.exs	123.1
 test/mix/brando/igniter/files_test.exs	0.3
 test/mix/brando/igniter/florist_config_test.exs	0.0
-test/mix/brando/igniter/install_deploy_test.exs	261.0
 test/mix/brando/igniter/install_format_test.exs	44.5
-test/mix/brando/igniter/install_hosts_test.exs	86.4
-test/mix/brando/igniter/install_test.exs	363.8
 test/mix/brando/igniter/lazy_html_dependency_test.exs	2.3
 test/mix/brando/igniter/mailer_test.exs	1.3
 test/mix/brando/igniter/node_range_test.exs	0.0
@@ -1113,9 +1109,7 @@ test/mix/brando/igniter/resource_render_multi_site_test.exs	0.0
 test/mix/brando/igniter/resource_render_test.exs	0.0
 test/mix/brando/igniter/runtime_configuration_test.exs	0.0
 test/mix/brando/igniter/site_frontend_render_test.exs	1.0
-test/mix/brando/igniter/site_frontend_test.exs	141.7
 test/mix/brando/igniter/site_render_test.exs	0.0
-test/mix/brando/igniter/site_test.exs	96.0
 test/mix/brando/igniter/source_test.exs	2.2
 test/mix/brando/igniter/source_upgrade/list_order_test.exs	1.3
 test/mix/brando/igniter/source_upgrade/test_environment_test.exs	0.6
@@ -1123,7 +1117,6 @@ test/mix/brando/igniter/source_upgrade/video_markup_test.exs	0.3
 test/mix/brando/igniter/telemetry_test.exs	2.0
 test/mix/brando/igniter/tenant_migration_test.exs	0.9
 test/mix/brando/igniter/upgrade_order_test.exs	2.6
-test/mix/brando/igniter/upgrade_test.exs	186.2
 test/mix/brando/install/options_test.exs	0.0
 test/mix/brando_prompt_test.exs	0.0
 test/mix/brando_test.exs	0.2
