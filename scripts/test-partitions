@@ -102,6 +102,16 @@ merge_timings() {
     echo "test-partitions: recording timings needs jq" >&2
     return 1
   fi
+  # An empty or cut-off file, or a module without a file or a duration,
+  # would refresh only part of the timings or record a time of zero
+  local file
+  for file in "$@"; do
+    if ! jq -e '.modules | type == "array" and all(.[]; (.file | type == "string" and . != "")
+        and (.seconds | type == "number" and . >= 0))' "$file" > /dev/null 2>&1; then
+      echo "test-partitions: $file is not a whole timings file (every module with a file and its seconds); $timings left as it was" >&2
+      return 1
+    fi
+  done
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/brando-timings.XXXXXX")" || return 1
   jq -r '.modules[] | [input_filename, .file, .seconds] | @tsv' "$@" > "$tmp/new" || { rm -rf "$tmp"; return 1; }
   test_files > "$tmp/existing"
@@ -140,9 +150,10 @@ merge_timings() {
 }
 
 # Merges the unit-timings artifacts of the latest green push runs on main
-# that have them (a run can predate the artifacts' expiry by a day or two).
+# that have them for every shard (a run can predate the artifacts' expiry by
+# a day or two, and a run the merge queue reused ran no shards).
 record_from_ci() {
-  local downloads run runs=0 status
+  local downloads run runs=0 status expected got
   if ! command -v gh >/dev/null 2>&1; then
     echo "test-partitions: --record-from-ci needs the GitHub CLI (gh)" >&2
     return 1
@@ -150,7 +161,19 @@ record_from_ci() {
   downloads="$(mktemp -d "${TMPDIR:-/tmp}/brando-ci-timings.XXXXXX")" || return 1
   for run in $(gh run list --workflow ci.yml --branch main --event push --status success \
       --limit 20 --json databaseId --jq '.[].databaseId'); do
-    gh run download "$run" -p 'unit-timings-*' -D "$downloads/$run" > /dev/null 2>&1 || continue
+    expected="$(gh run view "$run" --json jobs \
+      --jq '[.jobs[].name | select(test(" / shard [0-9]+ of [0-9]+$"))] | length' 2> /dev/null)"
+    positive "${expected:-}" || continue
+    if ! gh run download "$run" -p 'unit-timings-*' -D "$downloads/$run" > /dev/null 2>&1; then
+      rm -rf "${downloads:?}/$run"
+      continue
+    fi
+    got="$(find "$downloads/$run" -path "$downloads/$run/unit-timings-*/*.json" -exec dirname {} \; | sort -u | wc -l | tr -d ' ')"
+    if [ "$got" -ne "$expected" ]; then
+      echo "test-partitions: run $run has the timings of $got of its $expected shards; skipped"
+      rm -rf "${downloads:?}/$run"
+      continue
+    fi
     echo "test-partitions: timings of run $run"
     runs=$((runs + 1))
     [ "$runs" -lt 5 ] || break
@@ -166,13 +189,17 @@ record_from_ci() {
   return "$status"
 }
 
+# A line of test/timings.tsv that gives a test file a time: its path, a tab
+# and a non-negative number of seconds. check_timings and assign skip others.
+valid_timing='field[1] != "" && field[2] ~ /^[0-9]+(\.[0-9]+)?$/'
+
 # Fails when more than a tenth of the test files have no time in
 # test/timings.tsv: they are weighed by their directory's average.
 check_timings() {
   local missing total
   total="$(test_files | wc -l | tr -d ' ')"
   missing="$(test_files | awk -F'\t' -v timings="$timings" '
-      BEGIN { while ((getline line < timings) > 0) { split(line, field, "\t"); listed[field[1]] = 1 } }
+      BEGIN { while ((getline line < timings) > 0) { split(line, field, "\t"); if ('"$valid_timing"') listed[field[1]] = 1 } }
       !($0 in listed) { missing++ }
       END { print missing + 0 }')"
   if [ $((missing * 10)) -gt "$total" ]; then
@@ -253,7 +280,9 @@ trap interrupted INT TERM
 # file also costs a fixed 0.2 s, for loading it and its setup_all, which the
 # timings leave out: without it, the files that record 0.0 s all went to one
 # partition. An async file counts a third of its time: a BEAM runs its async
-# modules side by side, its synchronous ones one after another. A file the
+# modules side by side, its synchronous ones one after another. The first
+# `use` in the file's top-level ...Test module says whether it is async, not
+# a helper module's or one in a string of generated code. A file the
 # timings do not list counts as the average of the listed files in its
 # directory, or in the nearest parent directory that has some: a new Igniter
 # test takes far longer than an average file.
@@ -261,13 +290,19 @@ assign() {
   local buckets="$1"
   test_files | LC_ALL=C sort > "$logs/test-files"
   # shellcheck disable=SC2046 # one argument per file; test paths have no spaces
-  grep -lE '^[[:space:]]*use [A-Za-z.]+, async: true' $(cat "$logs/test-files") > "$logs/async-files"
+  awk '
+      FNR == 1 { state = "" }
+      state == "" && /^defmodule [A-Za-z0-9_.]+Test do/ { state = "module"; next }
+      state == "module" && /^[[:space:]]*use [A-Za-z.]+/ {
+        state = "done"
+        if (/^[[:space:]]*use [A-Za-z.]+, async: true/) print FILENAME
+      }' $(cat "$logs/test-files") > "$logs/async-files"
   awk -F'\t' -v timings="$timings" -v async_files="$logs/async-files" '
       function directory(path) { return sub(/\/[^\/]*$/, "", path) ? path : "" }
       BEGIN {
         while ((getline line < timings) > 0) {
-          if (line ~ /^#/ || line == "") continue
           split(line, field, "\t")
+          if (!('"$valid_timing"')) continue
           time[field[1]] = field[2] + 0; sum += field[2]; known++
           dir = directory(field[1]); dir_sum[dir] += field[2]; dir_known[dir]++
         }
@@ -314,6 +349,7 @@ if [ "$by_paths" = false ]; then
 fi
 
 prepare() {
+  # shellcheck disable=SC1010 # `do` is mix's task here
   MIX_TEST_PARTITION="$1" "${mix_cmd[@]}" do \
     test.db.create --no-compile + ecto.migrate --quiet --no-compile
 }
