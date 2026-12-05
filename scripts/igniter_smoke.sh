@@ -38,6 +38,17 @@ echo "Igniter $smoke_mode smoke consumer ($smoke_source): $smoke_root"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "root=$smoke_root" >> "$GITHUB_OUTPUT"; fi
 trap 'echo "Smoke failed near line $LINENO; inspect $smoke_root/logs" >&2' ERR
 
+# Each phase's start goes to the output, and its length to logs/phases.log,
+# which a passing run prints at the end.
+smoke_phase='' smoke_phase_started=$SECONDS
+phase() {
+  if [[ -n "$smoke_phase" ]]; then
+    printf '%5ds  %s\n' "$((SECONDS - smoke_phase_started))" "$smoke_phase" >> "$smoke_root/logs/phases.log"
+  fi
+  smoke_phase="$1" smoke_phase_started=$SECONDS
+  if [[ -n "$smoke_phase" ]]; then echo "[$(date -u +%H:%M:%S)] $smoke_phase"; fi
+}
+
 listening() { curl --silent --output /dev/null "http://localhost:$1/"; }
 
 # Stopping Phoenix stops its Brando.Vite watchers, which stop Vite. A Vite
@@ -64,6 +75,7 @@ trap stop_server EXIT
 # the checks compare against.
 brando_dir="$framework_dir"
 if [[ "$smoke_source" == packaged ]]; then
+  phase 'Build the Hex and npm packages'
   "$framework_dir/scripts/igniter_smoke/packages.sh" "$framework_dir" "$smoke_root"
   brando_dir="$smoke_root/packages/hex"
   smoke_version="$(cat "$smoke_root/packages/VERSION")"
@@ -79,6 +91,7 @@ if [[ "$smoke_source" == packaged ]]; then
   package_before="$(package_digest)"
 fi
 
+phase 'Generate the Phoenix app'
 if [[ -n "${BRANDO_SMOKE_PHX_EBIN:-}" ]]; then
   elixir -pa "$BRANDO_SMOKE_PHX_EBIN" -S mix phx.new "$smoke_app" --app igniter_smoke --module IgniterSmoke --no-install --no-assets --no-dashboard --no-mailer > "$smoke_root/logs/phoenix.log" 2>&1
 else
@@ -87,6 +100,7 @@ fi
 cd "$smoke_app"
 elixir "$framework_dir/scripts/igniter_smoke/bootstrap.exs" "$brando_dir" "$smoke_database" "$smoke_mode" "$smoke_port"
 if [[ "$smoke_bootstrap" == precompiled ]]; then
+  phase 'Compile without Igniter'
   elixir "$framework_dir/scripts/igniter_smoke/customize.exs"
   elixir "$framework_dir/scripts/igniter_smoke/optional_dependency.exs" remove
   mix deps.get > "$smoke_root/logs/deps-without-igniter.log" 2>&1
@@ -103,10 +117,13 @@ if [[ "$smoke_bootstrap" == precompiled ]]; then
   fi
   elixir "$framework_dir/scripts/igniter_smoke/optional_dependency.exs" add
 fi
+phase 'Fetch dependencies'
 mix deps.get > "$smoke_root/logs/deps.log" 2>&1
 if [[ "$smoke_bootstrap" == precompiled ]]; then
+  phase 'Compile dependencies with Igniter'
   mix deps.compile > "$smoke_root/logs/compile-with-igniter.log" 2>&1
 fi
+phase 'Dry run (compiles dependencies and Brando)'
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/before-preview"
 mix brando.install --dry-run --yes > "$smoke_root/logs/preview.log" 2>&1
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/after-preview"
@@ -114,9 +131,11 @@ cmp "$smoke_root/before-preview" "$smoke_root/after-preview"
 
 # A new install adds the CMS public site, which takes / from phx.new's
 # unchanged homepage.
+phase 'Install (recompiles Brando)'
 install_options=(--yes --tenancy-mode "$smoke_mode")
 if [[ "$smoke_mode" == single ]]; then install_options+=(--site-key smoke); fi
 mix igniter.install "brando@path:$brando_dir" "${install_options[@]}" > "$smoke_root/logs/install.log" 2>&1
+phase 'Compile and check the installed app'
 mix compile --warnings-as-errors > "$smoke_root/logs/compile.log" 2>&1
 # Brando parses HTML with the optional lazy_html: the installer drops the
 # `only: :test` of phx.new's line, so a release has it.
@@ -150,12 +169,14 @@ grep -q 'media_path: "./media"' config/prod.exs
 grep -q 'preview_target Pages.Page do' lib/igniter_smoke_web/live_preview.ex
 grep -Eq 'get[ (]"/", IgniterSmokeWeb\.CMS\.PageController, :index' lib/igniter_smoke_web/router.ex
 if grep -Eq 'get[ (]"/", PageController, :home' lib/igniter_smoke_web/router.ex; then echo "phx.new's homepage route was not replaced" >&2; exit 1; fi
+phase 'Rerun the installer'
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/before-rerun"
 mix brando.install --yes > "$smoke_root/logs/rerun.log" 2>&1
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/after-rerun"
 cmp "$smoke_root/before-rerun" "$smoke_root/after-rerun"
 elixir "$framework_dir/scripts/igniter_smoke/check_agent_files.exs" "$brando_dir" > "$smoke_root/logs/agent-files.log" 2>&1
 
+phase 'Install and build assets'
 elixir "$framework_dir/scripts/igniter_smoke/frontend_fixture.exs"
 if [[ "$smoke_source" == packaged ]]; then
   mix run --no-start "$framework_dir/scripts/igniter_smoke/packaged.exs" pin "$smoke_version" "$smoke_npm_tarball" > "$smoke_root/logs/packaged-pin.log" 2>&1
@@ -165,12 +186,14 @@ mix run --no-start "$framework_dir/scripts/igniter_smoke/check_assets.exs" "$bra
 if [[ "$smoke_source" == packaged ]]; then
   mix run --no-start "$framework_dir/scripts/igniter_smoke/packaged.exs" verify "$smoke_version" "$smoke_npm_tarball" > "$smoke_root/logs/packaged-verify.log" 2>&1
 fi
+phase 'Migrate and seed the database'
 mix ecto.create > "$smoke_root/logs/database-create.log" 2>&1
 mix ecto.migrate > "$smoke_root/logs/framework-migrations.log" 2>&1
 mix run "$framework_dir/scripts/igniter_smoke/seed.exs" > "$smoke_root/logs/seed.log" 2>&1
 mix run "$framework_dir/scripts/igniter_smoke/seed_pages.exs" > "$smoke_root/logs/seed-pages.log" 2>&1
 mix run "$framework_dir/scripts/igniter_smoke/seed_video.exs" > "$smoke_root/logs/seed-video.log" 2>&1
 
+phase 'Generate a Blueprint and resource'
 mix brando.gen.blueprint Catalog Product --yes > "$smoke_root/logs/blueprint.log" 2>&1
 elixir "$framework_dir/scripts/igniter_smoke/blocks_blueprint.exs"
 mix compile --warnings-as-errors > "$smoke_root/logs/blueprint-compile.log" 2>&1
@@ -186,12 +209,14 @@ else
 fi
 # Every migration again, on an empty database, now that the app has a Blueprint
 # with blocks: a new server, CI or a new test database migrates this way.
+phase 'Migrate an empty database'
 mix run --no-start "$framework_dir/scripts/igniter_smoke/fresh_migrations.exs" > "$smoke_root/logs/fresh-migrations.log" 2>&1
 if grep -q 'is deprecated' "$smoke_root/logs/fresh-migrations.log"; then
   echo "A migration Brando installed calls a deprecated function; see $smoke_root/logs/fresh-migrations.log" >&2
   exit 1
 fi
 if [[ "$smoke_bootstrap" == precompiled ]]; then
+  phase 'Check the customized app'
   mix run "$framework_dir/scripts/igniter_smoke/check_customized.exs" > "$smoke_root/logs/check-customized.log" 2>&1
 fi
 
@@ -222,6 +247,7 @@ run_browser() {
     pnpm --dir "$framework_dir/scripts/igniter_smoke" exec playwright test --config playwright.config.js > "$smoke_root/logs/browser-$1.log" 2>&1
 }
 
+phase 'Browser tests with Vite'
 # As users get it: hmr: true in dev.exs, with the endpoint's watchers starting
 # both Vite dev servers.
 for port in "${smoke_vite_ports[@]}"; do
@@ -240,6 +266,7 @@ stop_server
 # The built assets, as production serves them: the browser tests again, on
 # the database as seeded, with hmr: false, so a template that does not build,
 # or builds the wrong entries, fails here and not only in a deploy.
+phase 'Browser tests with built assets'
 mix run --no-start "$framework_dir/scripts/igniter_smoke/database.exs" restore > "$smoke_root/logs/database-restore.log" 2>&1
 printf '\nconfig :igniter_smoke, hmr: false\n' >> config/dev.exs
 start_server server-built.log
@@ -251,6 +278,7 @@ fi
 run_browser built
 stop_server
 if [[ "$smoke_source" == packaged ]]; then
+  phase 'Check the packages and references'
   if [[ "$(package_digest)" != "$package_before" ]]; then echo "The consumer wrote into the Hex package at $brando_dir" >&2; exit 1; fi
   # Nothing in the consumer, its dependencies or node_modules may name the checkout.
   # grep exits 1 for no match; 2, an unreadable file, must not pass as one.
@@ -262,4 +290,6 @@ if [[ "$smoke_source" == packaged ]]; then
     exit 1
   fi
 fi
+phase ''
+cat "$smoke_root/logs/phases.log"
 echo "Igniter $smoke_mode smoke passed: $smoke_root"
