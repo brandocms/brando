@@ -6,9 +6,9 @@ import { syncLV } from '../../utils'
 // entry changeset. Regression: with no on_change wired, an image pick looked
 // applied locally but never reached the changeset until an unrelated
 // validate, and a reset was silently lost entirely (the hidden input fell
-// back to the stale changeset value on the next patch).
+// back to the stale changeset value on the next patch). The reset is in
+// page_vars_test.exs.
 test.describe('Entry-level page var uploads', () => {
-  test.describe.configure({ mode: 'serial' })
 
   const createPageWithImageVar = async (page, title, uri) => {
     await page.goto('/admin/pages/create')
@@ -74,24 +74,5 @@ test.describe('Entry-level page var uploads', () => {
 
     // The var preview must show the persisted image
     await expect(entry.getByRole('button', { name: 'Configure', exact: true })).toBeVisible({ timeout: 20000 })
-  })
-
-  test('reset of an entry-level image var persists through save + reload', async ({ page }) => {
-    test.setTimeout(120000)
-
-    const { imageModal } = await createPageWithImageVar(page, 'Page Var Reset', 'page-var-reset')
-
-    // Reset the image in the modal, then save
-    await imageModal.getByRole('button', { name: 'Remove', exact: true }).click()
-    await syncLV(page)
-    await expect(imageModal.getByRole('button', { name: 'Upload', exact: true })).toBeVisible({ timeout: 5000 })
-    await imageModal.locator('button.modal-close').click()
-    await syncLV(page)
-
-    const entry = await saveAndReopen(page, 'Page Var Reset')
-
-    // The reset must have persisted — no image on the var after reload
-    await expect(entry.getByRole('button', { name: 'Upload', exact: true })).toBeVisible({ timeout: 10000 })
-    await expect(entry.getByRole('button', { name: 'Configure', exact: true })).not.toBeVisible()
   })
 })

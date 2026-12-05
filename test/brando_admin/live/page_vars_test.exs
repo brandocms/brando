@@ -1,0 +1,76 @@
+defmodule BrandoAdmin.PageVarsTest do
+  # A page's own variables (the Advanced tab). These were browser tests in
+  # e2e/playwright/tests/pages/page-vars-upload.spec.js and
+  # page-vars-labels.spec.js.
+  use Brando.LiveCase, async: true
+
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Var
+
+  setup %{current_user: user} do
+    page = Factory.insert(:page, creator: user, title: "Variables", uri: "variables")
+    %{page: page, path: "/admin/pages/update/#{page.id}"}
+  end
+
+  defp saved_vars(page), do: Repo.all(from v in Var, where: v.page_id == ^page.id, order_by: [v.sequence, v.id])
+
+  # The first submit asks the browser for the blocks (`b:submit`), the second saves
+  defp save(view) do
+    view |> form("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> form("#page_form_form") |> render_submit()
+    assert_redirect(view, 5_000)
+  end
+
+  # A page variable has no block to take its value: the variable sets its
+  # input in the browser (`b:validate`), which sends the form. Before, a
+  # reset only changed what the variable showed, and the save kept the image.
+  test "an image variable's reset is saved", %{conn: conn, current_user: user} = c do
+    image = Factory.insert(:image, creator: user, status: :processed)
+
+    Repo.insert!(%Var{
+      page_id: c.page.id,
+      type: :image,
+      key: "hero_image",
+      label: %{"en" => "Hero image"},
+      image_id: image.id,
+      sequence: 0
+    })
+
+    {view, _html} = live_form(conn, c.path)
+    view |> element("[phx-click*=reset_image]") |> render_click()
+
+    assert_push_event(view, "b:validate", %{target: "page[vars][0][image_id]" = target, value: ""})
+    path = String.split(target, ["[", "]"], trim: true)
+    params = view |> render() |> form_params("#page_form_form") |> put_in(path, "") |> Map.put("_target", path)
+    view |> element("#page_form_form") |> render_change(params)
+
+    save(view)
+    assert [%Var{key: "hero_image", image_id: nil}] = saved_vars(c.page)
+  end
+
+  test "deleting a variable keeps the label of the one after it", %{conn: conn} = c do
+    {view, _html} = live_form(conn, c.path)
+    view |> element("#page_vars-add-entry") |> render_click()
+    view |> element("#page_vars-add-entry") |> render_click()
+    assert view |> render() |> Floki.parse_document!() |> Floki.find(".subform--vars .vars-row") |> length() == 2
+
+    # The first row's delete button
+    params =
+      view
+      |> render()
+      |> form_params("#page_form_form")
+      |> put_in(["page", "drop_var_ids"], ["0"])
+      |> Map.put("_target", ["page", "drop_var_ids"])
+
+    view |> element("#page_form_form") |> render_change(params)
+
+    rows = view |> render() |> Floki.parse_document!() |> Floki.find(".subform--vars .vars-row")
+    assert [row] = rows
+    assert row |> Floki.find(".variable-key > span") |> Floki.text() =~ "Label"
+
+    save(view)
+    assert [%Var{label: %{"en" => "Label"}}] = saved_vars(c.page)
+  end
+end

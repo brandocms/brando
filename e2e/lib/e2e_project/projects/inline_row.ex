@@ -73,7 +73,7 @@ defmodule E2eProject.Projects.InlineRow do
   end
 
   # Every input of the row on its own, declared locked, alternating
-  # `readonly: true` and `disabled: true` (locked-inputs.spec.js). Opened at
+  # `readonly: true` and `disabled: true` (test/unit/locked_inputs_test.exs). Opened at
   # /admin/projects/inline_rows/update/:entry_id.
   forms do
     form :locked do
