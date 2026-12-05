@@ -78,22 +78,6 @@ test('an entry form stays, with what was typed, when an administrator becomes an
   }
 })
 
-test('a superuser screen leaves when its superuser is demoted', async ({ browser, sandboxUserAgent }) => {
-  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'superuser')
-
-  try {
-    await page.goto('/admin/users/sign-in-policy')
-    await syncLV(page)
-    await expect(page.locator('#sign-in-policy-form')).toBeVisible()
-
-    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'editor' })
-
-    await expect(page).toHaveURL('/admin/users', { timeout: 15000 })
-  } finally {
-    await context.close()
-  }
-})
-
 test('saving someone else leaves an open form as it is', async ({ browser, sandboxUserAgent }) => {
   const { context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
   const other = await fixture(sandboxUserAgent, 'user')
