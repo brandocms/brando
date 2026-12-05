@@ -6,8 +6,8 @@ import { syncLV, awaitBlockDebounce, awaitBlockShip } from '../../utils'
 //
 // Guarantees under test:
 // * B's untouched save includes A's shipped edit instead of clobbering it
-// * late joiners get unsaved tiptap and entry-field state on mount
-// * child structural ops (delete) ship immediately, no blur needed
+// The same from a create form kept open after its save, a late joiner's
+// state, and a child's delete reaching B are in `block_multiuser_sync_test.exs`.
 //
 // Edits reaching the other editor as they are typed, and a late joiner seeing
 // unsaved header edits and an added block, are in `edit-session.spec.js`.
@@ -48,74 +48,6 @@ test.describe('Multi-user block sync', () => {
 
     return new URL(page.url()).pathname
   }
-
-  // A edits block 1, then clicks into block 2 → block 1's ops ship to B.
-  // Real pointer interaction is required — the presence hook listens on
-  // focusin/pointerdown; programmatic .focus() does not reach it.
-  const editBlockOneAndBlur = async (page) => {
-    const blockOne = page.locator('.header-block textarea').nth(0)
-    await blockOne.click()
-    await blockOne.fill('Alpha edited by A')
-    await awaitBlockDebounce(page)
-    await page.locator('.header-block textarea').nth(1).click()
-    await awaitBlockShip(page)
-  }
-
-  // B saves WITHOUT having touched anything, then reload must show A's edit
-  // (the receiver's save must include shipped edits, not its stale copy)
-  const saveAsBAndVerify = async (secondUserPage) => {
-    // Wait for B to have RECEIVED the ship before saving. `awaitBlockShip` in
-    // `editBlockOneAndBlur` only establishes that A *sent* it; the broadcast,
-    // B's server-side apply and B's diff are all still in flight at that point.
-    // Without this, B could save its stale copy, the assertion below would fail,
-    // and the failure would read as "the receiver clobbered A's edit" — the
-    // exact bug this test exists to catch — when the real cause was the test
-    // saving too early. A spec that reports the right failure for the wrong
-    // reason is worse than a flaky one.
-    //
-    // Removing `waitForTimeout` did not make this correct; it made the window
-    // narrower. This closes it on an event instead: the value in B's DOM.
-    await expect(secondUserPage.locator('.header-block textarea').nth(0)).toHaveValue(
-      'Alpha edited by A',
-      { timeout: 15000 }
-    )
-
-    await secondUserPage.getByTestId('split-dropdown-button').click()
-    await secondUserPage
-      .getByRole('button', { name: /Save and continue editing/ })
-      .click()
-    await syncLV(secondUserPage)
-    await expect(secondUserPage.locator('.alert.error')).not.toBeVisible({ timeout: 5000 })
-    // The save redirects/patches; wait for that rather than for 750ms.
-    await expect(secondUserPage).toHaveURL(/\/update\//, { timeout: 30000 })
-
-    await secondUserPage.reload()
-    await syncLV(secondUserPage)
-    await expect(secondUserPage.locator('.header-block textarea').nth(0)).toHaveValue(
-      'Alpha edited by A'
-    )
-    await expect(secondUserPage.locator('.header-block textarea').nth(1)).toHaveValue('Beta')
-  }
-
-  test('sync is armed right after create + save-and-continue (no reload)', async ({
-    page,
-    secondUserPage,
-  }) => {
-    // A stays on the PATCHED create form — entry scope (entry_id + topics)
-    // must arm via handle_params on the push_patch, without a full reload
-    const entryUrl = await createEntryWithTwoHeaders(
-      page,
-      'Multiuser Fresh Test',
-      'multiuser-fresh-test'
-    )
-
-    await secondUserPage.goto(entryUrl)
-    await syncLV(secondUserPage)
-    await expect(secondUserPage.locator('.header-block textarea').nth(0)).toHaveValue('Alpha')
-
-    await editBlockOneAndBlur(page)
-    await saveAsBAndVerify(secondUserPage)
-  })
 
   // A page with one Rich Text Article (TipTap text ref), persisted via
   // save-and-continue so A stays on the armed update form.
@@ -205,37 +137,6 @@ test.describe('Multi-user block sync', () => {
       await expect(secondUserPage.locator('[data-tiptap-type="block"] [contenteditable=true]').first()).toHaveText('Rewritten live by A')
     })
   }
-
-  test('late joiner receives tiptap content AND entry field changes', async ({
-    page,
-    secondUserPage,
-  }) => {
-    const entryUrl = await createEntryWithTextBlock(page, 'Multiuser TipTap Late', 'multiuser-tiptap-late')
-
-    await page.goto(entryUrl)
-    await syncLV(page)
-
-    await editTipTap(page, 'Written before B joined')
-    // edit an ENTRY FIELD too (field sync, not block sync)
-    const title = page.getByLabel('Title', { exact: true })
-    await title.click()
-    await title.fill('Title changed by A')
-    // focus another field so the field-change ships / block settle fires
-    await page.getByLabel('URI').click()
-    await awaitBlockShip(page)
-
-    await secondUserPage.goto(entryUrl)
-    await syncLV(secondUserPage)
-
-    await expect(secondUserPage.locator('[data-tiptap-type="block"] .tiptap-target [contenteditable]').first()).toContainText(
-      'Written before B joined',
-      { timeout: 5000 }
-    )
-    await expect(secondUserPage.getByLabel('Title', { exact: true })).toHaveValue(
-      'Title changed by A',
-      { timeout: 5000 }
-    )
-  })
 
   test('field presence appears for late joiners, survives remote applies, clears on blur', async ({
     page,
@@ -386,60 +287,5 @@ test.describe('Multi-user block sync', () => {
     await syncLV(secondUserPage)
     await expect(bLocks).toHaveCount(1)
     await expect(bLocks.getByLabel('Title', { exact: true })).toBeAttached()
-  })
-
-  test("A's child delete syncs to B immediately, no blur needed", async ({
-    page,
-    secondUserPage,
-  }) => {
-    // build a Team Section with one member and persist it
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-    await page.getByLabel('Title', { exact: true }).fill('Multiuser Child Delete')
-    await page.getByLabel('URI').fill('multiuser-child-delete')
-
-    await page.getByRole('button', { name: 'Add block' }).last().click()
-    await page.getByRole('button', { name: 'COPY PASTE TEST' }).click()
-    await page.getByRole('button', { name: 'Team Section' }).click()
-    await syncLV(page)
-
-    const multiBlock = page.locator('[data-module-multi="true"]')
-    await multiBlock.locator('.block-plus').last().click()
-    await page.getByRole('button', { name: 'COPY PASTE TEST' }).click()
-    await page.getByRole('button', { name: /^Team Member\b/ }).click()
-    await syncLV(page)
-
-    const member = multiBlock.locator('.block-children [data-uid]').first()
-    await member.locator('.block-vars').getByLabel('Name').fill('Doomed Member')
-    await awaitBlockDebounce(page)
-
-    await page.getByTestId('split-dropdown-button').click()
-    await page.getByRole('button', { name: /Save and continue editing/ }).click()
-    await expect(page).toHaveURL(/\/update\//, { timeout: 30000 })
-    await syncLV(page)
-    await expect(
-      page.locator('[data-module-multi="true"] .block-children [data-uid]').first()
-    ).toBeVisible({ timeout: 15000 })
-
-    const entryUrl = new URL(page.url()).pathname
-
-    await secondUserPage.goto(entryUrl)
-    await syncLV(secondUserPage)
-    const bChildren = secondUserPage
-      .locator('[data-module-multi="true"]')
-      .locator('.block-children [data-uid]')
-    await expect(bChildren).toHaveCount(1)
-
-    // A deletes the child — the structural op must ship its root's subtree
-    // (with the delete tombstone) right away
-    const aMember = page.locator('[data-module-multi="true"]').locator('.block-children [data-uid]').first()
-    await aMember.locator('.block-action-dropdown > .block-action').first().click()
-    await aMember
-      .locator('.block-action-dropdown-content button', { hasText: 'Delete' })
-      .first()
-      .click()
-    await syncLV(page)
-
-    await expect(bChildren).toHaveCount(0, { timeout: 5000 })
   })
 })
