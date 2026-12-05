@@ -17,7 +17,11 @@ defmodule E2eProject.AssistantFolderTest do
       width: 1200,
       height: 800,
       formats: [:jpg],
-      sizes: %{"thumb" => "images/ai-lobby/thumb/#{name}"},
+      sizes:
+        Map.new(
+          ~w(micro thumb small medium large xlarge xlarge_crop),
+          &{&1, "images/ai-lobby/#{&1}/#{name}"}
+        ),
       config_target: "default",
       status: :processed,
       folder_id: folder_id,

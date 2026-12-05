@@ -72,8 +72,7 @@ config :brando, Brando.Figma, api_url: "http://127.0.0.1:9"
 config :brando, Brando.MCP, client_metadata_fetcher: {E2eProject.MCPClient, :fetch}
 
 # Email sent while the tests run (form notifications, password reset links)
-# is kept in Swoosh's in-memory mailbox, where `/e2e/password-reset/mailbox`
-# reads it back for the browser.
+# is kept in Swoosh's in-memory mailbox.
 config :e2e_project, E2eProject.Mailer, adapter: Swoosh.Adapters.Local
 
 # Minimal image sizes for faster uploads in e2e tests.
@@ -117,7 +116,8 @@ config :phoenix, :stacktrace_depth, 60
 config :e2e_project, show_breakpoint_debug: false
 
 config :brando,
-  authorization_mode: if(System.get_env("BRANDO_AUTHORIZATION_MODE") == "groups", do: :groups, else: :legacy)
+  authorization_mode:
+    if(System.get_env("BRANDO_AUTHORIZATION_MODE") == "groups", do: :groups, else: :legacy)
 
 config :brando,
   tenancy_mode:
@@ -131,8 +131,11 @@ config :brando,
 # Block modules → Release changes reads the release's module definitions
 # here: the `release-review` fixture writes them for each test, one worker per
 # instance (test_e2e_parallel.sh). ReleaseStatus doesn't run on the sandbox.
-release_instance = String.replace(System.get_env("BRANDO_E2E_INSTANCE", "default"), ~r/[^a-zA-Z0-9_]/, "_")
-config :brando, Brando.Content.Definitions, release_path: "/tmp/brando_e2e_#{release_instance}/release_modules"
+release_instance =
+  String.replace(System.get_env("BRANDO_E2E_INSTANCE", "default"), ~r/[^a-zA-Z0-9_]/, "_")
+
+config :brando, Brando.Content.Definitions,
+  release_path: "/tmp/brando_e2e_#{release_instance}/release_modules"
 
 # Screenshots of multi-site screens: `BRANDO_E2E_MULTI_SITE=1 scripts/server.sh
 # start` serves two sites (with the `multi-site-hosts` fixture) and keeps a
@@ -140,7 +143,8 @@ config :brando, Brando.Content.Definitions, release_path: "/tmp/brando_e2e_#{rel
 # query leaves the machine. Never set for the E2E suite, which is single-site;
 # the specs under `playwright/tests/multi-site/` run only on such a server.
 if System.get_env("BRANDO_E2E_MULTI_SITE") == "1" do
-  instance = String.replace(System.get_env("BRANDO_E2E_INSTANCE", "default"), ~r/[^a-zA-Z0-9_]/, "_")
+  instance =
+    String.replace(System.get_env("BRANDO_E2E_INSTANCE", "default"), ~r/[^a-zA-Z0-9_]/, "_")
 
   # Outside the checkout, so the file's path in an error on screen names no
   # home folder; `scripts/server.sh stop` removes the folder
@@ -165,7 +169,10 @@ end
 # Test-only public GitHub provider; requests still traverse the real signed endpoint.
 # Every spec signs in from 127.0.0.1, so the per-address limits would add up
 # over a run; the per-account limits and the lockout stay as in production.
-config :brando, Brando.Users.Throttle, login_per_ip: 10_000, two_factor_per_ip: 10_000, reset_per_ip: 10_000
+config :brando, Brando.Users.Throttle,
+  login_per_ip: 10_000,
+  two_factor_per_ip: 10_000,
+  reset_per_ip: 10_000
 
 # No fetch of GitHub's webhook addresses from its API
 config :brando, :markdown_sources,
