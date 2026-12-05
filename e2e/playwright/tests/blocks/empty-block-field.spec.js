@@ -5,8 +5,9 @@ import { syncLV } from '../../utils'
 // (Brando.Content.StartingModules). The seeds hold six Norwegian cases: three
 // start with Heading, two with a Wide section holding Single Image with
 // Caption, one with Rich Text Article; Example module is used but never
-// first. Articles pin Rich Text Article with `starts_with:` and have no
-// content to count.
+// first. The container tile, the `starts_with:` and picker order, and a new
+// entry's tiles are in `e2e/test/unit/empty_block_field_test.exs`; the tiles'
+// layout is here.
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
@@ -125,91 +126,4 @@ test('an empty case offers what cases usually start with, and a tile inserts and
   // With a block, Build with AI moves to the field's label.
   await expect(page.locator('.block-field-assistant').getByTestId('build-with-ai')).toBeVisible()
   await expect(page.getByTestId('build-with-ai')).toHaveCount(1)
-})
-
-test('a tile whose module starts in a container inserts both', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  const entry = await emptyCase(page)
-  const url = `/admin/projects/projects/update/${entry.id}`
-  await page.goto(url)
-  await syncLV(page)
-
-  await page.locator('[data-testid="starting-module"][data-container-ref]').first().click()
-  await syncLV(page)
-
-  const container = page.locator('#block-field-blocks > [data-uid] [data-block-type="container"]').first()
-  await expect(container).toBeVisible()
-  const child = container.locator('.block-children [data-block-type="module"]')
-  await expect(child).toHaveCount(1)
-  await expect(container).toContainText('Single Image with Caption')
-
-  // Saved, the container keeps its module.
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL(/\/admin\/projects\/projects$/)
-  await page.goto(url)
-  await syncLV(page)
-  const saved = page.locator('#block-field-blocks > [data-uid] [data-block-type="container"]').first()
-  await expect(saved.locator('.block-children [data-block-type="module"]')).toHaveCount(1)
-  await expect(page.getByTestId('blocks-welcome')).toHaveCount(0)
-})
-
-test('without content to count, pinned modules come first and the rest keep the picker order', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  const article = await factory(page, 'E2eProject.SyncTest.Article', {
-    title: 'Empty article', slug: `empty-article-${Date.now()}`, language: 'en', status: 'draft', year: 2026,
-  })
-  await page.goto(`/admin/sync_test/articles/update/${article.id}`)
-  await syncLV(page)
-
-  const welcome = page.getByTestId('blocks-welcome')
-  const tiles = welcome.getByTestId('starting-module')
-  await expect(tiles).toHaveCount(4)
-  // `starts_with: ["rich-text-article"]` on the field.
-  await expect(tiles.first()).toContainText('Rich Text Article')
-  // Too little content: no counts.
-  await expect(welcome.getByTestId('starting-module-count')).toHaveCount(0)
-  await expect(welcome.locator('[data-source="order"]')).toHaveCount(4)
-
-  // The rest follow the module picker, which opens from "All modules…".
-  await welcome.getByTestId('all-modules').click()
-  const picker = page.locator('#block-field-blocks-module-picker')
-  await expect(picker.locator('.module-row').first()).toBeVisible()
-  const pickerOrder = await picker.locator('.module-picker-group').filter({ hasNotText: /Recently used/ }).locator('.module-row').evaluateAll(rows =>
-    rows.map(row => row.dataset.moduleRef),
-  )
-  const offered = await tiles.evaluateAll(rows => rows.map(row => row.dataset.moduleRef))
-  expect(offered.slice(1)).toEqual(pickerOrder.filter(ref => ref !== offered[0]).slice(0, 3))
-})
-
-test('a new entry asks to be saved before Build with AI, and a copied block can be pasted first', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/admin/projects/projects/create')
-  await syncLV(page)
-
-  const welcome = page.getByTestId('blocks-welcome')
-  const ai = welcome.getByTestId('build-with-ai')
-  await expect(ai).toBeVisible()
-  await expect(ai).toBeDisabled()
-  await expect(welcome.locator('.blocks-welcome-hint')).toBeVisible()
-  // Nothing is copied yet.
-  await expect(welcome.getByTestId('paste-first-block')).toHaveCount(0)
-
-  // Copy the first block of the front page…
-  await page.goto('/admin/pages/update/1')
-  await syncLV(page)
-  const source = page.locator('.block').first()
-  await source.locator('.block-action-dropdown > .block-action').first().click()
-  await source.locator('.block-action-dropdown-content button', { hasText: 'Copy' }).click()
-  await syncLV(page)
-
-  // …and paste it into an empty case.
-  const entry = await emptyCase(page)
-  await page.goto(`/admin/projects/projects/update/${entry.id}`)
-  await syncLV(page)
-  const paste = page.getByTestId('paste-first-block')
-  await expect(paste).toBeVisible()
-  await paste.click()
-  await syncLV(page)
-  await expect(page.locator('#block-field-blocks > [data-uid]')).toHaveCount(1)
-  await expect(page.getByTestId('blocks-welcome')).toHaveCount(0)
 })

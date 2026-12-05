@@ -67,7 +67,7 @@ defmodule E2eProject.SyncTest.Article do
 
   forms do
     form do
-      # An empty article offers Rich Text Article first (empty-block-field.spec.js).
+      # An empty article offers Rich Text Article first (empty_block_field_test.exs).
       blocks :blocks, starts_with: ["rich-text-article"]
 
       tab "Content" do

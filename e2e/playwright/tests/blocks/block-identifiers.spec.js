@@ -65,12 +65,16 @@ test.describe('Block Identifier Selection', () => {
     await expect(selectedEntries.nth(1)).toContainText('Beta')
     await expect(selectedEntries.nth(2)).toContainText('Gamma')
 
+    // The selected entries, and the datasource field around them (a
+    // single-entry datasource renders the same field)
     const identifierField = page.locator('.module-datasource-selected')
+    const datasourceField = page.locator('.block-datasource')
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       await identifierField.scrollIntoViewIfNeeded()
       // The page settles in the frames after a resize, so poll the measurement
       await expect.poll(() => identifierField.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await expect.poll(() => datasourceField.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await identifierField.screenshot({ path: testInfo.outputPath(`block-identifiers-${width}.png`) })
     }
     await page.setViewportSize({ width: 1440, height: 1000 })

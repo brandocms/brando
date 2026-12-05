@@ -31,9 +31,6 @@ defmodule E2EFixtureController do
         "norwegian-admin-user" ->
           create_norwegian_admin_user()
 
-        "single-datasource-modules" ->
-          create_single_datasource_modules()
-
         "dated-meta-page" ->
           create_dated_meta_page()
 
@@ -354,12 +351,6 @@ defmodule E2EFixtureController do
 
         "markdown-source" ->
           E2E.MarkdownProvider.setup(get_admin_user())
-
-        "markdown-source-third" ->
-          E2E.MarkdownProvider.advance(get_admin_user(), "c", "Third")
-
-        "markdown-source-fourth" ->
-          E2E.MarkdownProvider.advance(get_admin_user(), "d", "Fourth")
 
         "video-library-folders" ->
           create_video_library_folders()
@@ -775,29 +766,6 @@ defmodule E2EFixtureController do
     end
 
     user
-  end
-
-  defp create_single_datasource_modules do
-    for {type, label, code} <- [
-          {:liquid, "Liquid",
-           "<div class=\"single-project\">{% for entry in entries %}{{ entry.title }}{% endfor %}</div>"},
-          {:heex, "HEEx", "<div class=\"single-project\"><span :for={entry <- @entries}>{entry.title}</span></div>"}
-        ] do
-      Brando.Repo.insert!(%Brando.Content.Module{
-        uid: Brando.Utils.generate_uid(),
-        type: type,
-        name: %{"en" => "One project (#{label})", "no" => "Ett prosjekt (#{label})"},
-        namespace: %{"en" => "03 DATASOURCE", "no" => "03 DATAKILDE"},
-        class: "single-project-#{type}",
-        code: code,
-        datasource: true,
-        datasource_module: "Elixir.E2eProject.Projects.Project",
-        datasource_type: :single,
-        datasource_query: "one_project"
-      })
-    end
-
-    get_admin_user()
   end
 
   # A published page (`/dated-projects`) whose Liquid module lists the projects
