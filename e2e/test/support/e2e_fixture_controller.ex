@@ -3581,39 +3581,6 @@ defmodule E2EFixtureController do
     json(conn, %{name: name})
   end
 
-  def dashboard_access(conn, %{"mode" => mode}) when mode in ["author", "reader", "backend"] do
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    alias Brando.Authorization.{Groups, Scope}
-    owner = get_admin_user()
-    user = Brando.Users.get_user!(%{matches: %{email: "editor@brandocms.com"}})
-    scope = Scope.standalone(owner)
-    {:ok, groups} = Groups.list(scope)
-    existing = Enum.find(groups, &(&1.name == "Dashboard browser access"))
-
-    keys =
-      case mode do
-        "author" -> ~w(brando.admin.access brando.pages.read brando.pages.update)
-        "reader" -> ~w(brando.admin.access brando.pages.read)
-        "backend" -> ~w(brando.admin.access)
-      end
-
-    if existing do
-      {:ok, _} =
-        Groups.update(scope, existing.id, %{name: existing.name}, keys, existing.lock_version)
-    else
-      for actor_scope <- [scope, Scope.installation(owner)] do
-        {:ok, prior_groups} = Groups.list(actor_scope)
-        for group <- prior_groups, do: Groups.remove_member(actor_scope, group.id, user.id)
-      end
-
-      {:ok, group} = Groups.create(scope, %{name: "Dashboard browser access"}, keys)
-      {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
-    end
-
-    json(conn, %{ok: true})
-  end
-
   # A Norwegian source article with one block and one linked item, an English
   # translation of both, and a source change that leaves the translation a
   # pending version: a new block to translate and a new year.

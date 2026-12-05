@@ -62,7 +62,6 @@ defmodule E2eProjectWeb.Router do
       post "/video-processing-fixtures", E2EFixtureController, :video_processing
       post "/synchronized-translation", E2EFixtureController, :synchronized_translation
       post "/synchronized-translation-refs", E2EFixtureController, :synchronized_translation_refs
-      post "/dashboard-access/:mode", E2EFixtureController, :dashboard_access
       post "/authorization/:role", E2EFixtureController, :authorization
       post "/masked-entries-fixtures", E2EFixtureController, :masked_entries
       post "/authorization-sites/:action", E2EAuthorizationController, :run
