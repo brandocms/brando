@@ -122,10 +122,10 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       key = open_preview(view)
 
       set(view, header.uid, @vars ++ ["0", "value"], "right")
-      assert_preview(key, &(&1 =~ "text-align: right"))
+      assert_block_preview(key, header.uid, &(&1 =~ "text-align: right"))
 
       set(view, picture.uid, @vars ++ ["0", "value"], "Multi block caption")
-      assert_preview(key, &(&1 =~ "<figcaption>Multi block caption</figcaption>"))
+      assert_block_preview(key, picture.uid, &(&1 =~ "<figcaption>Multi block caption</figcaption>"))
     end
   end
 
@@ -240,18 +240,18 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
         view = open(c)
         key = open_preview(view)
         assert {:ok, document} = Brando.LivePreview.get_cache(key)
-        assert document =~ "First sidebar block"
+        assert regions(document) == {["First sidebar block", "Second sidebar block"], ["Related block"]}
 
+        edited = {["Unsaved sidebar edit", "Second sidebar block"], ["Related block"]}
         set_child(view, first.uid, ["child_block", "refs", "0", "data", "data", "text"], "<p>Unsaved sidebar edit</p>")
-        assert_preview(key, &(&1 =~ "Unsaved sidebar edit"))
+        assert_preview(key, &(regions(&1) == edited))
 
         set_any(view, owner.uid, owner_form, active, "false")
         assert_preview(key, &(not (&1 =~ "region-preview")))
 
         set_any(view, owner.uid, owner_form, active, "true")
 
-        html =
-          assert_preview(key, &(&1 =~ "Unsaved sidebar edit" and &1 =~ "Second sidebar block" and &1 =~ "Related block"))
+        html = assert_preview(key, &(regions(&1) == edited))
 
         refute html =~ "[$ slot:"
         refute html =~ "[$ content $]"
@@ -324,16 +324,12 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert has_element?(view, "#{form} .code-editor")
       assert has_element?(view, ~s(#{form} input[name$="[params][0][key]"][value="checkin_id"]))
 
-      # "Add parameter" posts the form with a new row
-      params =
-        view
-        |> render()
-        |> form_params(form)
-        |> update_in(@refs ++ ["0", "data", "data"], &Map.put(&1, "sort_param_ids", ["0", "new"]))
-        |> Map.put("_target", @refs ++ ["0", "data", "data", "sort_param_ids"])
-
-      view |> element(form) |> render_change(params)
+      click_change(view, form, ~s(button[value="new"][name$="[sort_param_ids][]"]))
       assert has_element?(view, ~s(#{form} input[name$="[params][1][key]"]))
+      refute has_element?(view, ~s(#{form} input[name$="[values][venue_id]"]))
+
+      set(view, block.uid, @refs ++ ["0", "data", "data", "params", "1", "key"], "venue_id")
+      assert has_element?(view, ~s(#{form} input[name$="[values][venue_id]"]))
     end
   end
 
@@ -616,6 +612,22 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     view |> element(selector) |> render_change(params)
   end
 
+  # A button whose click dispatches `change` on its form, as "Add parameter"
+  # does: the browser posts the form with the button's own name and value
+  defp click_change(view, form, button) do
+    html = render(view)
+    [{"button", attrs, _}] = html |> Floki.parse_document!() |> Floki.find("#{form} #{button}")
+    attrs = Map.new(attrs)
+    assert Jason.decode!(attrs["phx-click"]) == [["dispatch", %{"event" => "change"}]]
+
+    params =
+      Plug.Conn.Query.encode(form_params(html, form)) <>
+        "&" <> URI.encode_query([{attrs["name"], attrs["value"]}])
+
+    target = attrs["name"] |> String.trim_trailing("[]") |> String.split(["[", "]"], trim: true)
+    view |> element(form) |> render_change(params |> Plug.Conn.Query.decode() |> Map.put("_target", target))
+  end
+
   # A save is two submits: the first collects the blocks, the second writes
   defp save(view) do
     view |> element("#page_form_form") |> render_submit()
@@ -626,24 +638,33 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   # The HTML of the first preview render in `events` that `accept?` takes:
   # a block's (`update_block`), the page's `<main>` (`update`, `rerender`),
   # or the cached page a `reload` loads.
-  defp assert_preview(key, accept?, events \\ ~w(update update_block rerender reload)) do
-    deadline = System.monotonic_time(:millisecond) + 3_000
-    await_preview(key, accept?, events, deadline, [])
-  end
+  defp assert_preview(key, accept?, events \\ ~w(update update_block rerender reload)),
+    do: await_preview(key, fn event, _payload, html -> event in events and accept?.(html) end)
 
-  defp await_preview(key, accept?, events, deadline, seen) do
+  # The HTML of the first `update_block` for the block `uid` that `accept?`
+  # takes: the iframe puts a block's patch where that uid is
+  defp assert_block_preview(key, uid, accept?),
+    do:
+      await_preview(key, fn event, payload, html -> event == "update_block" and payload.uid == uid and accept?.(html) end)
+
+  defp await_preview(key, match?, deadline \\ System.monotonic_time(:millisecond) + 3_000, seen \\ []) do
     receive do
       %Broadcast{event: event, payload: payload} ->
         html = sent_html(key, event, payload)
 
-        if event in events and is_binary(html) and accept?.(html),
+        if is_binary(html) and match?.(event, payload, html),
           do: html,
-          else: await_preview(key, accept?, events, deadline, [{event, html} | seen])
+          else: await_preview(key, match?, deadline, [{event, payload[:uid], html} | seen])
     after
       max(deadline - System.monotonic_time(:millisecond), 0) ->
         flunk("no preview render was accepted; sent: #{inspect(Enum.reverse(seen), pretty: true)}")
     end
   end
+
+  # The texts of the regions' paragraphs, in order: the sidebar's, the related's
+  defp regions(html), do: {texts(html, ".region-preview aside p"), texts(html, ".region-preview section p")}
+
+  defp texts(html, selector), do: html |> Floki.parse_document!() |> Floki.find(selector) |> Enum.map(&Floki.text/1)
 
   defp sent_html(key, "reload", _payload) do
     {:ok, document} = Brando.LivePreview.get_cache(key)

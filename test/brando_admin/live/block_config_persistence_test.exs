@@ -32,17 +32,20 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     end
   end
 
-  # Set with the modal open, then two validates with it closed, then saved.
+  # Set with the modal open, then two validates with it closed, then saved
+  # and shown in the config of the reopened entry.
   describe "a ref's config values survive closed-config validates and a save" do
     test "a header's id, link and level", c do
       {view, uid} = insert_new(c, ref_module(c.current_user, "header"))
       change(view, uid, @ref ++ ["text"], "Heading one")
-      set_in_config(view, uid, %{"id" => "anchor-one", "link" => "https://example.com/one", "level" => "3"})
+      config = %{"id" => "anchor-one", "link" => "https://example.com/one", "level" => "3"}
+      set_in_config(view, uid, config)
 
       change(view, uid, @ref ++ ["text"], "Heading two")
       save(view)
 
       assert %{text: "Heading two", id: "anchor-one", link: "https://example.com/one", level: 3} = saved_ref_data(c.page)
+      assert_in_config(open(c), uid, config)
     end
 
     test "a text ref's type", c do
@@ -54,8 +57,10 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
 
       assert %{text: "<p>Edited with the config closed</p>", type: type} = saved_ref_data(c.page)
       assert to_string(type) == "lede"
+      assert_in_config(open(c), uid, %{"type" => "lede"})
     end
 
+    # The video's loop is a switch (`Input.override_toggle_group`)
     for {type, values, expected} <- [
           {"picture", %{"alt" => "Alt one", "fetchpriority" => "high", "img_class" => "img-one"},
            %{alt: "Alt one", fetchpriority: "high", img_class: "img-one"}},
@@ -80,6 +85,8 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
 
         assert Map.new(unquote(Macro.escape(expected)), fn {k, _} -> {k, to_string(Map.fetch!(data, k))} end) ==
                  unquote(Macro.escape(expected))
+
+        assert_in_config(open(c), uid, unquote(Macro.escape(values)))
       end
     end
   end
@@ -175,12 +182,80 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
   defp close_config(view),
     do: view |> element(~s(.btn--primary[phx-click*="close_block_config"])) |> render_click()
 
-  # Each value as its widget in the open config posts it, then the config closed
+  # Each value through its widget in the open config, then the config closed:
+  # a switch is clicked, any other input posts the value, which a radio,
+  # checkbox or option must offer
   defp set_in_config(view, uid, values) do
-    ref = ref_uid(view, uid)
-    open_config(view, ref)
-    for {field, value} <- values, do: change(view, uid, @ref ++ [field], value)
+    open_config(view, ref_uid(view, uid))
+
+    for {field, value} <- values do
+      if has_element?(view, switch(field)) do
+        unless switch_state(view, field) == value, do: view |> element(switch(field)) |> render_click()
+        assert switch_state(view, field) == value
+      else
+        widgets = widgets(view, field)
+        assert Enum.any?(widgets, &offers?(&1, value)), "the config offers no #{field} #{inspect(value)}"
+        change(view, uid, @ref ++ [field], value)
+      end
+    end
+
     close_config(view)
+  end
+
+  # Each value set in its widget in the ref's open config
+  defp assert_in_config(view, uid, values) do
+    open_config(view, ref_uid(view, uid))
+
+    for {field, value} <- values do
+      if has_element?(view, switch(field)),
+        do: assert(switch_state(view, field) == value),
+        else:
+          assert(Enum.any?(widgets(view, field), &shows?(&1, value)), "the config shows no #{field} #{inspect(value)}")
+    end
+
+    close_config(view)
+  end
+
+  defp switch(field), do: ~s(.modal button[role="switch"][phx-value-field="#{field}"])
+
+  defp switch_state(view, field),
+    do: view |> element(switch(field)) |> render() |> Floki.parse_fragment!() |> Floki.attribute("aria-checked") |> hd()
+
+  # The open config's inputs for a field of the ref's data, without the
+  # hidden carried inputs and anything disabled
+  defp widgets(view, field) do
+    name = Enum.reduce(tl(@ref) ++ [field], hd(@ref), &"#{&2}[#{&1}]")
+
+    view
+    |> render()
+    |> Floki.parse_document!()
+    |> Floki.find(~s(.modal [name="#{name}"]))
+    |> Enum.reject(&(Floki.attribute(&1, "type") == ["hidden"] or Floki.attribute(&1, "disabled") != []))
+  end
+
+  defp offers?({"select", _, _} = select, value), do: Floki.find(select, ~s(option[value="#{value}"])) != []
+  defp offers?({"textarea", _, _}, _value), do: true
+
+  defp offers?(input, value) do
+    case Floki.attribute(input, "type") do
+      ["radio"] -> Floki.attribute(input, "value") == [value]
+      # Unchecked, a checkbox posts its hidden "false"
+      ["checkbox"] -> Floki.attribute(input, "value") == [value] or value == "false"
+      _ -> true
+    end
+  end
+
+  defp shows?({"select", _, _} = select, value), do: Floki.attribute(select, "option[selected]", "value") == [value]
+  defp shows?({"textarea", _, _} = textarea, value), do: String.trim(Floki.text(textarea)) == value
+
+  defp shows?(input, value) do
+    checked? = Floki.attribute(input, "checked") != []
+
+    case Floki.attribute(input, "type") do
+      ["radio"] -> checked? and Floki.attribute(input, "value") == [value]
+      ["checkbox"] -> checked? == (Floki.attribute(input, "value") == [value])
+      _ -> Floki.attribute(input, "value") == [value]
+    end
   end
 
   # A change to one field of the block's form, as the browser sends it
