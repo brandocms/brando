@@ -49,12 +49,19 @@ again after `brando.install.secrets` changes `config :brando`, because Mix
 recompiles a path dependency in full when its own configuration changes).
 
 `BRANDO_SMOKE_ROOT` names a new folder for the run instead of a new one under
-`TMPDIR`. `BRANDO_SMOKE_DEPS_CACHE` optionally names a folder for the
-consumer's compiled third-party dependencies: a passing run stores `deps/` and
-their builds (`_build/dev/lib` without Brando and the consumer) as its dry run
-left them, with the `mix.lock` of its first `mix deps.get`, and a later run
-whose first `mix deps.get` resolves the same `mix.lock` starts from them.
-Brando and the consumer always compile from scratch. Elixir recompiles a
+`TMPDIR`; the database's name adds the start time, so a rerun there gets a
+new one. `BRANDO_SMOKE_DEPS_CACHE` optionally names a folder whose
+`consumer-deps` child, which the script replaces, holds the consumer's
+compiled third-party dependencies: a passing run stores `deps/` and their
+builds (`_build/dev/lib` without Brando and the consumer) as its dry run left
+them, with the `mix.lock` of its first `mix deps.get`, the source variant and
+hashes of Brando's and the consumer's `mix.exs` (whose `only:` and `optional:`
+options decide what compiles without always changing the lock), and a
+`complete` marker written last. A later run starts from them only when the
+marker is there and its first `mix deps.get` resolves the same `mix.lock` from
+the same inputs, and it copies them next to the fresh `deps/` before replacing
+it; otherwise it compiles them. Brando and the consumer always compile from
+scratch, even from an entry that holds their builds. Elixir recompiles a
 dependency in full when its folder moved, so the cache only helps runs with
 the same `BRANDO_SMOKE_ROOT`. The precompiled case, which first compiles its
 dependencies without Igniter, ignores it. CI keeps it in the Actions cache,

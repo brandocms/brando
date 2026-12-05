@@ -118,8 +118,9 @@ jobs:
       # The consumer's compiled third-party dependencies, from an earlier
       # passing run with the same source (tenancy modes share them; the
       # precompiled case takes none, see scripts/igniter_smoke.sh). The script
-      # uses them only when the consumer's freshly resolved mix.lock is the one
-      # they were built from, and never caches Brando or the consumer. The key
+      # uses them only when the consumer's freshly resolved mix.lock, the source
+      # and Brando's and the consumer's mix.exs are the ones they were built
+      # from, and never caches Brando or the consumer. The key
       # holds what else their builds depend on: the runner image, Erlang and
       # Elixir. Restoring takes the newest entry with the prefix. Elixir
       # rebuilds a dependency whose folder moved, so every run puts the
@@ -134,7 +135,7 @@ jobs:
         if: matrix.bootstrap == 'fresh'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}
+          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}/consumer-deps
           key: ${{ steps.deps-key.outputs.prefix }}
           restore-keys: ${{ steps.deps-key.outputs.prefix }}
       - name: Install and exercise a fresh consumer
@@ -144,11 +145,11 @@ jobs:
       # did not have. Jobs of the same variant may race to save one key; the
       # first wins.
       - name: Save the consumer's dependencies
-        if: steps.smoke.outputs.deps_lock != ''
+        if: steps.smoke.outputs.deps_key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}
-          key: ${{ steps.deps-key.outputs.prefix }}${{ steps.smoke.outputs.deps_lock }}
+          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}/consumer-deps
+          key: ${{ steps.deps-key.outputs.prefix }}${{ steps.smoke.outputs.deps_key }}
       - name: Preserve smoke logs and browser failures
         if: always() && steps.smoke.outputs.root != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

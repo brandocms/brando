@@ -10,8 +10,9 @@ set -euo pipefail
 #                        packages a release candidate would publish (see
 #                        scripts/igniter_smoke/packages.sh), with no checkout or Yalc.
 #   BRANDO_SMOKE_ROOT    a new folder for the run (default: a new one under TMPDIR).
-#   BRANDO_SMOKE_DEPS_CACHE  optional folder for the consumer's compiled third-party
-#                        dependencies (fresh bootstrap only; see restore_deps below).
+#   BRANDO_SMOKE_DEPS_CACHE  optional folder whose consumer-deps child holds the
+#                        consumer's compiled third-party dependencies (fresh bootstrap
+#                        only; see restore_deps below).
 : "${BRANDO_SMOKE_PGPORT:?Set BRANDO_SMOKE_PGPORT to a disposable PostgreSQL service}"
 smoke_mode="${1:-none}"
 case "$smoke_mode" in none|single|multi) ;; *) echo 'Expected none, single or multi' >&2; exit 2 ;; esac
@@ -28,7 +29,8 @@ else
   smoke_root="$(mktemp -d "${smoke_tmp%/}/brando-igniter-smoke.XXXXXX")"
 fi
 smoke_app="$smoke_root/consumer"
-smoke_database="brando_igniter_smoke_$(basename "$smoke_root" | tr '[:upper:].-' '[:lower:]__')"
+# The start time keeps a rerun in a reused BRANDO_SMOKE_ROOT off the last run's database.
+smoke_database="brando_igniter_smoke_$(basename "$smoke_root" | tr '[:upper:].-' '[:lower:]__')_$(date -u +%s)"
 smoke_port="${BRANDO_SMOKE_PORT:-4482}"
 # With multi the admin answers on the endpoint's host only (localhost, what
 # the generated dev config sets) and the site on the domain seed.exs gives it.
@@ -57,40 +59,68 @@ phase() {
   if [[ -n "$smoke_phase" ]]; then echo "[$(date -u +%H:%M:%S)] $smoke_phase"; fi
 }
 
-# BRANDO_SMOKE_DEPS_CACHE holds deps/ and the builds of the consumer's third-party
-# dependencies (_build/dev/lib without Brando and the consumer) as a passing run's
-# dry run left them, with the mix.lock of its first `mix deps.get`. A run whose
-# first `mix deps.get` resolves the same mix.lock starts from them; any other
-# passing run replaces them. Brando and the consumer always compile from scratch,
-# and Mix still recompiles a dependency whose configuration or Elixir changed.
-# Elixir also recompiles a dependency in full when its folder moved, so the cache
-# only helps runs in the same BRANDO_SMOKE_ROOT. The precompiled case compiles its
-# dependencies without Igniter first, which builds from a run with Igniter are
-# not: it takes no cache.
-deps_cache="${BRANDO_SMOKE_DEPS_CACHE:-}"
+# BRANDO_SMOKE_DEPS_CACHE/consumer-deps holds deps/ and the builds of the consumer's
+# third-party dependencies (_build/dev/lib without Brando and the consumer) as a
+# passing run's dry run left them, with the mix.lock of its first `mix deps.get`
+# and the inputs below. A run whose first `mix deps.get` resolves the same mix.lock
+# from the same inputs starts from them; any other passing run replaces them.
+# The inputs are the source variant and Brando's and the consumer's mix.exs, whose
+# only:/optional: options decide which dependencies compile, and with which
+# optional ones, without always changing the lock. Brando and the consumer always
+# compile from scratch, and Mix still recompiles a dependency whose configuration
+# or Elixir changed. Elixir also recompiles a dependency in full when its folder
+# moved, so the cache only helps runs in the same BRANDO_SMOKE_ROOT. The
+# precompiled case compiles its dependencies without Igniter first, which builds
+# from a run with Igniter are not: it takes no cache.
+deps_cache="${BRANDO_SMOKE_DEPS_CACHE:+$BRANDO_SMOKE_DEPS_CACHE/consumer-deps}"
 if [[ "$smoke_bootstrap" == precompiled ]]; then deps_cache=''; fi
 deps_cache_used=''
+deps_inputs() {
+  echo "source $smoke_source"
+  shasum -a 256 "$brando_dir/mix.exs" mix.exs | cut -c1-64
+}
+# Copies the builds in $1 except Brando's and the consumer's into $2.
+copy_builds() {
+  local build
+  for build in "$1"/*; do
+    case "${build##*/}" in brando | igniter_smoke) ;; *) cp -a "$build" "$2/" || return 1 ;; esac
+  done
+}
+# A snapshot counts only with its complete marker, written last. The copy goes
+# next to the fresh deps/ and replaces it only once it succeeded.
 restore_deps() {
   cp mix.lock "$smoke_root/resolved.lock"
-  if [[ -n "$deps_cache" && -f "$deps_cache/mix.lock" ]] && cmp -s "$deps_cache/mix.lock" mix.lock; then
+  deps_inputs > "$smoke_root/deps-inputs"
+  if [[ -z "$deps_cache" ]]; then return 0; fi
+  if [[ ! -f "$deps_cache/complete" ]] || ! cmp -s "$deps_cache/mix.lock" mix.lock ||
+    ! cmp -s "$deps_cache/inputs" "$smoke_root/deps-inputs"; then
+    echo "No complete cached dependencies for this mix.lock and its inputs; compiling them"
+    return 0
+  fi
+  local restore="$smoke_root/deps-restore"
+  if mkdir -p "$restore/lib" && cp -a "$deps_cache/deps" "$restore/deps" && copy_builds "$deps_cache/lib" "$restore/lib"; then
     rm -rf deps _build/dev/lib
     mkdir -p _build/dev
-    cp -a "$deps_cache/deps" deps
-    cp -a "$deps_cache/lib" _build/dev/lib
+    mv "$restore/deps" deps
+    mv "$restore/lib" _build/dev/lib
+    rmdir "$restore"
     deps_cache_used=1
-    echo "Third-party dependencies from $deps_cache (same mix.lock)"
+    echo "Third-party dependencies from $deps_cache (same mix.lock and inputs)"
+  else
+    rm -rf "$restore"
+    echo "Copying the cached dependencies failed; compiling them" >&2
   fi
 }
 # Copies them aside after the dry run; store_deps puts them in the cache once the run passed.
 snapshot_deps() {
   if [[ -z "$deps_cache" || -n "$deps_cache_used" ]]; then return 0; fi
-  local snapshot="$smoke_root/deps-snapshot" build
+  local snapshot="$smoke_root/deps-snapshot"
   mkdir -p "$snapshot/lib"
   cp "$smoke_root/resolved.lock" "$snapshot/mix.lock"
+  cp "$smoke_root/deps-inputs" "$snapshot/inputs"
   cp -a deps "$snapshot/deps"
-  for build in _build/dev/lib/*; do
-    case "${build##*/}" in brando | igniter_smoke) ;; *) cp -a "$build" "$snapshot/lib/" ;; esac
-  done
+  copy_builds _build/dev/lib "$snapshot/lib"
+  touch "$snapshot/complete"
 }
 store_deps() {
   if [[ ! -d "$smoke_root/deps-snapshot" ]]; then return 0; fi
@@ -98,7 +128,7 @@ store_deps() {
   mkdir -p "$(dirname "$deps_cache")"
   mv "$smoke_root/deps-snapshot" "$deps_cache"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    echo "deps_lock=$(shasum -a 256 "$deps_cache/mix.lock" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+    echo "deps_key=$(cat "$deps_cache/mix.lock" "$deps_cache/inputs" | shasum -a 256 | cut -c1-64)" >> "$GITHUB_OUTPUT"
   fi
 }
 
@@ -111,9 +141,9 @@ stop_server() {
     kill "$smoke_server_pid" 2>/dev/null || true
     wait "$smoke_server_pid" 2>/dev/null || true
     smoke_server_pid=''
-    local port attempt
+    local port
     for port in "${smoke_vite_ports[@]}"; do
-      for attempt in $(seq 1 20); do
+      for _ in $(seq 1 20); do
         if ! listening "$port"; then continue 2; fi
         sleep 0.5
       done
@@ -278,10 +308,10 @@ fi
 # Starts the consumer and waits for the admin's /admin/login, and with "vite" for both
 # Vite dev servers too.
 start_server() {
-  local log="$1" wait_for_vite="${2:-}" attempt
+  local log="$1" wait_for_vite="${2:-}"
   PORT="$smoke_port" mix phx.server > "$smoke_root/logs/$log" 2>&1 &
   smoke_server_pid=$!
-  for attempt in $(seq 1 90); do
+  for _ in $(seq 1 90); do
     if curl --silent --fail "$smoke_admin_url/admin/login" > /dev/null &&
       { [[ "$wait_for_vite" != vite ]] || {
         curl --silent --fail "http://localhost:$BRANDO_VITE_ADMIN_PORT/@vite/client" > /dev/null &&
