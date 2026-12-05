@@ -68,7 +68,7 @@ defmodule E2eProject.Projects.InlineRow do
 
   relations do
     relation :client, :belongs_to, module: E2eProject.Projects.Client
-    # Picked in the client form's `:related_rows` (masked-entries.spec.js)
+    # Picked in the client form's `:related_rows`
     relation :related_entries, :entries
   end
 

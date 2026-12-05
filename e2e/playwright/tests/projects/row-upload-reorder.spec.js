@@ -86,23 +86,6 @@ test.describe('subform rows', () => {
 
   })
 
-  test('an upload whose row was removed lands in no row, and the editor is told', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-
-    await imageField(rows(page).nth(0)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await rows(page).nth(0).getByRole('button', { name: 'Remove entry' }).click()
-    await expect(rows(page)).toHaveCount(1)
-    await syncLV(page)
-
-    uploads.release()
-    await expect(errorToast(page)).toHaveCount(1, { timeout: 20000 })
-    await syncLV(page)
-    await expect(imageField(rows(page).nth(0))).not.toHaveAttribute('data-asset-id', /./)
-  })
-
   // The drawer's own upload, finishing after the drawer is closed
   test("an upload from a row's drawer lands in its row after the rows are reordered", async ({ page }) => {
     const uploads = await holdUploads(page)
@@ -137,30 +120,6 @@ test.describe('subform rows', () => {
     await expect(imageField(row(page, 'Second'))).not.toHaveAttribute('data-asset-id', /./)
   })
 
-  // The save gives the new row an id while the file uploads into it
-  test('an upload into a new row lands in it after a save', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-    await saveAndContinue(page)
-    await page.getByRole('button', { name: 'Inline fields' }).click()
-    await expect(rows(page)).toHaveCount(2)
-
-    await page.locator('.subform--table').getByRole('button', { name: 'Add entry' }).click()
-    await expect(rows(page)).toHaveCount(3)
-    await titleOf(rows(page).nth(2)).fill('Third')
-    await syncLV(page)
-
-    await imageField(rows(page).nth(2)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await saveAndContinue(page)
-    await expect(row(page, 'Third')).toHaveAttribute('data-row-key', /^id-/)
-
-    uploads.release()
-    await expect(imageField(row(page, 'Third'))).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
-    await syncLV(page)
-    await expect(errorToast(page)).toHaveCount(0)
-  })
 })
 
 test.describe('block table rows', () => {

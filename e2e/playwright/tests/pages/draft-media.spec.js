@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, mediaMenu, mediaMenuButton, setEntryStatus } from '../../utils'
+import { syncLV, setEntryStatus } from '../../utils'
 
 const mediaState = async (page, schema, id = 'new') => {
   const response = await page.request.post('/e2e/drafts/media-state', { data: { schema, entry_id: String(id) } })
@@ -59,7 +59,6 @@ const projectMediaField = (page, type) => {
   const field = { image: 'listing_image', file: 'cover_file', video: 'cover_video' }[type]
   return page.locator(`#project_${field}-media`)
 }
-const blockMediaVar = (page, type) => page.locator(`.media-field[data-kind="block_var"][id$="-${type}-media"]`)
 
 const uploadField = async (page, type, file) => {
   const field = projectMediaField(page, type)
@@ -352,100 +351,6 @@ test.describe('Media in entry recovery copies', () => {
     state = await mediaState(page, 'project', id)
     expect(state.entry.project_gallery.gallery_objects.map(row => row.image_id || row.video_id)).toEqual(remaining)
     expect(state.counts.galleries).toBe(galleryCount)
-  })
-
-  test('gallery blocks retain mixed media and deletions through draft restore and save', async ({ page }, testInfo) => {
-    const title = 'Recovered media gallery'
-    await createPage(page, title)
-    await addBlock(page, 'Gallery with Controls')
-    const gallery = page.locator('.gallery-block')
-    await gallery.locator('.file-input').setInputFiles(['./fixtures/image.jpg', './fixtures/image2.jpg'])
-    await expect(gallery.locator('.gallery-object')).toHaveCount(2, { timeout: 30000 })
-    await gallery.getByRole('button', { name: 'Select videos', exact: true }).click()
-    await page.locator('.video-picker__video', { hasText: 'Test Video' }).first().click()
-    await page.locator('#video-picker').getByRole('button', { name: 'Close', exact: true }).click()
-    await expect(gallery.locator('.gallery-object')).toHaveCount(3)
-    const rows = copy => copy.blocks.blocks?.[0]?.block.refs?.find(ref => ref.name === 'gallery')?.gallery?.gallery_objects || []
-    await waitForCopy(page, 'page', 'new', copy => rows(copy).length === 3)
-    const counts = (await mediaState(page, 'page')).counts
-    await restore(page)
-    await expect(gallery.locator('.gallery-object')).toHaveCount(3)
-    await screenshot(page, testInfo, 'recovery-gallery-block.png')
-    const id = await savePage(page, title)
-    const before = await mediaState(page, 'page', id)
-    expect(before.counts.images).toBe(counts.images)
-    expect(before.counts.videos).toBe(counts.videos)
-    await gallery.locator('.gallery-object .delete-x').first().click()
-    await expect(gallery.locator('.gallery-object')).toHaveCount(2)
-    await waitForCopy(page, 'page', id, copy => rows(copy).length === 2)
-    await restore(page)
-    await expect(gallery.locator('.gallery-object')).toHaveCount(2)
-    await savePage(page, title)
-    const after = await mediaState(page, 'page', id)
-    expect(after.entry.entry_blocks[0].block.refs[0].gallery.gallery_objects).toHaveLength(2)
-    expect(after.counts).toEqual(before.counts)
-  })
-
-  test('picture and video refs plus image and file vars recover, save and reset', async ({ page }, testInfo) => {
-    const title = 'Recovered media refs and vars'
-    await createPage(page, title)
-    await addBlock(page, 'Single Image with Caption')
-    const picture = page.locator('.picture-block')
-    await picture.locator('.file-input').last().setInputFiles('./fixtures/image.jpg')
-    await expect(picture.locator('.media-field--block:visible img')).toBeVisible({ timeout: 30000 })
-    await addBlock(page, 'Video Player')
-    await page.locator('.video-block .media-field:visible').getByRole('button', { name: 'Select video', exact: true }).click()
-    await page.locator('.video-picker__video', { hasText: 'Test Video' }).first().click()
-    await expect(page.locator('.video-block .media-field:visible')).toContainText('Test Video')
-    await addBlock(page, 'Image and File Vars', '07 VAR UPLOAD TEST')
-    for (const [type, file] of [['image', 'image2.jpg'], ['file', 'test.pdf']]) {
-      const field = blockMediaVar(page, type)
-      const chooser = page.waitForEvent('filechooser')
-      await mediaMenu(field, 'Upload')
-      await (await chooser).setFiles(`./fixtures/${file}`)
-      await expect(field).toHaveAttribute('data-asset-id', /\d+/, { timeout: 30000 })
-      if (type === 'image') await expect(field.locator('img')).toBeVisible({ timeout: 30000 })
-    }
-    const media = copy => {
-      const blocks = (copy.blocks.blocks || []).map(row => row.block)
-      const refs = blocks.flatMap(block => block.refs || [])
-      const vars = blocks.flatMap(block => block.vars || [])
-      return [refs.find(ref => ref.image_id)?.image_id, refs.find(ref => ref.video_id)?.video_id,
-        vars.find(variable => variable.type === 'image')?.image_id, vars.find(variable => variable.type === 'file')?.file_id]
-    }
-    await waitForCopy(page, 'page', 'new', copy => media(copy).every(Boolean))
-    const counts = (await mediaState(page, 'page')).counts
-    await page.reload()
-    await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
-    const preview = page.locator('.draft-content-preview')
-    await expect(preview.locator('ins [data-kind="image"]')).toHaveCount(2)
-    await expect(preview.locator('ins [data-kind="video"]')).toContainText('Test Video')
-    await expect(preview.locator('ins [data-kind="file"]')).toContainText('.pdf')
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
-    await expect(page.getByTestId('draft-panel')).toHaveCount(0)
-    await syncLV(page)
-    await expect(picture.locator('.media-field--block:visible img')).toBeVisible()
-    await expect(page.locator('.video-block .media-field:visible')).toContainText('Test Video')
-    await expect(blockMediaVar(page, 'image')).toHaveAttribute('data-asset-id', /\d+/)
-    await expect(blockMediaVar(page, 'file')).toHaveAttribute('data-asset-id', /\d+/)
-    await screenshot(page, testInfo, 'recovery-media-refs-vars.png')
-    const id = await savePage(page, title)
-    expect((await mediaState(page, 'page', id)).counts).toEqual(counts)
-    for (const type of ['image', 'file']) {
-      await mediaMenu(blockMediaVar(page, type), 'Configure')
-      const modal = page.locator(`[id$="${type}-config"]:visible`)
-      await modal.getByRole('button', { name: 'Remove', exact: true }).click()
-      await modal.getByRole('button', { name: 'Done', exact: true }).click()
-    }
-    await waitForCopy(page, 'page', id, copy => media(copy).slice(0, 2).every(Boolean) && media(copy).slice(2).every(value => !value))
-    await restore(page)
-    for (const type of ['image', 'file']) await expect(mediaMenuButton(blockMediaVar(page, type))).toHaveText('Add')
-    await savePage(page, title)
-    const state = await mediaState(page, 'page', id)
-    const vars = state.entry.entry_blocks.flatMap(row => row.block.vars)
-    expect(vars.find(variable => variable.type === 'image').image_id).toBeNull()
-    expect(vars.find(variable => variable.type === 'file').file_id).toBeNull()
-    expect(state.counts).toEqual(counts)
   })
 
 

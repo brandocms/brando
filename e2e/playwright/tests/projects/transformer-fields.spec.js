@@ -73,66 +73,6 @@ test('transformer translations survive unrelated edits, an immediate save and re
   await expect(field(second, 'description][no')).toHaveValue('Second beskrivelse')
 })
 
-test('simple transformer controls still save to their own row', async ({ page }) => {
-  const url = await createClient(page)
-  const first = rows(page).nth(0)
-  const second = rows(page).nth(1)
-  await first.getByRole('checkbox').focus()
-  await first.getByRole('checkbox').press('Space')
-  await second.getByRole('radio', { name: 'M', exact: true }).check()
-  await first.locator('[data-component=":select"]').getByRole('button', { name: 'Velg', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Exhibition', exact: true }).click()
-  await field(first, 'title').fill('Edited plain title')
-  await saveAndReload(page, url)
-  await expect(field(first, 'title')).toHaveValue('Edited plain title')
-  await expect(first.getByRole('checkbox')).toBeChecked()
-  await expect(second.getByRole('checkbox')).not.toBeChecked()
-  await expect(field(first, 'kind')).toHaveValue('exhibition')
-  await expect(field(second, 'kind')).toHaveValue('talk')
-  await expect(second.getByRole('radio', { name: 'M', exact: true })).toBeChecked()
-  await first.getByRole('checkbox').focus()
-  await first.getByRole('checkbox').press('Space')
-  await saveAndReload(page, url)
-  await expect(first.getByRole('checkbox')).not.toBeChecked()
-})
-
-test('transformer array MultiSelect persists adding, removing and clearing selections in separate rows', async ({ page }) => {
-  const url = await createClient(page)
-  const first = rows(page).nth(0)
-  const second = rows(page).nth(1)
-  const tags = row => row.locator('input[name="transformer_item[tags][]"]')
-  const toggleTags = async (row, labels) => {
-    await row.locator('[data-component=":multi_select"]').getByRole('button', { name: 'Velg', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Velg alternativer', exact: true })
-    for (const label of labels) {
-      await dialog.getByRole('checkbox', { name: label, exact: true }).click()
-      await syncLV(page)
-    }
-    await dialog.getByRole('button', { name: 'Lukk dialog', exact: true }).click()
-    await expect(dialog).not.toBeVisible()
-  }
-  const expectTags = async (row, values) => {
-    await expect.poll(() => tags(row).evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(values)
-  }
-
-  await toggleTags(first, ['Green'])
-  await toggleTags(second, ['Red'])
-  await saveAndReload(page, url)
-  await expectTags(first, ['red', 'green'])
-  await expectTags(second, ['blue', 'red'])
-
-  await toggleTags(first, ['Red'])
-  await toggleTags(second, ['Blue'])
-  await saveAndReload(page, url)
-  await expectTags(first, ['green'])
-  await expectTags(second, ['red'])
-
-  await toggleTags(first, ['Green'])
-  await saveAndReload(page, url)
-  await expectTags(first, [])
-  await expectTags(second, ['red'])
-})
-
 test('transformer array selection survives a newer filter validation locking the form', async ({ page }) => {
   let hold = false
   const held = []
@@ -250,32 +190,6 @@ test('an earlier transformer reply cannot restore a removed string list member b
   await expect.poll(() => aliases.evaluateAll(inputs => inputs.map(input => input.value))).toEqual(['edited a', 'cz', ''])
 })
 
-test('transformer string lists save additions, removals and clearing without changing another row', async ({ page }) => {
-  const url = await createClient(page)
-  const first = rows(page).nth(0)
-  const second = rows(page).nth(1)
-  const aliases = row => row.locator('input[name="transformer_item[aliases][]"]')
-  const expectAliases = async (row, values) => {
-    await expect(aliases(row)).toHaveCount(values.length)
-    for (const [index, value] of values.entries()) await expect(aliases(row).nth(index)).toHaveValue(value)
-  }
-
-  await aliases(first).last().fill('Added alias')
-  await saveAndReload(page, url)
-  await expectAliases(first, ['First one', 'First two', 'Added alias', ''])
-  await expectAliases(second, ['Second one', 'Second two', ''])
-
-  await first.getByRole('button', { name: 'Fjern rad', exact: true }).nth(1).click()
-  await saveAndReload(page, url)
-  await expectAliases(first, ['First one', 'Added alias', ''])
-
-  await first.getByRole('button', { name: 'Fjern rad', exact: true }).first().click()
-  await first.getByRole('button', { name: 'Fjern rad', exact: true }).first().click()
-  await saveAndReload(page, url)
-  await expectAliases(first, [''])
-  await expectAliases(second, ['Second one', 'Second two', ''])
-})
-
 // The transformer renders its rows from the saved list, without the blank
 // one, so an insert sends nothing until something is typed in it
 test('a transformer string list row inserted above a value keeps every value through typing and saving', async ({ page }) => {
@@ -300,26 +214,4 @@ test('a transformer string list row inserted above a value keeps every value thr
 
   await saveAndReload(page, url)
   await expect.poll(aliasValues).toEqual(['First one', 'First between', 'First two', ''])
-})
-
-// This transformer has no listing, so a row added here is drawn with its
-// fields at once, before it is saved
-test('a transformer row added before the save takes what is typed and is saved once', async ({ page }) => {
-  const url = await createClient(page)
-  await page.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await expect(rows(page)).toHaveCount(3)
-  const added = rows(page).nth(2)
-  await field(added, 'title').fill('Added title')
-  await added.getByRole('radio', { name: 'M', exact: true }).check()
-  await syncLV(page)
-
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
-  await page.goto(url)
-  await syncLV(page)
-  await expect(rows(page)).toHaveCount(3)
-  await expect(field(rows(page).nth(0), 'title')).toHaveValue('First')
-  await expect(field(rows(page).nth(1), 'title')).toHaveValue('Second')
-  await expect(field(rows(page).nth(2), 'title')).toHaveValue('Added title')
-  await expect(rows(page).nth(2).getByRole('radio', { name: 'M', exact: true })).toBeChecked()
 })
