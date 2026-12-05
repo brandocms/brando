@@ -902,7 +902,9 @@ jobs:
       - name: Compile E2E application
         if: steps.changes.outputs.needed == 'true'
         working-directory: brando/e2e
-        run: source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors --verbose
+        run: |
+          source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
+          echo "TEMPORARY: recompiled brando modules"; find _build/e2e/lib/brando/ebin -name '*.beam' -newer mix.lock | sort
 
       # The backend links BrandoJS from this checkout and builds it from
       # source. The first shard's Vite component tests need the same
@@ -950,8 +952,16 @@ jobs:
 
       - name: Install Chromium's system packages
         if: steps.changes.outputs.needed == 'true'
+        id: chromium-packages
         timeout-minutes: 3
         run: brando/.github/scripts/install-chromium-packages.sh brando/e2e/playwright "$RUNNER_TEMP/chromium-debs"
+
+      - name: TEMPORARY save Chromium's system packages
+        if: steps.chromium-packages.outputs.downloaded == 'true' && matrix.suite == 'legacy-1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Run fast rich-text and block input regressions
         if: steps.changes.outputs.needed == 'true' && matrix.suite == 'legacy-1'
