@@ -42,7 +42,7 @@ The boundaries below are distinct:
 
 | Boundary | Completion evidence |
 | --- | --- |
-| LiveView connection and acknowledged form events | `syncLV(page)` from [utils.js](../../../e2e/playwright/utils.js). It checks every mounted LiveView and loading classes. |
+| LiveView connection and acknowledged form events | `syncLV(page)` from [utils.js](../../../e2e/playwright/utils.js): one check in the page, repeated every animation frame, until every LiveView in the page's own document is connected and none has a `phx-change`, `phx-click` or `phx-submit` loading class. It does not see iframes (the live preview) or other pages, and its timeout error names what was still unsettled. |
 | A client debounce or focusout settle timer | `syncLV` can return before the event is sent. Prefer the resulting value/status; use the existing `awaitBlockDebounce` / `awaitBlockShip` helpers only where their documented timer boundary is needed. |
 | Upload delivery and image processing | UploadTrigger enqueues into the target's configured/current/default folder immediately; only an explicit destination change opens the folder chooser. Assert the image/count/status in the owning field. The UploadManager's transport finishing is not proof that the block received a processed image. |
 | Image editor initialization | The drawer and canvas can be visible before the image has loaded. Wait for `#image-editor-hook` to have `aria-busy="false"` and nonzero dimensions in `#image-editor-dimensions` before cropping or saving; a failed image load also clears the busy state. |

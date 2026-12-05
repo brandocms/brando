@@ -55,7 +55,9 @@ const syncLV = async (page, timeout = 15000) => {
     })
   } catch (error) {
     if (!(error instanceof errors.TimeoutError)) throw error
-    const unsettled = await page.evaluate(unsettledLiveViews)
+    const unsettled = await page
+      .evaluate(unsettledLiveViews)
+      .catch(checkError => [`checking again failed: ${checkError.message}`])
     throw new Error(
       `syncLV: LiveViews not settled after ${timeout}ms: ${
         unsettled.join('; ') || 'settled just after the timeout'
