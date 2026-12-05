@@ -1079,11 +1079,12 @@ defmodule BrandoAdmin.Components.Form.Input do
   # other inputs, and the field's error then shows where other fields' do
   # until one is chosen. A checked radio comes after it and wins.
   #
-  # It is the form's value and not always empty because a row's radios can
-  # come back with none checked: after its rows were dragged into a new
-  # order, a menu posted no status for the row that moved. Such a row posts
-  # the choice it has. The value is sent as text, as the radios' are: a
-  # `false` attribute would leave the value out.
+  # It is the form's value and not always empty, so a row posts the choice
+  # it has even while none of its radios is checked in the browser: Sortable's
+  # copy of a dragged row took the check from the row that moved
+  # (`assets/src/hooks/shared/sortableFallback.js`), and an empty value made
+  # a reordered menu's save fail. The value is sent as text, as the radios'
+  # are: a `false` attribute would leave the value out.
   attr :field, FormField, required: true
 
   defp posted_choice(assigns) do
