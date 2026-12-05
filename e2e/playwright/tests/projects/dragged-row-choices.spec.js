@@ -77,6 +77,7 @@ test('a dragged row and the rows it passes show their choice, while held and aft
 test('dragged rows show their choice after a failed save, and a save keeps them', async ({ page }) => {
   const url = await openClient(page, 'dragged-choices-failed-save')
   const saveState = page.locator('.draft-save-state').first()
+  await expect(saveState).toHaveAttribute('data-state', 'clean')
 
   await drag(page, rows, 2, 1)
   await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
