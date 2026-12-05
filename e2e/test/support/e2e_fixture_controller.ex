@@ -117,16 +117,6 @@ defmodule E2EFixtureController do
         "media-upload" ->
           create_media_upload_module()
 
-        # A module with an HTML ref whose template takes a parameter. The
-        # editor variant signs in as an editor (the E2E admin with the
-        # editor role, rolled back with the sandbox).
-        "html-ref" ->
-          create_html_ref_module()
-
-        "html-ref-editor" ->
-          create_html_ref_module()
-          get_admin_user() |> Ecto.Changeset.change(role: :editor) |> Brando.Repo.update!()
-
         "content-transfer" ->
           create_content_transfer()
 
@@ -2657,51 +2647,6 @@ defmodule E2EFixtureController do
             placement: :content,
             gallery_allowed_types: [:image, :video],
             creator_id: user.id
-          }
-        ]
-      })
-
-    Brando.Cache.Query.evict_schema(Brando.Content.Module)
-    Brando.Content.fetch_module(module.id)
-    user
-  end
-
-  defp create_html_ref_module do
-    user = get_admin_user()
-
-    module =
-      Brando.Repo.insert!(%Brando.Content.Module{
-        type: :liquid,
-        uid: Ecto.UUID.generate(),
-        name: %{"en" => "Check-in widget", "no" => "Innsjekkingswidget"},
-        namespace: %{"en" => "05 LIVE PREVIEW TEST", "no" => "05 LIVE PREVIEW TEST"},
-        help_text: %{
-          "en" => "HTML ref with a parameter",
-          "no" => "HTML-referanse med en parameter"
-        },
-        class: "checkin-widget",
-        multi: false,
-        datasource: false,
-        code: ~s(<section b-tpl="checkin-widget">{% ref refs.embed %}</section>),
-        refs: [
-          %Brando.Content.Ref{
-            name: "embed",
-            description: "Check-in embed",
-            uid: Brando.Utils.generate_uid(),
-            data: %Brando.Villain.Blocks.HtmlBlock{
-              type: "html",
-              data: %Brando.Villain.Blocks.HtmlBlock.Data{
-                text: ~s(<div class="checkin" data-checkin="{{ checkin_id }}">Check in</div>),
-                params: [
-                  %Brando.Villain.Blocks.HtmlBlock.Param{
-                    key: "checkin_id",
-                    label: "Check-in ID",
-                    type: :id
-                  }
-                ],
-                values: %{}
-              }
-            }
           }
         ]
       })

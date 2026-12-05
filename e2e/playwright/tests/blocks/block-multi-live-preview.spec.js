@@ -6,10 +6,11 @@ import {
   waitForPreviewReady
 } from '../../utils'
 
-// Live preview coverage for MULTI modules and their children. The existing
-// live-preview suite only exercises flat root blocks, so a multi module's
-// children — which render through the annotated `[+:C<uid>]` content slot
-// rather than as their own root blocks — had no regression net.
+// Live preview coverage for MULTI modules and their children, which render
+// through the annotated `[+:C<uid>]` content slot rather than as their own
+// root blocks. Saved children, a multi in a container and an entry module
+// flagged multi are in block_preview_renders_test.exs; here, a child
+// inserted while the iframe shows the page.
 test.describe('Live Preview with multi modules', () => {
   test.setTimeout(60000)
 
@@ -52,117 +53,6 @@ test.describe('Live Preview with multi modules', () => {
     await memberBlock.locator('.block-vars').getByLabel('Name').fill('Ada Lovelace')
     await syncLV(page)
     await expect(frame.locator('div[b-tpl="team-member"] h3')).toHaveText('Ada Lovelace', {
-      timeout: 15000
-    })
-  })
-
-  test('opening the preview after the fact shows existing children', async ({ page }) => {
-    await createPage(page, 'Multi Preview Late', 'multi-preview-late')
-
-    await addTeamSection(page)
-    await syncLV(page)
-
-    const multiBlock = page.locator('[data-module-multi="true"]').first()
-    await addChild(page, multiBlock, 'Team Member')
-    await syncLV(page)
-
-    await toggleLivePreview(page)
-    await waitForPreviewReady(page)
-    const frame = getPreviewFrame(page)
-    await expect(frame.locator('div[b-tpl="team-member"]')).toBeAttached({ timeout: 15000 })
-
-    const memberBlock = multiBlock.locator('.block-children [data-uid]').first()
-    await memberBlock.locator('.block-vars').getByLabel('Name').fill('Grace Hopper')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-member"] h3')).toHaveText('Grace Hopper', {
-      timeout: 15000
-    })
-  })
-
-  test('a multi module nested in a container updates its children', async ({ page }) => {
-    await createPage(page, 'Multi Preview Container', 'multi-preview-container')
-
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: 'Container' }).click()
-    await syncLV(page)
-
-    const container = page.locator('[data-block-type="container"]')
-    await container.locator('.block-plus').first().click()
-    await page.getByRole('button', { name: 'COPY PASTE TEST' }).click()
-    await page.getByRole('button', { name: 'Team Section' }).click()
-    await syncLV(page)
-
-    await toggleLivePreview(page)
-    await waitForPreviewReady(page)
-    const frame = getPreviewFrame(page)
-    await expect(frame.locator('section[b-tpl="team-section"]')).toBeAttached({ timeout: 15000 })
-
-    const multiBlock = page.locator('[data-module-multi="true"]').first()
-    await addChild(page, multiBlock, 'Team Member')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-member"]')).toBeAttached({ timeout: 15000 })
-
-    const memberBlock = multiBlock.locator('.block-children [data-uid]').first()
-    await memberBlock.locator('.block-vars').getByLabel('Name').fill('Alan Turing')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-member"] h3')).toHaveText('Alan Turing', {
-      timeout: 15000
-    })
-  })
-
-  test('children survive a save and reopen', async ({ page }) => {
-    await createPage(page, 'Multi Preview Saved', 'multi-preview-saved')
-
-    await addTeamSection(page)
-    await syncLV(page)
-    await addChild(page, page.locator('[data-module-multi="true"]').first(), 'Team Member')
-    await syncLV(page)
-
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
-    await syncLV(page)
-    await page.getByRole('link', { name: 'Multi Preview Saved', exact: true }).click()
-    await syncLV(page)
-
-    await toggleLivePreview(page)
-    await waitForPreviewReady(page)
-    const frame = getPreviewFrame(page)
-    await expect(frame.locator('div[b-tpl="team-member"]')).toBeAttached({ timeout: 15000 })
-
-    const memberBlock = page
-      .locator('[data-module-multi="true"]')
-      .first()
-      .locator('.block-children [data-uid]')
-      .first()
-    await memberBlock.locator('.block-vars').getByLabel('Name').fill('Katherine Johnson')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-member"] h3')).toHaveText('Katherine Johnson', {
-      timeout: 15000
-    })
-  })
-
-  // "Team Lead" is an entry template that is itself flagged `multi: true` —
-  // a shape real projects produce, and one where the block carries multi=true
-  // while never taking children of its own.
-  test('a child whose module is itself flagged multi renders and updates', async ({ page }) => {
-    await createPage(page, 'Multi Preview Nested Flag', 'multi-preview-nested-flag')
-
-    await toggleLivePreview(page)
-    await waitForPreviewReady(page)
-    const frame = getPreviewFrame(page)
-
-    await addTeamSection(page)
-    await syncLV(page)
-
-    const multiBlock = page.locator('[data-module-multi="true"]').first()
-    await addChild(page, multiBlock, 'Team Lead')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-lead"]')).toBeAttached({ timeout: 15000 })
-
-    const leadBlock = multiBlock.locator('.block-children [data-uid]').first()
-    await leadBlock.locator('.block-vars').getByLabel('Lead name').fill('Ada Lovelace')
-    await syncLV(page)
-    await expect(frame.locator('div[b-tpl="team-lead"] h3')).toHaveText('Ada Lovelace', {
       timeout: 15000
     })
   })
