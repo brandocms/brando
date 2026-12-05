@@ -20,7 +20,9 @@ dir="${1:?usage: install-chromium-packages.sh PLAYWRIGHT_DIR DEBS}"
 debs="${2:?usage: install-chromium-packages.sh PLAYWRIGHT_DIR DEBS}"
 
 if compgen -G "$debs/*.deb" > /dev/null; then
-  if output="$(sudo timeout 2m dpkg -i "$debs"/*.deb 2>&1)"; then
+  # The newer libasound2-data breaks the image's libasound2t64 until the
+  # newer libasound2t64 beside it is in: dpkg may deconfigure it meanwhile.
+  if output="$(sudo timeout 2m dpkg -i --auto-deconfigure "$debs"/*.deb 2>&1)"; then
     echo "Installed $(find "$debs" -name '*.deb' | wc -l) cached packages"
     exit 0
   fi
