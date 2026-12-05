@@ -490,7 +490,9 @@ test('page variable rows open and close in place, and the row below a deletion k
   await expect(vars.locator('.vars-row')).toHaveCount(2)
   expect(await vars.locator('.vars-row').last().evaluate(el => el.getAnimations().filter(a => a.effect.getKeyframes().some(frame => 'height' in frame)).length)).toBe(0)
 
-  // Deleting the first slides it closed without replacing its neighbour
+  // Deleting the first slides it closed without replacing its neighbour,
+  // from its full height once its opening has finished
+  await vars.locator('.vars-row').first().evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(a => a.finished)))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await vars.locator('.subform-delete').first().click()
   await expect(vars.locator('.vars-row')).toHaveCount(1)

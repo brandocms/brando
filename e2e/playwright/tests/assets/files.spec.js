@@ -50,3 +50,16 @@ test('replaces a resource file while keeping its ID and download URL', async ({ 
   await expect(row).toHaveAttribute('data-id', id)
   expect(await (await page.request.get(url)).body()).toEqual(replacement)
 })
+
+test('a refused replacement keeps the dialog open and the original file', async ({ page }) => {
+  const { url, dialog, original } = await openReplaceDialog(page)
+  await dialog.getByLabel('Replacement file').setInputFiles({
+    name: 'wrong-extension.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('This must not replace the PDF'),
+  })
+  const refused = page.locator('#brando-upload-manager .upload-item.status-error').filter({ hasText: 'wrong-extension.txt' })
+  await expect(refused.locator('.error-label')).toBeVisible()
+  await expect(dialog).toBeVisible()
+  expect(await (await page.request.get(url)).body()).toEqual(original)
+})

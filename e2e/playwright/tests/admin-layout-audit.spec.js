@@ -188,10 +188,19 @@ test('the module editor fits a phone on every tab', async ({ page }, testInfo) =
 
 // Every screen the sidebar links to, with alt text and activity, which specs
 // in this folder checked at phone width: none scrolls sideways. With the
-// workspace fixtures' long titles and media.
+// workspace fixtures' long titles and media, and activity rows by people,
+// agents and jobs: their badges, Compare buttons and proposal links.
 test('no admin screen scrolls sideways on a phone', async ({ page }) => {
   test.setTimeout(120000)
   expect((await page.request.post('/e2e/admin-workspace-fixtures')).ok()).toBeTruthy()
+  expect((await page.request.post('/e2e/setup_fixtures/activity-actors')).ok()).toBeTruthy()
+  const filled = {
+    '/admin/config/activity': [
+      '.activity-row .activity-kind',
+      '.activity-row button[phx-click="compare"]',
+      '.activity-row a[href^="/admin/assistant/connected/"]',
+    ],
+  }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/admin')
   await syncLV(page)
@@ -203,6 +212,7 @@ test('no admin screen scrolls sideways on a phone', async ({ page }) => {
     await test.step(screen, async () => {
       await page.goto(screen)
       await syncLV(page)
+      for (const selector of filled[screen] ?? []) await expect(page.locator(selector).first()).toBeVisible()
       await expect.soft.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), { message: screen }).toBeLessThanOrEqual(0)
     })
   }

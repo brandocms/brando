@@ -123,7 +123,8 @@ test('confirmation keeps the first decision and performs its action once after c
   await expect.poll(() => page.evaluate(() => window.confirmedActions)).toBe(1)
 })
 
-// At 1440px, then at 390px with the draft from the first half.
+// At 1440px, then at 390px, each width opening the composer and typing its
+// own draft.
 test('Notes slides in and out at 1440px and 390px and retains a draft through reversal', async ({ page }) => {
   const trigger = page.locator('.form-tool-notes')
   const panel = page.locator('.notes-panel')
@@ -164,12 +165,9 @@ test('Notes slides in and out at 1440px and 390px and retains a draft through re
 
     expectMidway(await sampleAfterClick(trigger), '1', width)
     await expect(inner).toHaveCSS('opacity', '1')
-    if (width === 1440) {
-      await panel.getByRole('button', { name: 'Notat på oppføringen', exact: true }).click()
-      await draft.fill('Behold dette utkastet')
-    } else {
-      await expect(draft).toHaveValue('Behold dette utkastet')
-    }
+    await expect(draft).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Notat på oppføringen', exact: true }).click()
+    await draft.fill(`Behold dette utkastet, ${width}`)
 
     expectMidway(await sampleAfterClick(panel.getByRole('button', { name: 'Lukk notater', exact: true })), '0', width)
     await expect(panel).toBeHidden()
@@ -183,7 +181,7 @@ test('Notes slides in and out at 1440px and 390px and retains a draft through re
       setTimeout(() => { el.click(); resolve() }, 60)
     }))
     await expect(inner).toHaveCSS('opacity', '1')
-    await expect(draft).toHaveValue('Behold dette utkastet')
+    await expect(draft).toHaveValue(`Behold dette utkastet, ${width}`)
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -192,6 +190,8 @@ test('Notes slides in and out at 1440px and 390px and retains a draft through re
     await trigger.click()
     await expect(inner).toHaveCSS('opacity', '1', { timeout: 150 })
 
+    await panel.locator('.note-composer').getByRole('button', { name: 'Avbryt', exact: true }).click()
+    await expect(draft).toHaveCount(0)
     await panel.getByRole('button', { name: 'Lukk notater', exact: true }).click()
   }
 })
