@@ -39,8 +39,9 @@ defmodule BrandoAdmin.ScheduledPublishingLiveTest do
     view |> element("button", "Refresh job queue") |> render_click()
     assert has_element?(view, ".publishing-entry strong", "Scheduled publishing test")
 
+    # The browser asks first (confirm.js): the entry's date goes with the job
     Oban.Testing.with_testing_mode(:manual, fn ->
-      view |> element(".row-actions button[phx-click*=delete_job]") |> render_click()
+      view |> element(".row-actions button[data-confirm][phx-click*=delete_job]") |> render_click()
     end)
 
     refute has_element?(view, ".publishing-entry")

@@ -21,6 +21,8 @@ defmodule BrandoAdmin.IdentityLiveTest do
 
   test "the identity's fields and links are saved, without a link dropped before the save", %{conn: conn} do
     kept = Enum.map(identity().links, &{&1.name, &1.url})
+    # Pages render their head from the cache: fill it, so the save must refresh it
+    refute Brando.Cache.Identity.get("en").title_prefix == "Acme // "
     {view, _html} = live_form(conn, "/admin/config/identity", "identity_form")
 
     fields = %{
@@ -61,8 +63,7 @@ defmodule BrandoAdmin.IdentityLiveTest do
     added = [{"Instagram", "https://instagram.com/acme"}, {"Twitter", "https://twitter.com/acme"}]
     assert Enum.map(saved.links, &{&1.name, &1.url}) == kept ++ added
 
-    # What pages render their head from
-    {:ok, cached} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
+    cached = Brando.Cache.Identity.get("en")
     assert cached.title_prefix == "Acme // "
     assert Enum.map(cached.links, &{&1.name, &1.url}) == kept ++ added
   end

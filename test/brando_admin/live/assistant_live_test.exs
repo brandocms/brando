@@ -478,9 +478,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
     video = Brando.Factory.insert(:video, title: "Studio tour", creator_id: c.current_user.id)
 
     view |> element("button[data-tooltip='Attach videos from the media library']") |> render_click()
-    assert has_element?(view, "#video-picker [data-id='#{video.id}']")
-
-    render_click(view, "select_video", %{"id" => to_string(video.id)})
+    view |> element("#video-picker [data-id='#{video.id}']") |> render_click()
     {:ok, conversation} = Agent.get_conversation(conversation.id, c.current_user)
     assert [%{"alias" => "video1", "kind" => "video", "id" => id}] = conversation.attachments
     assert id == video.id
