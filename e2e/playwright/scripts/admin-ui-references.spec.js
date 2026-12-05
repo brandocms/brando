@@ -91,8 +91,6 @@ test('assistant: proposal that needs changes', async ({ page }, testInfo) => {
   await page.screenshot({ path: testInfo.outputPath('assistant-needs-changes-desktop.png') })
 })
 
-// The related-entries spec takes these too, but clicks its filter result before
-// the client-side filter has hidden the others; wait for it here.
 test('utilities: full page and group import preview', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1080 })
   await page.goto('/admin/config/utils')
@@ -121,6 +119,8 @@ test('utilities: full page and group import preview', async ({ page }, testInfo)
   await page.locator('.utils-transfer').screenshot({ path: testInfo.outputPath('authorization-import-preview.png') })
 })
 
+// The related-entries spec takes these too, but clicks its filter result before
+// the client-side filter has hidden the others; wait for it here.
 test('related entries: picker and selected field', async ({ page }, testInfo) => {
   const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Havglimt', slug: 'havglimt', status: 'published', language: 'en' })
   await page.route('**/media/images/identifier-cover.jpg', route => route.fulfill({ path: 'fixtures/image.jpg', contentType: 'image/jpeg' }))
