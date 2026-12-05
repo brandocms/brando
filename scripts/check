@@ -278,7 +278,8 @@ gettext_up_to_date() {
 }
 
 # Order follows .github/workflows/ci.yml: the quality job, then the colour and
-# E2E path checks, then the docs job.
+# E2E path checks, then the docs job. The E2E shard timings check is not in
+# CI, where it would fail a pull request for specs that others added.
 if [ "$elixir" = true ]; then
   run_step "format" mix_in test format --check-formatted
   run_step "compile (warnings as errors)" mix_in test compile --all-warnings --warnings-as-errors
@@ -322,6 +323,7 @@ if [ "$others" = true ]; then
   run_step "CSS type scale" bash .github/scripts/check_css_font_sizes.sh
   run_step "one CodeMirror per lockfile" bash .github/scripts/check_codemirror_copies.sh
   run_step "E2E machine paths" bash .github/scripts/check-e2e-paths.sh
+  run_step "E2E shard timings" bash .github/scripts/check-e2e-shard-timings.sh
   tooling_step "ci-wait flake matching" "$ci_wait_reads" bash test/scripts/ci_wait_test.sh
   tooling_step "merge queue reuse" "$merge_queue_reads" bash test/scripts/merge_queue_reuse_test.sh
 fi
