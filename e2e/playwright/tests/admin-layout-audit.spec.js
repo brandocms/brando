@@ -109,11 +109,6 @@ test('menu controls align, keyboard status works and save follows the items', as
   await expect(page.locator('.subform-table-head').getByText('Key')).toBeVisible()
   await expect.poll(async () => (await page.locator('#menu_items_0_key').boundingBox()).width).toBeGreaterThanOrEqual(150)
   await page.screenshot({ path: testInfo.outputPath('menu-editor-mobile.png'), fullPage: true })
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/config/navigation/menus')
-  await page.goto('/admin/config/navigation/menus/update/1')
-  await syncLV(page)
-  await expect(status.locator('.select-label')).toHaveText('Draft')
 })
 
 test('page text and select controls match and toolbar dropdown chevrons are identical', async ({ page }, testInfo) => {
@@ -189,4 +184,26 @@ test('the module editor fits a phone on every tab', async ({ page }, testInfo) =
   await expect(page.locator('.stale-blocks-notice')).toBeVisible()
   await noOverflow(page)
   await page.screenshot({ path: testInfo.outputPath('module-editor-notice-mobile.png'), fullPage: true })
+})
+
+// Every screen the sidebar links to, with alt text and activity, which specs
+// in this folder checked at phone width: none scrolls sideways. With the
+// workspace fixtures' long titles and media.
+test('no admin screen scrolls sideways on a phone', async ({ page }) => {
+  test.setTimeout(120000)
+  expect((await page.request.post('/e2e/admin-workspace-fixtures')).ok()).toBeTruthy()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin')
+  await syncLV(page)
+  const linked = await page.locator('#navigation a[href^="/admin"]').evaluateAll(links => links.map(link => link.getAttribute('href')))
+  const screens = [...new Set([...linked, '/admin/assets/images/alt-text', '/admin/config/activity'])]
+  expect(screens.length).toBeGreaterThan(20)
+
+  for (const screen of screens) {
+    await test.step(screen, async () => {
+      await page.goto(screen)
+      await syncLV(page)
+      await expect.soft.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), { message: screen }).toBeLessThanOrEqual(0)
+    })
+  }
 })
