@@ -1,0 +1,1 @@
+- A subform row being dragged keeps showing the choice in its radio group and its status control, and the change sent when it is dropped carries that choice from its radios.

@@ -22,6 +22,7 @@
  * Sortable produced and the DOM LiveView believes in converge immediately.
  */
 import Sortable from 'sortablejs'
+import { detachFallback } from '../shared/sortableFallback'
 
 export default (app) => ({
   mounted() {
@@ -38,6 +39,7 @@ export default (app) => ({
       ghostClass: 'is-sorting',
       dragClass: 'drag-item',
       swapThreshold: 0.5,
+      onStart: (e) => detachFallback(e.item),
       onEnd: () => {
         this.pushEventTo(this.el, 'sequenced_subform', { ids: this.sortable.toArray() })
       },

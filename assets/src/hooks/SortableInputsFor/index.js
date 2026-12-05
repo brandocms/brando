@@ -1,4 +1,5 @@
 import Sortable from 'sortablejs'
+import { detachFallback } from '../shared/sortableFallback'
 
 export default app => ({
   mounted() {
@@ -18,6 +19,7 @@ export default app => ({
       handle: this.handle,
       swapThreshold: 0.5,
       forceFallback: true,
+      onStart: (e) => detachFallback(e.item),
       onEnd: () => {
         console.log('sortable onEnd —— do nothing')
         // this.el
