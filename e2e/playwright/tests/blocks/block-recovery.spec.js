@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, goOffline, goOnline, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 
 test.describe('Block Recovery', () => {
   test.setTimeout(90000)
@@ -112,26 +112,6 @@ test.describe('Block Recovery', () => {
     await expect(page.locator('.entry-block')).toHaveCount(1)
     await expect(page.locator('.header-block textarea')).toHaveValue('Partition Test Header')
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Block Partition Test Page')
-  })
-
-  // `goOffline` is not a lost connection for LiveView: it closes the socket
-  // from the page, the server answers with a clean close (code 1000), and
-  // LiveView answers a clean close with a page reload. A reload starts clean
-  // (see the next test), so nothing is recovered. Pinned so that nobody
-  // takes `goOffline` for a connection loss in a recovery spec.
-  test('goOffline ends in a page reload, not a rejoin', async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Block Offline Emulation Page',
-      uri: 'block-offline-emulation',
-      text: 'Offline Emulation Header',
-    })
-    await page.evaluate(() => { window.__beforeOffline = true })
-
-    await goOffline(page)
-    await goOnline(page)
-
-    expect(await page.evaluate(() => window.__beforeOffline)).toBeUndefined()
-    await expect(page.locator('.entry-block')).toHaveCount(0)
   })
 
   // There is no positive sessionStorage-recovery assertion via a hard

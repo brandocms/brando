@@ -11,6 +11,7 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.InsertBlock
+  alias Brando.Content.Proposals.MoveBlock
   alias Brando.EditSession
   alias Brando.Pages.Page
 
@@ -35,6 +36,14 @@ defmodule BrandoAdmin.EditSessionLiveTest do
     assert_push_event(view, "b:submit", %{}, 2_000)
     view |> form("#page_form_form") |> render_submit()
     assert_redirect(view, 3_000)
+  end
+
+  defp shown_order(view, uids) do
+    ~r/data-block-uid="([^"]+)"/
+    |> Regex.scan(render(view))
+    |> Enum.map(&List.last/1)
+    |> Enum.filter(&(&1 in uids))
+    |> Enum.uniq()
   end
 
   defp session(page), do: EditSession.whereis(EditSession.ref(Page, page.id, page.language))
@@ -124,5 +133,23 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
     assert hd(saved).block.refs |> hd() |> Map.get(:data) |> Map.get(:data) |> Map.get(:text) ==
              "<p>Unsaved while the assistant works</p>"
+  end
+
+  test "an Assistant move applied while the entry is open arrives without a reload", c do
+    [first, second, third] = c.uids
+    a = open(c.conn, c.identity)
+    type(a, first, "<p>Unsaved while the assistant works</p>")
+
+    op = %MoveBlock{target: {Page, c.identity.id}, block_uid: third, placement: {:before, first}}
+    {:ok, proposal} = Proposals.propose([op], c.user)
+    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+    {:ok, _receipt} = Proposals.apply(proposal.id, proposal.version, c.user)
+
+    await(fn -> shown_order(a, c.uids) == [third, first, second] end)
+    assert shown_text(a, first) == "<p>Unsaved while the assistant works</p>"
+
+    save(a)
+    assert Enum.map(rows(c.identity), & &1.block.uid) == [third, first, second]
+    assert texts(c.identity) == ["<p>Identity 2</p>", "<p>Unsaved while the assistant works</p>", "<p>Identity 1</p>"]
   end
 end
