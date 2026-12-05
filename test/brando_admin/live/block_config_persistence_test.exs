@@ -187,19 +187,18 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
   # checkbox or option must offer
   defp set_in_config(view, uid, values) do
     open_config(view, ref_uid(view, uid))
-
-    for {field, value} <- values do
-      if has_element?(view, switch(field)) do
-        unless switch_state(view, field) == value, do: view |> element(switch(field)) |> render_click()
-        assert switch_state(view, field) == value
-      else
-        widgets = widgets(view, field)
-        assert Enum.any?(widgets, &offers?(&1, value)), "the config offers no #{field} #{inspect(value)}"
-        change(view, uid, @ref ++ [field], value)
-      end
-    end
-
+    for {field, value} <- values, do: set_widget(view, uid, field, value)
     close_config(view)
+  end
+
+  defp set_widget(view, uid, field, value) do
+    if has_element?(view, switch(field)) do
+      unless switch_state(view, field) == value, do: view |> element(switch(field)) |> render_click()
+      assert switch_state(view, field) == value
+    else
+      assert Enum.any?(widgets(view, field), &offers?(&1, value)), "the config offers no #{field} #{inspect(value)}"
+      change(view, uid, @ref ++ [field], value)
+    end
   end
 
   # Each value set in its widget in the ref's open config
