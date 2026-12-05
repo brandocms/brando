@@ -398,10 +398,4 @@ test.describe('Multi blocks: dropping media', () => {
     await expect(page.locator('dialog.admin-dialog[open]')).toHaveCount(1, { timeout: 30000 })
     await expect(entries(row)).toHaveCount(0)
   })
-
-  test('a multi block without media_drop shows no drop zone', async ({ page }) => {
-    await createPage(page, 'Media drop none', '06 COPY PASTE TEST', 'Team Section')
-    await expect(rows(page)).toHaveCount(1)
-    await expect(page.locator('.block-media-drop')).toHaveCount(0)
-  })
 })

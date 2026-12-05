@@ -9,8 +9,9 @@ import { syncLV, awaitBlockDebounce, awaitBlockShip } from '../../utils'
 // * late joiners get unsaved tiptap and entry-field state on mount
 // * child structural ops (delete) ship immediately, no blur needed
 //
-// Edits reaching the other editor as they are typed, and a late joiner seeing
-// unsaved header edits and an added block, are in `edit-session.spec.js`.
+// Edits reaching the other editor as they are typed are in
+// `field-presence.spec.js`; a late joiner seeing unsaved edits and an added
+// block, in `edit_session_live_test.exs` and `test/brando/edit_session_test.exs`.
 test.describe('Multi-user block sync', () => {
   test.setTimeout(120000)
 

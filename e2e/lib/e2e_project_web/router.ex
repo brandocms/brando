@@ -57,7 +57,6 @@ defmodule E2eProjectWeb.Router do
       post "/admin-workspace-fixtures", E2EFixtureController, :admin_workspaces
       post "/media-sweep-fixtures", E2EFixtureController, :media_sweep
       post "/video-quality-fixtures", E2EFixtureController, :video_quality
-      post "/video-processing-fixtures", E2EFixtureController, :video_processing
       post "/synchronized-translation", E2EFixtureController, :synchronized_translation
       post "/synchronized-translation-refs", E2EFixtureController, :synchronized_translation_refs
       post "/masked-entries-fixtures", E2EFixtureController, :masked_entries
@@ -76,7 +75,6 @@ defmodule E2eProjectWeb.Router do
       post "/bunny/tus", E2EFakeBunnyTusController, :create
       get "/bunny/tus/:id", E2EFakeBunnyTusController, :show
       patch "/bunny/tus/:id", E2EFakeBunnyTusController, :update
-      post "/bunny/webhook", E2EFakeBunnyTusController, :webhook
       post "/seeded-media", E2EFixtureController, :seeded_media
     end
   end
