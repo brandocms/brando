@@ -83,7 +83,10 @@ blanket selector rule.
   test sandbox for collaboration tests.
 - Keep one worker per Phoenix server. SQL rollback does not isolate PubSub,
   caches, edit-session processes or the filesystem. Parallelize with the isolated
-  shard runner from AGENTS.md, not `--workers=4` against one server.
+  shard runner from AGENTS.md, not `--workers=4` against one server. CI's
+  legacy shards split whole files by `e2e/playwright/shard-timings.json`;
+  `cd e2e/playwright && node scripts/shards.mjs refresh` re-records it from
+  recent CI runs, and a new spec counts as its folder's average until then.
 - Check fixture responses before depending on their result. Close browser
   contexts before releasing their sandbox, including failure paths. Preserve
   test-owned cleanup rather than masking a leak with a retry.

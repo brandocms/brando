@@ -15,13 +15,22 @@
 //     split. Prints nothing when the shard gets no files, and fails when the
 //     filters match none.
 //
+//   node scripts/shards.mjs refresh [run-id ...]
+//     Rewrites shard-timings.json from the legacy shards of CI runs: the
+//     given ones, or the latest five pull request runs whose four legacy
+//     shards all passed. Needs gh, signed in.
+//
 //   node scripts/shards.mjs record <timings.jsonl ...>
 //     Rewrites shard-timings.json from timingReporter.js output: the mean
-//     first-attempt duration of each test, summed per file. For CI's numbers,
-//     download one run's legacy shard artifacts:
-//       gh run download <run-id> -p 'e2e-artifacts-legacy-*' -D /tmp/e2e-timings
-//       node scripts/shards.mjs record /tmp/e2e-timings/*/test-results/timings.jsonl
+//     first-attempt duration of each test, summed per file, and each file's
+//     number of tests. Files that no longer exist are left out.
+//
+//   node scripts/shards.mjs check
+//     Fails when more than a tenth of the spec files have no recorded
+//     duration. scripts/check runs it; it reads no network.
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -29,12 +38,66 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const timingsFile = path.join(root, 'shard-timings.json')
 // Playwright's default testMatch; playwright.config.js does not override it.
 const specPattern = /\.(spec|test)\.[cm]?[jt]sx?$/
+// playwright.config.js ignores these unless the server is multi-site, and
+// the legacy shards' server is not.
+const multiSite = /^tests\/multi-site\//
+const maxMissingShare = 0.1
+const refreshCommand = 'cd e2e/playwright && node scripts/shards.mjs refresh'
 
 function specFiles(dir) {
   return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(entry => {
     const rel = `${dir}/${entry.name}`
     if (entry.isDirectory()) return specFiles(rel)
     return specPattern.test(entry.name) ? [rel] : []
+  })
+}
+
+function suiteFiles() {
+  const all = specFiles('tests')
+  return process.env.BRANDO_E2E_MULTI_SITE === '1' ? all : all.filter(file => !multiSite.test(file))
+}
+
+function readTimings() {
+  return fs.existsSync(timingsFile) ? JSON.parse(fs.readFileSync(timingsFile, 'utf8')).files : {}
+}
+
+// Counts the tests a spec declares at the start of a line. Tests a loop
+// declares count once; a file with none counts as an average file instead.
+export function countTests(source) {
+  return (source.match(/^\s*test(\.only|\.fail)?\(/gm) || []).length
+}
+
+// The seconds each file is expected to take. A file without a recorded
+// duration (a new spec) takes the per-test average of the recorded files in
+// its folder, or the nearest folder above it that has some, times its number
+// of tests; with no tests counted, that folder's average file.
+export function weigh(files, recorded, testsIn) {
+  const known = Object.entries(recorded)
+  const folderCache = new Map()
+  const folderAverages = folder => {
+    if (!folderCache.has(folder)) {
+      const inside = known.filter(([file]) => file.startsWith(`${folder}/`)).map(([, entry]) => entry)
+      const seconds = inside.reduce((sum, entry) => sum + entry.seconds, 0)
+      const tests = inside.reduce((sum, entry) => sum + entry.tests, 0)
+      folderCache.set(
+        folder,
+        inside.length ? { perFile: seconds / inside.length, perTest: tests ? seconds / tests : null } : null
+      )
+    }
+    return folderCache.get(folder)
+  }
+
+  return files.map(file => {
+    if (recorded[file]) return { file, seconds: recorded[file].seconds }
+
+    let folder = path.posix.dirname(file)
+    while (folder !== '.' && !folderAverages(folder)) folder = path.posix.dirname(folder)
+    const averages = folder === '.' ? null : folderAverages(folder)
+    if (!averages) return { file, seconds: 1 }
+
+    const tests = testsIn(file)
+    const seconds = tests && averages.perTest !== null ? averages.perTest * tests : averages.perFile
+    return { file, seconds }
   })
 }
 
@@ -80,7 +143,7 @@ function splitArgs(args) {
 // Matches file filters as Playwright does: each is a case-insensitive regular
 // expression (or /re/flags) tested against the spec's absolute path.
 function selectedFiles(filters) {
-  const all = specFiles('tests')
+  const all = suiteFiles()
   if (filters.length === 0) return all
 
   const patterns = filters.map(filter => {
@@ -101,17 +164,16 @@ function shardArgs(shardArg, args) {
   }
 
   const { options, filters } = splitArgs(args)
-  const recorded = fs.existsSync(timingsFile) ? JSON.parse(fs.readFileSync(timingsFile, 'utf8')).files : {}
-  const known = Object.values(recorded)
-  // A file without a timing (a new spec) counts as an average file.
-  const fallback = known.length ? known.reduce((sum, s) => sum + s, 0) / known.length : 1
-
   const selected = selectedFiles(filters)
   if (selected.length === 0) throw new Error(`No spec files match ${filters.join(' ')}`)
 
-  const weighted = selected
-    .map(file => ({ file, seconds: recorded[file] ?? fallback }))
-    .sort((a, b) => b.seconds - a.seconds || a.file.localeCompare(b.file))
+  // Entries for deleted files would skew the folder averages.
+  const existing = new Set(suiteFiles())
+  const recorded = Object.fromEntries(Object.entries(readTimings()).filter(([file]) => existing.has(file)))
+  const testsIn = file => countTests(fs.readFileSync(path.join(root, file), 'utf8'))
+  const weighted = weigh(selected, recorded, testsIn).sort(
+    (a, b) => b.seconds - a.seconds || a.file.localeCompare(b.file)
+  )
 
   const shards = Array.from({ length: total }, () => ({ seconds: 0, files: [] }))
   for (const { file, seconds } of weighted) {
@@ -131,41 +193,123 @@ function shardArgs(shardArg, args) {
   for (const arg of [...mine.files.sort(), ...options]) console.log(arg)
 }
 
-function record(inputs) {
-  if (inputs.length === 0) throw new Error('Expected one or more timings.jsonl files')
-
+// { file: { seconds, tests } } from timingReporter.js lines, for the files
+// in `existing` only.
+export function summarize(lines, existing) {
   const durations = new Map()
-  for (const input of inputs) {
-    for (const line of fs.readFileSync(input, 'utf8').split('\n')) {
-      if (!line.trim()) continue
-      const entry = JSON.parse(line)
-      if (entry.event !== 'test' || entry.retry !== 0) continue
-      const key = `${entry.file}\n${entry.title}`
-      durations.set(key, [...(durations.get(key) || []), entry.duration])
-    }
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const entry = JSON.parse(line)
+    if (entry.event !== 'test' || entry.retry !== 0 || !existing.has(entry.file)) continue
+    const key = `${entry.file}\n${entry.title}`
+    durations.set(key, [...(durations.get(key) || []), entry.duration])
   }
 
   const perFile = {}
   for (const [key, runs] of durations) {
     const file = key.split('\n')[0]
-    perFile[file] = (perFile[file] || 0) + runs.reduce((sum, ms) => sum + ms, 0) / runs.length / 1000
+    const entry = (perFile[file] ||= { seconds: 0, tests: 0 })
+    entry.seconds += runs.reduce((sum, ms) => sum + ms, 0) / runs.length / 1000
+    entry.tests += 1
   }
 
-  const sorted = Object.fromEntries(
+  return Object.fromEntries(
     Object.keys(perFile)
       .sort()
-      .map(file => [file, Math.round(perFile[file] * 10) / 10])
+      .map(file => [file, { seconds: Math.round(perFile[file].seconds * 10) / 10, tests: perFile[file].tests }])
   )
-  fs.writeFileSync(timingsFile, JSON.stringify({ files: sorted }, null, 2) + '\n')
-  console.error(`Wrote ${Object.keys(sorted).length} files to ${path.relative(process.cwd(), timingsFile)}`)
 }
 
-const [command, ...args] = process.argv.slice(2)
-try {
-  if (command === 'args') shardArgs(args[0], args.slice(1))
-  else if (command === 'record') record(args)
-  else throw new Error('Usage: shards.mjs args <current>/<total> [playwright args...] | record <timings.jsonl...>')
-} catch (error) {
-  console.error(error.message)
-  process.exit(1)
+function record(inputs) {
+  if (inputs.length === 0) throw new Error('Expected one or more timings.jsonl files')
+
+  const lines = inputs.flatMap(input => fs.readFileSync(input, 'utf8').split('\n'))
+  const files = summarize(lines, new Set(suiteFiles()))
+  // One line per file keeps a refresh's diff readable.
+  const entries = Object.entries(files).map(([file, entry]) => `    ${JSON.stringify(file)}: ${JSON.stringify(entry)}`)
+  fs.writeFileSync(timingsFile, `{\n  "files": {\n${entries.join(',\n')}\n  }\n}\n`)
+  console.error(`Wrote ${Object.keys(files).length} files to ${path.relative(process.cwd(), timingsFile)}`)
+}
+
+function gh(args) {
+  return execFileSync('gh', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+}
+
+// The latest pull request runs of ci.yml whose four legacy shards passed and
+// still have their artifacts (a run that needed no E2E suite has none).
+function passedRuns(wanted) {
+  const runs = JSON.parse(
+    gh(['run', 'list', '--workflow', 'ci.yml', '--event', 'pull_request', '--status', 'success',
+      '--limit', '40', '--json', 'databaseId'])
+  )
+  const passed = []
+  for (const { databaseId } of runs) {
+    const legacy = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/jobs?per_page=100`,
+      '--jq', '[.jobs[] | select(.name | startswith("E2E (legacy-")) | .conclusion] | join(" ")'])
+      .trim()
+      .split(' ')
+    if (legacy.length !== 4 || legacy.some(conclusion => conclusion !== 'success')) continue
+    const artifacts = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/artifacts?per_page=100`,
+      '--jq', '[.artifacts[] | select((.name | startswith("e2e-artifacts-legacy-")) and (.expired | not))] | length'])
+    if (Number(artifacts) === 4) passed.push(String(databaseId))
+    if (passed.length === wanted) break
+  }
+  return passed
+}
+
+function refresh(runIds) {
+  const runs = runIds.length ? runIds : passedRuns(5)
+  if (runs.length === 0) throw new Error('No pull request run with four passed legacy shards')
+
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-timings-'))
+  try {
+    const inputs = runs.flatMap(run => {
+      const dir = path.join(downloads, run)
+      gh(['run', 'download', run, '-p', 'e2e-artifacts-legacy-*', '-D', dir])
+      return fs.readdirSync(dir)
+        .map(artifact => path.join(dir, artifact, 'test-results', 'timings.jsonl'))
+        .filter(file => fs.existsSync(file))
+    })
+    console.error(`Recording ${inputs.length} shard timings from runs ${runs.join(', ')}`)
+    record(inputs)
+  } finally {
+    fs.rmSync(downloads, { recursive: true, force: true })
+  }
+}
+
+// The spec files without a recorded duration, and whether there are too
+// many of them. Entries for deleted files do not count: other branches
+// delete specs, and the next refresh drops them.
+export function missingTimings(files, recorded) {
+  const missing = files.filter(file => !recorded[file])
+  return { missing, tooMany: missing.length > files.length * maxMissingShare }
+}
+
+function check() {
+  const files = suiteFiles()
+  const { missing, tooMany } = missingTimings(files, readTimings())
+  if (!tooMany) {
+    console.log(`${files.length - missing.length} of ${files.length} spec files have a recorded duration`)
+    return
+  }
+  console.error(
+    `${missing.length} of ${files.length} spec files have no recorded duration in ` +
+      `e2e/playwright/shard-timings.json (more than ${maxMissingShare * 100}%), so the E2E shards ` +
+      `drift apart. Refresh it from CI with:\n  ${refreshCommand}`
+  )
+  process.exitCode = 1
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [command, ...args] = process.argv.slice(2)
+  try {
+    if (command === 'args') shardArgs(args[0], args.slice(1))
+    else if (command === 'refresh') refresh(args)
+    else if (command === 'record') record(args)
+    else if (command === 'check') check()
+    else throw new Error('Usage: shards.mjs args <current>/<total> [playwright args...] | refresh [run-id...] | record <timings.jsonl...> | check')
+  } catch (error) {
+    console.error(error.message)
+    process.exit(1)
+  }
 }

@@ -9,7 +9,7 @@
 - Wait for CI: `scripts/ci-wait <PR>` (background; silent until a summary line, then one line per failed job: known flake from `.github/known-flakes.txt`, CI infrastructure (failed setting up) or real failure; `--rerun-flakes` reruns flakes and infrastructure failures once)
 - Merge: `scripts/queue <PR…>` (background; queues PRs once green, retargets stacked ones, follows each to merged or says why it dropped; `--dequeue <PR>` before pushing to a queued branch)
 - Start e2e project server (for use with MCP): `cd e2e && ./run_e2e.sh` - the server starts on port 4444
-- End to end tests: the whole E2E suite green is the bar for done (CI runs it on every PR). While working, run the single specs that cover your change (below); for the whole suite locally, `cd e2e && source .envrc && ./test_e2e_parallel.sh 2 --reset`
+- End to end tests: the whole E2E suite green is the bar for done (CI runs it on every PR). While working, run the single specs that cover your change (below); for the whole suite locally, `cd e2e && source .envrc && ./test_e2e_parallel.sh 2 --reset`. CI splits the legacy suite into four shards by `e2e/playwright/shard-timings.json`; when `mix check` says it is stale, refresh it from recent CI runs with `cd e2e/playwright && node scripts/shards.mjs refresh`
 - E2E login credentials: email `admin@brandocms.com`, password `brandocms`
 - E2E test workflow:
   - **CRITICAL**: Always `source .envrc` in the `e2e/` folder before running any e2e commands
