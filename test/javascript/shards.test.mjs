@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { countTests, missingTimings, summarize, weigh } from '../../e2e/playwright/scripts/shards.mjs'
+import { countTests, fullyPassed, missingTimings, summarize, weigh } from '../../e2e/playwright/scripts/shards.mjs'
 
 const recorded = {
   'tests/blocks/a.spec.js': { seconds: 40, tests: 4 },
@@ -79,4 +79,13 @@ test('an entry without numeric seconds and tests counts as missing', () => {
     'tests/blocks/null.spec.js',
     'tests/blocks/empty.spec.js',
   ])
+})
+
+test("a run counts for a refresh when its legacy shards all passed and left their artifacts, however many it had", () => {
+  const passed = count => Array(count).fill('success')
+  assert.equal(fullyPassed(passed(4), 4), true)
+  assert.equal(fullyPassed(passed(8), 8), true)
+  assert.equal(fullyPassed(passed(8), 7), false)
+  assert.equal(fullyPassed([...passed(7), 'failure'], 8), false)
+  assert.equal(fullyPassed([], 0), false)
 })

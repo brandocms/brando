@@ -164,7 +164,7 @@ expect "ignores the merge queue's record job" 0 "Run $id: all 1 checks green" \
 
 # A version's `mix test (…)` fails when one of its unit test jobs did, which
 # is the one reported; another version's failed job does not excuse it.
-shard="unit tests (OTP 28.5.0.8 | Elixir 1.20.4) / shard 2 of 6"
+shard="unit tests (OTP 28.5.0.8 | Elixir 1.20.4) / shard 2 of 8"
 id=$((id + 1))
 expect "leaves out a version's mix test job when its shard failed" 1 "Run $id: FAILED (known flakes only): $shard — https://github.com/o/r/actions/runs/$id
   $shard: known flake: beam-jit-crash — rerun with: gh run rerun $id --failed" \

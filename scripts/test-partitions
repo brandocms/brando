@@ -6,7 +6,7 @@
 #
 #   scripts/test-partitions                    4 partitions
 #   scripts/test-partitions 3                  3 partitions
-#   scripts/test-partitions 2 --shard 3/4      this machine's 2 of 8 partitions
+#   scripts/test-partitions 2 --shard 3/8      this machine's 2 of 16 partitions
 #   scripts/test-partitions --record           also rewrite test/timings.tsv
 #   scripts/test-partitions --timings DIR      keep each partition's timings
 #   scripts/test-partitions --record-from F…   only merge timings files

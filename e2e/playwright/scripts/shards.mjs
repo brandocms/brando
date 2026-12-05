@@ -17,8 +17,8 @@
 //
 //   node scripts/shards.mjs refresh [run-id ...]
 //     Rewrites shard-timings.json from the legacy shards of CI runs: the
-//     given ones, or the latest five pull request runs whose four legacy
-//     shards all passed. Needs gh, signed in.
+//     given ones, or the latest five pull request runs whose legacy shards
+//     all passed. Needs gh, signed in.
 //
 //   node scripts/shards.mjs record <timings.jsonl ...>
 //     Rewrites shard-timings.json from timingReporter.js output: the mean
@@ -238,8 +238,16 @@ function gh(args) {
   return execFileSync('gh', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
 }
 
-// The latest pull request runs of ci.yml whose four legacy shards passed and
-// still have their artifacts (a run that needed no E2E suite has none).
+// Whether a run's legacy shards, by their jobs' conclusions, all passed and
+// each still has its artifacts (a run that needed no E2E suite has none).
+// The count is the run's own: it changes with the workflow.
+export function fullyPassed(conclusions, artifacts) {
+  return conclusions.length > 0 && conclusions.every(conclusion => conclusion === 'success') &&
+    artifacts === conclusions.length
+}
+
+// The latest pull request runs of ci.yml whose legacy shards all passed and
+// still have their artifacts.
 function passedRuns(wanted) {
   const runs = JSON.parse(
     gh(['run', 'list', '--workflow', 'ci.yml', '--event', 'pull_request', '--status', 'success',
@@ -249,12 +257,12 @@ function passedRuns(wanted) {
   for (const { databaseId } of runs) {
     const legacy = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/jobs?per_page=100`,
       '--jq', '[.jobs[] | select(.name | startswith("E2E (legacy-")) | .conclusion] | join(" ")'])
-      .trim()
-      .split(' ')
-    if (legacy.length !== 4 || legacy.some(conclusion => conclusion !== 'success')) continue
+      .split(/\s+/)
+      .filter(Boolean)
+    if (!fullyPassed(legacy, legacy.length)) continue
     const artifacts = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/artifacts?per_page=100`,
       '--jq', '[.artifacts[] | select((.name | startswith("e2e-artifacts-legacy-")) and (.expired | not))] | length'])
-    if (Number(artifacts) === 4) passed.push(String(databaseId))
+    if (fullyPassed(legacy, Number(artifacts))) passed.push(String(databaseId))
     if (passed.length === wanted) break
   }
   return passed
@@ -262,7 +270,7 @@ function passedRuns(wanted) {
 
 function refresh(runIds) {
   const runs = runIds.length ? runIds : passedRuns(5)
-  if (runs.length === 0) throw new Error('No pull request run with four passed legacy shards')
+  if (runs.length === 0) throw new Error('No pull request run whose legacy shards all passed')
 
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-timings-'))
   try {
