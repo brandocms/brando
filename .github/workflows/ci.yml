@@ -432,6 +432,12 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: scripts/release-version check
 
+      # Files test/timings.tsv leaves out are weighed by guesswork, and the
+      # unit shards drift apart
+      - name: Check that test/timings.tsv lists the test files
+        if: needs.reuse.outputs.reused != 'true'
+        run: scripts/test-partitions --check-timings
+
       - name: Check how release versions are checked and bumped
         if: needs.reuse.outputs.reused != 'true'
         run: bash test/scripts/release_version_test.sh

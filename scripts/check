@@ -329,6 +329,7 @@ run_step "changelog fragments" scripts/changelog check
 if [ "$others" = true ]; then
   tooling_step "changelog script" "$changelog_reads" bash test/scripts/changelog_test.sh
   run_step "release versions" scripts/release-version check
+  run_step "unit test timings cover" scripts/test-partitions --check-timings
   tooling_step "release-version script" "$release_version_reads" bash test/scripts/release_version_test.sh
   tooling_step "queue merge-queue steps" "$queue_reads" bash test/scripts/queue_test.sh
   tooling_step "shell tests safe under a Git hook" "$hook_env_reads" bash test/scripts/hook_env_test.sh
