@@ -73,6 +73,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        id: beam
         with:
           elixir-version: 1.20.4
           otp-version: 28.5.0.8
@@ -114,9 +115,35 @@ jobs:
             sudo timeout 1m dpkg --configure -a || true
           done
           echo "::warning::Continuing with the runner image's packages"
+      # The consumer's third-party dependencies, built by an earlier passing
+      # run with the same bootstrap and source (tenancy modes share them). The
+      # script uses them only when the consumer's freshly resolved mix.lock is
+      # the one they were built from, and never caches Brando or the consumer.
+      # The key holds what else their builds depend on: the runner image, Erlang
+      # and Elixir. Restoring takes the newest entry with the prefix.
+      - name: Key the consumer's dependency cache
+        id: deps-key
+        run: |
+          echo "BRANDO_SMOKE_DEPS_CACHE=$RUNNER_TEMP/consumer-deps" >> "$GITHUB_ENV"
+          echo "prefix=igniter-consumer-deps-$ImageOS-$ImageVersion-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-${{ matrix.bootstrap }}-${{ matrix.source }}-" >> "$GITHUB_OUTPUT"
+      - name: Restore the consumer's dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}
+          key: ${{ steps.deps-key.outputs.prefix }}
+          restore-keys: ${{ steps.deps-key.outputs.prefix }}
       - name: Install and exercise a fresh consumer
         id: smoke
         run: ./scripts/igniter_smoke.sh "${{ matrix.tenancy }}"
+      # Set only when the run passed and built dependencies the restored cache
+      # did not have. Jobs of the same variant may race to save one key; the
+      # first wins.
+      - name: Save the consumer's dependencies
+        if: steps.smoke.outputs.deps_lock != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}
+          key: ${{ steps.deps-key.outputs.prefix }}${{ steps.smoke.outputs.deps_lock }}
       - name: Preserve smoke logs and browser failures
         if: always() && steps.smoke.outputs.root != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

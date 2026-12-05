@@ -9,6 +9,8 @@ set -euo pipefail
 #                        checkout, BrandoJS through Yalc. packaged: the Hex and npm
 #                        packages a release candidate would publish (see
 #                        scripts/igniter_smoke/packages.sh), with no checkout or Yalc.
+#   BRANDO_SMOKE_DEPS_CACHE  optional folder for the consumer's third-party dependencies
+#                        (see restore_deps below).
 : "${BRANDO_SMOKE_PGPORT:?Set BRANDO_SMOKE_PGPORT to a disposable PostgreSQL service}"
 smoke_mode="${1:-none}"
 case "$smoke_mode" in none|single|multi) ;; *) echo 'Expected none, single or multi' >&2; exit 2 ;; esac
@@ -47,6 +49,40 @@ phase() {
   fi
   smoke_phase="$1" smoke_phase_started=$SECONDS
   if [[ -n "$smoke_phase" ]]; then echo "[$(date -u +%H:%M:%S)] $smoke_phase"; fi
+}
+
+# BRANDO_SMOKE_DEPS_CACHE holds deps/ and the builds of the consumer's third-party
+# dependencies (_build/dev/lib without Brando and the consumer) from a passing run,
+# with the mix.lock of that run's first `mix deps.get`. A run whose first
+# `mix deps.get` resolves the same mix.lock starts from them; any other passing
+# run replaces them. Brando and the consumer always compile from scratch, and
+# Mix still recompiles a dependency whose configuration or Elixir changed.
+deps_cache="${BRANDO_SMOKE_DEPS_CACHE:-}"
+deps_cache_used=''
+restore_deps() {
+  cp mix.lock "$smoke_root/resolved.lock"
+  if [[ -n "$deps_cache" && -f "$deps_cache/mix.lock" ]] && cmp -s "$deps_cache/mix.lock" mix.lock; then
+    rm -rf deps _build/dev/lib
+    mkdir -p _build/dev
+    cp -a "$deps_cache/deps" deps
+    cp -a "$deps_cache/lib" _build/dev/lib
+    deps_cache_used=1
+    echo "Third-party dependencies from $deps_cache (same mix.lock)"
+  fi
+}
+store_deps() {
+  if [[ -z "$deps_cache" || -n "$deps_cache_used" ]]; then return 0; fi
+  rm -rf "$deps_cache"
+  mkdir -p "$deps_cache/lib"
+  cp "$smoke_root/resolved.lock" "$deps_cache/mix.lock"
+  cp -a deps "$deps_cache/deps"
+  local build
+  for build in _build/dev/lib/*; do
+    case "${build##*/}" in brando | igniter_smoke) ;; *) cp -a "$build" "$deps_cache/lib/" ;; esac
+  done
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "deps_lock=$(shasum -a 256 "$deps_cache/mix.lock" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+  fi
 }
 
 listening() { curl --silent --output /dev/null "http://localhost:$1/"; }
@@ -104,6 +140,7 @@ if [[ "$smoke_bootstrap" == precompiled ]]; then
   elixir "$framework_dir/scripts/igniter_smoke/customize.exs"
   elixir "$framework_dir/scripts/igniter_smoke/optional_dependency.exs" remove
   mix deps.get > "$smoke_root/logs/deps-without-igniter.log" 2>&1
+  restore_deps
   mix compile > "$smoke_root/logs/compile-without-igniter.log" 2>&1
   mix run --no-start -e 'false = Code.ensure_loaded?(Igniter); false = Mix.Brando.Igniter.Project.__mix_recompile__?()' > "$smoke_root/logs/check-without-igniter.log" 2>&1
   # Brando compiled there without its optional dependencies, Igniter, req_llm
@@ -119,6 +156,7 @@ if [[ "$smoke_bootstrap" == precompiled ]]; then
 fi
 phase 'Fetch dependencies'
 mix deps.get > "$smoke_root/logs/deps.log" 2>&1
+if [[ "$smoke_bootstrap" == fresh ]]; then restore_deps; fi
 if [[ "$smoke_bootstrap" == precompiled ]]; then
   phase 'Compile dependencies with Igniter'
   mix deps.compile > "$smoke_root/logs/compile-with-igniter.log" 2>&1
@@ -290,6 +328,8 @@ if [[ "$smoke_source" == packaged ]]; then
     exit 1
   fi
 fi
+phase 'Store the third-party dependencies'
+store_deps
 phase ''
 cat "$smoke_root/logs/phases.log"
 echo "Igniter $smoke_mode smoke passed: $smoke_root"
