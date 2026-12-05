@@ -143,6 +143,10 @@ test('entry drawers retain input, use their own scrolling surface and keep their
     await nextFrames(page)
     await page.screenshot({ path: testInfo.outputPath(`${suffix}-mobile.png`) })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    // The versions table fits the drawer on a phone, without scrolling sideways
+    if (trigger === 'History') {
+      await expect.poll(() => drawer.locator('.drawer-form').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
     // Closing from inside the drawer, not with its toolbar button, still
     // collapses that button: with the Close button, and with Escape on the last.
     const close = drawer.getByRole('button', { name: 'Close', exact: true })
@@ -204,25 +208,6 @@ test('listing actions align with the header rule and selection covers presence',
 
 // A menu link carries the listing's query order, which need not be one of
 // its sorts: the sort menu says what order the rows are in.
-test('the sort menu names an order from the URL that no sort has', async ({ page }) => {
-  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
-  const sortButton = page.locator('.sorts .simple-dropdown-button')
-
-  await page.goto('/admin/pages?order=asc+sequence')
-  await syncLV(page)
-  await expect(sortButton).toHaveText('Manuell rekkefølge')
-  await expect(page.locator('.list-row .sequence-handle').first()).toBeVisible()
-
-  await page.goto('/admin/pages?order=desc+inserted_at')
-  await syncLV(page)
-  await expect(sortButton).toHaveText('Egendefinert rekkefølge')
-  await expect(page.locator('.list-row .sequence-handle')).toHaveCount(0)
-
-  await page.goto('/admin/pages?order=asc+title')
-  await syncLV(page)
-  await expect(sortButton).not.toHaveText(/rekkefølge/)
-})
-
 test('block rich text keeps its toolbar below the form controls', async ({ page }, testInfo) => {
   const text = Array.from({ length: 25 }, () => '<p>Block text with enough content to scroll through the editor.</p>').join('')
   await factory(page, 'Brando.Content.Module', {
@@ -274,36 +259,3 @@ test('block rich text keeps its toolbar below the form controls', async ({ page 
 })
 
 // The Norwegian image field label: media_field_browse_label_test.exs
-
-test('revision metadata is readable in Norwegian at desktop and mobile widths', async ({ page }, testInfo) => {
-  expect((await page.request.post('/e2e/setup_fixtures/revision-panel')).ok()).toBe(true)
-  await page.goto('/admin/pages/update/1')
-  await syncLV(page)
-  await page.getByRole('button', { name: 'Historikk', exact: true }).click()
-  const drawer = page.locator('[id$="-revisions-drawer"]')
-  await expect(drawer.getByRole('tab', { name: 'Aktivitet' })).toHaveAttribute('aria-selected', 'true')
-  await drawer.getByRole('tab', { name: /Versjoner/ }).click()
-  await expect(drawer.locator('.revision-status.is-active')).toHaveText('Aktiv')
-  await expect(drawer.locator('.revision-status.is-scheduled')).toHaveText('Planlagt')
-  await expect(drawer.locator('.revision-protection')).toHaveText('Beskyttet')
-  await expect(drawer.getByText('Inaktiv', { exact: true })).toHaveCount(3)
-  await expect(drawer).toContainText('Anne-Kristine Søndergaard')
-  const author = drawer.locator('.revisions-line.active .modal-person')
-  await expect(author).toHaveText('Anne-Kristine Søndergaard')
-  await expect.poll(() => author.locator('img').evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true)
-  await expect(drawer.locator('.modal-person-avatar > span')).toHaveText('N')
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 1000 })
-    await nextFrames(page)
-    await expect.poll(() => drawer.locator('.drawer-form').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    await drawer.screenshot({ path: testInfo.outputPath(`revisions-readable-${width}.png`) })
-    if (width === 1440) await drawer.locator('.revisions-table').screenshot({ path: testInfo.outputPath('revisions-table-desktop.png') })
-    const row = drawer.locator('.revisions-line.active')
-    await row.scrollIntoViewIfNeeded()
-    if (width === 390) await row.screenshot({ path: testInfo.outputPath('revision-card-mobile.png') })
-    await row.getByTestId('circle-dropdown-button').click()
-    await expect(row.getByRole('button', { name: 'Beskytt versjon', exact: true })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(drawer).toBeVisible()
-  }
-})

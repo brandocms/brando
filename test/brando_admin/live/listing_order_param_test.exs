@@ -61,4 +61,26 @@ defmodule BrandoAdmin.ListingOrderParamTest do
     assert conn |> open("order=desc+title") |> titles(ids) == ~w(Gamma Beta Alpha)
     assert conn |> open("order[asc]=title") |> titles(ids) == ~w(Alpha Beta Gamma)
   end
+
+  # A menu link carries the listing's query order, which need not be a sort's:
+  # the sort menu shows it as it is, and rows ordered by sequence can be dragged
+  test "the sort menu names an order from the URL that no sort has", %{conn: conn} do
+    Factory.insert(:page, title: "Om oss")
+    sort = ".sorts .simple-dropdown-button"
+
+    {:ok, view, _html} = live(conn, "/admin/pages?order=asc+sequence")
+    await_selector(view, ".content-list .list-row")
+    assert has_element?(view, sort, "Manual order")
+    assert has_element?(view, ".list-row .sequence-handle")
+
+    {:ok, view, _html} = live(conn, "/admin/pages?order=desc+inserted_at")
+    await_selector(view, ".content-list .list-row")
+    assert has_element?(view, sort, "Custom order")
+    refute has_element?(view, ".list-row .sequence-handle")
+
+    {:ok, view, _html} = live(conn, "/admin/pages?order=asc+title")
+    await_selector(view, ".content-list .list-row")
+    refute has_element?(view, sort, "Manual order")
+    refute has_element?(view, sort, "Custom order")
+  end
 end
