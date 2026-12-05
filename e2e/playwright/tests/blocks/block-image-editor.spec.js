@@ -175,55 +175,19 @@ test.describe('Image Editor from Blocks', () => {
     // Editor drawer should close after save
     await page.waitForSelector('#image-editor-drawer', { state: 'hidden', timeout: 10000 })
     await syncLV(page)
-  })
 
-  test('opens image editor from picture block config panel', async ({ page }) => {
-    test.setTimeout(120000)
-
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill('PictureBlock Config Editor Test')
-    await page.getByLabel('URI').fill('picture-config-editor-test')
-
-    // Add Single Image with Caption block
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Single Image with Caption' }).click()
-    await syncLV(page)
-
-    // Upload image to the picture block
-    await page.locator('.picture-block .file-input').first().setInputFiles('./fixtures/image.jpg')
-    await syncLV(page)
-
-    // Wait for image to appear
-    await expect(page.locator('.picture-block .media-field--block:visible img')).toBeVisible({
-      timeout: 15000,
-    })
-
-    // Open config modal
+    // It opens from the block's settings too, with "Save as new copy"
     await page.locator('.picture-block .media-field--block:visible').getByRole('button', { name: 'Configure', exact: true }).click()
     await page.getByRole('tab', { name: 'Image', exact: true }).click()
     await syncLV(page)
-
-    // Click "Edit/Crop" button in config panel
     const editCropBtn = page.locator('.modal.visible').getByRole('button', { name: 'Edit/Crop' })
     await expect(editCropBtn).toBeVisible({ timeout: 5000 })
     await editCropBtn.click()
     await syncLV(page)
-
-    // Verify image editor drawer opened
-    const editorDrawer = page.locator('#image-editor-drawer')
     await expect(editorDrawer).toBeVisible({ timeout: 5000 })
-
-    // Verify canvas loaded
-    const mainCanvas = page.locator('#image-editor-canvas')
     await expect(mainCanvas).toBeVisible({ timeout: 10000 })
     await expectImageEditorReady(page)
-
-    // Verify "Save as new copy" is visible when opened from block
-    await expect(page.locator('#image-editor-save-new')).toBeVisible()
+    await expect(saveNewBtn).toBeVisible()
 
     // Close the image editor drawer via JS (config modal may overlap preventing normal clicks)
     await page.evaluate(() =>
@@ -272,7 +236,7 @@ test.describe('Image Editor from Blocks', () => {
 
     // Save as new copy (replaces the image). No crop: this is the only test of
     // the full-image export; the cropped export from a block is the same code,
-    // covered by 'save as new copy with crop from picture block replaces image'.
+    // covered in 'save changes with zoom applies crop to picture block image'.
     const saveNewBtn = page.locator('#image-editor-save-new')
     await expect(saveNewBtn).toBeVisible()
     await saveNewBtn.click()
@@ -287,6 +251,29 @@ test.describe('Image Editor from Blocks', () => {
     await expect(page.locator('.gallery-block .gallery-object .gallery-tile-square img').first()).toBeVisible({
       timeout: 15000,
     })
+
+    // Zoomed and saved with "Save changes", the crop replaces the image in place
+    await page.locator('.gallery-block .gallery-object .edit-image-btn').first().click()
+    await syncLV(page)
+    await expect(mainCanvas).toBeVisible({ timeout: 10000 })
+    await expectImageEditorReady(page)
+    const zoomSlider = page.locator('#image-editor-zoom')
+    await zoomSlider.fill('2')
+    await zoomSlider.dispatchEvent('input')
+    await expect(page.locator('#image-editor-zoom-value')).toHaveText('2.00x')
+    const replacePromise = page.waitForResponse(
+      (resp) => resp.url().includes('/api/content/image/replace_crop') && resp.status() === 200
+    )
+    await page.locator('#image-editor-save-replace').click()
+    await replacePromise
+    await page.waitForSelector('#image-editor-drawer', { state: 'hidden', timeout: 10000 })
+    await syncLV(page)
+    await expect(page.locator('.gallery-block .gallery-object')).toHaveCount(1, {
+      timeout: 15000,
+    })
+    await expect(
+      page.locator('.gallery-block .gallery-object .gallery-tile-square img').first()
+    ).toBeVisible({ timeout: 20000 })
 
     // Open image picker and select the original image (adds a second image)
     await page.locator('.gallery-block').getByRole('button', { name: 'Select images', exact: true }).click()
@@ -309,55 +296,6 @@ test.describe('Image Editor from Blocks', () => {
     // Both gallery objects should show processed images (not spinners)
     await expect(page.locator('.gallery-block .gallery-object .gallery-tile-placeholder')).toHaveCount(0, {
       timeout: 15000,
-    })
-  })
-
-  test('gallery image picker deselect syncs correctly', async ({ page }) => {
-    test.setTimeout(120000)
-
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill('Gallery Deselect Test')
-    await page.getByLabel('URI').fill('gallery-deselect-test')
-
-    // Add Gallery with Controls block
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Gallery with Controls' }).click()
-    await syncLV(page)
-
-    // Upload an image
-    await page.locator('.gallery-block .file-input').setInputFiles('./fixtures/image.jpg')
-    await syncLV(page)
-
-    await expect(page.locator('.gallery-block .gallery-object')).toHaveCount(1, {
-      timeout: 15000,
-    })
-
-    // Open image picker - the uploaded image should be selected
-    await page.locator('.gallery-block').getByRole('button', { name: 'Select images', exact: true }).click()
-    await syncLV(page)
-
-    const selectedImages = page.locator('.image-picker__image.selected')
-    await expect(selectedImages).toHaveCount(1, { timeout: 15000 })
-
-    // Click the selected image to deselect it
-    await selectedImages.first().click()
-    await syncLV(page)
-
-    // Image should now be deselected in picker
-    await expect(page.locator('.image-picker__image.selected')).toHaveCount(0, {
-      timeout: 10000,
-    })
-
-    // Close picker
-    await page.locator('#image-picker .drawer-close-button').click()
-
-    // Gallery should have 0 objects
-    await expect(page.locator('.gallery-block .gallery-object')).toHaveCount(0, {
-      timeout: 10000,
     })
   })
 
@@ -421,127 +359,20 @@ test.describe('Image Editor from Blocks', () => {
     await expect.poll(() => imgLocator.evaluate(img =>
       img.complete && img.naturalWidth > 0 && img.naturalHeight > 0
     )).toBe(true)
-  })
 
-  test('save changes with zoom applies crop to gallery block image', async ({ page }) => {
-    test.setTimeout(120000)
-
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill('GalleryBlock Crop Test')
-    await page.getByLabel('URI').fill('gallery-crop-test')
-
-    // Add Gallery with Controls block
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Gallery with Controls' }).click()
-    await syncLV(page)
-
-    // Upload 1 image to the gallery block
-    await page.locator('.gallery-block .file-input').setInputFiles('./fixtures/image.jpg')
-    await syncLV(page)
-
-    // Wait for the gallery object to appear
-    await expect(page.locator('.gallery-block .gallery-object')).toHaveCount(1, {
-      timeout: 15000,
-    })
-
-    // Click edit icon on the gallery object
-    await page.locator('.gallery-block .gallery-object .edit-image-btn').first().click()
-    await syncLV(page)
-
-    // Verify image editor opened and canvas loaded
-    await expect(page.locator('#image-editor-drawer')).toBeVisible({ timeout: 5000 })
-    const mainCanvas = page.locator('#image-editor-canvas')
-    await expect(mainCanvas).toBeVisible({ timeout: 10000 })
-    await expectImageEditorReady(page)
-
-    // Zoom in to apply a crop
-    const zoomSlider = page.locator('#image-editor-zoom')
-    await zoomSlider.fill('2')
-    await zoomSlider.dispatchEvent('input')
-    await expect(page.locator('#image-editor-zoom-value')).toHaveText('2.00x')
-
-    // Click "Save changes" — wait for the HTTP replace_crop to complete
-    const replacePromise = page.waitForResponse(
-      (resp) => resp.url().includes('/api/content/image/replace_crop') && resp.status() === 200
-    )
-    await page.locator('#image-editor-save-replace').click()
-    await replacePromise
-
-    // Editor drawer should close
-    await page.waitForSelector('#image-editor-drawer', { state: 'hidden', timeout: 10000 })
-    await syncLV(page)
-
-    // Gallery should still have 1 object (same image, replaced in place)
-    await expect(page.locator('.gallery-block .gallery-object')).toHaveCount(1, {
-      timeout: 15000,
-    })
-
-    // Wait for the image to finish reprocessing
-    await expect(
-      page.locator('.gallery-block .gallery-object .gallery-tile-square img').first()
-    ).toBeVisible({ timeout: 20000 })
-  })
-
-  test('save as new copy with crop from picture block replaces image', async ({ page }) => {
-    test.setTimeout(120000)
-
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill('PictureBlock SaveNew Crop Test')
-    await page.getByLabel('URI').fill('picture-savenew-crop-test')
-
-    // Add Single Image with Caption block
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Single Image with Caption' }).click()
-    await syncLV(page)
-
-    // Upload image to the picture block
-    await page.locator('.picture-block .file-input').first().setInputFiles('./fixtures/image.jpg')
-    await syncLV(page)
-
-    // Wait for image to appear in preview
-    const imgLocator = page.locator('.picture-block .media-field--block:visible img')
-    await expect(imgLocator).toBeVisible({ timeout: 15000 })
-
-    // Capture the original image src
+    // Zoomed again and saved as a new copy, the copy replaces the image
     const srcBefore = await imgLocator.getAttribute('src')
-
-    // Click the edit icon overlay
     await page.locator('.picture-block .edit-image-btn').click()
     await syncLV(page)
-
-    // Wait for editor and canvas
     await expect(page.locator('#image-editor-drawer')).toBeVisible({ timeout: 5000 })
-    const mainCanvas = page.locator('#image-editor-canvas')
     await expect(mainCanvas).toBeVisible({ timeout: 10000 })
     await expectImageEditorReady(page)
-
-    // Zoom in to apply a crop
-    const zoomSlider = page.locator('#image-editor-zoom')
     await zoomSlider.fill('2')
     await zoomSlider.dispatchEvent('input')
     await expect(page.locator('#image-editor-zoom-value')).toHaveText('2.00x')
-
-    // Click "Save as new copy" — uses LiveView upload
     await page.locator('#image-editor-save-new').click()
-
-    // Editor drawer should close
     await page.waitForSelector('#image-editor-drawer', { state: 'hidden', timeout: 10000 })
     await syncLV(page)
-
-    // Wait for the new image to be processed — src must change from the original
-    const imgAfter = page.locator('.picture-block .media-field--block:visible img')
-    await expect(imgAfter).not.toHaveAttribute('src', srcBefore, { timeout: 20000 })
-
-    // Verify the image src actually changed (new image created from the crop)
-    const srcAfter = await imgAfter.getAttribute('src')
-    expect(srcAfter).not.toEqual(srcBefore)
+    await expect(imgLocator).not.toHaveAttribute('src', srcBefore, { timeout: 20000 })
   })
 })

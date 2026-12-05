@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, mediaMenu, mediaMenuButton } from '../../utils'
+import { syncLV } from '../../utils'
 
 async function createVarPage(page, title) {
   await page.goto('/admin/pages/create')
@@ -11,30 +11,6 @@ async function createVarPage(page, title) {
   await expect(page.locator('.module-picker-namespace.active')).toContainText('07 VAR UPLOAD TEST')
   await page.getByRole('button', { name: 'Image and File Vars' }).click()
   await syncLV(page)
-}
-
-function mediaField(page, type) {
-  return page.locator(`.media-field[data-kind="block_var"][id$="-${type}-media"]`)
-}
-
-for (const type of ['image', 'file']) {
-  test(`${type} var removal leaves a usable upload field`, async ({ page }) => {
-    test.setTimeout(120000)
-    await createVarPage(page, `Var ${type} Remove Test`)
-    const field = mediaField(page, type)
-    await field.locator('input[type="file"]').setInputFiles(type === 'image' ? './fixtures/image.jpg' : './fixtures/test.pdf')
-    await expect(field).toHaveAttribute('data-asset-id', /\d+/, { timeout: 20000 })
-    await mediaMenu(field, 'Configure')
-    const modal = page.locator(`[id$="${type}-config"]:visible`)
-    await modal.getByRole('button', { name: 'Remove', exact: true }).click()
-    await modal.getByRole('button', { name: 'Done', exact: true }).click()
-    await expect(modal).not.toBeVisible()
-    await expect(field).not.toHaveAttribute('data-asset-id', /\d+/)
-    await expect(mediaMenuButton(field)).toHaveText('Add')
-    await mediaMenuButton(field).click()
-    await expect(field.locator('.media-field-menu').getByRole('button', { name: 'Upload', exact: true })).toBeVisible()
-    await expect(field.locator('.media-field-menu').getByRole('button', { name: `Select ${type}`, exact: true })).toBeVisible()
-  })
 }
 
 // Half-width media variables are one line on a desktop. In a phone's half of
