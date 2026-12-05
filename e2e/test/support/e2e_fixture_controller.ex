@@ -4380,12 +4380,6 @@ defmodule E2EFixtureController do
           |> Ecto.Changeset.change(updated_at: DateTime.add(draft.updated_at, -index * 60, :second))
           |> Brando.Repo.update!()
         end)
-
-      "change-module" ->
-        [row | _] = draft.payload["blocks"]["blocks"]
-
-        {:ok, _} =
-          Brando.Content.update_module(row["block"]["module_id"], %{refs: [], vars: []}, user)
     end
 
     json(conn, %{ok: true})

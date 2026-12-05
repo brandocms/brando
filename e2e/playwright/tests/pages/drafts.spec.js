@@ -28,8 +28,9 @@ test.describe('Entry recovery copies', () => {
     await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
   }
 
-  // Identical copies, the copy history's order and a failed restore are
-  // LiveView tests in draft_recovery_live_test.exs.
+  // Identical copies, the copy history's order, restoring past other copies,
+  // a failed restore and changed modules are LiveView tests in
+  // draft_recovery_live_test.exs.
 
   test('browses a recovery table and keeps inspected content open across autosave patches', async ({ page }, testInfo) => {
     await createDraft(page)
@@ -98,23 +99,6 @@ test.describe('Entry recovery copies', () => {
     await panel.screenshot({ path: testInfo.outputPath('recovery-table-mobile.png'), animations: 'disabled' })
   })
 
-  test('restoring a copy settles the ones passed over instead of renewing the notice', async ({ page }) => {
-    await createDraft(page)
-    expect((await page.request.post('/e2e/drafts/history')).ok()).toBeTruthy()
-    await review(page)
-    const panel = page.getByTestId('draft-panel')
-    await expect(panel.locator('.draft-copy-table tbody tr')).toHaveCount(11)
-    await panel.getByRole('button', { name: 'Autumn campaign 3', exact: true }).click()
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
-    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign 3')
-    await expect(panel).toHaveCount(0)
-    // The other ten copies were reviewed and passed over, so they must not ask again.
-    await expect(page.getByTestId('draft-notice')).toHaveCount(0)
-    // They stay reachable from the history button.
-    await page.getByRole('button', { name: /^Recovery copies/ }).click()
-    await expect(panel.locator('.draft-copy-table tbody tr')).toHaveCount(11)
-  })
-
   test('recovers a new entry and unsaved block after reload, then resolves the copy on save', async ({ page }, testInfo) => {
     await createDraft(page)
     expect((await page.request.post('/e2e/drafts/duplicates')).ok()).toBeTruthy()
@@ -168,29 +152,6 @@ test.describe('Entry recovery copies', () => {
     await page.reload()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign revised')
     await expect(page.locator('.header-block textarea')).toHaveValue('An updated season of ideas')
-  })
-
-  test('changed modules require review and retain incompatible block content', async ({ page }, testInfo) => {
-    await createDraft(page)
-    expect((await page.request.post('/e2e/drafts/change-module')).ok()).toBeTruthy()
-    await review(page)
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
-    await expect(page.getByTestId('draft-panel').getByRole('alert')).toContainText('modules that have changed')
-    await expect(page.getByText('Block needs review', { exact: true })).toBeVisible()
-    await page.getByText('Recover this block’s content', { exact: true }).click()
-    await expect(page.locator('.draft-block-issue pre')).toContainText('A new season of ideas')
-    await page.getByTestId('draft-panel').screenshot({ path: testInfo.outputPath('recovery-module-changed.png'), animations: 'disabled' })
-    await page.getByRole('button', { name: 'Restore compatible content', exact: true }).click()
-    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
-    await expect(page.locator('.entry-block')).toHaveCount(0)
-    await expect(page.locator('.draft-block-issue pre')).toContainText('A new season of ideas')
-
-    // Saving the compatible portion must keep the excluded original available.
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
-    await page.getByRole('link', { name: 'Autumn campaign', exact: true }).click()
-    await page.getByRole('button', { name: /^Recovery copies/ }).click()
-    await expect(page.locator('.draft-content-preview')).toContainText('A new season of ideas')
   })
 
   test('recovers nested child content and persists it through a subsequent save', async ({ page }) => {
