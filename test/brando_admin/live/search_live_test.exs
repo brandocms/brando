@@ -114,8 +114,8 @@ defmodule BrandoAdmin.SearchLiveTest do
     refute has_element?(view, "#search-empty-index")
   end
 
-  # With a sort and a status: joining once turned them into atoms that were
-  # not loaded yet on the first search after boot (63a324045)
+  # With a sort and a status in the URL: the sort stays chosen, and the
+  # empty index is still said
   test "an empty index says so, and where to rebuild it", %{conn: conn} do
     {:ok, view, _} = live(conn, "/admin/search?q=example+hotel&sort=updated&status=draft")
     assert has_element?(view, "#search-sort option[value=updated][selected]")

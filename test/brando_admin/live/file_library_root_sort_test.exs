@@ -127,8 +127,11 @@ defmodule BrandoAdmin.FileLibraryRootSortTest do
     assert has_element?(view, "#list-row-#{unused.id}")
     refute has_element?(view, "#list-row-#{used.id}")
 
-    # data-confirm: the browser asks before it sends the event
-    view |> element("button[phx-click=delete_unused][data-confirm]") |> render_click()
+    # The browser asks first, in a destructive dialog, and a cancel sends
+    # nothing (assets/image-picker-delete-cancel.spec.js cancels one)
+    view
+    |> element("button[phx-click=delete_unused][data-confirm]:not([data-confirm=''])[data-confirm-destructive][data-confirm-ok]")
+    |> render_click()
     render_async(view)
     assert Repo.get!(MediaFile, unused.id).deleted_at
     refute Repo.get!(MediaFile, used.id).deleted_at
