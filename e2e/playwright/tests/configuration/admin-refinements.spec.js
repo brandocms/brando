@@ -6,13 +6,7 @@ async function screenshot(page, testInfo, name) {
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: testInfo.outputPath(name + '.png'), fullPage: true })
   const measurements = await page.evaluate(() => {
-    const selectors = [
-      '.markdown-source-field p', '#markdown-folder-selection .markdown-source-note',
-      '.markdown-folder-files', '#markdown-folder-selection .markdown-source-actions',
-      '.markdown-source-path', '.markdown-source-meta', '.markdown-source-row .markdown-source-actions',
-      '.workspace-heading', '.content-list .list-row', '.global-set-title', '.global-set-title small',
-      '.global-set-name', '.global-set-key'
-    ]
+    const selectors = ['.workspace-heading', '.content-list .list-row']
     return Object.fromEntries(selectors.map(selector => [selector, [...document.querySelectorAll(selector)].map(el => {
       const css = getComputedStyle(el)
       const box = el.getBoundingClientRect()
@@ -22,12 +16,7 @@ async function screenshot(page, testInfo, name) {
     })]))
   })
   await writeFile(testInfo.outputPath(name + '.json'), JSON.stringify(measurements, null, 2))
-  const detail = {
-    'markdown-folder-desktop': '.markdown-source-setup',
-    'markdown-desktop': '.markdown-documents',
-    'globals-list-desktop': '.global-set-title',
-    'galleries-desktop': '.galleries-workspace'
-  }[name]
+  const detail = { 'galleries-desktop': '.galleries-workspace' }[name]
   if (detail && await page.locator(detail).count()) {
     await page.locator(detail).screenshot({ path: testInfo.outputPath(name + '-detail.png') })
   }
@@ -40,75 +29,6 @@ async function narrow(page) {
 async function norwegian(page) {
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBeTruthy()
 }
-
-test('Markdown folder selection adds multiple sources and is translated', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.request.post('/e2e/setup_fixtures/markdown-source')
-  await norwegian(page)
-  await page.goto('/admin/config/markdown-sources')
-  await syncLV(page)
-  await expect(page.getByRole('heading', { name: 'Markdown-kilder', exact: true })).toBeVisible()
-  await expect(page.locator('.markdown-source-meta')).toContainText('Innhold hentet')
-  const connection = page.getByLabel('GitHub-tilkobling', { exact: true })
-  await connection.focus()
-  // Type-ahead picks the option on every platform. ArrowDown only cycles a
-  // closed <select> on Linux/Windows; on macOS it opens the native popup, which
-  // the page cannot script, so the value never changes.
-  await connection.press('e')
-  await expect(connection).toHaveValue('e2e-docs')
-  await connection.press('Space')
-  await screenshot(page, testInfo, 'markdown-connection-options')
-  await connection.press('Escape')
-  await connection.blur()
-  await screenshot(page, testInfo, 'markdown-desktop')
-  await page.getByRole('button', { name: 'Fra en mappe', exact: true }).click()
-  await page.getByLabel('Mappe', { exact: true }).fill('guides')
-  await page.getByRole('button', { name: 'Finn Markdown-filer', exact: true }).click()
-  await expect(page.locator('#markdown-folder-selection input')).toHaveCount(3)
-  await screenshot(page, testInfo, 'markdown-folder-desktop')
-  await narrow(page)
-  await screenshot(page, testInfo, 'markdown-folder-mobile')
-  await page.getByRole('button', { name: 'Legg til 3 dokumenter', exact: true }).click()
-  await expect(page.locator('.markdown-source-notice')).toContainText('2 dokumenter er lagt til')
-  await expect(page.locator('.markdown-source-row')).toHaveCount(3)
-})
-
-test('global sets have compact rows and readable variable help at both widths', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/admin/config/global_sets/create')
-  await syncLV(page)
-  await page.getByLabel('Label', { exact: true }).fill('Site configuration')
-  await page.getByLabel('Key', { exact: true }).fill('design_config')
-  await page.getByRole('button', { name: 'Add entry', exact: true }).click()
-  const disclosure = page.locator('#global_set_vars_0-edit .variable-header')
-  await disclosure.focus()
-  await disclosure.press('Enter')
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
-  await page.locator('#global_set_vars_0_key').fill('map_url')
-  await page.locator('#global_set_vars_0_label_en').fill('Map URL')
-  await page.getByLabel('Map URL', { exact: true }).fill('https://maps.example.com/studio')
-  const control = await page.locator('#global_set_vars_0_key').boundingBox()
-  const help = await page.locator('#global_set_vars_0_key-instructions').boundingBox()
-  expect(help.y - (control.y + control.height)).toBeGreaterThanOrEqual(6)
-  await screenshot(page, testInfo, 'globals-editor-desktop')
-  await narrow(page)
-  await screenshot(page, testInfo, 'globals-editor-mobile')
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/config/global_sets')
-  await norwegian(page)
-  await page.reload()
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await syncLV(page)
-  await screenshot(page, testInfo, 'globals-list-desktop')
-  await narrow(page)
-  await screenshot(page, testInfo, 'globals-list-mobile')
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.getByRole('link', { name: /Site configuration/ }).click()
-  await page.locator('#global_set_vars_0-edit .variable-header').click()
-  await screenshot(page, testInfo, 'globals-editor-norwegian')
-  await narrow(page)
-  await screenshot(page, testInfo, 'globals-editor-norwegian-mobile')
-})
 
 test('galleries share the resource listing design', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })

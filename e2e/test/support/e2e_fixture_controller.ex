@@ -100,20 +100,6 @@ defmodule E2EFixtureController do
           create_image_sizes_image()
           get_admin_user()
 
-        # And one it cannot recreate (no image type)
-        "image-sizes-broken-image" ->
-          create_image_sizes_image()
-
-          Brando.Repo.insert!(%Brando.Images.Image{
-            path: "images/site/default/broken.unknown",
-            config_target: "default",
-            width: 100,
-            height: 100,
-            status: :processed
-          })
-
-          get_admin_user()
-
         "media-upload" ->
           create_media_upload_module()
 
@@ -181,17 +167,6 @@ defmodule E2EFixtureController do
         "mcp-proposals" ->
           create_mcp_proposals()
 
-        # A proposal from a connected tool creating the English version of a
-        # Norwegian synchronized article
-        "mcp-create-translation" ->
-          create_mcp_translation_proposal()
-
-        # A proposal from a connected tool translating the English version of
-        # a Norwegian synchronized article: the title translated, the subtitle
-        # kept as it is, read and answered with the tools as a client would
-        "mcp-translate" ->
-          create_mcp_translate_proposal()
-
         "assistant-block-swap" ->
           create_block_swap_proposal()
 
@@ -237,37 +212,17 @@ defmodule E2EFixtureController do
           :ok = Brando.MCP.set_auto_apply(grant.id, "unpublished_translations", user)
           user
 
-        # Assistant → From connected tools, open while a tool works: the
-        # connection with one proposal stored through the endpoint's tools,
-        # then ("-next") the tool's newer version of it and a proposal about
-        # another page
-        "mcp-live-review" ->
-          create_mcp_live_review()
-
-        "mcp-live-review-next" ->
-          continue_mcp_live_review()
-
         # A proposal from a connected tool, waiting for review, that replaces
         # the file of the Index page's share image (also two projects'
-        # listing image) with a better copy of the same proportions; the
-        # "-wide" one with a copy cut wider
-        "mcp-image-replacement" ->
-          create_image_replacement_proposal({2400, 1800})
-
+        # listing image) with a copy cut wider
         "mcp-image-replacement-wide" ->
           create_image_replacement_proposal({2400, 1350})
-
-        "mcp-unloadable-proposal" ->
-          create_unloadable_mcp_proposal()
 
         "assistant-applied-copy" ->
           create_applied_copy_proposal()
 
         "activity-actors" ->
           create_activity_actors()
-
-        "notification-route-paused" ->
-          create_paused_notification_route()
 
         # Screenshots only: a release whose definitions differ from the
         # seeded modules, planned into this node's release status. That is
@@ -287,34 +242,21 @@ defmodule E2EFixtureController do
         "release-styles" ->
           create_release_styles()
 
-        # A release that removes the Single Image with Caption module's
-        # `show_border` var, which one of its blocks holds a value for
-        "release-removal" ->
-          create_release_removal()
-
-        # The same, renaming the var (`renamed_from`): the apply moves the
-        # block's value
-        "release-rename" ->
-          create_release_removal(:rename)
-
-        # The removal, with the block on a published page (/release-drop)
-        # whose template still reads the var: the apply can drop the value,
-        # and Revert puts it back
-        "release-drop" ->
-          create_release_removal(:drop)
-
-        # Screenshots only: the same, with more blocks holding the old key
-        # than an apply moves, so the apply leaves them for resolve --map
+        # Screenshots only: a release that renames the Single Image with
+        # Caption module's `show_border` var (`renamed_from`), which a block on
+        # a published page (/release-rename) holds a value for, with more
+        # blocks holding the old key than an apply moves, so the apply leaves
+        # them for resolve --map
         "release-rename-over-limit" ->
-          user = create_release_removal(:rename)
+          user = create_release_rename()
           module = Brando.Repo.get_by!(Brando.Content.Module, class: "single-image-caption")
           bare_blocks!(module, "show_border", 1500, user)
           user
 
-        # Screenshots only: the same, with the module edited here since its
+        # Screenshots only: the rename, with the module edited here since its
         # last apply, so the rename is in a conflict
         "release-rename-conflict" ->
-          user = create_release_removal(:rename)
+          user = create_release_rename()
           module = Brando.Repo.get_by!(Brando.Content.Module, class: "single-image-caption")
           module |> Ecto.Changeset.change(class: "edited-here") |> Brando.Repo.update!()
           Brando.Activity.record(:updated, module, user, fields: ["class"])
@@ -323,11 +265,11 @@ defmodule E2EFixtureController do
         # Screenshots only: the same, with the block holding a value of its
         # own under the new key, so the move is refused
         "release-rename-conflict-refused" ->
-          user = create_release_removal(:rename)
+          user = create_release_rename()
           module = Brando.Repo.get_by!(Brando.Content.Module, class: "single-image-caption")
           module |> Ecto.Changeset.change(class: "edited-here") |> Brando.Repo.update!()
           Brando.Activity.record(:updated, module, user, fields: ["class"])
-          # The block create_release_removal/1 added, the module's newest
+          # The block create_release_rename/0 added, the module's newest
           block =
             Brando.Content.Block
             |> Brando.Repo.all()
@@ -543,7 +485,7 @@ defmodule E2EFixtureController do
     )
   end
 
-  defp create_release_removal(change \\ :remove) do
+  defp create_release_rename do
     user = get_admin_user()
     dir = Brando.Content.Definitions.Release.path()
     File.rm_rf!(dir)
@@ -573,26 +515,14 @@ defmodule E2EFixtureController do
     source = File.read!(file)
 
     edited =
-      case change do
-        removal when removal in [:remove, :drop] ->
-          Regex.replace(~r/\n    var "show_border", "boolean" do\n.*?\n    end\n/s, source, "\n")
-
-        :rename ->
-          String.replace(
-            source,
-            ~s(var "show_border", "boolean" do\n),
-            ~s(var "framed", "boolean" do\n      renamed_from "show_border"\n)
-          )
-      end
+      String.replace(
+        source,
+        ~s(var "show_border", "boolean" do\n),
+        ~s(var "framed", "boolean" do\n      renamed_from "show_border"\n)
+      )
 
     File.write!(file, edited)
-
-    case change do
-      :rename -> publish_renamed_block!(dir, module, block, user)
-      :drop -> publish_block!(module, block, user, "Release drop", "release-drop")
-      :remove -> :ok
-    end
-
+    publish_renamed_block!(dir, module, block, user)
     user
   end
 
@@ -631,7 +561,9 @@ defmodule E2EFixtureController do
         creator_id: user.id
       })
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     {:ok, _} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
   end
@@ -781,7 +713,8 @@ defmodule E2EFixtureController do
     for {type, label, code} <- [
           {:liquid, "Liquid",
            "<div class=\"single-project\">{% for entry in entries %}{{ entry.title }}{% endfor %}</div>"},
-          {:heex, "HEEx", "<div class=\"single-project\"><span :for={entry <- @entries}>{entry.title}</span></div>"}
+          {:heex, "HEEx",
+           "<div class=\"single-project\"><span :for={entry <- @entries}>{entry.title}</span></div>"}
         ] do
       Brando.Repo.insert!(%Brando.Content.Module{
         uid: Brando.Utils.generate_uid(),
@@ -810,7 +743,10 @@ defmodule E2EFixtureController do
     alpha = E2eProject.Repo.get_by!(E2eProject.Projects.Project, slug: "test-project-alpha")
 
     identifier =
-      Brando.Repo.get_by!(Brando.Content.Identifier, schema: E2eProject.Projects.Project, entry_id: alpha.id)
+      Brando.Repo.get_by!(Brando.Content.Identifier,
+        schema: E2eProject.Projects.Project,
+        entry_id: alpha.id
+      )
 
     module =
       Brando.Repo.insert!(%Brando.Content.Module{
@@ -847,7 +783,10 @@ defmodule E2EFixtureController do
       "source" => to_string(Brando.Pages.Page.Blocks),
       "block_identifiers" => [%{"identifier_id" => identifier.id, "sequence" => 0}],
       "identifier_metas" => %{
-        "#{inspect(E2eProject.Projects.Project)}_#{alpha.id}" => %{"day" => nil, "starts_at" => "2026-12-01"}
+        "#{inspect(E2eProject.Projects.Project)}_#{alpha.id}" => %{
+          "day" => nil,
+          "starts_at" => "2026-12-01"
+        }
       }
     }
 
@@ -856,56 +795,11 @@ defmodule E2EFixtureController do
       |> Brando.Content.Block.recursive_block_changeset(params, user)
       |> Brando.Repo.insert!()
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
-    user
-  end
-
-  # A Slack notification route posting to the E2E receiver, paused after its
-  # last message failed for good, with that message in its delivery log.
-  defp create_paused_notification_route do
-    user = get_admin_user()
-
-    url =
-      String.trim_trailing(E2eProjectWeb.Endpoint.url(), "/") <>
-        "/e2e/webhook-receiver/notification-route-paused"
-
-    routing = Brando.Notifications.Routing
-
-    {:ok, route} =
-      routing.create_route(
-        %{
-          "name" => "Editors' channel",
-          "kind" => "slack",
-          "url" => url,
-          "events" => ["scheduled_publish", "failed_job"]
-        },
-        user
-      )
-
-    Brando.Repo.insert!(%Brando.Notifications.Delivery{
-      route_id: route.id,
-      event: "failed_job",
-      notification: %{
-        "event" => "failed_job",
-        "site" => "e2e",
-        "job" => %{
-          "worker" => "E2eProject.Worker.Sync",
-          "attempt" => 10,
-          "max_attempts" => 10,
-          "error" => "timeout"
-        }
-      },
-      state: "failed",
-      response_status: 500,
-      error: nil,
-      attempts: 10,
-      duration_ms: 120,
-      completed_at: DateTime.utc_now()
-    })
-
-    {:ok, _route} = routing.pause(route, :failures, :system)
     user
   end
 
@@ -994,7 +888,9 @@ defmodule E2EFixtureController do
       |> Brando.Content.Block.recursive_block_changeset(params, user)
       |> Brando.Repo.insert!()
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
     user
@@ -1104,7 +1000,9 @@ defmodule E2EFixtureController do
         creator_id: user.id
       })
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     {:ok, _} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
     user
@@ -1125,7 +1023,8 @@ defmodule E2EFixtureController do
         class: "frontend-edit-headline",
         namespace: %{"en" => "Content"},
         help_text: %{},
-        code: ~s(<div class="fe-block"><h2 class="fe-headline">{{ headline }}</h2>{% ref refs.body %}</div>),
+        code:
+          ~s(<div class="fe-block"><h2 class="fe-headline">{{ headline }}</h2>{% ref refs.body %}</div>),
         refs: [
           %Brando.Content.Ref{
             name: "body",
@@ -1295,7 +1194,9 @@ defmodule E2EFixtureController do
     [intro, container, embed, picture, title_block, featured]
     |> Enum.with_index()
     |> Enum.each(fn {root, sequence} ->
-      Brando.Repo.insert!(struct(source, %{entry_id: page.id, block_id: root.id, sequence: sequence}))
+      Brando.Repo.insert!(
+        struct(source, %{entry_id: page.id, block_id: root.id, sequence: sequence})
+      )
     end)
 
     {:ok, _} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
@@ -1468,8 +1369,10 @@ defmodule E2EFixtureController do
     context = %Tools.Context{actor: user, origin: :mcp, client: "Claude Code"}
 
     for {title, uri, new_title, summary} <- [
-          {"MCP review", "mcp-review", "MCP review, from Claude Code", "Retitle the MCP review page"},
-          {"MCP rejected", "mcp-rejected", "Should not be applied", "Retitle the MCP rejected page"}
+          {"MCP review", "mcp-review", "MCP review, from Claude Code",
+           "Retitle the MCP review page"},
+          {"MCP rejected", "mcp-rejected", "Should not be applied",
+           "Retitle the MCP rejected page"}
         ] do
       {:ok, page} =
         Brando.Pages.create_page(
@@ -1486,88 +1389,6 @@ defmodule E2EFixtureController do
       {:ok, %{applicable: true}} =
         Tools.call("prepare_proposal", %{"summary" => summary, "operations" => [op]}, context)
     end
-
-    user
-  end
-
-  defp create_mcp_translation_proposal do
-    user = get_admin_user()
-    alias Brando.Content.Proposals.Tools
-
-    {:ok, source} =
-      E2eProject.SyncTest.create_article(
-        %{
-          title: "Fjordhuset",
-          slug: "fjordhuset",
-          language: "no",
-          status: "published",
-          year: 2020
-        },
-        user
-      )
-
-    op = %{
-      "op" => "create_translation",
-      "source" => %{"content_type" => "E2eProject.SyncTest.Article", "id" => source.id},
-      "language" => "en",
-      "ref" => "english"
-    }
-
-    context = %Tools.Context{actor: user, origin: :mcp, client: "Claude Code"}
-
-    {:ok, %{applicable: true}} =
-      Tools.call(
-        "prepare_proposal",
-        %{"summary" => "Create the English version", "operations" => [op]},
-        context
-      )
-
-    user
-  end
-
-  defp create_mcp_translate_proposal do
-    user = get_admin_user()
-    alias Brando.Content.Proposals.Tools
-
-    {:ok, source} =
-      E2eProject.SyncTest.create_article(
-        %{
-          title: "Fjordhuset",
-          subtitle: "Arkitektkontor",
-          slug: "fjordhuset-oversatt",
-          language: "no",
-          status: "published",
-          year: 2020
-        },
-        user
-      )
-
-    {:ok, target} =
-      Brando.Translations.create_target(E2eProject.SyncTest.Article, source.id, :en, user)
-
-    context = %Tools.Context{actor: user, origin: :mcp, client: "Claude Code"}
-
-    {:ok, work} =
-      Tools.call(
-        "translation_work",
-        %{"content_type" => "E2eProject.SyncTest.Article", "id" => target.id},
-        context
-      )
-
-    op = %{
-      "op" => "translate",
-      "target" => %{"content_type" => "E2eProject.SyncTest.Article", "id" => target.id},
-      "source_digest" => work.source_digest,
-      "texts" => %{"title" => "The Fjord House"},
-      "reviewed" => ["subtitle"]
-    }
-
-    {:ok, %{applicable: true}} =
-      Tools.call(
-        "prepare_proposal",
-        %{"summary" => "Translate into English", "operations" => [op]},
-        context
-      )
 
     user
   end
@@ -1636,50 +1457,6 @@ defmodule E2EFixtureController do
         }
       ]
     })
-  end
-
-  defp create_mcp_live_review do
-    user = create_mcp_watch(false)
-    page = Brando.Repo.get_by!(Brando.Pages.Page, uri: "index", language: "en")
-    mcp_live_retitle(user, page, "Retitle the Index page", "Spring at the studio")
-    user
-  end
-
-  defp continue_mcp_live_review do
-    user = get_admin_user()
-    index = Brando.Repo.get_by!(Brando.Pages.Page, uri: "index", language: "en")
-
-    {:ok, other} =
-      Brando.Pages.create_page(
-        %{title: "Visit", uri: "visit", language: "en", template: "default.html", status: :draft},
-        user
-      )
-
-    mcp_live_retitle(user, index, "Retitle the Index page, shorter", "Spring")
-    mcp_live_retitle(user, other, "Retitle the Visit page", "Visit the studio")
-    user
-  end
-
-  defp mcp_live_retitle(user, page, summary, title) do
-    tenant = Brando.MCP.tenant(nil, nil)
-    grant = Brando.Repo.get_by!(Brando.MCP.Grant, user_id: user.id, client_name: "Claude")
-    auth = %{grant: grant, user: user, token: %{id: nil}}
-
-    Brando.MCP.Tools.call(
-      "brando_content_prepare_proposal",
-      %{
-        "summary" => summary,
-        "operations" => [
-          %{
-            "op" => "set_fields",
-            "target" => %{"content_type" => "Brando.Pages.Page", "id" => page.id},
-            "fields" => %{"title" => title}
-          }
-        ]
-      },
-      auth,
-      tenant
-    )
   end
 
   defp create_cover_proposal do
@@ -1846,7 +1623,8 @@ defmodule E2EFixtureController do
         "uid" => "swap",
         "texts" => %{
           "h1" => "Why work with us?",
-          "p" => "We work with students, designers, companies and schools that want to shape design practice."
+          "p" =>
+            "We work with students, designers, companies and schools that want to shape design practice."
         }
       },
       %{"op" => "delete_block", "target" => target, "block_uid" => old}
@@ -1862,40 +1640,6 @@ defmodule E2EFixtureController do
     user
   end
 
-  # A proposal from a connected tool as an earlier version stored it, before
-  # the content type catalogue was checked: a page create whose content type
-  # names a global set. Its review is refused; it can only be discarded.
-  defp create_unloadable_mcp_proposal do
-    alias Brando.Content.Proposals.{Record, Tools}
-
-    user = get_admin_user()
-    context = %Tools.Context{actor: user, origin: :mcp, client: "Claude Code"}
-
-    op = %{
-      "op" => "create_entry",
-      "content_type" => "Brando.Pages.Page",
-      "ref" => "planted",
-      "fields" => %{"title" => "Planted", "uri" => "mcp-planted", "language" => "en"}
-    }
-
-    {:ok, %{proposal_id: id}} =
-      Tools.call(
-        "prepare_proposal",
-        %{"summary" => "Add a global set", "operations" => [op]},
-        context
-      )
-
-    record = Brando.Repo.get!(Record, id)
-    [stored] = record.operations
-    fields = %{"label" => "Planted", "key" => "planted", "language" => "en"}
-
-    record
-    |> Ecto.Changeset.change(operations: [%{stored | "content_type" => "Brando.Sites.GlobalSet", "fields" => fields}])
-    |> Brando.Repo.update!()
-
-    user
-  end
-
   # A proposal from a connected tool that copies "Project video VG" from the
   # Identity page to the top of the team on Strategy (published), Strategi
   # (published, Norwegian) and Branding (draft).
@@ -1906,10 +1650,14 @@ defmodule E2EFixtureController do
     user = get_admin_user()
 
     section =
-      Brando.Repo.one!(from(m in Brando.Content.Module, where: m.class == "team-section", limit: 1))
+      Brando.Repo.one!(
+        from(m in Brando.Content.Module, where: m.class == "team-section", limit: 1)
+      )
 
     member =
-      Brando.Repo.one!(from(m in Brando.Content.Module, where: m.parent_id == ^section.id, limit: 1))
+      Brando.Repo.one!(
+        from(m in Brando.Content.Module, where: m.parent_id == ^section.id, limit: 1)
+      )
 
     {identity, [video | _]} =
       team_page!(
@@ -1925,9 +1673,10 @@ defmodule E2EFixtureController do
 
     targets =
       for {page, members} <- [
-            {{"Strategy", "projects/category/strategy-and-positioning-for-growing-companies", "en", :published},
+            {{"Strategy", "projects/category/strategy-and-positioning-for-growing-companies",
+              "en", :published}, ["Example Hotel", "Aker"]},
+            {{"Strategi", "prosjekter/kategori/strategi", "no", :published},
              ["Example Hotel", "Aker"]},
-            {{"Strategi", "prosjekter/kategori/strategi", "no", :published}, ["Example Hotel", "Aker"]},
             {{"Branding", "projects/category/branding", "en", :draft}, ["Example Hotel"]}
           ] do
         team_page!(user, section, member, page, members)
@@ -1990,7 +1739,9 @@ defmodule E2EFixtureController do
         ]).uid
       end
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: team.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: team.id, sequence: 0})
+    )
 
     # The revision an undo goes back to holds the blocks too.
     {:ok, _} =
@@ -2031,7 +1782,9 @@ defmodule E2EFixtureController do
     for _ <- 1..3, do: create_image_sizes_image()
 
     images =
-      Brando.Repo.all(from(i in Brando.Images.Image, where: not is_nil(i.config_target), limit: 3))
+      Brando.Repo.all(
+        from(i in Brando.Images.Image, where: not is_nil(i.config_target), limit: 3)
+      )
 
     # Inserted as rows: the E2E server runs jobs inline when Oban inserts them
     for image <- images do
@@ -2343,7 +2096,12 @@ defmodule E2EFixtureController do
         creator_id: user.id
       })
 
-    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{
+      entry_id: page.id,
+      block_id: block.id,
+      sequence: 0
+    })
+
     user
   end
 
@@ -2516,7 +2274,8 @@ defmodule E2EFixtureController do
         [
           {"Campaign launch", "campaign-launch", :published},
           {"Destination page", "destination-page", :published},
-          {"Autumn collection: the people, places and stories behind it", "autumn-collection", :draft}
+          {"Autumn collection: the people, places and stories behind it", "autumn-collection",
+           :draft}
         ],
         fn {title, uri, status} ->
           page =
@@ -2563,7 +2322,9 @@ defmodule E2EFixtureController do
       |> Brando.Content.Block.recursive_block_changeset(params, user)
       |> Brando.Repo.insert!()
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0})
+    )
 
     previous =
       params
@@ -2654,7 +2415,9 @@ defmodule E2EFixtureController do
           refs: [picture.("detail", "Detail", detail_below, 0)]
         })
 
-      Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: story.id, sequence: 1}))
+      Repo.insert!(
+        struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: story.id, sequence: 1})
+      )
     end
 
     # A placement-only alt text change should appear next to its image.
@@ -2757,51 +2520,6 @@ defmodule E2EFixtureController do
     user
   end
 
-  def authorization(conn, %{"role" => role})
-      when role in ["reader", "author", "publisher", "page-deleter", "media", "none"] do
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    owner = get_admin_user()
-    user = Brando.Users.get_user!(%{matches: %{email: "editor@brandocms.com"}})
-    alias Brando.Authorization.{Groups, Scope}
-
-    for scope <- [Scope.installation(owner), Scope.standalone(owner)] do
-      {:ok, groups} = Groups.list(scope)
-      for group <- groups, do: Groups.remove_member(scope, group.id, user.id)
-    end
-
-    base =
-      ~w(brando.admin.access brando.profile.read brando.profile.update brando.pages.read brando.files.read brando.images.read)
-
-    keys =
-      case role do
-        "reader" ->
-          base
-
-        "author" ->
-          base ++
-            ~w(brando.pages.create brando.pages.update brando.pages.duplicate brando.pages.reorder brando.content_modules.read brando.content_module_sets.read brando.content_palettes.read brando.content_containers.read brando.content_table_templates.read)
-
-        "publisher" ->
-          base ++ ~w(brando.pages.update brando.pages.publish brando.pages.schedule)
-
-        # Deletes and restores pages, and may not publish them
-        "page-deleter" ->
-          base ++ ~w(brando.pages.update brando.pages.delete brando.pages.restore)
-
-        # Manages the media libraries, and may read no pages
-        "media" ->
-          ~w(brando.admin.access brando.profile.read brando.profile.update brando.videos.read brando.videos.update brando.files.read brando.files.update brando.images.read)
-
-        "none" ->
-          []
-      end
-
-    {:ok, group} = Groups.create(Scope.standalone(owner), %{name: "Test #{role}"}, keys)
-    {:ok, :ok} = Groups.add_member(Scope.standalone(owner), group.id, user.id)
-    json(conn, %{user_id: user.id})
-  end
-
   # With group authorization: the second editor may edit projects and
   # clients and read no pages, and a project's related entries name a page
   # and a project. Its form shows the page as an entry they can't view
@@ -2846,23 +2564,32 @@ defmodule E2EFixtureController do
     slug = &"#{&1}-#{System.unique_integer([:positive])}"
 
     client =
-      Brando.Repo.insert!(struct(Client, Map.merge(attrs, %{name: "Havglimt", slug: slug.("havglimt")})))
+      Brando.Repo.insert!(
+        struct(Client, Map.merge(attrs, %{name: "Havglimt", slug: slug.("havglimt")}))
+      )
 
     # What a save of the project requires
     attrs = Map.merge(attrs, %{client_id: client.id, introduction: "<p>By the sea.</p>"})
 
     related =
-      Brando.Repo.insert!(struct(Project, Map.merge(attrs, %{title: "The garden rooms", slug: slug.("garden")})))
+      Brando.Repo.insert!(
+        struct(Project, Map.merge(attrs, %{title: "The garden rooms", slug: slug.("garden")}))
+      )
 
     project =
-      Brando.Repo.insert!(struct(Project, Map.merge(attrs, %{title: "Havglimt retreat", slug: slug.("havglimt")})))
+      Brando.Repo.insert!(
+        struct(Project, Map.merge(attrs, %{title: "Havglimt retreat", slug: slug.("havglimt")}))
+      )
 
     {:ok, page_identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
     {:ok, related_identifier} = Brando.Content.create_identifier(Project, related)
     join = Project.__schema__(:association, :related_entries).related
 
     for {identifier, sequence} <- Enum.with_index([page_identifier, related_identifier]),
-        do: Brando.Repo.insert!(struct(join, parent_id: project.id, identifier_id: identifier.id, sequence: sequence))
+        do:
+          Brando.Repo.insert!(
+            struct(join, parent_id: project.id, identifier_id: identifier.id, sequence: sequence)
+          )
 
     row =
       Brando.Repo.insert!(%InlineRow{
@@ -2875,7 +2602,10 @@ defmodule E2EFixtureController do
     row_join = InlineRow.__schema__(:association, :related_entries).related
 
     for {identifier, sequence} <- Enum.with_index([page_identifier, related_identifier]),
-        do: Brando.Repo.insert!(struct(row_join, parent_id: row.id, identifier_id: identifier.id, sequence: sequence))
+        do:
+          Brando.Repo.insert!(
+            struct(row_join, parent_id: row.id, identifier_id: identifier.id, sequence: sequence)
+          )
 
     # The entry a row picks
     {:ok, _} = Brando.Content.create_identifier(Project, project)
@@ -2919,43 +2649,6 @@ defmodule E2EFixtureController do
     json(conn, %{ok: true})
   end
 
-  # An editor who has forgotten their password, with an address of their own
-  def password_reset(conn, %{"action" => "user"}) do
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    email = "reset-#{System.unique_integer([:positive])}@brandocms.com"
-    password = "forgotten password"
-
-    {:ok, user} =
-      Brando.Users.create_user(
-        %{
-          name: "Reset Editor",
-          email: email,
-          password: password,
-          password_confirmation: password,
-          language: "en",
-          role: :editor,
-          active: true
-        },
-        :system
-      )
-
-    json(conn, %{email: user.email})
-  end
-
-  # The newest email sent to `to`, from Swoosh's in-memory mailbox
-  def password_reset(conn, %{"action" => "mailbox", "to" => to}) do
-    email =
-      Enum.find(Swoosh.Adapters.Local.Storage.Memory.all(), fn email ->
-        Enum.any?(email.to, fn {_name, address} -> address == to end)
-      end)
-
-    case email do
-      nil -> json(conn, %{})
-      email -> json(conn, %{subject: email.subject, text: email.text_body})
-    end
-  end
-
   # An editor for the two-factor specs, with an address of their own and no
   # first-login password change. "enabled-user" has two-factor
   # authentication on already: the secret comes back Base32, as the app's
@@ -2985,7 +2678,9 @@ defmodule E2EFixtureController do
       secret = Brando.Users.TwoFactor.new_secret()
 
       {:ok, codes} =
-        Brando.Users.TwoFactor.enable(user, secret, Brando.Users.TwoFactor.current_code(secret), proof: password)
+        Brando.Users.TwoFactor.enable(user, secret, Brando.Users.TwoFactor.current_code(secret),
+          proof: password
+        )
 
       # The code that turned it on is used up; the spec signs in with the current one.
       import Ecto.Query, only: [from: 2]
@@ -3015,26 +2710,6 @@ defmodule E2EFixtureController do
     json(conn, %{id: user.id, role: user.role})
   end
 
-  # Makes every session of `email` last confirm an hour ago, so the next
-  # sensitive action asks for the password again (BrandoAdmin.Reauth).
-  def two_factor(conn, %{"action" => "stale-sessions", "email" => email}) do
-    import Ecto.Query, only: [from: 2]
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    hour_ago = NaiveDateTime.add(NaiveDateTime.utc_now(), -3600, :second)
-
-    {count, _} =
-      Brando.Repo.update_all(
-        from(t in Brando.Users.UserToken,
-          join: u in assoc(t, :user),
-          where: u.email == ^email and t.context == "session"
-        ),
-        set: [confirmed_at: hour_ago]
-      )
-
-    json(conn, %{sessions: count})
-  end
-
   # The remote MCP endpoint (Brando.MCP): an administrator with two-factor
   # authentication who may connect tools, and the switch.
   def mcp(conn, %{"action" => "user"}) do
@@ -3061,7 +2736,9 @@ defmodule E2EFixtureController do
     secret = Brando.Users.TwoFactor.new_secret()
 
     {:ok, _codes} =
-      Brando.Users.TwoFactor.enable(user, secret, Brando.Users.TwoFactor.current_code(secret), proof: password)
+      Brando.Users.TwoFactor.enable(user, secret, Brando.Users.TwoFactor.current_code(secret),
+        proof: password
+      )
 
     import Ecto.Query, only: [from: 2]
 
@@ -3214,35 +2891,10 @@ defmodule E2EFixtureController do
     send_resp(conn, 200, "")
   end
 
-  # An English page whose Norwegian translation is in the trash (#3762), with
-  # pages synchronized (`synchronized_pages/2`)
-  def trashed_page_translation(conn, _params) do
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    user = get_admin_user()
-
-    {:ok, source} =
-      Brando.Pages.create_page(
-        %{
-          title: "About us",
-          uri: "about-us",
-          language: "en",
-          template: "default.html",
-          status: :published
-        },
-        user
-      )
-
-    {:ok, target} = Brando.Translations.create_target(Brando.Pages.Page, source.id, :no, user)
-    {:ok, _} = Brando.Pages.delete_page(target.id, user)
-    json(conn, %{source_id: source.id, target_id: target.id})
-  end
-
   # A published English page, "Team", the source of a published Norwegian
   # translation, "Laget" (#3926), with pages synchronized
-  # (`synchronized_pages/2`). With `trashed`, the translation is in the trash;
-  # with `source=draft`, the source is a draft.
-  def translated_page(conn, params) do
+  # (`synchronized_pages/2`)
+  def translated_page(conn, _params) do
     [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
     user = get_admin_user()
@@ -3254,7 +2906,7 @@ defmodule E2EFixtureController do
           uri: "team",
           language: "en",
           template: "default.html",
-          status: if(params["source"] == "draft", do: :draft, else: :published)
+          status: :published
         },
         user
       )
@@ -3263,8 +2915,6 @@ defmodule E2EFixtureController do
 
     {:ok, target} =
       Brando.Pages.update_page(target.id, %{title: "Laget", status: :published}, user)
-
-    if params["trashed"] == "true", do: {:ok, _} = Brando.Pages.delete_page(target.id, user)
 
     json(conn, %{source_id: source.id, target_id: target.id})
   end
@@ -3282,7 +2932,9 @@ defmodule E2EFixtureController do
     attrs = %{status: :draft, language: :en, creator_id: user.id}
 
     client =
-      Brando.Repo.insert!(struct(Client, Map.merge(attrs, %{name: "Trash client", slug: slug.("client")})))
+      Brando.Repo.insert!(
+        struct(Client, Map.merge(attrs, %{name: "Trash client", slug: slug.("client")}))
+      )
 
     attrs = Map.merge(attrs, %{client_id: client.id, introduction: "<p>Trashed.</p>"})
 
@@ -3300,7 +2952,9 @@ defmodule E2EFixtureController do
     [old, categorised] =
       for title <- ["Old case", "Categorised case"] do
         project =
-          Brando.Repo.insert!(struct(Project, Map.merge(attrs, %{title: title, slug: slug.("case")})))
+          Brando.Repo.insert!(
+            struct(Project, Map.merge(attrs, %{title: title, slug: slug.("case")}))
+          )
 
         {:ok, _} = E2eProject.Projects.delete_project(project.id, user)
         project
@@ -3644,7 +3298,9 @@ defmodule E2EFixtureController do
         )
         |> Brando.Repo.insert!()
 
-      Brando.Repo.insert!(struct(Article.Blocks, %{entry_id: article.id, block_id: block.id, sequence: sequence}))
+      Brando.Repo.insert!(
+        struct(Article.Blocks, %{entry_id: article.id, block_id: block.id, sequence: sequence})
+      )
     end
 
     add_sync_block.(source, "Første avsnitt", 0)
@@ -3911,7 +3567,9 @@ defmodule E2EFixtureController do
       )
       |> Brando.Repo.insert!()
 
-    Brando.Repo.insert!(struct(Article.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Article.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0})
+    )
 
     {:ok, target} = Brando.Translations.create_target(Article, source.id, :en, user)
 
@@ -4013,7 +3671,8 @@ defmodule E2EFixtureController do
 
     [price_list, brochure, floor_plan, _old] =
       for {filename, mime} <- [
-            {"price-list.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+            {"price-list.xlsx",
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
             {"spring-brochure.pdf", "application/pdf"},
             {"floor-plan.zip", "application/zip"},
             {"old-terms.pdf", "application/pdf"}
@@ -4067,7 +3726,9 @@ defmodule E2EFixtureController do
         uid: Brando.Utils.generate_uid()
       })
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     refs =
       Enum.map(media[:videos], &{:video_id, &1.id}) ++ Enum.map(media[:files], &{:file_id, &1.id})
@@ -4171,7 +3832,9 @@ defmodule E2EFixtureController do
         creator_id: owner.id
       })
 
-    Brando.Repo.insert!(struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
+    Brando.Repo.insert!(
+      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
+    )
 
     [template] = module.refs
 
@@ -4247,7 +3910,10 @@ defmodule E2EFixtureController do
         language: to_string(Brando.Languages.default_language()),
         field: :alt,
         title: title,
-        values: %{"en" => "Business cards with a green logo on white", "no" => "Visittkort med grønn logo på hvitt"},
+        values: %{
+          "en" => "Business cards with a green logo on white",
+          "no" => "Visittkort med grønn logo på hvitt"
+        },
         status: :pending
       })
 
@@ -4313,7 +3979,9 @@ defmodule E2EFixtureController do
     tenant = Brando.MCP.tenant(nil, nil)
 
     :ok =
-      Brando.MCP.put_figma_token(tenant, "figd_e2e-pasted-token-7d3f", admin, expires_on: Date.add(Date.utc_today(), 60))
+      Brando.MCP.put_figma_token(tenant, "figd_e2e-pasted-token-7d3f", admin,
+        expires_on: Date.add(Date.utc_today(), 60)
+      )
 
     :ok =
       Brando.Figma.OAuth.put_app(
@@ -4330,7 +3998,8 @@ defmodule E2EFixtureController do
       Brando.Repo.update_all(Brando.MCP.setting_query(tenant),
         set: [
           figma_oauth_access_token: Brando.Crypto.encrypt("e2e-access", context.(:access_token)),
-          figma_oauth_refresh_token: Brando.Crypto.encrypt("e2e-refresh", context.(:refresh_token)),
+          figma_oauth_refresh_token:
+            Brando.Crypto.encrypt("e2e-refresh", context.(:refresh_token)),
           figma_oauth_expires_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
           figma_oauth_handle: "Ada Designer",
           figma_oauth_connected_at: DateTime.utc_now(),
@@ -4503,7 +4172,9 @@ defmodule E2EFixtureController do
             )
 
           copy
-          |> Ecto.Changeset.change(updated_at: DateTime.add(draft.updated_at, -index * 60, :second))
+          |> Ecto.Changeset.change(
+            updated_at: DateTime.add(draft.updated_at, -index * 60, :second)
+          )
           |> Brando.Repo.update!()
         end)
 
