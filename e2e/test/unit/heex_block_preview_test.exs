@@ -15,14 +15,22 @@ defmodule E2eProject.HeexBlockPreviewTest do
 
   setup %{conn: conn} do
     {conn, user} = log_in_as(conn, role: :superuser)
-    page = insert_entry(Page, %{title: "HEEx Test Page", uri: "heex-test", template: "default.html"}, user: user)
+
+    page =
+      insert_entry(Page, %{title: "HEEx Test Page", uri: "heex-test", template: "default.html"},
+        user: user
+      )
+
     module = E2eProject.Repo.get_by!(Brando.Content.Module, class: "heex-parity")
     {view, _html} = open_form(conn, page)
     uid = add_block(view, Page, module)
     %{view: view, uid: uid}
   end
 
-  test "renders vars, refs and system assigns in the editor and the live preview", %{view: view, uid: uid} do
+  test "renders vars, refs and system assigns in the editor and the live preview", %{
+    view: view,
+    uid: uid
+  } do
     editor = editor_preview(view, uid)
     assert attribute(editor, "data-language") == "en"
     assert attribute(editor, "data-identity") == "Organization name"
@@ -30,14 +38,19 @@ defmodule E2eProject.HeexBlockPreviewTest do
     assert text(editor, ".heex-ref-type") == "text"
     assert text(editor, ".heex-translation") == "Translated"
     # Lazy by default: the source is for the site's script to set
-    assert editor |> LazyHTML.query("video[data-video]") |> LazyHTML.attribute("data-src") == ["https://cdn.example/video.mp4"]
+    assert editor |> LazyHTML.query("video[data-video]") |> LazyHTML.attribute("data-src") == [
+             "https://cdn.example/video.mp4"
+           ]
 
     set(view, uid, @vars ++ ["0", "value"], "Updated HEEx headline")
     assert view |> editor_preview(uid) |> text(".heex-headline") == "Updated HEEx headline"
 
     key = open_preview(view)
     {:ok, document} = Brando.LivePreview.get_cache(key)
-    published = document |> LazyHTML.from_document() |> LazyHTML.query(~s(article[b-tpl="heex-parity"]))
+
+    published =
+      document |> LazyHTML.from_document() |> LazyHTML.query(~s(article[b-tpl="heex-parity"]))
+
     assert attribute(published, "data-language") == "en"
     assert attribute(published, "data-identity") == "Organization name"
     assert text(published, ".heex-headline") == "Updated HEEx headline"
@@ -64,7 +77,9 @@ defmodule E2eProject.HeexBlockPreviewTest do
   end
 
   defp attribute(node, name), do: node |> LazyHTML.attribute(name) |> List.first()
-  defp text(node, selector), do: node |> LazyHTML.query(selector) |> LazyHTML.text() |> String.trim()
+
+  defp text(node, selector),
+    do: node |> LazyHTML.query(selector) |> LazyHTML.text() |> String.trim()
 
   # A change to one field of the block's form, as the browser sends it: the
   # form's values with this one changed

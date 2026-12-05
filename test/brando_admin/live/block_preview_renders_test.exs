@@ -136,7 +136,10 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     save(view)
 
     view = open(c)
-    assert view |> render() |> form_params("#entry_block_form-#{block.uid}") |> get_in(@vars ++ ["0", "value"]) == "center"
+
+    assert view |> render() |> form_params("#entry_block_form-#{block.uid}") |> get_in(@vars ++ ["0", "value"]) ==
+             "center"
+
     key = open_preview(view)
     assert {:ok, document} = Brando.LivePreview.get_cache(key)
     assert document =~ "text-align: center"
@@ -228,8 +231,11 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       test "keep their unsaved blocks (#{syntax}#{if nested?, do: ", in a container"})", c do
         owner_parent = if unquote(nested?), do: insert_root!(c, nil, :container)
         %{owner: owner, sidebar: [first, _second]} = regions!(c, unquote(syntax), owner_parent)
+
         {owner_form, active} =
-          if owner_parent, do: {"child_block", ["child_block", "active"]}, else: {"entry_block", ["entry_block", "block", "active"]}
+          if owner_parent,
+            do: {"child_block", ["child_block", "active"]},
+            else: {"entry_block", ["entry_block", "block", "active"]}
 
         view = open(c)
         key = open_preview(view)
@@ -411,7 +417,10 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   # A Team Section multi module holding one Team Member, at the root or in
   # `parent`
   defp team!(c, parent, opts \\ []) do
-    section = Fixtures.module!(c.current_user, "Team Section", ~s(<section b-tpl="team-section">{{ content }}</section>), multi: true)
+    section =
+      Fixtures.module!(c.current_user, "Team Section", ~s(<section b-tpl="team-section">{{ content }}</section>),
+        multi: true
+      )
 
     member_module =
       Fixtures.module!(c.current_user, "Team Member", ~s(<div b-tpl="team-member"><h3>{{ name }}</h3></div>),
@@ -449,9 +458,14 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     region = &Fixtures.ref(&1, %{type: "blocks", data: %{module_set: "all"}})
     module = Fixtures.module!(c.current_user, "Regions", code, refs: [region.("sidebar"), region.("related")])
     Repo.update!(Ecto.Changeset.change(module, type: syntax))
-    text_module = Fixtures.module!(c.current_user, "Text", "{% ref refs.body %}", refs: [Fixtures.ref("body", %{type: "text", data: %{text: ""}})])
 
-    owner = insert_block_row!(c, %{module: module, type: :module, parent: parent, refs: Enum.map(module.refs, &ref_row/1)})
+    text_module =
+      Fixtures.module!(c.current_user, "Text", "{% ref refs.body %}",
+        refs: [Fixtures.ref("body", %{type: "text", data: %{text: ""}})]
+      )
+
+    owner =
+      insert_block_row!(c, %{module: module, type: :module, parent: parent, refs: Enum.map(module.refs, &ref_row/1)})
 
     [sidebar, related] =
       for {name, texts} <- [{"sidebar", ["First sidebar block", "Second sidebar block"]}, {"related", ["Related block"]}] do
@@ -464,7 +478,12 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
         texts
         |> Enum.with_index()
         |> Enum.map(fn {text, n} ->
-          body = %{"uid" => Brando.Utils.generate_uid(), "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => "<p>#{text}</p>"}}}
+          body = %{
+            "uid" => Brando.Utils.generate_uid(),
+            "name" => "body",
+            "data" => %{"type" => "text", "data" => %{"text" => "<p>#{text}</p>"}}
+          }
+
           insert_block_row!(c, %{module: text_module, type: :module, parent: slot, sequence: n, refs: [body]})
         end)
       end
@@ -475,7 +494,10 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   # A Fallback Group multi module holding one Fallback Object: a picture ref,
   # a headless text ref and a link var
   defp fallback!(c) do
-    group = Fixtures.module!(c.current_user, "Fallback Group", ~s(<section b-tpl="fallback-group">{{ content }}</section>), multi: true)
+    group =
+      Fixtures.module!(c.current_user, "Fallback Group", ~s(<section b-tpl="fallback-group">{{ content }}</section>),
+        multi: true
+      )
 
     code = """
     {% if project and project.identifier %}{% assign e = project.identifier | get_entry %}{% endif %}
@@ -495,7 +517,10 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       Fixtures.module!(c.current_user, "Fallback Object", code,
         parent_id: group.id,
         multi: true,
-        refs: [Fixtures.ref("media", %{type: "picture", data: %{}}), Fixtures.ref("text", %{type: "text", data: %{text: "Caption body"}})],
+        refs: [
+          Fixtures.ref("media", %{type: "picture", data: %{}}),
+          Fixtures.ref("text", %{type: "text", data: %{text: "Caption body"}})
+        ],
         vars: [link]
       )
 
@@ -514,7 +539,11 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   end
 
   defp ref_row(ref),
-    do: %{"uid" => Brando.Utils.generate_uid(), "name" => ref.name, "data" => Map.from_struct(ref.data) |> Map.update!(:data, &Map.from_struct/1)}
+    do: %{
+      "uid" => Brando.Utils.generate_uid(),
+      "name" => ref.name,
+      "data" => Map.from_struct(ref.data) |> Map.update!(:data, &Map.from_struct/1)
+    }
 
   defp insert_root!(c, module, type), do: insert_block_row!(c, %{module: module, type: type})
 

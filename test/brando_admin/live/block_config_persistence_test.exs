@@ -77,6 +77,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
         save(view)
 
         data = saved_ref_data(c.page)
+
         assert Map.new(unquote(Macro.escape(expected)), fn {k, _} -> {k, to_string(Map.fetch!(data, k))} end) ==
                  unquote(Macro.escape(expected))
       end
@@ -100,7 +101,12 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     save(view)
 
     assert %{description: "Described block", vars: vars} = saved_block(c.page)
-    assert Enum.map(vars, &{&1.key, &1.value}) == [{"body_text", "Body two"}, {"config_note", "Config one"}, {"tracking_id", "trk-000"}]
+
+    assert Enum.map(vars, &{&1.key, &1.value}) == [
+             {"body_text", "Body two"},
+             {"config_note", "Config one"},
+             {"tracking_id", "trk-000"}
+           ]
 
     # The vars are saved now, a different cast from the first save's
     view = open(c)
@@ -111,7 +117,12 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     save(view)
 
     assert %{vars: vars} = saved_block(c.page)
-    assert Enum.map(vars, &{&1.key, &1.value}) == [{"body_text", "Body three"}, {"config_note", "Config two"}, {"tracking_id", "trk-000"}]
+
+    assert Enum.map(vars, &{&1.key, &1.value}) == [
+             {"body_text", "Body three"},
+             {"config_note", "Config two"},
+             {"tracking_id", "trk-000"}
+           ]
   end
 
   defp ref_module(user, type),
@@ -155,7 +166,10 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
 
   # A ref's cog, or "Configure" in a block's menu
   defp open_config(view, uid),
-    do: view |> element(~s|:is(.block-action, .menu-item)[phx-click="open_block_config"][phx-value-uid="#{uid}"]|) |> render_click()
+    do:
+      view
+      |> element(~s|:is(.block-action, .menu-item)[phx-click="open_block_config"][phx-value-uid="#{uid}"]|)
+      |> render_click()
 
   # The open config's Done or Close: one is open at a time
   defp close_config(view),

@@ -18,7 +18,13 @@ defmodule Brando.Villain.EscapedEditorTextTest do
           code:
             ~s(<section><p class="headline" title="{{ headline }}">{{ headline }}</p>) <>
               ~s({% ref refs.heading %}<div class="body">{{ body }}</div></section>),
-          refs: [%{name: "heading", uid: Brando.Utils.generate_uid(), data: %{type: "header", data: %{text: "Heading", level: 2}}}],
+          refs: [
+            %{
+              name: "heading",
+              uid: Brando.Utils.generate_uid(),
+              data: %{type: "header", data: %{text: "Heading", level: 2}}
+            }
+          ],
           vars: [
             %{type: "string", key: "headline", label: "Headline", value: "Headline"},
             %{type: "rich_text", key: "body", label: "Body", value: "<p>Body</p>"}
