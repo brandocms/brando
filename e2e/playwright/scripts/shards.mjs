@@ -67,12 +67,15 @@ export function countTests(source) {
   return (source.match(/^\s*test(\.only|\.fail)?\(/gm) || []).length
 }
 
+// An entry that a hand edit or merge left without numbers counts as missing.
+const isRecorded = entry => Number.isFinite(entry?.seconds) && Number.isFinite(entry?.tests)
+
 // The seconds each file is expected to take. A file without a recorded
 // duration (a new spec) takes the per-test average of the recorded files in
 // its folder, or the nearest folder above it that has some, times its number
 // of tests; with no tests counted, that folder's average file.
 export function weigh(files, recorded, testsIn) {
-  const known = Object.entries(recorded)
+  const known = Object.entries(recorded).filter(([, entry]) => isRecorded(entry))
   const folderCache = new Map()
   const folderAverages = folder => {
     if (!folderCache.has(folder)) {
@@ -88,7 +91,7 @@ export function weigh(files, recorded, testsIn) {
   }
 
   return files.map(file => {
-    if (recorded[file]) return { file, seconds: recorded[file].seconds }
+    if (isRecorded(recorded[file])) return { file, seconds: recorded[file].seconds }
 
     let folder = path.posix.dirname(file)
     while (folder !== '.' && !folderAverages(folder)) folder = path.posix.dirname(folder)
@@ -281,7 +284,7 @@ function refresh(runIds) {
 // many of them. Entries for deleted files do not count: other branches
 // delete specs, and the next refresh drops them.
 export function missingTimings(files, recorded) {
-  const missing = files.filter(file => !recorded[file])
+  const missing = files.filter(file => !isRecorded(recorded[file]))
   return { missing, tooMany: missing.length > files.length * maxMissingShare }
 }
 

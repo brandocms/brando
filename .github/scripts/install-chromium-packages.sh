@@ -14,6 +14,9 @@
 # and only without it from apt, in one attempt of at most a minute that
 # leaves what it downloaded in DEBS for the workflow to cache. Writes
 # downloaded=true to GITHUB_OUTPUT when it did.
+#
+# Its timeouts add up to 2m10s, inside the workflow step's 3 minutes, so the
+# step never times out (installing the cached packages takes a few seconds).
 set -uo pipefail
 
 dir="${1:?usage: install-chromium-packages.sh PLAYWRIGHT_DIR DEBS}"
@@ -22,13 +25,16 @@ debs="${2:?usage: install-chromium-packages.sh PLAYWRIGHT_DIR DEBS}"
 if compgen -G "$debs/*.deb" > /dev/null; then
   # The newer libasound2-data breaks the image's libasound2t64 until the
   # newer libasound2t64 beside it is in: dpkg may deconfigure it meanwhile.
-  if output="$(sudo timeout 2m dpkg -i --auto-deconfigure "$debs"/*.deb 2>&1)"; then
+  if output="$(sudo timeout 30s dpkg -i --auto-deconfigure "$debs"/*.deb 2>&1)"; then
     echo "Installed $(find "$debs" -name '*.deb' | wc -l) cached packages"
     exit 0
   fi
   echo "$output"
-  echo "::warning::Installing the cached Chromium packages failed; trying apt"
-  sudo timeout 1m dpkg --configure -a || true
+  # main saves the cache only when its key misses, so a cache that stopped
+  # installing stays until the key changes: bump the v1 in chromium-debs-v1
+  # in ci.yml (e2e_assets, e2e) and igniter-smoke.yml.
+  echo "::warning::Installing the cached Chromium packages failed; trying apt. Bump the chromium-debs-v1 cache key in ci.yml and igniter-smoke.yml to replace the cache"
+  sudo timeout 15s dpkg --configure -a || true
   sudo rm -rf "$debs"
 fi
 
@@ -45,4 +51,4 @@ if sudo env "PATH=$PATH" timeout --kill-after=10s 1m pnpm --dir "$dir" exec play
   exit 0
 fi
 echo "::warning::Installing Chromium's system packages failed; continuing with the runner image's packages"
-sudo timeout 1m dpkg --configure -a || true
+sudo timeout 15s dpkg --configure -a || true

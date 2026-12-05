@@ -67,3 +67,16 @@ test('timings are too stale when more than a tenth of the files have none', () =
   // An entry for a deleted file neither counts nor fails the check.
   assert.equal(missingTimings(files, { ...timings(files), 'tests/gone.spec.js': { seconds: 1, tests: 1 } }).tooMany, false)
 })
+
+test('an entry without numeric seconds and tests counts as missing', () => {
+  const malformed = { ...recorded, 'tests/blocks/null.spec.js': null, 'tests/blocks/empty.spec.js': {} }
+  // tests/blocks: still 60 s over 5 tests
+  assert.deepEqual(weigh(['tests/blocks/null.spec.js', 'tests/blocks/new.spec.js'], malformed, () => 1), [
+    { file: 'tests/blocks/null.spec.js', seconds: 12 },
+    { file: 'tests/blocks/new.spec.js', seconds: 12 },
+  ])
+  assert.deepEqual(missingTimings(['tests/blocks/null.spec.js', 'tests/blocks/empty.spec.js'], malformed).missing, [
+    'tests/blocks/null.spec.js',
+    'tests/blocks/empty.spec.js',
+  ])
+})

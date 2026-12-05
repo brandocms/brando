@@ -100,7 +100,7 @@ jobs:
       # Azure mirror until the 40-minute job limit.
       - name: Name the Chromium package cache
         id: chromium-key
-        run: echo "key=chromium-debs-$ImageOS-$ImageVersion-playwright-$(pnpm --dir scripts/igniter_smoke exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: echo "key=chromium-debs-v1-$ImageOS-$ImageVersion-playwright-$(pnpm --dir scripts/igniter_smoke exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Restore Chromium's system packages
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

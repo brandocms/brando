@@ -727,7 +727,7 @@ jobs:
       # The key and steps the E2E jobs and igniter-smoke.yml restore it with
       - name: Name the Chromium package cache
         id: chromium-key
-        run: echo "key=chromium-debs-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: echo "key=chromium-debs-v1-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Restore Chromium's system packages
         id: chromium-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -793,7 +793,7 @@ jobs:
     # builds the consumer assets itself from main's caches. Its first step
     # after the checkout decides whether the PR can affect the suite
     # (.github/scripts/e2e-needed.sh); when it cannot, every later step skips
-    # and the job passes.
+    # and the job passes. Only an explicit false skips them.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     # Non-blocking until it has a track record. This job was added on
     # 2026-07-18 and had never once run to completion — it died at the first
@@ -830,7 +830,7 @@ jobs:
       # container pulled its image on every job, and the registry's pull
       # limits failed jobs before a test ran.
       - name: Start PostgreSQL
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         run: |
           sudo systemctl start postgresql.service
           timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
@@ -838,40 +838,40 @@ jobs:
           sudo -u postgres createdb e2e_project_dev
 
       - name: Reject machine-specific E2E paths
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando
         run: bash .github/scripts/check-e2e-paths.sh
 
       - name: Check out JSON API integration
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: brandocms/brando_json_api
           path: brando_json_api
 
       - name: Check out GraphQL integration
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: brandocms/brando_graphql
           path: brando_graphql
 
       - name: Set up Elixir
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: 1.20.4
           otp-version: 28.5.0.8
 
       - name: Set up pnpm
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.15.0
 
       # The lockfiles e2e_assets lists, so its pnpm store from main restores.
       - name: Set up Node.js
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -884,7 +884,7 @@ jobs:
 
       # A pull request saves none: e2e_build seeds the cache on main.
       - name: Restore E2E dependencies and build
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         id: e2e-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -903,7 +903,7 @@ jobs:
       # restored build was compiled from the same mix.exs (its hash is in the
       # key), date it back.
       - name: Keep the restored build of an unchanged mix.exs
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         env:
           MATCHED_KEY: ${{ steps.e2e-cache.outputs.cache-matched-key }}
           MIX_EXS_HASH: ${{ hashFiles('brando/mix.exs') }}
@@ -913,12 +913,12 @@ jobs:
           esac
 
       - name: Install Elixir dependencies
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e
         run: source .envrc && MIX_ENV=e2e mix deps.get
 
       - name: Compile E2E application
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e
         run: source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
 
@@ -926,26 +926,31 @@ jobs:
       # source. The first shard's Vite component tests need the same
       # dependencies.
       - name: Install Brando asset dependencies
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/assets
         run: pnpm install --frozen-lockfile
 
       - name: Build backend assets through the E2E consumer
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e/assets/backend
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
       - name: Build frontend assets
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e/assets/frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm build
 
+      - name: Check both consumer manifests
+        if: steps.changes.outputs.needed != 'false'
+        working-directory: brando/e2e/priv/static
+        run: test -s admin_manifest.json && test -s manifest.json
+
       - name: Install Playwright
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e/playwright
         timeout-minutes: 5
         run: |
@@ -955,24 +960,24 @@ jobs:
       # Restored from what e2e_assets saved on main for this runner image and
       # Playwright version; see the script.
       - name: Name the Chromium package cache
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         id: chromium-key
-        run: echo "key=chromium-debs-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: echo "key=chromium-debs-v1-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
       - name: Restore Chromium's system packages
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chromium-debs
           key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Install Chromium's system packages
-        if: steps.changes.outputs.needed == 'true'
+        if: steps.changes.outputs.needed != 'false'
         timeout-minutes: 3
         run: brando/.github/scripts/install-chromium-packages.sh brando/e2e/playwright "$RUNNER_TEMP/chromium-debs"
 
       - name: Run fast rich-text and block input regressions
-        if: steps.changes.outputs.needed == 'true' && matrix.suite == 'legacy-1'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'legacy-1'
         working-directory: brando/e2e
         run: |
           source .envrc
@@ -981,7 +986,7 @@ jobs:
           pnpm exec playwright test --config tiptap.config.js
 
       - name: Run legacy E2E shard
-        if: steps.changes.outputs.needed == 'true' && matrix.shard != ''
+        if: steps.changes.outputs.needed != 'false' && matrix.shard != ''
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-${{ matrix.suite }}.coverdata
@@ -994,7 +999,7 @@ jobs:
           fi
 
       - name: Run group authorization, preview and collaboration regressions
-        if: steps.changes.outputs.needed == 'true' && matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-groups.coverdata
@@ -1010,7 +1015,7 @@ jobs:
             tests/projects/multi-select-reorder.spec.js tests/projects/masked-entries.spec.js
 
       - name: Run multi-site authorization regressions
-        if: steps.changes.outputs.needed == 'true' && matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-multi.coverdata
@@ -1022,7 +1027,7 @@ jobs:
             ./test_e2e.sh --output=test-results/multi tests/users/authorization-sites.spec.js
 
       - name: Run single-site authorization regressions
-        if: steps.changes.outputs.needed == 'true' && matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-single.coverdata
@@ -1034,7 +1039,7 @@ jobs:
             ./test_e2e.sh --output=test-results/single tests/users/authorization-sites.spec.js
 
       - name: Upload E2E reports and artifacts
-        if: always() && steps.changes.outputs.needed == 'true'
+        if: always() && steps.changes.outputs.needed != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts-${{ matrix.suite }}
@@ -1045,7 +1050,7 @@ jobs:
           retention-days: 7
 
       - name: Upload E2E coverage data
-        if: always() && inputs.coverage && steps.changes.outputs.needed == 'true'
+        if: always() && inputs.coverage && steps.changes.outputs.needed != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverdata-e2e-${{ matrix.suite }}
