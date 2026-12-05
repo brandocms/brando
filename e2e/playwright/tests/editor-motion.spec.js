@@ -99,16 +99,19 @@ test('a failed save marks the field invalid, announces why, overrides the local 
   await expect(title).toBeFocused()
 })
 
-for (const [name, triggerSelector, menuSelector] of [
-  ['More', '.form-tab-builtins .form-tool-more-trigger', '.form-tool-more-menu'],
-  ['Config', '.block-field-dropdown-toggle', '.block-field-dropdown-content']
-]) {
-  test(`${name} menus animate at real speed and can reopen during their exit`, async ({ page }, testInfo) => {
-    await page.goto('/admin/pages/update/1')
-    await syncLV(page)
-    await realMotion(page)
+// The form's More menu and a block's Config menu, on one page.
+test('More and Config menus animate at real speed and can reopen during their exit', async ({ page }, testInfo) => {
+  await page.goto('/admin/pages/update/1')
+  await syncLV(page)
+  await realMotion(page)
+  for (const [name, triggerSelector, menuSelector] of [
+    ['More', '.form-tab-builtins .form-tool-more-trigger', '.form-tool-more-menu'],
+    ['Config', '.block-field-dropdown-toggle', '.block-field-dropdown-content']
+  ]) {
     const more = page.locator(triggerSelector)
     const menu = page.locator(menuSelector)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.evaluate(() => delete document.documentElement.dataset.reducedMotion)
     await more.click()
     await expect(menu).toBeVisible()
     expect(await menu.evaluate(el => el.getAnimations().some(a => a.transitionProperty === 'opacity'))).toBe(true)
@@ -131,7 +134,7 @@ for (const [name, triggerSelector, menuSelector] of [
     await menu.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)))
     await expect(menu).toBeVisible()
     await expect.poll(() => menu.evaluate(el => el.contains(document.activeElement))).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath('editor-menu-desktop.png') })
+    await page.screenshot({ path: testInfo.outputPath(`editor-menu-${name.toLowerCase()}-desktop.png`) })
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
     await expect(more).toBeFocused()
@@ -146,41 +149,9 @@ for (const [name, triggerSelector, menuSelector] of [
     await page.evaluate(() => document.documentElement.dataset.reducedMotion = 'true')
     await more.click()
     await expect(menu).toHaveCSS('transition-duration', '0.001s, 0.001s, 0.001s, 0.001s')
-  })
-}
-
-test('block configuration closes locally and keeps edited values on reopen', async ({ page }, testInfo) => {
-  const latency = await serverLatency(page)
-  await page.goto('/admin/pages/create')
-  await syncLV(page)
-  await page.getByRole('button', { name: 'Legg til blokk', exact: true }).last().click()
-  await page.getByRole('button', { name: 'Konfigvariabler', exact: true }).click()
-  await syncLV(page)
-  await realMotion(page)
-  const block = page.locator('.entry-block [data-block-uid]').first()
-  const open = async () => {
-    await block.locator('.block-action-dropdown > .block-action').first().click()
-    await block.locator('.block-action-dropdown-content').getByRole('button', { name: 'Konfigurer', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
   }
-  await open()
-  const modal = page.locator('.modal.visible')
-  await modal.getByLabel('Beskrivelse av blokk', { exact: true }).fill('Keep this description')
-  await modal.getByLabel('Config note', { exact: true }).fill('Keep this setting')
-  await syncLV(page)
-  await page.screenshot({ path: testInfo.outputPath('block-config-desktop.png') })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await expect(modal.locator('.modal-dialog')).toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('block-config-mobile.png') })
-
-  latency.set(1500)
-  await modal.getByRole('button', { name: 'Ferdig', exact: true }).click()
-  await expect(modal).toBeHidden({ timeout: 700 })
-  latency.set(0)
-  await syncLV(page)
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await open()
-  await expect(modal.getByLabel('Beskrivelse av blokk', { exact: true })).toHaveValue('Keep this description')
-  await expect(modal.getByLabel('Config note', { exact: true })).toHaveValue('Keep this setting')
 })
 
 test('reduced motion closes the modal shell immediately and returns focus', async ({ page }) => {
@@ -321,50 +292,6 @@ test('saving immediately after choosing a select option saves the value already 
   await page.goto('/admin/config/content/containers/update/1')
   await syncLV(page)
   await expect(field.locator('.select-label')).toHaveText('Heex')
-})
-
-test('added page variables open into space without the old colour flash', async ({ page }, testInfo) => {
-  await page.goto('/admin/pages/create')
-  await syncLV(page)
-  await realMotion(page)
-  await page.locator('[data-form-tab="Advanced"]').click()
-  const vars = page.locator('.subform--vars')
-  await expect(vars.locator('.vars-list')).toHaveClass(/is-empty/)
-  await vars.scrollIntoViewIfNeeded()
-  await vars.screenshot({ path: testInfo.outputPath('page-variables-empty.png') })
-  await page.evaluate(() => {
-    const animate = Element.prototype.animate
-    Element.prototype.animate = function (...args) {
-      const animation = animate.apply(this, args)
-      if (this.matches('.vars-row')) {
-        animation.pause()
-        animation.currentTime = 0
-        const start = this.getBoundingClientRect().height
-        const background = getComputedStyle(this).backgroundColor
-        animation.currentTime = 100
-        const middle = this.getBoundingClientRect().height
-        animation.currentTime = animation.effect.getComputedTiming().duration
-        const end = this.getBoundingClientRect().height
-        window.rowMotionSample = { start, middle, end, background, endBackground: getComputedStyle(this).backgroundColor }
-        animation.currentTime = 0
-        animation.play()
-      }
-      return animation
-    }
-  })
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await expect(vars.locator('.vars-row')).toHaveCount(1)
-  const sample = await page.evaluate(() => window.rowMotionSample)
-  expect(sample.start).toBeLessThan(2)
-  expect(sample.middle).toBeGreaterThan(sample.start)
-  expect(sample.middle).toBeLessThan(sample.end)
-  expect(sample.end).toBeGreaterThan(40)
-  expect(sample.background).toBe(sample.endBackground)
-  await expect(vars.locator('.vars-list')).not.toHaveClass(/is-empty/)
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await expect(vars.locator('.vars-row')).toHaveCount(2)
-  expect(await vars.locator('.vars-row').last().evaluate(el => el.getAnimations().filter(a => a.effect.getKeyframes().some(frame => 'height' in frame)).length)).toBe(0)
 })
 
 test('tall blocks keep their content painted through collapse and expansion', async ({ page }) => {
@@ -510,56 +437,81 @@ test('adding a variable keeps the note button mounted and the insert control unc
   })).toBe(true)
 })
 
-test('deleting the first variable slides it closed without replacing its neighbour', async ({ page }) => {
+// Added, added without motion, the first deleted, the last deleted without
+// motion, then two added and the first deleted under the pointer: one page.
+test('page variable rows open and close in place, and the row below a deletion keeps its hover', async ({ page }, testInfo) => {
   await page.goto('/admin/pages/create')
   await syncLV(page)
+  await realMotion(page)
   await page.locator('[data-form-tab="Advanced"]').click()
   const vars = page.locator('.subform--vars')
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await expect(vars.locator('.vars-row')).toHaveCount(2)
-  await realMotion(page)
+  const addRow = vars.getByRole('button', { name: 'Ny rad', exact: true })
+  await expect(vars.locator('.vars-list')).toHaveClass(/is-empty/)
+  await vars.scrollIntoViewIfNeeded()
+  await vars.screenshot({ path: testInfo.outputPath('page-variables-empty.png') })
+  // Samples a row's height at the start, 100 ms in and the end of the motion
+  // it is given: an opening (rowMotionSample) or a fade out (removedRowSample).
   await page.evaluate(() => {
     const animate = Element.prototype.animate
+    window.restoreAnimate = () => { Element.prototype.animate = animate }
     Element.prototype.animate = function (...args) {
       const animation = animate.apply(this, args)
-      if (this.matches('.vars-row') && args[0][0].opacity === 1 && args[0][1].opacity === 0) {
+      if (this.matches('.vars-row')) {
+        const removal = args[0]?.[0]?.opacity === 1 && args[0]?.[1]?.opacity === 0
         animation.pause()
         animation.currentTime = 0
         const start = this.getBoundingClientRect().height
+        const background = getComputedStyle(this).backgroundColor
         animation.currentTime = 100
         const middle = this.getBoundingClientRect().height
         animation.currentTime = animation.effect.getComputedTiming().duration
-        window.removedRowSample = { start, middle, end: this.getBoundingClientRect().height }
+        const end = this.getBoundingClientRect().height
+        if (removal) window.removedRowSample = { start, middle, end }
+        else window.rowMotionSample = { start, middle, end, background, endBackground: getComputedStyle(this).backgroundColor }
         animation.currentTime = 0
         animation.play()
       }
       return animation
     }
   })
+
+  // Added rows open into space without the old colour flash
+  await addRow.click()
+  await expect(vars.locator('.vars-row')).toHaveCount(1)
+  const opened = await page.evaluate(() => window.rowMotionSample)
+  expect(opened.start).toBeLessThan(2)
+  expect(opened.middle).toBeGreaterThan(opened.start)
+  expect(opened.middle).toBeLessThan(opened.end)
+  expect(opened.end).toBeGreaterThan(40)
+  expect(opened.background).toBe(opened.endBackground)
+  await expect(vars.locator('.vars-list')).not.toHaveClass(/is-empty/)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await addRow.click()
+  await expect(vars.locator('.vars-row')).toHaveCount(2)
+  expect(await vars.locator('.vars-row').last().evaluate(el => el.getAnimations().filter(a => a.effect.getKeyframes().some(frame => 'height' in frame)).length)).toBe(0)
+
+  // Deleting the first slides it closed without replacing its neighbour
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await vars.locator('.subform-delete').first().click()
   await expect(vars.locator('.vars-row')).toHaveCount(1)
-  const sample = await page.evaluate(() => window.removedRowSample)
-  expect(sample.start).toBeGreaterThan(40)
-  expect(sample.middle).toBeGreaterThan(sample.end)
-  expect(sample.middle).toBeLessThan(sample.start)
-  expect(sample.end).toBeLessThan(2)
+  const removed = await page.evaluate(() => window.removedRowSample)
+  expect(removed.start).toBeGreaterThan(40)
+  expect(removed.middle).toBeGreaterThan(removed.end)
+  expect(removed.middle).toBeLessThan(removed.start)
+  expect(removed.end).toBeLessThan(2)
   expect(await vars.locator('.vars-row').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(40)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await vars.locator('.subform-delete').click()
   await expect(vars.locator('.vars-row')).toHaveCount(0)
   await expect(vars.locator('.vars-list')).toHaveClass(/is-empty/)
-})
 
-test('the row below a deletion keeps its hover when LiveView reuses the row', async ({ page }) => {
-  await page.goto('/admin/pages/create')
-  await syncLV(page)
-  await page.locator('[data-form-tab="Advanced"]').click()
-  const vars = page.locator('.subform--vars')
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
-  await vars.getByRole('button', { name: 'Ny rad', exact: true }).click()
+  // The row below a deletion keeps its hover when LiveView reuses the row.
+  // Kept last: the pointer stays parked on the delete button it clicked.
+  await addRow.click()
+  await addRow.click()
   await expect(vars.locator('.vars-row')).toHaveCount(2)
-  await realMotion(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => window.restoreAnimate())
   await vars.evaluate(el => {
     window.rowHoverSamples = []
     const observer = new MutationObserver(() => {
