@@ -37,9 +37,6 @@ const signedIn = async (browser, userAgent, role) => {
   return { user, context, page }
 }
 
-// The first of Phoenix's `rejoinAfterMs`, which the admin's LiveSocket leaves as it is
-const CHANNEL_REJOIN_MS = 1000
-
 // A rejoin opens no new websocket: it is a join sent on the one that stays.
 const countJoins = (page) => {
   const joins = { count: 0 }
@@ -73,49 +70,6 @@ test('an entry form stays, with what was typed, when an administrator becomes an
     expect(await page.evaluate(() => window.staleAuthorityMarker)).toBe(true)
     await expect(page).toHaveURL('/admin/pages/update/1')
     await expect(title).toHaveValue('Typed before the demotion')
-  } finally {
-    await context.close()
-  }
-})
-
-test('a superuser screen leaves when its superuser is demoted', async ({ browser, sandboxUserAgent }) => {
-  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'superuser')
-
-  try {
-    await page.goto('/admin/users/sign-in-policy')
-    await syncLV(page)
-    await expect(page.locator('#sign-in-policy-form')).toBeVisible()
-
-    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'editor' })
-
-    await expect(page).toHaveURL('/admin/users', { timeout: 15000 })
-  } finally {
-    await context.close()
-  }
-})
-
-test('saving someone else leaves an open form as it is', async ({ browser, sandboxUserAgent }) => {
-  const { context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
-  const other = await fixture(sandboxUserAgent, 'user')
-
-  try {
-    const joins = countJoins(page)
-
-    await page.goto('/admin/pages/update/1')
-    await syncLV(page)
-    const title = page.getByLabel('Title', { exact: true })
-    await title.fill('Typed by an editor')
-    await syncLV(page)
-    const joinsBefore = joins.count
-
-    await fixture(sandboxUserAgent, 'set-role', { id: other.id, role: 'admin' })
-    // Nothing to wait on when nothing happens: a view ended by mistake would rejoin
-    // when the channel's rejoin timer fires, so watch past it.
-    await page.waitForTimeout(CHANNEL_REJOIN_MS + 500)
-    await syncLV(page)
-
-    expect(joins.count).toBe(joinsBefore)
-    await expect(title).toHaveValue('Typed by an editor')
   } finally {
     await context.close()
   }

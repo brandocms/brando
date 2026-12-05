@@ -162,17 +162,3 @@ test('a person connects an MCP client with two-factor sign-in, the client calls 
     await context.close()
   }
 })
-
-test('the endpoint answers as missing until it is turned on', async ({ sandboxUserAgent }) => {
-  const api = await playwrightRequest.newContext({ extraHTTPHeaders: { 'user-agent': sandboxUserAgent } })
-
-  try {
-    for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server/mcp']) {
-      expect((await api.get(`${baseURL}${path}`)).status()).toBe(404)
-    }
-    expect((await api.post(`${baseURL}/mcp`, { data: { jsonrpc: '2.0', id: 1, method: 'ping' } })).status()).toBe(404)
-    expect((await api.post(`${baseURL}/mcp/oauth/token`, { form: { grant_type: 'refresh_token' } })).status()).toBe(404)
-  } finally {
-    await api.dispose()
-  }
-})

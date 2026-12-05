@@ -472,6 +472,23 @@ defmodule BrandoAdmin.AssistantLiveTest do
     assert conversation.attachments == []
   end
 
+  test "the video picker attaches a video, and the attachment's Remove takes it off", %{conn: conn} = c do
+    {:ok, conversation} = Agent.start_conversation(c.current_user)
+    {:ok, view, _} = live(conn, "/admin/assistant/#{conversation.id}")
+    video = Brando.Factory.insert(:video, title: "Studio tour", creator_id: c.current_user.id)
+
+    view |> element("button[data-tooltip='Attach videos from the media library']") |> render_click()
+    view |> element("#video-picker [data-id='#{video.id}']") |> render_click()
+    {:ok, conversation} = Agent.get_conversation(conversation.id, c.current_user)
+    assert [%{"alias" => "video1", "kind" => "video", "id" => id}] = conversation.attachments
+    assert id == video.id
+
+    view |> element(".assistant-attachment button[aria-label='Remove video1']") |> render_click()
+    refute has_element?(view, ".assistant-attachment")
+    {:ok, conversation} = Agent.get_conversation(conversation.id, c.current_user)
+    assert conversation.attachments == []
+  end
+
   describe "stopping and reconnecting" do
     defp sending?(view), do: has_element?(view, "button.assistant-send:not([disabled])")
 

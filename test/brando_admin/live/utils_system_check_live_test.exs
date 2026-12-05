@@ -57,6 +57,24 @@ defmodule BrandoAdmin.UtilsSystemCheckLiveTest do
     assert has_element?(view, "li[data-check=modules] a[href$='/config/content/modules/stale-blocks']", "Resolve blocks")
   end
 
+  # The link only goes to the Utilities row: it is named after the row, and
+  # the row's own button runs the action. Scrolling to the anchor is the
+  # browser's.
+  test "an image config warning links to the Image sizes row, and runs nothing", %{conn: conn} do
+    put_test_env(Brando.Doctor, skip: Brando.Doctor.default_checks() -- [Brando.Doctor.Checks.ImageConfigs])
+    Factory.insert(:image, config_fingerprint: "stale")
+
+    {:ok, view, _html} = live(conn, "/admin/config/utils")
+    render_async(view)
+
+    check = "li[data-check=image_configs][data-status=warning]"
+    assert has_element?(view, check)
+    refute has_element?(view, "#{check} button")
+    assert has_element?(view, ~s(#{check} a[href$="#utils-image-sizes"]), "Go to image sizes")
+    assert has_element?(view, "#utils-image-sizes button[phx-click=recreate_changed_image_sizes]")
+    refute has_element?(view, "#utils-image-sizes button[phx-click=recreate_changed_image_sizes][disabled]")
+  end
+
   describe "video providers" do
     setup do
       put_test_env(Brando.Doctor, skip: Brando.Doctor.default_checks() -- [Brando.Doctor.Checks.VideoProviders])

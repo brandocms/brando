@@ -91,26 +91,3 @@ test('uploads media, prepares a proposal from a message and applies it', async (
   await page.screenshot({ path: testInfo.outputPath('assistant-applied-mobile.png'), fullPage: true })
   expect(errors).toEqual([])
 })
-
-test('attaches library media and removes it again', async ({ page }) => {
-  const response = await page.request.post('/e2e/admin-workspace-fixtures')
-  expect(response.ok()).toBeTruthy()
-  await page.goto('/admin/assistant')
-  await syncLV(page)
-
-  await page.locator('[data-tooltip="Attach videos from the media library"]').click()
-  const dialog = page.locator('#video-picker')
-  await expect(dialog).toBeVisible()
-  const video = dialog.locator('.video-picker__video').filter({ hasText: 'Studio tour' })
-
-  await video.click()
-  await expect(video).toHaveClass(/selected/)
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-
-  const attachment = page.locator('.assistant-attachment').first()
-  await expect(attachment).toContainText('video1')
-  await attachment.hover()
-  await attachment.getByRole('button', { name: 'Remove video1' }).click()
-  await expect(page.locator('.assistant-attachment')).toHaveCount(0)
-})
