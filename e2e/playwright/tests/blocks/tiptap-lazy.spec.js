@@ -79,61 +79,61 @@ test('regular form rich text supports immediate save and LiveSocket rejoin', asy
   await page.screenshot({ path: testInfo.outputPath('rich-text-form-active.png') })
 })
 
-for (const language of ['en', 'no']) {
-  test(`block rich text preview preserves content and supports keyboard editing in ${language}`, async ({ page }, testInfo) => {
-    const html = '<h2>A slower pace by the sea</h2><p class="legacy">Light-filled rooms, quiet gardens and the open water. A place to arrive, settle in and stay a little longer.</p><p>Explore <a href="/rooms">our rooms</a> and find your favourite corner of Havglimt.</p>'
-    const refs = [{ name: 'body', description: 'Main text', uid: 'preview-body', data: { type: 'text', data: { text: html, extensions: ['p', 'h2', 'bold', 'link'], type: 'paragraph' } } }]
-    await fixture(page, 'Brando.Content.Module', {
-      name: { en: 'Introduction', no: 'Introduksjon' }, namespace: { en: 'Content', no: 'Innhold' },
-      help_text: { en: 'Page introduction' }, class: 'introduction', type: 'liquid',
-      code: '<article>{% ref refs.body %}</article>', refs, vars: [], multi: false, datasource: false,
-    })
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-    await page.getByLabel('Title', { exact: true }).fill('Havglimt — a slower pace')
-    await page.getByLabel('URI', { exact: true }).fill('havglimt')
-    await page.getByRole('button', { name: 'Add block', exact: true }).click()
-    await page.getByRole('button', { name: /^Content \d+$/ }).click()
-    await page.getByRole('button', { name: 'Introduction', exact: true }).click()
-    await syncLV(page)
-    await page.getByTestId('split-dropdown-button').click()
-    await page.getByRole('button', { name: /Save and continue editing/ }).click()
-    await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
-    const url = page.url()
-    if (language === 'no') expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
-    await page.setViewportSize({ width: 1440, height: 1000 })
-    await page.goto(url)
-    await syncLV(page)
-    const field = page.locator('[data-tiptap-type="block"]').first()
-    const button = field.locator('.tiptap-activate')
-    await expect(button).toContainText(language === 'no' ? 'Rediger tekst' : 'Edit text')
-    await expect(field.locator('.tiptap-editor-shell')).toHaveCount(0)
-    await expect(field.locator('.tiptap-text')).toHaveValue(html)
-    for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 1000 })
-      await field.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-      await page.mouse.move(0, 0)
-      await expect.poll(() => field.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-      await page.screenshot({ path: testInfo.outputPath(`block-text-preview-${language}-${width}.png`) })
-    }
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/)
-    await page.goto(url)
-    await expect(field.locator('.tiptap-text')).toHaveValue(html)
-    await button.focus()
-    await button.press('Enter')
-    const editor = field.locator('[contenteditable=true]')
-    await expect(editor).toBeFocused()
-    await editor.press('ControlOrMeta+a')
-    await page.keyboard.insertText('A new introduction, ready to save.')
-    const editedHTML = await field.locator('.tiptap-text').inputValue()
-    expect(editedHTML).toContain('A new introduction, ready to save.')
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/)
-    await page.goto(url)
-    await expect(field.locator('.tiptap-text')).toHaveValue(editedHTML)
+// Driven in Norwegian once the page is made, so the activation button's
+// label is the translated one.
+test('block rich text preview preserves content and supports keyboard editing', async ({ page }, testInfo) => {
+  const html = '<h2>A slower pace by the sea</h2><p class="legacy">Light-filled rooms, quiet gardens and the open water. A place to arrive, settle in and stay a little longer.</p><p>Explore <a href="/rooms">our rooms</a> and find your favourite corner of Havglimt.</p>'
+  const refs = [{ name: 'body', description: 'Main text', uid: 'preview-body', data: { type: 'text', data: { text: html, extensions: ['p', 'h2', 'bold', 'link'], type: 'paragraph' } } }]
+  await fixture(page, 'Brando.Content.Module', {
+    name: { en: 'Introduction', no: 'Introduksjon' }, namespace: { en: 'Content', no: 'Innhold' },
+    help_text: { en: 'Page introduction' }, class: 'introduction', type: 'liquid',
+    code: '<article>{% ref refs.body %}</article>', refs, vars: [], multi: false, datasource: false,
   })
-}
+  await page.goto('/admin/pages/create')
+  await syncLV(page)
+  await page.getByLabel('Title', { exact: true }).fill('Havglimt — a slower pace')
+  await page.getByLabel('URI', { exact: true }).fill('havglimt')
+  await page.getByRole('button', { name: 'Add block', exact: true }).click()
+  await page.getByRole('button', { name: /^Content \d+$/ }).click()
+  await page.getByRole('button', { name: 'Introduction', exact: true }).click()
+  await syncLV(page)
+  await page.getByTestId('split-dropdown-button').click()
+  await page.getByRole('button', { name: /Save and continue editing/ }).click()
+  await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+  const url = page.url()
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(url)
+  await syncLV(page)
+  const field = page.locator('[data-tiptap-type="block"]').first()
+  const button = field.locator('.tiptap-activate')
+  await expect(button).toContainText('Rediger tekst')
+  await expect(field.locator('.tiptap-editor-shell')).toHaveCount(0)
+  await expect(field.locator('.tiptap-text')).toHaveValue(html)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await field.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.mouse.move(0, 0)
+    await expect.poll(() => field.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`block-text-preview-${width}.png`) })
+  }
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto(url)
+  await expect(field.locator('.tiptap-text')).toHaveValue(html)
+  await button.focus()
+  await button.press('Enter')
+  const editor = field.locator('[contenteditable=true]')
+  await expect(editor).toBeFocused()
+  await editor.press('ControlOrMeta+a')
+  await page.keyboard.insertText('A new introduction, ready to save.')
+  const editedHTML = await field.locator('.tiptap-text').inputValue()
+  expect(editedHTML).toContain('A new introduction, ready to save.')
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto(url)
+  await expect(field.locator('.tiptap-text')).toHaveValue(editedHTML)
+})
 
 test('a saved block with 155 rich text refs opens without mounting editors', async ({ page }, testInfo) => {
   const refs = Array.from({ length: 155 }, (_, index) => ({

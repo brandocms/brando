@@ -100,7 +100,7 @@ test.describe('Block reordering (root blocks)', () => {
   // player rides on, so that is what this asserts: tag the live node with an
   // expando (which no amount of attribute syncing can reinstate), reorder, and
   // require the same object to still be carrying the same content.
-  test('drag-reordering root blocks updates editor + preview (moving preview nodes, not rebuilding them) and persists after save', async ({
+  test('drag-reordering root blocks, there and back, updates editor + preview (moving preview nodes, not rebuilding them) and persists after save', async ({
     page,
   }) => {
     await createPage(page, 'Reorder Test', 'reorder-test')
@@ -113,6 +113,12 @@ test.describe('Block reordering (root blocks)', () => {
     // New blocks are unsaved
     const unsaved = page => page.getByRole('img', { name: 'Block has unsaved changes' })
     await expect(unsaved(page)).toHaveCount(3)
+
+    // Up and back down again restores the order
+    await dragBlock(page, rootBlocks(page), 2, 0)
+    await expectHeaderOrder(page, ['Gamma', 'Alpha', 'Beta'])
+    await dragBlock(page, rootBlocks(page), 0, 2)
+    await expectHeaderOrder(page, ['Alpha', 'Beta', 'Gamma'])
 
     await toggleLivePreview(page)
     await waitForPreviewReady(page)
@@ -160,31 +166,6 @@ test.describe('Block reordering (root blocks)', () => {
     // Saved blocks are not marked, for assistive technology either
     await expect(unsaved(page)).toHaveCount(0)
     await expect(rootBlocks(page).first().locator('.block-actions .dirty').first()).toBeHidden()
-  })
-
-  test('reordering up then back down restores the original order', async ({ page }) => {
-    await createPage(page, 'Reorder Roundtrip Test', 'reorder-roundtrip-test')
-
-    await addStyledHeader(page, 'Alpha', 0)
-    await addStyledHeader(page, 'Beta', 1)
-    await addStyledHeader(page, 'Gamma', 2)
-
-    // Gamma to the top → [Gamma, Alpha, Beta]
-    await dragBlock(page, rootBlocks(page), 2, 0)
-    await expectHeaderOrder(page, ['Gamma', 'Alpha', 'Beta'])
-
-    // Gamma (now 1st) back to the bottom → [Alpha, Beta, Gamma]
-    await dragBlock(page, rootBlocks(page), 0, 2)
-    await expectHeaderOrder(page, ['Alpha', 'Beta', 'Gamma'])
-
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
-    await syncLV(page)
-    await expect(page.locator('.alert.error')).not.toBeVisible({ timeout: 5000 })
-
-    await page.getByRole('link', { name: 'Reorder Roundtrip Test', exact: true }).click()
-    await syncLV(page)
-    await expectHeaderOrder(page, ['Alpha', 'Beta', 'Gamma'])
   })
 
   // The two halves of a drag have to be told apart on sight, and the one under

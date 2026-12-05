@@ -142,42 +142,33 @@ test.describe('Live preview sandbox', () => {
 
   // morphdom's loader would hand itself to the site's module loader and leave
   // its global unset, and the preview would stop following the form. The
-  // loaders mark the page if anything is handed to them.
-  for (const [name, loader] of [
-    [
-      'an AMD loader',
-      () => {
-        window.define = function () {
-          document.documentElement.dataset.loaderUsed = 'define'
-        }
-        window.define.amd = {}
+  // loaders mark the page if anything is handed to them. A site has both
+  // here: morphdom's wrapper tries CommonJS before AMD, so the page is marked
+  // if either is left in reach of it.
+  test('a site with an AMD loader and CommonJS globals still has its preview updated', async ({ page }) => {
+    const errors = watchErrors(page)
+    await page.addInitScript(() => {
+      if (location.pathname.startsWith('/admin')) return
+      window.define = function () {
+        document.documentElement.dataset.loaderUsed = 'define'
       }
-    ],
-    [
-      'CommonJS globals',
-      () => {
-        window.exports = {}
-        window.module = {
-          set exports(_value) {
-            document.documentElement.dataset.loaderUsed = 'module'
-          }
+      window.define.amd = {}
+      window.exports = {}
+      window.module = {
+        set exports(_value) {
+          document.documentElement.dataset.loaderUsed = 'module'
         }
       }
-    ]
-  ]) {
-    test(`a site with ${name} still has its preview updated`, async ({ page }) => {
-      const errors = watchErrors(page)
-      await page.addInitScript(`if (!location.pathname.startsWith('/admin')) (${loader})()`)
-      await openPreview(page, 'Sandbox Loader')
-
-      const preview = getPreviewFrame(page)
-      await page.locator('.header-block textarea').fill('Loader Header')
-      await syncLV(page)
-      await expect(preview.locator('header[b-tpl="styled-header"] h1')).toContainText('Loader Header')
-      await expect(preview.locator('html')).not.toHaveAttribute('data-loader-used')
-      expect(errors).toEqual([])
     })
-  }
+    await openPreview(page, 'Sandbox Loader')
+
+    const preview = getPreviewFrame(page)
+    await page.locator('.header-block textarea').fill('Loader Header')
+    await syncLV(page)
+    await expect(preview.locator('header[b-tpl="styled-header"] h1')).toContainText('Loader Header')
+    await expect(preview.locator('html')).not.toHaveAttribute('data-loader-used')
+    expect(errors).toEqual([])
+  })
 
   test('the standalone preview has no opener and keeps updating', async ({ page }) => {
     const errors = watchErrors(page)
@@ -312,29 +303,29 @@ test.describe('Live preview sandbox', () => {
   // spec the name also hides what `window` inherits from EventTarget; Chromium
   // keeps those, so the `addEventListener` case here is `document`'s.) The
   // client starts and patches anyway.
-  for (const name of ['querySelector', 'createElement', 'createRange', 'addEventListener']) {
-    test(`an element named ${name} in the content keeps the preview updating`, async ({ page }) => {
-      const clientErrors = []
-      page.on('pageerror', error => {
-        if (/__livepreview\/client-/.test(error.stack || '')) clientErrors.push(error.message)
-      })
-      await beforeClient(
-        page,
-        name => {
+  test('elements named after the document members the client uses keep the preview updating', async ({ page }) => {
+    const clientErrors = []
+    page.on('pageerror', error => {
+      if (/__livepreview\/client-/.test(error.stack || '')) clientErrors.push(error.message)
+    })
+    await beforeClient(
+      page,
+      names => {
+        for (const name of names) {
           const image = document.createElement('img')
           image.name = name
           document.body.prepend(image)
-        },
-        name
-      )
-      await openPreview(page, `Sandbox Named ${name}`)
+        }
+      },
+      ['querySelector', 'createElement', 'createRange', 'addEventListener']
+    )
+    await openPreview(page, 'Sandbox Named')
 
-      const preview = getPreviewFrame(page)
-      await page.locator('.header-block textarea').fill(`Named ${name}`)
-      await syncLV(page)
-      await expect(preview.locator('header[b-tpl="styled-header"] h1')).toContainText(`Named ${name}`)
-      await expect(page.locator('.live-preview-notice')).toBeEmpty()
-      expect(clientErrors).toEqual([])
-    })
-  }
+    const preview = getPreviewFrame(page)
+    await page.locator('.header-block textarea').fill('Named elements')
+    await syncLV(page)
+    await expect(preview.locator('header[b-tpl="styled-header"] h1')).toContainText('Named elements')
+    await expect(page.locator('.live-preview-notice')).toBeEmpty()
+    expect(clientErrors).toEqual([])
+  })
 })
