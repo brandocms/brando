@@ -606,6 +606,26 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
       assert Floki.text(value) =~ @secret
     end
 
+    # The entry's own field goes to the form (`put_changeset/2`), a row's
+    # to its subform (EntriesInputSubformRowsTest)
+    test "\"Clear all\" empties the list, and the save keeps the other fields", %{conn: conn} = c do
+      put_test_env(:authorization_mode, :legacy)
+      view = open(conn, c.article)
+      change(view, put_in(params(view), ["article", "title"], "Cleared"))
+      view |> element("#article_related_entries-field-wrapper button[phx-click='clear_all']") |> render_click()
+
+      refute field_html(view) =~ @secret
+      assert params(view)["article"]["title"] == "Cleared"
+      save(view)
+      assert saved_title(c.article, "Cleared") == "Cleared"
+      assert saved_links(c.article) == []
+
+      reopened = open(conn, c.article)
+      refute field_html(reopened) =~ @listed
+      assert params(reopened)["article"]["title"] == "Cleared"
+      assert params(reopened)["article"]["slug"] == "linked"
+    end
+
     # Nothing it shows depends on what may be read: a change of permissions
     # (any account written, a language switched) reads none of it again
     test "a change of permissions reads none of the entries again", %{conn: conn} = c do

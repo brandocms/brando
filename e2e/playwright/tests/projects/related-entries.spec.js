@@ -89,7 +89,7 @@ test('related entries are selected, saved and removed without losing other field
   }
 
   // "Clear all" and a save of the empty list are in
-  // entries_input_subform_rows_test.exs.
+  // entries_input_masking_test.exs.
 
   // A row can still be sliding closed when Save serializes the form.
   await page.emulateMedia({ reducedMotion: 'no-preference' })

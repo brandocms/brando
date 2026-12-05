@@ -12,6 +12,14 @@ const waitForCopy = async (page, schema, id, predicate) => {
   await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at')
 }
 
+const restore = async page => {
+  await page.reload()
+  await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
+  await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+  await expect(page.getByTestId('draft-panel')).toHaveCount(0)
+  await syncLV(page)
+}
+
 const createPage = async (page, title) => {
   await page.goto('/admin/pages/create')
   await syncLV(page)
@@ -127,5 +135,47 @@ test.describe('Media in entry recovery copies', () => {
     expect((await mediaState(page, 'page', id)).drafts).toHaveLength(0)
   })
 
-
+  // The image variable's upload is in page-vars-upload.spec.js
+  test('entry-level file and video variables recover and persist', async ({ page }) => {
+    const title = 'Recovered entry media variables'
+    const types = ['file', 'video']
+    await createPage(page, title)
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+    for (const [index, type] of types.entries()) {
+      await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+      const entry = page.locator('.subform-entry').nth(index)
+      await entry.locator('.variable-header').click()
+      await entry.locator('.field-wrapper:has-text("Type") .button-edit').click()
+      await entry.getByRole('button', { name: type[0].toUpperCase() + type.slice(1), exact: true }).click()
+      await syncLV(page)
+      await expect(entry.locator('input[name$="[type]"]')).toHaveValue(type)
+      await entry.getByLabel('Key', { exact: true }).fill(`recovery_${type}`)
+      await entry.getByLabel('Key', { exact: true }).blur()
+      await syncLV(page)
+      const field = entry.locator('.media-field[id$="-media"]')
+      if (type === 'video') {
+        await field.getByRole('button', { name: 'Select video', exact: true }).click()
+        await page.locator('.video-picker__video', { hasText: 'Test Video' }).first().click()
+        await expect(page.locator('#video-picker')).toBeHidden()
+        await expect(field).toContainText('Test Video')
+      } else {
+        await field.locator('input[type="file"]').setInputFiles('./fixtures/test.pdf')
+      }
+      await expect(field).toHaveAttribute('data-asset-id', /\d+/, { timeout: 30000 })
+    }
+    await waitForCopy(page, 'page', 'new', copy => types.every(type =>
+      copy.main.vars?.find(variable => variable.key === `recovery_${type}`)?.[`${type}_id`]))
+    const counts = (await mediaState(page, 'page')).counts
+    await restore(page)
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+    for (const [index] of types.entries()) {
+      const entry = page.locator('.subform-entry').nth(index)
+      if (!(await entry.getByLabel('Key', { exact: true }).isVisible())) await entry.locator('.variable-header').click()
+      await expect(entry.locator('.media-field[id$="-media"]')).toHaveAttribute('data-asset-id', /\d+/)
+    }
+    const id = await savePage(page, title)
+    const state = await mediaState(page, 'page', id)
+    for (const type of types) expect(state.entry.vars.find(variable => variable.key === `recovery_${type}`)[`${type}_id`]).toBeTruthy()
+    expect(state.counts).toEqual(counts)
+  })
 })

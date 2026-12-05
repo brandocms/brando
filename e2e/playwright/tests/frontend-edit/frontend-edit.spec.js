@@ -498,11 +498,19 @@ test.describe('page content standing in for the configuration', () => {
     await startEditing(page)
   }
 
+  // Every case reports: each is a step of its own, its checks are soft, and
+  // a case that throws fails softly, so the next one still runs.
+  async function eachCase(cases, run) {
+    for (const [name, value] of cases) {
+      await test.step(name, () => run(name, value)).catch(error => expect.soft(error, name).toBeUndefined())
+    }
+  }
+
   // A name replaces the member the script is about to use. Without the check
   // it throws part-way or writes to the element, and the admin gets half an
   // overlay.
   test('the overlay does not start when a name replaces a member it uses', async ({ page }) => {
-    for (const [name, markup] of [
+    await eachCase([
       ['document addEventListener', '<img name="addEventListener">'],
       ['document body', '<img name="body">'],
       ['document cookie', '<img name="cookie">'],
@@ -510,7 +518,7 @@ test.describe('page content standing in for the configuration', () => {
       // Chromium, the browser here, keeps these under a name, so they are set
       ['window addEventListener, as a browser following the spec would', '<script>window.addEventListener = {}</script>'],
       ['window removeEventListener, as a browser following the spec would', '<script>window.removeEventListener = {}</script>']
-    ]) {
+    ], async (name, markup) => {
       await restartEditing(page)
       await rewritePage(page, body => body.replace('<main id="content">', `<main id="content">${markup}`))
       const served = page.waitForResponse(/\/\/[^/]+\/frontend-edit$/)
@@ -518,7 +526,7 @@ test.describe('page content standing in for the configuration', () => {
       expect.soft(await (await served).text(), name).toContain(markup)
 
       await expect.soft(page.locator('brando-frontend-edit'), name).toHaveCount(0)
-    }
+    })
   })
 
   test('a name stops the overlay outside edit mode too, leaving no button', async ({ page }) => {
@@ -565,7 +573,7 @@ test.describe('page content standing in for the configuration', () => {
   // and edits in the sidebar would not reach the page until a reload. The
   // loaders mark the page if anything is handed to them.
   test('a site with a module loader still has its edits patched into the page', async ({ page }) => {
-    for (const [name, transform] of [
+    await eachCase([
       [
         'an AMD loader',
         body => body.replace('</head>', `<script>
@@ -581,7 +589,7 @@ test.describe('page content standing in for the configuration', () => {
         </script></head>`)
       ],
       ['elements named exports and module', body => body.replace('<main id="content">', '<main id="content"><img name="exports"><img name="module">')]
-    ]) {
+    ], async (name, transform) => {
       await restartEditing(page)
       await rewritePage(page, transform)
       await page.reload()
@@ -598,7 +606,7 @@ test.describe('page content standing in for the configuration', () => {
       await expect.soft(headline(page, `Patched beside ${name}`), name).toBeVisible({ timeout: 10000 })
       expect.soft(await page.evaluate(() => window.__notReloaded), name).toBe(true)
       expect.soft(await page.evaluate(() => document.documentElement.dataset.loaderUsed), name).toBeUndefined()
-    }
+    })
   })
 
   test('a name the scripts do not use leaves the overlay working', async ({ page }) => {
@@ -612,12 +620,12 @@ test.describe('page content standing in for the configuration', () => {
   })
 
   test('the sidebar refuses an editor address that is not its own', async ({ page }) => {
-    for (const [name, editorUrl] of [
+    await eachCase([
       ['a script address', `javascript:parent.document.title='${RAN}';void 0//`],
       ['another origin', 'https://example.com/admin/frontend-edit'],
       ['an address without a scheme on another origin', '//example.com/admin/frontend-edit'],
       ['another admin path', '/admin/users']
-    ]) {
+    ], async (name, editorUrl) => {
       await restartEditing(page)
       await rewritePage(page, body => body.replace(/"editorUrl":"[^"]*"/, `"editorUrl":${JSON.stringify(editorUrl)}`))
       const served = page.waitForResponse(/\/\/[^/]+\/frontend-edit$/)
@@ -628,6 +636,6 @@ test.describe('page content standing in for the configuration', () => {
       await headline(page, 'Welcome to the page').click()
       await expect.soft(iframe(page), name).toHaveCount(0)
       expect.soft(await page.title(), name).not.toBe(RAN)
-    }
+    })
   })
 })

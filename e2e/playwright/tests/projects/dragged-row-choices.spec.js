@@ -76,9 +76,12 @@ test('a dragged row and the rows it passes show their choice, while held and aft
 
 test('dragged rows show their choice after a failed save, and a save keeps them', async ({ page }) => {
   const url = await openClient(page, 'dragged-choices-failed-save')
+  const saveState = page.locator('.draft-save-state').first()
 
   await drag(page, rows, 2, 1)
   await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
+  // The drag alone marks the form changed
+  await expect(saveState).toHaveAttribute('data-state', 'dirty')
 
   // The name is required
   await page.getByLabel('Name', { exact: true }).fill('')
@@ -92,7 +95,6 @@ test('dragged rows show their choice after a failed save, and a save keeps them'
   await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
 
   // This form saves in place
-  const saveState = page.locator('.draft-save-state').first()
   await page.getByLabel('Name', { exact: true }).fill('Dragged choices')
   await syncLV(page)
   await page.getByTestId('submit').click()

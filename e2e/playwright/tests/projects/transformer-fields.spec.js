@@ -73,6 +73,29 @@ test('transformer translations survive unrelated edits, an immediate save and re
   await expect(field(second, 'description][no')).toHaveValue('Second beskrivelse')
 })
 
+test('simple transformer controls still save to their own row', async ({ page }) => {
+  const url = await createClient(page)
+  const first = rows(page).nth(0)
+  const second = rows(page).nth(1)
+  await first.getByRole('checkbox').focus()
+  await first.getByRole('checkbox').press('Space')
+  await second.getByRole('radio', { name: 'M', exact: true }).check()
+  await first.locator('[data-component=":select"]').getByRole('button', { name: 'Velg', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Exhibition', exact: true }).click()
+  await field(first, 'title').fill('Edited plain title')
+  await saveAndReload(page, url)
+  await expect(field(first, 'title')).toHaveValue('Edited plain title')
+  await expect(first.getByRole('checkbox')).toBeChecked()
+  await expect(second.getByRole('checkbox')).not.toBeChecked()
+  await expect(field(first, 'kind')).toHaveValue('exhibition')
+  await expect(field(second, 'kind')).toHaveValue('talk')
+  await expect(second.getByRole('radio', { name: 'M', exact: true })).toBeChecked()
+  await first.getByRole('checkbox').focus()
+  await first.getByRole('checkbox').press('Space')
+  await saveAndReload(page, url)
+  await expect(first.getByRole('checkbox')).not.toBeChecked()
+})
+
 test('transformer array selection survives a newer filter validation locking the form', async ({ page }) => {
   let hold = false
   const held = []
