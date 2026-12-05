@@ -101,6 +101,23 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     view |> render() |> Floki.parse_document!() |> Floki.find("#page_title") |> Floki.attribute("value")
   end
 
+  # A copy captured from the form, and ten older ones from other sessions,
+  # "Autumn campaign 1" to "10", a minute apart
+  defp eleven_copies(conn, user) do
+    view = mount(conn)
+    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+    [copy] = Drafts.list(identity(user))
+
+    for index <- 1..10 do
+      payload = put_in(copy.payload, ["main", "title"], "Autumn campaign #{index}")
+
+      {:ok, older} =
+        Drafts.write(identity(user), Ecto.UUID.generate(), 1, payload, copy.base_fingerprint, copy.schema_version)
+
+      older |> Ecto.Changeset.change(updated_at: DateTime.add(copy.updated_at, -index * 60, :second)) |> Repo.update!()
+    end
+  end
+
   test "identical copies are one choice, and discarding it leaves nothing to recover", %{conn: conn, current_user: user} do
     view = mount(conn)
     capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
@@ -128,18 +145,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
   end
 
   test "closing and reopening the copies keeps their capture times and order", %{conn: conn, current_user: user} do
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
-    [copy] = Drafts.list(identity(user))
-
-    for index <- 1..10 do
-      payload = put_in(copy.payload, ["main", "title"], "Autumn campaign #{index}")
-
-      {:ok, older} =
-        Drafts.write(identity(user), Ecto.UUID.generate(), 1, payload, copy.base_fingerprint, copy.schema_version)
-
-      older |> Ecto.Changeset.change(updated_at: DateTime.add(copy.updated_at, -index * 60, :second)) |> Repo.update!()
-    end
+    eleven_copies(conn, user)
 
     view = mount(conn)
     open_panel(view)
@@ -194,18 +200,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
   # every copy on offer, as "Continue without restoring" does
   test "restoring a copy settles the ones passed over instead of renewing the notice",
        %{conn: conn, current_user: user} do
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
-    [copy] = Drafts.list(identity(user))
-
-    for index <- 1..10 do
-      payload = put_in(copy.payload, ["main", "title"], "Autumn campaign #{index}")
-
-      {:ok, older} =
-        Drafts.write(identity(user), Ecto.UUID.generate(), 1, payload, copy.base_fingerprint, copy.schema_version)
-
-      older |> Ecto.Changeset.change(updated_at: DateTime.add(copy.updated_at, -index * 60, :second)) |> Repo.update!()
-    end
+    eleven_copies(conn, user)
 
     view = mount(conn)
     view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
