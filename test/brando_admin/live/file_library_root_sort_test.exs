@@ -129,9 +129,8 @@ defmodule BrandoAdmin.FileLibraryRootSortTest do
 
     # The browser asks first, in a destructive dialog, and a cancel sends
     # nothing (assets/image-picker-delete-cancel.spec.js cancels one)
-    view
-    |> element("button[phx-click=delete_unused][data-confirm]:not([data-confirm=''])[data-confirm-destructive][data-confirm-ok]")
-    |> render_click()
+    delete = "[phx-click=delete_unused][data-confirm]:not([data-confirm=''])[data-confirm-destructive][data-confirm-ok]"
+    view |> element(delete) |> render_click()
     render_async(view)
     assert Repo.get!(MediaFile, unused.id).deleted_at
     refute Repo.get!(MediaFile, used.id).deleted_at
