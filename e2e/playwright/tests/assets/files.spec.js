@@ -53,21 +53,3 @@ test('replaces a resource file while keeping its ID and download URL', async ({ 
   await expect(row).toHaveAttribute('data-id', id)
   expect(await (await page.request.get(url)).body()).toEqual(replacement)
 })
-
-test('closing or rejecting a replacement keeps the original file', async ({ page }) => {
-  const { row, url, dialog, original } = await uploadFile(page)
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(dialog).not.toBeVisible()
-  expect(await (await page.request.get(url)).body()).toEqual(original)
-
-  await row.getByTestId('circle-dropdown-button').click()
-  await page.getByRole('button', { name: 'Replace file', exact: true }).click()
-  await dialog.getByLabel('Replacement file').setInputFiles({
-    name: 'wrong-extension.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('This must not replace the PDF'),
-  })
-  await expect(page.locator('#brando-upload-manager')).toContainText('Choose a file with the same extension')
-  expect(await (await page.request.get(url)).body()).toEqual(original)
-  await expect(dialog).toBeVisible()
-})

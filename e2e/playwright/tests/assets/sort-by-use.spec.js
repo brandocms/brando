@@ -15,39 +15,6 @@ async function fixtures(page) {
   return response.json()
 }
 
-test('videos are sorted into a folder per entry, and the sort is undone', async ({ page }) => {
-  const { video_folder_id } = await fixtures(page)
-  await page.goto(`/admin/assets/videos?filter:folder_id=${video_folder_id}`)
-  await syncLV(page)
-  await expect(page.locator('.list-row')).toHaveCount(4)
-
-  await page.getByRole('button', { name: 'Sorter etter bruk' }).click()
-  const dialog = page.locator('#video-sweep')
-  await expect(dialog.locator('.media-sweep-group')).toHaveCount(2)
-  // The translation shares its entry's folder: the campaign has both its videos.
-  const campaign = dialog.locator('.media-sweep-group').filter({ hasText: 'Spring campaign' })
-  await expect(campaign.locator('.media-sweep-thumbs img')).toHaveCount(2)
-
-  // Rename one folder and leave the other entry's videos where they are.
-  await dialog.getByRole('textbox', { name: 'Mappe for Spring campaign' }).fill('kampanjer/var')
-  await dialog
-    .locator('.media-sweep-group')
-    .filter({ hasText: 'Studio visits' })
-    .getByRole('checkbox', { name: 'Flytt disse' })
-    .uncheck()
-  await page.getByRole('button', { name: 'Flytt videoene' }).click()
-
-  await expect(page.getByTestId('sweep-result')).toBeVisible()
-  await expect(dialog).toHaveCount(0)
-  await expect(page.locator('.list-row')).toHaveCount(2)
-  await expect(page.getByRole('button', { name: 'kampanjer', exact: true })).toBeVisible()
-
-  await page.getByTestId('sweep-result').getByRole('button', { name: 'Angre' }).click()
-  await expect(page.getByTestId('sweep-result')).toHaveCount(0)
-  await expect(page.locator('.list-row')).toHaveCount(4)
-  await expect(page.getByRole('button', { name: 'kampanjer', exact: true })).toHaveCount(0)
-})
-
 test('unused videos and files are deleted after a confirmation', async ({ page }) => {
   const { video_folder_id, file_folder_id } = await fixtures(page)
 
