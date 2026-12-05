@@ -124,7 +124,10 @@ test.describe('Live preview iframe script', () => {
     const errors = await load(page, '<main><p>old</p></main>')
 
     const reloaded = page.waitForEvent('framenavigated')
-    await push(page, 'reload', {})
+    // Deferred: a reload started inside the evaluate could end the call with a destroyed context
+    await page.evaluate(() => {
+      setTimeout(() => window.__lp.handlers.reload({}), 0)
+    })
     await reloaded
     expect(errors).toEqual([])
   })
