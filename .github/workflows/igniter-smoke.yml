@@ -115,18 +115,21 @@ jobs:
             sudo timeout 1m dpkg --configure -a || true
           done
           echo "::warning::Continuing with the runner image's packages"
-      # The consumer's third-party dependencies, built by an earlier passing
-      # run with the same bootstrap and source (tenancy modes share them). The
-      # script uses them only when the consumer's freshly resolved mix.lock is
-      # the one they were built from, and never caches Brando or the consumer.
-      # The key holds what else their builds depend on: the runner image, Erlang
-      # and Elixir. Restoring takes the newest entry with the prefix.
+      # The consumer's compiled third-party dependencies, from an earlier
+      # passing run with the same source (tenancy modes share them; the
+      # precompiled case takes none, see scripts/igniter_smoke.sh). The script
+      # uses them only when the consumer's freshly resolved mix.lock is the one
+      # they were built from, and never caches Brando or the consumer. The key
+      # holds what else their builds depend on: the runner image, Erlang and
+      # Elixir. Restoring takes the newest entry with the prefix.
       - name: Key the consumer's dependency cache
+        if: matrix.bootstrap == 'fresh'
         id: deps-key
         run: |
           echo "BRANDO_SMOKE_DEPS_CACHE=$RUNNER_TEMP/consumer-deps" >> "$GITHUB_ENV"
-          echo "prefix=igniter-consumer-deps-$ImageOS-$ImageVersion-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-${{ matrix.bootstrap }}-${{ matrix.source }}-" >> "$GITHUB_OUTPUT"
+          echo "prefix=igniter-consumer-deps-$ImageOS-$ImageVersion-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-${{ matrix.source }}-" >> "$GITHUB_OUTPUT"
       - name: Restore the consumer's dependencies
+        if: matrix.bootstrap == 'fresh'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BRANDO_SMOKE_DEPS_CACHE }}

@@ -9,8 +9,8 @@ set -euo pipefail
 #                        checkout, BrandoJS through Yalc. packaged: the Hex and npm
 #                        packages a release candidate would publish (see
 #                        scripts/igniter_smoke/packages.sh), with no checkout or Yalc.
-#   BRANDO_SMOKE_DEPS_CACHE  optional folder for the consumer's third-party dependencies
-#                        (see restore_deps below).
+#   BRANDO_SMOKE_DEPS_CACHE  optional folder for the consumer's compiled third-party
+#                        dependencies (fresh bootstrap only; see restore_deps below).
 : "${BRANDO_SMOKE_PGPORT:?Set BRANDO_SMOKE_PGPORT to a disposable PostgreSQL service}"
 smoke_mode="${1:-none}"
 case "$smoke_mode" in none|single|multi) ;; *) echo 'Expected none, single or multi' >&2; exit 2 ;; esac
@@ -56,8 +56,11 @@ phase() {
 # with the mix.lock of that run's first `mix deps.get`. A run whose first
 # `mix deps.get` resolves the same mix.lock starts from them; any other passing
 # run replaces them. Brando and the consumer always compile from scratch, and
-# Mix still recompiles a dependency whose configuration or Elixir changed.
+# Mix still recompiles a dependency whose configuration or Elixir changed. The
+# precompiled case compiles its dependencies without Igniter, then with it, and
+# from a cache Mix rebuilt every dependency at the second step: it takes none.
 deps_cache="${BRANDO_SMOKE_DEPS_CACHE:-}"
+if [[ "$smoke_bootstrap" == precompiled ]]; then deps_cache=''; fi
 deps_cache_used=''
 restore_deps() {
   cp mix.lock "$smoke_root/resolved.lock"
@@ -140,7 +143,6 @@ if [[ "$smoke_bootstrap" == precompiled ]]; then
   elixir "$framework_dir/scripts/igniter_smoke/customize.exs"
   elixir "$framework_dir/scripts/igniter_smoke/optional_dependency.exs" remove
   mix deps.get > "$smoke_root/logs/deps-without-igniter.log" 2>&1
-  restore_deps
   mix compile > "$smoke_root/logs/compile-without-igniter.log" 2>&1
   mix run --no-start -e 'false = Code.ensure_loaded?(Igniter); false = Mix.Brando.Igniter.Project.__mix_recompile__?()' > "$smoke_root/logs/check-without-igniter.log" 2>&1
   # Brando compiled there without its optional dependencies, Igniter, req_llm
@@ -156,7 +158,7 @@ if [[ "$smoke_bootstrap" == precompiled ]]; then
 fi
 phase 'Fetch dependencies'
 mix deps.get > "$smoke_root/logs/deps.log" 2>&1
-if [[ "$smoke_bootstrap" == fresh ]]; then restore_deps; fi
+restore_deps
 if [[ "$smoke_bootstrap" == precompiled ]]; then
   phase 'Compile dependencies with Igniter'
   mix deps.compile > "$smoke_root/logs/compile-with-igniter.log" 2>&1

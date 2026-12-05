@@ -41,6 +41,21 @@ back to its seeded copy (`<database>_seeded`), `config/dev.exs` gets
 `BRANDO_SMOKE_PHX_EBIN` optionally selects a compiled phx_new beam directory
 instead of the installed archive.
 
+The script prints each phase as it starts and writes the seconds each took to
+`logs/phases.log`, which a passing run prints at the end. Nearly all of a run
+is compiling: the third-party dependencies once, and Brando three times (for
+the dry run, after the installer adds its configuration and `lazy_html`, and
+again after `brando.install.secrets` changes `config :brando`, because Mix
+recompiles a path dependency in full when its own configuration changes).
+
+`BRANDO_SMOKE_DEPS_CACHE` optionally names a folder for the consumer's
+compiled third-party dependencies: a passing run stores `deps/`, their builds
+(`_build/dev/lib` without Brando and the consumer) and the `mix.lock` of its
+first `mix deps.get` there, and a later run whose first `mix deps.get`
+resolves the same `mix.lock` starts from them. Brando and the consumer always
+compile from scratch. The precompiled case ignores the folder. CI keeps it in
+the Actions cache, keyed on the runner image, Erlang, Elixir and the source.
+
 The consumer has no `req_llm`, Brando's optional AI dependency, which the
 installer adds only with `--ai`: the script checks that AI is unavailable,
 and everything after runs that way. phx.new lists lazy_html, which Brando
