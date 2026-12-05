@@ -22,6 +22,13 @@ async function expectRows(page, expected) {
   }
 }
 
+// How many rows the form posts: the copy that follows the pointer is in the
+// form too, and must post none of the held row's inputs
+const postedRows = page => rows(page).first().evaluate(row => {
+  const sort = row.querySelector(':scope > [data-sort-input]')
+  return new FormData(sort.form).getAll(sort.name).length
+})
+
 async function openClient(page, slug) {
   const response = await page.request.post('/__e2e/db/factory', {
     data: {
@@ -49,7 +56,8 @@ test('a dragged row and the rows it passes show their choice, while held and aft
   await drag(page, rows, 2, 0, {
     held: async () => {
       await expect(title(held(page))).toHaveValue('Third')
-      await expect(chosen(held(page))).toHaveAccessibleName('Published')
+      await expectRows(page, [['Third', 'Published'], ['First', 'Draft'], ['Second', 'Draft']])
+      expect(await postedRows(page)).toBe(3)
     },
   })
   await expectRows(page, [['Third', 'Published'], ['First', 'Draft'], ['Second', 'Draft']])
@@ -58,7 +66,7 @@ test('a dragged row and the rows it passes show their choice, while held and aft
   await drag(page, rows, 0, 2, {
     held: async () => {
       await expect(title(held(page))).toHaveValue('Third')
-      await expect(chosen(held(page))).toHaveAccessibleName('Published')
+      await expectRows(page, [['First', 'Draft'], ['Second', 'Draft'], ['Third', 'Published']])
     },
   })
   await expectRows(page, [['First', 'Draft'], ['Second', 'Draft'], ['Third', 'Published']])
