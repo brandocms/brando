@@ -22,24 +22,6 @@ async function openModuleTab(page, name) {
   await syncLV(page)
 }
 
-// Var chips expose their actions only on hover: `.var-chip-actions` is
-// `opacity: 0; pointer-events: none` until `.var-chip:hover`. If :hover is not
-// active at the instant of the click, the click passes straight through to the
-// chip body and nothing happens — silently, with no error. So verify the
-// outcome and retry, checking first each round so a click that did land is
-// never repeated (re-running a duplicate would create theme_copy_copy).
-async function clickVarChipAction(page, label, outcome) {
-  const button = page.getByRole('button', { name: label, exact: true })
-  const chip = page.locator('.var-chip').filter({ has: button })
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (await outcome().then(() => true, () => false)) return
-    await chip.hover()
-    await button.click().catch(() => {})
-    await page.waitForTimeout(400)
-  }
-  await outcome()
-}
-
 // Click a line, not the editor box: the page has more than one CodeMirror
 // (the SVG field is one too), and a click in the empty area below a short
 // document leaves focus on <body>, so the typed replacement goes nowhere.
@@ -105,117 +87,8 @@ test('create a simple text module', async ({ page }) => {
 // gets an input in the block editor, because those regions are stripped before
 // the code is split into slots. The editor says so instead of staying silent.
 // The ref-in-conditional lint: var_label_translations_test.exs
-
-test('create, edit, duplicate, persist and delete refs and vars', async ({ page }) => {
-  await openNewModule(page)
-
-  await openModuleTab(page, 'Variables')
-  await page.getByRole('button', { name: 'Add variable' }).click()
-  await page
-    .getByRole('button', { name: 'Select A choice from predefined options' })
-    .click()
-
-  let varModal = page.locator('#module-default-var-0')
-  await expect(varModal).toBeVisible()
-  await varModal.getByLabel('Key', { exact: true }).fill('theme')
-  await varModal.getByRole('textbox', { name: 'Label (English)', exact: true }).fill('Theme')
-  await varModal.getByRole('tab', { name: 'Choices', exact: true }).click()
-  await varModal.getByRole('button', { name: 'Add option' }).click()
-  await varModal
-    .locator('input[name*="[options]"][name$="[label][en]"]')
-    .filter({ visible: true })
-    .fill('Dark')
-  await varModal
-    .locator('input[name*="[options]"][name$="[value]"]')
-    .filter({ visible: true })
-    .fill('dark')
-  await varModal.getByRole('button', { name: 'Done' }).click()
-
-  await clickVarChipAction(page, 'Duplicate variable theme', async () => {
-    await expect(
-      page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })
-    ).toHaveCount(1, { timeout: 2000 })
-  })
-  varModal = page.locator('#module-default-var-0')
-  await varModal.getByRole('tab', { name: 'Definition', exact: true }).click()
-  await expect(varModal.getByLabel('Key', { exact: true })).toHaveValue('theme_copy')
-  await varModal.getByRole('tab', { name: 'Choices', exact: true }).click()
-  await expect(
-    varModal.locator('input[name*="[options]"][name$="[label][en]"]').filter({ visible: true })
-  ).toHaveValue('Dark')
-  await expect(
-    varModal.locator('input[name*="[options]"][name$="[value]"]').filter({ visible: true })
-  ).toHaveValue('dark')
-  await varModal.getByRole('button', { name: 'Done' }).click()
-
-  await openModuleTab(page, 'References')
-  await page.getByRole('button', { name: 'Add reference' }).click()
-  await page.getByRole('button', { name: 'Text Rich, editable body content' }).click()
-
-  let refModal = page.locator('#module-default-ref-0')
-  await expect(refModal).toBeVisible()
-  await refModal.getByLabel('Template name').fill('intro_text')
-  await refModal.getByLabel('Editor description').fill('Editable introduction')
-  await refModal.getByRole('textbox', { name: 'Default text and preview', exact: true }).fill('Intro text')
-  await refModal.getByRole('button', { name: 'Done' }).click()
-
-  await page.getByRole('button', { name: 'Duplicate reference intro_text' }).click()
-  refModal = page.locator('#module-default-ref-0')
-  await expect(refModal.getByLabel('Template name')).toHaveValue('intro_text_copy')
-  await expect(refModal.getByLabel('Editor description')).toHaveValue('Editable introduction')
-  await expect(refModal.getByRole('textbox', { name: 'Default text and preview', exact: true })).toHaveText('Intro text')
-  await refModal.getByRole('button', { name: 'Done' }).click()
-
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/config/content/modules')
-  await page.getByRole('link', { name: 'New module' }).click()
-  await syncLV(page)
-
-  await openModuleTab(page, 'Variables')
-  await expect(page.getByRole('button', { name: 'Edit variable theme', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })).toBeVisible()
-  await openModuleTab(page, 'References')
-  await expect(page.getByRole('button', { name: 'Edit reference intro_text', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toBeVisible()
-
-  // Each delete asks first, in the admin's dialog
-  await openModuleTab(page, 'Variables')
-  const deleteVar = page.getByRole('dialog', { name: 'Delete variable theme_copy?' })
-  await clickVarChipAction(page, 'Delete variable theme_copy', async () => {
-    await expect(deleteVar).toBeVisible({ timeout: 2000 })
-  })
-  await deleteVar.getByRole('button', { name: 'Delete variable', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })).toHaveCount(0)
-  await openModuleTab(page, 'References')
-  await page.getByRole('button', { name: 'Delete reference intro_text_copy', exact: true }).click()
-  await page
-    .getByRole('dialog', { name: 'Delete reference intro_text_copy?' })
-    .getByRole('button', { name: 'Delete reference', exact: true })
-    .click()
-  await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toHaveCount(0)
-
-  // Removing a reference or a variable migrates every block using this module,
-  // so the save is held until it is confirmed — and the dialog names exactly
-  // what is about to be orphaned. See issue #2642.
-  await page.getByTestId('submit').click()
-  const destructiveModal = page.locator('#module-destructive-modal')
-  await expect(destructiveModal).toBeVisible()
-  await expect(destructiveModal).toContainText('intro_text_copy')
-  await expect(destructiveModal).toContainText('theme_copy')
-  await expect(page).toHaveURL(/\/admin\/config\/content\/modules\/update\/\d+$/)
-
-  await destructiveModal.getByRole('button', { name: 'Save anyway' }).click()
-  await expect(page).toHaveURL('/admin/config/content/modules')
-  await page.getByRole('link', { name: 'New module' }).click()
-  await syncLV(page)
-
-  await openModuleTab(page, 'Variables')
-  await expect(page.getByRole('button', { name: 'Edit variable theme', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit variable theme_copy', exact: true })).toHaveCount(0)
-  await openModuleTab(page, 'References')
-  await expect(page.getByRole('button', { name: 'Edit reference intro_text', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toHaveCount(0)
-})
+// Creating, duplicating, saving and deleting vars and refs:
+// module_editor_live_test.exs
 
 // A module that pages use can't go to the trash: the seeded Index pages use
 // Example module, so its Delete names them, linked, and offers only OK (#3882).
