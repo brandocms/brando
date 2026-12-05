@@ -12,7 +12,7 @@ defmodule Mix.Brando.Igniter.AIDependencyTest do
 
   defp installed_version, do: Application.spec(:brando, :vsn) |> to_string()
 
-  # As mix igniter.upgrade brando runs it (see upgrade_test.exs).
+  # As mix igniter.upgrade brando runs it (see upgrade_versions_test.exs).
   defp upgrade(igniter, from) do
     %{
       igniter
