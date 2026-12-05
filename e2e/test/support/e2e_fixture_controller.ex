@@ -3438,6 +3438,112 @@ defmodule E2EFixtureController do
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
   end
 
+  # Media as an upload leaves it once processed, for specs whose subject is
+  # not the upload. "files" names files in playwright/fixtures, and "type"
+  # what each becomes: a processed image (every size a copy of the file), an
+  # image in one gallery, a video record with no file, or a file in the file
+  # library. With "entry" (`{"schema", "id"}`), the asset field the config
+  # target names takes the image, the video or the gallery.
+  def seeded_media(conn, %{"type" => type, "config_target" => target, "files" => names} = params) do
+    allow_sandbox(conn)
+    user = get_admin_user()
+    assets = Enum.map(names, &seed_asset(type, target, &1, user))
+    asset = if type == "gallery", do: seed_gallery(target, assets), else: hd(assets)
+
+    with %{"schema" => schema, "id" => id} <- params["entry"] do
+      [_type, _schema, field] = String.split(target, ":")
+      module = Brando.Assets.ConfigTarget.schema_module!(schema)
+
+      module
+      |> Brando.Repo.get!(id)
+      |> Ecto.Changeset.change(%{String.to_existing_atom(field <> "_id") => asset.id})
+      |> Brando.Repo.update!()
+    end
+
+    json(conn, %{id: asset.id, assets: Enum.map(assets, &seeded_json/1)})
+  end
+
+  defp seed_asset(type, target, name, _user) when type in ["image", "gallery"] do
+    {cfg, resolved_target} = Brando.Uploads.resolve_image_config(target)
+    source = Path.expand("../../playwright/fixtures/#{name}", __DIR__)
+    file = "e2e-seeded-#{System.unique_integer([:positive])}#{Path.extname(name)}"
+
+    copy = fn folders ->
+      relative = Path.join([cfg.upload_path | folders] ++ [file])
+      path = Path.join(Brando.config(:media_path), relative)
+      File.mkdir_p!(Path.dirname(path))
+      File.cp!(source, path)
+      relative
+    end
+
+    {:ok, image} = Image.open(source)
+
+    Brando.Repo.insert!(%Brando.Images.Image{
+      path: copy.([]),
+      sizes: Map.new(Map.keys(cfg.sizes), &{&1, copy.([&1])}),
+      width: Image.width(image),
+      height: Image.height(image),
+      formats: [:jpg],
+      status: :processed,
+      config_target: resolved_target
+    })
+  end
+
+  defp seed_asset("video", target, name, _user) do
+    {_cfg, resolved_target} = Brando.Uploads.resolve_video_config(target)
+
+    Brando.Repo.insert!(%Brando.Videos.Video{
+      type: :external_file,
+      title: name,
+      source_url: "https://example.com/#{name}",
+      status: :ready,
+      config_target: resolved_target
+    })
+  end
+
+  defp seed_asset("file", target, name, user) do
+    {cfg, resolved_target} = Brando.Uploads.resolve_file_config(target)
+    filename = "e2e-seeded-#{System.unique_integer([:positive])}-#{name}"
+    path = Path.join([Brando.config(:media_path), cfg.upload_path, filename])
+    File.mkdir_p!(Path.dirname(path))
+    File.cp!(Path.expand("../../playwright/fixtures/#{name}", __DIR__), path)
+
+    {:ok, file} =
+      Brando.Files.create_file(
+        %{
+          filename: filename,
+          title: filename,
+          filesize: File.stat!(path).size,
+          mime_type: MIME.from_path(name),
+          config_target: resolved_target
+        },
+        user
+      )
+
+    file
+  end
+
+  defp seed_gallery(target, images) do
+    Brando.Repo.insert!(%Brando.Galleries.Gallery{
+      config_target: target,
+      gallery_objects:
+        images
+        |> Enum.with_index()
+        |> Enum.map(fn {image, sequence} -> %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence} end)
+    })
+  end
+
+  defp seeded_json(%Brando.Images.Image{} = image) do
+    image
+    |> Map.take([:id, :path, :width, :height, :config_target])
+    |> Map.put(:url, Brando.Utils.media_url(image.path))
+  end
+
+  defp seeded_json(%Brando.Files.File{} = file),
+    do: %{id: file.id, filename: file.filename, url: Brando.Utils.media_url(file)}
+
+  defp seeded_json(asset), do: %{id: asset.id}
+
   def alt_text_image(conn, _params) do
     [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)

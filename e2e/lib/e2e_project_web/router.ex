@@ -82,6 +82,7 @@ defmodule E2eProjectWeb.Router do
       get "/bunny/tus/:id", E2EFakeBunnyTusController, :show
       patch "/bunny/tus/:id", E2EFakeBunnyTusController, :update
       post "/bunny/webhook", E2EFakeBunnyTusController, :webhook
+      post "/seeded-media", E2EFixtureController, :seeded_media
     end
   end
 
