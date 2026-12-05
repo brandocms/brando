@@ -670,8 +670,9 @@ jobs:
           path: |
             brando/e2e/deps
             brando/e2e/_build
-          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ github.sha }}
+          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-${{ github.sha }}
           restore-keys: |
+            e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-
       - name: Install Elixir dependencies
@@ -884,15 +885,32 @@ jobs:
       # A pull request saves none: e2e_build seeds the cache on main.
       - name: Restore E2E dependencies and build
         if: steps.changes.outputs.needed == 'true'
+        id: e2e-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             brando/e2e/deps
             brando/e2e/_build
-          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ github.sha }}
+          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-${{ github.sha }}
           restore-keys: |
+            e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-
+
+      # Mix rebuilds the modules that read Brando's mix.exs at compile time
+      # (16 in Brando, and 31 in the application that use them) when that
+      # file is newer than the build, and the checkout dates it now. When the
+      # restored build was compiled from the same mix.exs (its hash is in the
+      # key), date it back.
+      - name: Keep the restored build of an unchanged mix.exs
+        if: steps.changes.outputs.needed == 'true'
+        env:
+          MATCHED_KEY: ${{ steps.e2e-cache.outputs.cache-matched-key }}
+          MIX_EXS_HASH: ${{ hashFiles('brando/mix.exs') }}
+        run: |
+          case "$MATCHED_KEY" in
+            *"-$MIX_EXS_HASH-"*) touch -d @0 brando/mix.exs ;;
+          esac
 
       - name: Install Elixir dependencies
         if: steps.changes.outputs.needed == 'true'
@@ -902,9 +920,7 @@ jobs:
       - name: Compile E2E application
         if: steps.changes.outputs.needed == 'true'
         working-directory: brando/e2e
-        run: |
-          source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
-          echo "TEMPORARY: recompiled brando modules"; find _build/e2e/lib/brando/ebin -name '*.beam' -newer mix.lock | sort
+        run: source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
 
       # The backend links BrandoJS from this checkout and builds it from
       # source. The first shard's Vite component tests need the same
@@ -952,16 +968,8 @@ jobs:
 
       - name: Install Chromium's system packages
         if: steps.changes.outputs.needed == 'true'
-        id: chromium-packages
         timeout-minutes: 3
         run: brando/.github/scripts/install-chromium-packages.sh brando/e2e/playwright "$RUNNER_TEMP/chromium-debs"
-
-      - name: TEMPORARY save Chromium's system packages
-        if: steps.chromium-packages.outputs.downloaded == 'true' && matrix.suite == 'legacy-1'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/chromium-debs
-          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Run fast rich-text and block input regressions
         if: steps.changes.outputs.needed == 'true' && matrix.suite == 'legacy-1'
