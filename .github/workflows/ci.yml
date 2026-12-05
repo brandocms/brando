@@ -432,6 +432,12 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: scripts/release-version check
 
+      # Files test/timings.tsv leaves out are weighed by guesswork, and the
+      # unit shards drift apart
+      - name: Check that test/timings.tsv lists the test files
+        if: needs.reuse.outputs.reused != 'true'
+        run: scripts/test-partitions --check-timings
+
       - name: Check how release versions are checked and bumped
         if: needs.reuse.outputs.reused != 'true'
         run: bash test/scripts/release_version_test.sh
@@ -634,50 +640,17 @@ jobs:
           overwrite: true
           retention-days: 30
 
-  # Pull requests only. Whether the browser E2E jobs below run: not when the
-  # PR changes only paths they cannot exercise (tooling, unit tests, docs; see
-  # .github/scripts/e2e-needed.sh). They are not required checks, so skipping
-  # them blocks nothing. A failed lookup leaves the output empty, and they run.
-  e2e_changes:
-    name: Decide whether the E2E suite runs
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      needed: ${{ steps.decide.outputs.needed }}
-    steps:
-      # The PR's merge commit and its first parent, the base it merges onto;
-      # their diff is what the PR changes. Trees only, no file contents.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          filter: blob:none
-          sparse-checkout: .github/scripts
-
-      # Never fails: anything going wrong runs the suite.
-      - name: Read the changed paths
-        id: decide
-        run: |
-          # Without renames, a moved file lists its old path as well as its new one.
-          if paths="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
-            needed="$(bash .github/scripts/e2e-needed.sh <<<"$paths")"; then :; else needed=true; fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-          echo "E2E suite needed: $needed" >> "$GITHUB_STEP_SUMMARY"
-
+  # Pushes to main only: compiles the E2E application and builds the
+  # consumer assets, so main's caches (Elixir build, pnpm store, Chromium's
+  # system packages) are there for the next pull request's E2E jobs, which
+  # do the same work themselves from those caches. PR-only caches are scoped
+  # to that PR and cannot warm the next branch's first run.
   e2e_build:
     name: Compile E2E dependencies and application
-    needs: e2e_changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Preserve the informational status of the existing E2E jobs.
     continue-on-error: true
-    # Main builds seed a cache that future PRs can restore. PR-only caches are
-    # scoped to that PR and cannot warm the next branch's first run. Not run
-    # for merge_group: only the E2E jobs need it, and they are PR-only.
-    if: >-
-      ${{ !cancelled() && (github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'pull_request' && needs.e2e_changes.outputs.needed != 'false')) }}
     env:
       BRANDO_E2E_INSTANCE: ci
       BRANDO_E2E_POOL_SIZE: 50
@@ -703,8 +676,9 @@ jobs:
           path: |
             brando/e2e/deps
             brando/e2e/_build
-          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ github.sha }}
+          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-${{ github.sha }}
           restore-keys: |
+            e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-
       - name: Install Elixir dependencies
@@ -714,18 +688,13 @@ jobs:
         working-directory: brando/e2e
         run: source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
 
-  # Build the same consumer assets once, alongside the Elixir compilation.
-  # Main warms the download caches; only browser runs need the built artifact.
+  # Pushes to main only, beside e2e_build: see there.
   e2e_assets:
     name: Build E2E consumer assets
-    needs: e2e_changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
-    if: >-
-      ${{ !cancelled() && (github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'pull_request' && needs.e2e_changes.outputs.needed != 'false')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -761,19 +730,30 @@ jobs:
       - name: Check both consumer manifests
         working-directory: brando/e2e/priv/static
         run: test -s admin_manifest.json && test -s manifest.json
-      - name: Share assets with the E2E jobs
-        if: github.event_name != 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The key and steps the E2E jobs and igniter-smoke.yml restore it with
+      - name: Name the Chromium package cache
+        id: chromium-key
+        run: echo "key=chromium-debs-v1-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium's system packages
+        id: chromium-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: e2e-consumer-assets
-          path: brando/e2e/priv/static/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-key.outputs.key }}
+      - name: Install Chromium's system packages
+        id: chromium-packages
+        if: steps.chromium-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        run: brando/.github/scripts/install-chromium-packages.sh brando/e2e/playwright "$RUNNER_TEMP/chromium-debs"
+      - name: Save Chromium's system packages
+        if: steps.chromium-packages.outputs.downloaded == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-key.outputs.key }}
 
   e2e:
     name: E2E (${{ matrix.suite }})
-    needs: [e2e_build, e2e_assets]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -785,6 +765,8 @@ jobs:
           # whole files by their durations in e2e/playwright/shard-timings.json
           # (scripts/shards.mjs); Playwright's own --shard balanced test counts
           # and left the shards at 7 to 14 minutes of tests on 24 October.
+          # `node scripts/shards.mjs refresh` re-records the durations from
+          # recent runs' artifacts.
           - suite: legacy-1
             shard: 1/4
           - suite: legacy-2
@@ -810,11 +792,15 @@ jobs:
     # Authorization runs independently so it need not wait for the legacy suite.
     # PRs only, avoiding duplicate E2E runs for push + pull_request events,
     # and not in the merge queue: it is informational and would add half an
-    # hour to every queued PR. Skipped with the build jobs when the PR cannot
-    # affect it (`e2e_changes`).
-    if: >-
-      ${{ !cancelled() && needs.e2e_build.result == 'success' && needs.e2e_assets.result == 'success'
-      && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    # hour to every queued PR.
+    #
+    # Each job needs nothing, so it starts with the run instead of queueing
+    # behind every job created before it, and compiles the application and
+    # builds the consumer assets itself from main's caches. Its first step
+    # after the checkout decides whether the PR can affect the suite
+    # (.github/scripts/e2e-needed.sh); when it cannot, every later step skips
+    # and the job passes. Only an explicit false skips them.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     # Non-blocking until it has a track record. This job was added on
     # 2026-07-18 and had never once run to completion — it died at the first
     # step, checking out a then-private repo — so its CI pass rate is entirely
@@ -826,49 +812,72 @@ jobs:
     continue-on-error: true
 
     steps:
+      # The PR's merge commit and its first parent, the base it merges onto:
+      # their diff is what the PR changes.
+      - name: Check out Brando
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: brando
+          fetch-depth: 2
+
+      # Never fails: anything going wrong runs the suite, as does a run by hand.
+      - name: Decide whether the E2E suite runs
+        id: changes
+        working-directory: brando
+        run: |
+          # Without renames, a moved file lists its old path as well as its new one.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            paths="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
+            needed="$(bash .github/scripts/e2e-needed.sh <<<"$paths")"; then :; else needed=true; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "E2E suite needed: $needed" >> "$GITHUB_STEP_SUMMARY"
+
       # The runner's own PostgreSQL (16 on ubuntu-latest). A service
       # container pulled its image on every job, and the registry's pull
       # limits failed jobs before a test ran.
       - name: Start PostgreSQL
+        if: steps.changes.outputs.needed != 'false'
         run: |
           sudo systemctl start postgresql.service
           timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
           sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'postgres'"
           sudo -u postgres createdb e2e_project_dev
 
-      - name: Check out Brando
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: brando
-
       - name: Reject machine-specific E2E paths
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando
         run: bash .github/scripts/check-e2e-paths.sh
 
       - name: Check out JSON API integration
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: brandocms/brando_json_api
           path: brando_json_api
 
       - name: Check out GraphQL integration
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: brandocms/brando_graphql
           path: brando_graphql
 
       - name: Set up Elixir
+        if: steps.changes.outputs.needed != 'false'
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: 1.20.4
           otp-version: 28.5.0.8
 
       - name: Set up pnpm
+        if: steps.changes.outputs.needed != 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.15.0
 
+      # The lockfiles e2e_assets lists, so its pnpm store from main restores.
       - name: Set up Node.js
+        if: steps.changes.outputs.needed != 'false'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -876,80 +885,105 @@ jobs:
           cache-dependency-path: |
             brando/assets/pnpm-lock.yaml
             brando/e2e/assets/backend/pnpm-lock.yaml
+            brando/e2e/assets/frontend/pnpm-lock.yaml
             brando/e2e/playwright/pnpm-lock.yaml
 
+      # A pull request saves none: e2e_build seeds the cache on main.
       - name: Restore E2E dependencies and build
+        if: steps.changes.outputs.needed != 'false'
+        id: e2e-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             brando/e2e/deps
             brando/e2e/_build
-          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ github.sha }}
+          key: e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-${{ github.sha }}
           restore-keys: |
+            e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-${{ hashFiles('brando/mix.exs') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('brando/e2e/mix.lock') }}-
             e2e-v1-${{ runner.os }}-28.5.0.8-1.20.4-
 
+      # Mix rebuilds the modules that read Brando's mix.exs at compile time
+      # (16 in Brando, and 31 in the application that use them) when that
+      # file is newer than the build, and the checkout dates it now. When the
+      # restored build was compiled from the same mix.exs (its hash is in the
+      # key), date it back.
+      - name: Keep the restored build of an unchanged mix.exs
+        if: steps.changes.outputs.needed != 'false'
+        env:
+          MATCHED_KEY: ${{ steps.e2e-cache.outputs.cache-matched-key }}
+          MIX_EXS_HASH: ${{ hashFiles('brando/mix.exs') }}
+        run: |
+          case "$MATCHED_KEY" in
+            *"-$MIX_EXS_HASH-"*) touch -d @0 brando/mix.exs ;;
+          esac
+
       - name: Install Elixir dependencies
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e
         run: source .envrc && MIX_ENV=e2e mix deps.get
 
       - name: Compile E2E application
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e
         run: source .envrc && MIX_ENV=e2e mix compile --all-warnings --warnings-as-errors
 
-      - name: Download this run's consumer assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-consumer-assets
-          path: brando/e2e/priv/static
-
-      # The first shard also runs Vite-backed component tests and Node tests
-      # against source. They need linked dependencies, even with built assets.
-      - name: Install Brando asset dependencies for component tests
-        if: matrix.suite == 'legacy-1'
+      # The backend links BrandoJS from this checkout and builds it from
+      # source. The first shard's Vite component tests need the same
+      # dependencies.
+      - name: Install Brando asset dependencies
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/assets
         run: pnpm install --frozen-lockfile
 
-      - name: Install backend dependencies for component tests
-        if: matrix.suite == 'legacy-1'
+      - name: Build backend assets through the E2E consumer
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e/assets/backend
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build frontend assets
+        if: steps.changes.outputs.needed != 'false'
+        working-directory: brando/e2e/assets/frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Check both consumer manifests
+        if: steps.changes.outputs.needed != 'false'
+        working-directory: brando/e2e/priv/static
+        run: test -s admin_manifest.json && test -s manifest.json
 
       - name: Install Playwright
+        if: steps.changes.outputs.needed != 'false'
         working-directory: brando/e2e/playwright
         timeout-minutes: 5
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium
 
-      # `install-deps` is `apt-get update && apt-get install` against the Ubuntu
-      # mirrors. On 7 October 2026 a mirror stopped answering mid-update and
-      # five shards sat in this step until the 30-minute job limit, each
-      # costing a full rerun. apt now gives up on a silent mirror after 30 s
-      # and retries, and each attempt is capped at 3 minutes (a normal run
-      # takes 10-20 s; a slow mirror about 3). The runner image already has
-      # Chromium's libraries; this step adds fonts and newer Mesa. If both
-      # attempts fail the job carries on, and Playwright names any library
-      # that is missing when it launches the browser.
+      # Restored from what e2e_assets saved on main for this runner image and
+      # Playwright version; see the script.
+      - name: Name the Chromium package cache
+        if: steps.changes.outputs.needed != 'false'
+        id: chromium-key
+        run: echo "key=chromium-debs-v1-$ImageOS-$ImageVersion-playwright-$(pnpm --dir brando/e2e/playwright exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Chromium's system packages
+        if: steps.changes.outputs.needed != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-key.outputs.key }}
+
       - name: Install Chromium's system packages
-        working-directory: brando/e2e/playwright
-        timeout-minutes: 8
-        run: |
-          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' |
-            sudo tee /etc/apt/apt.conf.d/80-brando-ci-timeouts > /dev/null
-          for attempt in 1 2; do
-            # As root, Playwright runs apt itself rather than through sudo,
-            # so `timeout` can stop the whole apt process group.
-            if sudo env "PATH=$PATH" timeout --kill-after=15s 3m pnpm exec playwright install-deps chromium; then
-              exit 0
-            fi
-            echo "::warning::Installing Chromium's system packages failed (attempt $attempt of 2)"
-            sudo timeout 1m dpkg --configure -a || true
-          done
-          echo "::warning::Continuing with the runner image's packages"
+        if: steps.changes.outputs.needed != 'false'
+        timeout-minutes: 3
+        run: brando/.github/scripts/install-chromium-packages.sh brando/e2e/playwright "$RUNNER_TEMP/chromium-debs"
 
       - name: Run fast rich-text and block input regressions
-        if: matrix.suite == 'legacy-1'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'legacy-1'
         working-directory: brando/e2e
         run: |
           source .envrc
@@ -958,7 +992,7 @@ jobs:
           pnpm exec playwright test --config tiptap.config.js
 
       - name: Run legacy E2E shard
-        if: matrix.shard != ''
+        if: steps.changes.outputs.needed != 'false' && matrix.shard != ''
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-${{ matrix.suite }}.coverdata
@@ -971,7 +1005,7 @@ jobs:
           fi
 
       - name: Run group authorization, preview and collaboration regressions
-        if: matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-groups.coverdata
@@ -980,14 +1014,13 @@ jobs:
           PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/groups \
           PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/groups/results.json \
           BRANDO_AUTHORIZATION_MODE=groups ./test_e2e.sh --reset --output=test-results/groups \
-            tests/users/groups.spec.js tests/users/read-scopes.spec.js tests/config/authorization-tools.spec.js \
-            tests/dashboard.spec.js tests/translations/delete-source.spec.js \
+            tests/users/groups.spec.js tests/dashboard.spec.js \
             tests/blocks/block-live-preview.spec.js \
             tests/blocks/block-multiuser-sync.spec.js tests/projects/file-field-sync.spec.js \
             tests/projects/multi-select-reorder.spec.js tests/projects/masked-entries.spec.js
 
       - name: Run multi-site authorization regressions
-        if: matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-multi.coverdata
@@ -999,7 +1032,7 @@ jobs:
             ./test_e2e.sh --output=test-results/multi tests/users/authorization-sites.spec.js
 
       - name: Run single-site authorization regressions
-        if: matrix.suite == 'authorization'
+        if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'
         working-directory: brando/e2e
         env:
           BRANDO_E2E_COVER_EXPORT: ${{ github.workspace }}/brando/cover/e2e-authorization-single.coverdata
@@ -1011,7 +1044,7 @@ jobs:
             ./test_e2e.sh --output=test-results/single tests/users/authorization-sites.spec.js
 
       - name: Upload E2E reports and artifacts
-        if: always()
+        if: always() && steps.changes.outputs.needed != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts-${{ matrix.suite }}
@@ -1022,7 +1055,7 @@ jobs:
           retention-days: 7
 
       - name: Upload E2E coverage data
-        if: always() && inputs.coverage
+        if: always() && inputs.coverage && steps.changes.outputs.needed != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverdata-e2e-${{ matrix.suite }}

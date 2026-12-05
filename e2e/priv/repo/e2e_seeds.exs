@@ -1522,7 +1522,7 @@ end
 # Blocks a module save could not bring up to date (Brando.Content.StaleBlocks):
 # Kulturslider is on version 3, which no longer defines the `link` variable
 # that two blocks on version 1 still hold. Version 3 has `cta` (a link) and
-# `caption` instead. tests/configuration/stale-blocks.spec.js resolves them.
+# `caption` instead. tests/admin-layout-audit.spec.js shows the module's notice.
 slider_var = fn key, type, label, attrs ->
   struct(
     %Brando.Content.Var{key: key, type: type, label: label, placement: :content, creator_id: user.id},

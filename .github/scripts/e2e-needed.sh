@@ -9,11 +9,13 @@
 #   git diff --name-only --no-renames BASE HEAD | bash .github/scripts/e2e-needed.sh
 set -uo pipefail
 
-# Paths the E2E jobs read themselves stay in: the workflow, its path check, the
-# JavaScript tests its first shard runs and the fixtures a spec reads.
+# Paths the E2E jobs read themselves stay in: the workflow, its path check and
+# Chromium package step, the JavaScript tests its first shard runs and the
+# fixtures a spec reads.
 outside_e2e() {
   case "$1" in
-    .github/workflows/ci.yml | .github/scripts/check-e2e-paths.sh | test/javascript/* | test/fixtures/*) return 1 ;;
+    .github/workflows/ci.yml | .github/scripts/check-e2e-paths.sh | .github/scripts/install-chromium-packages.sh) return 1 ;;
+    test/javascript/* | test/fixtures/*) return 1 ;;
     scripts/* | test/* | guides/* | changelog.d/* | .claude/* | .github/*) return 0 ;;
     */*) return 1 ;;
     *.md) return 0 ;;
