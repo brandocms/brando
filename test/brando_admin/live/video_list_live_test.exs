@@ -230,4 +230,36 @@ defmodule BrandoAdmin.VideoListLiveTest do
     refute has_element?(view, launch_row)
     assert has_element?(view, ".image-picker-main-actions > span", "1 video")
   end
+
+  test "the Not in use filter offers to delete every unused video in the folder, after a confirmation", %{conn: conn} do
+    {:ok, cfg} = Videos.get_config_for(%{config_target: "default"})
+    folder_id = FolderBrowser.folder_id_for("Sweep", FolderBrowser.scope_for(cfg.upload_path))
+    [used, unused] = for title <- ["Spring film", "Old showreel"], do: Factory.insert(:video, title: title, folder_id: folder_id)
+
+    page = Factory.insert(:page, title: "Spring campaign")
+    Brando.Content.create_identifier(Brando.Pages.Page, page)
+
+    block =
+      Brando.Repo.insert!(%Brando.Content.Block{
+        type: :module,
+        source: "Elixir.Brando.Pages.Page.Blocks",
+        uid: Brando.Utils.generate_uid()
+      })
+
+    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    Factory.insert(:ref, block_id: block.id, video_id: used.id)
+
+    {:ok, view, _html} = live(conn, "/admin/assets/videos?filter:folder_id=#{folder_id}&filter:unused=true")
+    refute has_element?(view, "button[phx-click=sweep_open]")
+    assert has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "#list-row-#{used.id}")
+
+    # data-confirm: the browser asks before it sends the event
+    view |> element("button[phx-click=delete_unused][data-confirm]") |> render_click()
+    render_async(view)
+    assert Brando.Repo.get!(Video, unused.id).deleted_at
+    refute Brando.Repo.get!(Video, used.id).deleted_at
+    refute has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "button[phx-click=delete_unused]")
+  end
 end
