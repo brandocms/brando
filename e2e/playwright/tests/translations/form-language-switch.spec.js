@@ -23,32 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
 })
 
-test('asks about unsaved changes, and staying keeps the form on its language', async ({ page }) => {
-  const { source_id: sourceId } = await articles(page)
-
-  await page.goto(`/admin/sync_test/articles/update/${sourceId}`)
-  await syncLV(page)
-  await openSwitch(page)
-
-  // Offline, the edit stays out of recovery storage
-  await page.evaluate(() => window.liveSocket.disconnect())
-  const title = page.locator('input[name$="[title]"]').first()
-  await title.fill('Ulagret tittel')
-
-  const dialogPromise = page.waitForEvent('dialog')
-  const click = option(page, 'English').click()
-  const dialog = await dialogPromise
-  await dialog.dismiss()
-  await click
-
-  await expect(page).toHaveURL(new RegExp(`/update/${sourceId}$`))
-  await expect(title).toHaveValue('Ulagret tittel')
-  await expect(option(page, 'Norsk')).toHaveAttribute('aria-selected', 'true')
-  await page.evaluate(() => window.liveSocket.connect())
-  await syncLV(page)
-})
-
-test('a click with a modifier key asks about unsaved changes too', async ({ page }) => {
+test('asks about unsaved changes, on a click with a modifier key too, and staying keeps the form on its language', async ({ page }) => {
   const { source_id: sourceId } = await articles(page)
 
   await page.goto(`/admin/sync_test/articles/update/${sourceId}`)
@@ -61,14 +36,18 @@ test('a click with a modifier key asks about unsaved changes too', async ({ page
   await title.fill('Ulagret tittel')
 
   // The option is a button the server answers: a modifier opens nothing elsewhere
-  const dialogPromise = page.waitForEvent('dialog')
-  const click = option(page, 'English').click({ modifiers: ['Shift'] })
-  const dialog = await dialogPromise
-  await dialog.dismiss()
-  await click
+  for (const modifiers of [[], ['Shift']]) {
+    const dialogPromise = page.waitForEvent('dialog')
+    const click = option(page, 'English').click({ modifiers })
+    const dialog = await dialogPromise
+    await dialog.dismiss()
+    await click
 
-  await expect(page).toHaveURL(new RegExp(`/update/${sourceId}$`))
-  await expect(title).toHaveValue('Ulagret tittel')
+    await expect(page).toHaveURL(new RegExp(`/update/${sourceId}$`))
+    await expect(title).toHaveValue('Ulagret tittel')
+    await expect(option(page, 'Norsk')).toHaveAttribute('aria-selected', 'true')
+  }
+
   await page.evaluate(() => window.liveSocket.connect())
   await syncLV(page)
 })
