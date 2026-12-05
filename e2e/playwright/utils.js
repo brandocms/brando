@@ -42,28 +42,42 @@ const unsettledLiveViews = () => {
   return unsettled
 }
 
+// What `promise` resolves to, or `fallback` once `ms` have passed. A page whose
+// main thread is blocked (an open dialog, a busy loop) never answers, and
+// Playwright then keeps waiting past the timeout it was given.
+const answeredWithin = (promise, ms, fallback) => {
+  let timer
+  const limit = new Promise(resolve => {
+    timer = setTimeout(() => resolve(fallback), ms)
+  })
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
+
 // Wait until every LiveView on the page has joined and has no change, click or
 // submit event in flight. One check in the page, repeated every animation
 // frame, so a settled page answers in one round trip and a busy one as soon as
 // it settles. The timeout defaults to 15s for image uploads and other slow
 // operations; when it runs out, the error names what was still unsettled.
 const syncLV = async (page, timeout = 15000) => {
-  try {
-    await page.waitForFunction(`(${unsettledLiveViews})().length === 0`, undefined, {
-      polling: 'raf',
-      timeout,
-    })
-  } catch (error) {
-    if (!(error instanceof errors.TimeoutError)) throw error
-    const unsettled = await page
-      .evaluate(unsettledLiveViews)
-      .catch(checkError => [`checking again failed: ${checkError.message}`])
-    throw new Error(
-      `syncLV: LiveViews not settled after ${timeout}ms: ${
-        unsettled.join('; ') || 'settled just after the timeout'
-      }`
+  const wait = page
+    .waitForFunction(`(${unsettledLiveViews})().length === 0`, undefined, { polling: 'raf', timeout })
+    .then(
+      () => true,
+      error => {
+        if (error instanceof errors.TimeoutError) return false
+        throw error
+      }
     )
-  }
+  if (await answeredWithin(wait, timeout + 1000, false)) return
+
+  const message = `syncLV: LiveViews not settled after ${timeout}ms`
+  const unsettled = await answeredWithin(
+    page.evaluate(unsettledLiveViews).catch(checkError => [`checking again failed: ${checkError.message}`]),
+    2000,
+    null
+  )
+  if (!unsettled) throw new Error(`${message}; the page did not answer a check for the cause`)
+  throw new Error(`${message}: ${unsettled.join('; ') || 'settled just after the timeout'}`)
 }
 
 // The two client-side timers the block editor runs before it talks to the
