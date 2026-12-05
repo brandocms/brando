@@ -234,7 +234,9 @@ defmodule BrandoAdmin.VideoListLiveTest do
   test "the Not in use filter offers to delete every unused video in the folder, after a confirmation", %{conn: conn} do
     {:ok, cfg} = Videos.get_config_for(%{config_target: "default"})
     folder_id = FolderBrowser.folder_id_for("Sweep", FolderBrowser.scope_for(cfg.upload_path))
-    [used, unused] = for title <- ["Spring film", "Old showreel"], do: Factory.insert(:video, title: title, folder_id: folder_id)
+
+    [used, unused] =
+      for title <- ["Spring film", "Old showreel"], do: Factory.insert(:video, title: title, folder_id: folder_id)
 
     page = Factory.insert(:page, title: "Spring campaign")
     Brando.Content.create_identifier(Brando.Pages.Page, page)

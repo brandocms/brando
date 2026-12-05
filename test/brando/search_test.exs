@@ -98,7 +98,10 @@ defmodule Brando.SearchTest do
 
     test "a save indexes the text of the entry's blocks, found with its snippet", %{user: user} do
       page = create_page(user, %{title: "The keeper's house"})
-      insert_block(page, user, %{refs: [%{name: "body", uid: "r1", data: text_ref("<p>Kvitsøyfyret lyser over fjorden hver natt.</p>")}]})
+
+      insert_block(page, user, %{
+        refs: [%{name: "body", uid: "r1", data: text_ref("<p>Kvitsøyfyret lyser over fjorden hver natt.</p>")}]
+      })
 
       {:ok, _} = Pages.update_page(page.id, %{status: :published}, user)
 

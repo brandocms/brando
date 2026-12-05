@@ -275,7 +275,9 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
         Map.put(vimeo_video(id, name), "parent_folder", %{"uri" => "/me/projects/#{folder}", "name" => folders[folder]})
       end
 
-      listing = fn conn, videos -> Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => Enum.map(videos, in_folder)}) end
+      listing = fn conn, videos ->
+        Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => Enum.map(videos, in_folder)})
+      end
 
       Req.Test.stub(Vimeo, fn
         %{request_path: "/me/projects"} = conn ->
@@ -284,7 +286,12 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
             "data" =>
               for {id, name} <- folders do
                 total = Enum.count(videos, &(elem(&1, 2) == id))
-                %{"uri" => "/me/projects/#{id}", "name" => name, "metadata" => %{"connections" => %{"videos" => %{"total" => total}}}}
+
+                %{
+                  "uri" => "/me/projects/#{id}",
+                  "name" => name,
+                  "metadata" => %{"connections" => %{"videos" => %{"total" => total}}}
+                }
               end
           })
 

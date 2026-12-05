@@ -88,10 +88,22 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
   end
 
   test "each version names its author, with their avatar or else their initial, and its state" do
-    avatar = %Brando.Images.Image{status: :processed, path: "images/anne.jpg", sizes: %{"thumb" => "images/thumb/anne.jpg"}}
+    avatar = %Brando.Images.Image{
+      status: :processed,
+      path: "images/anne.jpg",
+      sizes: %{"thumb" => "images/thumb/anne.jpg"}
+    }
+
     author = %Brando.Users.User{id: 1, name: "Anne-Kristine Søndergaard", avatar: avatar}
     editor = %Brando.Users.User{id: 2, name: "Nora Berg", avatar: nil}
-    base = %Revision{inserted_at: ~N[2026-07-15 12:00:00], schema_version: 2, active: false, protected: false, scheduled: false}
+
+    base = %Revision{
+      inserted_at: ~N[2026-07-15 12:00:00],
+      schema_version: 2,
+      active: false,
+      protected: false,
+      scheduled: false
+    }
 
     html =
       render_component(&RevisionsDrawer.render/1, %{
@@ -122,7 +134,12 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     text = &(doc |> LazyHTML.query(&1) |> Enum.map(fn node -> node |> LazyHTML.text() |> String.trim() end))
 
     assert text.("#revision-line-1.active .modal-person strong") == ["Anne-Kristine Søndergaard"]
-    assert [_] = Enum.to_list(LazyHTML.query(doc, ~s(#revision-line-1 .modal-person-avatar img[src$="images/thumb/anne.jpg"])))
+
+    assert [_] =
+             Enum.to_list(
+               LazyHTML.query(doc, ~s(#revision-line-1 .modal-person-avatar img[src$="images/thumb/anne.jpg"]))
+             )
+
     assert text.("#revision-line-3 .modal-person-avatar > span") == ["N"]
     assert text.("#revision-line-3 .revision-status.is-scheduled") == ["Scheduled"]
     assert text.("#revision-line-2 .revision-protection") == ["Protected"]

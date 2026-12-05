@@ -20,7 +20,10 @@ defmodule BrandoAdmin.GalleryFormLiveTest do
 
     gallery = hd(galleries)
     tab = %{"brando_tab" => "gallery", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    {view, _html} = conn |> put_connect_params(tab) |> live_form("/admin/assets/galleries/update/#{gallery.id}", "gallery_form")
+
+    {view, _html} =
+      conn |> put_connect_params(tab) |> live_form("/admin/assets/galleries/update/#{gallery.id}", "gallery_form")
+
     # The tab may edit once the save button is enabled
     html = await_selector(view, ".form-tool-save-button:not([disabled])")
 

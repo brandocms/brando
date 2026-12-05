@@ -29,7 +29,9 @@ defmodule BrandoAdmin.DashboardLiveTest do
   end
 
   test "drafts and recent content follow a permission change without a reload", c do
-    {:ok, group} = Groups.create(c.scope, %{name: "Dashboard access"}, ~w(brando.admin.access brando.pages.read brando.pages.update))
+    {:ok, group} =
+      Groups.create(c.scope, %{name: "Dashboard access"}, ~w(brando.admin.access brando.pages.read brando.pages.update))
+
     {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
 
     {:ok, view, _html} = live(c.conn, "/admin/dashboard")
