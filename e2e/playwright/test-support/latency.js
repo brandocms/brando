@@ -6,22 +6,31 @@
 //   latency.set(1500)
 //
 // Must be installed before the page opens its socket. Frames to the server are
-// forwarded untouched.
+// forwarded untouched, and so is the server closing the socket, which can
+// therefore overtake frames still held.
 export async function serverLatency(page) {
   let delay = 0
-  let last = 0
 
   await page.routeWebSocket('**/live/websocket*', (socket) => {
     const server = socket.connectToServer()
+    // One queue, sent from its head: a frame never overtakes one held before
+    // it, when the delay is lowered or when timers fall due together (a timer
+    // per frame does not fire in the order the timers were set, and a reply
+    // that overtakes its channel's close is dropped).
+    const held = []
+    const release = () => {
+      // A closed page takes no frames: drop what is held and set no more timers
+      if (page.isClosed()) {
+        held.length = 0
+        return
+      }
+      while (held.length && held[0].at <= performance.now()) socket.send(held.shift().message)
+      if (held.length) setTimeout(release, held[0].at - performance.now())
+    }
 
     server.onMessage((message) => {
-      // Never earlier than the frame before it: lowering the delay must not
-      // reorder frames already held.
-      const at = Math.max(Date.now() + delay, last)
-      last = at
-      setTimeout(() => {
-        if (!page.isClosed()) socket.send(message)
-      }, at - Date.now())
+      held.push({ message, at: performance.now() + delay })
+      if (held.length === 1) setTimeout(release, delay)
     })
   })
 

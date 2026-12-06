@@ -148,6 +148,10 @@ test.describe('block table rows', () => {
       await page.getByTestId('add-table-row').click()
       await expect(rows(page)).toHaveCount(count + 1)
       await nameOf(rows(page).nth(count)).fill(name)
+      // Leaving the field sends its debounced change now. Pending, it went
+      // out when the drag handle took focus, and its reply landed mid-drag
+      // and cancelled the drag.
+      await nameOf(rows(page).nth(count)).blur()
       await syncLV(page)
     }
   }
