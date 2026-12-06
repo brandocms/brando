@@ -35,6 +35,7 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerSaveTest do
     Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
   end
 
+  @tag :capture_log
   test "an invalid focal point is not saved, and the form says so", %{view: view, image: image} do
     assert form_assigns(view).editing_image?
 
