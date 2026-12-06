@@ -122,7 +122,10 @@
         {Brando.Credo.Check.ImportOnly,
          [
            # DSLs meant to be imported whole
-           allowed: ["NimbleParsec", "Config"]
+           allowed: ["NimbleParsec", "Config"],
+           # The Blueprint DSL imports its own section DSLs into every
+           # Blueprint by design, and CI runs Credo on all of it
+           files: %{included: ["lib/**/*.ex"], excluded: ["lib/brando/blueprint.ex", "lib/brando/blueprint/**/*.ex"]}
          ]},
         {Brando.Credo.Check.TestCacheRestore, []},
         {Brando.Credo.Check.TestSandboxShared,
