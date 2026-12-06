@@ -6,7 +6,8 @@ import { syncLV } from '../../utils'
 // for it (`write_with_ai: true`). A fake model
 // answers (E2eProject.FieldActionModel), in the language the prompt asks for.
 // The reply is a suggestion under the field until it is accepted; discarding
-// it leaves the field alone.
+// it leaves the field alone. An action with nothing to read, and AI turned
+// off, are in field_actions_live_test.exs and meta_drawer_test.exs.
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
@@ -89,31 +90,4 @@ test('suggests text for a field, in the entry language, and writes it only when 
   await expect(introduction).toHaveValue(/^<p>Et lyst hus ved fjorden/)
 
   expect(errors).toEqual([])
-})
-
-test('an action with nothing to read says so, and AI off hides the actions and Write with AI', async ({ page }) => {
-  await page.goto('/admin/projects/projects/update/1')
-  await syncLV(page)
-
-  // Write with AI is in the introduction's toolbar: it asks for it, and AI is configured
-  const introductionEditor = page.locator('[data-footnote-field="introduction"]')
-  await expect(introductionEditor).toHaveAttribute('data-tiptap-ai', 'true')
-
-  // With the title cleared, shortening it has nothing to read: the action
-  // reads the field as the editor sees it, not the saved title the invalid
-  // changeset keeps
-  const title = page.locator('input[name="project[title]"]')
-  const titleField = page.locator('.field-wrapper', { has: title })
-  await title.fill('')
-  await syncLV(page)
-  await titleField.getByRole('button', { name: 'Write with AI' }).click()
-  await page.getByRole('button', { name: 'Shorten' }).click()
-  await expect(titleField.getByTestId('field-ai-suggestion').getByRole('alert')).toBeVisible()
-  await expect(titleField.getByTestId('field-ai-suggestion').getByRole('button', { name: 'Try again' })).toBeVisible()
-
-  expect((await page.request.post('/e2e/field-ai/off')).ok()).toBe(true)
-  await page.reload()
-  await syncLV(page)
-  await expect(page.locator('button[phx-click="run_field_action"]')).toHaveCount(0)
-  await expect(introductionEditor).toHaveAttribute('data-tiptap-ai', 'false')
 })

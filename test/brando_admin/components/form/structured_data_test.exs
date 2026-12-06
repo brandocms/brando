@@ -18,9 +18,9 @@ defmodule BrandoAdmin.Components.Form.StructuredDataTest do
     :ok
   end
 
-  defp load(entry_id) do
+  defp load(entry_id, schema \\ Shelf) do
     {:ok, socket} = StructuredData.mount(%Phoenix.LiveView.Socket{})
-    socket = Phoenix.Component.assign(socket, %{id: "structured-data", schema: Shelf, entry_id: entry_id, open: nil})
+    socket = Phoenix.Component.assign(socket, %{id: "structured-data", schema: schema, entry_id: entry_id, open: nil})
     {:noreply, socket} = StructuredData.handle_event("load", %{}, socket)
     socket
   end
@@ -54,5 +54,16 @@ defmodule BrandoAdmin.Components.Form.StructuredDataTest do
 
     assert socket.assigns.error == nil
     assert socket.assigns.inspection
+  end
+
+  # This was a browser test in e2e/playwright/tests/projects/structured-data.spec.js
+  test "an unpublished entry's Rich Results Test is disabled, and says why" do
+    page = Brando.Factory.insert(:page, status: :draft, uri: "draft-structured")
+    html = page.id |> load(Brando.Pages.Page) |> render_tab() |> Floki.parse_fragment!()
+
+    assert Floki.find(html, "a[data-rich-results]") == []
+    assert [button] = Floki.find(html, "button[data-rich-results][disabled]")
+    assert Floki.attribute(button, "aria-describedby") == ["structured-data-rich-results-reason"]
+    assert [_reason] = Floki.find(html, "#structured-data-rich-results-reason.structured-data-disabled-reason")
   end
 end

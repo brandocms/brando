@@ -60,7 +60,6 @@ defmodule E2eProjectWeb.Router do
       post "/synchronized-translation", E2EFixtureController, :synchronized_translation
       post "/synchronized-translation-refs", E2EFixtureController, :synchronized_translation_refs
       post "/dashboard-access/:mode", E2EFixtureController, :dashboard_access
-      post "/masked-entries-fixtures", E2EFixtureController, :masked_entries
       post "/authorization-sites/:action", E2EAuthorizationController, :run
       post "/webhook-receiver/:inbox", E2EWebhookReceiverController, :receive_delivery
       get "/webhook-receiver/:inbox", E2EWebhookReceiverController, :list
@@ -68,7 +67,6 @@ defmodule E2eProjectWeb.Router do
       post "/field-ai/:action", E2EFixtureController, :field_ai
       post "/synchronized-pages/:action", E2EFixtureController, :synchronized_pages
       post "/translated-page", E2EFixtureController, :translated_page
-      post "/trashed-projects", E2EFixtureController, :trashed_projects
       post "/alt-text-image", E2EFixtureController, :alt_text_image
       post "/text-sinks/:action", E2EFixtureController, :text_sinks
       post "/work/:action", E2EFixtureController, :work

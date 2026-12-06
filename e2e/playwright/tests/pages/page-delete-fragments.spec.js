@@ -2,8 +2,9 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 
 // Deleting a page with fragments (#3621): the dialog lists them and asks
-// where they go, the page above preselected. A page without fragments keeps
-// the plain confirmation. Fragments with no page are listed under the pages.
+// where they go, the page above preselected. Moving them to no page and the
+// plain confirmation of a page without fragments are in
+// page_list_fragments_test.exs and delete_description_test.exs.
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', {
@@ -30,7 +31,6 @@ test.beforeEach(async ({ page }) => {
   about = await factory(page, 'Brando.Pages.Page', page_('About', { sequence: 1 }))
   const team = await factory(page, 'Brando.Pages.Page', page_('Team', { parent_id: about.id }))
   other = await factory(page, 'Brando.Pages.Page', page_('Other', { sequence: 2 }))
-  await factory(page, 'Brando.Pages.Page', page_('Plain', { sequence: 3 }))
   await factory(page, 'Brando.Pages.Fragment', fragment('Team intro', 'team-intro', team.id))
   await factory(page, 'Brando.Pages.Fragment', fragment('Team footer', 'team-footer', team.id))
   await page.setViewportSize({ width: 1440, height: 1000 })
@@ -78,25 +78,8 @@ test('a sub page asks where its fragments go, and they move to the page chosen',
   await expect(chips.locator('.child-chip-key')).toHaveText(['partials/team-intro', 'partials/team-footer'])
 })
 
-test('with no page chosen, the fragments are listed under Fragments without a page', async ({ page }) => {
-  await row(page, 'About').getByTestId('children-button').click()
-  const teamRow = row(page, 'About').locator('.child-row').filter({ hasText: 'Team' })
-  await expect(page.locator('#fragments-without-page')).toBeHidden()
-
-  const dialog = await openDeleteDialog(page, teamRow, 'Delete sub page')
-  await dialog.getByRole('combobox').selectOption('')
-  await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
-  await syncLV(page)
-
-  const section = page.locator('#fragments-without-page')
-  await expect(section.getByRole('heading', { level: 2 })).toBeVisible()
-  await expect(section.locator('.child-chip-key')).toHaveText(['partials/team-footer', 'partials/team-intro'])
-
-  // Each keeps its fragment's menu
-  await section.locator('.child-chip').first().locator('.circle-dropdown-button').click()
-  await expect(page.getByRole('button', { name: 'Edit fragment' })).toBeVisible()
-})
-
+// Without the dialog's choice in the push the fragments would move to the
+// parent page, `Brando.Pages.delete_page/3`'s default
 test('deleting them with the page takes them out of the listing', async ({ page }) => {
   await row(page, 'About').getByTestId('children-button').click()
   const teamRow = row(page, 'About').locator('.child-row').filter({ hasText: 'Team' })
@@ -104,16 +87,10 @@ test('deleting them with the page takes them out of the listing', async ({ page 
   const dialog = await openDeleteDialog(page, teamRow, 'Delete sub page')
   await dialog.getByRole('radio', { name: 'Delete them with the page' }).check()
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(dialog).toBeHidden()
   await syncLV(page)
 
   await expect(row(page, 'About').locator('.child-row')).toHaveCount(0)
+  await expect(row(page, 'About').locator('.child-chip-key')).toHaveCount(0)
   await expect(page.locator('#fragments-without-page')).toBeHidden()
-})
-
-test('a page without fragments has the plain confirmation', async ({ page }) => {
-  const dialog = await openDeleteDialog(page, row(page, 'Plain'), 'Delete')
-  await expect(dialog.getByRole('heading', { name: 'Delete page?' })).toBeVisible()
-  await expect(dialog.getByRole('radio')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
 })

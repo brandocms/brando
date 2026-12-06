@@ -1016,8 +1016,7 @@ jobs:
           BRANDO_AUTHORIZATION_MODE=groups ./test_e2e.sh --reset --output=test-results/groups \
             tests/users/groups.spec.js tests/dashboard.spec.js \
             tests/blocks/block-live-preview.spec.js \
-            tests/blocks/block-multiuser-sync.spec.js tests/projects/file-field-sync.spec.js \
-            tests/projects/multi-select-reorder.spec.js tests/projects/masked-entries.spec.js
+            tests/blocks/block-multiuser-sync.spec.js
 
       - name: Run multi-site authorization regressions
         if: steps.changes.outputs.needed != 'false' && matrix.suite == 'authorization'

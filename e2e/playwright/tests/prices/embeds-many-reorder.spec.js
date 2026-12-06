@@ -2,55 +2,19 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, setEntryStatus } from '../../utils'
 
 test.describe('Embeds many reordering and deletion', () => {
-  test('creates price category with embedded prices, reorders and deletes them', async ({
-    page
-  }) => {
-    // Navigate to Price Categories
-    await page.goto('/admin')
-    await page.locator('#nav-sections').getByRole('link', { name: 'Price categories' }).click()
-    await page.getByRole('link', { name: 'Create new' }).click()
-    await syncLV(page)
-
-    // Set status to published
-    await setEntryStatus(page, 'published')
-
-    // Fill category title (use the specific ID to avoid ambiguity with price titles)
-    await page.locator('#price_category_title').fill('Test Category')
-    await syncLV(page)
-
-    // The form should have a default price entry
-    // Add two more prices using the "Add entry" button
-    const addButton = page.locator('.add-entry-button')
-    await addButton.click()
-    await syncLV(page)
-    await addButton.click()
-    await syncLV(page)
-
-    // Fill in the three prices
-    const priceEntries = page.locator('.subform-entry')
-    await expect(priceEntries).toHaveCount(3)
-
-    // Fill first price
-    await priceEntries.nth(0).getByRole('textbox', { name: 'Title', includeHidden: true }).fill('Price A')
-    await priceEntries.nth(0).getByRole('textbox', { name: 'Price' }).fill('kr 100,-')
-    await syncLV(page)
-
-    // Fill second price
-    await priceEntries.nth(1).getByRole('textbox', { name: 'Title', includeHidden: true }).fill('Price B')
-    await priceEntries.nth(1).getByRole('textbox', { name: 'Price' }).fill('kr 200,-')
-    await syncLV(page)
-
-    // Fill third price
-    await priceEntries.nth(2).getByRole('textbox', { name: 'Title', includeHidden: true }).fill('Price C')
-    await priceEntries.nth(2).getByRole('textbox', { name: 'Price' }).fill('kr 300,-')
-    await syncLV(page)
-
-    // Save the price category
-    await page.getByTestId('submit').click()
-    await syncLV(page)
-
-    // Re-open the price category to verify data was saved
-    await page.getByRole('link', { name: 'Test Category' }).click()
+  test('reorders and deletes embedded prices, and a save keeps both', async ({ page }) => {
+    const response = await page.request.post('/__e2e/db/factory', {
+      data: {
+        schema: 'E2eProject.Prices.PriceCategory', creator_id: 1, fields: ['id'],
+        attributes: {
+          title: 'Test Category', status: 'published',
+          prices: [['Price A', 'kr 100,-'], ['Price B', 'kr 200,-'], ['Price C', 'kr 300,-']].map(([title, price]) => ({ title, price })),
+        },
+      },
+    })
+    expect(response.ok(), await response.text()).toBe(true)
+    const { id } = await response.json()
+    await page.goto(`/admin/prices/price_categories/update/${id}`)
     await syncLV(page)
 
     // Verify all three prices are present
@@ -82,9 +46,7 @@ test.describe('Embeds many reordering and deletion', () => {
 
       await page.mouse.move(sourceX, sourceY)
       await page.mouse.down()
-      await page.waitForTimeout(100)
       await page.mouse.move(targetX, targetY, { steps: 20 })
-      await page.waitForTimeout(100)
       await page.mouse.up()
     }
 

@@ -81,4 +81,23 @@ defmodule BrandoAdmin.Pages.PageListFragmentsTest do
     assert Repo.get!(Page, page.id).deleted_at
     assert Repo.get!(Fragment, ctx.fragment.id).page_id == ctx.parent.id
   end
+
+  # A page's fragments open as chips under it (`child_listing … style:
+  # :chips`): each links to its fragment, and the add chip creates one for the
+  # page. This was a browser test in e2e/playwright/tests/pages-listing-tree.spec.js,
+  # which keeps the tree's layout.
+  test "a fragment chip links to its fragment, and the add chip creates one for the page", %{conn: conn, other: other} do
+    fragment = Factory.insert(:fragment, page_id: other.id, parent_key: "other", key: "contact", title: "Contact strip")
+    {:ok, view, _html} = live(conn, "/admin/pages")
+
+    view |> element("#children-button-#{other.id}") |> render_click()
+
+    assert view |> element(~s(.child-chip[data-id="#{fragment.id}"] a), "Contact strip") |> render() =~
+             ~s(href="/admin/pages/fragments/update/#{fragment.id}")
+
+    view |> element(".child-chip--add[phx-value-id='#{other.id}']") |> render_click()
+    {path, _flash} = assert_redirect(view)
+    assert path =~ ~r{^/admin/pages/fragments/create\?}
+    assert URI.decode_query(URI.parse(path).query)["page_id"] == to_string(other.id)
+  end
 end

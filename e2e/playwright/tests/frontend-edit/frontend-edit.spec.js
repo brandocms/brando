@@ -491,28 +491,43 @@ test.describe('page content standing in for the configuration', () => {
     expect(await page.title()).not.toBe(RAN)
   })
 
+  // Each case starts edit mode afresh: a stopped overlay switches it off.
+  async function restartEditing(page) {
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.context().clearCookies({ name: '_brando_frontend_edit' })
+    await startEditing(page)
+  }
+
+  // Every case reports: each is a step of its own, its checks are soft, and
+  // a case that throws fails softly, so the next one still runs.
+  async function eachCase(cases, run) {
+    for (const [name, value] of cases) {
+      await test.step(name, () => run(name, value)).catch(error => expect.soft(error, name).toBeUndefined())
+    }
+  }
+
   // A name replaces the member the script is about to use. Without the check
   // it throws part-way or writes to the element, and the admin gets half an
   // overlay.
-  for (const [name, markup] of [
-    ['document addEventListener', '<img name="addEventListener">'],
-    ['document body', '<img name="body">'],
-    ['document cookie', '<img name="cookie">'],
-    ['document createElementNS, which morphdom uses', '<img name="createElementNS">'],
-    // Chromium, the browser here, keeps these under a name, so they are set
-    ['window addEventListener, as a browser following the spec would', '<script>window.addEventListener = {}</script>'],
-    ['window removeEventListener, as a browser following the spec would', '<script>window.removeEventListener = {}</script>']
-  ]) {
-    test(`the overlay does not start when a name replaces ${name}`, async ({ page }) => {
-      await startEditing(page)
+  test('the overlay does not start when a name replaces a member it uses', async ({ page }) => {
+    await eachCase([
+      ['document addEventListener', '<img name="addEventListener">'],
+      ['document body', '<img name="body">'],
+      ['document cookie', '<img name="cookie">'],
+      ['document createElementNS, which morphdom uses', '<img name="createElementNS">'],
+      // Chromium, the browser here, keeps these under a name, so they are set
+      ['window addEventListener, as a browser following the spec would', '<script>window.addEventListener = {}</script>'],
+      ['window removeEventListener, as a browser following the spec would', '<script>window.removeEventListener = {}</script>']
+    ], async (name, markup) => {
+      await restartEditing(page)
       await rewritePage(page, body => body.replace('<main id="content">', `<main id="content">${markup}`))
       const served = page.waitForResponse(/\/\/[^/]+\/frontend-edit$/)
       await page.reload()
-      expect(await (await served).text()).toContain(markup)
+      expect.soft(await (await served).text(), name).toContain(markup)
 
-      await expect(page.locator('brando-frontend-edit')).toHaveCount(0)
+      await expect.soft(page.locator('brando-frontend-edit'), name).toHaveCount(0)
     })
-  }
+  })
 
   test('a name stops the overlay outside edit mode too, leaving no button', async ({ page }) => {
     await rewritePage(page, body => body.replace('<main id="content">', '<main id="content"><img name="createRange">'))
@@ -557,39 +572,42 @@ test.describe('page content standing in for the configuration', () => {
   // morphdom's loader would hand itself to these and leave its global unset,
   // and edits in the sidebar would not reach the page until a reload. The
   // loaders mark the page if anything is handed to them.
-  for (const [name, transform] of [
-    [
-      'an AMD loader',
-      body => body.replace('</head>', `<script>
-        window.define = function () { document.documentElement.dataset.loaderUsed = 'define' }
-        window.define.amd = {}
-      </script></head>`)
-    ],
-    [
-      'CommonJS globals',
-      body => body.replace('</head>', `<script>
-        window.exports = {}
-        window.module = { set exports(_value) { document.documentElement.dataset.loaderUsed = 'module' } }
-      </script></head>`)
-    ],
-    ['elements named exports and module', body => body.replace('<main id="content">', '<main id="content"><img name="exports"><img name="module">')]
-  ]) {
-    test(`a site with ${name} still has its edits patched into the page`, async ({ page }) => {
-      await startEditing(page)
+  test('a site with a module loader still has its edits patched into the page', async ({ page }) => {
+    await eachCase([
+      [
+        'an AMD loader',
+        body => body.replace('</head>', `<script>
+          window.define = function () { document.documentElement.dataset.loaderUsed = 'define' }
+          window.define.amd = {}
+        </script></head>`)
+      ],
+      [
+        'CommonJS globals',
+        body => body.replace('</head>', `<script>
+          window.exports = {}
+          window.module = { set exports(_value) { document.documentElement.dataset.loaderUsed = 'module' } }
+        </script></head>`)
+      ],
+      ['elements named exports and module', body => body.replace('<main id="content">', '<main id="content"><img name="exports"><img name="module">')]
+    ], async (name, transform) => {
+      await restartEditing(page)
       await rewritePage(page, transform)
       await page.reload()
-      await expect(page.getByTestId('frontend-edit-toolbar')).toBeVisible()
-      expect(await page.evaluate(() => typeof window.morphdom)).toBe('function')
+      await expect.soft(page.getByTestId('frontend-edit-toolbar'), name).toBeVisible()
+      expect.soft(await page.evaluate(() => typeof window.morphdom), name).toBe('function')
 
-      const editor = await openBlock(page, 'Welcome to the page')
+      // The sidebar may hold the last case's unsaved headline
+      await headline(page, 'Welcome to the page').click()
+      const input = headlineInput(sidebar(page))
+      await expect(input, name).toBeVisible({ timeout: 15000 })
       // Gone after a reload
       await page.evaluate(() => (window.__notReloaded = true))
-      await headlineInput(editor).fill('Patched beside the loader')
-      await expect(headline(page, 'Patched beside the loader')).toBeVisible({ timeout: 10000 })
-      expect(await page.evaluate(() => window.__notReloaded)).toBe(true)
-      expect(await page.evaluate(() => document.documentElement.dataset.loaderUsed)).toBeUndefined()
+      await input.fill(`Patched beside ${name}`)
+      await expect.soft(headline(page, `Patched beside ${name}`), name).toBeVisible({ timeout: 10000 })
+      expect.soft(await page.evaluate(() => window.__notReloaded), name).toBe(true)
+      expect.soft(await page.evaluate(() => document.documentElement.dataset.loaderUsed), name).toBeUndefined()
     })
-  }
+  })
 
   test('a name the scripts do not use leaves the overlay working', async ({ page }) => {
     await startEditing(page)
@@ -601,23 +619,23 @@ test.describe('page content standing in for the configuration', () => {
     await openBlock(page, 'Welcome to the page')
   })
 
-  for (const [name, editorUrl] of [
-    ['a script address', `javascript:parent.document.title='${RAN}';void 0//`],
-    ['another origin', 'https://example.com/admin/frontend-edit'],
-    ['an address without a scheme on another origin', '//example.com/admin/frontend-edit'],
-    ['another admin path', '/admin/users']
-  ]) {
-    test(`the sidebar refuses ${name} as the editor address`, async ({ page }) => {
-      await startEditing(page)
+  test('the sidebar refuses an editor address that is not its own', async ({ page }) => {
+    await eachCase([
+      ['a script address', `javascript:parent.document.title='${RAN}';void 0//`],
+      ['another origin', 'https://example.com/admin/frontend-edit'],
+      ['an address without a scheme on another origin', '//example.com/admin/frontend-edit'],
+      ['another admin path', '/admin/users']
+    ], async (name, editorUrl) => {
+      await restartEditing(page)
       await rewritePage(page, body => body.replace(/"editorUrl":"[^"]*"/, `"editorUrl":${JSON.stringify(editorUrl)}`))
       const served = page.waitForResponse(/\/\/[^/]+\/frontend-edit$/)
       await page.reload()
-      expect(await (await served).text()).toContain(JSON.stringify(editorUrl))
+      expect.soft(await (await served).text(), name).toContain(JSON.stringify(editorUrl))
 
-      await expect(page.locator('brando-frontend-edit')).toHaveCount(0)
+      await expect.soft(page.locator('brando-frontend-edit'), name).toHaveCount(0)
       await headline(page, 'Welcome to the page').click()
-      await expect(iframe(page)).toHaveCount(0)
-      expect(await page.title()).not.toBe(RAN)
+      await expect.soft(iframe(page), name).toHaveCount(0)
+      expect.soft(await page.title(), name).not.toBe(RAN)
     })
-  }
+  })
 })

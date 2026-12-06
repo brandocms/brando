@@ -43,7 +43,7 @@ defmodule E2eProject.Projects.Client do
   end
 
   forms do
-    # An `:entries` input in each row (masked-entries.spec.js). Opened at
+    # An `:entries` input in each row. Opened at
     # /admin/projects/clients/related_rows/:entry_id.
     form :related_rows do
       tab gettext("Content") do
