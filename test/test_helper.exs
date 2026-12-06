@@ -558,4 +558,7 @@ File.cp!(fixture_src, Path.join([media_path, "images", "avatars", "27i97a.jpeg"]
 
 Ecto.Adapters.SQL.Sandbox.mode(BrandoIntegration.Repo, :manual)
 
+# The presence tracker's own connection while the async tests run
+Brando.Test.PresenceSandbox.start()
+
 Brando.endpoint().start_link()

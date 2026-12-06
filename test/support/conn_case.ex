@@ -48,6 +48,7 @@ defmodule Brando.ConnCase do
     # Registered first, so it runs after everything else on exit. Async tests
     # share the cache with each other while they run.
     unless tags[:async], do: Brando.Test.Support.preserve_tenant_query_cache()
+    unless tags[:async], do: Brando.Test.PresenceSandbox.release()
     pid = Sandbox.start_owner!(BrandoIntegration.Repo, shared: not tags[:async])
 
     on_exit(fn ->

@@ -18,6 +18,10 @@ defmodule BrandoAdmin.PresenceFetchTest do
 
   @shard :"Elixir.BrandoIntegration.Presence_shard0"
 
+  setup_all do
+    Brando.Test.PresenceSandbox.release()
+  end
+
   for topic <- ["lobby", "url:/admin/pages"] do
     test "a users lookup that fails leaves the tracker running (#{topic})" do
       shard = Process.whereis(@shard)
