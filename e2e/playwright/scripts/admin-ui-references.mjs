@@ -11,7 +11,7 @@
 // images (the name is the file name without .png, or a path suffix); --check
 // (no server needed; mix check and CI run it) fails when an image under
 // docs/admin-ui is missing from the catalogue, a catalogued image is missing,
-// or no Markdown file links it.
+// or no Markdown file links it (the changelog does not count).
 //
 // The script runs the tests that take the images (each in its own SQL sandbox,
 // so nothing persists) through scripts/admin-ui-references.config.cjs, then
@@ -78,7 +78,7 @@ const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1
 if (flag('--check')) {
   const listed = new Set(catalogue.map(shot => shot.file))
   const onDisk = readdirSync(path.join(repo, D)).filter(f => f.endsWith('.png')).map(f => D + f)
-  const markdown = spawnSync('git', ['grep', '-h', '-o', '-E', 'docs/admin-ui/[A-Za-z0-9_-]+\\.png', '--', '*.md'], { cwd: repo, encoding: 'utf8' }).stdout
+  const markdown = spawnSync('git', ['grep', '--untracked', '-h', '-o', '-E', 'docs/admin-ui/[A-Za-z0-9_-]+\\.png', '--', '*.md', ':!CHANGELOG.md', ':!changelog.d/'], { cwd: repo, encoding: 'utf8' }).stdout
   const linked = new Set(markdown.split('\n').filter(Boolean))
   const problems = [
     ...onDisk.filter(f => !listed.has(f)).map(f => `${f}: not in the catalogue, so nothing retakes it; add its flow here`),

@@ -52,7 +52,7 @@ test('assistant: Example Hotel proposal from review to applied', async ({ page }
   await expect(page.getByRole('heading', { name: 'Ready for your review' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('assistant-review-desktop.png') })
 
-  await page.getByRole('button', { name: 'Preview proposed page' }).first().click()
+  await page.locator('.assistant-card', { hasText: 'Index' }).getByRole('button', { name: 'Preview proposed page' }).click()
   const frame = page.frameLocator('.assistant-frame iframe')
   await expect(frame.locator('.brando-proposal-highlight').first()).toBeAttached({ timeout: 15000 })
   await page.waitForTimeout(1500)
