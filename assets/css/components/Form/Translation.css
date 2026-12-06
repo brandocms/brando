@@ -88,7 +88,7 @@
   /* An AI translation's progress, in the AI violet rather than the accent
      that base.css gives native controls */
   progress {
-    width: 96px; height: 6px; border: 0; border-radius: 3px; appearance: none;
+    width: 96px; height: 4px; border: 0; border-radius: 2px; appearance: none;
     background: var(--brando-line-soft); color: var(--brando-ai); overflow: hidden;
     &::-webkit-progress-bar { background: var(--brando-line-soft); }
     &::-webkit-progress-value { background: var(--brando-ai); }
