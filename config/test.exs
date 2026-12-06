@@ -213,6 +213,13 @@ config :logger, level: :error
 
 config :phoenix, :stacktrace_depth, 30
 
+# A form without an id cannot recover after a reconnect: fail the test that
+# renders one, as LiveViewTest already does for duplicate ids and components
+config :phoenix_live_view, :test_warnings,
+  duplicate_id: :raise,
+  duplicate_live_component: :raise,
+  missing_form_id: :raise
+
 # Spans are recorded but go nowhere, except where a test sends them to itself
 # (Brando.TracingTest).
 config :opentelemetry, traces_exporter: :none, processors: [{:otel_simple_processor, %{}}]
