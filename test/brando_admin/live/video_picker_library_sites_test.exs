@@ -38,6 +38,9 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
 
         {"GET", "/videos/42"} ->
           Req.Test.json(conn, vimeo_video("42", "Alpha unlisted"))
+
+        {"GET", "/me/projects"} ->
+          Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => []})
       end
     end)
 
@@ -84,7 +87,6 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
     refute_received {:vimeo, _method, _path}
   end
 
-  @tag :capture_log
   test "a site in another group neither lists nor adds the other site's video", c do
     {:ok, _} = Registry.put_provider_library_group(c.beta, "beta-only", :system)
 
@@ -101,7 +103,6 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
     refute_received {:vimeo, "GET", "/videos/42"}
   end
 
-  @tag :capture_log
   test "two sites in one group list and add each other's videos", c do
     {:ok, _} = Registry.put_provider_library_group(c.alpha, "agency", :system)
     {:ok, _} = Registry.put_provider_library_group(c.beta, "agency", :system)
@@ -115,7 +116,6 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
     assert [%Video{meta: %{"imported" => true}}] = Tenant.with_prefix(c.beta_prefix, fn -> Repo.all(Video) end)
   end
 
-  @tag :capture_log
   test "an add that waits too long for the video's lock says so, and adds nothing", c do
     {:ok, _} = Registry.put_provider_library_group(c.alpha, "agency", :system)
     {:ok, _} = Registry.put_provider_library_group(c.beta, "agency", :system)

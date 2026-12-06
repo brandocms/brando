@@ -40,6 +40,9 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
 
       %{request_path: "/videos/" <> id} = conn ->
         Req.Test.json(conn, vimeo_video(id, "Harbour at dawn"))
+
+      %{request_path: "/me/projects"} = conn ->
+        Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => []})
     end)
 
     :ok
@@ -187,7 +190,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
   end
 
   describe "Add from a provider" do
-    @tag :capture_log
     test "lists the provider's videos and adds one to the root's folder", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/admin/assets/videos")
       assert has_element?(view, @add_vimeo, "Add from Vimeo")
@@ -210,7 +212,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert has_element?(view, ".image-picker-main-actions span", "1 video")
     end
 
-    @tag :capture_log
     test "in a subfolder, the video goes into that folder", %{conn: conn} do
       folder_id = FolderBrowser.folder_id_for("videos/default/clips")
       {:ok, view, _html} = live(conn, "/admin/assets/videos?filter:folder_id=#{folder_id}")
@@ -221,7 +222,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert Brando.Videos.get_video_by_meta("vimeo.video_id", "11").folder_id == folder_id
     end
 
-    @tag :capture_log
     test "a video Brando holds already is marked, and adding it again neither copies nor moves it", %{conn: conn} do
       elsewhere = FolderBrowser.folder_id_for("videos/default/archive")
 
@@ -245,7 +245,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert Repo.get!(Video, existing.id).folder_id == elsewhere
     end
 
-    @tag :capture_log
     test "a trashed record of the video comes back in the folder in view", %{conn: conn} do
       archive = FolderBrowser.folder_id_for("videos/default/archive")
 
@@ -359,7 +358,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert Brando.Videos.get_video_by_meta("vimeo.video_id", "12")
     end
 
-    @tag :capture_log
     test "closing the dialog closes the library", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/admin/assets/videos")
       open_vimeo(view)
@@ -410,7 +408,6 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
     end
 
     @tag keys: ~w(brando.videos.create)
-    @tag :capture_log
     test "creating offers both, and adds", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/admin/assets/videos")
       assert has_element?(view, @add_vimeo)
