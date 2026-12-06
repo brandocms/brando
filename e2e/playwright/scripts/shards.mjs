@@ -118,7 +118,7 @@ const requiredValue = new Set([
 const optionalValue = new Set(['--debug', '--only-changed', '--shuffle', '-u', '--update-snapshots'])
 
 // Separates Playwright's options (kept as given) from its file filters.
-function splitArgs(args) {
+export function splitArgs(args) {
   const options = []
   const filters = []
   for (let i = 0; i < args.length; i++) {
