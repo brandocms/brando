@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
   # copy keeps its own.
   use Brando.ConnCase, async: true
 
+  alias Brando.BlockFixtures
   alias Brando.Content.Ref
   alias Brando.Drafts.Params
   alias Brando.Factory
@@ -118,25 +119,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
     state
   end
 
-  defp save(page, rows, ops, user) do
-    by_uid = Map.new(rows, &{&1.block.uid, &1})
-
-    updated =
-      Enum.map(ops.order, fn uid ->
-        {:ok, params} = Ops.materialize_root(ops, uid)
-        Brando.Pages.Page.Blocks.changeset(by_uid[uid], params, user.id, true)
-      end)
-      |> Brando.Content.Blocks.reject_deleted(true)
-      |> Brando.Content.Blocks.strip_render_artifacts()
-      |> Enum.map(&Brando.Utils.set_action/1)
-
-    page
-    |> Repo.preload(:entry_blocks)
-    |> Changeset.change()
-    |> Changeset.put_assoc(:entry_blocks, updated)
-    |> Repo.update!()
-  end
-
   # Each gallery object in order, as `{object id, caption}`
   defp captions(page) do
     [row] = rows(page)
@@ -164,7 +146,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :reorder_first, do: [reorder, caption], else: [caption, reorder]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       assert captions(c.page) == [{c.second.id, "Second"}, {c.first.id, "First, edited"}]
     end
@@ -182,7 +164,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :remove_first, do: [remove, caption], else: [caption, remove]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       assert captions(c.page) == [{c.second.id, "Second"}]
     end
@@ -203,7 +185,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :remove_first, do: [remove, caption], else: [caption, remove]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       assert captions(c.page) == [{c.second.id, "Second"}]
     end
@@ -227,7 +209,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :reorder_first, do: [reorder, remove], else: [remove, reorder]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       titles = %{first: {c.first.id, "First"}, second: {c.second.id, nil}}
       assert captions(c.page) == Enum.map(unquote(expected), &titles[&1])
@@ -241,7 +223,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
     test "a second reorder meets a caption edit (#{order})", c do
       rows = rows(c.page)
       [row] = rows
-      save(c.page, rows, apply!(Ops.from_entry_blocks(rows), form_op(row, c.user, &reorder/1)), c.user)
+
+      BlockFixtures.save_from_ops!(
+        c.page,
+        rows,
+        apply!(Ops.from_entry_blocks(rows), form_op(row, c.user, &reorder/1)),
+        c.user
+      )
+
       assert captions(c.page) == [{c.second.id, "Second"}, {c.first.id, "First"}]
 
       rows = rows(c.page)
@@ -251,7 +240,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :reorder_first, do: [reorder, caption], else: [caption, reorder]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       # The caption written at placement 0, which was the second copy
       assert captions(c.page) == [{c.first.id, "First"}, {c.second.id, "First, edited"}]
@@ -272,7 +261,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
       ops = if unquote(order) == :reorder_first, do: [reorder, remove], else: [remove, reorder]
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
-      save(c.page, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
       assert {c.first.id, "First"} in captions(c.page)
     end

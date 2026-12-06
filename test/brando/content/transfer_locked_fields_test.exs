@@ -9,7 +9,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.Archive
   alias Brando.Factory
@@ -30,8 +30,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   defp user(:editor, :groups) do
     user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
     scope = Scope.standalone(Repo.one!(from u in Brando.Users.User, where: u.role == :superuser, limit: 1))
-    {:ok, group} = Groups.create(scope, %{name: "Image editors"}, @group)
-    {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+    join_group!(scope, user, @group, "Image editors")
     user
   end
 

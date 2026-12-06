@@ -17,8 +17,6 @@ defmodule Brando.Translations.DeletedTranslationTest do
   alias Brando.Translations
   alias Brando.Translations.Group
   alias Brando.Translations.Member
-  alias Brando.Translations.PendingVersion
-  alias Brando.Translations.WorkItem
 
   setup do
     user = Factory.insert(:random_user, role: :superuser)
@@ -43,12 +41,6 @@ defmodule Brando.Translations.DeletedTranslationTest do
     Repo.all(from m in Member, where: m.entry_type == ^type and m.entry_id == ^entry_id, select: m.id)
   end
 
-  defp work_of(member_id) do
-    versions = Repo.all(from v in PendingVersion, where: v.member_id == ^member_id, select: v.id)
-    items = Repo.all(from w in WorkItem, where: w.pending_version_id in ^versions, select: w.id)
-    {versions, items}
-  end
-
   defp expire(schema, id) do
     old = DateTime.add(DateTime.truncate(DateTime.utc_now(), :second), -31 * 86_400)
     Repo.update_all(from(t in schema, where: t.id == ^id), set: [deleted_at: old])
@@ -71,12 +63,12 @@ defmodule Brando.Translations.DeletedTranslationTest do
     test "a deleted translation leaves its group with its work, and its language can be created again", c do
       {:ok, target} = Translations.create_target(Article, c.source.id, :en, c.user)
       [member_id] = member_ids(Article, target.id)
-      assert {[_ | _], [_ | _]} = work_of(member_id)
+      assert {[_ | _], [_ | _]} = TranslationFixtures.work_of(member_id)
 
       assert {:ok, _} = SyncTest.delete_article(target.id, c.user)
 
       assert member_ids(Article, target.id) == []
-      assert work_of(member_id) == {[], []}
+      assert TranslationFixtures.work_of(member_id) == {[], []}
       assert linked_ids(Article, c.source.id) == []
       assert Translations.missing_languages(Article, Repo.get!(Article, c.source.id)) == ["en"]
 
@@ -157,14 +149,14 @@ defmodule Brando.Translations.DeletedTranslationTest do
 
     test "a restored translation is back in its group as it was", c do
       %{group_id: group_id, id: member_id} = Translations.get_member(Page, c.target.id)
-      {pending, items} = work_of(member_id)
+      {pending, items} = TranslationFixtures.work_of(member_id)
 
       {:ok, _} = Brando.Authorization.Boundary.restore(c.user, Repo.get!(Page, c.target.id))
 
       assert %{id: ^member_id, group_id: ^group_id, role: :target, synchronized: true} =
                Translations.get_member(Page, c.target.id)
 
-      assert work_of(member_id) == {pending, items}
+      assert TranslationFixtures.work_of(member_id) == {pending, items}
       assert [%{in_trash: false}, %{in_trash: false}] = Translations.listing_status(Page, [c.page])[c.page.id]
     end
 
@@ -176,7 +168,7 @@ defmodule Brando.Translations.DeletedTranslationTest do
 
       refute Repo.get(Page, c.target.id)
       assert member_ids(Page, c.target.id) == []
-      assert work_of(member_id) == {[], []}
+      assert TranslationFixtures.work_of(member_id) == {[], []}
       assert linked_ids(Page, c.page.id) == []
       assert Translations.missing_languages(Page, c.page) == ["en"]
       assert {:ok, _again} = Translations.create_target(Page, c.page.id, :en, c.user)

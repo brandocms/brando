@@ -7,7 +7,7 @@ defmodule Brando.Content.Proposals.TranslationWorkTest do
 
   import Brando.MCPHelpers
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Content.Proposals.Tools
   alias Brando.Content.Proposals.Tools.Context
   alias Brando.Factory
@@ -443,12 +443,7 @@ defmodule Brando.Content.Proposals.TranslationWorkTest do
       Map.merge(c, %{scope: Scope.standalone(c.user), target: target})
     end
 
-    defp member(c, keys) do
-      user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
-      user
-    end
+    defp member(c, keys), do: c.scope |> group_member!(keys) |> elem(0)
 
     @read_articles "brando.synctest_articles.read"
 

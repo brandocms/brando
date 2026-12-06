@@ -66,7 +66,7 @@ defmodule Brando.TenantFailClosedTest do
   test "an editor with a site still gets in", %{site: site} do
     editor = Brando.Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
     {:ok, _} = Access.grant(editor, site, :editor)
-    Tenant.with_prefix(Tenant.prefix(site, hd(site.environments)), fn -> clone_public_tables() end)
+    tenant_tables!(Tenant.prefix(site, hd(site.environments)))
 
     assert {:ok, _view, _html} = live(log_in_user(build_conn(), editor), "/admin/pages")
   end
@@ -147,16 +147,6 @@ defmodule Brando.TenantFailClosedTest do
         put_test_env(:tenancy_mode, mode)
         assert is_list(Brando.Repo.all(Page))
       end
-    end
-  end
-
-  defp clone_public_tables do
-    prefix = Tenant.current_prefix()
-    Repo.query!(~s|CREATE SCHEMA "#{prefix}"|)
-    %{rows: rows} = Repo.query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-
-    for [table] <- rows, not Tenant.SharedTables.member?(table) do
-      Repo.query!(~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
     end
   end
 end

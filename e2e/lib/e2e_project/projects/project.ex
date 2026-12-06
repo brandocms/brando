@@ -368,20 +368,8 @@ defmodule E2eProject.Projects.Project do
     datasource :featured do
       type :selection
 
-      list fn module, _language, _vars ->
-        Brando.Content.list_identifiers(module, %{status: :published})
-      end
-
-      get fn identifiers ->
-        entry_ids = Enum.map(identifiers, & &1.entry_id)
-
-        results =
-          from t in __MODULE__,
-            where: t.id in ^entry_ids,
-            order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
-
-        {:ok, E2eProject.Repo.all(results)}
-      end
+      list &__MODULE__.published_identifiers/3
+      get &__MODULE__.in_selection_order/1
     end
 
     # The featured projects, each with a day and a start time for its
@@ -389,24 +377,28 @@ defmodule E2eProject.Projects.Project do
     datasource :dated do
       type :selection
 
-      list fn module, _language, _vars ->
-        Brando.Content.list_identifiers(module, %{status: :published})
-      end
-
-      get fn identifiers ->
-        entry_ids = Enum.map(identifiers, & &1.entry_id)
-
-        results =
-          from t in __MODULE__,
-            where: t.id in ^entry_ids,
-            order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
-
-        {:ok, E2eProject.Repo.all(results)}
-      end
+      list &__MODULE__.published_identifiers/3
+      get &__MODULE__.in_selection_order/1
 
       meta :day, :date, label: "Day"
       meta :starts_at, :datetime, label: "Starts"
     end
+  end
+
+  @doc "The published projects' identifiers, for a selection datasource to choose from."
+  def published_identifiers(module, _language, _vars),
+    do: Brando.Content.list_identifiers(module, %{status: :published})
+
+  @doc "The projects `identifiers` name, in their order."
+  def in_selection_order(identifiers) do
+    entry_ids = Enum.map(identifiers, & &1.entry_id)
+
+    results =
+      from t in __MODULE__,
+        where: t.id in ^entry_ids,
+        order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
+
+    {:ok, E2eProject.Repo.all(results)}
   end
 
   # The creator is credited as the author; the cover video and preloaded

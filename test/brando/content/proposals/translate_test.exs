@@ -68,6 +68,8 @@ defmodule Brando.Content.Proposals.TranslateTest do
       %{"uid" => Brando.Utils.generate_uid(), "name" => name, "data" => %{"type" => type, "data" => data}}
     end
 
+    # The same refs as Brando.Translations.WorkTest's block; the vars differ
+    # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
     params = %{
       "uid" => Brando.Utils.generate_uid(),
       "type" => "module",

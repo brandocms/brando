@@ -9,12 +9,23 @@ defmodule BrandoAdmin.TransformerSavesTest do
 
   @moduletag :capture_log
 
+  import Brando.TransformerForms,
+    only: [
+      add_row: 2,
+      await: 1,
+      browser_form: 2,
+      form_assigns: 2,
+      form_target: 1,
+      saved_title: 1,
+      set_field: 4,
+      transformer: 1,
+      transformer_target: 1
+    ]
+
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleItem
-  alias BrandoAdmin.Components.Form
-  alias BrandoAdmin.Components.Form.Transformer
 
   @unsafe ~s{<p onclick="alert(1)">Row</p>}
 
@@ -45,56 +56,10 @@ defmodule BrandoAdmin.TransformerSavesTest do
     %{view: view, id: id, singular: singular}
   end
 
-  defp components(%{view: view}) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    components
-  end
-
-  defp form_assigns(view, id) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == id)).assigns
-  end
-
-  defp transformer(form), do: Enum.find(components(form), &(&1.module == Transformer)).assigns
-
-  defp form_target(%{view: view, id: id}), do: with_target(view, cid_of(view, "##{id}-el"))
-
-  defp transformer_target(%{view: view} = form),
-    do: with_target(view, cid_of(view, "##{transformer(form).id}-uploader"))
-
-  defp await(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
-  end
-
-  # A row added with `label`
-  defp add_row(form, label) do
-    before = Enum.map(transformer(form).items, & &1.dom_id)
-    form |> transformer_target() |> render_hook("add_entry", %{})
-    [dom_id] = Enum.map(transformer(form).items, & &1.dom_id) -- before
-    set_field(form, dom_id, "label", label)
-    dom_id
-  end
-
-  defp set_field(form, dom_id, field, value) do
-    form |> transformer_target() |> render_hook("update_field", %{"dom_id" => dom_id, "field" => field, "value" => value})
-  end
-
   defp dom_id_of(form, label) do
     Enum.find_value(transformer(form).items, fn item ->
       if Map.merge(Map.new(Map.take(item.source, [:label])), item.changes)[:label] == label, do: item.dom_id
     end)
-  end
-
-  defp browser_form(%{view: view, id: id}, changes) do
-    view
-    |> render()
-    |> form_params("##{id}_form")
-    |> then(&Enum.reduce(changes, &1, fn {path, value}, acc -> put_in(acc, path, value) end))
-    |> Plug.Conn.Query.encode()
   end
 
   # "Save and continue editing" as the browser makes it: the first push
@@ -112,8 +77,6 @@ defmodule BrandoAdmin.TransformerSavesTest do
       from i in ArticleItem, where: i.article_id == ^article.id, order_by: i.sequence, select: {i.id, i.label, i.link}
     )
   end
-
-  defp saved_title(article), do: Repo.one(from a in "synctest_articles", where: a.id == ^article.id, select: a.title)
 
   for kind <- ["with blocks", "without blocks"] do
     describe "a row added in the transformer, #{kind}" do

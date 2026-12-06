@@ -12,7 +12,7 @@ defmodule BrandoAdmin.SuperuserChecksTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Boundary, Group, Membership, Migration}
+  alias Brando.Authorization.{Boundary, Migration}
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
@@ -36,12 +36,6 @@ defmodule BrandoAdmin.SuperuserChecksTest do
       )
 
     article
-  end
-
-  defp join_superusers(user) do
-    group = Repo.one!(from(g in Group, where: g.preset == :superuser and g.scope_kind == :installation))
-    Repo.insert_all(Membership, [%{user_id: user.id, group_id: group.id, inserted_at: DateTime.utc_now()}])
-    user
   end
 
   defp open(user, article) do

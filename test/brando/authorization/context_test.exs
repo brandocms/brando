@@ -4,7 +4,7 @@ defmodule Brando.Authorization.ContextTest do
   use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -93,9 +93,5 @@ defmodule Brando.Authorization.ContextTest do
     assert Repo.get!(Brando.Users.User, c.user.id).role == :user
   end
 
-  defp grant(c, keys) do
-    {:ok, group} = Groups.create(c.scope, %{name: "Allowed actions"}, keys)
-    {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
-    group
-  end
+  defp grant(c, keys), do: join_group!(c.scope, c.user, keys, "Allowed actions")
 end

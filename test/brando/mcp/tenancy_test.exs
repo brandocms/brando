@@ -226,11 +226,7 @@ defmodule Brando.MCP.TenancyTest do
       %{owner: owner, user: user, scope: Scope.standalone(owner), tenant: MCP.tenant(nil, nil) |> switch!()}
     end
 
-    defp grant(c, keys) do
-      {:ok, group} = Groups.create(c.scope, %{name: "MCP #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
-      group
-    end
+    defp grant(c, keys), do: join_group!(c.scope, c.user, keys)
 
     test "connecting takes brando.mcp.connect; the assistant does not imply it", c do
       grant(c, ["brando.admin.access", "brando.assistant.use"])

@@ -13,6 +13,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
   alias Brando.Translations
   alias BrandoAdmin.Components.Form.Input.RenderVar
 
@@ -40,21 +41,6 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   end
 
   defp module_attrs(placement), do: [vars: [Map.put(album_var(placement), "sequence", 0)]]
-
-  defp gallery(images) do
-    Repo.insert!(%Gallery{
-      config_target: "default",
-      gallery_objects:
-        for {image, sequence} <- Enum.with_index(images) do
-          %GalleryObject{
-            image_id: image.id,
-            sequence: sequence,
-            creator_id: image.creator_id,
-            config: %{"alt" => "Bilde #{sequence}"}
-          }
-        end
-    })
-  end
 
   defp load(id) do
     {:ok, entry} = SyncTest.get_article(%{matches: %{id: id}, preload: Brando.Blueprint.preloads_for(Article)})
@@ -88,7 +74,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
       @tag placement: placement
       test "(#{placement}) gets its own gallery when the translation is made independent", c do
         placement = c.placement
-        gallery = gallery([c.first, c.second])
+        gallery = TranslationFixtures.alt_gallery([c.first, c.second])
 
         {:ok, module} =
           Brando.Content.create_module(
@@ -189,7 +175,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
     test "gets its own gallery when the translation is made independent", %{conn: conn, current_user: user} do
       put_test_env(Brando.Pages.Page, translatable: [mode: :synchronized])
       [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = gallery([first, second])
+      gallery = TranslationFixtures.alt_gallery([first, second])
       source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
 
       Repo.insert!(%Brando.Content.Var{
@@ -245,7 +231,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   describe "Make source" do
     test "keeps the group on the gallery it shares: the others follow the new source", %{conn: conn, current_user: user} do
       [first, second] = for _ <- 1..2, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = gallery([first, second])
+      gallery = TranslationFixtures.alt_gallery([first, second])
 
       {:ok, module} =
         Brando.Content.create_module(
@@ -305,7 +291,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   describe "a gallery variable whose source chose another gallery since the translation was saved" do
     test "keeps the media the form shows, in a gallery of its own", %{conn: conn, current_user: user} do
       [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = gallery([first, second])
+      gallery = TranslationFixtures.alt_gallery([first, second])
 
       {:ok, module} =
         Brando.Content.create_module(
@@ -353,7 +339,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
 
       # The source's variable now holds another gallery; the translation's
       # pending version brings it into the form
-      newer = gallery([third])
+      newer = TranslationFixtures.alt_gallery([third])
       [%{block: source_block}] = load(source.id).entry_blocks
 
       Repo.update_all(from(v in Brando.Content.Var, where: v.id == ^hd(source_block.vars).id),
@@ -444,7 +430,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   describe "a gallery variable in a settings dialog that is closed at Make independent" do
     setup %{conn: conn, current_user: user} do
       [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = gallery([first, second])
+      gallery = TranslationFixtures.alt_gallery([first, second])
       Map.merge(synchronized_album(conn, user, :config, gallery), %{gallery: gallery, third: third})
     end
 
@@ -494,11 +480,11 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   describe "a gallery variable the translation has not saved yet" do
     test "gets a copy when the translation is made independent", %{conn: conn, current_user: user} do
       [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = gallery([first])
+      gallery = TranslationFixtures.alt_gallery([first])
       c = synchronized_album(conn, user, :content, gallery)
 
       # The source adds a block with another gallery after the translation was saved
-      added = gallery([second, third])
+      added = TranslationFixtures.alt_gallery([second, third])
       add_album_block(c.source, c.module, user, :content, added, 1)
       Translations.source_saved(load(c.source.id))
 
@@ -518,8 +504,8 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   describe "a gallery block that shows the source's gallery" do
     test "gets a copy, and the editor is told to open the translation again", %{conn: conn, current_user: user} do
       [first] = for _ <- 1..1, do: Factory.insert(:image, creator: user, status: :processed)
-      c = synchronized_album(conn, user, :content, gallery([first]))
-      slides = gallery([first])
+      c = synchronized_album(conn, user, :content, TranslationFixtures.alt_gallery([first]))
+      slides = TranslationFixtures.alt_gallery([first])
 
       # As a source save leaves a gallery ref it added after the translation
       # was created (`Mutations.duplicate_refs/1` keeps its gallery)

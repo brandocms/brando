@@ -277,24 +277,21 @@ defmodule Brando.Content.TransferTrashedModuleTest do
 
   # A user who may read and update pages, but not read modules
   defp import_editor!(admin) do
-    alias Brando.Authorization.{Catalog, Groups, Scope}
+    alias Brando.Authorization.{Catalog, Scope}
 
     put_test_env(:authorization_mode, :groups)
     {:ok, _} = Brando.Authorization.Migration.run()
     editor = Factory.insert(:random_user, role: :user)
     grants = [Catalog.get(:read, Page).key, Catalog.get(:update, Page).key, "brando.admin.access"]
-    {:ok, group} = Groups.create(Scope.standalone(admin), %{name: "Page importers"}, grants)
-    {:ok, :ok} = Groups.add_member(Scope.standalone(admin), group.id, editor.id)
+    join_group!(Scope.standalone(admin), editor, grants, "Page importers")
     editor
   end
 
   # A group that may read modules, with `editor` in it
   defp module_readers!(admin, editor) do
-    alias Brando.Authorization.{Catalog, Groups, Scope}
+    alias Brando.Authorization.{Catalog, Scope}
 
     grants = [Catalog.get(:read, Brando.Content.Module).key]
-    {:ok, group} = Groups.create(Scope.standalone(admin), %{name: "Module readers"}, grants)
-    {:ok, :ok} = Groups.add_member(Scope.standalone(admin), group.id, editor.id)
-    group
+    join_group!(Scope.standalone(admin), editor, grants, "Module readers")
   end
 end

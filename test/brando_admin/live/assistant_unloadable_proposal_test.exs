@@ -13,7 +13,7 @@ defmodule BrandoAdmin.AssistantUnloadableProposalTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.AI.Agent
-  alias Brando.Authorization.{Boundary, Catalog, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Migration, Scope}
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{Record, Tools}
   alias Brando.Test.Users, as: TestUsers
@@ -247,8 +247,7 @@ defmodule BrandoAdmin.AssistantUnloadableProposalTest do
 
     defp member(c, keys) do
       user = TestUsers.insert_user(role: :user)
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      join_group!(c.scope, user, keys)
       user
     end
 

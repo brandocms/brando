@@ -1,6 +1,6 @@
 defmodule Brando.Authorization.OperationsTest do
   use Brando.ConnCase
-  alias Brando.Authorization.{Boundary, Catalog, Groups, Media, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Media, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -175,9 +175,5 @@ defmodule Brando.Authorization.OperationsTest do
     assert {:error, :inactive_account} = Migration.recover_superuser(c.user)
   end
 
-  defp grant(c, keys) do
-    {:ok, group} = Groups.create(c.scope, %{name: "Specific operations"}, keys)
-    {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
-    group
-  end
+  defp grant(c, keys), do: join_group!(c.scope, c.user, keys, "Specific operations")
 end

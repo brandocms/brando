@@ -11,7 +11,6 @@ defmodule Brando.Content.Proposals.TranslationWorkSitesTest do
   alias Brando.SyncTest.Article
   alias Brando.Tenant
   alias Brando.Translations
-  alias Ecto.Adapters.SQL
 
   setup do
     Boundary.put_scope(nil)
@@ -55,23 +54,7 @@ defmodule Brando.Content.Proposals.TranslationWorkSitesTest do
     site
   end
 
-  defp environment(site, key) do
-    {:ok, environment} = Tenant.Registry.create_environment(site, %{name: key, key: key, live: key == "production"})
-    prefix = Tenant.prefix(site, environment)
-    repo = Brando.RuntimeConfig.get(:repo_module)
-    SQL.query!(repo, ~s(CREATE SCHEMA "#{prefix}"))
-    tables = SQL.query!(repo, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'").rows
-
-    tables
-    |> List.flatten()
-    |> Enum.reject(&Tenant.SharedTables.member?/1)
-    |> Enum.each(fn table ->
-      SQL.query!(repo, ~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
-      SQL.query!(repo, ~s(INSERT INTO "#{prefix}"."#{table}" SELECT * FROM public."#{table}"))
-    end)
-
-    environment
-  end
+  defp environment(site, key), do: tenant_environment!(site, key)
 
   defp in_scope(scope, fun), do: Tenant.with_prefix(scope.prefix, fn -> Boundary.with_scope(scope, fun) end)
 

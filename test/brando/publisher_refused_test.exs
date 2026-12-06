@@ -17,7 +17,6 @@ defmodule Brando.PublisherRefusedTest do
   alias Brando.Tenant
   alias Brando.Tenant.Registry
   alias Brando.Worker.EntryPublisher
-  alias Ecto.Adapters.SQL
 
   defmodule Collector do
     @behaviour Brando.ContentEvents.Subscriber
@@ -644,21 +643,5 @@ defmodule Brando.PublisherRefusedTest do
     |> Map.put("tenant_prefix", c.prefix)
   end
 
-  defp environment(site, key) do
-    {:ok, environment} = Registry.create_environment(site, %{name: key, key: key, live: key == "production"})
-    prefix = Tenant.prefix(site, environment)
-    SQL.query!(Repo, ~s(CREATE SCHEMA "#{prefix}"))
-    %{rows: rows} = SQL.query!(Repo, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-
-    rows
-    |> List.flatten()
-    |> Enum.reject(&Tenant.SharedTables.member?/1)
-    |> Enum.each(fn table ->
-      escaped = String.replace(table, "\"", "\"\"")
-      SQL.query!(Repo, ~s|CREATE TABLE "#{prefix}"."#{escaped}" (LIKE public."#{escaped}" INCLUDING ALL)|)
-      SQL.query!(Repo, ~s(INSERT INTO "#{prefix}"."#{escaped}" SELECT * FROM public."#{escaped}"))
-    end)
-
-    environment
-  end
+  defp environment(site, key), do: tenant_environment!(site, key)
 end

@@ -929,22 +929,5 @@ defmodule BrandoAdmin.StaleAuthorityTest do
 
   # An environment schema with a copy of every tenant table, inside the test's
   # transaction.
-  defp environment(site, key, live) do
-    {:ok, environment} = Registry.create_environment(site, %{name: key, key: key, live: live})
-    prefix = Tenant.prefix(site, environment)
-    Repo.query!(~s(CREATE SCHEMA "#{prefix}"))
-
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
-    |> Repo.query!()
-    |> Map.fetch!(:rows)
-    |> List.flatten()
-    |> Enum.reject(&Tenant.SharedTables.member?/1)
-    |> Enum.each(fn table ->
-      escaped = String.replace(table, "\"", "\"\"")
-      Repo.query!(~s|CREATE TABLE "#{prefix}"."#{escaped}" (LIKE public."#{escaped}" INCLUDING ALL)|)
-      Repo.query!(~s(INSERT INTO "#{prefix}"."#{escaped}" SELECT * FROM public."#{escaped}"))
-    end)
-
-    environment
-  end
+  defp environment(site, key, live), do: tenant_environment!(site, key, live: live)
 end

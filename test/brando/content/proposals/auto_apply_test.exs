@@ -507,9 +507,7 @@ defmodule Brando.Content.Proposals.AutoApplyTest do
     end
 
     defp member(c, keys) do
-      user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      {user, group} = group_member!(c.scope, keys)
       {enable_two_factor(user), group}
     end
 

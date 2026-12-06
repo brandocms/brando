@@ -194,16 +194,6 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       assert_push_event(view, "b:draft-dirty", %{id: "page_form"})
     end
 
-    defp open_preview(view) do
-      view |> element("button[phx-click=toggle_preview_targets]") |> render_click()
-      view |> element("button.preview-choice", "Blocks") |> render_click()
-      html = await_selector(view, "iframe[src*='__livepreview']")
-      [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
-      Brando.endpoint().subscribe("live_preview:#{key}")
-      on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
-      key
-    end
-
     # A reconnect to the entry with its preview open: both recovery forms
     # arrive while the blocks still load.
     defp reconnect_with_preview(c) do

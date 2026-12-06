@@ -9,7 +9,7 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{Codec, CreateEntry, SetFields, Tools}
   alias Brando.Factory
@@ -24,8 +24,7 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   defp editor(:groups) do
     user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
     scope = Scope.standalone(Repo.one!(from u in Brando.Users.User, where: u.role == :superuser, limit: 1))
-    {:ok, group} = Groups.create(scope, %{name: "Note editors"}, @group)
-    {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+    join_group!(scope, user, @group, "Note editors")
     user
   end
 

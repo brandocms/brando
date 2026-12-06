@@ -3,6 +3,7 @@ defmodule Brando.Users.TwoFactorTest do
   use Brando.ConnCase
 
   alias Brando.Factory
+  alias Brando.TwoFactorFixtures
   alias Brando.Users
   alias Brando.Users.RecoveryCode
   alias Brando.Users.Security
@@ -15,15 +16,6 @@ defmodule Brando.Users.TwoFactorTest do
 
   defp code_at(secret, step_offset),
     do: NimbleTOTP.verification_code(secret, time: System.os_time(:second) + step_offset * 30)
-
-  defp enable(user) do
-    secret = TwoFactor.new_secret()
-    {:ok, codes} = TwoFactor.enable(user, secret, TwoFactor.current_code(secret), proof: "admin")
-    # The code that turned it on is used up; let the tests use the
-    # current step again.
-    Repo.update_all(from(s in Security, where: s.user_id == ^user.id), set: [totp_last_step: nil])
-    {secret, codes}
-  end
 
   defp actions(user) do
     Repo.all(from e in SecurityEvent, where: e.user_id == ^user.id, order_by: [asc: e.id], select: e.action)
@@ -122,7 +114,7 @@ defmodule Brando.Users.TwoFactorTest do
   describe "encryption at rest" do
     test "the stored secret is encrypted for the user, and only decrypts for them" do
       user = user()
-      {secret, _codes} = enable(user)
+      {secret, _codes} = TwoFactorFixtures.enable(user)
 
       %{rows: [[stored]]} = Repo.query!("SELECT totp_secret FROM users_security WHERE user_id = $1", [user.id])
 
@@ -134,7 +126,7 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "recovery codes are stored as keyed hashes" do
       user = user()
-      {_secret, [code | _]} = enable(user)
+      {_secret, [code | _]} = TwoFactorFixtures.enable(user)
 
       hashes = Repo.all(from c in RecoveryCode, where: c.user_id == ^user.id, select: c.hashed_code)
       refute Enum.any?(hashes, &String.contains?(&1, String.replace(code, "-", "")))
@@ -145,7 +137,7 @@ defmodule Brando.Users.TwoFactorTest do
   describe "codes" do
     test "accepts the app's code, and one step either side" do
       user = user()
-      {secret, _codes} = enable(user)
+      {secret, _codes} = TwoFactorFixtures.enable(user)
 
       assert {:ok, :totp} = TwoFactor.verify(user, code_at(secret, -1))
       assert {:ok, :totp} = TwoFactor.verify(user, code_at(secret, 0))
@@ -155,7 +147,7 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "a code works once, and an older one never after it" do
       user = user()
-      {secret, _codes} = enable(user)
+      {secret, _codes} = TwoFactorFixtures.enable(user)
       code = code_at(secret, 0)
 
       assert {:ok, :totp} = TwoFactor.verify(user, code)
@@ -166,7 +158,7 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "rejects anything else" do
       user = user()
-      enable(user)
+      TwoFactorFixtures.enable(user)
 
       assert {:error, :invalid} = TwoFactor.verify(user, "")
       assert {:error, :invalid} = TwoFactor.verify(user, nil)
@@ -206,7 +198,7 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "each works once, written any way" do
       user = user()
-      {_secret, [first, second | _]} = enable(user)
+      {_secret, [first, second | _]} = TwoFactorFixtures.enable(user)
 
       assert {:ok, :recovery_code} = TwoFactor.verify(user, first)
       assert {:error, :invalid} = TwoFactor.verify(user, first)
@@ -217,15 +209,15 @@ defmodule Brando.Users.TwoFactorTest do
     test "one user's code does not work for another" do
       user = user()
       other = user()
-      {_secret, [code | _]} = enable(user)
-      enable(other)
+      {_secret, [code | _]} = TwoFactorFixtures.enable(user)
+      TwoFactorFixtures.enable(other)
 
       assert {:error, :invalid} = TwoFactor.verify(other, code)
     end
 
     test "making new ones asks for the password or a code, and replaces the old" do
       user = user()
-      {secret, [old | _]} = enable(user)
+      {secret, [old | _]} = TwoFactorFixtures.enable(user)
 
       assert {:error, :invalid_proof} = TwoFactor.regenerate_recovery_codes(user, "wrong")
       assert {:ok, new_codes} = TwoFactor.regenerate_recovery_codes(user, "admin")
@@ -240,7 +232,7 @@ defmodule Brando.Users.TwoFactorTest do
   describe "turning it off" do
     test "asks for the password or a current code" do
       user = user()
-      {secret, _codes} = enable(user)
+      {secret, _codes} = TwoFactorFixtures.enable(user)
 
       assert {:error, :invalid_proof} = TwoFactor.disable(user, "wrong password")
       assert TwoFactor.enabled?(user)
@@ -253,15 +245,15 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "a recovery code is not enough" do
       user = user()
-      {_secret, [code | _]} = enable(user)
+      {_secret, [code | _]} = TwoFactorFixtures.enable(user)
       assert {:error, :invalid_proof} = TwoFactor.disable(user, code)
     end
 
     test "not while the sign-in policy requires it" do
       admin = user(role: :superuser)
       user = user(role: :editor)
-      enable(admin)
-      enable(user)
+      TwoFactorFixtures.enable(admin)
+      TwoFactorFixtures.enable(user)
       {:ok, _policy} = SecurityPolicy.update(%{"two_factor" => "everyone"}, admin)
 
       assert {:error, :required} = TwoFactor.disable(user, "admin")
@@ -271,7 +263,7 @@ defmodule Brando.Users.TwoFactorTest do
   describe "a secret that no longer decrypts" do
     test "is logged and does not count towards the lockout" do
       user = user()
-      {secret, [recovery | _]} = enable(user)
+      {secret, [recovery | _]} = TwoFactorFixtures.enable(user)
       Repo.update_all(from(s in Security, where: s.user_id == ^user.id), set: [totp_secret: "XCP.garbage"])
 
       log =
@@ -293,7 +285,7 @@ defmodule Brando.Users.TwoFactorTest do
     test "turns it off, ends the lockout and the sessions, and is logged" do
       admin = user(role: :superuser)
       user = user(role: :editor)
-      enable(user)
+      TwoFactorFixtures.enable(user)
       session = Users.generate_user_session_token(user)
       Repo.insert!(%Security{user_id: user.id, failed_attempts: 0}, on_conflict: :nothing, conflict_target: :user_id)
 
@@ -316,7 +308,7 @@ defmodule Brando.Users.TwoFactorTest do
 
     test "by the system, for whoever runs the server, also for the only administrator" do
       admin = user(role: :superuser)
-      enable(admin)
+      TwoFactorFixtures.enable(admin)
 
       assert {:ok, _user} = TwoFactor.reset(admin.id, :system)
       refute TwoFactor.enabled?(admin)
@@ -329,8 +321,8 @@ defmodule Brando.Users.TwoFactorTest do
       admin = user(role: :superuser)
       editor = user(role: :editor)
       user = user(role: :editor)
-      enable(user)
-      enable(admin)
+      TwoFactorFixtures.enable(user)
+      TwoFactorFixtures.enable(admin)
 
       assert {:error, :forbidden} = TwoFactor.reset(user.id, editor)
       assert {:error, :forbidden} = TwoFactor.reset(admin.id, admin)
@@ -342,7 +334,7 @@ defmodule Brando.Users.TwoFactorTest do
     test "requires it of everyone, or of the roles it names" do
       admin = user(role: :superuser)
       editor = user(role: :editor)
-      enable(admin)
+      TwoFactorFixtures.enable(admin)
 
       refute TwoFactor.required?(editor)
 
@@ -375,7 +367,7 @@ defmodule Brando.Users.TwoFactorTest do
     test "logs out a user who must now set it up, and emails them once" do
       admin = user(role: :superuser)
       editor = user(role: :editor)
-      enable(admin)
+      TwoFactorFixtures.enable(admin)
       session = Users.generate_user_session_token(editor)
       assert Users.get_user_by_session_token(session)
       Phoenix.PubSub.subscribe(Brando.pubsub(), Users.live_socket_id(session))
@@ -397,7 +389,7 @@ defmodule Brando.Users.TwoFactorTest do
   test "content transfer leaves sign-in security out" do
     user = user()
     other = user()
-    enable(user)
+    TwoFactorFixtures.enable(user)
 
     tables = user.id |> Users.get_user_content_summary() |> Enum.map(& &1.table)
     refute Enum.any?(tables, &String.starts_with?(&1, "users_"))

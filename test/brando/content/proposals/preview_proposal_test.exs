@@ -460,11 +460,7 @@ defmodule Brando.Content.Proposals.PreviewProposalTest do
         Enum.map(actions, &Grants.get(&1, Page).key) ++
           [Grants.get(:read, Brando.Content.Module).key, "brando.admin.access"]
 
-      {:ok, group} =
-        Groups.create(Scope.standalone(c.user), %{name: "Editors #{System.unique_integer([:positive])}"}, grants)
-
-      {:ok, :ok} = Groups.add_member(Scope.standalone(c.user), group.id, user.id)
-      group
+      join_group!(Scope.standalone(c.user), user, grants)
     end
 
     defp leave!(c, user, group), do: {:ok, :ok} = Groups.remove_member(Scope.standalone(c.user), group.id, user.id)

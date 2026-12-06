@@ -49,6 +49,8 @@ defmodule E2EAuthorizationController do
     {:ok, _} = Access.grant(outsider, beta, :editor)
 
     if Tenant.mode() == :multi do
+      # BrandoAdmin.AuthorizationSitesLiveTest builds this scenario too: no shared code reaches both
+      # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
       {:ok, beta_group} =
         Groups.create(
           Scope.site(owner, beta),

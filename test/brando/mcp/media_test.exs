@@ -7,7 +7,7 @@ defmodule Brando.MCP.MediaTest do
   use Brando.LiveCase
 
   import Brando.MCPHelpers
-  import Brando.Test.Support, only: [put_test_env: 2]
+  import Brando.Test.Support, only: [join_group!: 3, put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Activity.Event
@@ -957,13 +957,7 @@ defmodule Brando.MCP.MediaTest do
       %{owner: owner, member: user, scope: Brando.Authorization.Scope.standalone(owner)}
     end
 
-    defp group!(c, keys) do
-      {:ok, group} =
-        Brando.Authorization.Groups.create(c.scope, %{name: "MCP #{System.unique_integer([:positive])}"}, keys)
-
-      {:ok, :ok} = Brando.Authorization.Groups.add_member(c.scope, group.id, c.member.id)
-      group
-    end
+    defp group!(c, keys), do: join_group!(c.scope, c.member, keys)
 
     test "uploading takes create on images, checked again when the bytes arrive", %{tenant: tenant} = c do
       group!(c, ["brando.admin.access", "brando.mcp.connect", "brando.images.read"])

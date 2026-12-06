@@ -32,32 +32,6 @@ defmodule Brando.Assets.AssetTopicTest do
     def migrate(_site, _environment), do: {:ok, []}
   end
 
-  # The S3 endpoint, answering a multipart upload; only the socket is replaced
-  defmodule S3Stub do
-    @moduledoc false
-    @behaviour ExAws.Request.HttpClient
-
-    @impl true
-    def request(:post, url, _body, _headers, _opts) do
-      if String.contains?(url, "uploads") and not String.contains?(url, "uploadId"),
-        do: {:ok, %{status_code: 200, headers: [], body: initiated()}},
-        else: {:ok, %{status_code: 200, headers: [], body: completed()}}
-    end
-
-    def request(:put, _url, _body, _headers, _opts),
-      do: {:ok, %{status_code: 200, headers: [{"ETag", ~s("etag")}], body: ""}}
-
-    def request(_method, _url, _body, _headers, _opts), do: {:ok, %{status_code: 200, headers: [], body: ""}}
-
-    defp initiated,
-      do:
-        ~s(<?xml version="1.0"?><InitiateMultipartUploadResult><Bucket>testbucket</Bucket><Key>k</Key><UploadId>up1</UploadId></InitiateMultipartUploadResult>)
-
-    defp completed,
-      do:
-        ~s(<?xml version="1.0"?><CompleteMultipartUploadResult><Location>l</Location><Bucket>testbucket</Bucket><Key>k</Key><ETag>"etag"</ETag></CompleteMultipartUploadResult>)
-  end
-
   test "without tenancy the topics are the ones they have always been" do
     assert Images.image_topic(42) == "brando:image:42"
     assert Files.file_topic(42) == "brando:file:42"
@@ -368,7 +342,7 @@ defmodule Brando.Assets.AssetTopicTest do
 
   defp stub_s3 do
     previous = Application.get_env(:ex_aws, :http_client)
-    Application.put_env(:ex_aws, :http_client, S3Stub)
+    Application.put_env(:ex_aws, :http_client, Brando.Test.S3MultipartStub)
 
     on_exit(fn ->
       if previous,

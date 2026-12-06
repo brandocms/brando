@@ -7,6 +7,7 @@ defmodule E2eProject.SingleDatasourceTest do
   # test's sandbox.
   use E2eProjectWeb.ConnCase, async: false
 
+  import E2eProject.BlockForms, only: [change: 4]
   import Phoenix.LiveViewTest
 
   alias Brando.Pages.Page
@@ -118,12 +119,6 @@ defmodule E2eProject.SingleDatasourceTest do
       |> LazyHTML.from_document()
       |> LazyHTML.query(selector)
       |> LazyHTML.attribute("data-label")
-
-  # A change to one field of the block's form, as the browser sends it
-  defp change(view, uid, path, value) do
-    change = path |> Enum.reverse() |> Enum.reduce(value, &%{&1 => &2})
-    view |> form("#entry_block_form-#{uid}", change) |> render_change(%{"_target" => path})
-  end
 
   # The selected entry's remove button posts the block's form with its own
   # name and value, as its `JS.dispatch("change")` does

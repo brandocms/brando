@@ -97,6 +97,8 @@ defmodule E2eProject.Projects do
   query :single, Category, do: fn query -> from(t in query) end
 
   matches Category do
+    # The generated context matches each schema on the same fields
+    # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
     fn
       {:id, id}, query ->
         from t in query, where: t.id == ^id

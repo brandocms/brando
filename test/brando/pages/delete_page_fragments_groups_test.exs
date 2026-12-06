@@ -4,7 +4,7 @@ defmodule Brando.Pages.DeletePageFragmentsGroupsTest do
   # viewer may read
   use Brando.ConnCase
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Fragment
@@ -29,8 +29,8 @@ defmodule Brando.Pages.DeletePageFragmentsGroupsTest do
   end
 
   defp grant(c, keys) do
-    {:ok, group} = Groups.create(c.scope, %{name: "Page deleters"}, ["brando.admin.access" | keys])
-    {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
+    join_group!(c.scope, c.user, ["brando.admin.access" | keys], "Page deleters")
+    {:ok, :ok}
   end
 
   @pages ~w(brando.pages.read brando.pages.delete)

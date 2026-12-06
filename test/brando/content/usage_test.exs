@@ -4,6 +4,7 @@ defmodule Brando.Content.UsageTest do
 
   import Ecto.Query
 
+  alias Brando.BlockFixtures
   alias Brando.Content.Block
   alias Brando.Content.TableRow
   alias Brando.Content.Usage
@@ -60,7 +61,7 @@ defmodule Brando.Content.UsageTest do
   end
 
   test "list_owners/2 names the entries showing a gallery, not the gallery" do
-    {page, block} = page_block("Acme rebrand")
+    {page, block} = BlockFixtures.page_block("Acme rebrand")
     image = Factory.insert(:image)
     gallery = Factory.insert(:gallery)
     Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: image.id)
@@ -77,21 +78,11 @@ defmodule Brando.Content.UsageTest do
     assert [%{usage: []}] = Usage.put([image], :image)
   end
 
-  # A page showing one block, its root; returns the block.
-  defp page_block(title) do
-    page = Factory.insert(:page, title: title, uri: Brando.Utils.slugify(title))
-    Brando.Content.create_identifier(Page, page)
-    source = "Elixir.Brando.Pages.Page.Blocks"
-    block = Brando.Repo.insert!(%Block{type: :module, source: source, uid: Brando.Utils.generate_uid()})
-    Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
-    {page, block}
-  end
-
   defp media_file,
     do: Brando.Repo.insert!(%Brando.Files.File{filename: "prices.pdf", filesize: 1, config_target: "default"})
 
   test "an image, a video and a file in a table block's row are used by the page owning the block" do
-    {_page, block} = page_block("Downloads")
+    {_page, block} = BlockFixtures.page_block("Downloads")
     row = Brando.Repo.insert!(%TableRow{block_id: block.id, sequence: 0})
     assets = [image: Factory.insert(:image), video: Factory.insert(:video), file: media_file()]
 
@@ -115,7 +106,7 @@ defmodule Brando.Content.UsageTest do
   end
 
   test "an entry in the trash still uses its assets, though Used in leaves it out" do
-    {page, block} = page_block("Old campaign")
+    {page, block} = BlockFixtures.page_block("Old campaign")
     in_block = Factory.insert(:video)
     Factory.insert(:ref, block_id: block.id, video_id: in_block.id)
     thumbnail = Factory.insert(:image)

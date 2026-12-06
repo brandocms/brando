@@ -10,6 +10,7 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.BlockFixtures
   alias Brando.Content.Block
   alias Brando.ProposalFixtures, as: Fixtures
 
@@ -66,8 +67,8 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
 
     save(view)
 
-    assert saved_children(target.uid) == expected
-    assert saved_children(source.uid) == []
+    assert BlockFixtures.saved_children(target.uid) == expected
+    assert BlockFixtures.saved_children(source.uid) == []
     assert [%{module_id: module_id, vars: [%{value: "Kept across the move"}]}] = saved(moved.uid)
     assert module_id == c.asset.id
   end
@@ -90,18 +91,6 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
     |> render()
     |> Floki.parse_document!()
     |> Floki.attribute(~s([id^=child-][data-parent_uid="#{parent_uid}"]), "data-uid")
-  end
-
-  defp saved_children(parent_uid) do
-    Repo.all(
-      from(b in Block,
-        join: p in Block,
-        on: p.id == b.parent_id,
-        where: p.uid == ^parent_uid,
-        order_by: [asc: b.sequence, asc: b.id],
-        select: b.uid
-      )
-    )
   end
 
   defp saved(uid), do: Repo.all(from(b in Block, where: b.uid == ^uid, preload: :vars))
