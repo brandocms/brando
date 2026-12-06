@@ -323,8 +323,9 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert has_element?(view, "#{item.("11")} .video-picker-library-meta", "Coastline · ")
       assert has_element?(view, "#{item.("12")} .video-picker-library-meta", "Interviews · ")
 
-      # One collection: its videos, which need not name it
-      view |> element(collection) |> render_change(%{"collection" => "21"})
+      # One collection: its videos, which need not name it. The select is in the
+      # search form, so the browser sends the search box's value along with it
+      view |> element(collection) |> render_change(%{"collection" => "21", "query" => ""})
       render_async(view)
       assert has_element?(view, item.("11"))
       assert has_element?(view, item.("13"))
@@ -339,7 +340,7 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert has_element?(view, "#{search} option[value='21'][selected]")
 
       # Another collection keeps the search: nothing there matches it
-      view |> element(collection) |> render_change(%{"collection" => "22"})
+      view |> element(collection) |> render_change(%{"collection" => "22", "query" => "ferry"})
       render_async(view)
       refute has_element?(view, "#{@library_modal} .video-picker-library-item")
       assert has_element?(view, "#{@library_modal} .video-picker-library-note")
