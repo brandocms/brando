@@ -110,8 +110,8 @@ is going to raise.
   set one, so a mistyped locator in a long-timeout spec blocks for the whole test
   timeout instead of failing. `bench/playwright.bench.config.js` sets it to 20s;
   do the same in any spec that raises its own timeout.
-- `evalLV` in `e2e/playwright/utils.js` is dead — no `sandbox:eval` handler
-  exists anywhere in the codebase. That's why memory is measured over
+- A spec cannot run code in the LiveView's process: no `sandbox:eval`
+  handler exists anywhere in the codebase. That's why memory is measured over
   distribution instead.
 - `:eprof` lives in OTP's `tools` app, which a Mix project does not put on the
   code path — `:eprof.start/0` comes back `:undef` on the server node.

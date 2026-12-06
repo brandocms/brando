@@ -75,12 +75,6 @@ defmodule E2EFixtureController do
         "encrypted-foreign" ->
           create_encrypted_foreign()
 
-        # Utilities → Image sizes partway through a run the E2E admin started:
-        # images waiting, and its work at 12 of 65. The work is in the
-        # registry's memory, not the sandbox, so it gives up after a minute.
-        "image-sizes-running" ->
-          create_image_sizes_run()
-
         # A run whose images are done, rendering the pages that show them;
         # then the run done, and one with a page it could not render
         "image-sizes-pages" ->
@@ -175,21 +169,10 @@ defmodule E2EFixtureController do
         "mcp-figma-needs-reconnect" ->
           create_figma_app(:needs_reconnect)
 
-        # A connection of the E2E admin to Claude, and its calls, made
-        # through the endpoint's tools as a client's would be: what its live
-        # page (Security → Connected apps → Follow live) shows. Figma is out
-        # of reach, so its import is the Activity event the tool would write.
-        # "mcp-watch-empty" is the connection alone.
-        "mcp-watch" ->
-          create_mcp_watch(true)
-
-        "mcp-watch-empty" ->
-          create_mcp_watch(false)
-
         # The connection alone, set to apply unpublished translations
         # without review (Configuration → Integrations → Connected AI tools)
         "mcp-auto-apply" ->
-          user = create_mcp_watch(false)
+          user = create_mcp_connection()
           [grant | _] = Brando.MCP.list_user_grants(user)
           :ok = Brando.MCP.set_auto_apply(grant.id, "unpublished_translations", user)
           user
@@ -1345,70 +1328,21 @@ defmodule E2EFixtureController do
     user
   end
 
-  defp create_mcp_watch(calls?) do
+  defp create_mcp_connection do
     user = get_admin_user()
     tenant = Brando.MCP.tenant(nil, nil)
     :ok = Brando.MCP.set_enabled(tenant, true, user)
 
-    grant =
-      Brando.Repo.insert!(%Brando.MCP.Grant{
-        user_id: user.id,
-        resource: Brando.MCP.resource(tenant),
-        client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
-        client_name: "Claude",
-        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
-        scope: "content"
-      })
+    Brando.Repo.insert!(%Brando.MCP.Grant{
+      user_id: user.id,
+      resource: Brando.MCP.resource(tenant),
+      client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      client_name: "Claude",
+      redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+      scope: "content"
+    })
 
-    if calls?, do: mcp_watch_calls(grant, user, tenant)
     user
-  end
-
-  defp mcp_watch_calls(grant, user, tenant) do
-    auth = %{grant: grant, user: user, token: %{id: nil}}
-    call = &Brando.MCP.Tools.call(&1, &2, auth, tenant)
-    page = Brando.Repo.get_by!(Brando.Pages.Page, uri: "index", language: "en")
-
-    call.("brando_content_list_content_types", %{})
-    call.("brando_content_describe_content_type", %{"content_type" => "Brando.Pages.Page"})
-
-    call.("brando_content_search_entries", %{
-      "query" => "Index",
-      "content_type" => "Brando.Pages.Page"
-    })
-
-    call.("brando_content_entry_outline", %{
-      "content_type" => "Brando.Pages.Page",
-      "id" => page.id
-    })
-
-    call.("brando_content_describe_module", %{"module" => "local:0"})
-
-    images = for _ <- 1..4, do: create_sized_portrait().id
-
-    Brando.Activity.tool_called(grant, user, "brando_figma_import_images",
-      duration_ms: 3_120,
-      summary: %{
-        "input" => %{},
-        "output" => %{"frame" => "Case – Tipping", "images" => 4},
-        "folder" => "figma/case-tipping",
-        "images" =>
-          images
-          |> Enum.with_index()
-          |> Enum.map(fn {id, i} -> %{"id" => id, "reused" => i == 3} end)
-      }
-    )
-
-    call.("brando_content_prepare_proposal", %{
-      "summary" => "Retitle the Index page for the spring campaign",
-      "operations" => [
-        %{
-          "op" => "set_fields",
-          "target" => %{"content_type" => "Brando.Pages.Page", "id" => page.id},
-          "fields" => %{"title" => "Spring at the studio"}
-        }
-      ]
-    })
   end
 
   defp create_cover_proposal do
@@ -1722,40 +1656,6 @@ defmodule E2EFixtureController do
       formats: [:jpg],
       sizes: %{}
     })
-  end
-
-  defp create_image_sizes_run do
-    import Ecto.Query, only: [from: 2]
-
-    alias Brando.Images.SizeRun
-    alias BrandoAdmin.Work
-
-    user = get_admin_user()
-    for _ <- 1..3, do: create_image_sizes_image()
-
-    images =
-      Brando.Repo.all(
-        from(i in Brando.Images.Image, where: not is_nil(i.config_target), limit: 3)
-      )
-
-    # Inserted as rows: the E2E server runs jobs inline when Oban inserts them
-    for image <- images do
-      %{
-        image_id: image.id,
-        config_target: image.config_target,
-        user_id: user.id,
-        field_full_path: [],
-        silent: true
-      }
-      |> Brando.Tenant.Job.attach()
-      |> Brando.Worker.ImageProcessor.new(meta: %{"image_size_run" => true})
-      |> Brando.Repo.insert!()
-    end
-
-    SizeRun.begin(user)
-    Work.start(user, SizeRun.work_key(), nil, total: 65, timeout: 60_000)
-    Work.update(user, SizeRun.work_key(), nil, done: 12)
-    user
   end
 
   # Inserted as rows: the E2E server runs jobs inline when Oban inserts them.
@@ -3477,142 +3377,6 @@ defmodule E2EFixtureController do
     end
 
     json(conn, %{folder_id: folder_id})
-  end
-
-  # "Sort by use" in the video and file libraries (#3098): a "Sweep" folder in
-  # each, with videos and files that pages show through block refs. "Spring
-  # campaign" has a Norwegian translation using one of them, so the two share
-  # a folder; one video and one file are used nowhere and stay.
-  def media_sweep(conn, _params) do
-    alias BrandoAdmin.Images.FolderBrowser
-
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    owner = get_admin_user()
-
-    {:ok, video_cfg} = Brando.Videos.get_config_for(%{config_target: "default"})
-    {:ok, file_cfg} = Brando.Files.get_config_for(%{config_target: "default"})
-
-    video_folder =
-      FolderBrowser.folder_id_for("Sweep", FolderBrowser.scope_for(video_cfg.upload_path))
-
-    file_folder =
-      FolderBrowser.folder_id_for("Sweep", FolderBrowser.scope_for(file_cfg.upload_path))
-
-    [teaser, film, walkthrough, _reel] =
-      for {title, n} <-
-            Enum.with_index([
-              "Spring teaser",
-              "Spring film",
-              "Studio walkthrough",
-              "Old showreel"
-            ]) do
-        Brando.Repo.insert!(%Brando.Videos.Video{
-          title: title,
-          type: :external_file,
-          source_url: "https://example.com/clips/#{n + 1}.mp4",
-          width: 1920,
-          height: 1080,
-          duration: "00:42",
-          config_target: "default",
-          creator_id: owner.id,
-          folder_id: video_folder,
-          thumbnail_id: sweep_thumbnail().id
-        })
-      end
-
-    [price_list, brochure, floor_plan, _old] =
-      for {filename, mime} <- [
-            {"price-list.xlsx",
-             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-            {"spring-brochure.pdf", "application/pdf"},
-            {"floor-plan.zip", "application/zip"},
-            {"old-terms.pdf", "application/pdf"}
-          ] do
-        Brando.Repo.insert!(%Brando.Files.File{
-          filename: filename,
-          mime_type: mime,
-          filesize: 120_000,
-          config_target: "default",
-          creator_id: owner.id,
-          folder_id: file_folder
-        })
-      end
-
-    spring =
-      sweep_page(owner, "Spring campaign", :en,
-        videos: [teaser, film],
-        files: [price_list, brochure]
-      )
-
-    norwegian = sweep_page(owner, "Vårkampanje", :no, videos: [film], files: [])
-
-    Brando.Repo.insert!(
-      struct(Module.concat([Brando.Pages.Page, Alternate]),
-        entry_id: norwegian.id,
-        linked_entry_id: spring.id
-      )
-    )
-
-    sweep_page(owner, "Studio visits", :en, videos: [walkthrough], files: [floor_plan])
-
-    json(conn, %{video_folder_id: video_folder, file_folder_id: file_folder})
-  end
-
-  defp sweep_page(owner, title, language, media) do
-    page =
-      Brando.Repo.insert!(%Brando.Pages.Page{
-        title: title,
-        uri: "#{Brando.Utils.slugify(title)}-#{language}",
-        language: language,
-        status: :published,
-        creator_id: owner.id
-      })
-
-    Brando.Content.create_identifier(Brando.Pages.Page, page)
-
-    block =
-      Brando.Repo.insert!(%Brando.Content.Block{
-        type: :module,
-        source: to_string(Brando.Pages.Page.Blocks),
-        uid: Brando.Utils.generate_uid()
-      })
-
-    Brando.Repo.insert!(
-      struct(Brando.Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0})
-    )
-
-    refs =
-      Enum.map(media[:videos], &{:video_id, &1.id}) ++ Enum.map(media[:files], &{:file_id, &1.id})
-
-    for {{key, id}, n} <- Enum.with_index(refs) do
-      Brando.Repo.insert!(
-        struct(Brando.Content.Ref, [
-          {key, id},
-          name: "media_#{n}",
-          uid: Brando.Utils.generate_uid(),
-          block_id: block.id,
-          sequence: n,
-          data: %Brando.Villain.Blocks.TextBlock{
-            type: "text",
-            data: %Brando.Villain.Blocks.TextBlock.Data{text: ""}
-          }
-        ])
-      )
-    end
-
-    page
-  end
-
-  # A video thumbnail with a real file behind every size the admin asks for.
-  defp sweep_thumbnail do
-    {_name, image} = create_directory_avatar()
-    {:ok, config} = Brando.Images.get_config_for(%{config_target: "default"})
-    sizes = Map.new(Map.keys(config.sizes), &{&1, image.path})
-
-    image
-    |> Ecto.Changeset.change(config_target: "default", sizes: sizes)
-    |> Brando.Repo.update!()
   end
 
   defp create_directory_avatar do

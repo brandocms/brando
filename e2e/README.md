@@ -35,7 +35,7 @@ of every migration after the baseline. CI runs this once, on `legacy-1`:
 Keep one Playwright worker per server: SQL sandboxes do not isolate PubSub,
 caches or other application state. CI runs the legacy suite in eight shards
 (`legacy-1` to `legacy-8`), each on its own runner with its own server and
-PostgreSQL service.
+the runner's own PostgreSQL.
 
 `./test_e2e.sh --shard=2/8` runs whole spec files picked by their recorded
 durations in `playwright/shard-timings.json`, so the shards take about the same
