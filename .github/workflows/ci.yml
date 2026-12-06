@@ -312,6 +312,10 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_css_has.sh && bash test/scripts/check_css_has_test.sh
 
+      - name: Keep block ref data, XML parsing, the AI violet and config targets to their owners
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash .github/scripts/check-code-boundaries.sh
+
       - name: Reject a second copy of a CodeMirror package in the lockfiles
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_codemirror_copies.sh
@@ -388,6 +392,10 @@ jobs:
       - name: Check that tests put back the caches they change and keep the sandbox unshared
         if: needs.reuse.outputs.reused != 'true'
         run: mix credo --strict --checks Brando.Credo.Check.TestCacheRestore,Brando.Credo.Check.TestSandboxShared "test/**/*.{ex,exs}" "e2e/test/**/*.{ex,exs}"
+
+      - name: Check that every Oban unique option names its period
+        if: needs.reuse.outputs.reused != 'true'
+        run: mix credo --strict --checks Brando.Credo.Check.ObanUniquePeriod "lib/**/*.ex" "test/**/*.{ex,exs}" "priv/templates/**/*.ex"
 
       # Back to zero. The 251-module cycle this gate used to tolerate was not
       # the Blueprint DSL after all — it was a handful of accidental
@@ -854,6 +862,11 @@ jobs:
         if: steps.changes.outputs.needed != 'false'
         working-directory: brando
         run: bash .github/scripts/check-e2e-paths.sh
+
+      - name: Reject E2E specs that bypass setupAuth, storageState, force clicks or retries
+        if: steps.changes.outputs.needed != 'false'
+        working-directory: brando
+        run: bash .github/scripts/check-e2e-spec-hygiene.sh
 
       - name: Check out JSON API integration
         if: steps.changes.outputs.needed != 'false'

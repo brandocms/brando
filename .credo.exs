@@ -118,6 +118,7 @@
 
         # Brando's own checks (credo/checks)
         {Brando.Credo.Check.BlueprintSectionOrder, []},
+        {Brando.Credo.Check.ObanUniquePeriod, []},
         {Brando.Credo.Check.ImportOnly,
          [
            # DSLs meant to be imported whole
