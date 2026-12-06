@@ -30,6 +30,12 @@ defmodule Mix.Tasks.Brando.Install.SecretsTest do
     })
 
     # The installer runs on a compiled Brando, then writes its configuration.
+    # Mix looks at a changed configuration only when the newest config file is
+    # newer, in whole seconds, than the newest one at Brando's last compile.
+    # In an install, Brando's own compile of several seconds lies between the
+    # two; here the writes below can land in the same second as the first
+    # configuration, so that one is dated back.
+    File.touch!(Path.join(dir, "config/config.exs"), System.os_time(:second) - 60)
     assert brando_compiles(mix(dir, ["compile"])) == 1
 
     write!(dir, %{
