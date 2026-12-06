@@ -9,19 +9,25 @@
 // forwarded untouched.
 export async function serverLatency(page) {
   let delay = 0
-  let last = 0
 
   await page.routeWebSocket('**/live/websocket*', (socket) => {
     const server = socket.connectToServer()
+    // One queue, sent from its head: a frame never overtakes one held before
+    // it, when the delay is lowered or when timers fall due together (a timer
+    // per frame does not fire in the order the timers were set, and a reply
+    // that overtakes its channel's close is dropped).
+    const held = []
+    const release = () => {
+      while (held.length && held[0].at <= Date.now()) {
+        const { message } = held.shift()
+        if (!page.isClosed()) socket.send(message)
+      }
+      if (held.length) setTimeout(release, held[0].at - Date.now())
+    }
 
     server.onMessage((message) => {
-      // Never earlier than the frame before it: lowering the delay must not
-      // reorder frames already held.
-      const at = Math.max(Date.now() + delay, last)
-      last = at
-      setTimeout(() => {
-        if (!page.isClosed()) socket.send(message)
-      }, at - Date.now())
+      held.push({ message, at: Date.now() + delay })
+      if (held.length === 1) setTimeout(release, delay)
     })
   })
 
