@@ -105,7 +105,7 @@ export function weigh(files, recorded, testsIn) {
 }
 
 // Playwright test options that take a value, from `playwright test --help`
-// (1.63). Commander gives the next argument to a required value, and to an
+// (1.65). Commander gives the next argument to a required value, and to an
 // optional one unless it starts with "-". `--project` takes several values,
 // but this config has one project.
 const requiredValue = new Set([
@@ -115,7 +115,7 @@ const requiredValue = new Set([
   '--test-list-invert', '--timeout', '--trace', '--tsconfig', '--ui-host', '--ui-port',
   '--update-source-method', '-j', '--workers',
 ])
-const optionalValue = new Set(['--debug', '--only-changed', '-u', '--update-snapshots'])
+const optionalValue = new Set(['--debug', '--only-changed', '--shuffle', '-u', '--update-snapshots'])
 
 // Separates Playwright's options (kept as given) from its file filters.
 function splitArgs(args) {
