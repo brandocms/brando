@@ -1,0 +1,1 @@
+- The admin colours that were written as literals (white surfaces in the image and video pickers and modals, select chevrons, the field error dot, the unsaved-block marker) now follow the palette, so an application's `theme.colors` in its `europa.json5` reaches them too.

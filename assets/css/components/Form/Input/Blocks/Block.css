@@ -626,7 +626,7 @@ button.btn-palette {
     cursor: help;
 
     span {
-      font-weight: bold;
+      font-weight: 600;
       display: block;
     }
   }
@@ -983,9 +983,19 @@ button.btn-palette {
       padding: 0 22px 0 0;
       border: 0;
       box-shadow: none;
-      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23626d67' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-        no-repeat right 2px center / 14px;
+      background: none;
       cursor: pointer;
+
+      /* The chevron, masked so it takes a role colour */
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0 2px 0 auto;
+        width: 14px;
+        background-color: var(--brando-muted);
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 14px;
+        pointer-events: none;
+      }
 
       .select-label {
         @font main;
@@ -1670,7 +1680,7 @@ button.btn-palette {
       @space margin-left 8px;
       @space margin-right 4px;
       display: block;
-      font-weight: bold;
+      font-weight: 600;
     }
 
     span.description {
@@ -1725,7 +1735,7 @@ button.btn-palette {
       &.dirty {
         opacity: 0;
         visibility: hidden;
-        color: coral;
+        color: var(--brando-attention-ink);
         font-size: var(--brando-text-md);
         transition: opacity 450ms ease, visibility 0s 450ms;
         border-color: transparent !important;

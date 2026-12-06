@@ -81,5 +81,5 @@
 }
 
 .picker_wrapper .picker_splotch.picker_splotch_active {
-  border: 2px dotted yellow;
+  border: 2px dotted var(--brando-ink);
 }

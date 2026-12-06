@@ -17,7 +17,7 @@
   align-items: center;
   background-color: color-mix(in srgb, var(--brando-color-black) 60%, transparent);
   font-size: var(--brando-text-6xl);
-  font-weight: bold;
+  font-weight: 600;
   color: var(--brando-ink-inverse);
   z-index: 9;
 

@@ -2,7 +2,7 @@
   @space padding-x container/2;
   position: fixed;
   width: 100%;
-  background-color: black;
+  background-color: var(--brando-ink);
   top: 0;
   left: 0;
   z-index: 9999;
@@ -26,13 +26,13 @@
         animation: spin 2s linear infinite;
         @space margin-right container/2;
         path:nth-of-type(2) {
-          fill: white;
+          fill: var(--brando-ink-inverse);
         }
       }
 
       code {
         @space margin-left container/2;
-        border: 1px solid white;
+        border: 1px solid var(--brando-ink-inverse);
         border-radius: 12px;
         padding: 4px 6px;
         font-size: var(--brando-text-xs);

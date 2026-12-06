@@ -7,8 +7,8 @@
   border: 1px solid color-mix(in srgb, var(--brando-ink) 12%, transparent);
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, white 94%, var(--brando-surface-subform)),
-    color-mix(in srgb, white 88%, var(--brando-surface-subform))
+    color-mix(in srgb, var(--brando-surface) 94%, var(--brando-surface-subform)),
+    color-mix(in srgb, var(--brando-surface) 88%, var(--brando-surface-subform))
   );
   box-shadow: 0 1px 2px color-mix(in srgb, var(--brando-ink) 5%, transparent);
 
@@ -18,7 +18,7 @@
     align-items: center;
     gap: 0.5rem;
     border: 1px solid color-mix(in srgb, var(--brando-ink) 18%, transparent);
-    background: color-mix(in srgb, white 70%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 70%, transparent);
     border-radius: 10px;
     padding: 0.5rem 0.65rem;
     font-family: var(--brando-font-mono);
@@ -46,7 +46,7 @@
     .path-link {
       border: none;
       background: transparent;
-      color: color-mix(in srgb, var(--brando-ink) 74%, white);
+      color: color-mix(in srgb, var(--brando-ink) 74%, var(--brando-surface));
       padding: 0;
       text-decoration: underline;
       text-decoration-color: color-mix(in srgb, var(--brando-ink) 30%, transparent);
@@ -68,7 +68,7 @@
     }
 
     .path-separator {
-      color: color-mix(in srgb, var(--brando-ink) 46%, white);
+      color: color-mix(in srgb, var(--brando-ink) 46%, var(--brando-surface));
       user-select: none;
       pointer-events: none;
       margin: 0 0.2rem;
@@ -82,7 +82,7 @@
     border: 1px solid color-mix(in srgb, var(--brando-ink) 20%, transparent);
     border-radius: 8px;
     overflow: hidden;
-    background: color-mix(in srgb, white 74%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 74%, transparent);
 
     .view-toggle {
       border: none;
@@ -92,7 +92,7 @@
       line-height: 28px;
       padding: 0 0.7rem;
       background: transparent;
-      color: color-mix(in srgb, var(--brando-ink) 84%, white);
+      color: color-mix(in srgb, var(--brando-ink) 84%, var(--brando-surface));
       font-size: var(--brando-text-sm);
       font-family: var(--brando-font-mono);
       text-transform: uppercase;
@@ -102,12 +102,12 @@
         color 150ms ease;
 
       &:hover {
-        background: color-mix(in srgb, var(--brando-surface-subform) 22%, white);
+        background: color-mix(in srgb, var(--brando-surface-subform) 22%, var(--brando-surface));
       }
 
       &.is-active {
         background: var(--brando-ink);
-        color: white;
+        color: var(--brando-ink-inverse);
       }
     }
   }
@@ -123,14 +123,14 @@
       text-transform: uppercase;
       letter-spacing: 0.08em;
       font-size: var(--brando-text-xs);
-      color: color-mix(in srgb, var(--brando-ink) 64%, white);
+      color: color-mix(in srgb, var(--brando-ink) 64%, var(--brando-surface));
       margin-right: 0.25rem;
     }
   }
 
   .folder-pill {
     border: 1px solid color-mix(in srgb, var(--brando-ink) 22%, transparent);
-    background: color-mix(in srgb, white 74%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 74%, transparent);
     color: var(--brando-ink);
     border-radius: 999px;
     height: 24px;
@@ -145,18 +145,18 @@
       color 140ms ease;
 
     &:hover {
-      background: color-mix(in srgb, var(--brando-surface-subform) 24%, white);
+      background: color-mix(in srgb, var(--brando-surface-subform) 24%, var(--brando-surface));
       border-color: color-mix(in srgb, var(--brando-ink) 32%, transparent);
     }
 
     &.active {
       background: var(--brando-ink);
       border-color: var(--brando-ink);
-      color: white;
+      color: var(--brando-ink-inverse);
     }
 
     &.subtle {
-      background: color-mix(in srgb, white 82%, transparent);
+      background: color-mix(in srgb, var(--brando-surface) 82%, transparent);
     }
   }
 }
@@ -171,7 +171,7 @@
     border: 1px solid color-mix(in srgb, var(--brando-ink) 12%, transparent);
     border-radius: 10px;
     padding: 0.75rem;
-    background: color-mix(in srgb, white 88%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 88%, transparent);
     box-shadow: 0 1px 3px color-mix(in srgb, var(--brando-ink) 5%, transparent);
     display: flex;
     flex-direction: column;
@@ -197,7 +197,7 @@
     p {
       margin: 0.2rem 0 0;
       font-size: var(--brando-text-sm);
-      color: color-mix(in srgb, var(--brando-ink) 64%, white);
+      color: color-mix(in srgb, var(--brando-ink) 64%, var(--brando-surface));
       line-height: 1.2;
     }
 
@@ -212,7 +212,7 @@
       border: 1px solid color-mix(in srgb, var(--brando-ink) 28%, transparent);
       border-radius: 999px;
       overflow: hidden;
-      background: color-mix(in srgb, white 74%, transparent);
+      background: color-mix(in srgb, var(--brando-surface) 74%, transparent);
     }
 
     .folder-actions .folder-action {
@@ -227,7 +227,7 @@
     }
 
     .folder-actions .folder-action:hover {
-      background: color-mix(in srgb, var(--brando-surface-subform) 24%, white);
+      background: color-mix(in srgb, var(--brando-surface-subform) 24%, var(--brando-surface));
       border-color: transparent;
       color: var(--brando-ink);
     }
@@ -235,7 +235,7 @@
 
   .folder-action {
     border: 1px solid color-mix(in srgb, var(--brando-ink) 28%, transparent);
-    background: color-mix(in srgb, white 74%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 74%, transparent);
     border-radius: 999px;
     height: 28px;
     line-height: 1;
@@ -270,7 +270,7 @@
     &:hover {
       background: var(--brando-ink);
       border-color: var(--brando-ink);
-      color: white;
+      color: var(--brando-ink-inverse);
     }
 
     &[disabled] {
@@ -317,7 +317,7 @@
     border: 1px solid color-mix(in srgb, var(--brando-ink) 25%, transparent);
     border-radius: 999px;
     overflow: hidden;
-    background: color-mix(in srgb, white 75%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 75%, transparent);
   }
 
   .folder-icon-button {
@@ -326,7 +326,7 @@
     height: 34px;
     border-radius: 9px;
     border: 1px solid color-mix(in srgb, var(--brando-ink) 25%, transparent);
-    background: color-mix(in srgb, white 75%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 75%, transparent);
     color: var(--brando-ink);
     display: inline-flex;
     align-items: center;
@@ -343,7 +343,7 @@
 
     &:hover {
       border-color: var(--brando-ink);
-      background: color-mix(in srgb, var(--brando-surface-subform) 24%, white);
+      background: color-mix(in srgb, var(--brando-surface-subform) 24%, var(--brando-surface));
     }
 
     &.confirm:hover {
@@ -382,7 +382,7 @@
     width: fit-content;
     border: 1px dashed color-mix(in srgb, var(--brando-ink) 26%, transparent);
     border-radius: 8px;
-    background: color-mix(in srgb, white 75%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 75%, transparent);
     color: var(--brando-ink);
     font-family: var(--brando-font-mono);
     font-size: var(--brando-text-xs);
@@ -397,7 +397,7 @@
     }
 
     &:hover {
-      background: color-mix(in srgb, var(--brando-surface-subform) 17%, white);
+      background: color-mix(in srgb, var(--brando-surface-subform) 17%, var(--brando-surface));
       border-color: color-mix(in srgb, var(--brando-ink) 38%, transparent);
     }
   }
@@ -412,7 +412,7 @@
 
     .empty {
       font-size: var(--brando-text-xs);
-      color: color-mix(in srgb, var(--brando-ink) 62%, white);
+      color: color-mix(in srgb, var(--brando-ink) 62%, var(--brando-surface));
       font-family: var(--brando-font-mono);
       padding: 0.5rem 0.15rem;
     }
@@ -426,7 +426,7 @@
     border-radius: 8px;
     padding: 0.45rem 0.55rem;
     text-align: left;
-    background: color-mix(in srgb, white 70%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 70%, transparent);
     color: var(--brando-ink);
     font-family: var(--brando-font-mono);
     font-size: var(--brando-text-sm);
@@ -450,13 +450,13 @@
     }
 
     &:hover {
-      background: color-mix(in srgb, var(--brando-surface-subform) 18%, white);
+      background: color-mix(in srgb, var(--brando-surface-subform) 18%, var(--brando-surface));
       border-color: color-mix(in srgb, var(--brando-ink) 20%, transparent);
     }
 
     &.active {
       background: var(--brando-ink);
-      color: white;
+      color: var(--brando-ink-inverse);
       border-color: var(--brando-ink);
 
       svg {
@@ -465,10 +465,10 @@
     }
 
     &.drop-active {
-      background: color-mix(in srgb, var(--brando-accent) 18%, white);
-      border-color: color-mix(in srgb, var(--brando-accent) 52%, white);
+      background: color-mix(in srgb, var(--brando-accent) 18%, var(--brando-surface));
+      border-color: color-mix(in srgb, var(--brando-accent) 52%, var(--brando-surface));
       color: var(--brando-ink);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brando-accent) 38%, white);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brando-accent) 38%, var(--brando-surface));
     }
   }
 
@@ -487,7 +487,7 @@
       .image-picker-main-hint {
         margin: 0; max-width: 60ch; overflow-wrap: anywhere;
         font: var(--brando-text-sm)/18px var(--brando-font-sans);
-        color: color-mix(in srgb, var(--brando-ink) 55%, white);
+        color: color-mix(in srgb, var(--brando-ink) 55%, var(--brando-surface));
       }
 
       h3 {
@@ -495,7 +495,7 @@
         margin: 0;
         font-size: var(--brando-text-sm);
         line-height: 1.25;
-        color: color-mix(in srgb, var(--brando-ink) 74%, white);
+        color: color-mix(in srgb, var(--brando-ink) 74%, var(--brando-surface));
       }
 
       span {
@@ -503,7 +503,7 @@
         font-size: var(--brando-text-xs);
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        color: color-mix(in srgb, var(--brando-ink) 65%, white);
+        color: color-mix(in srgb, var(--brando-ink) 65%, var(--brando-surface));
       }
 
       .image-picker-main-actions {
@@ -517,7 +517,7 @@
           display: inline-flex;
           flex-direction: column;
           gap: 0.15rem;
-          color: color-mix(in srgb, var(--brando-ink) 72%, white);
+          color: color-mix(in srgb, var(--brando-ink) 72%, var(--brando-surface));
 
           span {
             font-size: var(--brando-text-2xs);
@@ -543,8 +543,8 @@
   gap: 0.45rem;
   padding: 0.45rem 0.65rem;
   margin-bottom: 0.6rem;
-  background: color-mix(in srgb, var(--brando-surface-subform) 16%, white);
-  border: 1px solid color-mix(in srgb, var(--brando-surface-subform) 42%, white);
+  background: color-mix(in srgb, var(--brando-surface-subform) 16%, var(--brando-surface));
+  border: 1px solid color-mix(in srgb, var(--brando-surface-subform) 42%, var(--brando-surface));
   border-radius: 8px;
   font-family: var(--brando-font-mono);
   font-size: var(--brando-text-xs);
@@ -560,14 +560,14 @@
   }
 
   .image-picker-organize-hint {
-    color: color-mix(in srgb, var(--brando-ink) 58%, white);
+    color: color-mix(in srgb, var(--brando-ink) 58%, var(--brando-surface));
     margin-left: 0.25rem;
   }
 
   .image-picker-organize-clear {
     margin-left: auto;
     border: 1px solid color-mix(in srgb, var(--brando-ink) 24%, transparent);
-    background: color-mix(in srgb, white 80%, transparent);
+    background: color-mix(in srgb, var(--brando-surface) 80%, transparent);
     color: var(--brando-ink);
     border-radius: 999px;
     height: 24px;
@@ -584,7 +584,7 @@
     &:hover {
       background: var(--brando-ink);
       border-color: var(--brando-ink);
-      color: white;
+      color: var(--brando-ink-inverse);
     }
   }
 }
@@ -609,7 +609,7 @@
   padding: 0 12px;
   border-radius: 999px;
   background: var(--brando-ink);
-  color: white;
+  color: var(--brando-ink-inverse);
   font-family: var(--brando-font-mono);
   font-size: var(--brando-text-lg);
   font-weight: 600;
@@ -628,9 +628,9 @@
     position: absolute;
     inset: 0;
     z-index: 5;
-    border: 1px dashed color-mix(in srgb, var(--brando-accent) 45%, white);
+    border: 1px dashed color-mix(in srgb, var(--brando-accent) 45%, var(--brando-surface));
     border-radius: 12px;
-    background: color-mix(in srgb, white 86%, var(--brando-accent) 14%);
+    background: color-mix(in srgb, var(--brando-surface) 86%, var(--brando-accent) 14%);
     display: none;
     align-items: center;
     justify-content: center;
@@ -663,7 +663,7 @@
   }
 
   &.dragging {
-    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brando-accent) 45%, white);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brando-accent) 45%, var(--brando-surface));
     border-radius: 12px;
 
     .folder-drop-indicator {
@@ -683,14 +683,14 @@
     top: 0.48rem;
     width: 18px;
     height: 18px;
-    color: white;
+    color: var(--brando-ink-inverse);
     background: var(--brando-accent);
     border-radius: 999px;
     display: none;
     align-items: center;
     justify-content: center;
     box-shadow:
-      0 0 0 2px color-mix(in srgb, white 88%, transparent),
+      0 0 0 2px color-mix(in srgb, var(--brando-ink-inverse) 88%, transparent),
       0 1px 3px color-mix(in srgb, var(--brando-ink) 18%, transparent);
 
     [data-icon] {
@@ -709,8 +709,8 @@
     padding: 2rem 1rem;
     text-align: center;
     font-family: var(--brando-font-mono);
-    color: color-mix(in srgb, var(--brando-ink) 72%, white);
-    background: color-mix(in srgb, white 78%, transparent);
+    color: color-mix(in srgb, var(--brando-ink) 72%, var(--brando-surface));
+    background: color-mix(in srgb, var(--brando-surface) 78%, transparent);
 
     svg {
       width: 34px;
@@ -737,7 +737,7 @@
       margin: 0.35rem auto 0;
       max-width: 52ch;
       font-size: var(--brando-text-sm);
-      color: color-mix(in srgb, var(--brando-ink) 67%, white);
+      color: color-mix(in srgb, var(--brando-ink) 67%, var(--brando-surface));
     }
 
     .folder-action {
@@ -762,7 +762,7 @@
       min-width: 210px;
       padding: 0.35rem;
       position: relative;
-      background-color: white;
+      background-color: var(--brando-surface);
       cursor: pointer;
       border: 2px solid transparent;
       border-radius: 8px;
@@ -784,7 +784,7 @@
       &.organize-selected {
         border-color: color-mix(in srgb, var(--brando-accent) 52%, var(--brando-surface-subform));
         box-shadow: 0 0 0 1px color-mix(in srgb, var(--brando-accent) 32%, transparent);
-        background-color: color-mix(in srgb, var(--brando-accent) 8%, white);
+        background-color: color-mix(in srgb, var(--brando-accent) 8%, var(--brando-surface));
         user-select: none;
 
         &:hover {
@@ -828,7 +828,7 @@
       border: 1px solid color-mix(in srgb, var(--brando-ink) 12%, transparent);
       border-radius: 8px;
       padding: 0.4rem 0.5rem;
-      background: color-mix(in srgb, white 92%, transparent);
+      background: color-mix(in srgb, var(--brando-surface) 92%, transparent);
       box-shadow: 0 1px 2px color-mix(in srgb, var(--brando-ink) 4%, transparent);
       transition:
         border-color 150ms ease,
@@ -844,7 +844,7 @@
         border-radius: 5px;
         margin: 0;
         object-fit: cover;
-        background: color-mix(in srgb, var(--brando-ink) 5%, white);
+        background: color-mix(in srgb, var(--brando-ink) 5%, var(--brando-surface));
       }
 
       .image-picker__selected-indicator {
@@ -858,8 +858,8 @@
       }
 
       &.selected {
-        border-color: color-mix(in srgb, var(--brando-accent) 54%, white);
-        background: color-mix(in srgb, var(--brando-accent) 5%, white);
+        border-color: color-mix(in srgb, var(--brando-accent) 54%, var(--brando-surface));
+        background: color-mix(in srgb, var(--brando-accent) 5%, var(--brando-surface));
         box-shadow:
           inset 3px 0 0 var(--brando-accent),
           0 1px 3px color-mix(in srgb, var(--brando-accent) 10%, transparent);
@@ -870,14 +870,14 @@
         }
 
         &:hover {
-          border-color: color-mix(in srgb, var(--brando-accent) 68%, white);
-          background: color-mix(in srgb, var(--brando-accent) 7%, white);
+          border-color: color-mix(in srgb, var(--brando-accent) 68%, var(--brando-surface));
+          background: color-mix(in srgb, var(--brando-accent) 7%, var(--brando-surface));
         }
       }
 
       &.organize-selected {
         border-color: color-mix(in srgb, var(--brando-accent) 52%, var(--brando-surface-subform));
-        background: color-mix(in srgb, var(--brando-accent) 8%, white);
+        background: color-mix(in srgb, var(--brando-accent) 8%, var(--brando-surface));
         box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brando-accent) 32%, transparent);
         user-select: none;
 
@@ -887,13 +887,13 @@
             var(--brando-accent) 72%,
             var(--brando-surface-subform)
           );
-          background: color-mix(in srgb, var(--brando-accent) 12%, white);
+          background: color-mix(in srgb, var(--brando-accent) 12%, var(--brando-surface));
         }
       }
 
       &:hover {
         border-color: color-mix(in srgb, var(--brando-ink) 24%, transparent);
-        background: color-mix(in srgb, var(--brando-surface-subform) 9%, white);
+        background: color-mix(in srgb, var(--brando-surface-subform) 9%, var(--brando-surface));
         box-shadow: 0 2px 6px color-mix(in srgb, var(--brando-ink) 7%, transparent);
       }
 
@@ -923,7 +923,7 @@
         .image-picker__status {
           @font mono;
           font-size: var(--brando-text-xs);
-          color: color-mix(in srgb, var(--brando-ink) 72%, white);
+          color: color-mix(in srgb, var(--brando-ink) 72%, var(--brando-surface));
           text-transform: uppercase;
           letter-spacing: 0.02em;
         }
@@ -940,7 +940,7 @@
           border: 1px solid color-mix(in srgb, var(--brando-ink) 14%, transparent);
           border-radius: 999px;
           padding: 0.2rem 0.45rem;
-          background: color-mix(in srgb, var(--brando-ink) 3%, white);
+          background: color-mix(in srgb, var(--brando-ink) 3%, var(--brando-surface));
         }
 
         .image-picker__status[data-status="processed"] {
@@ -972,7 +972,7 @@
             list-style: none;
             border-radius: 8px;
             border: 1px solid color-mix(in srgb, var(--brando-ink) 30%, transparent);
-            background: color-mix(in srgb, white 95%, var(--brando-surface-subform) 5%);
+            background: color-mix(in srgb, var(--brando-surface) 95%, var(--brando-surface-subform) 5%);
             overflow: hidden;
 
             li {

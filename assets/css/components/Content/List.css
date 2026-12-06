@@ -269,8 +269,9 @@
         padding: 0 30px 0 10px;
         font-size: var(--brando-text-sm);
         line-height: 18px;
-        background-position: right 8px center;
-        background-size: 14px;
+        --chevron-right: 11px;
+        --chevron-arm: 4.5px;
+        --chevron-line: 1.3px;
       }
     }
   }
@@ -544,7 +545,7 @@
 
   .list-row {
     @space margin-y 2px;
-    background-color: white;
+    background-color: var(--brando-surface);
     user-select: none;
     border-radius: 20px;
     transition: background-color 250ms ease;
@@ -608,7 +609,7 @@
           background-color: var(--brando-ink);
 
           span {
-            background-color: white;
+            background-color: var(--brando-ink-inverse);
           }
         }
       }
@@ -831,7 +832,7 @@
         background-color: var(--brando-ink);
       }
       [data-icon] {
-        color: white;
+        color: var(--brando-ink-inverse);
       }
     }
   }
@@ -895,12 +896,16 @@
     padding: 4px;
     border: 1px solid var(--brando-input-border);
     border-radius: 4px;
-    background-color: white;
+    background-color: transparent;
     min-width: 120px;
 
-    background: url("data:image/svg+xml,<svg height='10px' width='10px' viewBox='0 0 16 16' fill='%23000000' xmlns='http://www.w3.org/2000/svg'><path d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/></svg>")
-      no-repeat;
-    background-position: calc(100% - 4px) center !important;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: var(--select-chevron-position);
+    background-size: var(--select-chevron-size);
+    --chevron-right: 7px;
+    --chevron-arm: 4px;
+    --chevron-line: 1.2px;
     -moz-appearance: none !important;
     -webkit-appearance: none !important;
     appearance: none !important;
@@ -1102,5 +1107,5 @@
 
 /* Module listings mark modules that draw from a datasource. */
 .listing-datasource-icon {
-  color: blue;
+  color: var(--brando-accent);
 }

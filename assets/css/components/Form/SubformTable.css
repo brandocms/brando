@@ -595,8 +595,19 @@
     padding: 0 26px 0 8px;
     border: 1px solid transparent;
     border-radius: 4px;
-    background: transparent url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23626b66' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center / 10px;
+    background: transparent;
     box-shadow: none;
+
+    /* The chevron, masked so it takes a role colour */
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0 9px 0 auto;
+      width: 10px;
+      background-color: var(--brando-muted);
+      mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 10px;
+      pointer-events: none;
+    }
 
     .select-label {
       overflow: hidden;
