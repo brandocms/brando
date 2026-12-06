@@ -308,6 +308,10 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_css_font_sizes.sh
 
+      - name: Reject :has() on a page-level ancestor of the block editor
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash .github/scripts/check_css_has.sh && bash test/scripts/check_css_has_test.sh
+
       - name: Reject a second copy of a CodeMirror package in the lockfiles
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_codemirror_copies.sh

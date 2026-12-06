@@ -321,6 +321,7 @@ tooling_step() {
 if [ "$others" = true ]; then
   run_step "CSS colour tokens" bash .github/scripts/check_css_colors.sh
   run_step "CSS type scale" bash .github/scripts/check_css_font_sizes.sh
+  run_step "CSS :has() scope" bash .github/scripts/check_css_has.sh
   run_step "one CodeMirror per lockfile" bash .github/scripts/check_codemirror_copies.sh
   run_step "E2E machine paths" bash .github/scripts/check-e2e-paths.sh
   run_step "E2E shard timings" bash .github/scripts/check-e2e-shard-timings.sh

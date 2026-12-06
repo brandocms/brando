@@ -117,6 +117,12 @@
         {ExSlop.Check.Readability.UnaliasedModuleUse, []},
 
         # Brando's own checks (credo/checks)
+        {Brando.Credo.Check.BlueprintSectionOrder, []},
+        {Brando.Credo.Check.ImportOnly,
+         [
+           # DSLs meant to be imported whole
+           allowed: ["NimbleParsec", "Config"]
+         ]},
         {Brando.Credo.Check.TestCacheRestore, []},
         {Brando.Credo.Check.TestSandboxShared,
          [
