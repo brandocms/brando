@@ -39,8 +39,9 @@ async function sharePreview(page) {
   return dialog
 }
 
-for (const action of ['OK', 'backdrop', 'Escape']) {
-  test(`share-preview alert fades its panel and backdrop when closed with ${action}`, async ({ page }) => {
+// Opened three times, and closed with OK, the backdrop and Escape.
+test('share-preview alert fades its panel and backdrop when closed with OK, the backdrop or Escape', async ({ page }) => {
+  for (const action of ['OK', 'backdrop', 'Escape']) {
     const dialog = await sharePreview(page)
     await dialog.evaluate((el, action) => {
       window.alertExitSample = null
@@ -82,8 +83,8 @@ for (const action of ['OK', 'backdrop', 'Escape']) {
     // It stayed in the top layer until the fade had run its course.
     expect(exit.leave).toBeGreaterThan(1)
     expect(await page.evaluate(() => window.alertExitSample.closedAfter)).toBeGreaterThanOrEqual(exit.leave - 1)
-  })
-}
+  }
+})
 
 test('shared alerts close immediately with reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -122,54 +123,53 @@ test('confirmation keeps the first decision and performs its action once after c
   await expect.poll(() => page.evaluate(() => window.confirmedActions)).toBe(1)
 })
 
-for (const width of [1440, 390]) {
-  test(`Notes slides in and out at ${width}px and retains a draft through reversal`, async ({ page }) => {
+// At 1440px, then at 390px, each width opening the composer and typing its
+// own draft.
+test('Notes slides in and out at 1440px and 390px and retains a draft through reversal', async ({ page }) => {
+  const trigger = page.locator('.form-tool-notes')
+  const panel = page.locator('.notes-panel')
+  const inner = panel.locator('.notes-panel-inner')
+  const draft = panel.locator('.note-composer textarea')
+
+  // The panel's geometry and opacity midway through the motion a click
+  // starts. LiveView applies the panel's class change on the next frame.
+  const sampleAfterClick = button => button.evaluate(el => new Promise(resolve => {
+    const panel = document.querySelector('.notes-panel')
+    const inner = panel.querySelector('.notes-panel-inner')
+    new MutationObserver((_, observer) => {
+      observer.disconnect()
+      const transitions = window.seekTransitionsToMidpoint([panel, inner])
+      const box = panel.getBoundingClientRect()
+      resolve({ transitions, width: box.width, x: box.x, opacity: Number(getComputedStyle(inner).opacity) })
+    }).observe(panel, { attributeFilter: ['class'] })
+    el.click()
+  }))
+
+  const expectMidway = (sample, to, width) => {
+    expect(sample.transitions).toContainEqual({ property: 'opacity', pseudoElement: null, to })
+    expect(sample.opacity).toBeGreaterThan(0)
+    expect(sample.opacity).toBeLessThan(1)
+    if (width > 768) {
+      expect(sample.width).toBeGreaterThan(0)
+      expect(sample.width).toBeLessThan(380)
+    } else {
+      expect(sample.x).toBeGreaterThan(0)
+      expect(sample.x).toBeLessThan(width)
+    }
+  }
+
+  for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 })
-    const trigger = page.locator('.form-tool-notes')
-    const panel = page.locator('.notes-panel')
-    const inner = panel.locator('.notes-panel-inner')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await expect(panel).toBeHidden()
 
-    // The panel's geometry and opacity midway through the motion a click
-    // starts. LiveView applies the panel's class change on the next frame.
-    const sampleAfterClick = button => button.evaluate(el => new Promise(resolve => {
-      const panel = document.querySelector('.notes-panel')
-      const inner = panel.querySelector('.notes-panel-inner')
-      new MutationObserver((_, observer) => {
-        observer.disconnect()
-        const transitions = window.seekTransitionsToMidpoint([panel, inner])
-        const box = panel.getBoundingClientRect()
-        resolve({ transitions, width: box.width, x: box.x, opacity: Number(getComputedStyle(inner).opacity) })
-      }).observe(panel, { attributeFilter: ['class'] })
-      el.click()
-    }))
-    const opening = await sampleAfterClick(trigger)
-    expect(opening.transitions).toContainEqual({ property: 'opacity', pseudoElement: null, to: '1' })
-    expect(opening.opacity).toBeGreaterThan(0)
-    expect(opening.opacity).toBeLessThan(1)
-    if (width > 768) {
-      expect(opening.width).toBeGreaterThan(0)
-      expect(opening.width).toBeLessThan(380)
-    } else {
-      expect(opening.x).toBeGreaterThan(0)
-      expect(opening.x).toBeLessThan(width)
-    }
+    expectMidway(await sampleAfterClick(trigger), '1', width)
     await expect(inner).toHaveCSS('opacity', '1')
+    await expect(draft).toHaveCount(0)
     await panel.getByRole('button', { name: 'Notat på oppføringen', exact: true }).click()
-    const draft = panel.locator('.note-composer textarea')
-    await draft.fill('Behold dette utkastet')
+    await draft.fill(`Behold dette utkastet, ${width}`)
 
-    const closing = await sampleAfterClick(panel.getByRole('button', { name: 'Lukk notater', exact: true }))
-    expect(closing.transitions).toContainEqual({ property: 'opacity', pseudoElement: null, to: '0' })
-    expect(closing.opacity).toBeGreaterThan(0)
-    expect(closing.opacity).toBeLessThan(1)
-    if (width > 768) {
-      expect(closing.width).toBeGreaterThan(0)
-      expect(closing.width).toBeLessThan(380)
-    } else {
-      expect(closing.x).toBeGreaterThan(0)
-      expect(closing.x).toBeLessThan(width)
-    }
+    expectMidway(await sampleAfterClick(panel.getByRole('button', { name: 'Lukk notater', exact: true })), '0', width)
     await expect(panel).toBeHidden()
     await expect(trigger).toBeFocused()
 
@@ -181,7 +181,7 @@ for (const width of [1440, 390]) {
       setTimeout(() => { el.click(); resolve() }, 60)
     }))
     await expect(inner).toHaveCSS('opacity', '1')
-    await expect(draft).toHaveValue('Behold dette utkastet')
+    await expect(draft).toHaveValue(`Behold dette utkastet, ${width}`)
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -189,5 +189,9 @@ for (const width of [1440, 390]) {
     await expect(panel).toBeHidden({ timeout: 150 })
     await trigger.click()
     await expect(inner).toHaveCSS('opacity', '1', { timeout: 150 })
-  })
-}
+
+    await panel.locator('.note-composer').getByRole('button', { name: 'Avbryt', exact: true }).click()
+    await expect(draft).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Lukk notater', exact: true }).click()
+  }
+})

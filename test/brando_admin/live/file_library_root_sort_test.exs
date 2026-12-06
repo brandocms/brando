@@ -31,11 +31,11 @@ defmodule BrandoAdmin.FileLibraryRootSortTest do
     Enum.each(files, &Factory.insert(:ref, block_id: block.id, file_id: &1.id))
   end
 
-  defp file(folder_id, name) do
+  defp file(folder_id, name, mime_type \\ "application/pdf") do
     Repo.insert!(%MediaFile{
       filename: name,
       filesize: 100,
-      mime_type: "application/pdf",
+      mime_type: mime_type,
       config_target: "default",
       folder_id: folder_id
     })
@@ -102,5 +102,39 @@ defmodule BrandoAdmin.FileLibraryRootSortTest do
     file(nil, "loose.pdf")
     {:ok, view, _html} = live(conn, "/admin/assets/files?filter:folder_id=all")
     refute has_element?(view, @sort)
+  end
+
+  test "the sort's preview shows each file by its type", %{conn: conn} do
+    folder_id = FolderBrowser.folder_id_for("files/default/sweep")
+    sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    show([file(folder_id, "price-list.xlsx", sheet), file(folder_id, "spring-brochure.pdf")], "Spring campaign")
+
+    {:ok, view, _html} = live(conn, "/admin/assets/files?filter:folder_id=#{folder_id}")
+    view |> element(@sort) |> render_click()
+
+    assert has_element?(view, "#file-sweep .media-sweep-tile[title='price-list.xlsx'] .lucide-file-spreadsheet")
+    assert has_element?(view, "#file-sweep .media-sweep-tile[title='spring-brochure.pdf'] .lucide-file-text")
+  end
+
+  test "the Not in use filter offers to delete every unused file in the folder, after a confirmation", %{conn: conn} do
+    folder_id = FolderBrowser.folder_id_for("files/default/sweep")
+    used = file(folder_id, "spring-brochure.pdf")
+    unused = file(folder_id, "old-terms.pdf")
+    show([used])
+
+    {:ok, view, _html} = live(conn, "/admin/assets/files?filter:folder_id=#{folder_id}&filter:unused=true")
+    refute has_element?(view, @sort)
+    assert has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "#list-row-#{used.id}")
+
+    # The browser asks first, in a destructive dialog, and a cancel sends
+    # nothing (assets/image-picker-delete-cancel.spec.js cancels one)
+    delete = "[phx-click=delete_unused][data-confirm]:not([data-confirm=''])[data-confirm-destructive][data-confirm-ok]"
+    view |> element(delete) |> render_click()
+    render_async(view)
+    assert Repo.get!(MediaFile, unused.id).deleted_at
+    refute Repo.get!(MediaFile, used.id).deleted_at
+    refute has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "button[phx-click=delete_unused]")
   end
 end

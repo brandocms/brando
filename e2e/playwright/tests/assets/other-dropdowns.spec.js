@@ -1,24 +1,29 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
+import { seededMedia } from '../../test-support/seededMedia'
 
+// The menu is measured until its floating position settles, as
+// dropdown-clipping.spec.js does: in viewport, and every action's hit target
+// at both edges its own.
 async function checkMenu(page, trigger, menu, testInfo, name) {
   await trigger.evaluate(el => el.scrollIntoView({ block: 'end' }))
   await trigger.click()
   await expect(menu).toBeVisible()
-  await page.waitForTimeout(350)
-  const result = await menu.evaluate(el => {
-    const rect = el.getBoundingClientRect()
-    const actions = [...el.querySelectorAll('button, a, label')]
-    return {
-      inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
-      obscured: actions.filter(action => {
-        const r = action.getBoundingClientRect()
-        return !r.height || ![r.top + 2, r.bottom - 2].every(y => action.contains(document.elementFromPoint(r.x + r.width / 2, y)))
-      }).map(action => action.textContent.trim()),
-    }
-  })
+  await expect.soft(async () => {
+    const result = await menu.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      const actions = [...el.querySelectorAll('button, a, label')]
+      return {
+        inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
+        obscured: actions.filter(action => {
+          const r = action.getBoundingClientRect()
+          return !r.height || ![r.top + 2, r.bottom - 2].every(y => action.contains(document.elementFromPoint(r.x + r.width / 2, y)))
+        }).map(action => action.textContent.trim()),
+      }
+    })
+    expect(result, name).toEqual({ inViewport: true, obscured: [] })
+  }).toPass({ timeout: 5000 })
   await page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
-  expect.soft(result, name).toEqual({ inViewport: true, obscured: [] })
   await trigger.click()
   await expect(menu).not.toBeVisible()
 }
@@ -114,12 +119,13 @@ test('revision action menus escape the drawer table and Escape keeps the drawer 
 
 test('image and video picker action menus escape scrolling rows', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 844 })
+  await seededMedia(page, 'image', 'image:E2eProject.Projects.Project:listing_image', ['image.jpg'], { schema: 'E2eProject.Projects.Project', id: 3 })
+  await seededMedia(page, 'video', 'video:E2eProject.Projects.Project:cover_video', ['video.mp4'], { schema: 'E2eProject.Projects.Project', id: 3 })
   await page.goto('/admin/projects/projects/update/3')
   await syncLV(page)
-  for (const [type, fieldId, file] of [['image', 'project_listing_image', 'image.jpg'], ['video', 'project_cover_video', 'video.mp4']]) {
+  for (const [type, fieldId] of [['image', 'project_listing_image'], ['video', 'project_cover_video']]) {
     const field = page.locator(`#${fieldId}-media`)
-    await field.locator('input[type=file]').setInputFiles(`./fixtures/${file}`)
-    await expect(field).toHaveAttribute('data-asset-id', /\d+/, { timeout: 30000 })
+    await expect(field).toHaveAttribute('data-asset-id', /\d+/)
     await field.getByRole('button', { name: `Select ${type}`, exact: true }).click()
     const picker = page.locator(`#${type}-picker`)
     await picker.getByRole('button', { name: 'List', exact: true }).click()

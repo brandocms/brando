@@ -265,6 +265,96 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
       assert has_element?(view, "#list-row-#{trashed.id}")
     end
 
+    # Vimeo's folders as the library's collections: two in "Coastline", one
+    # in "Interviews". The account's search answers for every folder.
+    test "lists a collection at a time, and searches within it", %{conn: conn} do
+      folders = %{"21" => "Coastline", "22" => "Interviews"}
+      videos = [{"11", "Harbour at dawn", "21"}, {"12", "Studio interview", "22"}, {"13", "Night ferry", "21"}]
+
+      in_folder = fn {id, name, folder} ->
+        Map.put(vimeo_video(id, name), "parent_folder", %{"uri" => "/me/projects/#{folder}", "name" => folders[folder]})
+      end
+
+      listing = fn conn, videos ->
+        Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => Enum.map(videos, in_folder)})
+      end
+
+      Req.Test.stub(Vimeo, fn
+        %{request_path: "/me/projects"} = conn ->
+          Req.Test.json(conn, %{
+            "paging" => %{"next" => nil},
+            "data" =>
+              for {id, name} <- folders do
+                total = Enum.count(videos, &(elem(&1, 2) == id))
+
+                %{
+                  "uri" => "/me/projects/#{id}",
+                  "name" => name,
+                  "metadata" => %{"connections" => %{"videos" => %{"total" => total}}}
+                }
+              end
+          })
+
+        %{request_path: "/me/projects/" <> path} = conn ->
+          case String.split(path, "/") do
+            [folder, "videos"] -> listing.(conn, Enum.filter(videos, &(elem(&1, 2) == folder)))
+            [folder] -> Req.Test.json(conn, %{"uri" => "/me/projects/#{folder}"})
+          end
+
+        %{request_path: "/me/videos"} = conn ->
+          query = conn |> Plug.Conn.fetch_query_params() |> Map.get(:query_params) |> Map.get("query", "")
+          listing.(conn, Enum.filter(videos, &String.contains?(String.downcase(elem(&1, 1)), String.downcase(query))))
+
+        %{request_path: "/videos/" <> id} = conn ->
+          Req.Test.json(conn, in_folder.(List.keyfind(videos, id, 0)))
+      end)
+
+      {:ok, view, _html} = live(conn, "/admin/assets/videos")
+      open_vimeo(view)
+      search = "#{@library_modal} form.video-picker-library-search"
+      collection = "#{search} select[name=collection]"
+      item = &"#{@library_modal} [data-remote-id=\"#{&1}\"]"
+
+      # All videos to start with, each naming its collection
+      for {id, title, _folder} <- videos, do: assert(has_element?(view, item.(id), title))
+      assert has_element?(view, "#{search} option[value=''][selected]", "All videos")
+      assert has_element?(view, "#{search} option[value='21']", "Coastline · 2")
+      assert has_element?(view, "#{search} option[value='22']", "Interviews · 1")
+      assert has_element?(view, "#{item.("11")} .video-picker-library-meta", "Coastline · ")
+      assert has_element?(view, "#{item.("12")} .video-picker-library-meta", "Interviews · ")
+
+      # One collection: its videos, which need not name it. The select is in the
+      # search form, so the browser sends the search box's value along with it
+      view |> element(collection) |> render_change(%{"collection" => "21", "query" => ""})
+      render_async(view)
+      assert has_element?(view, item.("11"))
+      assert has_element?(view, item.("13"))
+      refute has_element?(view, item.("12"))
+      refute has_element?(view, "#{item.("13")} .video-picker-library-meta", "Coastline")
+
+      # A search runs within it, and the collection stays chosen
+      view |> element(search) |> render_submit(%{"collection" => "21", "query" => "ferry"})
+      render_async(view)
+      assert has_element?(view, item.("13"))
+      refute has_element?(view, item.("11"))
+      assert has_element?(view, "#{search} option[value='21'][selected]")
+
+      # Another collection keeps the search: nothing there matches it
+      view |> element(collection) |> render_change(%{"collection" => "22", "query" => "ferry"})
+      render_async(view)
+      refute has_element?(view, "#{@library_modal} .video-picker-library-item")
+      assert has_element?(view, "#{@library_modal} .video-picker-library-note")
+
+      view |> element(search) |> render_submit(%{"collection" => "22", "query" => ""})
+      render_async(view)
+      assert has_element?(view, item.("12"), "Studio interview")
+
+      # Added from the collection like any other
+      view |> element("#{item.("12")} button", "Add") |> render_click()
+      assert has_element?(view, "#{item.("12")} .video-picker-library-status", "In library")
+      assert Brando.Videos.get_video_by_meta("vimeo.video_id", "12")
+    end
+
     test "closing the dialog closes the library", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/admin/assets/videos")
       open_vimeo(view)

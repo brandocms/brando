@@ -1,4 +1,5 @@
 import { test, expect } from '../test-support/setupAuth'
+import { serverLatency } from '../test-support/latency'
 import { syncLV } from '../utils'
 
 test.beforeEach(async ({ page }) => page.setViewportSize({ width: 1440, height: 1000 }))
@@ -169,24 +170,42 @@ test('variable sections retain edits and Escape closes only the nested picker', 
   await expect(nested.getByRole('textbox', { name: 'URL', exact: true })).toHaveValue('https://example.com/project')
 })
 
-test('block sections preserve config fields and keep advanced actions separate', async ({ page }, testInfo) => {
+// Driven in Norwegian, at real speed: the modal closes before a slow server
+// answers, and the fields keep their values when it is opened again.
+test('block configuration keeps its fields through a local close and keeps advanced actions separate', async ({ page }, testInfo) => {
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const latency = await serverLatency(page)
   await page.goto('/admin/pages/create')
   await syncLV(page)
-  await page.getByRole('button', { name: 'Add block', exact: true }).last().click()
-  await page.getByRole('button', { name: 'Config Vars', exact: true }).click()
+  await page.getByRole('button', { name: 'Legg til blokk', exact: true }).last().click()
+  await page.getByRole('button', { name: 'Konfigvariabler', exact: true }).click()
   await syncLV(page)
+  await page.evaluate(() => document.body.removeAttribute('data-env'))
   const block = page.locator('.entry-block [data-block-uid]').first()
-  await block.locator('.block-action-dropdown > .block-action').first().click()
-  await block.locator('.block-action-dropdown-content button', { hasText: 'Configure' }).click()
+  const open = async () => {
+    await block.locator('.block-action-dropdown > .block-action').first().click()
+    await block.locator('.block-action-dropdown-content').getByRole('button', { name: 'Konfigurer', exact: true }).click()
+  }
+  await open()
   const modal = page.locator('.modal.visible')
-  await modal.getByLabel('Block description', { exact: true }).fill('Project introduction')
+  await modal.getByLabel('Beskrivelse av blokk', { exact: true }).fill('Keep this description')
   await modal.getByLabel('Config note', { exact: true }).fill('Keep this setting')
   await syncLV(page)
   await capture(page, modal, testInfo, 'block-configuration')
-  await modal.getByRole('tab', { name: 'Advanced', exact: true }).click()
-  await expect(modal.getByRole('button', { name: 'Fetch missing vars', exact: true })).toBeVisible()
+  await modal.getByRole('tab', { name: 'Avansert', exact: true }).click()
+  await expect(modal.getByRole('button', { name: 'Hent manglende variabler', exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('block-advanced-desktop.png') })
-  await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await modal.getByRole('tab', { name: 'Innstillinger', exact: true }).click()
+  await expect(modal.getByLabel('Config note', { exact: true })).toHaveValue('Keep this setting')
+
+  latency.set(1500)
+  await modal.getByRole('button', { name: 'Ferdig', exact: true }).click()
+  await expect(modal).toBeHidden({ timeout: 700 })
+  latency.set(0)
+  await syncLV(page)
+  await open()
+  await expect(modal.getByLabel('Beskrivelse av blokk', { exact: true })).toHaveValue('Keep this description')
   await expect(modal.getByLabel('Config note', { exact: true })).toHaveValue('Keep this setting')
 })
 
