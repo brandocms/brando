@@ -300,8 +300,9 @@ differences, 2 design elements it could not match. `europa studio`'s
 
 ## Upgrading from 0.1.0-beta.0
 
-`europa migrate` has no profile for native versions yet
-(brandocms/europacss#133), so compare the compiled CSS instead. Before
+`europa migrate` in the version Brando pins has no profile for native
+versions (brandocms/europacss#133, fixed upstream on 28 November 2026 after
+that version), so compare the compiled CSS instead. Before
 bumping the packages, run
 `pnpm exec europa css/app.css --config europa.json5 -o /tmp/before.css`, and
 the same for every other entry (`css/critical.css` in the frontend); after

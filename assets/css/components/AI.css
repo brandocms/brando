@@ -94,7 +94,7 @@
     }
   }
 
-  /* Icon only, inside a text field. Needs an aria-label. */
+  /* Icon only (a list row, never inside a text field). Needs an aria-label. */
   &.is-icon {
     width: 28px;
     height: 28px;

@@ -46,16 +46,20 @@ for the components the screen has; each one is the single home for its rules.
 
 ## Reference
 
-The Utilities page is a worked example. Its main content shows the approved
-spacing, action placement, maintenance rows, and system-information grouping.
-The surrounding sidebar and avatar images come from the E2E fixture application.
+The Utilities page is a worked example of the approved spacing, action
+placement, maintenance rows, and system-information grouping; its stylesheet
+(below) is the reference. The two screenshots are from September 2026, before
+the 16 October restyle (fonts, type scale, buttons, palette): they record the
+layout and hierarchy, not today's look. For that, shoot the current page
+([screenshots.md](references/screenshots.md)). The sidebar and avatar images
+come from the E2E fixture application.
 
-![Approved Utilities layout](../../../docs/admin-ui/utilities-reference.png)
+![Utilities layout, September 2026](../../../docs/admin-ui/utilities-reference.png)
 
 The import preview shows how the same hierarchy extends to expanded details,
 permission changes, and the final apply action.
 
-![Utilities import preview](../../../docs/admin-ui/import-preview.png)
+![Utilities import preview, September 2026](../../../docs/admin-ui/import-preview.png)
 
 Implementation references:
 
@@ -209,7 +213,8 @@ behavioral coverage. When fixing a failing test, rerun that specific test first.
    expanded details. Check keyboard focus and long labels or filenames where
    they occur. Run focused behavioral tests appropriate to the changes.
 5. Take and inspect fresh screenshots. When presenting UI work, show the user a
-   screenshot of the actual implementation. Keep saved reference images current
-   when the approved design changes.
+   screenshot of the actual implementation. Compare against a fresh screenshot
+   of the current admin, not the saved images in `docs/admin-ui/`, which
+   predate the October 2026 restyle.
 
 Take screenshots with the tools in [screenshots.md](references/screenshots.md).

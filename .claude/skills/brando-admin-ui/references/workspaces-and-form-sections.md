@@ -1,8 +1,10 @@
 # Shared workspaces and form sections
 
 Use `Workspace.header` and the opt-in `admin-workspace` styles for list and
-settings screens. Existing generated listing LiveViews also inherit these styles
-when `Content.List` is rendered directly inside the main content article. This
+settings screens. Existing generated listing LiveViews also inherit these styles:
+`BrandoAdmin.LiveView.Listing` assigns `admin_workspace?`, and the layout puts
+the `admin-workspace` class on the main content article (set server-side, not
+derived with `:has()`). This
 compatibility scope includes `Content.header` and its actions, so applications
 do not need to regenerate their listings. Explicit workspace wrappers retain
 their own layout without a second surrounding workspace. Keep regression

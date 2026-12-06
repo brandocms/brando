@@ -35,7 +35,7 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | File | Description |
 |------|-------------|
 | `lib/brando/content/block.ex` | Block schema (Blueprint): attributes, relations, `block_changeset`, `recursive_block_changeset` |
-| `lib/brando/content/var.ex` | Var schema: typed variables (boolean, string, text, html, image, video, gallery, color, select, file, link, form, date, datetime) |
+| `lib/brando/content/var.ex` | Var schema: typed variables (boolean, string, text, rich_text, image, video, gallery, color, select, file, link, form, date, datetime) |
 | `lib/brando/content/ref.ex` | Ref schema: polymorphic embed `data` field + media associations (image, video, gallery, file) |
 | `lib/brando/content/container.ex` | Container schema |
 | `lib/brando/content/module.ex` | Module schema: defines block templates with vars/refs |
@@ -159,7 +159,7 @@ has_many through: identifiers (via block_identifiers)
 ```
 
 ### Var Types
-`:boolean`, `:string`, `:text`, `:html`, `:image`, `:video`, `:gallery`, `:datetime`, `:color`, `:select`, `:file`, `:link`, `:form`, `:date`
+`:boolean`, `:string`, `:text`, `:rich_text` (read from the pre-0.55 name `html`), `:image`, `:video`, `:gallery`, `:datetime`, `:color`, `:select`, `:file`, `:link`, `:form`, `:date`
 
 ### Ref Structure
 - `name` (text) — matches `{% ref refs.name %}` in Liquex templates
@@ -231,10 +231,13 @@ block_module.changeset(entry_block, params, user_id)
   └─ cast_assoc(:block, with: &block_changeset/3 or &recursive_block_changeset/3)
        └─ Block.block_changeset(block, attrs, user)
             ├─ cast(attrs, @block_attrs)
-            ├─ cast_table_rows(user)
+            ├─ RefGuard.hold_module(user)
+            ├─ cast_table_rows(user, definitions)
             ├─ cast_block_identifiers(user)
-            ├─ cast_assoc(:vars, with: &var_changeset/4)
-            └─ cast_assoc(:refs, with: &ref_changeset/3)
+            ├─ cast_assoc(:vars, with: &block_var_changeset/5)
+            ├─ VarGuard.drop_refused(:vars) |> VarGuard.follow_module()
+            ├─ cast_assoc(:refs, with: &ref_changeset/3)
+            └─ RefGuard.guard(user)
 ```
 
 `recursive_block_changeset/4` adds `cast_assoc(:children)` (recursive) and
@@ -393,7 +396,7 @@ disconnect or not.
 
 ### JS Hook (`BlockField/index.js`)
 1. **`disconnected()`**: Captures all block form data from DOM (`FormData` → nested params), root UIDs, and `childOrder` (parent uid → ordered child uids, read off the `data-parent_uid` wrappers) to `sessionStorage`, with a `savedAt` stamp
-2. **`reconnected()`**: Reads from sessionStorage, compares stored UIDs vs current DOM UIDs, sends `recover_blocks` with the missing roots **and their whole child subtree**. `mounted()` is deliberately a no-op — recovery is a reconnect concern, not a mount concern
+2. **`reconnected()`**: Reads from sessionStorage, compares stored UIDs vs current DOM UIDs, sends `recover_blocks` with the missing roots **and their whole child subtree**. `mounted()` does no recovery — recovery is a reconnect concern, not a mount concern (it only registers the handed-upload listener for `MediaDrop`)
 3. Storage key is `brando:block-recovery:{entry-id}:{element-id}`; snapshots older than the TTL are discarded unread
 4. The snapshot is removed **only** after the server replies, never before the push — it is the sole copy of blocks that exist nowhere else
 
@@ -500,7 +503,7 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
 | Child block component | `"#{parent_id}-child-#{child_uid}"` |
 | Entry block form | `"entry_block_form-#{uid}"` |
 | Child block form | `"child_block_form-#{uid}"` |
-| Entry block wrapper | `"base-#{uid}"` |
+| Entry block wrapper | `"base-block-#{uid}"` |
 | Child block wrapper | `"child-#{uid}"` |
 | Block field container | `"block-field-#{block_field}"` |
 | Module picker | `"block-field-#{block_field}-module-picker"` |
@@ -515,7 +518,7 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
 ### `Brando.BlockField` (`assets/src/hooks/BlockField/index.js`)
 - **Purpose**: Recovery of never-persisted root blocks after the LiveView process dies (see §9 for what this does *not* cover)
 - **`disconnected()`**: Serializes all block forms' `FormData`, root UID order and `childOrder` to `sessionStorage`
-- **`reconnected()`**: Compares stored UIDs vs current DOM, sends `recover_blocks` with the missing roots and their descendants. `mounted()` is a no-op
+- **`reconnected()`**: Compares stored UIDs vs current DOM, sends `recover_blocks` with the missing roots and their descendants. `mounted()` does no recovery
 - Storage key: `brando:block-recovery:{entry-id}:{wrapper-element-id}`, TTL-stamped
 - The snapshot is cleared on the server's reply, not before the push
 
@@ -665,7 +668,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `EditSession.rebase/4`, which replays only the ops that arrived during the save and moves
   every replica onto the new rows. A revision loaded as a working copy (revisions drawer,
   Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
-  form's data: the Form casts the revision's params (`Revisions.restore_params/2`) over the
+  form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
   `restore_draft/3` (blocks the entry lost come back with fresh uids). The BlockField lets
   its replica go (no `:DOWN` rejoin) and calls `EditSession.detach/2`, which marks the

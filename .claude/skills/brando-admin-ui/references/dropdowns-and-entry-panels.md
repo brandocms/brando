@@ -2,7 +2,8 @@
 
 The approved identifier appearance is **D: joined cover rows**, selected on
 27 September 2026. Apply it globally to relation fields, block/datasource
-selections, entry/link pickers and alternates. See the shipped
+selections, entry/link pickers and alternates. Screenshots from before the
+October 2026 restyle record the layout (not today's type and colour): the
 [relation field](../../../../docs/admin-ui/related-entries-selected-1440.png),
 [mobile field](../../../../docs/admin-ui/related-entries-selected-390.png) and
 [entry picker](../../../../docs/admin-ui/joined-identifiers-picker.png).
@@ -68,4 +69,5 @@ width/height ratio. Keep the dimensions visible and show one translated status
 with a small spinner beside the filename. Hide the duplicate upload-manager
 projection in the field, while keeping errors visible. Respect reduced-motion
 preferences. See the [portrait](../../../../docs/admin-ui/image-ref-processing-portrait.png) and
-[landscape](../../../../docs/admin-ui/image-ref-processing-landscape.png) processing examples.
+[landscape](../../../../docs/admin-ui/image-ref-processing-landscape.png) processing examples
+(layout only; they predate the October 2026 restyle).

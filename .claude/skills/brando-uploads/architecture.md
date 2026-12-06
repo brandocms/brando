@@ -187,7 +187,7 @@ A string-keyed map that rides the trigger dataset, the intake event, the item, t
 | `component_id` | live_component id; required for every kind except `entry_field*` and `file_replace` |
 | `var_key` | required for var kinds |
 | `field`, `path` | entry field name and its validated nested changeset path |
-| `config_target` | `"image:Elixir.Schema:field"`, `"file:…"`, `"video:…"`, `"gallery:…"` or `"default"`; picks the backend and size limit |
+| `config_target` | `"image:MyApp.Schema:field"` (`ConfigTarget.serialize/1`; a stored `Elixir.` prefix still parses), `"file:…"`, `"video:…"`, `"gallery:…"` or `"default"`; picks the backend and size limit |
 | `folder`, `folder_id` | confirmed destination folder |
 | `expected_asset_id` | selection the upload replaces; a stale completion leaves a newer selection alone |
 | `ref` | client correlation token echoed to transformers and conversations |

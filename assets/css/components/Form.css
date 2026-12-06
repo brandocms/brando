@@ -871,8 +871,8 @@
     padding: 0;
   }
 
-  /* Under 1366px the labels carry Preview and Save without their icons, and
-     the tabs close up a little, so Norwegian labels and a few editors still
+  /* Under 1366px Save shows its label without its icon (Preview is an icon
+     button at every width), and the tabs close up a little, so Norwegian labels and a few editors still
      fit one row at 1280. */
   @media (max-width: 1365px) {
     > .form-tab-customs > button {
