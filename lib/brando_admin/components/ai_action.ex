@@ -15,7 +15,8 @@ defmodule BrandoAdmin.Components.AIAction do
 
   With `href` it renders a link, otherwise a `type="button"`. `size` is
   `:default` (30px), `:compact` (24px, beside a field's label) or `:icon`
-  (28px square inside a text field; give it an `aria-label`). `variant`
+  (a square icon button, as in a list row; never inside a text field; give it
+  an `aria-label`). `variant`
   `:primary` fills it, for the confirm step of a costed request after its
   estimate ("Describe 3 images"). `busy` marks a request in flight. Put the label in the inner block; the icon is added.
   Anything else (`phx-*`, `disabled`, `data-*`, `aria-*`) is passed through.

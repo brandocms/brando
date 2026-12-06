@@ -60,7 +60,7 @@ Commit the definitions, templates and `modules.lock.json` together.
 - Liquex templates reference refs as `{% ref refs.name %}` and vars bare, as
   `{{ key }}`. HEEx templates use `<.ref block={@block} ref={:name} />` and
   `@key`; var keys that collide with renderer assigns are rejected.
-- HEEx module templates run as server-side Elixir. Only trusted administrators
-  may edit them.
+- HEEx module templates run as server-side Elixir. Only superusers may edit
+  them.
 - Template edits apply to every entry that uses the module on its next render.
 - Change block markup in the site's parser module, not in Brando.

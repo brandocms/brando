@@ -115,8 +115,9 @@ transition replaces.
 
 A page reached by a transition should show at once, or it animates a blank
 `body.unloaded`. Optionally, a script at the top of `<body>` handles that, and
-skips the transition when the site's CSS has not applied yet (here a
-`--site-styles: 1` the site sets on `:root` in `app.css`):
+skips the transition when the site's CSS has not applied yet. It reads a
+marker the site adds to `app.css`, `:root { --site-styles: 1; }` (the
+installed `app.css` does not set one):
 
 ```js
 addEventListener('pagereveal', function (e) {

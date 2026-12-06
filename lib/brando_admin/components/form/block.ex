@@ -15,8 +15,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   * `replace_form` — post-save re-seed / remote-sync apply, cascades down
     the child tree (sent by `BlockField`).
   * The block's own handlers, which MUST go through the
-    `assign_block_form/2` chokepoint: it assigns `:form` and emits an
-    `{:update, uid, diff}` op to the owning `BlockField`, keeping the op
+    `assign_block_form/3` chokepoint: it assigns `:form` and emits an op to
+    the owning `BlockField` (a field op from `Ops.field_op/5`, or an
+    `{:update, uid, diff}` when the change is not one field), keeping the op
     store save-complete. Only render-artifact stamping
     (`rendered_html`/`rendered_at`) may assign `:form` directly.
 

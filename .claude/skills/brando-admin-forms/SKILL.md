@@ -45,7 +45,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `test/brando_admin/live_view/form/transformer_routing_test.exs` demonstrates the
   silent delivery failure when those IDs diverge.
 - Top-level asset ids and galleries become server-owned once Form writes them
-  (`own_asset/4`): the cast (`cast_entry_edit/4`, which `cast_entry_params/3`
+  (`own_asset/4`): the cast (`cast_entry_edit/6`, which `cast_entry_params/5`
   wraps for save) keeps their current value when params arrive, because the hidden inputs lag one render behind delivery. New writers
   of those fields must go through Form and mark ownership. Do not read them back
   from `validate` params. A writer that changes the key (`:meta_image_id`)

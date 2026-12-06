@@ -5,7 +5,7 @@ at their actual scale; a reduced full-page image can disguise small typography
 and misalignment. Use populated rows, long namespaces, photos and initials,
 child entries, open menus, and real form values.
 
-- Use 32px workspace headings, 17–18px section headings, and 14px medium listing
+- Use 32px workspace headings, 18px section headings (`--brando-text-2xl`), and 14px medium listing
   titles. Keep secondary metadata smaller without making it pale or difficult to
   read. A page heading's actions sit on the title's line, also when a subtitle
   follows; on a phone they go under the subtitle.

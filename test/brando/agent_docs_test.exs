@@ -20,9 +20,8 @@ defmodule Brando.AgentDocsTest do
   #     is registered in assets/src/hooks.js
   #   * `mix brando.task`: the task exists
   #
-  # References that are stale today are listed in @known_stale, so this test
-  # passes on main and fails on a new one. Fix a stale reference and delete
-  # its line; never add one to the list to make a change pass.
+  # A failure names the doc and the reference: fix the doc, or the reference
+  # if the code moved.
   use ExUnit.Case, async: true
 
   @root Path.expand("../..", __DIR__)
@@ -40,15 +39,6 @@ defmodule Brando.AgentDocsTest do
   @not_elixir %{
     "intake/1" => "a method of the MediaDrop hook (assets/src/hooks/MediaDrop/index.js)"
   }
-
-  # Stale on 2026-12-06 (commit 2fec4bcb9). Each is a doc that needs fixing.
-  @known_stale MapSet.new([
-                 # form.ex has cast_entry_edit/6 and cast_entry_params/5
-                 ".claude/skills/brando-admin-forms/SKILL.md: `cast_entry_edit/4`",
-                 ".claude/skills/brando-admin-forms/SKILL.md: `cast_entry_params/3`",
-                 # Brando.Revisions.restore_params/3 and /4
-                 ".claude/skills/brando-blocks/SKILL.md: `Revisions.restore_params/2`"
-               ])
 
   defp hooks do
     ~r/^\s*'(Brando\.[A-Za-z.]+)':/m
@@ -266,15 +256,9 @@ defmodule Brando.AgentDocsTest do
 
   test "every file, function, module and mix task the agent docs name exists" do
     stale = stale_references()
-    new = Enum.reject(stale, &MapSet.member?(@known_stale, &1))
 
-    assert new == [],
+    assert stale == [],
            "Agent docs name things that do not exist (fix the doc, or the reference if the code moved):\n" <>
-             Enum.join(new, "\n")
-  end
-
-  test "the known-stale list holds only references that are still stale" do
-    fixed = MapSet.difference(@known_stale, MapSet.new(stale_references()))
-    assert MapSet.size(fixed) == 0, "Fixed, so delete from @known_stale:\n" <> Enum.join(fixed, "\n")
+             Enum.join(stale, "\n")
   end
 end
