@@ -11,9 +11,10 @@
 #                        hook records TREE)
 #
 # Each step runs in the MIX_ENV CI uses for it (test, or docs for `mix docs`),
-# so nothing compiles in dev. Credo runs CI's Blueprint gate, then --strict on
-# the Elixir files changed against origin/main (CHECK_BASE overrides the ref),
-# reporting only findings on lines the branch added or changed.
+# so nothing compiles in dev. Credo runs --strict on the whole tree as CI does
+# (.credo.exs: lib, test and e2e), then on the Elixir files changed against
+# origin/main (CHECK_BASE overrides the ref), reporting only findings on lines
+# the branch added or changed.
 #
 # With --fast, when the branch and working tree change only Markdown that no
 # fast gate reads (CHANGELOG.md, docs/, AGENTS.md; not README.md, guides/ or
@@ -284,11 +285,8 @@ if [ "$elixir" = true ]; then
   run_step "format" mix_in test format --check-formatted
   run_step "compile (warnings as errors)" mix_in test compile --all-warnings --warnings-as-errors
   run_step "usage-rules.md up to date" mix_in test brando.docs.agents --check
-  run_step "credo (Blueprint)" mix_in test credo --strict lib/brando/blueprint.ex lib/brando/blueprint
+  run_step "credo (whole tree)" mix_in test credo --strict --all
   run_step "credo (changed lines)" credo_changed
-  run_step "credo (test isolation)" mix_in test credo --strict \
-    --checks Brando.Credo.Check.TestCacheRestore,Brando.Credo.Check.TestSandboxShared \
-    "test/**/*.{ex,exs}" "e2e/test/**/*.{ex,exs}"
   run_step "credo (Oban unique period)" mix_in test credo --strict \
     --checks Brando.Credo.Check.ObanUniquePeriod "lib/**/*.ex" "test/**/*.{ex,exs}" "priv/templates/**/*.ex"
   run_step "Gettext catalogues up to date" gettext_up_to_date
