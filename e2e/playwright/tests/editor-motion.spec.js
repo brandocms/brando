@@ -519,15 +519,18 @@ test('page variable rows open and close in place, and the row below a deletion k
     const observer = new MutationObserver(() => {
       if (el.querySelectorAll('.vars-row').length !== 1) return
       observer.disconnect()
+      // Read each frame as it was rendered: Chrome moves the hover onto the
+      // reused row during the frame's rendering update, after its animation
+      // frame callbacks, so a task queued from the callback sees the result.
       const sample = () => {
         const row = el.querySelector('.vars-row')
         window.rowHoverSamples.push({
           hovered: row.matches(':hover'),
           opacity: Number(getComputedStyle(row.querySelector('.subform-delete')).opacity),
         })
-        if (window.rowHoverSamples.length < 8) requestAnimationFrame(sample)
+        if (window.rowHoverSamples.length < 8) requestAnimationFrame(() => setTimeout(sample))
       }
-      requestAnimationFrame(sample)
+      requestAnimationFrame(() => setTimeout(sample))
     })
     observer.observe(el, { childList: true, subtree: true })
   })
