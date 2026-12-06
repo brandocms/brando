@@ -19,9 +19,6 @@ from every other action, which uses the sage accent. Both looks live in
 
 ![AI actions and AI suggestions](../../../../docs/admin-ui/ai-actions-and-suggestions.png)
 
-The screenshot predates the October 2026 restyle; the rules here and `AI.css`
-are current.
-
 **The AI action** is any control that asks AI for something: Build with AI,
 Suggest alt text, a field's AI actions (`ai_actions:`, and Generate on the
 meta fields), Write or Review with AI in Content SEO, Draw a sketch

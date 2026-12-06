@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // Retakes the admin reference screenshots linked from the docs
-// (.claude/skills/brando-admin-ui, guides/content_*.md) from a running E2E
-// server.
+// (.claude/skills/brando-admin-ui, guides/content_assistant.md,
+// guides/content_transfer.md) from a running E2E server. Every image under
+// docs/admin-ui is in the catalogue below.
 //
 //   cd e2e && source .envrc && MIX_ENV=e2e mix phx.server      # terminal 1
 //   cd e2e && source .envrc && node playwright/scripts/admin-ui-references.mjs   # terminal 2
 //
 // Options: --list prints the catalogue; --only <name>[,<name>…] retakes some
-// images (the name is the file name without .png, or a path suffix).
+// images (the name is the file name without .png, or a path suffix); --check
+// (no server needed; mix check and CI run it) fails when an image under
+// docs/admin-ui is missing from the catalogue, a catalogued image is missing,
+// or no Markdown file links it (the changelog does not count).
 //
 // The script runs the tests that take the images (each in its own SQL sandbox,
 // so nothing persists) through scripts/admin-ui-references.config.cjs, then
@@ -35,6 +39,7 @@ const spec = {
   assistantExampleHotel: ['scripts/admin-ui-references.spec.js', 'assistant: Example Hotel proposal from review to applied'],
   assistantNeedsChanges: ['scripts/admin-ui-references.spec.js', 'assistant: proposal that needs changes'],
   aiLooks: ['scripts/admin-ui-references.spec.js', 'ai actions and suggestions: composed sheet'],
+  contentTransfer: ['scripts/admin-ui-references.spec.js', 'content transfer: export, upload and review'],
 }
 
 // [reference path, test, screenshot the test writes, width, language, state]
@@ -57,11 +62,32 @@ const catalogue = [
   [D + 'assistant-preview-desktop.png', 'assistantExampleHotel', 'assistant-preview-desktop.png', 1440, 'en', 'Page preview of the proposed Index page'],
   [D + 'assistant-applied-desktop.png', 'assistantExampleHotel', 'assistant-applied-desktop.png', 1440, 'en', 'Proposal applied'],
   [D + 'assistant-applied-mobile.png', 'assistantExampleHotel', 'assistant-applied-mobile.png', 390, 'en', 'Proposal applied, full page'],
+
+  [D + 'content-transfer-export.png', 'contentTransfer', 'content-transfer-export.png', 1440, 'en', 'Export with one entry selected, full page'],
+  [D + 'content-transfer-export-mobile.png', 'contentTransfer', 'content-transfer-export-mobile.png', 390, 'en', 'The same export at phone width, full page'],
+  [D + 'content-transfer-import.png', 'contentTransfer', 'content-transfer-import.png', 1440, 'en', 'Import content: the upload form'],
+  [D + 'content-transfer-import-ready.png', 'contentTransfer', 'content-transfer-import-ready.png', 1440, 'en', 'Import content: a bundle uploaded, ready to review'],
+  [D + 'content-transfer-review-desktop.png', 'contentTransfer', 'content-transfer-review-desktop.png', 1440, 'en', 'Bundle review: a new entry ready to import, fields open, full page'],
+  [D + 'content-transfer-review-mobile.png', 'contentTransfer', 'content-transfer-review-mobile.png', 390, 'en', 'Bundle review at phone width, full page'],
 ].map(([file, test, output, width, lang, state]) => ({ name: path.basename(file, '.png'), file, test, output, width, scale: 1, lang, state }))
 
 const args = process.argv.slice(2)
 const flag = name => args.includes(name)
 const value = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
+
+if (flag('--check')) {
+  const listed = new Set(catalogue.map(shot => shot.file))
+  const onDisk = readdirSync(path.join(repo, D)).filter(f => f.endsWith('.png')).map(f => D + f)
+  const markdown = spawnSync('git', ['grep', '--untracked', '-h', '-o', '-E', 'docs/admin-ui/[A-Za-z0-9_-]+\\.png', '--', '*.md', ':!CHANGELOG.md', ':!changelog.d/'], { cwd: repo, encoding: 'utf8' }).stdout
+  const linked = new Set(markdown.split('\n').filter(Boolean))
+  const problems = [
+    ...onDisk.filter(f => !listed.has(f)).map(f => `${f}: not in the catalogue, so nothing retakes it; add its flow here`),
+    ...[...listed].filter(f => !existsSync(path.join(repo, f))).map(f => `${f}: in the catalogue but missing; retake it with --only ${path.basename(f, '.png')}`),
+    ...[...listed].filter(f => !linked.has(f)).map(f => `${f}: no Markdown file links it; link it or drop it from the catalogue and docs/admin-ui`),
+  ]
+  for (const problem of problems) console.error(problem)
+  process.exit(problems.length ? 1 : 0)
+}
 
 if (flag('--list')) {
   for (const shot of catalogue) {
