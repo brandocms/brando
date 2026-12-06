@@ -33,11 +33,11 @@ of every migration after the baseline. CI runs this once, on `legacy-1`:
 ```
 
 Keep one Playwright worker per server: SQL sandboxes do not isolate PubSub,
-caches or other application state. CI runs the legacy suite in four shards
-(`legacy-1` to `legacy-4`), each on its own runner with its own server and
+caches or other application state. CI runs the legacy suite in eight shards
+(`legacy-1` to `legacy-8`), each on its own runner with its own server and
 PostgreSQL service.
 
-`./test_e2e.sh --shard=2/4` runs whole spec files picked by their recorded
+`./test_e2e.sh --shard=2/8` runs whole spec files picked by their recorded
 durations in `playwright/shard-timings.json`, so the shards take about the same
 time. File filters among the arguments narrow the files to split, matched as
 Playwright matches them; a `file:line` selection needs a run without `--shard`.
@@ -50,7 +50,7 @@ runs (needs `gh`):
 cd playwright && node scripts/shards.mjs refresh
 ```
 
-It reads the last five pull request runs whose four legacy shards passed
+It reads the last five pull request runs whose legacy shards all passed
 (their artifacts are kept seven days), or the run IDs you name, and drops
 entries for specs that no longer exist.
 
