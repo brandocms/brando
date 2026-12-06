@@ -64,7 +64,14 @@ defmodule Mix.Tasks.Brando.Install.SecretsTest do
   end
 
   defp mix(dir, args) do
-    env = [{"MIX_ENV", "dev"}, {"MIX_BUILD_PATH", nil}, {"MIX_DEPS_PATH", nil}, {"MIX_LOCKFILE", nil}]
+    env = [
+      {"MIX_ENV", "dev"},
+      {"MIX_BUILD_PATH", nil},
+      {"MIX_BUILD_ROOT", nil},
+      {"MIX_DEPS_PATH", nil},
+      {"MIX_LOCKFILE", nil}
+    ]
+
     options = [cd: dir, env: env, stderr_to_stdout: true]
     {output, status} = System.cmd(System.find_executable("elixir"), ["-S", "mix" | args], options)
     assert status == 0, output
