@@ -88,6 +88,7 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
              }
     end
 
+    @tag :capture_log
     test "refuses an upload_link that is not on Vimeo" do
       Req.Test.expect(Vimeo, fn conn ->
         payload = put_in(created_payload("1"), ["upload", "upload_link"], "https://evil.example.com/files/1")
@@ -148,6 +149,7 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
       assert {:ok, %{status: :ready}} = Vimeo.sync(ready)
     end
 
+    @tag :capture_log
     test "reports a video Vimeo no longer has" do
       video = insert_vimeo_video("602", :processing)
 
@@ -179,6 +181,7 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
       assert {:cancel, :not_pending} = perform_job(VimeoStatus, %{"video_id" => video.id})
     end
 
+    @tag :capture_log
     test "marks the video errored when Vimeo has deleted it" do
       video = insert_vimeo_video("701", :processing)
 
@@ -190,6 +193,7 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
 
     # The report is Vimeo's, not the uploader's action: it is stored when the
     # uploader has been demoted since
+    @tag :capture_log
     test "stores the report after the uploader is demoted" do
       ready = insert_vimeo_video("703", :processing)
       gone = insert_vimeo_video("704", :processing)
@@ -256,6 +260,7 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
     assert Brando.Repo.get!(Brando.Videos.Video, video.id).status == :uploading
   end
 
+  @tag :capture_log
   test "deletes the remote video, treating 404 as already gone" do
     test_pid = self()
 

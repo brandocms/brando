@@ -124,6 +124,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
       refute refreshed.id in Brando.Videos.list_video_ids_missing_metadata()
     end
 
+    @tag :capture_log
     test "a video Bunny no longer has gets no MP4s, and isn't looked up again" do
       user = Factory.insert(:user)
       guid = Ecto.UUID.generate()

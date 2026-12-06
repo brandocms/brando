@@ -138,6 +138,7 @@ defmodule Brando.Pages.FragmentKeyTest do
       assert {:ok, %{key: "my/fragment"}} = Pages.update_fragment(fragment.id, %{key: "my/fragment"}, editor)
     end
 
+    @tag :capture_log
     test "the form refuses an editor's crafted key", %{editor: editor} do
       fragment = fragment!()
       conn = log_in_user(build_conn(), editor)

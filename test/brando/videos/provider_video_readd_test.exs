@@ -57,6 +57,7 @@ defmodule Brando.Videos.ProviderVideoReaddTest do
     end
   end
 
+  @tag :capture_log
   test "with delete_remote_on: :on_delete, the video left at the provider is added as a new record" do
     mux(:on_delete)
     user = superuser(:legacy)

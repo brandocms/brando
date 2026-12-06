@@ -84,6 +84,7 @@ defmodule Brando.Videos.ProviderLibraryTest do
     assert :ok = Uploader.delete_remote(video)
   end
 
+  @tag :capture_log
   test "a provider error comes back as an error tuple", %{user: user} do
     Req.Test.expect(Vimeo, &send_resp(&1, 403, "forbidden"))
     assert {:error, {:http_error, 403, _}} = ProviderLibrary.list(:vimeo)
@@ -305,6 +306,7 @@ defmodule Brando.Videos.ProviderLibraryTest do
       assert {:ok, %{items: [], next: 6}} = ProviderLibrary.list(:vimeo, query: "harbour", collection: "11", cursor: 3)
     end
 
+    @tag :capture_log
     test "Vimeo says a folder deleted since it was listed is gone, when searching it" do
       elsewhere = Map.put(vimeo_video("9", "available"), "parent_folder", vimeo_folder("12", "Client B", 1))
 
@@ -321,6 +323,7 @@ defmodule Brando.Videos.ProviderLibraryTest do
       assert {:error, :collection_not_found} = ProviderLibrary.list(:vimeo, query: "harbour", collection: "11")
     end
 
+    @tag :capture_log
     test "Vimeo says a folder deleted since it was listed is gone" do
       Req.Test.expect(Vimeo, &send_resp(&1, 404, ~s({"error": "The requested folder could not be found"})))
       assert {:error, :collection_not_found} = ProviderLibrary.list(:vimeo, collection: "11")
@@ -427,6 +430,7 @@ defmodule Brando.Videos.ProviderLibraryTest do
       assert {:ok, %{items: [%{collection_id: nil}]}} = ProviderLibrary.list(:mux, collection: "c-1")
     end
 
+    @tag :capture_log
     test "a provider error comes back as an error tuple" do
       Req.Test.expect(Vimeo, &send_resp(&1, 403, "forbidden"))
       assert {:error, {:http_error, 403, _body}} = ProviderLibrary.collections(:vimeo)

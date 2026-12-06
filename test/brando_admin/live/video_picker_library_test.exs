@@ -29,6 +29,7 @@ defmodule BrandoAdmin.VideoPickerLibraryTest do
     {:ok, page: Factory.insert(:page, creator: user)}
   end
 
+  @tag :capture_log
   test "lists the provider library and adds a video to Brando's", %{conn: conn, page: page} do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
 
@@ -53,6 +54,7 @@ defmodule BrandoAdmin.VideoPickerLibraryTest do
     assert Brando.Repo.aggregate(Brando.Videos.Video, :count) == 1
   end
 
+  @tag :capture_log
   test "searches the library", %{conn: conn, page: page} do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
 

@@ -276,6 +276,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     assert view |> element(".draft-content-preview") |> render() =~ "A new season of ideas"
   end
 
+  @tag :capture_log
   test "a rejected save keeps the whole copy, and offers it again", %{conn: conn, current_user: user} do
     view = mount(conn)
     capture(view, %{"title" => "Work surviving a rejected save", "uri" => "", "status" => "published"})

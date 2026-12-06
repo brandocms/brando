@@ -20,6 +20,7 @@ defmodule Brando.UpgradeFromVillainCase do
   use ExUnit.CaseTemplate
 
   import Brando.Test.Support, only: [put_test_env: 2]
+  import ExUnit.CaptureIO, only: [with_io: 2]
 
   alias Brando.Migration.LegacyConversion
   alias Brando.Utils
@@ -134,7 +135,9 @@ defmodule Brando.UpgradeFromVillainCase do
     module = load_template(path, path |> File.read!() |> edit.())
 
     try do
-      :ok = Ecto.Migrator.up(Brando.repo(), @version + number(path), module, log: false)
+      # `insert_villain_site/0`'s block for a deleted fragment makes brando_108 warn
+      {:ok, _warnings} =
+        with_io(:stderr, fn -> Ecto.Migrator.up(Brando.repo(), @version + number(path), module, log: false) end)
     rescue
       error -> reraise RuntimeError, "#{Path.basename(path)}: #{Exception.message(error)}", __STACKTRACE__
     after

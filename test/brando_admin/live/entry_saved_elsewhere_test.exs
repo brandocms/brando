@@ -706,6 +706,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     # A's save arrives while B's own save collects its blocks, and B's save
     # then fails (the title is blank): B's form takes A's save in after all,
     # and keeps B's edit.
+    @tag :capture_log
     test "B's form takes A's save once B's own save fails", c do
       type(c.b, "page", "uri", "om-oss-b")
       type(c.b, "page", "title", "")

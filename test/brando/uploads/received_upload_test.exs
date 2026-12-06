@@ -172,6 +172,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert File.read!(victim) == "original"
     end
 
+    @tag :capture_log
     test "a name that is only dots is refused", %{dir: dir, user: user} = ctx do
       cfg = file_cfg(%{slugify_filename: false})
 
@@ -179,6 +180,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "an upload path that climbs out of the root is refused", %{dir: dir, root: root, user: user} do
       escape = "../received_upload_climb_#{System.unique_integer([:positive])}"
       on_exit(fn -> File.rm_rf(Path.expand(Path.join(root, escape))) end)
@@ -207,6 +209,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert Enum.sort(stored(ctx)) == ["a.mp4", "a.txt"]
     end
 
+    @tag :capture_log
     test "a leading slash does not let an upload path climb out of the root", %{dir: dir, root: root, user: user} do
       escape = "received_upload_climb_#{System.unique_integer([:positive])}"
       on_exit(fn -> File.rm_rf(Path.expand(Path.join([root, "..", escape]))) end)
@@ -218,6 +221,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
 
     # An image's stored path is its media path, which has to be relative: such a
     # config is refused before anything is written, not after
+    @tag :capture_log
     test "a leading slash on an image config's upload path is refused cleanly", %{dir: dir, user: user} = ctx do
       cfg = image_cfg(%{upload_path: "/" <> @upload_path, allowed_mimetypes: ["image/jpeg"]})
 
@@ -248,6 +252,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
   end
 
   describe "size, read from the bytes that arrived" do
+    @tag :capture_log
     test "over the limit is refused and nothing is written, whatever the entry says", %{dir: dir, user: user} = ctx do
       cfg = image_cfg(%{size_limit: 100})
       path = temp(dir, File.read!(@jpg))
@@ -264,6 +269,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert file.filesize == 12
     end
 
+    @tag :capture_log
     test "an image extension outside the list is refused", %{dir: dir, user: user} = ctx do
       path = temp(dir, File.read!(@jpg))
 
@@ -273,6 +279,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
   end
 
   describe "image type, read from the bytes that arrived" do
+    @tag :capture_log
     test "markup declared as a jpeg is refused and nothing is written", %{dir: dir, user: user} = ctx do
       path = temp(dir, "<html><body></body></html>")
 
@@ -280,6 +287,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "an SVG declared as a png does not get past a list without SVG", %{dir: dir, user: user} = ctx do
       cfg = image_cfg(%{allowed_mimetypes: ["image/png"]})
 
@@ -287,6 +295,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "markup declared as an SVG is refused and nothing is written", %{dir: dir, user: user} = ctx do
       path = temp(dir, "<html><body></body></html>")
 
@@ -294,6 +303,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "a jpeg declared as an SVG is refused", %{dir: dir, user: user} = ctx do
       path = temp(dir, File.read!(@jpg))
 
@@ -301,6 +311,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "an SVG declaring entities is refused and does not crash", %{dir: dir, user: user} = ctx do
       path = temp(dir, ~s(<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg width="1" height="1"></svg>))
 
@@ -315,6 +326,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert image.width > 0
     end
 
+    @tag :capture_log
     test "a damaged image is refused and leaves nothing behind", %{dir: dir, user: user} = ctx do
       path = temp(dir, <<0xFF, 0xD8, 0xFF, 0xE0, "not really a jpeg">>)
 
@@ -322,6 +334,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
       assert stored(ctx) == []
     end
 
+    @tag :capture_log
     test "a damaged image does not replace a stored original", %{dir: dir, target_dir: target_dir, user: user} do
       File.mkdir_p!(target_dir)
       original = File.read!(@jpg)
@@ -392,6 +405,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
                Uploads.store_upload(meta(temp(dir, <<0, 1, 2>>)), entry("a.bin", "application/x-x"), file_cfg(%{}), user)
     end
 
+    @tag :capture_log
     test "a video refuses bytes that are no video, and takes one that is", %{dir: dir, user: user} do
       cfg = %VideoConfig{
         upload_path: @upload_path,
@@ -451,6 +465,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
     defp iso_box(box, brand), do: <<24::32, box::binary-size(4), brand::binary-size(4), 0::96>>
 
     for brand <- ~w(avif avis heic heix hevc mif1 msf1) do
+      @tag :capture_log
       test "an image with the #{brand} brand named as a video is refused", %{dir: dir, user: user, cfg: cfg} = ctx do
         body = iso_box("ftyp", unquote(brand))
 

@@ -52,6 +52,7 @@ defmodule Brando.ReleaseBunnyTest do
     end)
   end
 
+  @tag :capture_log
   test "refresh_bunny_videos/0 runs Fetch details for each Bunny video, past one that fails, and is safe twice", %{
     user: user
   } do
@@ -145,6 +146,7 @@ defmodule Brando.ReleaseBunnyTest do
     assert Brando.Repo.reload!(processing).meta == processing.meta
   end
 
+  @tag :capture_log
   test "refresh_bunny_videos/0 asks Bunny once for a video, without retrying", %{user: user} do
     failing = video("failing", user)
     test = self()
