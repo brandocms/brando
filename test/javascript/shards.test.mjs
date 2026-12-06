@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { countTests, missingTimings, shardTimingFiles, summarize, unusableShards, weigh } from '../../e2e/playwright/scripts/shards.mjs'
+import {
+  countTests, missingTimings, shardTimingFiles, splitArgs, summarize, unusableShards, weigh,
+} from '../../e2e/playwright/scripts/shards.mjs'
 
 const recorded = {
   'tests/blocks/a.spec.js': { seconds: 40, tests: 4 },
@@ -28,6 +30,20 @@ test('a new file in a folder with no recorded files takes the nearest folder abo
   assert.deepEqual(weigh(['tests/blocks/deep/new.spec.js'], recorded, () => 1), [
     { file: 'tests/blocks/deep/new.spec.js', seconds: 12 },
   ])
+})
+
+test("an option's value stays with the option and is not a file filter", () => {
+  assert.deepEqual(splitArgs(['--shuffle', '42', 'tests/pages', '--retries', '0']), {
+    options: ['--shuffle', '42', '--retries', '0'],
+    filters: ['tests/pages'],
+  })
+})
+
+test('an option whose value is optional takes none from the option after it', () => {
+  assert.deepEqual(splitArgs(['--shuffle', '--grep', 'hover']), {
+    options: ['--shuffle', '--grep', 'hover'],
+    filters: [],
+  })
 })
 
 test('tests are counted where a line declares one', () => {
