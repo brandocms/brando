@@ -151,6 +151,30 @@ defmodule Mix.Brando do
     end
   end
 
+  @doc """
+  The tenant prefix a task's `--site KEY --environment KEY` name, or nil
+  for an application without tenants, which takes neither. Stops the task
+  with `Mix.raise/1` when one is missing or names nothing.
+  """
+  def tenant_prefix!(opts) do
+    alias Brando.Tenant
+    alias Brando.Tenant.Registry
+
+    if Tenant.mode() == :none do
+      if opts[:site] || opts[:environment], do: Mix.raise("Site/environment options require tenant mode")
+      nil
+    else
+      site_key = opts[:site] || Mix.raise("--site is required")
+      environment_key = opts[:environment] || Mix.raise("--environment is required")
+      site = Registry.get_site_by_key(site_key) || Mix.raise("Unknown site #{site_key}")
+
+      environment =
+        Registry.get_environment_by_key(site, environment_key) || Mix.raise("Unknown environment #{environment_key}")
+
+      Tenant.prefix(site, environment)
+    end
+  end
+
   defp accepted([]), do: "It takes no options."
 
   defp accepted(switches) do

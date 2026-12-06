@@ -94,39 +94,7 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
       |> try_force_int()
 
     video_from_changeset = get_field(changeset, assigns.field.field)
-    video = socket.assigns.video
-
-    socket =
-      cond do
-        is_nil(video) && video_id ->
-          # we have a video in the changeset, but no loaded video
-          fetch_video(socket, video_id)
-
-        other_video?(video, video_id) ->
-          # we have a loaded video, but it does not match the changeset video
-          # load the changeset video
-          fetch_video(socket, video_id)
-
-        unsaved_video?(video, video_id) ->
-          # no loaded video, no video_id in changeset
-          # try to fetch by path?
-
-          video_id =
-            changeset
-            |> EctoNestedChangeset.get_at(full_path_fk)
-            |> try_force_int()
-
-          fetch_video(socket, video_id)
-
-        video_id == nil && video != nil ->
-          # reset video to nil
-          socket
-          |> assign(:video_id, nil)
-          |> assign(:video, nil)
-
-        true ->
-          refresh_video(socket, video, video_id, video_from_changeset)
-      end
+    socket = sync_video(socket, changeset, video_id, full_path_fk, video_from_changeset)
 
     {:ok,
      socket
@@ -137,6 +105,41 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
      # its id input, changes when a row above it is removed (#3157)
      |> assign(:relation_field, relation_field)
      |> ProcessingWatch.watch(__MODULE__, :video, [socket.assigns.video])}
+  end
+
+  defp sync_video(socket, changeset, video_id, full_path_fk, video_from_changeset) do
+    video = socket.assigns.video
+
+    cond do
+      is_nil(video) && video_id ->
+        # we have a video in the changeset, but no loaded video
+        fetch_video(socket, video_id)
+
+      other_video?(video, video_id) ->
+        # we have a loaded video, but it does not match the changeset video
+        # load the changeset video
+        fetch_video(socket, video_id)
+
+      unsaved_video?(video, video_id) ->
+        # no loaded video, no video_id in changeset
+        # try to fetch by path?
+
+        video_id =
+          changeset
+          |> EctoNestedChangeset.get_at(full_path_fk)
+          |> try_force_int()
+
+        fetch_video(socket, video_id)
+
+      video_id == nil && video != nil ->
+        # reset video to nil
+        socket
+        |> assign(:video_id, nil)
+        |> assign(:video, nil)
+
+      true ->
+        refresh_video(socket, video, video_id, video_from_changeset)
+    end
   end
 
   defp other_video?(video, video_id),

@@ -3,6 +3,8 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
   # and the Markdown version read from the saved entry when the tab opens.
   use Brando.LiveCase
 
+  alias Brando.Utils
+
   setup do
     preserve_cache(:seo)
     Brando.Cache.SEO.set()
@@ -17,7 +19,7 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
         Factory.params_for(:module, %{
           code: ~s(<div>{% ref refs.text %}</div>),
           refs: [
-            %{name: "text", description: nil, uid: Brando.Utils.generate_uid(), data: %{type: "text", data: %{text: "x"}}}
+            %{name: "text", description: nil, uid: Utils.generate_uid(), data: %{type: "text", data: %{text: "x"}}}
           ],
           vars: []
         }),
@@ -33,9 +35,9 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
       active: true,
       source: Brando.Pages.Page.Blocks,
       module_id: module.id,
-      uid: Brando.Utils.generate_uid(),
+      uid: Utils.generate_uid(),
       creator_id: user.id,
-      refs: [%Brando.Content.Ref{name: "text", uid: Brando.Utils.generate_uid(), data: text}]
+      refs: [%Brando.Content.Ref{name: "text", uid: Utils.generate_uid(), data: text}]
     }
 
     Factory.insert(:page,
@@ -122,7 +124,7 @@ defmodule BrandoAdmin.MetaPreviewsLiveTest do
     page = Factory.insert(:page, title: "Example Hotel", uri: "example-hotel", language: :en)
     {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
 
-    url = Brando.Utils.hostname("/images/share.jpg")
+    url = Utils.hostname("/images/share.jpg")
     previews = "[id$='-meta-drawer-previews']"
     assert has_element?(view, "#{previews} [data-testid=meta-preview-open-graph] img[src='#{url}']")
     assert has_element?(view, "#{previews} [data-testid=meta-preview-x] img[src='#{url}']")

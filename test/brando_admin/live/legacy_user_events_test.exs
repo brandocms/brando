@@ -1034,9 +1034,8 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   end
 
   defp grant(c, keys) do
-    scope = Brando.Authorization.Scope.standalone(c.owner)
-    {:ok, group} = Brando.Authorization.Groups.create(scope, %{name: "Only these"}, keys)
-    {:ok, :ok} = Brando.Authorization.Groups.add_member(scope, group.id, c.user.id)
+    join_group!(Brando.Authorization.Scope.standalone(c.owner), c.user, keys, "Only these")
+    {:ok, :ok}
   end
 
   defp open_blocks(conn, page) do

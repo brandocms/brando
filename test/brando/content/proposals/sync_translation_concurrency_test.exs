@@ -14,6 +14,7 @@ defmodule Brando.Content.Proposals.SyncTranslationConcurrencyTest do
   alias Brando.Content.Proposals.SyncTranslation
   alias Brando.Content.Proposals.Translate
   alias Brando.SyncTest.Article
+  alias Brando.Test.QueryPause
   alias Brando.Translations
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
@@ -184,7 +185,7 @@ defmodule Brando.Content.Proposals.SyncTranslationConcurrencyTest do
     do: start_paused(fn -> Proposals.apply(proposal.id, proposal.version, c.user) end, point)
 
   defp start_paused(fun, point) do
-    :ok = :telemetry.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &__MODULE__.pause_at/4, nil)
+    :ok = QueryPause.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &pause_point/1)
     parent = self()
 
     task =
@@ -197,26 +198,6 @@ defmodule Brando.Content.Proposals.SyncTranslationConcurrencyTest do
 
     assert_receive {:paused, ^point, pid}, 5_000
     {task, pid}
-  end
-
-  # Telemetry handler, in the apply's process only: it stops once at its
-  # point until the test lets it go on.
-  @doc false
-  def pause_at(_event, _measurements, metadata, _config) do
-    with {test_pid, point} <- Process.get(@handler),
-         ^point <- pause_point(metadata),
-         false <- Process.get({@handler, point}, false) do
-      Process.put({@handler, point}, true)
-      send(test_pid, {:paused, point, self()})
-
-      receive do
-        {:resume, ^point} -> :ok
-      after
-        10_000 -> :ok
-      end
-    end
-
-    :ok
   end
 
   # The revision the translation is at, read after the recheck and before

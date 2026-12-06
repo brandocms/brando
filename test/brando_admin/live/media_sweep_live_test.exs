@@ -7,7 +7,7 @@ defmodule BrandoAdmin.MediaSweepLiveTest do
 
   import Ecto.Query
 
-  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Content.Block
   alias Brando.Files.File, as: MediaFile
   alias Brando.Media.Folder
@@ -252,9 +252,7 @@ defmodule BrandoAdmin.MediaSweepLiveTest do
     end
 
     defp member(c, keys) do
-      user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      {user, _group} = group_member!(c.scope, keys)
       log_in_user(Phoenix.ConnTest.build_conn(), user)
     end
 

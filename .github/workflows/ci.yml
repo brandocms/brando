@@ -391,16 +391,16 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: mix brando.docs.agents --check
 
-      - name: Run strict Blueprint code analysis
+      # Every check in .credo.exs, Brando's own (credo/checks) included, on
+      # lib, test and e2e. --all lists every finding, not the first of each
+      # category. scripts/check runs the same.
+      - name: Run strict code analysis on the whole tree
         if: needs.reuse.outputs.reused != 'true'
-        run: mix credo --strict lib/brando/blueprint.ex lib/brando/blueprint
+        run: mix credo --strict --all
 
-      # Brando's own checks (credo/checks). Globs, not directories: Credo
-      # finds no files for a bare `test` argument. scripts/check runs the same.
-      - name: Check that tests put back the caches they change and keep the sandbox unshared
-        if: needs.reuse.outputs.reused != 'true'
-        run: mix credo --strict --checks Brando.Credo.Check.TestCacheRestore,Brando.Credo.Check.TestSandboxShared "test/**/*.{ex,exs}" "e2e/test/**/*.{ex,exs}"
-
+      # The whole-tree run leaves out priv/templates, which the generators
+      # copy into a project. Globs, not directories: Credo finds no files for
+      # a bare `priv` argument.
       - name: Check that every Oban unique option names its period
         if: needs.reuse.outputs.reused != 'true'
         run: mix credo --strict --checks Brando.Credo.Check.ObanUniquePeriod "lib/**/*.ex" "test/**/*.{ex,exs}" "priv/templates/**/*.ex"

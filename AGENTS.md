@@ -32,7 +32,7 @@
 - Translations: add strings in code, run `mix gettext.extract --merge` (never add or remove catalogue entries by hand), translate the new Norwegian entries; see [TRANSLATIONS.md](TRANSLATIONS.md), which also covers the merge driver for rebases.
 - Changelog entries: one line per change, plus the steps when the reader must act, in a fragment file in `changelog.d/` ([its README](changelog.d/README.md) has the naming, sections and format). Leave the PR link out: collation adds it.
 - Guide text that describes changed behaviour ships in the same PR as the change. Guides and the README describe what Brando does today, for a reader who never saw the old version; what changed or went away belongs in the changelog and the migration guides.
-- Code analysis:
+- Code analysis: CI and `mix check` fail on any finding of `MIX_ENV=test mix credo --strict --all` (lib, test and e2e). Where a check is wrong, put `# credo:disable-for-next-line <Check>` above the line, with the reason on the line before it.
   - Refactoring opportunities: `mix credo suggest --format json --all --only refactor`
   - Design: `mix credo suggest --format json --all --only design`
   - Readability: `mix credo suggest --format json --all --only readability`

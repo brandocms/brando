@@ -245,17 +245,10 @@ defmodule Brando.Figma.Import do
         )
         |> Stream.zip(keys)
         |> Enum.map_reduce(%{}, fn {reply, {ref, _} = key}, downloads ->
-          download =
-            case reply do
-              {:ok, :reuse} -> Map.fetch!(downloads, ref)
-              {:ok, result} -> result
-              {:exit, _reason} -> {:error, "The download took too long."}
-            end
-
+          download = download_reply(reply, downloads, ref)
           result = store_download(download, key, {uses[key], frame_uses[key]}, ctx, limits)
           {_first, source} = Map.fetch!(sources, ref)
-          for path <- Path.wildcard(source <> "-*"), do: File.rm(path)
-          if last_use[ref] == key, do: File.rm(source)
+          remove_download(source, last_use[ref] == key)
           {{key, result}, Map.put(downloads, ref, download)}
         end)
 
@@ -263,6 +256,16 @@ defmodule Brando.Figma.Import do
     after
       File.rm_rf(dir)
     end
+  end
+
+  defp download_reply({:ok, :reuse}, downloads, ref), do: Map.fetch!(downloads, ref)
+  defp download_reply({:ok, result}, _downloads, _ref), do: result
+  defp download_reply({:exit, _reason}, _downloads, _ref), do: {:error, "The download took too long."}
+
+  # The copies made of a download, and the download after its last use
+  defp remove_download(source, last_use?) do
+    for path <- Path.wildcard(source <> "-*"), do: File.rm(path)
+    if last_use?, do: File.rm(source)
   end
 
   defp store_download({:ok, path}, key, uses, ctx, limits),

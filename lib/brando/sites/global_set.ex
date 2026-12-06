@@ -46,6 +46,14 @@ defmodule Brando.Sites.GlobalSet do
       preload_order: [asc: :sequence, asc: :id]
   end
 
+  listings do
+    listing do
+      query %{order: [{:asc, :label}, {:desc, :inserted_at}]}
+      filter label: t("Label"), key: "label"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       tab t("Content") do
@@ -69,14 +77,6 @@ defmodule Brando.Sites.GlobalSet do
           end
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{order: [{:asc, :label}, {:desc, :inserted_at}]}
-      filter label: t("Label"), key: "label"
-      component &__MODULE__.listing_row/1
     end
   end
 

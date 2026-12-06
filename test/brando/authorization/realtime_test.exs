@@ -4,6 +4,7 @@ defmodule Brando.Authorization.RealtimeTest do
   alias Brando.Authorization.{Boundary, Groups, Migration, Preview, Realtime, Scope}
   alias Brando.Factory
   alias Brando.Pages.Page
+  alias Brando.Users
 
   setup do
     put_test_env(:authorization_mode, :groups)
@@ -84,7 +85,7 @@ defmodule Brando.Authorization.RealtimeTest do
 
   test "disabled and deleted accounts cannot connect with existing signed socket tokens", c do
     for attrs <- [%{active: false}, %{deleted_at: ~U[2026-01-01 00:00:00Z]}] do
-      Repo.update_all(from(user in Brando.Users.User, where: user.id == ^c.editor.id), set: [active: true])
+      Repo.update_all(from(user in Users.User, where: user.id == ^c.editor.id), set: [active: true])
       token = socket_token(c.editor)
       assert {:ok, _socket} = BrandoAdmin.AdminSocket.connect(%{"token" => token}, %Phoenix.Socket{})
       Repo.update!(Ecto.Changeset.change(c.editor, attrs))
@@ -96,13 +97,13 @@ defmodule Brando.Authorization.RealtimeTest do
 
   # As BrandoAdmin.AdminSocket.connect/2 assigns it, for a live session
   defp admin_socket(user, id) do
-    session_id = Brando.Users.token_id(Brando.Users.generate_user_session_token(user))
+    session_id = Users.token_id(Users.generate_user_session_token(user))
     socket(BrandoAdmin.AdminSocket, id, %{user_id: user.id, session_id: session_id})
   end
 
   defp socket_token(user) do
-    session = Brando.Users.generate_user_session_token(user)
-    Brando.Users.build_socket_token(user, Brando.Users.token_id(session))
+    session = Users.generate_user_session_token(user)
+    Users.build_socket_token(user, Users.token_id(session))
   end
 
   test "a late preview subscriber receives changes made since the iframe loaded", c do
@@ -350,7 +351,7 @@ defmodule Brando.Authorization.RealtimeTest do
   end
 
   defp preview_conn(user, key) do
-    token = Brando.Users.generate_user_session_token(user)
+    token = Users.generate_user_session_token(user)
 
     build_conn(:get, "/__livepreview?key=#{key}")
     |> init_test_session(%{user_token: token})

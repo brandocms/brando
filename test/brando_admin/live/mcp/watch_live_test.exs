@@ -376,9 +376,7 @@ defmodule BrandoAdmin.MCP.WatchLiveTest do
     end
 
     defp member(c, keys) do
-      user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      {user, group} = group_member!(c.scope, keys)
       {user, group, log_in_user(admin_conn(), user)}
     end
 
@@ -619,21 +617,5 @@ defmodule BrandoAdmin.MCP.WatchLiveTest do
 
   # An environment schema with a copy of every tenant table, inside the
   # test's transaction
-  defp environment(site, key) do
-    {:ok, environment} = Registry.create_environment(site, %{name: key, key: key, live: true})
-    prefix = Tenant.prefix(site, environment)
-    Repo.query!(~s(CREATE SCHEMA "#{prefix}"))
-
-    "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
-    |> Repo.query!()
-    |> Map.fetch!(:rows)
-    |> List.flatten()
-    |> Enum.reject(&Tenant.SharedTables.member?/1)
-    |> Enum.each(fn table ->
-      escaped = String.replace(table, "\"", "\"\"")
-      Repo.query!(~s|CREATE TABLE "#{prefix}"."#{escaped}" (LIKE public."#{escaped}" INCLUDING ALL)|)
-    end)
-
-    environment
-  end
+  defp environment(site, key), do: tenant_environment!(site, key, live: true, rows: false)
 end

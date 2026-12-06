@@ -37,7 +37,6 @@ defmodule Mix.Tasks.Brando.Fragments.Pair do
 
   alias Brando.Pages.Fragment
   alias Brando.Tenant
-  alias Brando.Tenant.Registry
   alias Brando.Translations.Pairing
 
   @switches [apply: :boolean, site: :string, environment: :string]
@@ -46,29 +45,13 @@ defmodule Mix.Tasks.Brando.Fragments.Pair do
   def run(args) do
     {opts, []} = Mix.Brando.parse_options!("brando.fragments.pair", args, @switches)
     Mix.Task.run("app.start")
-    prefix = context!(opts)
+    prefix = Mix.Brando.tenant_prefix!(opts)
 
     Tenant.with_prefix(prefix, fn ->
       plan = Pairing.plan(Fragment)
       report_plan(plan)
       if opts[:apply], do: plan |> then(&Pairing.apply(Fragment, &1)) |> report_apply(), else: hint(plan)
     end)
-  end
-
-  defp context!(opts) do
-    if Tenant.mode() == :none do
-      if opts[:site] || opts[:environment], do: Mix.raise("Site/environment options require tenant mode")
-      nil
-    else
-      site_key = opts[:site] || Mix.raise("--site is required")
-      environment_key = opts[:environment] || Mix.raise("--environment is required")
-      site = Registry.get_site_by_key(site_key) || Mix.raise("Unknown site #{site_key}")
-
-      environment =
-        Registry.get_environment_by_key(site, environment_key) || Mix.raise("Unknown environment #{environment_key}")
-
-      Tenant.prefix(site, environment)
-    end
   end
 
   defp report_plan(plan) do

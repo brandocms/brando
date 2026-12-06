@@ -24,6 +24,15 @@ defmodule Brando.Images.ImageMaintenanceTest do
     {:ok, user: Factory.insert(:random_user)}
   end
 
+  # Fixtures (the user's avatar) may add images; mark them all as current.
+  defp mark_all_current do
+    for target <- Repo.all(from i in Image, where: not is_nil(i.config_target), distinct: true, select: i.config_target) do
+      Repo.update_all(from(i in Image, where: i.config_target == ^target),
+        set: [config_fingerprint: Processing.current_fingerprint(target)]
+      )
+    end
+  end
+
   test "recreating sizes walks every configured image in batches", %{user: user} do
     images = for n <- 1..5, do: Factory.insert(:image, path: "image/#{n}.jpg")
     deleted = Factory.insert(:image, deleted_at: DateTime.utc_now())
@@ -57,12 +66,7 @@ defmodule Brando.Images.ImageMaintenanceTest do
     current = Processing.current_fingerprint("default")
     assert is_binary(current)
 
-    # Fixtures (the user's avatar) may add images; mark them all as current.
-    for target <- Repo.all(from i in Image, where: not is_nil(i.config_target), distinct: true, select: i.config_target) do
-      Repo.update_all(from(i in Image, where: i.config_target == ^target),
-        set: [config_fingerprint: Processing.current_fingerprint(target)]
-      )
-    end
+    mark_all_current()
 
     unchanged = Factory.insert(:image, config_fingerprint: current)
     changed = Factory.insert(:image, config_fingerprint: "0123456789ab")
@@ -91,11 +95,7 @@ defmodule Brando.Images.ImageMaintenanceTest do
   test "recreating changed sizes adopts unrecorded images that match and recreates the rest", %{user: user} do
     current = Processing.current_fingerprint("default")
 
-    for target <- Repo.all(from i in Image, where: not is_nil(i.config_target), distinct: true, select: i.config_target) do
-      Repo.update_all(from(i in Image, where: i.config_target == ^target),
-        set: [config_fingerprint: Processing.current_fingerprint(target)]
-      )
-    end
+    mark_all_current()
 
     matching = ImageFileFixtures.unrecorded_image("job-match")
 

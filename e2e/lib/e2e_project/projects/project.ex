@@ -41,21 +41,6 @@ defmodule E2eProject.Projects.Project do
     attribute :summary, :text
   end
 
-  relations do
-    relation :project_categories, :has_many,
-      module: Projects.ProjectCategory,
-      preload_order: [{:asc, :sequence}],
-      drop_param: :drop_category_ids,
-      sort_param: :sort_category_ids,
-      on_replace: :delete_if_exists,
-      cast: true
-
-    relation :client, :belongs_to, module: Projects.Client, required: true
-    relation :related_entries, :entries, constraints: [max_length: 3]
-    relation :blocks, :has_many, module: :blocks
-    relation :introduction_notes, :has_many, module: :blocks
-  end
-
   assets do
     asset :listing_image, :image,
       cfg: %{
@@ -123,10 +108,61 @@ defmodule E2eProject.Projects.Project do
       }
   end
 
+  relations do
+    relation :project_categories, :has_many,
+      module: Projects.ProjectCategory,
+      preload_order: [{:asc, :sequence}],
+      drop_param: :drop_category_ids,
+      sort_param: :sort_category_ids,
+      on_replace: :delete_if_exists,
+      cast: true
+
+    relation :client, :belongs_to, module: Projects.Client, required: true
+    relation :related_entries, :entries, constraints: [max_length: 3]
+    relation :blocks, :has_many, module: :blocks
+    relation :introduction_notes, :has_many, module: :blocks
+  end
+
   translations do
     context :naming do
       translate :singular, t("case")
       translate :plural, t("cases")
+    end
+  end
+
+  listings do
+    listing do
+      query %{
+        order: [{:asc, :sequence}, {:desc, :inserted_at}]
+      }
+
+      # Text filter
+      filter(
+        label: gettext("Title"),
+        key: "title"
+      )
+
+      # Boolean filter
+      filter(
+        label: gettext("Full case only"),
+        key: "full_case",
+        type: :boolean,
+        default: false
+      )
+
+      # Select filter with static options
+      filter do
+        label gettext("Status")
+        key("status_filter")
+        type :select
+        default nil
+
+        option("All", nil)
+        option("Published", "published")
+        option("Draft", "draft")
+      end
+
+      component &__MODULE__.listing_row/1
     end
   end
 
@@ -278,42 +314,6 @@ defmodule E2eProject.Projects.Project do
     end
   end
 
-  listings do
-    listing do
-      query %{
-        order: [{:asc, :sequence}, {:desc, :inserted_at}]
-      }
-
-      # Text filter
-      filter(
-        label: gettext("Title"),
-        key: "title"
-      )
-
-      # Boolean filter
-      filter(
-        label: gettext("Full case only"),
-        key: "full_case",
-        type: :boolean,
-        default: false
-      )
-
-      # Select filter with static options
-      filter do
-        label gettext("Status")
-        key("status_filter")
-        type :select
-        default nil
-
-        option("All", nil)
-        option("Published", "published")
-        option("Draft", "draft")
-      end
-
-      component &__MODULE__.listing_row/1
-    end
-  end
-
   def listing_row(assigns) do
     ~H"""
     <.field columns={2}>
@@ -368,20 +368,8 @@ defmodule E2eProject.Projects.Project do
     datasource :featured do
       type :selection
 
-      list fn module, _language, _vars ->
-        Brando.Content.list_identifiers(module, %{status: :published})
-      end
-
-      get fn identifiers ->
-        entry_ids = Enum.map(identifiers, & &1.entry_id)
-
-        results =
-          from t in __MODULE__,
-            where: t.id in ^entry_ids,
-            order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
-
-        {:ok, E2eProject.Repo.all(results)}
-      end
+      list &__MODULE__.published_identifiers/3
+      get &__MODULE__.in_selection_order/1
     end
 
     # The featured projects, each with a day and a start time for its
@@ -389,24 +377,28 @@ defmodule E2eProject.Projects.Project do
     datasource :dated do
       type :selection
 
-      list fn module, _language, _vars ->
-        Brando.Content.list_identifiers(module, %{status: :published})
-      end
-
-      get fn identifiers ->
-        entry_ids = Enum.map(identifiers, & &1.entry_id)
-
-        results =
-          from t in __MODULE__,
-            where: t.id in ^entry_ids,
-            order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
-
-        {:ok, E2eProject.Repo.all(results)}
-      end
+      list &__MODULE__.published_identifiers/3
+      get &__MODULE__.in_selection_order/1
 
       meta :day, :date, label: "Day"
       meta :starts_at, :datetime, label: "Starts"
     end
+  end
+
+  @doc "The published projects' identifiers, for a selection datasource to choose from."
+  def published_identifiers(module, _language, _vars),
+    do: Brando.Content.list_identifiers(module, %{status: :published})
+
+  @doc "The projects `identifiers` name, in their order."
+  def in_selection_order(identifiers) do
+    entry_ids = Enum.map(identifiers, & &1.entry_id)
+
+    results =
+      from t in __MODULE__,
+        where: t.id in ^entry_ids,
+        order_by: fragment("array_position(?, ?)", ^entry_ids, t.id)
+
+    {:ok, E2eProject.Repo.all(results)}
   end
 
   # The creator is credited as the author; the cover video and preloaded

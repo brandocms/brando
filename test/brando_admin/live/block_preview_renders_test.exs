@@ -586,16 +586,6 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     view
   end
 
-  defp open_preview(view) do
-    view |> element("button[phx-click=toggle_preview_targets]") |> render_click()
-    view |> element("button.preview-choice", "Blocks") |> render_click()
-    html = await_selector(view, "iframe[src*='__livepreview']")
-    [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
-    Brando.endpoint().subscribe("live_preview:#{key}")
-    on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
-    key
-  end
-
   defp set_child(view, uid, path, value), do: set_any(view, uid, "child_block", path, value)
 
   # A change to one field of a block's form, as the browser sends it

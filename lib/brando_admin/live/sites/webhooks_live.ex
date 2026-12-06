@@ -12,10 +12,10 @@ defmodule BrandoAdmin.Sites.WebhooksLive do
   use BrandoAdmin, :live_view
   use Gettext, backend: Brando.Gettext
 
-  alias Brando.ContentEvents.Event
   alias Brando.Webhooks
   alias Brando.Webhooks.Webhook
   alias BrandoAdmin.Components.Workspace
+  alias BrandoAdmin.Sites.EntryTypes
   alias BrandoAdmin.Toast
 
   on_mount({BrandoAdmin.LiveView.Form, {:hooks_toast, __MODULE__}})
@@ -33,8 +33,8 @@ defmodule BrandoAdmin.Sites.WebhooksLive do
        socket
        |> assign(:socket_connected, connected?(socket))
        |> assign(:event_options, event_options())
-       |> assign(:type_labels, type_labels())
-       |> assign(:entry_type_options, entry_type_options())
+       |> assign(:type_labels, EntryTypes.labels())
+       |> assign(:entry_type_options, EntryTypes.options())
        |> assign(:replace_url?, false)
        |> assign(:language_options, Enum.map(Webhooks.language_values(), &{String.upcase(&1), &1}))
        |> assign(:webhook, nil)
@@ -282,22 +282,6 @@ defmodule BrandoAdmin.Sites.WebhooksLive do
 
   defp event_options do
     Enum.map(Brando.ContentEvents.types(), &{event_label(&1), &1})
-  end
-
-  # Every content type's name, for labels; types the user may not read show
-  # by name and id only.
-  defp type_labels do
-    Webhooks.entry_schemas()
-    |> Enum.map(&{Brando.Blueprint.get_plural(&1), Event.entry_type(&1)})
-    |> Enum.reject(fn {_label, value} -> is_nil(value) end)
-    |> Enum.sort_by(fn {label, _} -> String.downcase(to_string(label)) end)
-  end
-
-  # The filter offers the content types the user may read. A type already
-  # chosen that they may not read is kept by a hidden input.
-  defp entry_type_options do
-    readable = MapSet.new(Enum.filter(Webhooks.entry_schemas(), &readable?/1), &Event.entry_type/1)
-    Enum.filter(type_labels(), fn {_label, value} -> value in readable end)
   end
 
   defp readable?(schema) when is_atom(schema), do: BrandoAdmin.Authorization.allowed?(:read, schema)

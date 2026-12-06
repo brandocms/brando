@@ -6,7 +6,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TranslationRestoreTest do
   # (`root_shells/2` fetches one per root).
   use ExUnit.Case, async: true
 
-  alias Brando.Content.Block
+  alias Brando.BlockFixtures
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.Component
@@ -14,32 +14,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.TranslationRestoreTest do
   @block_module Brando.Pages.Page.Blocks
   @user %{id: 1}
 
-  defp row(uid, id, sequence) do
-    block =
-      struct(Block, %{
-        id: id,
-        uid: uid,
-        type: :module,
-        active: true,
-        collapsed: false,
-        sequence: sequence,
-        module_id: 5,
-        creator_id: 1,
-        source: @block_module,
-        vars: [],
-        refs: [],
-        table_rows: [],
-        children: [],
-        block_identifiers: []
-      })
-
-    %@block_module{id: id + 1000, entry_id: 1, block_id: id, sequence: sequence, block: block}
-  end
-
   defp changeset(row), do: BlockField.to_change_form(@block_module, row, %{}, @user.id).source
 
   test "a root the version drops keeps its form in a tab that does not edit" do
-    rows = [row("kept", 1, 0), row("dropped", 2, 1)]
+    rows = [BlockFixtures.block_row("kept", 1, 0), BlockFixtures.block_row("dropped", 2, 1)]
     ops = Ops.from_entry_blocks(rows)
 
     socket =

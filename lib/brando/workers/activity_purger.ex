@@ -9,20 +9,21 @@ defmodule Brando.Worker.ActivityPurger do
 
   require Logger
 
+  alias Brando.Activity
   alias Brando.Tenant.Job, as: TenantJob
 
   @impl Oban.Worker
   def perform(_) do
     purged =
       :all
-      |> TenantJob.each_active_environment(fn -> Brando.Activity.purge() end)
+      |> TenantJob.each_active_environment(fn -> Activity.purge() end)
       |> Enum.sum()
 
-    Logger.info("==> [CRON] Deleted #{purged} activity events older than #{Brando.Activity.retention_days()} days")
+    Logger.info("==> [CRON] Deleted #{purged} activity events older than #{Activity.retention_days()} days")
 
     # The sign-in security log is shared by every site, so it is purged once
     security = Brando.Users.SecurityLog.purge()
-    Logger.info("==> [CRON] Deleted #{security} security events older than #{Brando.Activity.retention_days()} days")
+    Logger.info("==> [CRON] Deleted #{security} security events older than #{Activity.retention_days()} days")
 
     mcp = Brando.MCP.prune()
     Logger.info("==> [CRON] Deleted #{mcp} unusable MCP tokens and codes")

@@ -10,18 +10,9 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     {:ok, page: page}
   end
 
-  defp open_preview(view, choice \\ "Blocks") do
-    view |> element("button[phx-click=toggle_preview_targets]") |> render_click()
-    view |> element("button.preview-choice", choice) |> render_click()
-    html = await_selector(view, "iframe[src*='__livepreview']")
-    [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
-    Brando.endpoint().subscribe("live_preview:#{key}")
-    key
-  end
-
   test "entry edits render the current unsaved value through scheduled block collection", %{conn: conn, page: page} do
     {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
 
     params =
@@ -48,7 +39,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   # ordinary update carries, and read assigns cached for the session.
   test "a field in rerender_on_change refreshes its assigns and the layout around <main>", c do
     {view, html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     assert {:ok, document} = LivePreview.get_cache(key)
     assert document =~ "<header>greeting:en</header>"
@@ -70,7 +61,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   # The layout's footer reads the page variables' keys (test_helper.exs).
   test "a subform in rerender_on_change follows its rows and the fields in them", c do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
 
     view |> element("#page_vars-add-entry") |> render_click()
@@ -99,7 +90,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     image = Factory.insert(:image, creator: other, focal: %Brando.Images.Focal{x: 50, y: 50}, status: :processed)
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
     {coeditor, _html} = live_form(log_in_user(build_conn(), other), "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     refute_receive %Phoenix.Socket.Broadcast{}, 100
 
@@ -120,7 +111,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   test "an image uploaded into a field fires the trigger declared on it", c do
     image = Factory.insert(:image, creator: c.current_user, focal: %Brando.Images.Focal{x: 50, y: 50}, status: :processed)
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     refute_receive %Phoenix.Socket.Broadcast{}, 100
 
@@ -264,7 +255,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   # the row's path; `[:vars]` covers it as it covers typing in the row.
   test "a relation picked in a subform row fires the trigger on the subform", c do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     refute_receive %Phoenix.Socket.Broadcast{}, 100
 
@@ -284,7 +275,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
     {coeditor, html} = live_form(log_in_user(build_conn(), other), "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
 
     coeditor_form = with_target(coeditor, cid_of(coeditor, "#page_form-el"))
@@ -376,7 +367,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   for order <- [:main_first, :preview_first] do
     test "preview recovery keeps unsaved input when #{order}", %{conn: conn, page: page} do
       {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-      key = open_preview(view)
+      key = open_preview(view, cleanup: false)
       on_exit(fn -> LivePreview.cleanup_cache(key) end)
       captured = html |> recovery_params("#page_form_form") |> put_in(["page", "title"], "Recovered title")
       kill_live(view)
@@ -412,7 +403,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   test "a co-editor's change during preview recovery waits for the recovered form", c do
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     {view, html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    key = open_preview(view, "Localized")
+    key = open_preview(view, choice: "Localized", cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     captured = html |> recovery_params("#page_form_form") |> put_in(["page", "title"], "Recovered title")
     kill_live(view)
@@ -450,7 +441,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   # so the form refreshes the open preview itself.
   test "adding a page variable updates the open preview", %{conn: conn, page: page} do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     refute_receive %Phoenix.Socket.Broadcast{event: "update"}, 100
 
@@ -465,7 +456,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   # says so in the drawer. A closed preview no longer listens.
   test "a page missing block patches gets the whole page again, with a notice", %{conn: conn, page: page} do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     assert render(view) =~ "The preview was missing some changes"
     listeners = fn -> Registry.lookup(Brando.pubsub(), LivePreview.form_topic(key)) |> Enum.map(&elem(&1, 0)) end

@@ -99,17 +99,17 @@ defmodule Brando.BlueprintTest.Project do
     attribute :slug, :slug, required: true
   end
 
+  assets do
+    asset :cover, :image, cfg: @image_cfg
+    asset :cover_cdn, :image, cfg: @image_cdn_cfg
+    asset :pdf, :file, cfg: @file_cfg
+  end
+
   relations do
     relation :properties, :embeds_many,
       module: Brando.BlueprintTest.Property,
       sort_param: :sort_properties_ids,
       drop_param: :drop_properties_ids
-  end
-
-  assets do
-    asset :cover, :image, cfg: @image_cfg
-    asset :cover_cdn, :image, cfg: @image_cdn_cfg
-    asset :pdf, :file, cfg: @file_cfg
   end
 
   listings do

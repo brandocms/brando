@@ -14,12 +14,11 @@ defmodule BrandoAdmin.Sites.NotificationsLive do
   use BrandoAdmin, :live_view
   use Gettext, backend: Brando.Gettext
 
-  alias Brando.ContentEvents.Event
   alias Brando.Notifications.Message
   alias Brando.Notifications.Route
   alias Brando.Notifications.Routing
-  alias Brando.Webhooks
   alias BrandoAdmin.Components.Workspace
+  alias BrandoAdmin.Sites.EntryTypes
   alias BrandoAdmin.Toast
 
   on_mount({BrandoAdmin.LiveView.Form, {:hooks_toast, __MODULE__}})
@@ -38,8 +37,8 @@ defmodule BrandoAdmin.Sites.NotificationsLive do
        |> assign(:socket_connected, connected?(socket))
        |> assign(:event_options, event_options())
        |> assign(:kind_options, kind_options())
-       |> assign(:type_labels, type_labels())
-       |> assign(:entry_type_options, entry_type_options())
+       |> assign(:type_labels, EntryTypes.labels())
+       |> assign(:entry_type_options, EntryTypes.options())
        |> assign(:recipient_options, Routing.recipient_options())
        |> assign(:replace_url?, false)
        |> assign(:submitted?, false)
@@ -257,25 +256,6 @@ defmodule BrandoAdmin.Sites.NotificationsLive do
   defp event_options, do: Enum.map(Route.events(), &{event_label(&1), &1})
 
   defp kind_options, do: Enum.map(Route.kinds(), &{kind_label(&1), &1})
-
-  # Every content type's name, for labels
-  defp type_labels do
-    Webhooks.entry_schemas()
-    |> Enum.map(&{Brando.Blueprint.get_plural(&1), Event.entry_type(&1)})
-    |> Enum.reject(fn {_label, value} -> is_nil(value) end)
-    |> Enum.sort_by(fn {label, _} -> String.downcase(to_string(label)) end)
-  end
-
-  # The filter offers the content types the user may read. A type already
-  # chosen that they may not read is kept by a hidden input.
-  defp entry_type_options do
-    readable =
-      Webhooks.entry_schemas()
-      |> Enum.filter(&BrandoAdmin.Authorization.allowed?(:read, &1))
-      |> MapSet.new(&Event.entry_type/1)
-
-    Enum.filter(type_labels(), fn {_label, value} -> value in readable end)
-  end
 
   defp event_label("mention"), do: gettext("Mentions")
   defp event_label("scheduled_publish"), do: gettext("Published on schedule")

@@ -8,6 +8,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
   use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 
+  alias Brando.BlockFixtures
   alias Brando.Content.Block
   alias Brando.Content.TableRow
   alias Brando.Drafts.Params
@@ -73,25 +74,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
   defp put_at(params, [key | rest], value), do: Map.update!(params, key, &put_at(&1, rest, value))
 
-  defp save(page, entry_blocks, ops, user) do
-    by_uid = Map.new(entry_blocks, &{&1.block.uid, &1})
-
-    updated =
-      Enum.map(ops.order, fn uid ->
-        {:ok, params} = Ops.materialize_root(ops, uid)
-        Brando.Pages.Page.Blocks.changeset(by_uid[uid], params, user.id, true)
-      end)
-      |> Brando.Content.Blocks.reject_deleted(true)
-      |> Brando.Content.Blocks.strip_render_artifacts()
-      |> Enum.map(&Brando.Utils.set_action/1)
-
-    page
-    |> Brando.Repo.preload(:entry_blocks)
-    |> Changeset.change()
-    |> Changeset.put_assoc(:entry_blocks, updated)
-    |> Brando.Repo.update!()
-  end
-
   test "an input names its field by identity, with what an empty diff needs", c do
     [_intro, multi] = rows(c.work)
     alpha = hd(multi.block.children)
@@ -119,7 +101,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     other_way = base |> apply!(size) |> apply!(text)
     assert Ops.materialize_root(one_way, multi.block.uid) == Ops.materialize_root(other_way, multi.block.uid)
 
-    save(c.work, rows, one_way, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, one_way, c.user)
     [_intro, multi] = rows(c.work)
     alpha = hd(multi.block.children)
 
@@ -137,7 +119,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     text = root_keystroke(intro, c.user, ["block", "refs", "0", "data", "data", "text"], "<p>Intro, edited</p>")
 
     ops = rows |> Ops.from_entry_blocks() |> apply!(text) |> apply!(description)
-    save(c.work, rows, ops, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, ops, c.user)
 
     [intro | _] = rows(c.work)
     assert intro.block.description == "Intro, described"
@@ -167,7 +149,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
              "<p>Second</p>"
 
     ops = apply!(ops, back)
-    save(c.work, rows, ops, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, ops, c.user)
     [intro | _] = rows(c.work)
     assert hd(intro.block.refs).data.data.text == "<p>Work intro</p>"
   end
@@ -191,7 +173,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     # #8: another editor's change to the text, applied first, is not undone
     text = root_keystroke(intro, c.user, ["block", "refs", "0", "data", "data", "text"], "<p>By B</p>")
     ops = rows |> Ops.from_entry_blocks() |> apply!(text) |> apply!({:set_fields, uid, changes, nil})
-    save(c.work, rows, ops, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, ops, c.user)
 
     [intro | _] = rows(c.work)
     assert {intro.block.description, intro.block.anchor} == {"One", "also"}
@@ -514,7 +496,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     assert names.(one_way) == names.(other_way)
 
-    save(c.work, rows, one_way, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, one_way, c.user)
     [_intro, multi] = rows(c.work)
     [alpha, beta | _] = multi.block.children
     assert alpha.refs |> Enum.map(& &1.name) |> Enum.sort() == ~w(by_a by_b clip info)
@@ -546,7 +528,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     end
 
     state = base |> apply!(by_uid) |> apply!(by_id)
-    save(c.work, rows, state, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
     [intro | _] = rows(c.work)
     assert [%{data: %{data: %{text: "<p>By id</p>"}}}] = intro.block.refs
   end
@@ -572,12 +554,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     other_way = base |> apply!(starts) |> apply!(day)
     assert Ops.materialize_root(one_way, intro.block.uid) == Ops.materialize_root(other_way, intro.block.uid)
 
-    save(c.work, rows, apply!(base, day), c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, apply!(base, day), c.user)
     [intro | _] = rows(c.work)
     assert intro.block.identifier_metas == put_in(metas, ["Brando.Pages.Page_1", "day"], "2026-12-02")
 
     rows = rows(c.work)
-    save(c.work, rows, one_way, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, one_way, c.user)
     [intro | _] = rows(c.work)
 
     assert intro.block.identifier_metas == %{
@@ -607,7 +589,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     cast = Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)
     assert Changeset.apply_changes(cast).block.identifier_metas == left
 
-    save(c.work, rows, state, c.user)
+    BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
     [intro | _] = rows(c.work)
     assert intro.block.identifier_metas == left
   end
@@ -671,7 +653,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       base = Ops.from_entry_blocks(rows)
 
       for ops <- [[day, starts], [starts, day]] do
-        save(c.work, rows, Enum.reduce(ops, base, &apply!(&2, &1)), c.user)
+        BlockFixtures.save_from_ops!(c.work, rows, Enum.reduce(ops, base, &apply!(&2, &1)), c.user)
         assert saved_metas(c.work) == %{@one => %{"day" => "2026-12-05", "starts_at" => "12:00"}}
         put_metas(c.work, nil)
       end
@@ -690,7 +672,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
       {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing})
 
-      save(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
       assert saved_metas(c.work) == %{
                @one => %{"day" => "by A", "starts_at" => "09:00"},
@@ -711,7 +693,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       session = apply!(base, by_a)
       {state, []} = Ops.carry(held, base, session, lists: :merge, rows: base)
 
-      save(c.work, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
       assert saved_metas(c.work)[@one] == %{"day" => "by B", "starts_at" => "by A"}
     end
 
@@ -726,7 +708,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       base = Ops.from_entry_blocks(rows)
 
       for ops <- [[by_b, left], [left, by_b]] do
-        save(c.work, rows, Enum.reduce(ops, base, &apply!(&2, &1)), c.user)
+        BlockFixtures.save_from_ops!(c.work, rows, Enum.reduce(ops, base, &apply!(&2, &1)), c.user)
         assert saved_metas(c.work) == %{@two => %{"day" => "by B", "starts_at" => "10:00"}}
         put_metas(c.work, @metas)
       end
@@ -746,7 +728,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {:ok, params} = Ops.materialize_root(removed_last, intro.block.uid)
       assert Changeset.apply_changes(Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)).block
 
-      save(c.work, rows, removed_last, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, removed_last, c.user)
       assert saved_metas(c.work) == Map.take(@metas, [@two])
 
       [intro | _] = rows = put_metas(c.work, @metas)
@@ -755,7 +737,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert Changeset.apply_changes(Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)).block
 
       # the entry holds only what was set after the removal
-      save(c.work, rows, set_last, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, set_last, c.user)
       assert saved_metas(c.work) == %{@one => %{"day" => "by B"}, @two => @metas[@two]}
     end
 
@@ -782,7 +764,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {carried, []} = Ops.carry(state, base, apply!(base, left), lists: :merge, rows: base)
 
       for state <- [state, carried] do
-        save(c.work, rows, state, c.user)
+        BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
 
         assert saved_metas(c.work) == %{@one => %{"day" => "again", "starts_at" => "11:00"}, @two => @metas[@two]}
         put_metas(c.work, @metas)
@@ -803,7 +785,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
       for {field, saved} <- [{nil, "Monday"}, {"starts_at", "Monday"}, {"day", ""}] do
         {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing}, field && target.(field))
-        save(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
+        BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
         assert saved_metas(c.work) == %{@one => %{"day" => saved, "starts_at" => "10:00"}}
         put_metas(c.work, %{@one => %{"day" => "Monday", "starts_at" => "09:00"}})
@@ -819,7 +801,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       checked = metas_keystroke(intro, %{@one => %{"featured" => "true", "starts_at" => ""}}, c.user, {@one, "featured"})
       typed = metas_keystroke(intro, %{@one => %{"featured" => "false", "starts_at" => "12:00"}}, c.user)
 
-      save(c.work, rows, rows |> Ops.from_entry_blocks() |> apply!(checked) |> apply!(typed), c.user)
+      BlockFixtures.save_from_ops!(
+        c.work,
+        rows,
+        rows |> Ops.from_entry_blocks() |> apply!(checked) |> apply!(typed),
+        c.user
+      )
+
       assert saved_metas(c.work) == %{@one => %{"featured" => "true", "starts_at" => "12:00"}}
 
       # unchecked on purpose, or "false" typed in a text field: the event's
@@ -828,7 +816,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       unchecked = metas_keystroke(intro, %{@one => %{"featured" => "false"}}, c.user, {@one, "featured"})
       typed = metas_keystroke(intro, %{@one => %{"note" => "false"}}, c.user, {@one, "note"})
 
-      save(c.work, rows, rows |> Ops.from_entry_blocks() |> apply!(unchecked) |> apply!(typed), c.user)
+      BlockFixtures.save_from_ops!(
+        c.work,
+        rows,
+        rows |> Ops.from_entry_blocks() |> apply!(unchecked) |> apply!(typed),
+        c.user
+      )
+
       assert saved_metas(c.work) == %{@one => %{"featured" => "false", "note" => "false"}}
     end
 
@@ -854,7 +848,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
         |> apply!({:insert_child, multi.block.uid, "metas-child", :end, params})
         |> apply!({:update, "metas-child", update})
 
-      save(c.work, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
 
       [_intro, multi] = rows(c.work)
       assert Enum.find(multi.block.children, &(&1.uid == "metas-child")).identifier_metas == Map.take(@metas, [@two])
@@ -886,7 +880,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       refute Map.has_key?(copy["block"], "updated_at")
       refute Map.has_key?(copy["block"], "rendered_html")
 
-      save(c.work, rows, apply!(Ops.from_entry_blocks(rows), {:update, intro.block.uid, copy}), c.user)
+      BlockFixtures.save_from_ops!(
+        c.work,
+        rows,
+        apply!(Ops.from_entry_blocks(rows), {:update, intro.block.uid, copy}),
+        c.user
+      )
+
       assert saved_metas(c.work) == metas
     end
 
@@ -897,7 +897,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       by_b = metas_keystroke(intro, put_in(@metas, [@one, "day"], "by B"), c.user)
 
       state = rows |> Ops.from_entry_blocks() |> apply!(by_b) |> apply!(dropped)
-      save(c.work, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
 
       assert saved_metas(c.work) == %{@one => %{"day" => "by B"}, @two => @metas[@two]}
     end
@@ -911,7 +911,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       op = metas_keystroke(intro, %{@one => %{"rendered_at" => "new", "rendered_html" => "new"}}, c.user)
       assert {:set_fields, _, [_, _], nil} = op
 
-      save(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
       assert saved_metas(c.work) == %{@one => %{"rendered_at" => "new", "rendered_html" => "new"}}
     end
 
@@ -928,7 +928,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing})
       assert {:set_field, _, _, "by A", nil} = op
 
-      save(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
       assert saved_metas(c.work) == put_in(@metas, [@one, "day"], "by A")
     end
 
@@ -943,7 +943,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       by_b = metas_keystroke(intro, put_in(@metas, [@two, "day"], "by B"), c.user)
 
       state = rows |> Ops.from_entry_blocks() |> apply!({:update, intro.block.uid, params}) |> apply!(by_b)
-      save(c.work, rows, state, c.user)
+      BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
 
       assert saved_metas(c.work) == %{@two => %{"day" => "by B", "starts_at" => "10:00"}}
     end

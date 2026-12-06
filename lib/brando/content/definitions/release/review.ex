@@ -31,7 +31,7 @@ defmodule Brando.Content.Definitions.Release.Review do
         }
 
   @doc """
-  The plan's changes as rows, one per module tree, container or palette,
+  Rows for the plan's changes, one per module tree, container or palette,
   in the order the screen lists them: those that need a choice, those ready
   to apply, those that can't be applied yet. A table template goes with the
   first tree that uses it, and a palette with the first container, or each
@@ -228,13 +228,18 @@ defmodule Brando.Content.Definitions.Release.Review do
   `:same`.
   """
   def structure(here, release) do
+    here = here || %{}
+    release = release || %{}
+
     %{
-      metadata: metadata(here || %{}, release || %{}),
-      refs: by_key(here["refs"] || [], (release || %{})["refs"] || [], "name"),
-      vars: by_key(here["vars"] || [], (release || %{})["vars"] || [], "key"),
-      colors: by_key(here["colors"] || [], (release || %{})["colors"] || [], "key")
+      metadata: metadata(here, release),
+      refs: by_key(entries(here, "refs"), entries(release, "refs"), "name"),
+      vars: by_key(entries(here, "vars"), entries(release, "vars"), "key"),
+      colors: by_key(entries(here, "colors"), entries(release, "colors"), "key")
     }
   end
+
+  defp entries(definition, key), do: definition[key] || []
 
   defp metadata(here, release) do
     for field <- @metadata, Map.get(here, field) != Map.get(release, field) do

@@ -61,12 +61,9 @@ defmodule E2eProject.AssistantModel do
   end
 
   defp start(text, system) do
-    cond do
-      folder = folder_name(text) ->
-        {:call, "find_media_folders", %{"kind" => "image", "name" => folder}}
-
-      true ->
-        find_entry(text, system)
+    case folder_name(text) do
+      nil -> find_entry(text, system)
+      folder -> {:call, "find_media_folders", %{"kind" => "image", "name" => folder}}
     end
   end
 
@@ -101,17 +98,12 @@ defmodule E2eProject.AssistantModel do
   end
 
   defp continue(results, request, system) do
-    cond do
-      folder =
-          results["find_media_folders"] && !results["search_entries"] && !results["entry_outline"] ->
-        attach_folder(folder, results, request, system)
-
-      true ->
-        continue(results, request)
-    end
+    if results["find_media_folders"] && !results["search_entries"] && !results["entry_outline"],
+      do: attach_folder(results, request, system),
+      else: continue(results, request)
   end
 
-  defp attach_folder(_, results, request, system) do
+  defp attach_folder(results, request, system) do
     case {results["find_media_folders"]["folders"], results["attach_folder"]} do
       {[], _} ->
         {:text, "I could not find that folder."}
@@ -139,42 +131,10 @@ defmodule E2eProject.AssistantModel do
         reorder(Map.put(results, :request, request))
 
       results["prepare_proposal"] ->
-        case results["prepare_proposal"] do
-          %{"applicable" => true} ->
-            {:text,
-             "I prepared a proposal that adds #{placed(results, request)} to #{page(results)["title"]}. " <>
-               "The page is published, so the change goes live when you apply it."}
-
-          %{"error" => error} ->
-            {:text, "I could not prepare the proposal: #{error}"}
-
-          %{"problems" => problems} ->
-            {:text, "The proposal has problems: " <> Enum.map_join(problems, "; ", & &1["message"])}
-        end
+        prepared(results["prepare_proposal"], results, request)
 
       results["list_attachments"] ->
-        module = Enum.find(results["list_modules"]["modules"], &(&1["name"] == "Single Asset"))
-        summary = if request =~ ~r/instead/i, do: "Add the media, adjusted", else: "Add the media"
-
-        aliases =
-          if folder_name(request), do: all_attachments(results), else: [attachment(results)]
-
-        {:call, "prepare_proposal",
-         %{
-           "summary" => "#{summary} to #{page(results)["title"]}" <> case_summary(request),
-           "operations" =>
-             Enum.map(aliases, fn alias ->
-               %{
-                 "op" => "insert_block",
-                 "target" => %{
-                   "content_type" => page(results)["content_type"],
-                   "id" => page(results)["id"]
-                 },
-                 "module" => module["module"],
-                 "media" => %{"media" => alias}
-               }
-             end) ++ case_operations(request, module, results)
-         }}
+        attach_media(results, request)
 
       results["list_modules"] ->
         {:call, "list_attachments", %{}}
@@ -188,6 +148,43 @@ defmodule E2eProject.AssistantModel do
           _ -> {:call, "list_modules", %{"content_type" => "Brando.Pages.Page"}}
         end
     end
+  end
+
+  defp prepared(%{"applicable" => true}, results, request) do
+    {:text,
+     "I prepared a proposal that adds #{placed(results, request)} to #{page(results)["title"]}. " <>
+       "The page is published, so the change goes live when you apply it."}
+  end
+
+  defp prepared(%{"error" => error}, _results, _request),
+    do: {:text, "I could not prepare the proposal: #{error}"}
+
+  defp prepared(%{"problems" => problems}, _results, _request),
+    do: {:text, "The proposal has problems: " <> Enum.map_join(problems, "; ", & &1["message"])}
+
+  defp attach_media(results, request) do
+    module = Enum.find(results["list_modules"]["modules"], &(&1["name"] == "Single Asset"))
+    summary = if request =~ ~r/instead/i, do: "Add the media, adjusted", else: "Add the media"
+
+    aliases =
+      if folder_name(request), do: all_attachments(results), else: [attachment(results)]
+
+    {:call, "prepare_proposal",
+     %{
+       "summary" => "#{summary} to #{page(results)["title"]}" <> case_summary(request),
+       "operations" =>
+         Enum.map(aliases, fn alias ->
+           %{
+             "op" => "insert_block",
+             "target" => %{
+               "content_type" => page(results)["content_type"],
+               "id" => page(results)["id"]
+             },
+             "module" => module["module"],
+             "media" => %{"media" => alias}
+           }
+         end) ++ case_operations(request, module, results)
+     }}
   end
 
   defp reorder(%{"prepare_proposal" => %{"applicable" => true}}),

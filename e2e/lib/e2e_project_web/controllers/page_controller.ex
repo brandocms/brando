@@ -9,7 +9,6 @@ defmodule E2eProjectWeb.PageController do
 
   action_fallback FallbackController
 
-  @doc false
   @spec index(conn, map) :: page_not_found | conn
   def index(conn, _params) do
     {language, parsed_path} = I18n.parse_path(conn.path_info)
@@ -40,7 +39,6 @@ defmodule E2eProjectWeb.PageController do
     end
   end
 
-  @doc false
   @spec show(conn, map) :: page_not_found | conn
   def show(conn, %{"path" => path} = params) when is_list(path) do
     {language, parsed_path} = I18n.parse_path(path)

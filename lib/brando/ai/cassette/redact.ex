@@ -78,6 +78,8 @@ defmodule Brando.AI.Cassette.Redact do
   end
 
   defp provider_key(opts) when is_list(opts), do: Keyword.get(opts, :api_key)
+  # The app writes provider options in either key type, and a key missed here leaks into a cassette
+  # credo:disable-for-next-line ExSlop.Check.Warning.DualKeyAccess
   defp provider_key(%{} = opts), do: Map.get(opts, :api_key) || Map.get(opts, "api_key")
   defp provider_key(_), do: nil
 end

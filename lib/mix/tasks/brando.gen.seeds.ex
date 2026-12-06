@@ -1,6 +1,8 @@
 defmodule Mix.Tasks.Brando.Gen.Seeds do
   use Mix.Task
 
+  alias Brando.Tenant
+
   @shortdoc "Seed default content for a new installation"
 
   @moduledoc """
@@ -49,16 +51,16 @@ defmodule Mix.Tasks.Brando.Gen.Seeds do
     Application.put_env(:logger, :level, :error)
     Mix.Task.run("app.start")
 
-    if Brando.Tenant.enabled?() do
+    if Tenant.enabled?() do
       banner()
 
-      Mix.shell().info([:yellow, "Nothing seeded: ", tenancy_notice(Brando.Tenant.mode())])
+      Mix.shell().info([:yellow, "Nothing seeded: ", tenancy_notice(Tenant.mode())])
 
       for {key, flag} <- [base_url: "--base-url", description: "--description"], opts[key] do
         Mix.shell().info([:yellow, "#{flag} is unused with tenancy: set it in the site's SEO settings once it exists."])
       end
 
-      if opts[:demo] == false, do: Mix.shell().info([:yellow, no_demo_notice(Brando.Tenant.mode())])
+      if opts[:demo] == false, do: Mix.shell().info([:yellow, no_demo_notice(Tenant.mode())])
     else
       seed(opts)
     end

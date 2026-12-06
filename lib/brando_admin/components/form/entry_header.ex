@@ -191,21 +191,22 @@ defmodule BrandoAdmin.Components.Form.EntryHeader do
     fieldsets =
       Enum.flat_map(tab.fields, fn
         %Fieldset{fields: fields} = fieldset ->
-          if input in fields do
-            remaining = List.delete(fields, input)
-
-            if remaining == [] and is_nil(fieldset.label) and is_nil(fieldset.component),
-              do: [],
-              else: [%{fieldset | fields: remaining}]
-          else
-            [fieldset]
-          end
+          if input in fields, do: drop_from_fieldset(fieldset, input), else: [fieldset]
 
         other ->
           [other]
       end)
 
     %{tab | fields: fieldsets}
+  end
+
+  # A fieldset left with no fields, label or component goes too
+  defp drop_from_fieldset(%Fieldset{fields: fields} = fieldset, input) do
+    remaining = List.delete(fields, input)
+
+    if remaining == [] and is_nil(fieldset.label) and is_nil(fieldset.component),
+      do: [],
+      else: [%{fieldset | fields: remaining}]
   end
 
   attr :crumbs, :map, required: true

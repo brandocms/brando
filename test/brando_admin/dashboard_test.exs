@@ -65,9 +65,5 @@ defmodule BrandoAdmin.DashboardTest do
     assert BrandoAdmin.Dashboard.load(c.user).recent == []
   end
 
-  defp grant(c, keys) do
-    {:ok, group} = Groups.create(c.scope, %{name: "Dashboard access"}, keys)
-    {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
-    group
-  end
+  defp grant(c, keys), do: join_group!(c.scope, c.user, keys, "Dashboard access")
 end

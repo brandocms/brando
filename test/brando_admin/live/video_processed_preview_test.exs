@@ -41,7 +41,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
 
   test "the preview shows a ref's and a var's video once the provider reports them ready", c do
     view = open(c)
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     flush_preview_updates()
 
@@ -67,7 +67,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   # Any later render (here an entry field's) reads the ready video.
   test "a later preview render reads the ready video, not the one the entry opened with", c do
     view = open(c)
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     flush_preview_updates()
 
@@ -94,7 +94,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   test "the preview shows a settings var's video once the provider reports it ready", c do
     view = open(c)
     refute has_element?(view, ~s([id$="-video-media"][data-asset-id="#{c.config_video.id}"]))
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     flush_preview_updates()
     before = session(c.page)
@@ -109,7 +109,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   test "the preview shows a video picked into a settings var once the provider reports it ready", c do
     picked = processing_video(c.current_user, "Picked clip")
     view = open(c)
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     modal = "#block-#{c.block_uid}_config"
 
@@ -132,7 +132,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
 
   test "a report that the video is still processing does not reload the preview", c do
     view = open(c)
-    key = open_preview(view)
+    key = open_preview(view, cleanup: false)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     flush_preview_updates()
 
@@ -177,15 +177,6 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
     view
-  end
-
-  defp open_preview(view) do
-    view |> element("button[phx-click=toggle_preview_targets]") |> render_click()
-    view |> element("button.preview-choice", "Blocks") |> render_click()
-    html = await_selector(view, "iframe[src*='__livepreview']")
-    [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
-    Brando.endpoint().subscribe("live_preview:#{key}")
-    key
   end
 
   defp flush_preview_updates do

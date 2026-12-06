@@ -51,96 +51,110 @@ defmodule Brando.Trait.Translatable.Compiler do
           relation :alternates, :has_many, module: :alternates
         end
 
-        defmodule Alternate do
-          use Ecto.Schema
-          import Ecto.Query
+        unquote(alternate_module(parent_module))
+      end
+    end
+  end
 
-          alias Brando.Cache.Query, as: CacheQuery
-          alias Ecto.Schema
+  # The schema of the alternates' join table, `<parent>.Alternate`
+  defp alternate_module(parent_module) do
+    quote generated: true do
+      defmodule Alternate do
+        use Ecto.Schema
+        import Ecto.Query
 
-          schema "#{parent_table_name}_alternates" do
-            Schema.belongs_to(
-              :entry,
-              parent_module
-            )
+        alias Brando.Cache.Query, as: CacheQuery
+        alias Ecto.Schema
 
-            Schema.belongs_to(
-              :linked_entry,
-              parent_module
-            )
+        schema "#{parent_table_name}_alternates" do
+          Schema.belongs_to(
+            :entry,
+            parent_module
+          )
 
-            Ecto.Schema.timestamps()
-          end
+          Schema.belongs_to(
+            :linked_entry,
+            parent_module
+          )
 
-          def changeset(struct, params \\ %{}) do
-            Ecto.Changeset.cast(struct, params, [:entry_id, :linked_entry_id])
-          end
-
-          @doc """
-          Links the entries `id` and `parent_id` as alternates of each
-          other, on behalf of `actor`, who needs `:update` on both.
-          """
-          def add(id, parent_id, actor \\ :system) do
-            authorized(actor, id, parent_id, fn -> do_add(id, parent_id) end)
-          end
-
-          @doc """
-          Unlinks the entries `id` and `parent_id`, on behalf of `actor`,
-          who needs `:update` on both.
-          """
-          def delete(id, parent_id, actor \\ :system) do
-            authorized(actor, id, parent_id, fn -> do_delete(id, parent_id) end)
-          end
-
-          defp authorized(actor, id, parent_id, fun) do
-            Brando.Authorization.Boundary.run(
-              actor,
-              :update,
-              unquote(parent_module),
-              &run_authorized(&1, id, parent_id, fun)
-            )
-          end
-
-          defp run_authorized(user, id, parent_id, fun) do
-            alias Brando.Authorization.Boundary
-
-            with :ok <- Boundary.authorize_record(user, :update, unquote(parent_module), id),
-                 :ok <- Boundary.authorize_record(user, :update, unquote(parent_module), parent_id),
-                 do: fun.()
-          end
-
-          defp do_add(id, parent_id) do
-            changesets = [
-              changeset(%__MODULE__{}, %{"entry_id" => id, "linked_entry_id" => parent_id}),
-              changeset(%__MODULE__{}, %{"entry_id" => parent_id, "linked_entry_id" => id})
-            ]
-
-            Enum.each(changesets, &Brando.Repo.insert!(&1, []))
-
-            CacheQuery.evict_entry(unquote(parent_module), id)
-            CacheQuery.evict_entry(unquote(parent_module), parent_id)
-
-            Brando.Translations.alternate_added(unquote(parent_module), id, parent_id)
-
-            :ok
-          end
-
-          defp do_delete(id, parent_id) do
-            res =
-              Brando.Repo.delete_all(
-                from q in __MODULE__,
-                  where: q.entry_id == ^id and q.linked_entry_id == ^parent_id,
-                  or_where: q.entry_id == ^parent_id and q.linked_entry_id == ^id
-              )
-
-            CacheQuery.evict_entry(unquote(parent_module), id)
-            CacheQuery.evict_entry(unquote(parent_module), parent_id)
-
-            Brando.Translations.alternate_removed(unquote(parent_module), id, parent_id)
-
-            res
-          end
+          Ecto.Schema.timestamps()
         end
+
+        def changeset(struct, params \\ %{}) do
+          Ecto.Changeset.cast(struct, params, [:entry_id, :linked_entry_id])
+        end
+
+        @doc """
+        Links the entries `id` and `parent_id` as alternates of each
+        other, on behalf of `actor`, who needs `:update` on both.
+        """
+        def add(id, parent_id, actor \\ :system) do
+          authorized(actor, id, parent_id, fn -> do_add(id, parent_id) end)
+        end
+
+        @doc """
+        Unlinks the entries `id` and `parent_id`, on behalf of `actor`,
+        who needs `:update` on both.
+        """
+        def delete(id, parent_id, actor \\ :system) do
+          authorized(actor, id, parent_id, fn -> do_delete(id, parent_id) end)
+        end
+
+        unquote(alternate_functions(parent_module))
+      end
+    end
+  end
+
+  # Linking and unlinking, authorized for the actor on both entries
+  defp alternate_functions(parent_module) do
+    quote generated: true do
+      defp authorized(actor, id, parent_id, fun) do
+        Brando.Authorization.Boundary.run(
+          actor,
+          :update,
+          unquote(parent_module),
+          &run_authorized(&1, id, parent_id, fun)
+        )
+      end
+
+      defp run_authorized(user, id, parent_id, fun) do
+        alias Brando.Authorization.Boundary
+
+        with :ok <- Boundary.authorize_record(user, :update, unquote(parent_module), id),
+             :ok <- Boundary.authorize_record(user, :update, unquote(parent_module), parent_id),
+             do: fun.()
+      end
+
+      defp do_add(id, parent_id) do
+        changesets = [
+          changeset(%__MODULE__{}, %{"entry_id" => id, "linked_entry_id" => parent_id}),
+          changeset(%__MODULE__{}, %{"entry_id" => parent_id, "linked_entry_id" => id})
+        ]
+
+        Enum.each(changesets, &Brando.Repo.insert!(&1, []))
+
+        CacheQuery.evict_entry(unquote(parent_module), id)
+        CacheQuery.evict_entry(unquote(parent_module), parent_id)
+
+        Brando.Translations.alternate_added(unquote(parent_module), id, parent_id)
+
+        :ok
+      end
+
+      defp do_delete(id, parent_id) do
+        res =
+          Brando.Repo.delete_all(
+            from q in __MODULE__,
+              where: q.entry_id == ^id and q.linked_entry_id == ^parent_id,
+              or_where: q.entry_id == ^parent_id and q.linked_entry_id == ^id
+          )
+
+        CacheQuery.evict_entry(unquote(parent_module), id)
+        CacheQuery.evict_entry(unquote(parent_module), parent_id)
+
+        Brando.Translations.alternate_removed(unquote(parent_module), id, parent_id)
+
+        res
       end
     end
   end

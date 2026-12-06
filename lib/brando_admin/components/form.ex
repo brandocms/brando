@@ -318,24 +318,7 @@ defmodule BrandoAdmin.Components.Form do
         do: assign(socket, :translation_fill, nil),
         else: socket
 
-    socket =
-      cond do
-        Map.has_key?(message, :handover) ->
-          {socket, copy} = Drafts.adopt(socket, message.handover)
-          take_handed_over(socket, copy, (message.handover || %{})[:fields] || [])
-
-        Map.has_key?(message, :late_handover) ->
-          Drafts.refresh_candidates(socket)
-
-        changed? ->
-          # the recovery state shows or hides the copies on offer
-          Drafts.put_draft(socket, socket.assigns.draft)
-
-        true ->
-          socket
-      end
-
-    {:ok, socket}
+    {:ok, tab_access_copies(socket, message, changed?)}
   end
 
   # Another of the editor's tabs takes over: what this form changed goes to
@@ -1493,6 +1476,25 @@ defmodule BrandoAdmin.Components.Form do
 
       true ->
         {:ok, socket |> assign_entry() |> finish_form_update()}
+    end
+  end
+
+  # A tab that came to edit takes the copy handed over, or offers the copies
+  defp tab_access_copies(socket, message, changed?) do
+    cond do
+      Map.has_key?(message, :handover) ->
+        {socket, copy} = Drafts.adopt(socket, message.handover)
+        take_handed_over(socket, copy, (message.handover || %{})[:fields] || [])
+
+      Map.has_key?(message, :late_handover) ->
+        Drafts.refresh_candidates(socket)
+
+      changed? ->
+        # the recovery state shows or hides the copies on offer
+        Drafts.put_draft(socket, socket.assigns.draft)
+
+      true ->
+        socket
     end
   end
 
@@ -3732,7 +3734,6 @@ defmodule BrandoAdmin.Components.Form do
     {fields, _belongs_to} = sync_fields(socket)
     sent = if is_map(entry_params), do: entry_params, else: %{}
     sent? = &Map.has_key?(sent, Atom.to_string(&1))
-    edited_relations = edited_relations(socket)
 
     # A kept field can still differ from the form's: the rich-text check
     # stores a value another editor typed as browsers parse it.
@@ -3742,31 +3743,37 @@ defmodule BrandoAdmin.Components.Form do
           field == target or (sent?.(field) and field_value(previous, field) != field_value(changeset, field)),
           do: field
 
-    relations =
-      for field <- relation_fields(socket),
-          not MapSet.member?(edited_relations, field),
-          field == target or
-            (sent?.(field) and RelationRows.rows(previous, field) != RelationRows.rows(changeset, field)),
-          do: field
-
+    relations = locally_edited_relations(socket, previous, changeset, target, sent?)
     replaced = Map.filter(replaced_values(socket), fn {field, _} -> field in echoed or not sent?.(field) end)
-
-    # A value typed that didn't cast (a required field cleared) is no change,
-    # only an error: it is this editor's until the field casts again or takes
-    # another editor's value. Nothing ships for it.
-    uncast =
-      for field <- fields,
-          field == target or MapSet.member?(uncast_fields(socket), field),
-          Keyword.has_key?(changeset.errors, field),
-          not Map.has_key?(changeset.changes, field),
-          into: MapSet.new(),
-          do: field
+    uncast = still_uncast(socket, fields, changeset, target)
 
     socket
     |> assign(:replaced_values, replaced)
     |> assign(:uncast_fields, uncast)
     |> mark_local(edited)
     |> mark_relations(relations)
+  end
+
+  defp locally_edited_relations(socket, previous, changeset, target, sent?) do
+    edited_relations = edited_relations(socket)
+
+    for field <- relation_fields(socket),
+        not MapSet.member?(edited_relations, field),
+        field == target or
+          (sent?.(field) and RelationRows.rows(previous, field) != RelationRows.rows(changeset, field)),
+        do: field
+  end
+
+  # A value typed that didn't cast (a required field cleared) is no change,
+  # only an error: it is this editor's until the field casts again or takes
+  # another editor's value. Nothing ships for it.
+  defp still_uncast(socket, fields, changeset, target) do
+    for field <- fields,
+        field == target or MapSet.member?(uncast_fields(socket), field),
+        Keyword.has_key?(changeset.errors, field),
+        not Map.has_key?(changeset.changes, field),
+        into: MapSet.new(),
+        do: field
   end
 
   # What a `validate` changed is this editor's edit; a recovered form is not
@@ -6863,15 +6870,9 @@ defmodule BrandoAdmin.Components.Form do
 
     # A background render that stored while this one rendered gets another
     # after the save
-    stored = Blocks.store_fenced(fence, rendered_changeset, &save_entry(socket, context, mutation_type, singular, &1))
-
-    case stored do
-      {:ok, entry} -> saved_entry_with_blocks(socket, entry, save)
-      {:error, {:source_controlled, paths}} -> source_controlled_save_with_blocks(socket, paths)
-      {:error, reason} when reason in [:forbidden, :try_again] -> refused_save_with_blocks(socket, reason)
-      {:error, {:module_in_trash, _} = reason} -> refused_save_with_blocks(socket, reason)
-      {:error, %Changeset{} = changeset} -> failed_save_with_blocks(socket, changeset, save)
-    end
+    fence
+    |> Blocks.store_fenced(rendered_changeset, &save_entry(socket, context, mutation_type, singular, &1))
+    |> stored_with_blocks(socket, save)
   end
 
   def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
@@ -8032,6 +8033,20 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp upload_file_count(_count), do: 0
+
+  defp stored_with_blocks({:ok, entry}, socket, save), do: saved_entry_with_blocks(socket, entry, save)
+
+  defp stored_with_blocks({:error, {:source_controlled, paths}}, socket, _save),
+    do: source_controlled_save_with_blocks(socket, paths)
+
+  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again],
+    do: refused_save_with_blocks(socket, reason)
+
+  defp stored_with_blocks({:error, {:module_in_trash, _} = reason}, socket, _save),
+    do: refused_save_with_blocks(socket, reason)
+
+  defp stored_with_blocks({:error, %Changeset{} = changeset}, socket, save),
+    do: failed_save_with_blocks(socket, changeset, save)
 
   @decorate span("brando.form.after_save",
               schema: [:save, :schema],
@@ -11762,28 +11777,29 @@ defmodule BrandoAdmin.Components.Form do
     # A row removed (its button sends no blur) ships at the click, as an add does
     socket = if row_control?(socket, params["_target"]), do: ship_all_field_changes(socket), else: socket
 
-    case Map.get(params, "_target") do
-      [^singular | rest] ->
-        send_target_to_blocks(socket, entry_params, rest)
-
-        if rest == ["language"] do
-          request_select_options_update(socket)
-        end
-
-        if rest != ["__force_change"], do: FrontendEditor.field_changed(socket)
-
-        socket
-        |> maybe_invalidate_live_preview_assign(rest, :string_path)
-        |> maybe_rerender_live_preview_for(rest)
-        |> maybe_fetch_root_blocks(:live_preview_update, 0)
-        |> maybe_finish_live_preview_recovery()
-        |> then(&{:noreply, &1})
-
-      # Anything else — a target outside the entry, or none at all. This clause
-      # keeps a missing `_target` from raising `CaseClauseError` and taking the
-      # form LiveView down with every unsaved edit in it.
-      _ ->
-        {:noreply, maybe_finish_live_preview_recovery(socket)}
-    end
+    validated_target(socket, Map.get(params, "_target"), singular, entry_params)
   end
+
+  defp validated_target(socket, [singular | rest], singular, entry_params) do
+    send_target_to_blocks(socket, entry_params, rest)
+
+    if rest == ["language"] do
+      request_select_options_update(socket)
+    end
+
+    if rest != ["__force_change"], do: FrontendEditor.field_changed(socket)
+
+    socket
+    |> maybe_invalidate_live_preview_assign(rest, :string_path)
+    |> maybe_rerender_live_preview_for(rest)
+    |> maybe_fetch_root_blocks(:live_preview_update, 0)
+    |> maybe_finish_live_preview_recovery()
+    |> then(&{:noreply, &1})
+  end
+
+  # Anything else — a target outside the entry, or none at all. This clause
+  # keeps a missing `_target` from raising `CaseClauseError` and taking the
+  # form LiveView down with every unsaved edit in it.
+  defp validated_target(socket, _target, _singular, _entry_params),
+    do: {:noreply, maybe_finish_live_preview_recovery(socket)}
 end

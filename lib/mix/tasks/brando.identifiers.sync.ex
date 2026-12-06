@@ -20,11 +20,13 @@ defmodule Mix.Tasks.Brando.Identifiers.Sync do
   """
   use Mix.Task
 
+  alias Mix.Brando, as: MixBrando
+
   @switches [yes: :boolean, force: :boolean]
 
   @spec run(any) :: no_return
   def run(args) do
-    Mix.Brando.parse_options!("brando.identifiers.sync", args, @switches, aliases: [y: :yes])
+    MixBrando.parse_options!("brando.identifiers.sync", args, @switches, aliases: [y: :yes])
 
     Application.put_env(:logger, :level, :error)
 
@@ -40,11 +42,11 @@ defmodule Mix.Tasks.Brando.Identifiers.Sync do
     case Brando.Blueprint.Identifier.sync() do
       :ok ->
         Mix.shell().info([:green, "\n==> Done.\n"])
-        Mix.Brando.running_server_note()
+        MixBrando.running_server_note()
 
       {:error, failures} ->
         Mix.shell().error("\n==> Done, but #{length(failures)} identifier(s) failed. See above.\n")
-        Mix.Brando.running_server_note()
+        MixBrando.running_server_note()
         exit({:shutdown, 1})
     end
   end

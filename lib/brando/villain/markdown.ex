@@ -301,14 +301,14 @@ defmodule Brando.Villain.Markdown do
 
   def file(%{file: %Brando.Files.File{} = file} = data, opts) do
     label = data[:label] || data[:title] || file.title || file.filename
-    description = if data[:description] not in [nil, ""], do: "<p>#{escape(data[:description])}</p>", else: ""
+    description = if data[:description] in [nil, ""], do: "", else: "<p>#{escape(data[:description])}</p>"
     out(~s(<p><a href="#{escape(Brando.Utils.file_url(file))}">#{escape(label)}</a></p>#{description}), opts)
   end
 
   def file(_data, _opts), do: ""
 
   def blockquote(%{text: text} = data, opts) when is_binary(text) do
-    cite = if data[:cite] not in [nil, ""], do: "<p>— #{escape(data[:cite])}</p>", else: ""
+    cite = if data[:cite] in [nil, ""], do: "", else: "<p>— #{escape(data[:cite])}</p>"
     out("<blockquote>#{text}#{cite}</blockquote>", opts)
   end
 

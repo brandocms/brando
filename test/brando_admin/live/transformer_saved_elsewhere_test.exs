@@ -12,11 +12,28 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
 
   @moduletag :capture_log
 
+  import Brando.TransformerForms,
+    only: [
+      open_tab: 4,
+      add_row: 2,
+      await: 1,
+      browser_form: 2,
+      form_assigns: 2,
+      form_target: 1,
+      form_title: 1,
+      rows: 1,
+      saved_title: 1,
+      set_field: 4,
+      shown: 1,
+      shown_label: 1,
+      transformer: 1,
+      transformer_target: 1
+    ]
+
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleItem
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Transformer
 
   setup %{conn: conn, current_user: me} do
@@ -42,53 +59,7 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     "without blocks" => {"/admin/albums/update/:id", "album_form", "album"}
   }
 
-  defp open(conn, article, kind, tab) do
-    {path, id, singular} = Map.fetch!(@forms, kind)
-    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-
-    {view, _} =
-      conn |> put_connect_params(params) |> live_form(String.replace(path, ":id", to_string(article.id)), id)
-
-    await(fn -> form_assigns(view, id).tab_editing? end)
-    %{view: view, id: id, singular: singular}
-  end
-
-  defp components(%{view: view}) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    components
-  end
-
-  defp form_assigns(view, id) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == id)).assigns
-  end
-
-  defp transformer(form), do: Enum.find(components(form), &(&1.module == Transformer)).assigns
-
-  defp form_target(%{view: view, id: id}), do: with_target(view, cid_of(view, "##{id}-el"))
-
-  defp transformer_target(%{view: view} = form),
-    do: with_target(view, cid_of(view, "##{transformer(form).id}-uploader"))
-
-  defp await(fun, tries \\ 100) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
-  end
-
-  defp add_row(form, label) do
-    before = Enum.map(transformer(form).items, & &1.dom_id)
-    form |> transformer_target() |> render_hook("add_entry", %{})
-    [dom_id] = Enum.map(transformer(form).items, & &1.dom_id) -- before
-    set_field(form, dom_id, "label", label)
-    dom_id
-  end
-
-  defp set_field(form, dom_id, field, value) do
-    form |> transformer_target() |> render_hook("update_field", %{"dom_id" => dom_id, "field" => field, "value" => value})
-  end
+  defp open(conn, article, kind, tab), do: open_tab(conn, article, Map.fetch!(@forms, kind), tab)
 
   # The sticky UploadManager hands a finished upload to the transformer
   defp deliver_upload(%{view: view} = form, ref, asset) do
@@ -171,19 +142,6 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     Enum.find_value(transformer(form).items, fn item -> if shown_label(item) == label, do: item.dom_id end)
   end
 
-  defp shown_label(item), do: Map.merge(Map.new(Map.take(item.source, [:label])), item.changes)[:label]
-
-  # The rows the transformer shows: label, and id once saved
-  defp shown(form), do: Enum.map(transformer(form).items, &{shown_label(&1), if(!&1.is_new, do: &1.source.id)})
-
-  defp browser_form(%{view: view, id: id}, changes) do
-    view
-    |> render()
-    |> form_params("##{id}_form")
-    |> then(&Enum.reduce(changes, &1, fn {path, value}, acc -> put_in(acc, path, value) end))
-    |> Plug.Conn.Query.encode()
-  end
-
   defp save(form, changes \\ []), do: form |> collect(changes) |> then(&write(form, &1, changes))
 
   # The first `save_form` collects the rows; the write waits for the second
@@ -256,14 +214,6 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     settle(view)
     %{view: view, id: id, singular: singular}
   end
-
-  defp rows(article) do
-    Repo.all(from i in ArticleItem, where: i.article_id == ^article.id, order_by: i.sequence, select: {i.label, i.id})
-  end
-
-  defp form_title(%{view: view, id: id}), do: Ecto.Changeset.get_field(form_assigns(view, id).form.source, :title)
-
-  defp saved_title(article), do: Repo.one(from a in "synctest_articles", where: a.id == ^article.id, select: a.title)
 
   # B has taken A's save once its transformer shows the rows A saved
   defp await_taken(b, rows), do: await(fn -> shown(b) == rows end)

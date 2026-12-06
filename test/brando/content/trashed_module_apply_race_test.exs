@@ -10,6 +10,7 @@ defmodule Brando.Content.TrashedModuleApplyRaceTest do
 
   @moduletag :capture_log
 
+  import Brando.Test.CommittedRows, only: [delete_since!: 1, last_ids: 0]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.{Block, Definitions, Var}
@@ -152,26 +153,5 @@ defmodule Brando.Content.TrashedModuleApplyRaceTest do
       tries == 0 -> flunk("the second connection never waited for the first")
       true -> Process.sleep(20) && await_blocked!(pid, tries - 1)
     end
-  end
-
-  # The last id of each table
-  defp last_ids do
-    unboxed(fn ->
-      "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'id' AND data_type IN ('bigint', 'integer')"
-      |> @repo.query!()
-      |> Map.fetch!(:rows)
-      |> List.flatten()
-      |> Map.new(fn table -> {table, hd(hd(@repo.query!(~s|SELECT coalesce(max(id), 0) FROM "#{table}"|).rows))} end)
-    end)
-  end
-
-  # Every row added since `before`; foreign keys aside, as rows reference
-  # each other in every direction
-  defp delete_since!(before), do: unboxed(fn -> @repo.transaction(fn -> delete_rows!(before) end) end)
-
-  defp delete_rows!(before) do
-    @repo.query!("SET LOCAL session_replication_role = replica")
-    @repo.query!("DELETE FROM revisions WHERE entry_type = $1 AND entry_id > $2", [to_string(Page), before["pages"]])
-    for {table, id} <- before, do: @repo.query!(~s(DELETE FROM "#{table}" WHERE id > $1), [id])
   end
 end

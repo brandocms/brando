@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpersTest do
   alias Brando.Factory
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias Ecto.Changeset
+  alias Phoenix.Component
 
   setup do
     user = Factory.insert(:random_user)
@@ -121,8 +122,8 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpersTest do
   test "subform handlers read the changeset from :field, never :form", %{block: block} do
     socket =
       %Phoenix.LiveView.Socket{}
-      |> Phoenix.Component.assign(:field, Phoenix.Component.to_form(Changeset.change(block), as: "block")[:vars])
-      |> Phoenix.Component.assign(:subform, %{name: :vars})
+      |> Component.assign(:field, Component.to_form(Changeset.change(block), as: "block")[:vars])
+      |> Component.assign(:subform, %{name: :vars})
 
     refute Map.has_key?(socket.assigns, :form),
            "fixture must mirror the real component, which has no :form assign"
@@ -286,8 +287,8 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpersTest do
 
     defp socket(changeset) do
       %Phoenix.LiveView.Socket{}
-      |> Phoenix.Component.assign(:field, Phoenix.Component.to_form(changeset, as: "block")[:vars])
-      |> Phoenix.Component.assign(:subform, %{name: :vars})
+      |> Component.assign(:field, Component.to_form(changeset, as: "block")[:vars])
+      |> Component.assign(:subform, %{name: :vars})
     end
 
     defp click(component, changeset, event, value) do

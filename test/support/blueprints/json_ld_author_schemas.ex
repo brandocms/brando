@@ -85,13 +85,13 @@ defmodule Brando.JSONLDTest.Post do
     attribute :slug, :slug, required: true
   end
 
+  assets do
+    asset :cover_video, :video, cfg: [upload_path: "videos/posts"]
+  end
+
   relations do
     relation :writer, :belongs_to, module: Brando.JSONLDTest.Person
     relation :blocks, :has_many, module: :blocks
-  end
-
-  assets do
-    asset :cover_video, :video, cfg: [upload_path: "videos/posts"]
   end
 
   json_ld_schema JSONLD.Schema.Article do

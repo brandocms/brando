@@ -88,6 +88,14 @@ defmodule Brando.Forms.Form do
     end
   end
 
+  listings do
+    listing do
+      query %{order: [{:asc, :title}], preload: [:fields]}
+      filter label: t("Title"), key: "title"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       query %{preload: [:fields, :alternate_entries]}
@@ -241,14 +249,6 @@ defmodule Brando.Forms.Form do
       <.link navigate={"/admin/forms/#{@key}/submissions"} class="btn">{gettext("Submissions")}</.link>
     </div>
     """
-  end
-
-  listings do
-    listing do
-      query %{order: [{:asc, :title}], preload: [:fields]}
-      filter label: t("Title"), key: "title"
-      component &__MODULE__.listing_row/1
-    end
   end
 
   def listing_row(assigns) do

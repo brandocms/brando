@@ -8,6 +8,7 @@ defmodule Brando.ContentTransferFixtures do
   alias Brando.Content
   alias Brando.Pages.Page
   alias Brando.Repo
+  alias Brando.Utils
   alias Brando.Villain.Blocks.PictureBlock
   alias Brando.Villain.Blocks.TextBlock
 
@@ -30,7 +31,7 @@ defmodule Brando.ContentTransferFixtures do
         refs: [
           %Content.Ref{
             name: "body",
-            uid: Brando.Utils.generate_uid(),
+            uid: Utils.generate_uid(),
             data: %TextBlock{type: "text", data: %TextBlock.Data{text: ""}}
           }
         ],
@@ -64,7 +65,7 @@ defmodule Brando.ContentTransferFixtures do
       )
 
     params = %{
-      "uid" => Brando.Utils.generate_uid(),
+      "uid" => Utils.generate_uid(),
       "type" => "module",
       "module_id" => module.id,
       "creator_id" => user.id,
@@ -72,7 +73,7 @@ defmodule Brando.ContentTransferFixtures do
       "description" => "Introduction",
       "refs" => [
         %{
-          "uid" => Brando.Utils.generate_uid(),
+          "uid" => Utils.generate_uid(),
           "name" => "body",
           "data" => %{"type" => "text", "data" => %{"text" => "<p>A considered introduction to our next collection.</p>"}}
         }
@@ -84,8 +85,8 @@ defmodule Brando.ContentTransferFixtures do
 
     previous =
       params
-      |> Map.put("uid", Brando.Utils.generate_uid())
-      |> put_in(["refs", Access.at(0), "uid"], Brando.Utils.generate_uid())
+      |> Map.put("uid", Utils.generate_uid())
+      |> put_in(["refs", Access.at(0), "uid"], Utils.generate_uid())
       |> put_in(
         ["refs", Access.at(0), "data", "data", "text"],
         "<p>Discover the stories behind our previous collection.</p>"
@@ -131,7 +132,7 @@ defmodule Brando.ContentTransferFixtures do
         description: label,
         image_id: image && image.id,
         sequence: sequence,
-        uid: Brando.Utils.generate_uid(),
+        uid: Utils.generate_uid(),
         data: %PictureBlock{type: "picture", data: %PictureBlock.Data{}}
       }
     end
@@ -152,7 +153,7 @@ defmodule Brando.ContentTransferFixtures do
 
       story =
         Repo.insert!(%Content.Block{
-          uid: Brando.Utils.generate_uid(),
+          uid: Utils.generate_uid(),
           type: :module,
           module_id: fixture.module.id,
           creator_id: user.id,
@@ -185,7 +186,7 @@ defmodule Brando.ContentTransferFixtures do
     module |> Ecto.Changeset.change(uid: Ecto.UUID.generate()) |> Repo.update!()
 
     Enum.each(module.refs, fn ref ->
-      ref |> Ecto.Changeset.change(uid: Brando.Utils.generate_uid()) |> Repo.update!()
+      ref |> Ecto.Changeset.change(uid: Utils.generate_uid()) |> Repo.update!()
     end)
 
     bundle =

@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Sites.WebhooksLiveTest do
       webhook = create_webhook(user)
       {:ok, view, _html} = live(conn, "/admin/config/webhooks/#{webhook.id}/deliveries")
       render_click(view, "redeliver", %{"id" => "999999"})
-      assert length(Webhooks.list_deliveries(webhook)) == 0
+      assert Webhooks.list_deliveries(webhook) == []
     end
   end
 

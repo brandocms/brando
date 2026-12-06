@@ -61,7 +61,7 @@ defmodule BrandoAdmin.ProcessingStatusSyncTest do
       page = Factory.insert(:page, creator: c.me, meta_image_id: image.id)
 
       {b, _html} = live_form(c.other_conn, "/admin/pages/update/#{page.id}")
-      key = open_preview(b)
+      key = open_preview(b, cleanup: false)
       on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
       flush_preview_updates()
 
@@ -166,15 +166,6 @@ defmodule BrandoAdmin.ProcessingStatusSyncTest do
 
   defp topic_subscribers(image),
     do: Registry.lookup(Brando.pubsub(), Brando.Assets.ProcessingStatus.topic(:image, image.id)) |> Enum.map(&elem(&1, 0))
-
-  defp open_preview(view) do
-    view |> element("button[phx-click=toggle_preview_targets]") |> render_click()
-    view |> element("button.preview-choice", "Blocks") |> render_click()
-    html = await_selector(view, "iframe[src*='__livepreview']")
-    [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
-    Brando.endpoint().subscribe("live_preview:#{key}")
-    key
-  end
 
   defp flush_preview_updates do
     receive do

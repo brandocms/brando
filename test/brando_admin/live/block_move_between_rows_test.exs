@@ -10,6 +10,7 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.BlockFixtures
   alias Brando.Content.Block
   alias Brando.Pages.Page
   alias BrandoAdmin.Components.Form.Block, as: BlockComponent
@@ -74,18 +75,6 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
     view |> element("#page_form_form") |> render_submit()
   end
 
-  defp saved_children(parent_uid) do
-    Repo.all(
-      from(b in Block,
-        join: p in Block,
-        on: p.id == b.parent_id,
-        where: p.uid == ^parent_uid,
-        order_by: [asc: b.sequence, asc: b.id],
-        select: b.uid
-      )
-    )
-  end
-
   test "an entry dragged into another row on the canvas moves there, and is saved there", %{conn: conn} = c do
     view = open(conn, c.work)
     [alpha, beta, gamma] = c.child_uids
@@ -97,8 +86,8 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
 
     save(view)
 
-    assert_eventually(fn -> saved_children(c.row_uid) == [c.delta_uid, beta] end)
-    assert saved_children(c.multi_uid) == [alpha, gamma]
+    assert_eventually(fn -> BlockFixtures.saved_children(c.row_uid) == [c.delta_uid, beta] end)
+    assert BlockFixtures.saved_children(c.multi_uid) == [alpha, gamma]
     # it went with its content
     assert [%{refs: refs}] = Repo.all(from(b in Block, where: b.uid == ^beta, preload: :refs))
     assert Enum.any?(refs, &(&1.name == "info" and &1.data.data.text == "<p>Beta</p>"))
@@ -176,11 +165,11 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
 
     save(view)
 
-    assert_eventually(fn -> saved_children(c.row_uid) == [c.delta_uid] end)
-    assert saved_children(c.multi_uid) == [alpha, beta, gamma]
-    assert saved_children(c.intro_uid) == []
-    assert saved_children(container.uid) == []
-    assert saved_children(other_row.uid) == []
+    assert_eventually(fn -> BlockFixtures.saved_children(c.row_uid) == [c.delta_uid] end)
+    assert BlockFixtures.saved_children(c.multi_uid) == [alpha, beta, gamma]
+    assert BlockFixtures.saved_children(c.intro_uid) == []
+    assert BlockFixtures.saved_children(container.uid) == []
+    assert BlockFixtures.saved_children(other_row.uid) == []
   end
 
   # A row of another block field is no drop target, even for the same module

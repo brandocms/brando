@@ -19,7 +19,7 @@ defmodule BrandoAdmin.SiteLanguagesLiveTest do
     Tenant.Cache.warm()
 
     # The screens read the sites' content
-    for prefix <- ["tenant_acme_production", "tenant_beta_production"], do: clone_public_tables(prefix)
+    for prefix <- ["tenant_acme_production", "tenant_beta_production"], do: tenant_tables!(prefix)
 
     on_exit(fn ->
       Tenant.put_prefix(nil)
@@ -42,17 +42,6 @@ defmodule BrandoAdmin.SiteLanguagesLiveTest do
       })
 
     {:ok, _} = Registry.create_environment(site, %{name: "Production", key: "production", live: true}, actor: :system)
-  end
-
-  # The tenant schema the prefix names, with the content tables; rolled back
-  # with the test's transaction
-  defp clone_public_tables(prefix) do
-    Repo.query!(~s|CREATE SCHEMA "#{prefix}"|)
-    %{rows: rows} = Repo.query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-
-    for [table] <- rows, not Tenant.SharedTables.member?(table) do
-      Repo.query!(~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
-    end
   end
 
   defp stored_content_language(user), do: Brando.Repo.get!(Brando.Users.User, user.id).config.content_language

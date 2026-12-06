@@ -718,13 +718,17 @@ defmodule Brando.Content.Definition.Importer do
         database_fallback(ctx, lockfile_baseline(ctx, definition, record), old)
 
       true ->
-        base = lockfile_baseline(ctx, definition, record)
-        lockfile = &Snapshot.baseline_digest(ctx.bundle, &1)
-
-        if ctx.catch_up and behind_last_apply?(base, lockfile, old, row, elem(resolved, 0)),
-          do: {row.digest, :applied, resolved},
-          else: {base, base && :lockfile, {lockfile, lockfile}}
+        lockfile_source(ctx, definition, record, old, row, resolved)
     end
+  end
+
+  defp lockfile_source(ctx, definition, record, old, row, resolved) do
+    base = lockfile_baseline(ctx, definition, record)
+    lockfile = &Snapshot.baseline_digest(ctx.bundle, &1)
+
+    if ctx.catch_up and behind_last_apply?(base, lockfile, old, row, elem(resolved, 0)),
+      do: {row.digest, :applied, resolved},
+      else: {base, base && :lockfile, {lockfile, lockfile}}
   end
 
   defp behind_last_apply?(base, lockfile, old, row, target_digest),

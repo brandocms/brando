@@ -17,6 +17,7 @@ defmodule BrandoAdmin.SynchronizedGalleryRefTest do
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
   alias Brando.Translations
   alias BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock
 
@@ -44,7 +45,7 @@ defmodule BrandoAdmin.SynchronizedGalleryRefTest do
     {:ok, target} = Translations.create_target(Article, source.id, :en, user)
 
     # A source save adds a block with a gallery ref
-    slides = gallery([first, second])
+    slides = TranslationFixtures.alt_gallery([first, second])
     add_slides_block(source, module, user, slides)
     Translations.source_saved(load(source.id))
 
@@ -58,21 +59,6 @@ defmodule BrandoAdmin.SynchronizedGalleryRefTest do
       second: second,
       third: third
     }
-  end
-
-  defp gallery(images) do
-    Repo.insert!(%Gallery{
-      config_target: "default",
-      gallery_objects:
-        for {image, sequence} <- Enum.with_index(images) do
-          %GalleryObject{
-            image_id: image.id,
-            sequence: sequence,
-            creator_id: image.creator_id,
-            config: %{"alt" => "Bilde #{sequence}"}
-          }
-        end
-    })
   end
 
   defp add_slides_block(article, module, user, gallery) do

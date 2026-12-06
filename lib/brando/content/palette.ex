@@ -59,6 +59,19 @@ defmodule Brando.Content.Palette do
       drop_param: :drop_colors_ids
   end
 
+  listings do
+    listing do
+      query %{
+        status: :published,
+        order: [{:asc, :namespace}, {:asc, :sequence}, {:desc, :inserted_at}]
+      }
+
+      filter label: t("Name"), key: "name"
+      filter label: t("Color"), key: "color"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       tab t("Content") do
@@ -85,19 +98,6 @@ defmodule Brando.Content.Palette do
           end
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{
-        status: :published,
-        order: [{:asc, :namespace}, {:asc, :sequence}, {:desc, :inserted_at}]
-      }
-
-      filter label: t("Name"), key: "name"
-      filter label: t("Color"), key: "color"
-      component &__MODULE__.listing_row/1
     end
   end
 

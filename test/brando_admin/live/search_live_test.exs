@@ -5,7 +5,7 @@ defmodule BrandoAdmin.SearchLiveTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Catalog, Groups, Migration, Scope}
+  alias Brando.Authorization.{Catalog, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.Search
@@ -164,11 +164,7 @@ defmodule BrandoAdmin.SearchLiveTest do
       %{scope: Scope.standalone(owner), editor: editor}
     end
 
-    defp grant(c, keys) do
-      {:ok, group} = Groups.create(c.scope, %{name: "Search #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, c.editor.id)
-      group
-    end
+    defp grant(c, keys), do: join_group!(c.scope, c.editor, keys)
 
     test "a type the user may not read gives no results or counts, even when filtered for", c do
       page = page(c.current_user, "Lighthouse page")

@@ -15,7 +15,7 @@ defmodule Brando.Content.Proposals.SchemaAllowlistTest do
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Boundary, Catalog, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Migration, Scope}
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{CreateEntry, Record, Tools}
   alias Brando.Content.Proposals.Tools.Context
@@ -167,8 +167,7 @@ defmodule Brando.Content.Proposals.SchemaAllowlistTest do
 
     defp member(c, keys) do
       user = TestUsers.insert_user(role: :user)
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      join_group!(c.scope, user, keys)
       user
     end
 

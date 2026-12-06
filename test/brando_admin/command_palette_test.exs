@@ -344,9 +344,5 @@ defmodule BrandoAdmin.CommandPaletteTest do
 
   defp gettext_configuration, do: Gettext.dgettext(Brando.Gettext, "default", "Configuration")
 
-  defp grant(c, keys) do
-    {:ok, group} = Groups.create(c.scope, %{name: "Palette #{System.unique_integer([:positive])}"}, keys)
-    {:ok, :ok} = Groups.add_member(c.scope, group.id, c.user.id)
-    group
-  end
+  defp grant(c, keys), do: join_group!(c.scope, c.user, keys)
 end

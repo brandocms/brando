@@ -8,14 +8,13 @@ defmodule Brando.Translations.ReplaceTrashedTargetTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Groups, Migration, Scope}
+  alias Brando.Authorization.{Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
+  alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.Member
-  alias Brando.Translations.PendingVersion
-  alias Brando.Translations.WorkItem
 
   setup do
     put_test_env(Page, translatable: [mode: :synchronized])
@@ -27,24 +26,18 @@ defmodule Brando.Translations.ReplaceTrashedTargetTest do
     %{user: user, page: page, target: target}
   end
 
-  defp work_of(member_id) do
-    versions = Repo.all(from v in PendingVersion, where: v.member_id == ^member_id, select: v.id)
-    items = Repo.all(from w in WorkItem, where: w.pending_version_id in ^versions, select: w.id)
-    {versions, items}
-  end
-
   defp linked_ids(entry_id),
     do: Repo.all(from a in Page.Alternate, where: a.entry_id == ^entry_id, select: a.linked_entry_id)
 
   test "deletes the version in the trash for good and creates the new one in the group", c do
     %{id: member_id, group_id: group_id} = Translations.get_member(Page, c.target.id)
-    assert {[_ | _], [_ | _]} = work_of(member_id)
+    assert {[_ | _], [_ | _]} = TranslationFixtures.work_of(member_id)
 
     assert {:ok, replacement} = Translations.replace_trashed_target(Page, c.page.id, :en, c.user)
 
     refute Repo.get(Page, c.target.id)
     refute Repo.get(Member, member_id)
-    assert work_of(member_id) == {[], []}
+    assert TranslationFixtures.work_of(member_id) == {[], []}
     assert linked_ids(c.page.id) == [replacement.id]
 
     assert [%{entry_id: source_id, role: :source}, %{entry_id: new_id, language: "en", role: :target}] =
@@ -91,8 +84,7 @@ defmodule Brando.Translations.ReplaceTrashedTargetTest do
 
     defp editor(scope, keys) do
       user = Factory.insert(:random_user, role: :user)
-      {:ok, group} = Groups.create(scope, %{name: "Editors #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+      join_group!(scope, user, keys)
       user
     end
 
@@ -130,13 +122,13 @@ defmodule Brando.Translations.ReplaceTrashedTargetTest do
       # May delete, but not create: the copy is refused after the delete
       editor = editor(c.scope, ~w(brando.admin.access brando.pages.read brando.pages.update brando.pages.delete))
       %{id: member_id} = Translations.get_member(Page, c.target.id)
-      work = work_of(member_id)
+      work = TranslationFixtures.work_of(member_id)
 
       assert {:error, _} = Translations.replace_trashed_target(Page, c.page.id, :en, editor)
 
       assert %{deleted_at: %DateTime{}} = Repo.get!(Page, c.target.id)
       assert %{id: ^member_id} = Translations.get_member(Page, c.target.id)
-      assert work_of(member_id) == work
+      assert TranslationFixtures.work_of(member_id) == work
       assert linked_ids(c.page.id) == [c.target.id]
     end
   end

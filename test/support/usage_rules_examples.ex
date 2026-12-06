@@ -189,14 +189,14 @@ defmodule Brando.UsageRulesExamples do
   defp compile(:blueprint, code, ast) do
     forms = top_level(ast)
 
-    if alternatives?(forms) do
-      # `identifier ~H"..."` written three ways: compile each on its own.
-      Enum.find_value(forms, :ok, fn form ->
-        with :ok <- compile_fragment([form], Macro.to_string(form)), do: nil
-      end)
-    else
-      compile_fragment(forms, code)
-    end
+    # `identifier ~H"..."` written three ways: compile each on its own.
+    if alternatives?(forms),
+      do: Enum.find_value(forms, :ok, &compile_alternative/1),
+      else: compile_fragment(forms, code)
+  end
+
+  defp compile_alternative(form) do
+    with :ok <- compile_fragment([form], Macro.to_string(form)), do: nil
   end
 
   defp compile_fragment(forms, code) do

@@ -62,7 +62,6 @@ defmodule Brando.LanguagesTest do
   alias BrandoAdmin.Components.ContentLanguageSwitch
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Options
-  alias BrandoIntegration.Repo
 
   setup do
     put_test_env(:tenancy_mode, :multi)
@@ -410,7 +409,7 @@ defmodule Brando.LanguagesTest do
 
       page =
         Tenant.with_prefix(prefix, fn ->
-          clone_public_tables()
+          tenant_tables!(prefix)
 
           page =
             Brando.Repo.insert!(
@@ -524,18 +523,6 @@ defmodule Brando.LanguagesTest do
 
     conn = Brando.Plug.HTML.put_hreflang(build_conn(), page)
     Enum.map(conn.private.brando_hreflangs, &elem(&1, 0))
-  end
-
-  # The tenant schema the prefix names, with the content tables; rolled back
-  # with the test's transaction
-  defp clone_public_tables do
-    prefix = Tenant.current_prefix()
-    Repo.query!(~s|CREATE SCHEMA "#{prefix}"|)
-    %{rows: rows} = Repo.query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-
-    for [table] <- rows, not Tenant.SharedTables.member?(table) do
-      Repo.query!(~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
-    end
   end
 
   defp localized(language, slug),

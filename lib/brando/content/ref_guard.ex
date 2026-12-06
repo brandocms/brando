@@ -326,21 +326,23 @@ defmodule Brando.Content.RefGuard do
     markup = comparable(type, markup(type, data))
     query = module_id && name && not holds_nul?(markup) && stored_query(type, markup)
 
-    if query do
-      query =
-        from r in query,
-          join: b in Block,
-          on: b.id == r.block_id,
-          where: b.module_origin == ^origin and b.module_id == ^module_id and r.name == ^name,
-          select: r.data,
-          limit: 1
+    if query,
+      do: stored_in_module?(query, {origin, module_id, name}, type, markup),
+      else: false
+  end
 
-      case Brando.Repo.one(query) do
-        %{data: stored} -> comparable(type, markup(type, stored)) == markup
-        nil -> false
-      end
-    else
-      false
+  defp stored_in_module?(query, {origin, module_id, name}, type, markup) do
+    query =
+      from r in query,
+        join: b in Block,
+        on: b.id == r.block_id,
+        where: b.module_origin == ^origin and b.module_id == ^module_id and r.name == ^name,
+        select: r.data,
+        limit: 1
+
+    case Brando.Repo.one(query) do
+      %{data: stored} -> comparable(type, markup(type, stored)) == markup
+      nil -> false
     end
   end
 

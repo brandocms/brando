@@ -55,6 +55,18 @@ defmodule Brando.Navigation.Menu do
     end
   end
 
+  listings do
+    listing do
+      query %{
+        order: [{:asc, :sequence}, {:desc, :inserted_at}],
+        preload: &__MODULE__.preloads_for/0
+      }
+
+      filter label: t("Title"), key: "title"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       query &__MODULE__.form_query/1
@@ -122,18 +134,6 @@ defmodule Brando.Navigation.Menu do
         value: "https://example.com"
       }
     }
-  end
-
-  listings do
-    listing do
-      query %{
-        order: [{:asc, :sequence}, {:desc, :inserted_at}],
-        preload: &__MODULE__.preloads_for/0
-      }
-
-      filter label: t("Title"), key: "title"
-      component &__MODULE__.listing_row/1
-    end
   end
 
   def listing_row(assigns) do

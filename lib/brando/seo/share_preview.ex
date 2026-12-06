@@ -22,6 +22,7 @@ defmodule Brando.SEO.SharePreview do
   alias Brando.Images.ConfigResolver
   alias Brando.Images.Focal
   alias Brando.Images.Operations.Sizing
+  alias Brando.Utils
 
   # Card shapes, width / height.
   @ratios %{open_graph: 1.91, x: 2.0}
@@ -124,8 +125,8 @@ defmodule Brando.SEO.SharePreview do
 
     src =
       if is_map(image.sizes) and Map.has_key?(image.sizes, size_key),
-        do: Brando.Utils.img_url(image, size_key, prefix: Brando.Utils.media_url()),
-        else: Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url())
+        do: Utils.img_url(image, size_key, prefix: Utils.media_url()),
+        else: Utils.img_url(image, :original, prefix: Utils.media_url())
 
     {shared, cropped?} = shared_region(image, size_cfg)
 

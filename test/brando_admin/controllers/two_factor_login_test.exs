@@ -5,8 +5,8 @@ defmodule BrandoAdmin.TwoFactorLoginTest do
   import Phoenix.LiveViewTest
 
   alias Brando.Factory
+  alias Brando.TwoFactorFixtures
   alias Brando.Users
-  alias Brando.Users.Security
   alias Brando.Users.SecurityEvent
   alias Brando.Users.SecurityPolicy
   alias Brando.Users.Throttle
@@ -29,13 +29,6 @@ defmodule BrandoAdmin.TwoFactorLoginTest do
         :random_user,
         Keyword.merge([role: :editor, config: %UserConfig{reset_password_on_first_login: false}], attrs)
       )
-
-  defp enable(user) do
-    secret = TwoFactor.new_secret()
-    {:ok, codes} = TwoFactor.enable(user, secret, TwoFactor.current_code(secret), proof: "admin")
-    Repo.update_all(from(s in Security, where: s.user_id == ^user.id), set: [totp_last_step: nil])
-    {secret, codes}
-  end
 
   defp log_in(conn, user, extra \\ %{}) do
     post(conn, "/admin/login", %{"user" => Map.merge(%{"email" => user.email, "password" => "admin"}, extra)})
@@ -85,7 +78,7 @@ defmodule BrandoAdmin.TwoFactorLoginTest do
   describe "with two-factor authentication" do
     setup do
       user = user()
-      {secret, codes} = enable(user)
+      {secret, codes} = TwoFactorFixtures.enable(user)
       {:ok, user: user, secret: secret, codes: codes}
     end
 
@@ -318,7 +311,7 @@ defmodule BrandoAdmin.TwoFactorLoginTest do
   describe "when the sign-in policy requires it" do
     setup do
       admin = user(role: :superuser)
-      enable(admin)
+      TwoFactorFixtures.enable(admin)
       {:ok, _} = SecurityPolicy.update(%{"two_factor" => "selected", "two_factor_roles" => ["editor"]}, admin)
       :ok
     end
@@ -394,7 +387,7 @@ defmodule BrandoAdmin.TwoFactorLoginTest do
 
     test "a user with it signs in with a code as usual" do
       user = user()
-      {secret, _codes} = enable(user)
+      {secret, _codes} = TwoFactorFixtures.enable(user)
 
       conn = log_in(anonymous(), user)
       assert redirected_to(conn) == "/admin/login/two-factor"

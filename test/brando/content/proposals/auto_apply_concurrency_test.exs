@@ -18,6 +18,7 @@ defmodule Brando.Content.Proposals.AutoApplyConcurrencyTest do
   alias Brando.MCP.Grant
   alias Brando.MCP.Setting
   alias Brando.SyncTest.Article
+  alias Brando.Test.QueryPause
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -132,7 +133,7 @@ defmodule Brando.Content.Proposals.AutoApplyConcurrencyTest do
 
   # The automatic apply, in a task of its own that stops at `point`
   defp start_apply(c, proposal, grant, point) do
-    :ok = :telemetry.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &__MODULE__.pause_at/4, nil)
+    :ok = QueryPause.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &pause_point/1)
     parent = self()
 
     task =
@@ -296,26 +297,6 @@ defmodule Brando.Content.Proposals.AutoApplyConcurrencyTest do
       assert message =~ "already applied"
       assert %{status: "applied", receipt?: true, translated?: true} = state(c, proposal)
     end
-  end
-
-  # Telemetry handler, in the apply's process only: it stops once at its
-  # point until the test lets it go on.
-  @doc false
-  def pause_at(_event, _measurements, metadata, _config) do
-    with {test_pid, point} <- Process.get(@handler),
-         ^point <- pause_point(metadata),
-         false <- Process.get({@handler, point}, false) do
-      Process.put({@handler, point}, true)
-      send(test_pid, {:paused, point, self()})
-
-      receive do
-        {:resume, ^point} -> :ok
-      after
-        10_000 -> :ok
-      end
-    end
-
-    :ok
   end
 
   # Queued behind the apply lock, before the proposal or the connection is

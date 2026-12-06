@@ -5,7 +5,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.CaptureDraftTest do
   # anything that did change is rebuilt in full.
   use ExUnit.Case, async: true
 
-  alias Brando.Content.Block
+  alias Brando.BlockFixtures
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.Component
@@ -14,28 +14,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.CaptureDraftTest do
   @block_module Brando.Pages.Page.Blocks
   @user %{id: 1}
   @reply_to %CID{cid: 1}
-
-  defp row(uid, id, sequence) do
-    block =
-      struct(Block, %{
-        id: id,
-        uid: uid,
-        type: :module,
-        active: true,
-        collapsed: false,
-        sequence: sequence,
-        module_id: 5,
-        creator_id: 1,
-        source: @block_module,
-        vars: [],
-        refs: [],
-        table_rows: [],
-        children: [],
-        block_identifiers: []
-      })
-
-    %@block_module{id: id + 1000, entry_id: 1, block_id: id, sequence: sequence, block: block}
-  end
 
   defp socket(rows) do
     Component.assign(%Phoenix.LiveView.Socket{}, %{
@@ -61,7 +39,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.CaptureDraftTest do
   end
 
   test "unchanged roots reuse the previous capture; changed ones are rebuilt" do
-    {first, socket} = capture(socket([row("a", 1, 0), row("b", 2, 1), row("c", 3, 2)]))
+    {first, socket} =
+      capture(
+        socket([
+          BlockFixtures.block_row("a", 1, 0),
+          BlockFixtures.block_row("b", 2, 1),
+          BlockFixtures.block_row("c", 3, 2)
+        ])
+      )
 
     {second, socket} = capture(socket)
     for uid <- ~w(a b c), do: assert(:erts_debug.same(first[uid], second[uid]))
@@ -80,7 +65,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.CaptureDraftTest do
   end
 
   test "a reused root equals what a fresh capture builds" do
-    rows = [row("a", 1, 0), row("b", 2, 1)]
+    rows = [BlockFixtures.block_row("a", 1, 0), BlockFixtures.block_row("b", 2, 1)]
     {_, socket} = capture(socket(rows))
     socket = apply!(socket, {:update, "a", %{"block" => %{"description" => "Edited"}}})
     {cached, _} = capture(socket)

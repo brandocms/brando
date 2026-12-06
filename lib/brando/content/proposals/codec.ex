@@ -627,15 +627,7 @@ defmodule Brando.Content.Proposals.Codec do
 
   defp block_value(%{} = map, attachments)
        when is_map_key(map, "link") or is_map_key(map, "text") or is_map_key(map, "new_tab") do
-    target =
-      cond do
-        is_map_key(map, "link") and is_nil(map["link"]) -> :none
-        is_map_key(map, "link") -> link_target!(map["link"], attachments)
-        is_map_key(map, "url") -> link_target!(map["url"], attachments)
-        is_map_key(map, "content_type") -> link_target!(Map.take(map, ["content_type", "id"]), attachments)
-        is_map_key(map, "new") -> link_target!(Map.take(map, ["new"]), attachments)
-        true -> nil
-      end
+    target = block_link_target(map, attachments)
 
     opts =
       map
@@ -650,6 +642,17 @@ defmodule Brando.Content.Proposals.Codec do
   end
 
   defp block_value(value, attachments), do: decode_value(value, attachments)
+
+  defp block_link_target(map, attachments) do
+    cond do
+      is_map_key(map, "link") and is_nil(map["link"]) -> :none
+      is_map_key(map, "link") -> link_target!(map["link"], attachments)
+      is_map_key(map, "url") -> link_target!(map["url"], attachments)
+      is_map_key(map, "content_type") -> link_target!(Map.take(map, ["content_type", "id"]), attachments)
+      is_map_key(map, "new") -> link_target!(Map.take(map, ["new"]), attachments)
+      true -> nil
+    end
+  end
 
   defp values(values, attachments),
     do: Map.new(values, fn {key, value} -> {key, decode_value(value, attachments)} end)

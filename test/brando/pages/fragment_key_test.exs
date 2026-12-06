@@ -7,7 +7,7 @@ defmodule Brando.Pages.FragmentKeyTest do
   import ExUnit.CaptureLog
   import Phoenix.Component, only: [sigil_H: 2]
 
-  alias Brando.Authorization.{Groups, Migration, Scope}
+  alias Brando.Authorization.{Migration, Scope}
   alias Brando.Pages
   alias Brando.Pages.Fragment
   alias Brando.Test.Users, as: TestUsers
@@ -257,10 +257,8 @@ defmodule Brando.Pages.FragmentKeyTest do
       editor = TestUsers.insert_user(role: :editor)
       {:ok, _} = Migration.run()
 
-      scope = Scope.standalone(owner)
       keys = ["brando.admin.access", "brando.pages_fragments.read", "brando.pages_fragments.update"]
-      {:ok, group} = Groups.create(scope, %{name: "Fragment editors"}, keys)
-      {:ok, :ok} = Groups.add_member(scope, group.id, editor.id)
+      join_group!(Scope.standalone(owner), editor, keys, "Fragment editors")
 
       %{owner: owner, editor: editor}
     end

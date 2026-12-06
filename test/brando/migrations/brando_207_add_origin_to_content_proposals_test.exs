@@ -6,6 +6,7 @@ defmodule Brando.Migrations.Brando207AddOriginToContentProposalsTest do
   use Brando.ConnCase
 
   alias BrandoIntegration.Repo
+  alias Ecto.UUID
 
   @template Application.app_dir(
               :brando,
@@ -26,7 +27,7 @@ defmodule Brando.Migrations.Brando207AddOriginToContentProposalsTest do
   end
 
   defp insert(conversation_id) do
-    id = Ecto.UUID.generate()
+    id = UUID.generate()
 
     Repo.query!(
       """
@@ -35,7 +36,7 @@ defmodule Brando.Migrations.Brando207AddOriginToContentProposalsTest do
          expires_at, inserted_at, updated_at)
       VALUES ($1, $2, 1, 'public', '{}', '{}', '{}', '{}', '{}', now(), now(), now())
       """,
-      [Ecto.UUID.dump!(id), conversation_id && Ecto.UUID.dump!(conversation_id)]
+      [UUID.dump!(id), conversation_id && UUID.dump!(conversation_id)]
     )
 
     id
@@ -43,13 +44,13 @@ defmodule Brando.Migrations.Brando207AddOriginToContentProposalsTest do
 
   test "adds origin and client; proposals with a conversation came from the Assistant" do
     Repo.query!("ALTER TABLE public.content_proposals DROP COLUMN origin, DROP COLUMN client")
-    in_conversation = insert(Ecto.UUID.generate())
+    in_conversation = insert(UUID.generate())
     outside = insert(nil)
 
     run_template()
 
     origin = fn id ->
-      rows("SELECT origin, client FROM public.content_proposals WHERE id = $1", [Ecto.UUID.dump!(id)])
+      rows("SELECT origin, client FROM public.content_proposals WHERE id = $1", [UUID.dump!(id)])
     end
 
     assert origin.(in_conversation) == [["assistant", nil]]

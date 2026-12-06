@@ -236,6 +236,25 @@ defmodule Brando.Content.Usage do
     Enum.uniq(in_refs ++ direct ++ galleries)
   end
 
+  @doc """
+  What each `{schema, entry_id}`'s label does not say, by key: `%{id,
+  language, deleted_at}`, each where its schema has the field. Entries in
+  the trash are included; an entry gone is left out.
+  """
+  @spec states([{module(), integer()}]) :: %{optional({module(), integer()}) => map()}
+  def states(entries) do
+    entries
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn {schema, ids} ->
+      fields = Enum.filter([:id, :language, :deleted_at], &(&1 in schema.__schema__(:fields)))
+
+      from(e in schema, where: e.id in ^ids, select: map(e, ^fields))
+      |> Brando.Repo.all()
+      |> Enum.map(&{{schema, &1.id}, &1})
+    end)
+    |> Map.new()
+  end
+
   @doc "What to call each `{schema, entry_id}`: its title, admin URL, type, cover and status."
   @spec labels([{module(), integer()}]) :: %{optional({module(), integer()}) => usage()}
   def labels(entries) do

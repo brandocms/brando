@@ -6,10 +6,11 @@ defmodule E2EAuthorizationController do
   alias Brando.Tenant
   alias Brando.Tenant.{Access, Registry}
   alias E2eProject.Repo
+  alias Ecto.Adapters.SQL
 
   def run(conn, params) do
     [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
+    Phoenix.Ecto.SQL.Sandbox.allow(beam, SQL.Sandbox)
     perform(conn, params)
   end
 
@@ -48,6 +49,8 @@ defmodule E2EAuthorizationController do
     {:ok, _} = Access.grant(outsider, beta, :editor)
 
     if Tenant.mode() == :multi do
+      # BrandoAdmin.AuthorizationSitesLiveTest builds this scenario too: no shared code reaches both
+      # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
       {:ok, beta_group} =
         Groups.create(
           Scope.site(owner, beta),
@@ -134,16 +137,16 @@ defmodule E2EAuthorizationController do
   defp environment(site, key, name, live) do
     {:ok, environment} = Registry.create_environment(site, %{name: name, key: key, live: live})
     prefix = Tenant.prefix(site, environment)
-    Ecto.Adapters.SQL.query!(Repo, ~s(CREATE SCHEMA "#{prefix}"))
-    %{rows: rows} = Ecto.Adapters.SQL.query!(Repo, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+    SQL.query!(Repo, ~s(CREATE SCHEMA "#{prefix}"))
+    %{rows: rows} = SQL.query!(Repo, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
 
     rows
     |> List.flatten()
     |> Enum.reject(&Tenant.SharedTables.member?/1)
     |> Enum.each(fn table ->
       escaped = String.replace(table, "\"", "\"\"")
-      Ecto.Adapters.SQL.query!(Repo, ~s|CREATE TABLE "#{prefix}"."#{escaped}" (LIKE public."#{escaped}" INCLUDING ALL)|)
-      Ecto.Adapters.SQL.query!(Repo, ~s(INSERT INTO "#{prefix}"."#{escaped}" SELECT * FROM public."#{escaped}"))
+      SQL.query!(Repo, ~s|CREATE TABLE "#{prefix}"."#{escaped}" (LIKE public."#{escaped}" INCLUDING ALL)|)
+      SQL.query!(Repo, ~s(INSERT INTO "#{prefix}"."#{escaped}" SELECT * FROM public."#{escaped}"))
     end)
 
     environment

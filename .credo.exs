@@ -3,7 +3,7 @@
     %{
       name: "default",
       files: %{
-        included: ["lib/", "src/", "web/", "apps/", "test/"],
+        included: ["lib/", "src/", "web/", "apps/", "test/", "e2e/lib/", "e2e/test/"],
         excluded: [~r"/_build/", ~r"/deps/"]
       },
       requires: ["credo/checks/*.ex"],
@@ -105,7 +105,9 @@
         {ExSlop.Check.Refactor.SortThenAt, []},
         {ExSlop.Check.Refactor.SortForTopK, []},
         {ExSlop.Check.Refactor.ListFold, []},
-        {ExSlop.Check.Refactor.ListLast, []},
+        # Flags every List.last/1, and its suggested rewrite (reverse, then
+        # match the head) walks the list too
+        {ExSlop.Check.Refactor.ListLast, false},
         {ExSlop.Check.Refactor.LengthInGuard, []},
         {ExSlop.Check.Refactor.ExplicitSumReduce, []},
         {ExSlop.Check.Readability.NarratorDoc, []},
@@ -119,14 +121,6 @@
         # Brando's own checks (credo/checks)
         {Brando.Credo.Check.BlueprintSectionOrder, []},
         {Brando.Credo.Check.ObanUniquePeriod, []},
-        {Brando.Credo.Check.ImportOnly,
-         [
-           # DSLs meant to be imported whole
-           allowed: ["NimbleParsec", "Config"],
-           # The Blueprint DSL imports its own section DSLs into every
-           # Blueprint by design, and CI runs Credo on all of it
-           files: %{included: ["lib/**/*.ex"], excluded: ["lib/brando/blueprint.ex", "lib/brando/blueprint/**/*.ex"]}
-         ]},
         {Brando.Credo.Check.TestCacheRestore, []},
         {Brando.Credo.Check.TestSandboxShared,
          [

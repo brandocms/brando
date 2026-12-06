@@ -1,8 +1,8 @@
 defmodule E2eProject.ContentTransferTest do
   use E2eProject.DataCase, async: false
-  alias Brando.{Repo, Content}
+  alias Brando.{Content, Repo}
   alias Brando.Content.Transfer
-  alias E2eProject.Projects.{Project, Client, Category, ProjectCategory}
+  alias E2eProject.Projects.{Category, Client, Project, ProjectCategory}
 
   test "whole project transfers related entries, owned category joins and gallery ownership, then recovers" do
     actor =

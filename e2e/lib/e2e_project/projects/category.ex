@@ -30,6 +30,22 @@ defmodule E2eProject.Projects.Category do
     attribute :slug, :slug, unique: [prevent_collision: true], required: true
   end
 
+  listings do
+    listing do
+      query %{
+        status: :published,
+        order: [{:asc, :title}, {:desc, :inserted_at}]
+      }
+
+      filter(
+        label: gettext("Title"),
+        key: "title"
+      )
+
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     # New entries start without a status (status-error.spec.js). Opened at
     # /admin/projects/categories/create/unset-status.
@@ -63,22 +79,6 @@ defmodule E2eProject.Projects.Category do
           input :slug, :slug, source: :title, show_url: true, label: t("Slug")
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{
-        status: :published,
-        order: [{:asc, :title}, {:desc, :inserted_at}]
-      }
-
-      filter(
-        label: gettext("Title"),
-        key: "title"
-      )
-
-      component &__MODULE__.listing_row/1
     end
   end
 

@@ -80,23 +80,8 @@ defmodule Brando.HTML do
     text = get_menu_item_text(item)
     target_blank? = get_menu_item_target_blank(item)
     key = item.key
-
-    front_page_url? = front_page_url?(url)
-    splat_url? = (assigns.splat && !front_page_url? && String.starts_with?(url, "/")) || false
-    match_url = (splat_url? && Path.join([url, "*"])) || url
-
-    active? =
-      if front_page_url?,
-        do: on_front_page?(assigns.conn, url),
-        else: Utils.active_path?(assigns.conn, match_url)
-
-    # drop the leading slash if the url is a hash link and we are on the root path
-    url =
-      if String.starts_with?(url, "/#") and assigns.conn.request_path == "/" do
-        String.slice(url, 1, String.length(url))
-      else
-        url
-      end
+    active? = menu_item_active?(assigns.conn, url, assigns.splat)
+    url = root_hash_url(url, assigns.conn)
 
     assigns =
       assigns
@@ -111,6 +96,25 @@ defmodule Brando.HTML do
       {render_slot(@inner_block, @text)}
     </a>
     """
+  end
+
+  defp menu_item_active?(conn, url, splat) do
+    front_page_url? = front_page_url?(url)
+    splat_url? = (splat && !front_page_url? && String.starts_with?(url, "/")) || false
+    match_url = (splat_url? && Path.join([url, "*"])) || url
+
+    if front_page_url?,
+      do: on_front_page?(conn, url),
+      else: Utils.active_path?(conn, match_url)
+  end
+
+  # drop the leading slash if the url is a hash link and we are on the root path
+  defp root_hash_url(url, conn) do
+    if String.starts_with?(url, "/#") and conn.request_path == "/" do
+      String.slice(url, 1, String.length(url))
+    else
+      url
+    end
   end
 
   # A front page link (`/`, `/no`, `/no/`) matches only that front page:

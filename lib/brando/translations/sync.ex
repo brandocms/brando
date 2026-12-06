@@ -470,13 +470,7 @@ defmodule Brando.Translations.Sync do
       # An HTML ref's template is a superuser's markup, not text to
       # translate; its `text` parameters' values are.
       wrapper == HtmlBlock ->
-        values = data.values || %{}
-
-        text_values =
-          for {key, :text} <- HtmlBlock.params_by_key(data),
-              do: {"#{prefix}/values/#{key}", :text, Map.get(values, key)}
-
-        [{prefix <> "/data", :local, data} | text_values]
+        flatten_html(data, prefix)
 
       wrapper == PictureBlock ->
         for field <- [:title, :credits, :alt], do: {"#{prefix}/#{field}", :text, Map.get(data, field)}
@@ -490,6 +484,16 @@ defmodule Brando.Translations.Sync do
       true ->
         [{prefix <> "/data", :local, data}]
     end
+  end
+
+  defp flatten_html(data, prefix) do
+    values = data.values || %{}
+
+    text_values =
+      for {key, :text} <- HtmlBlock.params_by_key(data),
+          do: {"#{prefix}/values/#{key}", :text, Map.get(values, key)}
+
+    [{prefix <> "/data", :local, data} | text_values]
   end
 
   defp flatten_gallery(ref, data, prefix) do
@@ -1521,14 +1525,8 @@ defmodule Brando.Translations.Sync do
       MapSet.member?(ctx.untranslated, path) ->
         if blank?(value), do: [], else: [item(path, :translate, source_digest)]
 
-      not Map.has_key?(ctx.target, path) or ctx.minor? ->
-        []
-
-      Map.has_key?(ctx.baseline, path) and ctx.baseline[path] != source_digest ->
-        [%{item(path, :review, source_digest) | source_previous: Map.get(ctx.baseline_texts, path)}]
-
       true ->
-        []
+        review_item(path, source_digest, ctx)
     end
   end
 
@@ -1541,6 +1539,20 @@ defmodule Brando.Translations.Sync do
   end
 
   defp work_item(_row, _ctx), do: []
+
+  # A translated text whose source changed since the last sync
+  defp review_item(path, source_digest, ctx) do
+    cond do
+      not Map.has_key?(ctx.target, path) or ctx.minor? ->
+        []
+
+      Map.has_key?(ctx.baseline, path) and ctx.baseline[path] != source_digest ->
+        [%{item(path, :review, source_digest) | source_previous: Map.get(ctx.baseline_texts, path)}]
+
+      true ->
+        []
+    end
+  end
 
   # Nothing changed in the source since the last sync, and the value differs
   # from it: a link now points at this language's version of the same content.

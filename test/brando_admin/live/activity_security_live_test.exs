@@ -7,7 +7,7 @@ defmodule BrandoAdmin.ActivitySecurityLiveTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Boundary, Catalog, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Migration, Scope}
   alias Brando.Users
   alias Brando.Users.SecurityEvent
   alias Brando.Users.SecurityLog
@@ -161,8 +161,7 @@ defmodule BrandoAdmin.ActivitySecurityLiveTest do
 
     defp member(c, keys) do
       user = user(role: :user)
-      {:ok, group} = Groups.create(c.scope, %{name: "Group #{System.unique_integer([:positive])}"}, keys)
-      {:ok, :ok} = Groups.add_member(c.scope, group.id, user.id)
+      join_group!(c.scope, user, keys)
       {user, log_in_user(build_conn(), user)}
     end
 

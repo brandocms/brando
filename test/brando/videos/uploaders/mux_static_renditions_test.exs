@@ -11,10 +11,9 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
   import Brando.Test.Support, only: [put_test_env: 2]
   import ExUnit.CaptureLog
 
-  alias Brando.Content.Block
+  alias Brando.BlockFixtures
   alias Brando.Content.Var
   alias Brando.Factory
-  alias Brando.Pages.Page
   alias Brando.Videos.Playback
   alias Brando.Videos.Uploaders.Mux
   alias Brando.Villain.Blocks.GalleryBlock
@@ -186,18 +185,8 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
     }
   end
 
-  # A page showing one block; returns the block
-  defp page_block(title) do
-    page = Factory.insert(:page, title: title, uri: Brando.Utils.slugify(title))
-    Brando.Content.create_identifier(Page, page)
-    source = "Elixir.Brando.Pages.Page.Blocks"
-    block = Brando.Repo.insert!(%Block{type: :module, source: source, uid: Brando.Utils.generate_uid()})
-    Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
-    {page, block}
-  end
-
   defp video_ref(video, data) do
-    {_page, block} = page_block("Shows #{video.id} #{System.unique_integer([:positive])}")
+    {_page, block} = BlockFixtures.page_block("Shows #{video.id} #{System.unique_integer([:positive])}")
 
     Factory.insert(:ref,
       block_id: block.id,
@@ -750,7 +739,7 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
       in_gallery = insert_mux("q-gallery")
       gallery = Factory.insert(:gallery)
       Factory.insert(:gallery_object, gallery_id: gallery.id, video_id: in_gallery.id)
-      {_page, block} = page_block("Gallery page")
+      {_page, block} = BlockFixtures.page_block("Gallery page")
 
       Factory.insert(:ref,
         block_id: block.id,
@@ -792,7 +781,7 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
       video = insert_mux(asset_id)
       gallery = Factory.insert(:gallery)
       Factory.insert(:gallery_object, gallery_id: gallery.id, video_id: video.id, config: config)
-      {_page, block} = page_block("Gallery #{asset_id}")
+      {_page, block} = BlockFixtures.page_block("Gallery #{asset_id}")
 
       Factory.insert(:ref,
         block_id: block.id,

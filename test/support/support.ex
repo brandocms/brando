@@ -17,6 +17,69 @@ defmodule Brando.Test.Support do
   def admin_conn, do: %{Phoenix.ConnTest.build_conn() | host: BrandoAdmin.AdminHost.endpoint_host()}
 
   @doc """
+  Puts `user` in a new group in `scope` that grants `keys`, made and joined
+  through `Brando.Authorization.Groups` as the admin does it. Returns the
+  group.
+  """
+  def join_group!(scope, user, keys, name \\ "Group #{System.unique_integer([:positive])}") do
+    {:ok, group} = Brando.Authorization.Groups.create(scope, %{name: name}, keys)
+    {:ok, :ok} = Brando.Authorization.Groups.add_member(scope, group.id, user.id)
+    group
+  end
+
+  @doc """
+  A new environment of `site` keyed `key`, with its schema: every table of
+  `public` that is not shared, copied with its rows
+  (`Brando.TenantCloners.clone_schema/2`), or empty with `rows: false`. Other
+  `attrs` go to `Brando.Tenant.Registry.create_environment/2` over its name,
+  `key`, and `live` for "production". Rolled back with the test's
+  transaction.
+  """
+  def tenant_environment!(site, key, attrs \\ []) do
+    {rows?, attrs} = Keyword.pop(attrs, :rows, true)
+    attrs = Map.merge(%{name: key, key: key, live: key == "production"}, Map.new(attrs))
+    {:ok, environment} = Brando.Tenant.Registry.create_environment(site, attrs)
+    prefix = Brando.Tenant.prefix(site, environment)
+
+    if rows? do
+      :ok = Brando.TenantCloners.clone_schema("public", prefix)
+    else
+      :ok = Brando.Environments.Schema.create(prefix)
+      :ok = Brando.TenantCloners.clone_structure("public", prefix)
+    end
+
+    environment
+  end
+
+  @doc """
+  Creates the schema `prefix` with an empty copy of every table of `public`
+  that is not shared. Rolled back with the test's transaction.
+  """
+  def tenant_tables!(prefix) do
+    :ok = Brando.Environments.Schema.create(prefix)
+    :ok = Brando.TenantCloners.clone_structure("public", prefix)
+  end
+
+  @doc "Puts `user` in the installation's Superuser group, without its role. Returns `user`."
+  def join_superusers(user) do
+    import Ecto.Query, only: [from: 2]
+    alias Brando.Authorization.{Group, Membership}
+
+    group = Brando.Repo.repo().one!(from(g in Group, where: g.preset == :superuser and g.scope_kind == :installation))
+    Brando.Repo.repo().insert_all(Membership, [%{user_id: user.id, group_id: group.id, inserted_at: DateTime.utc_now()}])
+    user
+  end
+
+  @doc """
+  A new user with the role `:user`, in a new group in `scope` that grants
+  `keys` (`join_group!/4`). Returns `{user, group}`.
+  """
+  def group_member!(scope, keys) do
+    user = Brando.Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
+    {user, join_group!(scope, user, keys)}
+  end
+
+  @doc """
   Sets `key` for one test and restores it properly afterwards.
 
   `:tenancy_mode` and `:authorization_mode` are set for this test and the

@@ -279,6 +279,30 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Opens the entry form's preview, Blocks or the `choice:` named, and
+  subscribes to its renders: returns the preview's cache key. The cache is
+  removed when the test exits, unless `cleanup: false`.
+  """
+  def open_preview(view, opts \\ []) do
+    alias Phoenix.LiveViewTest
+
+    view |> LiveViewTest.element("button[phx-click=toggle_preview_targets]") |> LiveViewTest.render_click()
+
+    view
+    |> LiveViewTest.element("button.preview-choice", Keyword.get(opts, :choice, "Blocks"))
+    |> LiveViewTest.render_click()
+
+    html = Brando.Test.await_selector(view, "iframe[src*='__livepreview']")
+    [key] = Regex.run(~r/__livepreview\?key=([A-Za-z0-9_-]+)/, html, capture: :all_but_first)
+    Brando.endpoint().subscribe("live_preview:#{key}")
+
+    if Keyword.get(opts, :cleanup, true),
+      do: ExUnit.Callbacks.on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
+
+    key
+  end
+
+  @doc """
   Runs `fun` and waits until the live preview `key` has rendered again.
 
   A render that changes nothing on the page (a field the template does not

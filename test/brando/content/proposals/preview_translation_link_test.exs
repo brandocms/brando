@@ -473,21 +473,7 @@ defmodule Brando.Content.Proposals.PreviewTranslationLinkTest do
     end
 
     # The environment's schema, a copy of `public`'s tables and rows
-    defp environment(site, key) do
-      {:ok, environment} = Registry.create_environment(site, %{name: key, key: key, live: key == "production"})
-      prefix = Tenant.prefix(site, environment)
-      sql!(~s(CREATE SCHEMA "#{prefix}"))
-
-      for [table] <- sql!("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").rows,
-          not Tenant.SharedTables.member?(table) do
-        sql!(~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
-        sql!(~s|INSERT INTO "#{prefix}"."#{table}" SELECT * FROM public."#{table}"|)
-      end
-
-      environment
-    end
-
-    defp sql!(query), do: Ecto.Adapters.SQL.query!(Repo.repo(), query)
+    defp environment(site, key), do: Support.tenant_environment!(site, key)
 
     defp active_set(site) do
       path = Brando.SiteAssetsFixtures.create_set(site, site.key, "js-#{site.key}", "#{site.key}.css")

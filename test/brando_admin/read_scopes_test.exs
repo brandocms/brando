@@ -59,7 +59,6 @@ defmodule BrandoAdmin.ReadScopesTest do
   alias BrandoAdmin.Images.Sweep
   alias BrandoAdmin.LiveView.Listing.DeleteDescription
   alias BrandoAdmin.ReadScopesTest.Shelf
-  alias Ecto.Adapters.SQL
 
   @secret "Secret page marker"
   @page_read ~w(brando.pages.read)
@@ -660,23 +659,7 @@ defmodule BrandoAdmin.ReadScopesTest do
       site
     end
 
-    defp environment(site, key) do
-      {:ok, environment} = Tenant.Registry.create_environment(site, %{name: key, key: key, live: key == "production"})
-      prefix = Tenant.prefix(site, environment)
-      repo = Brando.RuntimeConfig.get(:repo_module)
-      SQL.query!(repo, ~s(CREATE SCHEMA "#{prefix}"))
-      tables = SQL.query!(repo, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'").rows
-
-      tables
-      |> List.flatten()
-      |> Enum.reject(&Tenant.SharedTables.member?/1)
-      |> Enum.each(fn table ->
-        SQL.query!(repo, ~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|)
-        SQL.query!(repo, ~s(INSERT INTO "#{prefix}"."#{table}" SELECT * FROM public."#{table}"))
-      end)
-
-      environment
-    end
+    defp environment(site, key), do: tenant_environment!(site, key)
 
     test "a grant in one site does not name entries in another", c do
       user = insert_user(role: :editor)
