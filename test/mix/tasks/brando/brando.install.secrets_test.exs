@@ -34,7 +34,8 @@ defmodule Mix.Tasks.Brando.Install.SecretsTest do
 
     write!(dir, %{
       "config/brando.exs" => "import Config\nconfig :brando, installed: true\n",
-      "config/dev.secret.exs" => ~s|import Config\nconfig :brando, Brando.Crypto, secret: "__BRANDO_ENCRYPTION_SECRET__"\n|
+      "config/dev.secret.exs" =>
+        ~s|import Config\nconfig :brando, Brando.Crypto, secret: "__BRANDO_ENCRYPTION_SECRET__"\n|
     })
 
     File.write!(Path.join(dir, "config/config.exs"), "import_config \"brando.exs\"\n", [:append])
