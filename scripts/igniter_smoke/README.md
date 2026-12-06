@@ -41,6 +41,32 @@ back to its seeded copy (`<database>_seeded`), `config/dev.exs` gets
 `BRANDO_SMOKE_PHX_EBIN` optionally selects a compiled phx_new beam directory
 instead of the installed archive.
 
+The script prints each phase as it starts and writes the seconds each took to
+`logs/phases.log`, which a passing run prints at the end. Nearly all of a run
+is compiling: the third-party dependencies once, and Brando three times (for
+the dry run, after the installer adds its configuration and `lazy_html`, and
+again after `brando.install.secrets` changes `config :brando`, because Mix
+recompiles a path dependency in full when its own configuration changes).
+
+`BRANDO_SMOKE_ROOT` names a new folder for the run instead of a new one under
+`TMPDIR`; the database's name adds the start time, so a rerun there gets a
+new one. `BRANDO_SMOKE_DEPS_CACHE` optionally names a folder whose
+`consumer-deps` child, which the script replaces, holds the consumer's
+compiled third-party dependencies: a passing run stores `deps/` and their
+builds (`_build/dev/lib` without Brando and the consumer) as its dry run left
+them, with the `mix.lock` of its first `mix deps.get`, the source variant and
+hashes of Brando's and the consumer's `mix.exs` (whose `only:` and `optional:`
+options decide what compiles without always changing the lock), and a
+`complete` marker written last. A later run starts from them only when the
+marker is there and its first `mix deps.get` resolves the same `mix.lock` from
+the same inputs, and it copies them next to the fresh `deps/` before replacing
+it; otherwise it compiles them. Brando and the consumer always compile from
+scratch, even from an entry that holds their builds. Elixir recompiles a
+dependency in full when its folder moved, so the cache only helps runs with
+the same `BRANDO_SMOKE_ROOT`. The precompiled case, which first compiles its
+dependencies without Igniter, ignores it. CI keeps it in the Actions cache,
+keyed on the runner image, Erlang, Elixir and the source.
+
 The consumer has no `req_llm`, Brando's optional AI dependency, which the
 installer adds only with `--ai`: the script checks that AI is unavailable,
 and everything after runs that way. phx.new lists lazy_html, which Brando

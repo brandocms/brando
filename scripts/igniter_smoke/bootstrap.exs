@@ -8,8 +8,9 @@ true = String.contains?(mix, marker)
 deps = "#{marker}\n      {:brando, path: #{inspect(framework)}},\n      {:igniter, \"~> 0.8.0\", only: [:dev, :test]},"
 File.write!("mix.exs", String.replace(mix, marker, deps, global: false))
 
-# A new database name is allocated for every run. No existing application
-# configuration or database is read or reused by this consumer.
+# igniter_smoke.sh names a new database for every run (the run folder and the
+# start time). No existing application configuration or database is read or
+# reused by this consumer.
 config = """
 
 config :igniter_smoke, IgniterSmoke.Repo,
