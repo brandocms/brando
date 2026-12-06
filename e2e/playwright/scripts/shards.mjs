@@ -238,16 +238,32 @@ function gh(args) {
   return execFileSync('gh', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
 }
 
-// Whether a run's legacy shards, by their jobs' conclusions, all passed and
-// each still has its artifacts (a run that needed no E2E suite has none).
-// The count is the run's own: it changes with the workflow.
-export function fullyPassed(conclusions, artifacts) {
-  return conclusions.length > 0 && conclusions.every(conclusion => conclusion === 'success') &&
-    artifacts === conclusions.length
+// Why a run's legacy shards cannot give timings, or null when every shard's
+// job passed and left its artifact (a run that needed no E2E suite has none;
+// CI uploads a failed shard's artifact too). The shard count is the run's
+// own: it changes with the workflow.
+export function unusableShards(jobs, artifacts) {
+  if (jobs.length === 0) return 'it has no legacy E2E shards'
+  const failed = jobs.find(job => job.conclusion !== 'success')
+  if (failed) return `${failed.shard} concluded ${failed.conclusion || 'without a conclusion'}`
+  const bare = jobs.find(job => !artifacts.includes(job.shard))
+  return bare ? `${bare.shard} left no artifact` : null
+}
+
+// A run's legacy shards ({ shard, conclusion }, shard as in legacy-3) and the
+// shards whose artifacts have not expired.
+function legacyShards(run) {
+  const jobs = JSON.parse(gh(['api', `repos/{owner}/{repo}/actions/runs/${run}/jobs?per_page=100`,
+    '--jq', '[.jobs[] | select(.name | startswith("E2E (legacy-")) | ' +
+      '{shard: (.name | ltrimstr("E2E (") | rtrimstr(")")), conclusion}]']))
+  const artifacts = JSON.parse(gh(['api', `repos/{owner}/{repo}/actions/runs/${run}/artifacts?per_page=100`,
+    '--jq', '[.artifacts[] | select((.name | startswith("e2e-artifacts-legacy-")) and (.expired | not)) | ' +
+      '.name | ltrimstr("e2e-artifacts-")]']))
+  return { jobs, artifacts }
 }
 
 // The latest pull request runs of ci.yml whose legacy shards all passed and
-// still have their artifacts.
+// still have their artifacts, as { run, shards }.
 function passedRuns(wanted) {
   const runs = JSON.parse(
     gh(['run', 'list', '--workflow', 'ci.yml', '--event', 'pull_request', '--status', 'success',
@@ -255,33 +271,50 @@ function passedRuns(wanted) {
   )
   const passed = []
   for (const { databaseId } of runs) {
-    const legacy = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/jobs?per_page=100`,
-      '--jq', '[.jobs[] | select(.name | startswith("E2E (legacy-")) | .conclusion] | join(" ")'])
-      .split(/\s+/)
-      .filter(Boolean)
-    if (!fullyPassed(legacy, legacy.length)) continue
-    const artifacts = gh(['api', `repos/{owner}/{repo}/actions/runs/${databaseId}/artifacts?per_page=100`,
-      '--jq', '[.artifacts[] | select((.name | startswith("e2e-artifacts-legacy-")) and (.expired | not))] | length'])
-    if (fullyPassed(legacy, Number(artifacts))) passed.push(String(databaseId))
+    const run = String(databaseId)
+    const { jobs, artifacts } = legacyShards(run)
+    if (!unusableShards(jobs, artifacts)) passed.push({ run, shards: jobs.map(job => job.shard) })
     if (passed.length === wanted) break
   }
   return passed
 }
 
+function givenRuns(runIds) {
+  return runIds.map(run => {
+    const { jobs, artifacts } = legacyShards(run)
+    const problem = unusableShards(jobs, artifacts)
+    if (problem) throw new Error(`Run ${run} cannot give timings: ${problem}`)
+    return { run, shards: jobs.map(job => job.shard) }
+  })
+}
+
+// Each shard's timings file in a run's downloaded artifacts, and the shards
+// whose artifact holds none.
+export function shardTimingFiles(dir, shards, exists = fs.existsSync) {
+  const files = []
+  const missing = []
+  for (const shard of shards) {
+    const file = path.join(dir, `e2e-artifacts-${shard}`, 'test-results', 'timings.jsonl')
+    if (exists(file)) files.push(file)
+    else missing.push(shard)
+  }
+  return { files, missing }
+}
+
 function refresh(runIds) {
-  const runs = runIds.length ? runIds : passedRuns(5)
+  const runs = runIds.length ? givenRuns(runIds) : passedRuns(5)
   if (runs.length === 0) throw new Error('No pull request run whose legacy shards all passed')
 
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-timings-'))
   try {
-    const inputs = runs.flatMap(run => {
+    const inputs = runs.flatMap(({ run, shards }) => {
       const dir = path.join(downloads, run)
       gh(['run', 'download', run, '-p', 'e2e-artifacts-legacy-*', '-D', dir])
-      return fs.readdirSync(dir)
-        .map(artifact => path.join(dir, artifact, 'test-results', 'timings.jsonl'))
-        .filter(file => fs.existsSync(file))
+      const { files, missing } = shardTimingFiles(dir, shards)
+      if (missing.length) throw new Error(`Run ${run} has no timings for ${missing.join(', ')}; nothing was recorded`)
+      return files
     })
-    console.error(`Recording ${inputs.length} shard timings from runs ${runs.join(', ')}`)
+    console.error(`Recording ${inputs.length} shard timings from runs ${runs.map(({ run }) => run).join(', ')}`)
     record(inputs)
   } finally {
     fs.rmSync(downloads, { recursive: true, force: true })

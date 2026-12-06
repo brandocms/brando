@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { countTests, fullyPassed, missingTimings, summarize, weigh } from '../../e2e/playwright/scripts/shards.mjs'
+import { countTests, missingTimings, shardTimingFiles, summarize, unusableShards, weigh } from '../../e2e/playwright/scripts/shards.mjs'
 
 const recorded = {
   'tests/blocks/a.spec.js': { seconds: 40, tests: 4 },
@@ -81,11 +81,29 @@ test('an entry without numeric seconds and tests counts as missing', () => {
   ])
 })
 
-test("a run counts for a refresh when its legacy shards all passed and left their artifacts, however many it had", () => {
-  const passed = count => Array(count).fill('success')
-  assert.equal(fullyPassed(passed(4), 4), true)
-  assert.equal(fullyPassed(passed(8), 8), true)
-  assert.equal(fullyPassed(passed(8), 7), false)
-  assert.equal(fullyPassed([...passed(7), 'failure'], 8), false)
-  assert.equal(fullyPassed([], 0), false)
+test('a run counts for a refresh when its legacy shards all passed and left their artifacts, however many it had', () => {
+  const shards = count => Array.from({ length: count }, (_, i) => ({ shard: `legacy-${i + 1}`, conclusion: 'success' }))
+  const names = jobs => jobs.map(job => job.shard)
+  assert.equal(unusableShards(shards(4), names(shards(4))), null)
+  assert.equal(unusableShards(shards(8), names(shards(8))), null)
+  assert.match(unusableShards([], []), /no legacy E2E shards/)
+})
+
+test('a refresh names the legacy shard that did not pass or left no artifact', () => {
+  const jobs = [
+    { shard: 'legacy-1', conclusion: 'success' },
+    { shard: 'legacy-2', conclusion: 'failure' },
+    { shard: 'legacy-3', conclusion: 'success' },
+  ]
+  // CI uploads a failed shard's artifact too.
+  assert.match(unusableShards(jobs, ['legacy-1', 'legacy-2', 'legacy-3']), /legacy-2 concluded failure/)
+  assert.match(unusableShards([jobs[0], jobs[2]], ['legacy-1', 'legacy-2']), /legacy-3 left no artifact/)
+})
+
+test("a run's timings are missing when any shard's artifact holds no timings file", () => {
+  const present = new Set(['/runs/1/e2e-artifacts-legacy-1/test-results/timings.jsonl'])
+  assert.deepEqual(shardTimingFiles('/runs/1', ['legacy-1', 'legacy-2'], file => present.has(file)), {
+    files: ['/runs/1/e2e-artifacts-legacy-1/test-results/timings.jsonl'],
+    missing: ['legacy-2'],
+  })
 })
