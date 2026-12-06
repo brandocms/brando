@@ -282,8 +282,20 @@ test.describe('Image Editor from Blocks', () => {
     // The image picker should show images - click the first non-selected one
     const pickerImages = page.locator('.image-picker__image:not(.selected)')
     await expect(pickerImages.first()).toBeVisible({ timeout: 5000 })
-    await pickerImages.first().click()
+    const added = page.locator(`.image-picker__image[data-id="${await pickerImages.first().getAttribute('data-id')}"]`)
+    const selected = /(^|\s)selected(\s|$)/
+    await added.click()
     await syncLV(page)
+    await expect(added).toHaveClass(selected)
+
+    // Deselected in the open picker, it loses its mark (`ImagePickerGrid`);
+    // selected again, it gets it back
+    await added.click()
+    await syncLV(page)
+    await expect(added).not.toHaveClass(selected)
+    await added.click()
+    await syncLV(page)
+    await expect(added).toHaveClass(selected)
 
     // Close the image picker
     await page.locator('#image-picker .drawer-close-button').click()

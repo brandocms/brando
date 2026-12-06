@@ -2,8 +2,8 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 
 // A gallery block may hold one image twice (imported content, a script reusing
-// one upload). Each placement is its own object (#3617); its own caption and
-// alt text are in `gallery_block_repeated_media_test.exs`.
+// one upload). Each placement is its own object (#3617); that its caption and
+// alt text are saved for it alone is in `gallery_block_repeated_media_test.exs`.
 test.describe('Gallery block with a repeated image', () => {
   const openRepeatedGallery = async page => {
     await page.goto('/admin/pages')
@@ -23,6 +23,30 @@ test.describe('Gallery block with a repeated image', () => {
     if ((await list.getAttribute('aria-pressed')) !== 'true') await list.click()
     await expect(list).toHaveAttribute('aria-pressed', 'true')
   }
+
+  // The alt text popover's textarea is one line: Enter saves it
+  // (`GalleryTextEditor`), on the placement it was opened from
+  test('alt text typed for one placement and saved with Enter shows on that placement', async ({ page }) => {
+    await page.request.post('/e2e/setup_fixtures/gallery-repeated-image')
+    await openRepeatedGallery(page)
+
+    const gallery = page.locator('.gallery-block')
+    const objects = gallery.locator('.gallery-object')
+    await expect(objects).toHaveCount(2)
+
+    await objects.nth(1).getByRole('button', { name: 'No alt text' }).click()
+    const alt = gallery.locator('textarea.gallery-text-editor-input')
+    await expect(alt).toBeFocused()
+    await alt.fill('Second placement alt')
+    await alt.press('Enter')
+    await expect(alt).toHaveCount(0)
+    await expect(objects.nth(1).getByRole('button', { name: 'Alt text', exact: true })).toBeVisible()
+    await expect(objects.nth(0).getByRole('button', { name: 'No alt text' })).toBeVisible()
+
+    await showList(gallery)
+    await expect(objects.nth(0).locator('.gallery-block-list-alt')).toHaveClass(/is-missing/)
+    await expect(objects.nth(1).locator('.gallery-block-list-alt')).toContainText('Second placement alt')
+  })
 
   // "Save as new copy" on one placement replaces that placement's image only.
   // It keeps its caption; the other placement keeps the image and its own.

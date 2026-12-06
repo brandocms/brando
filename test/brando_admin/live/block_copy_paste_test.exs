@@ -11,6 +11,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.BlockMedia
   alias Brando.EditSessionEditors
   alias Brando.ProposalFixtures, as: Fixtures
 
@@ -77,10 +78,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     view = open(c, c.page)
 
     copy(view, child.uid)
-
-    view
-    |> element(~s(#base-#{container.uid} .block-paste[data-paste-ctx="container"][phx-click="paste_child_block"]))
-    |> render_click()
+    paste_child(view, container.uid, "container")
 
     child_uid = child.uid
     assert [^child_uid, pasted] = children(view, container.uid)
@@ -122,19 +120,20 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
       view = open(c, c.page)
 
       refute has_element?(view, ~s(.block-paste[data-paste-ctx="multi"]))
+
+      # Typed and not saved: the copy takes the entry as shown
+      set_child_var(view, c.entry.uid, 0, "Alice Typed")
       copy(view, c.entry.uid)
 
       # An entry has no root or container place
       refute has_element?(view, "#{@field}[data-paste-allow]")
       refute has_element?(view, ~s(#base-#{other_row.uid} .block-paste[data-paste-ctx="multi"]))
 
-      view
-      |> element(~s(#base-#{c.row.uid} .block-paste[data-paste-ctx="multi"][phx-click="paste_child_block"]))
-      |> render_click()
+      paste_child(view, c.row.uid, "multi")
 
       entry_uid = c.entry.uid
       assert [^entry_uid, pasted] = children(view, c.row.uid)
-      assert child_vars(view, pasted) == %{"name" => "Alice Smith", "role" => "Lead Engineer"}
+      assert child_vars(view, pasted) == %{"name" => "Alice Typed", "role" => "Lead Engineer"}
     end
 
     # The block takes the target's join table as its source, or it is read
@@ -153,9 +152,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
       {target, _html} = live_form(c.conn, "/admin/articles/update/#{article.id}", "article_form")
       await_selector(target, "[data-block-uid]")
 
-      target
-      |> element(~s(#base-#{target_row.uid} .block-paste[data-paste-ctx="multi"][phx-click="paste_child_block"]))
-      |> render_click()
+      paste_child(target, target_row.uid, "multi")
 
       assert [pasted] = children(target, target_row.uid)
       assert child_vars(target, pasted) == %{"name" => "Alice Smith", "role" => "Lead Engineer"}
@@ -194,6 +191,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   # Images are library assets a copy shares on purpose; a gallery belongs to
   # its ref, so the copy gets a gallery of its own. Shared, removing an image
   # from the copy would remove it from the original, in an entry not on screen.
+  # The delete-x posts the form as Remove row does (block-table-rows.spec.js).
   test "a gallery block pasted into another entry gets its own gallery", c do
     gallery =
       Fixtures.module!(c.current_user, "Gallery", "{% ref refs.gallery %}",
@@ -217,7 +215,16 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     [%{block: %{refs: [copied]}}] = EditSessionEditors.rows(target)
     assert copied.gallery_id != original.gallery_id
     assert gallery_images(copied.gallery_id) == gallery_images(original.gallery_id)
-    assert gallery_images(original.gallery_id) == Enum.map(images, & &1.id)
+
+    view = open(c, target)
+    [pasted] = roots(view)
+    BlockMedia.click_drop(view, pasted, "#block-#{pasted} .gallery-object:first-of-type .delete-x")
+    save(view)
+
+    [first, second] = Enum.map(images, & &1.id)
+    [%{block: %{refs: [copied]}}] = EditSessionEditors.rows(target)
+    assert gallery_images(copied.gallery_id) == [second]
+    assert gallery_images(original.gallery_id) == [first, second]
   end
 
   defp gallery_images(gallery_id) do
@@ -278,6 +285,25 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   defp copy(view, uid) do
     view |> element("#block-#{uid}-dropdown button[phx-click=copy_block]") |> render_click()
     settle(view)
+  end
+
+  # A container's or a multi block's paste button, which hands the paste to
+  # the block field and back: two updates after the click
+  defp paste_child(view, parent_uid, ctx) do
+    view
+    |> element(~s(#base-#{parent_uid} .block-paste[data-paste-ctx="#{ctx}"][phx-click="paste_child_block"]))
+    |> render_click()
+
+    settle(view)
+  end
+
+  # A keystroke in a multi entry's var `index`, as the browser sends it
+  defp set_child_var(view, uid, index, value) do
+    selector = "#child_block_form-#{uid}"
+    path = ["child_block", "vars", "#{index}", "value"]
+    params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
+
+    view |> element(selector) |> render_change(params)
   end
 
   # The paste button under the last root block

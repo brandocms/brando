@@ -4,6 +4,7 @@ defmodule BrandoAdmin.BlockInsertTest do
   # read from the order shown now rather than from saved sequences.
   use Brando.LiveCase, async: true
 
+  alias Brando.BlockMedia
   alias Brando.EditSessionEditors
   alias Brando.ProposalFixtures, as: Fixtures
   alias Phoenix.Socket.Broadcast
@@ -34,8 +35,7 @@ defmodule BrandoAdmin.BlockInsertTest do
     key = open_preview(view)
 
     image = Factory.insert(:image, creator_id: c.current_user.id, status: :processed)
-    ref_uid = view |> params(uid) |> get_in(["entry_block", "block", "refs", "0", "uid"])
-    send(view.pid, {:asset_ready, %{"kind" => "block_ref_picture", "component_id" => "#{ref_uid}-picture"}, image})
+    BlockMedia.deliver(view, uid, "block_ref_picture", image)
     assert_preview(key, &(&1 =~ "<picture"))
 
     # The "+" under the last block

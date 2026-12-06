@@ -48,6 +48,9 @@ defmodule E2eProject.MarkdownSourceTest do
        %{conn: conn} do
     {conn, user} = log_in_as(conn, role: :superuser)
     E2E.MarkdownProvider.setup(user)
+    # Its module goes into the picker's cache, and the sandbox's rollback
+    # deletes it
+    on_exit(fn -> Brando.Cache.Query.evict_schema(Brando.Content.Module) end)
     [source] = Brando.MarkdownSources.list_sources()
     module = E2eProject.Repo.get_by!(Brando.Content.Module, class: "repository-document")
 
@@ -61,7 +64,9 @@ defmodule E2eProject.MarkdownSourceTest do
           title: "Connected documentation",
           uri: "connected-documentation",
           template: "default.html"
-        }, user: user)
+        },
+        user: user
+      )
 
     {view, _html} = open_form(conn, page)
     uid = add_block(view, Page, module)

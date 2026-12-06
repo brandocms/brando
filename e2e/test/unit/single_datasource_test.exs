@@ -89,7 +89,10 @@ defmodule E2eProject.SingleDatasourceTest do
         datasource_query: "one_project"
       })
 
+    # The picker caches the modules it offers for good, this one with them,
+    # which the sandbox's rollback deletes
     Brando.Cache.Query.evict_schema(Brando.Content.Module)
+    on_exit(fn -> Brando.Cache.Query.evict_schema(Brando.Content.Module) end)
     module
   end
 

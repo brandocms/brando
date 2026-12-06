@@ -3,7 +3,8 @@ import { syncLV, awaitBlockShip } from '../../utils'
 
 // Moving a saved block from one container to another in the block outline.
 // What the move saves (below, at the same index, into an earlier container)
-// is in `block_outline_move_test.exs`; this is where the drop lands.
+// is in `block_outline_move_test.exs`; this is where the drop lands, and that
+// the hook sends it.
 test.describe('Block outline: moving a block between containers', () => {
   test.setTimeout(90000)
   test.use({ viewport: { width: 1280, height: 2000 } })
@@ -34,11 +35,10 @@ test.describe('Block outline: moving a block between containers', () => {
     await syncLV(page)
   }
 
-  // The Single Asset sits in the lower container and is dropped at the end
-  // of the upper one, below the Heading there.
-  const moveTest = async (page, title, uri) => {
-    const from = 1
-    const to = 0
+  // The Single Asset sits in container `from` (0 or 1) and moves to the
+  // other one: above the Heading there, or below it, at the list's end.
+  const moveTest = async (page, title, uri, position, from) => {
+    const to = 1 - from
     await page.goto('/admin/pages/create')
     await syncLV(page)
     await page.getByLabel('Title', { exact: true }).fill(title)
@@ -65,7 +65,7 @@ test.describe('Block outline: moving a block between containers', () => {
     const movedUid = await children(containers(page).nth(from)).first().getAttribute('data-uid')
     const targetUid = await containers(page).nth(to).getAttribute('data-block-uid')
     const headingUid = await children(containers(page).nth(to)).first().getAttribute('data-uid')
-    const expectedOrder = [headingUid, movedUid]
+    const expectedOrder = position === 'above' ? [movedUid, headingUid] : [headingUid, movedUid]
     const targetOrder = () =>
       children(containers(page).nth(to)).evaluateAll(blocks => blocks.map(block => block.dataset.uid))
 
@@ -83,18 +83,20 @@ test.describe('Block outline: moving a block between containers', () => {
     const targetRow = targetList.locator('.outline-item-row').first()
     const sourceBox = await source.boundingBox()
     const targetBox = await targetRow.boundingBox()
-    const targetY = targetBox.y + targetBox.height - 4
+    const targetY = position === 'above' ? targetBox.y + 4 : targetBox.y + targetBox.height - 4
 
     await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
     await page.mouse.down()
     await page.waitForTimeout(100)
     await page.mouse.move(targetBox.x + targetBox.width / 2, targetY, { steps: 20 })
     await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
-    // on to the moved row itself, below the Heading, where the target list
-    // ends now that it has taken the row
-    const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
-    await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
-    await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
+    if (position === 'end') {
+      // on to the moved row itself, below the Heading, where the target
+      // list ends now that it has taken the row
+      const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
+      await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
+      await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
+    }
     await page.mouse.up()
     await syncLV(page)
     await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()
@@ -112,10 +114,16 @@ test.describe('Block outline: moving a block between containers', () => {
     await expect(moved.locator('.block-vars').getByLabel('String label')).toHaveValue('Kept across the move')
   }
 
+  // From index 0 of one container to index 0 of the other: the indexes
+  // match, and the drop is still a move.
+  test('a block dropped at the same index in another container moves there', async ({ page }) => {
+    await moveTest(page, 'Outline Move Same Index', 'outline-move-same-index', 'above', 0)
+  })
+
   // Released over the row it fills at the end of the upper container: the
   // row going back to its own list for the server's render shrinks that
   // container, and the release used to read as outside it.
   test('a block dropped at the end of an earlier container moves there', async ({ page }) => {
-    await moveTest(page, 'Outline Move Up End', 'outline-move-up-end')
+    await moveTest(page, 'Outline Move Up End', 'outline-move-up-end', 'end', 1)
   })
 })
