@@ -48,7 +48,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
   (`own_asset/4`): the cast (`cast_entry_edit/4`, which `cast_entry_params/3`
   wraps for save) keeps their current value when params arrive, because the hidden inputs lag one render behind delivery. New writers
   of those fields must go through Form and mark ownership. Do not read them back
-  from `validate` params. Coverage lives in
+  from `validate` params. A writer that changes the key (`:meta_image_id`)
+  also puts the record in the changeset's data (`put_loaded_asset`): a field
+  written as `@form[:meta_image]` is change-tracked by the relation alone, so
+  with only the key changed it keeps showing the old asset. Coverage lives in
   `test/brando_admin/live/stale_validate_asset_race_test.exs`. A field the user
   may not change (`LockedFields`) is owned only with a value the server built
   (a translation's, a revision's working copy's, recovered or handed over
