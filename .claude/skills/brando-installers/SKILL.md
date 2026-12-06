@@ -197,7 +197,8 @@ in a clean Git tree and read `git diff`.
 Source tests: the tests that plan source changes and need neither the
 started application nor PostgreSQL. They are also part of `mix test`; the
 runner leaves out the files that render, record telemetry or read the
-database. Pass test files to run a subset:
+database, and those fail when passed to it: run them with `mix test`. Pass
+test files to run a subset:
 
 ```sh
 MIX_ENV=test mix run --no-start scripts/test_igniter.exs
