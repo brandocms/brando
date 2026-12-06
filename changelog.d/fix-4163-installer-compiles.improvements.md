@@ -1,0 +1,1 @@
+- A new install with Brando as a path dependency compiles Brando once fewer: `mix brando.install` fills its secrets in before anything compiles Brando again.

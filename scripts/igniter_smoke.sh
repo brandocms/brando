@@ -132,6 +132,21 @@ store_deps() {
   fi
 }
 
+# Fails the run when the log of a phase shows another number of full compiles
+# of Brando than the phase takes: Mix names a dependency (`==> brando`) before
+# compiling it, and a full compile counts every file under lib/, a partial one
+# a few. The phases that compile once also catch a count that no longer finds
+# Mix's lines.
+brando_compiles() {
+  local log="$smoke_root/logs/$1" expected="$2" phase="$3" files count
+  files="$(find "$brando_dir/lib" -name '*.ex' | wc -l)"
+  count="$(awk -v files="$files" '/^==> /{brando = ($2 == "brando")} brando && /^Compiling [0-9]+ files \(\.ex\)$/ && $2 * 2 > files' "$log" | wc -l)"
+  if (( count != expected )); then
+    echo "$phase compiled Brando in full $count times, expected $expected; see $log" >&2
+    return 1
+  fi
+}
+
 listening() { curl --silent --output /dev/null "http://localhost:$1/"; }
 
 # Stopping Phoenix stops its Brando.Vite watchers, which stop Vite. A Vite
@@ -212,6 +227,8 @@ elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/bef
 mix brando.install --dry-run --yes > "$smoke_root/logs/preview.log" 2>&1
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/after-preview"
 cmp "$smoke_root/before-preview" "$smoke_root/after-preview"
+# The precompiled case compiled Brando with Igniter before the dry run.
+if [[ "$smoke_bootstrap" == precompiled ]]; then brando_compiles preview.log 0 'The dry run'; else brando_compiles preview.log 1 'The dry run'; fi
 snapshot_deps
 
 # A new install adds the CMS public site, which takes / from phx.new's
@@ -220,8 +237,12 @@ phase 'Install (recompiles Brando)'
 install_options=(--yes --tenancy-mode "$smoke_mode")
 if [[ "$smoke_mode" == single ]]; then install_options+=(--site-key smoke); fi
 mix igniter.install "brando@path:$brando_dir" "${install_options[@]}" > "$smoke_root/logs/install.log" 2>&1
+# Its configuration changes config :brando, and Mix compiles a path dependency
+# in full when its own configuration changes: once, after the secrets are in.
+brando_compiles install.log 1 'The install'
 phase 'Compile and check the installed app'
 mix compile --warnings-as-errors > "$smoke_root/logs/compile.log" 2>&1
+brando_compiles compile.log 0 'The first compile after the install'
 # Brando parses HTML with the optional lazy_html: the installer drops the
 # `only: :test` of phx.new's line, so a release has it.
 if ! grep -qE '^[[:space:]]*\{:lazy_html, "[^"]+"\},?$' mix.exs; then echo "brando.install left lazy_html out of the runtime dependencies" >&2; exit 1; fi
@@ -257,6 +278,7 @@ if grep -Eq 'get[ (]"/", PageController, :home' lib/igniter_smoke_web/router.ex;
 phase 'Rerun the installer'
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/before-rerun"
 mix brando.install --yes > "$smoke_root/logs/rerun.log" 2>&1
+brando_compiles rerun.log 0 'The rerun'
 elixir "$framework_dir/scripts/igniter_smoke/fingerprint.exs" > "$smoke_root/after-rerun"
 cmp "$smoke_root/before-rerun" "$smoke_root/after-rerun"
 elixir "$framework_dir/scripts/igniter_smoke/check_agent_files.exs" "$brando_dir" > "$smoke_root/logs/agent-files.log" 2>&1

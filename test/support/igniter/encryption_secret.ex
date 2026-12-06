@@ -37,7 +37,8 @@ defmodule Brando.IgniterCase.EncryptionSecret do
 
   def notice?(igniter, text), do: Enum.any?(igniter.notices, &(&1 =~ text))
 
-  def secrets_task(igniter), do: for({"brando.install.secrets", paths} <- igniter.tasks, do: paths)
+  def secrets_task(igniter),
+    do: for({"do", ["loadpaths", "--no-deps-check", "+", "brando.install.secrets" | paths]} <- igniter.tasks, do: paths)
 
   # What the secrets task writes, in place of the markers.
   def filled(igniter) do

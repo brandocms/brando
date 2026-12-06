@@ -56,7 +56,8 @@ defmodule Mix.Brando.Igniter.InstallHostsOptionsTest do
     assert prod_env =~ ~s(export RELEASE_NODE="${RELEASE_NODE:-studio_prod@127.0.0.1}")
     assert staging_env =~ ~s(export RELEASE_NODE="${RELEASE_NODE:-studio_staging@127.0.0.1}")
     refute prod_env =~ ~r/^export PORT=/m
-    assert {"brando.install.secrets", [".envrc.prod", ".envrc.staging", "config/dev.secret.exs"]} in igniter.tasks
+
+    assert Mix.Tasks.Brando.Install.Secrets.task([".envrc.prod", ".envrc.staging", "config/dev.secret.exs"]) in igniter.tasks
 
     release_env = IgniterCase.source(igniter, "rel/env.sh.eex")
     assert release_env =~ ~s(. "$RELEASE_ROOT/.envrc.runtime")

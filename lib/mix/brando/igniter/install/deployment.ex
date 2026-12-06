@@ -10,6 +10,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.Install.Configuration
     alias Mix.Brando.Install.Hosts
     alias Mix.Brando.Install.Templates
+    alias Mix.Tasks.Brando.Install.Secrets
     alias Rewrite.Source
 
     @envrc [prod: ".envrc.prod", staging: ".envrc.staging"]
@@ -131,7 +132,7 @@ if Code.ensure_loaded?(Igniter) do
       |> gitignore([
         {"Runtime environments with secrets, uploaded by Florist", Enum.map(created, &"/#{elem(&1, 1)}")},
         EncryptionSecret.gitignore(),
-        {"Left behind when brando.install.secrets is interrupted", [Mix.Tasks.Brando.Install.Secrets.temporary_ignore()]},
+        {"Left behind when brando.install.secrets is interrupted", [Secrets.temporary_ignore()]},
         {"Brando: asset dependencies and builds, uploads, logs, Florist's archives and dumps", @brando_ignores}
         | tenancy_ignores(tenancy_mode)
       ])
@@ -295,11 +296,16 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # New files, and those an earlier run left with markers (its secrets task
-    # never ran, or stopped partway), in the order the task fills them.
+    # never ran, or stopped partway), in the order the task fills them. Queued
+    # before every task that compiles Brando, `deps.get` aside.
     defp fill_secrets(igniter, paths) do
-      case Enum.filter(Mix.Tasks.Brando.Install.Secrets.files(), &(&1 in paths)) do
-        [] -> igniter
-        paths -> Igniter.add_task(igniter, "brando.install.secrets", paths)
+      case Enum.filter(Secrets.files(), &(&1 in paths)) do
+        [] ->
+          igniter
+
+        paths ->
+          {task, argv} = Secrets.task(paths)
+          Igniter.add_task(igniter, task, argv)
       end
     end
 

@@ -44,7 +44,7 @@ defmodule Mix.Brando.Igniter.InstallHostsExistingTest do
       project(%{".envrc.prod" => marked, ".envrc.staging" => filled, ".gitignore" => "/.envrc.*\n" <> @brando_ignores})
       |> install(["--yes"])
 
-    assert {"brando.install.secrets", [".envrc.prod"]} in igniter.tasks
+    assert Mix.Tasks.Brando.Install.Secrets.task([".envrc.prod"]) in igniter.tasks
   end
 
   test "prod connects as Florist's default database user, staging as its own" do

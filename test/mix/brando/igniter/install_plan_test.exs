@@ -55,11 +55,12 @@ defmodule Mix.Brando.Igniter.InstallPlanTest do
     Igniter.Test.assert_creates(igniter, "lib/studio_admin/gettext.ex")
     Igniter.Test.assert_creates(igniter, "priv/repo/migrations/20260101000250_brando_170_add_authorization_groups.exs")
     assert IgniterCase.source(igniter, "assets/backend/package.json") =~ "file:.yalc/@brandocms/brandojs"
-    assert [{"deps.get", []} | _] = igniter.tasks
 
-    assert Enum.all?(igniter.tasks, fn {task, _} ->
-             task in ["brando.assets.copy", "brando.install.secrets", "deps.get"]
-           end)
+    # The secrets are filled in before any task compiles Brando, so the first
+    # compile after the install sees the finished configuration.
+    secrets = Mix.Tasks.Brando.Install.Secrets.task(~w(.envrc.prod .envrc.staging config/dev.secret.exs))
+    assert [{"deps.get", []}, ^secrets | copies] = igniter.tasks
+    assert copies != [] and Enum.all?(copies, &match?({"brando.assets.copy", _}, &1))
   end
 
   test "existing admin route ownership blocks before planning source changes" do

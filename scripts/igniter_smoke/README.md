@@ -43,10 +43,14 @@ instead of the installed archive.
 
 The script prints each phase as it starts and writes the seconds each took to
 `logs/phases.log`, which a passing run prints at the end. Nearly all of a run
-is compiling: the third-party dependencies once, and Brando three times (for
-the dry run, after the installer adds its configuration and `lazy_html`, and
-again after `brando.install.secrets` changes `config :brando`, because Mix
-recompiles a path dependency in full when its own configuration changes).
+is compiling: the third-party dependencies once, and Brando twice, for the dry
+run and after the installer adds its configuration and `lazy_html` (Mix
+compiles a path dependency in full when its own configuration changes). The
+installer fills its secrets in before that second compile, so the
+configuration it compiles with is the finished one. The run fails when the
+dry run or the install compiles Brando in full other than once, or the first
+compile after the install or the rerun compiles it at all (the precompiled
+case compiles it before the dry run, which then compiles none).
 
 `BRANDO_SMOKE_ROOT` names a new folder for the run instead of a new one under
 `TMPDIR`; the database's name adds the start time, so a rerun there gets a
