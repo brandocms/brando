@@ -132,15 +132,17 @@ store_deps() {
   fi
 }
 
-# Fails the run when the log of a phase shows more full compiles of Brando
-# than it should take: Mix names a dependency (`==> brando`) before compiling
-# it, and a full compile counts every file under lib/, a partial one a few.
+# Fails the run when the log of a phase shows another number of full compiles
+# of Brando than the phase takes: Mix names a dependency (`==> brando`) before
+# compiling it, and a full compile counts every file under lib/, a partial one
+# a few. The phases that compile once also catch a count that no longer finds
+# Mix's lines.
 brando_compiles() {
   local log="$smoke_root/logs/$1" expected="$2" phase="$3" files count
   files="$(find "$brando_dir/lib" -name '*.ex' | wc -l)"
   count="$(awk -v files="$files" '/^==> /{brando = ($2 == "brando")} brando && /^Compiling [0-9]+ files \(\.ex\)$/ && $2 * 2 > files' "$log" | wc -l)"
-  if (( count > expected )); then
-    echo "$phase compiled Brando in full $count times, expected at most $expected; see $log" >&2
+  if (( count != expected )); then
+    echo "$phase compiled Brando in full $count times, expected $expected; see $log" >&2
     return 1
   fi
 }
