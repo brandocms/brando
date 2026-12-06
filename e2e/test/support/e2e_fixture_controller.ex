@@ -2414,98 +2414,6 @@ defmodule E2EFixtureController do
     user
   end
 
-  # With group authorization: the second editor may edit projects and
-  # clients and read no pages, and a project's related entries name a page
-  # and a project. Its form shows the page as an entry they can't view
-  # (`:entries` input). So does a client's row (`form :related_rows`).
-  def masked_entries(conn, _params) do
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    alias Brando.Authorization.{Catalog, Groups, Scope}
-    alias E2eProject.Projects.{Client, InlineRow, Project}
-
-    owner = get_admin_user()
-    user = Brando.Users.get_user!(%{matches: %{email: "editor@brandocms.com"}})
-
-    for scope <- [Scope.installation(owner), Scope.standalone(owner)] do
-      {:ok, groups} = Groups.list(scope)
-      for group <- groups, do: Groups.remove_member(scope, group.id, user.id)
-    end
-
-    keys =
-      ~w(brando.admin.access brando.profile.read brando.profile.update brando.images.read brando.files.read)
-
-    keys =
-      keys ++
-        for action <- [:read, :update, :publish],
-            schema <- [Project, Client],
-            do: Catalog.get(action, schema).key
-
-    {:ok, group} = Groups.create(Scope.standalone(owner), %{name: "Project editors"}, keys)
-    {:ok, :ok} = Groups.add_member(Scope.standalone(owner), group.id, user.id)
-
-    page =
-      Brando.Repo.insert!(%Brando.Pages.Page{
-        title: "Staff handbook",
-        uri: "staff-handbook-#{System.unique_integer([:positive])}",
-        language: :en,
-        status: :published,
-        template: "default.html",
-        creator_id: owner.id
-      })
-
-    attrs = %{status: :published, language: :en, creator_id: owner.id}
-    slug = &"#{&1}-#{System.unique_integer([:positive])}"
-
-    client =
-      Brando.Repo.insert!(
-        struct(Client, Map.merge(attrs, %{name: "Havglimt", slug: slug.("havglimt")}))
-      )
-
-    # What a save of the project requires
-    attrs = Map.merge(attrs, %{client_id: client.id, introduction: "<p>By the sea.</p>"})
-
-    related =
-      Brando.Repo.insert!(
-        struct(Project, Map.merge(attrs, %{title: "The garden rooms", slug: slug.("garden")}))
-      )
-
-    project =
-      Brando.Repo.insert!(
-        struct(Project, Map.merge(attrs, %{title: "Havglimt retreat", slug: slug.("havglimt")}))
-      )
-
-    {:ok, page_identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
-    {:ok, related_identifier} = Brando.Content.create_identifier(Project, related)
-    join = Project.__schema__(:association, :related_entries).related
-
-    for {identifier, sequence} <- Enum.with_index([page_identifier, related_identifier]),
-        do:
-          Brando.Repo.insert!(
-            struct(join, parent_id: project.id, identifier_id: identifier.id, sequence: sequence)
-          )
-
-    row =
-      Brando.Repo.insert!(%InlineRow{
-        client_id: client.id,
-        title: "Rooms",
-        status: :published,
-        sequence: 0
-      })
-
-    row_join = InlineRow.__schema__(:association, :related_entries).related
-
-    for {identifier, sequence} <- Enum.with_index([page_identifier, related_identifier]),
-        do:
-          Brando.Repo.insert!(
-            struct(row_join, parent_id: row.id, identifier_id: identifier.id, sequence: sequence)
-          )
-
-    # The entry a row picks
-    {:ok, _} = Brando.Content.create_identifier(Project, project)
-    json(conn, %{project_id: project.id, client_id: client.id})
-  end
-
   def user_directory(conn, %{"action" => "create"}) do
     [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
@@ -2811,56 +2719,6 @@ defmodule E2EFixtureController do
       Brando.Pages.update_page(target.id, %{title: "Laget", status: :published}, user)
 
     json(conn, %{source_id: source.id, target_id: target.id})
-  end
-
-  # Two cases in the trash: "Old case", which nothing refers to, and
-  # "Categorised case", whose category row refers to it and is not deleted
-  # with it, so Delete permanently is refused for it (#3927)
-  def trashed_projects(conn, _params) do
-    alias E2eProject.Projects.{Category, Client, Project, ProjectCategory}
-
-    [beam | _] = Plug.Conn.get_req_header(conn, "user-agent")
-    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
-    user = get_admin_user()
-    slug = &"#{&1}-#{System.unique_integer([:positive])}"
-    attrs = %{status: :draft, language: :en, creator_id: user.id}
-
-    client =
-      Brando.Repo.insert!(
-        struct(Client, Map.merge(attrs, %{name: "Trash client", slug: slug.("client")}))
-      )
-
-    attrs = Map.merge(attrs, %{client_id: client.id, introduction: "<p>Trashed.</p>"})
-
-    category =
-      Brando.Repo.insert!(
-        struct(Category, %{
-          title: "Trash category",
-          slug: slug.("category"),
-          language: :en,
-          status: :published,
-          creator_id: user.id
-        })
-      )
-
-    [old, categorised] =
-      for title <- ["Old case", "Categorised case"] do
-        project =
-          Brando.Repo.insert!(
-            struct(Project, Map.merge(attrs, %{title: title, slug: slug.("case")}))
-          )
-
-        {:ok, _} = E2eProject.Projects.delete_project(project.id, user)
-        project
-      end
-
-    Brando.Repo.insert!(%ProjectCategory{
-      project_id: categorised.id,
-      category_id: category.id,
-      sequence: 0
-    })
-
-    json(conn, %{old_id: old.id, categorised_id: categorised.id})
   end
 
   # AI for the actions declared on fields, answered by a fake model
@@ -4181,12 +4039,6 @@ defmodule E2EFixtureController do
           )
           |> Brando.Repo.update!()
         end)
-
-      "change-module" ->
-        [row | _] = draft.payload["blocks"]["blocks"]
-
-        {:ok, _} =
-          Brando.Content.update_module(row["block"]["module_id"], %{refs: [], vars: []}, user)
     end
 
     json(conn, %{ok: true})

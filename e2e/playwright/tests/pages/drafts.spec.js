@@ -28,8 +28,9 @@ test.describe('Entry recovery copies', () => {
     await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
   }
 
-  // Identical copies, the copy history's order and a failed restore are
-  // LiveView tests in draft_recovery_live_test.exs.
+  // Identical copies, the copy history's order, restoring past other copies,
+  // a failed restore and changed modules are LiveView tests in
+  // draft_recovery_live_test.exs.
 
   test('browses a recovery table and keeps inspected content open across autosave patches', async ({ page }, testInfo) => {
     await createDraft(page)
@@ -98,23 +99,6 @@ test.describe('Entry recovery copies', () => {
     await panel.screenshot({ path: testInfo.outputPath('recovery-table-mobile.png'), animations: 'disabled' })
   })
 
-  test('restoring a copy settles the ones passed over instead of renewing the notice', async ({ page }) => {
-    await createDraft(page)
-    expect((await page.request.post('/e2e/drafts/history')).ok()).toBeTruthy()
-    await review(page)
-    const panel = page.getByTestId('draft-panel')
-    await expect(panel.locator('.draft-copy-table tbody tr')).toHaveCount(11)
-    await panel.getByRole('button', { name: 'Autumn campaign 3', exact: true }).click()
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
-    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign 3')
-    await expect(panel).toHaveCount(0)
-    // The other ten copies were reviewed and passed over, so they must not ask again.
-    await expect(page.getByTestId('draft-notice')).toHaveCount(0)
-    // They stay reachable from the history button.
-    await page.getByRole('button', { name: /^Recovery copies/ }).click()
-    await expect(panel.locator('.draft-copy-table tbody tr')).toHaveCount(11)
-  })
-
   test('recovers a new entry and unsaved block after reload, then resolves the copy on save', async ({ page }, testInfo) => {
     await createDraft(page)
     expect((await page.request.post('/e2e/drafts/duplicates')).ok()).toBeTruthy()
@@ -150,32 +134,14 @@ test.describe('Entry recovery copies', () => {
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
     await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
     await expect(page.locator('.draft-content-preview')).toContainText('Autumn campaign revised')
-    const diff = page.locator('.draft-content-preview .admin-text-diff').filter({ hasText: 'Block 1' })
-    const preview = page.locator('.draft-content-preview')
-    const showUnchanged = preview.getByRole('checkbox', { name: 'Show unchanged content', exact: true })
-    await expect(showUnchanged).not.toBeChecked()
-    await expect(diff.locator('.text-diff-line.is-eq:not(.is-change-heading):visible')).toHaveCount(0)
-    await expect(diff.locator('.is-change-heading')).toBeVisible()
-    await expect(diff.locator('del')).toContainText('A new season of ideas')
-    await expect(diff.locator('ins')).toContainText('An updated season of ideas')
-    await expect(diff).not.toContainText('Extensions')
+    // The diff itself is in draft_preview_test.exs. Copy text takes the
+    // recovery side only, unchanged lines included.
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.getByRole('button', { name: 'Copy text', exact: true }).click()
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     expect(copied).toContain('An updated season of ideas')
     expect(copied).not.toContain('A new season of ideas')
     expect(copied).toContain('Alignment')
-    await preview.evaluate(el => el.scrollIntoView({ block: 'start' }))
-    await preview.screenshot({ path: testInfo.outputPath('recovery-changes-only-desktop.png') })
-    await showUnchanged.check()
-    await expect(diff.locator('.text-diff-line.is-eq').filter({ hasText: 'Alignment' })).toBeVisible()
-    await preview.screenshot({ path: testInfo.outputPath('recovery-all-content-desktop.png') })
-    await showUnchanged.uncheck()
-    await page.setViewportSize({ width: 390, height: 1000 })
-    await expect.poll(() => diff.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    await preview.evaluate(el => el.scrollIntoView({ block: 'start' }))
-    await preview.screenshot({ path: testInfo.outputPath('recovery-changes-only-mobile.png') })
-    await page.setViewportSize({ width: 1440, height: 1100 })
     await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign revised')
     await expect(page.locator('.header-block textarea')).toHaveValue('An updated season of ideas')
@@ -186,38 +152,6 @@ test.describe('Entry recovery copies', () => {
     await page.reload()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign revised')
     await expect(page.locator('.header-block textarea')).toHaveValue('An updated season of ideas')
-    // A later title-only edit must hide the wholly unchanged block.
-    await page.getByLabel('Title', { exact: true }).fill('Only the title changed')
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
-    await page.reload()
-    await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
-    await expect(diff).not.toBeVisible()
-    await showUnchanged.check()
-    await expect(diff).toBeVisible()
-    await expect(diff).toContainText('No changes in this preview')
-  })
-
-  test('changed modules require review and retain incompatible block content', async ({ page }, testInfo) => {
-    await createDraft(page)
-    expect((await page.request.post('/e2e/drafts/change-module')).ok()).toBeTruthy()
-    await review(page)
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
-    await expect(page.getByTestId('draft-panel').getByRole('alert')).toContainText('modules that have changed')
-    await expect(page.getByText('Block needs review', { exact: true })).toBeVisible()
-    await page.getByText('Recover this block’s content', { exact: true }).click()
-    await expect(page.locator('.draft-block-issue pre')).toContainText('A new season of ideas')
-    await page.getByTestId('draft-panel').screenshot({ path: testInfo.outputPath('recovery-module-changed.png'), animations: 'disabled' })
-    await page.getByRole('button', { name: 'Restore compatible content', exact: true }).click()
-    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
-    await expect(page.locator('.entry-block')).toHaveCount(0)
-    await expect(page.locator('.draft-block-issue pre')).toContainText('A new season of ideas')
-
-    // Saving the compatible portion must keep the excluded original available.
-    await page.getByTestId('submit').click()
-    await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
-    await page.getByRole('link', { name: 'Autumn campaign', exact: true }).click()
-    await page.getByRole('button', { name: /^Recovery copies/ }).click()
-    await expect(page.locator('.draft-content-preview')).toContainText('A new season of ideas')
   })
 
   test('recovers nested child content and persists it through a subsequent save', async ({ page }) => {

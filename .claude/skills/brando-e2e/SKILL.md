@@ -58,7 +58,9 @@ establish that the same locator finds the item being removed.
 Some tests deliberately observe an interval to prove nothing happens, such as
 the removed polling regression in `pages/draft-media.spec.js`. Preserve those
 observation windows and deliberate latency injection. Document the behavior and
-timer involved. Do not replace a sleep with another elapsed-time loop and call
+timer involved. A window over the page's own timers can run on Playwright's
+fake clock (`page.clock.install()` before `goto`, then `page.clock.runFor(ms)`),
+which fires every timer due in it without spending the time, as that spec does. Do not replace a sleep with another elapsed-time loop and call
 it event-driven. If no reliable completion signal exists, document that limit
 and investigate a suitable observable signal instead of deleting the wait.
 

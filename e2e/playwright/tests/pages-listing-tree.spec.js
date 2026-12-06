@@ -4,6 +4,7 @@ import { syncLV } from '../utils'
 // A page's subpages open under it as a tree, in the page columns, and its
 // fragments as one line of chips after them (`child_listing … style: :chips`
 // in Brando.Pages.Page). The chevron in front of the title is the toggle.
+// Where a chip and the add chip lead: page_list_fragments_test.exs.
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', {
@@ -74,19 +75,4 @@ test('subpages open as a tree in the page columns, fragments as chips after them
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(row.locator('.child-row')).toHaveCount(0)
   await expect(row.locator('.child-chips')).toHaveCount(0)
-})
-
-test("a fragment chip opens the fragment, and the add chip creates one for the page", async ({ page }) => {
-  const row = aboutRow(page)
-  await row.locator('.children-summary').click()
-  const chips = row.getByRole('group', { name: 'Fragments' })
-
-  await chips.getByRole('link', { name: 'Contact strip' }).click()
-  await expect(page).toHaveURL(/\/admin\/pages\/fragments\/update\/\d+$/)
-
-  await page.goBack()
-  await syncLV(page)
-  await aboutRow(page).getByTestId('children-button').click()
-  await aboutRow(page).getByRole('button', { name: 'Create fragment' }).click()
-  await expect(page).toHaveURL(/\/admin\/pages\/fragments\/create\?.*page_id=\d+/)
 })
