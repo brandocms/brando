@@ -1,0 +1,1 @@
+- After restoring a recovery copy, the Meta drawer shows the copy's meta image instead of the saved one, or none.

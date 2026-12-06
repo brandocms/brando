@@ -4087,7 +4087,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_changed_assets(fields)
     |> Drafts.dirty()
     |> force_svelte_remounts(fields)
-    |> put_remote_assets_on_entry(changeset, assets)
+    |> put_assets_on_entry(changeset, assets)
     |> put_remote_relations_in_preview(changeset, relations, asset_fk_map)
     |> send_remote_fields_to_blocks(changeset, fields ++ assets)
     |> preview_changed_fields(fields ++ Enum.map(relations, & &1.field))
@@ -4178,9 +4178,9 @@ defmodule BrandoAdmin.Components.Form do
   defp relation_fetcher(_form_blueprint, _key, _relation), do: nil
 
   # The next `validate` casts onto the entry, so an asset another editor
-  # picked goes on it too, as this editor's own pick does
-  # (`commit_entry_field_asset/4`).
-  defp put_remote_assets_on_entry(socket, changeset, assets) do
+  # picked, or a recovery copy restored, goes on it too, as this editor's
+  # own pick does (`commit_entry_field_asset/4`).
+  defp put_assets_on_entry(socket, changeset, assets) do
     Enum.reduce(assets, socket, &update_entry_with_relation(&2, [&1], Map.get(changeset.data, &1)))
   end
 
@@ -9038,6 +9038,7 @@ defmodule BrandoAdmin.Components.Form do
     revision_entry = working_copy_revision(socket, working_copy)
     revised = revised_changeset(socket, revision_entry)
     {changeset, revised_assets} = put_revision_locked_fields(socket, changeset, revised, source)
+    {changeset, assets} = put_restored_assets(socket, changeset)
     form = to_form(changeset)
     block_fields = if Keyword.get(opts, :blocks, true), do: socket.assigns.form_blueprint.blocks, else: []
 
@@ -9077,6 +9078,7 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> put_local_form(form)
+    |> put_assets_on_entry(changeset, assets)
     |> rebuild_preview_relations()
     |> disown_locked_assets()
     |> own_changed_assets(Map.keys(changeset.changes), source == :translation)
@@ -9084,6 +9086,19 @@ defmodule BrandoAdmin.Components.Form do
     |> assign_entry_for_blocks()
     |> force_svelte_remounts(:all)
     |> Drafts.dirty()
+  end
+
+  # A restored asset key (`:meta_image_id`) brings its record into the
+  # changeset's data and the entry, as another editor's pick does
+  # (`apply_remote/2`): an asset field is drawn from its relation
+  # (`@form[:meta_image]`), which LiveView compares alone, so with the key
+  # changed and the relation not, the field kept showing the old asset.
+  defp put_restored_assets(socket, changeset) do
+    asset_fk_map = build_asset_fk_map(socket.assigns.schema)
+
+    for {key, value} <- changeset.changes, {name, schema} <- [asset_fk_map[key]], reduce: {changeset, []} do
+      {changeset, names} -> {put_loaded_asset(changeset, name, schema, value), [name | names]}
+    end
   end
 
   # The revision a recovered working copy is of, if it is still there: its
