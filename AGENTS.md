@@ -55,7 +55,7 @@
 - Fix rounds: give a round's findings to a fresh agent, with only the branch and the findings as its brief. Re-review only the fix commits, and stop when a round finds no P1.
 
 ## Admin UI design
-- **Admin screens** follow the [brando-admin-ui](.claude/skills/brando-admin-ui/SKILL.md) skill: its rules for every change, then the references for the components the screen has; its Utilities example (the page's stylesheet; its screenshots predate the October 2026 restyle) is the reference alongside existing components.
+- **Admin screens** follow the [brando-admin-ui](.claude/skills/brando-admin-ui/SKILL.md) skill: its rules for every change, then the references for the components the screen has; its Utilities example is the reference alongside existing components.
 - **Scope `:has()` to a row, card or modal**, whose subject cannot contain the block editor. A `:has()` on an ancestor of the editor (`body`, `#brando-main`, the layout's `.content`) is re-checked for every node LiveView inserts, and one took a heavy entry from 8s to 61s. Page-level state comes from the server as a class; open widgets style from their trigger's `aria-expanded`. Details and how to verify: CODING_STANDARDS.md.
 
 ## Subsystem skills and docs
