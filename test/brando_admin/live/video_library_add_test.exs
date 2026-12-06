@@ -40,6 +40,9 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
 
       %{request_path: "/videos/" <> id} = conn ->
         Req.Test.json(conn, vimeo_video(id, "Harbour at dawn"))
+
+      %{request_path: "/me/projects"} = conn ->
+        Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => []})
     end)
 
     :ok

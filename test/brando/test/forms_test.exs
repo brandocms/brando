@@ -2,6 +2,8 @@ defmodule Brando.Test.FormsTest do
   use Brando.LiveCase
   use Brando.Test
 
+  import ExUnit.CaptureIO, only: [with_io: 2]
+
   alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.SyncTest.Article
@@ -263,16 +265,20 @@ defmodule Brando.Test.FormsTest do
         })
 
       article = insert_entry(Article, %{cover_id: image.id}, user: user)
-      {_view, html} = open_media_form(conn, article)
+      # The image has none of the sizes the input shows, which `img_url` warns about
+      {{_view, html}, _warning} = with_io(:stderr, fn -> open_media_form(conn, article) end)
       assert html =~ "no-focal.jpg"
     end
 
-    # The factory's image has no sizes, which the input warns about
-    @tag :capture_log
     test "the factory makes for a required asset shows in the form", %{conn: conn, current_user: user} do
       %{cover_id: cover_id} = params_for(RequiredCover, %{}, user: user)
-      article = insert_entry(Article, %{cover_id: cover_id}, user: user)
-      {_view, html} = open_media_form(conn, article)
+      # The factory's image has no sizes, and the entry's identifier and the
+      # form ask for one, which `img_url` warns about
+      {{_view, html}, _warnings} =
+        with_io(:stderr, fn ->
+          article = insert_entry(Article, %{cover_id: cover_id}, user: user)
+          open_media_form(conn, article)
+        end)
 
       image = Brando.Repo.get!(Image, cover_id)
       assert html =~ Path.basename(image.path)

@@ -104,6 +104,7 @@ defmodule BrandoAdmin.LivePreviewSocketTest do
 
   # Origin `null` is every sandboxed document on the web; the preview socket
   # takes it because it takes no cookie, only the preview's token
+  @tag :capture_log
   test "the preview socket takes origin null with a preview token; the admin socket keeps its origin check", c do
     conn = upgrade("/__livepreview/socket", served_token(c))
     assert conn.halted

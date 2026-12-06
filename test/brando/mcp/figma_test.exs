@@ -886,6 +886,7 @@ defmodule Brando.MCP.FigmaTest do
       assert Picture.pages(frames) == 2
     end
 
+    @tag :capture_log
     test "a turned animated image the library refuses is an error on its entry, not a failed call",
          %{tenant: tenant, token: token} do
       gif = animated_gif()
@@ -1594,6 +1595,7 @@ defmodule Brando.MCP.FigmaTest do
       assert [%Image{id: ^id}] = images()
     end
 
+    @tag :capture_log
     test "with fit, a turned copy that comes out over the limit is fitted; without fit it is refused",
          %{tenant: tenant, token: token} do
       # Within the limit as saved, at a low quality; turned, it is written at a high one

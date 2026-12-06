@@ -117,6 +117,7 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
   # The row is gone from the store (another editor deleted it) while this
   # editor still showed it. The move used to let the entry go from its row
   # before the store refused it, and the entry was shown nowhere.
+  @tag :capture_log
   test "a move the store refuses leaves the entry in its row", %{conn: conn} = c do
     view = open(conn, c.work)
     [alpha, beta, gamma] = c.child_uids
@@ -155,6 +156,7 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
   # it to (`Block.multi_children_group/2`). An event written by hand, naming
   # any other block of the field, used to move the entry there: it was saved
   # under a plain module or a container, and shown nowhere.
+  @tag :capture_log
   test "a block that does not take the entry is refused, on the canvas and in the Outline", %{conn: conn} = c do
     container = Brando.ProposalFixtures.root_block!(c, :container, nil, 3)
 

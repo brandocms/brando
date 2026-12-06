@@ -107,6 +107,7 @@ defmodule Brando.Pages.BreadcrumbsTest do
       assert %{parent_id: nil} = Repo.get!(Page, a.id)
     end
 
+    @tag :capture_log
     test "closed by a changeset built before another save is refused when it is saved", %{user: user, b: b} do
       c = page!(user, %{title: "C", uri: "c"})
       to_c = Page.changeset(Repo.get!(Page, b.id), %{parent_id: c.id}, user)

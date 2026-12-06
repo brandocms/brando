@@ -57,6 +57,7 @@ defmodule Brando.MCP.WatchTest do
       assert details["tool"] == "search_entries"
     end
 
+    @tag :capture_log
     test "a failed call carries its error, cut short", %{tenant: tenant, token: token, grant: grant} do
       Watch.subscribe(grant.id)
       call_tool(tenant, token, "describe_module", %{"module" => "local:0"})
@@ -213,6 +214,7 @@ defmodule Brando.MCP.WatchTest do
       assert Jason.decode!(text)["watch_url"] == url
     end
 
+    @tag :capture_log
     test "waits for a result that can carry it, when the first call fails", %{tenant: tenant, token: token, grant: grant} do
       assert %{"result" => %{"isError" => true} = failed} =
                call_tool(tenant, token, "describe_module", %{"module" => "local:0"})

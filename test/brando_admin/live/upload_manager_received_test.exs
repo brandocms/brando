@@ -35,6 +35,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
     {:ok, page: Factory.insert(:page, creator: user), dir: dir}
   end
 
+  @tag :capture_log
   test "declared small, arrived over the limit: refused, and nothing is written", %{conn: conn, page: page, dir: dir} do
     manager = mount_manager(conn, page)
     ref = intake(manager, "small.jpg", 1_000, "image/jpeg")
@@ -143,6 +144,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
       assert %{status: :done, progress: 100} = items(manager)[ref]
     end
 
+    @tag :capture_log
     test "a direct transfer's progress reaches its item, until it fails", %{conn: conn, page: page} do
       original = Application.get_env(:brando, Brando.Images, [])
 
@@ -212,6 +214,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
       assert stored(dir) == ["copy.jpg"]
     end
 
+    @tag :capture_log
     test "a name outside the image list: refused, and the editor is told", %{conn: conn, page: page, dir: dir} do
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
       images = Repo.aggregate(Brando.Images.Image, :count)
@@ -226,6 +229,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
       assert stored(dir) == []
     end
 
+    @tag :capture_log
     test "a type the config does not allow: refused, and the editor is told", %{conn: conn, page: page, dir: dir} do
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
       images = Repo.aggregate(Brando.Images.Image, :count)

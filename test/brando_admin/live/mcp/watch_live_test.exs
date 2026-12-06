@@ -131,6 +131,7 @@ defmodule BrandoAdmin.MCP.WatchLiveTest do
   end
 
   describe "what it shows" do
+    @tag :capture_log
     test "opens on the connection's calls of the last hour, newest first",
          %{conn: conn, tenant: tenant, token: token, grant: grant} do
       call_tool(tenant, token, "list_content_types")

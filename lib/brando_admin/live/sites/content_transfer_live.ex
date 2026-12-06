@@ -964,6 +964,7 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
           </p>
           <form
             :if={Enum.any?(@plan.dependencies, &(&1.action != :create))}
+            id="transfer-dependency-search"
             phx-change="dependency_search"
             phx-submit="dependency_search"
             class="transfer-search"
@@ -1067,7 +1068,7 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
                 "Module defaults need existing destination assets before their definitions can be installed. Map them here; content media is reviewed above."
               )}
             </p>
-            <form phx-change="map_definition_references">
+            <form id="transfer-definition-references" phx-change="map_definition_references">
               <div :for={{token, reference} <- @archive.bundle["definitions"]["references"]} class="transfer-dependency-row">
                 <label for={"definition-ref-#{token}"}>{definition_reference_label(token, reference, @archive)}</label>
                 <select class="admin-select" id={"definition-ref-#{token}"} name={"references[#{token}]"}>

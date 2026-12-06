@@ -1,6 +1,7 @@
 defmodule Mix.Tasks.Brando.Migrate54ConfigTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureIO, only: [with_io: 2]
   import Igniter.Test
 
   alias Mix.Tasks.Brando.Migrate54
@@ -114,7 +115,11 @@ defmodule Mix.Tasks.Brando.Migrate54ConfigTest do
   end
 
   test "adds the code reloader listener and updates deprecated config" do
-    igniter = migrate(%{"mix.exs" => @mix_exs, "config/test.exs" => @test_config, "lib/lett/mailer.ex" => @mailer})
+    # Igniter evaluates the project's config, and the fixture's `use Mix.Config` warns
+    {igniter, _deprecations} =
+      with_io(:stderr, fn ->
+        migrate(%{"mix.exs" => @mix_exs, "config/test.exs" => @test_config, "lib/lett/mailer.ex" => @mailer})
+      end)
 
     assert source(igniter, "mix.exs") =~ "      deps: deps(),\n      listeners: [Phoenix.CodeReloader]\n    ]\n"
 

@@ -65,7 +65,14 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       end)
 
     ~H"""
-    <.form :let={f} for={@changeset} phx-target={@target} phx-change="validate" phx-submit="submit">
+    <.form
+      :let={f}
+      for={@changeset}
+      id={"global-set-form-#{@global_set.id}"}
+      phx-target={@target}
+      phx-change="validate"
+      phx-submit="submit"
+    >
       <Input.input type={:hidden} field={f[:id]} />
       <Input.input type={:hidden} field={f[:language]} />
       <Input.input type={:hidden} field={f[:label]} />

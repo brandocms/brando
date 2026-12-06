@@ -88,6 +88,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
   describe "a top-level rich-text input of the default form" do
     # A typed value is cast, and the schema's changeset checks it by the
     # default form before the admin form does
+    @tag :capture_log
     test "is refused on save from the default form", %{conn: conn, note: note} do
       view = open(conn, note, nil)
       type(view, "subtitle", @unsafe)
@@ -99,6 +100,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
 
     # Another editor's change reaches the default form with no cast, so the
     # schema's changeset never sees it
+    @tag :capture_log
     test "is refused on save from the default form when another editor's change put it there",
          %{conn: conn, note: note} do
       view = open(conn, note, nil)
@@ -112,6 +114,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
     end
 
     for form <- ["omitted", "plain"] do
+      @tag :capture_log
       test "is refused on save from the #{form} form when another editor's change put it there",
            %{conn: conn, note: note} do
         view = open(conn, note, unquote(form))
@@ -125,6 +128,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
         assert saved(note).subtitle == "Stored"
       end
 
+      @tag :capture_log
       test "is refused in a revision stored from the #{form} form when another editor's change put it there",
            %{conn: conn, note: note} do
         view = open(conn, note, unquote(form))
@@ -158,6 +162,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
 
     # The refused revision put its changeset in the form; the corrected one
     # arrives as a field change, with no cast to clear the old error
+    @tag :capture_log
     test "shows no error once a corrected revision is stored", %{conn: conn, note: note} do
       view = open(conn, note, "plain")
 

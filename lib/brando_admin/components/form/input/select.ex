@@ -224,7 +224,12 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
                 <% end %>
 
                 <%= if @select_form do %>
-                  <.form :let={entry_form} for={@select_changeset} phx-change={JS.push("validate_new_entry", target: @myself)}>
+                  <.form
+                    :let={entry_form}
+                    id={"#{@field.id}-select-new-entry"}
+                    for={@select_changeset}
+                    phx-change={JS.push("validate_new_entry", target: @myself)}
+                  >
                     {gettext("Create entry")}
                     <%= for tab <- @select_form.tabs do %>
                       <div class="form-tab active" data-tab-name={tab.name}>

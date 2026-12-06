@@ -120,6 +120,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # Two saves at once with a new block. The second write inserts the
   # block again and is refused; once the first save's rebase has arrived, a
   # retry goes through.
+  @tag :capture_log
   test "of two overlapping saves the second can be retried, without a duplicate block", c do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
@@ -252,6 +253,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   # A save's mark is cleared when the save is done, not after a
   # fixed time. A save that fails lets go of it at once.
+  @tag :capture_log
   test "a save that fails lets the session forget what it read", c do
     a = open(c.conn, c.identity)
     stay(a)

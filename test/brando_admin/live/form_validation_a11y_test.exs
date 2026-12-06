@@ -17,6 +17,7 @@ defmodule BrandoAdmin.FormValidationA11yTest do
     view |> form("#page_form_form", params) |> render_submit()
   end
 
+  @tag :capture_log
   test "correcting a field after a failed save clears its invalid state and message", %{conn: conn} do
     {view, _html} = live_form(conn, "/admin/pages/create")
 

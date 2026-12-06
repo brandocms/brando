@@ -407,6 +407,7 @@ defmodule Brando.MCP.MediaTest do
       assert log =~ Uploads.root()
     end
 
+    @tag :capture_log
     test "upload_dir: nil, as the guide shows it, is the default directory, and pruning goes on",
          %{tenant: tenant, token: token, grant: grant} do
       mcp_env(upload_dir: nil)
@@ -897,6 +898,7 @@ defmodule Brando.MCP.MediaTest do
       assert images() == []
     end
 
+    @tag :capture_log
     test "an import refused before the store makes no folder; one the store refuses leaves it",
          %{tenant: tenant, token: token} do
       html = WebhookReceiver.start(fn _request -> {200, "<html></html>"} end)

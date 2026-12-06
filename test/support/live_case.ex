@@ -60,8 +60,9 @@ defmodule Brando.LiveCase do
 
   setup tags do
     Brando.ConnCase.setup_sandbox(tags)
-    # Runs before the sandbox owner stops (on_exit callbacks run last-first)
-    ExUnit.Callbacks.on_exit(&await_presence_idle/0)
+    # Runs before the sandbox owner stops (on_exit callbacks run last-first);
+    # `setup_sandbox/1` waits for a synchronous test that joined presence
+    if tags[:async], do: ExUnit.Callbacks.on_exit(&await_presence_idle/0)
 
     # `config` has to be present: `UserAuth.log_in_user/3` reads
     # `user.config.content_language` on the way in, and the factory leaves the

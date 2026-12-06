@@ -70,6 +70,7 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
       assert Brando.Test.Blocks.render_block(saved) =~ @marker
     end
 
+    @tag :capture_log
     test "an editor cannot change a superuser's email and reset its password" do
       owner = TestUsers.insert_user(role: :superuser)
       editor = TestUsers.insert_user(role: :editor)
@@ -97,6 +98,7 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
       assert {:ok, %{email: "by-su@example.net"}} = Users.update_user(editor.id, %{email: "by-su@example.net"}, superuser)
     end
 
+    @tag :capture_log
     test "an admin cannot raise a user to superuser" do
       admin = TestUsers.insert_user(role: :admin)
       editor = TestUsers.insert_user(role: :editor)

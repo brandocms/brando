@@ -197,6 +197,7 @@ defmodule BrandoAdmin.VideoFieldProviderUploadTest do
     assert Process.alive?(view.pid)
   end
 
+  @tag :capture_log
   test "a provider that refuses is reported in words, not its raw answer", ctx do
     Req.Test.stub(Bunny, fn conn ->
       conn

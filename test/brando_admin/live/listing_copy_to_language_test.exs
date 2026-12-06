@@ -129,6 +129,7 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
     assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "1 link" <> _}}, 2_000
   end
 
+  @tag :capture_log
   test "a language the page already has is not offered, and is refused if asked for", c do
     Brando.AIStub.configure()
     middle = Factory.insert(:page, uri: "middle", language: :en)

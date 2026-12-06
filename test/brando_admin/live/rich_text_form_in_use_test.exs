@@ -106,6 +106,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   defp saved(article), do: Brando.Repo.get!(Article, article.id)
 
   describe "a top-level rich-text input only a named form declares" do
+    @tag :capture_log
     test "is refused with unsafe markup on validate and on save", %{conn: conn, article: article} do
       view = open(conn, article, "notes")
 
@@ -140,6 +141,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
     # `notes` ships no value that form's check refuses
     # (OtherEditorsReceiveTest).
     for html <- [~s{<p><a href="javascript:alert(1)">link</a></p>}, ~s{<p onclick="alert(1)">text</p>}] do
+      @tag :capture_log
       test "is refused on save when another editor's change put it there: #{html}", %{conn: conn, article: article} do
         view = open(conn, article, "notes")
         other_view = other_editor(article, nil)
@@ -154,6 +156,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
       end
     end
 
+    @tag :capture_log
     test "is refused in a stored revision", %{conn: conn, article: article} do
       view = open(conn, article, "notes")
       revisions = fn -> Brando.Repo.aggregate(from(r in Revision, where: r.entry_id == ^article.id), :count) end
@@ -168,6 +171,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
 
     # The default form draws the subtitle as plain text: another editor's
     # value reaches this form as a field change, with no cast
+    @tag :capture_log
     test "is refused in a stored revision when another editor's change put it there",
          %{conn: conn, article: article} do
       view = open(conn, article, "notes")
@@ -212,6 +216,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   end
 
   describe "a revision refused for another editor's value" do
+    @tag :capture_log
     test "is stored once the other editor corrects the value", %{conn: conn, article: article} do
       view = open(conn, article, "notes")
       other_view = other_editor(article, nil)
@@ -229,6 +234,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   end
 
   describe "a subform row's rich-text input only a named form declares" do
+    @tag :capture_log
     test "is refused with unsafe markup on save", %{conn: conn, article: article} do
       view = open(conn, article, "rich_quotes")
 

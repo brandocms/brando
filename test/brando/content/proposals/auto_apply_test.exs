@@ -432,6 +432,7 @@ defmodule Brando.Content.Proposals.AutoApplyTest do
       assert {:ok, [_]} = Codec.decode_all([create(c.source, String.duplicate("r", 128))])
     end
 
+    @tag :capture_log
     test "a crash leaves the proposal waiting", c do
       Process.put({:synctest_duplicate, c.source.id}, :raise)
       assert_waiting(c, prepare(c, allowed!(c), [create(c.source)]), "It was not applied automatically")

@@ -53,6 +53,13 @@ config :phoenix_live_view,
   debug_tags_location: true,
   enable_expensive_runtime_checks: true
 
+# A form without an id cannot recover after a reconnect: fail the test that
+# renders one, as LiveViewTest already does for duplicate ids and components
+config :phoenix_live_view, :test_warnings,
+  duplicate_id: :raise,
+  duplicate_live_component: :raise,
+  missing_form_id: :raise
+
 # The content assistant runs against a scripted model (E2eProject.AssistantModel)
 # that drives the real tools. Only the agent is configured; other AI features
 # stay unconfigured, as the rest of the suite expects.

@@ -981,6 +981,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
       refute has_element?(view, "#assistant-page-link")
     end
 
+    @tag :capture_log
     test "an expired proposal offers neither Leave out nor a page link", %{conn: conn} = c do
       {:ok, fresh, _} = live(conn, "/admin/assistant/#{c.conversation.id}")
       assert has_element?(fresh, ~s(button[phx-click="leave_out"]))

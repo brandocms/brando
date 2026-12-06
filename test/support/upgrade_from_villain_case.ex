@@ -20,6 +20,7 @@ defmodule Brando.UpgradeFromVillainCase do
   use ExUnit.CaseTemplate
 
   import Brando.Test.Support, only: [put_test_env: 2]
+  import ExUnit.CaptureIO, only: [with_io: 2]
 
   alias Brando.Migration.LegacyConversion
   alias Brando.Utils
@@ -128,13 +129,31 @@ defmodule Brando.UpgradeFromVillainCase do
     String.to_integer(number)
   end
 
+  # `insert_villain_site/0`'s block for a deleted fragment makes brando_108
+  # warn. Anything else a template prints goes to stderr, also when it raises.
+  @deleted_fragment_warning ~r/^[^\n]*warning: [^\n]*brando_108: [^\n]* which no longer exists\. The block is kept without a fragment\.\n\n?/m
+
   # `edit` changes the template's source before it is compiled. The
   # templates run in the site's repo, as `mix brando.migrate` runs them.
   def migrate(path, edit \\ & &1) do
     module = load_template(path, path |> File.read!() |> edit.())
 
     try do
-      :ok = Ecto.Migrator.up(Brando.repo(), @version + number(path), module, log: false)
+      {result, stderr} =
+        with_io(:stderr, fn ->
+          try do
+            Ecto.Migrator.up(Brando.repo(), @version + number(path), module, log: false)
+          catch
+            kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+          end
+        end)
+
+      IO.write(:stderr, String.replace(stderr, @deleted_fragment_warning, ""))
+
+      case result do
+        {:raised, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
+        result -> :ok = result
+      end
     rescue
       error -> reraise RuntimeError, "#{Path.basename(path)}: #{Exception.message(error)}", __STACKTRACE__
     after

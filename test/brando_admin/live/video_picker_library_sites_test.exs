@@ -38,6 +38,9 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
 
         {"GET", "/videos/42"} ->
           Req.Test.json(conn, vimeo_video("42", "Alpha unlisted"))
+
+        {"GET", "/me/projects"} ->
+          Req.Test.json(conn, %{"paging" => %{"next" => nil}, "data" => []})
       end
     end)
 
