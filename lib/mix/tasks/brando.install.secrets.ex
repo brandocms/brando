@@ -25,6 +25,20 @@ defmodule Mix.Tasks.Brando.Install.Secrets do
   @doc "The files this task fills in, in the order it fills them."
   def files, do: @files
 
+  @doc """
+  The Mix task and arguments that fill `paths` in, as `Igniter.add_task/3`
+  takes them: this task, after `loadpaths --no-deps-check`.
+
+  Named on its own, the task would have Mix check the dependencies first and
+  compile Brando with `config/dev.secret.exs` still holding the marker. Mix
+  compiles a path dependency in full when the configuration of its own
+  application changes, so the value written here would then cost the next
+  Mix command a second full compile. Without the check, the task runs on the
+  Brando the installer ran from, and the compile after it sees the finished
+  configuration.
+  """
+  def task(paths), do: {"do", ["loadpaths", "--no-deps-check", "+", "brando.install.secrets" | paths]}
+
   @doc "A new temporary path beside `path`, which the ignore lines cover."
   def temporary_path(path), do: path <> @temporary_suffix <> Integer.to_string(System.unique_integer([:positive]))
 
