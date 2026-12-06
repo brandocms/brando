@@ -584,6 +584,7 @@ defmodule Brando.MCP.EndpointTest do
       end
     end
 
+    @tag :capture_log
     test "every call is in Activity with the person, the client and the token's id",
          %{tenant: tenant, token: token} = c do
       call_tool(tenant, token, "list_content_types")

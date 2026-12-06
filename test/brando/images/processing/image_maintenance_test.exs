@@ -344,6 +344,7 @@ defmodule Brando.Images.ImageMaintenanceTest do
       refute SizeRun.running?()
     end
 
+    @tag :capture_log
     test "a failed image is counted and named", %{user: user} do
       ok = Factory.insert(:image, path: "images/avatars/27i97a.jpeg")
       broken = Factory.insert(:image, path: "images/avatars/broken.unknown")

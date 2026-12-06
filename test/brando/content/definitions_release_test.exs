@@ -366,6 +366,7 @@ defmodule Brando.Content.DefinitionsReleaseTest do
       assert Repo.aggregate(from(j in Oban.Job, where: j.state == "available"), :count) > 0
     end
 
+    @tag :capture_log
     test "a render that fails makes apply! raise, after saying what was applied", c do
       {:ok, agent} = Agent.start_link(fn -> [] end)
 

@@ -315,6 +315,7 @@ defmodule Brando.Worker.ImageUploaderTest do
     assert local?(image.path)
   end
 
+  @tag :capture_log
   test "an image with a size that fails to upload stays off the CDN, with its files", %{dir: dir} do
     image = image_with_files(dir, ["thumb", "failing"])
 
@@ -335,6 +336,7 @@ defmodule Brando.Worker.ImageUploaderTest do
     assert FakeS3.keys() == []
   end
 
+  @tag :capture_log
   test "a retry after a failed file puts the image on the CDN", %{dir: dir} do
     image = image_with_files(dir, ["thumb", "flaky"])
     :persistent_term.put({FakeS3, :flaky}, true)

@@ -196,6 +196,7 @@ defmodule Brando.Environments.HostOrderTest do
       assert request(@redirect).status == 301
     end
 
+    @tag :capture_log
     test "says which hosts it could not bind again", %{site: site} = context do
       # Another environment takes the domain while the drop waits
       Sandbox.unboxed_run(Repo, fn ->

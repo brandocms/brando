@@ -261,6 +261,7 @@ defmodule Brando.SSG.LocalDeliveryTest do
     end
 
     # So the operator can open the Publishing screen and deploy again
+    @tag :capture_log
     test "with the build's directory gone, the admin's bundles still load", context do
       write_release_file("assets/admin/admin-abc123.js", "admin bundle")
       File.rm_rf!(context.build.build_path)
@@ -1133,6 +1134,7 @@ defmodule Brando.SSG.LocalDeliveryTest do
   end
 
   describe "a build directory that goes missing" do
+    @tag :capture_log
     test "answers 503 once the files are gone, though memory still lists them", context do
       build = context |> ready_build() |> deploy!()
       assert sent_body(request(context.host, "/about")) == "about v1"
@@ -1145,6 +1147,7 @@ defmodule Brando.SSG.LocalDeliveryTest do
       assert request(context.host, "/").status == 503
     end
 
+    @tag :capture_log
     test "leaves a file it still lists to the asset pipeline once the files are gone, as without the build",
          context do
       Brando.Test.LocalDeliveryEndpoint.start()

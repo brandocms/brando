@@ -125,6 +125,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     assert Brando.Translations.alternate_languages(Brando.SyncTest.Article, article.id) == []
   end
 
+  @tag :capture_log
   test "the listing's Copy to language for a selection names each entry it refused and the module", c do
     put_block!(Page, c.page, c.module)
     Repo.soft_delete!(c.module)

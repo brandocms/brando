@@ -155,6 +155,7 @@ defmodule BrandoAdmin.UtilsImageToolsLiveTest do
       :ok
     end
 
+    @tag :capture_log
     test "shows the run's count, and names the images it could not recreate", %{conn: conn} do
       Factory.insert(:image, path: "images/avatars/27i97a.jpeg")
       broken = Factory.insert(:image, path: "images/avatars/broken.unknown")

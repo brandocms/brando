@@ -9,6 +9,7 @@ defmodule Brando.Content.Transfer.ArchiveTest do
     binary
   end
 
+  @tag :capture_log
   test "untrusted paths, malformed manifests, definition-only archives and unsupported versions fail safely" do
     for files <- [
           [{"../content.json", "{}"}],

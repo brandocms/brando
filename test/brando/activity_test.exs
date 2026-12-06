@@ -189,6 +189,7 @@ defmodule Brando.ActivityTest do
     end
   end
 
+  @tag :capture_log
   test "an event that can't be written leaves the surrounding transaction usable", %{user: user} do
     page = Factory.insert(:page, creator: user)
     put_test_env(:tenancy_mode, :multi)
