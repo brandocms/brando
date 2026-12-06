@@ -31,22 +31,47 @@ defmodule Brando.Credo.Check.ObanUniquePeriod do
   @impl true
   def run(%SourceFile{} = source_file, params) do
     ctx = Context.build(source_file, params, __MODULE__)
-    ast = SourceFile.ast(source_file)
-    attributes = attributes(ast)
 
+    source_file
+    |> SourceFile.ast()
+    |> block_exprs()
+    |> scan(%{})
+    |> Enum.sort_by(& &1[:line])
+    |> Enum.map(&issue_for(ctx, &1))
+  end
+
+  # A module's expressions in order: a module attribute resolves to its value
+  # at the point of use, in its own module. A nested module starts afresh.
+  defp scan(exprs, attributes) do
+    {_attributes, issues} =
+      Enum.reduce(exprs, {attributes, []}, fn
+        {:defmodule, _, [_name, [do: body]]}, {attributes, issues} ->
+          {attributes, scan(block_exprs(body), %{}) ++ issues}
+
+        {:@, _, [{name, _, [value]}]}, {attributes, issues} when is_atom(name) ->
+          {Map.put(attributes, name, value), issues}
+
+        expr, {attributes, issues} ->
+          {attributes, uses(expr, attributes) ++ issues}
+      end)
+
+    issues
+  end
+
+  defp uses(expr, attributes) do
     {_ast, issues} =
-      Macro.prewalk(ast, [], fn node, acc ->
+      Macro.prewalk(expr, [], fn node, acc ->
         case unique_opts(node) do
-          {opts, meta} ->
-            if missing_period?(resolve(opts, attributes)), do: {node, [issue_for(ctx, meta) | acc]}, else: {node, acc}
-
-          nil ->
-            {node, acc}
+          {opts, meta} -> if missing_period?(resolve(opts, attributes)), do: {node, [meta | acc]}, else: {node, acc}
+          nil -> {node, acc}
         end
       end)
 
-    Enum.reverse(issues)
+    issues
   end
+
+  defp block_exprs({:__block__, _, exprs}), do: exprs
+  defp block_exprs(expr), do: [expr]
 
   # `use Oban.Worker, ..., unique: opts`
   defp unique_opts({:use, meta, [{:__aliases__, _, [:Oban, :Worker]}, opts]}) when is_list(opts),
@@ -73,16 +98,6 @@ defmodule Brando.Credo.Check.ObanUniquePeriod do
 
   defp missing_period?(opts) when is_list(opts), do: Keyword.keyword?(opts) and not Keyword.has_key?(opts, :period)
   defp missing_period?(_opts), do: false
-
-  defp attributes(ast) do
-    {_ast, attributes} =
-      Macro.prewalk(ast, %{}, fn
-        {:@, _, [{name, _, [value]}]} = node, acc when is_atom(name) -> {node, Map.put(acc, name, value)}
-        node, acc -> {node, acc}
-      end)
-
-    attributes
-  end
 
   defp issue_for(ctx, meta) do
     format_issue(

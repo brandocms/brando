@@ -19,7 +19,8 @@ defmodule Brando.Credo.Check.ImportOnly do
       module calls unqualified.
 
       Modules meant to be imported whole, such as DSLs, go under `allowed` in
-      `.credo.exs`.
+      `.credo.exs`. Imports inside a `quote` (a `__using__` macro handing its
+      API to the caller) are not checked.
       """,
       params: [
         allowed: "Modules (as strings, e.g. \"NimbleParsec\") that may be imported without `only:`."
@@ -38,8 +39,12 @@ defmodule Brando.Credo.Check.ImportOnly do
       source_file
       |> SourceFile.ast()
       |> Macro.prewalk([], fn
+        # Imports a `quote` hands to the caller (`__using__`) are the caller's API
+        {:quote, _, _}, acc ->
+          {nil, acc}
+
         {:import, meta, [{:__aliases__, _, parts} | opts]} = node, acc when is_list(parts) ->
-          name = Enum.map_join(parts, ".", &to_string/1)
+          name = Macro.to_string({:__aliases__, [], parts})
 
           if only?(opts) or name in allowed,
             do: {node, acc},

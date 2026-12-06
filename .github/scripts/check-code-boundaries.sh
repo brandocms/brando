@@ -44,7 +44,7 @@ only_in "send update_ref_data through Form.Block.commit_ref_data/2" \
   lib/brando_admin/components/form/block.ex
 
 only_in "parse XML without :xmerl (atoms from untrusted input)" \
-  ':xmerl|xmerl_' lib
+  '^[^#]*(:xmerl|xmerl_)' lib
 
 only_in "the AI violet is for AI calls and suggestions; add the stylesheet here if it styles one" \
   '--brando-(ai|suggestion)' assets/css \

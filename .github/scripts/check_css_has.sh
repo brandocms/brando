@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Rejects a :has() on a page-level ancestor of the block editor in the admin
 # stylesheets: html, body, :root, main, #brando-main and the layout's
-# .content, written directly (`body:has(.x)`, `#brando-main.y:has(.x)`) or
-# through nesting (`body { &:has(.x) { … } }`).
+# .content (under #brando-main, or alone at the top level), written directly
+# (`body:has(.x)`, `#brando-main.y:has(.x)`), inside :is()/:where()
+# (`:where(#brando-main > .content):has(.x)`) or through nesting
+# (`body { &:has(.x) { … } }`).
 #
 # The browser re-checks such a :has() for every node LiveView inserts below
 # it, and one on the layout took a heavy entry from 8 s to 61 s. Scope :has()
@@ -26,21 +28,54 @@ fi
 awk '
   function trim(s) { gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", s); return s }
 
-  # A compound that starts with a page-level ancestor and carries :has():
-  # body:has(, body.x:has(, #brando-main[data-y]:has(, .content:not(.z):has(
-  function ancestor_has(sel) {
-    return sel ~ /(^|[ \t>+~,(])(html|body|:root|main|#brando-main|\.content)((\.|#)[A-Za-z_][-A-Za-z0-9_]*|\[[^]]*\]|:not\([^)]*\))*:has\(/
+  # The selector with :is() and :where() unwrapped, so
+  # `:where(#brando-main > .content):has(` reads `#brando-main > .content:has(`
+  function unwrap(sel,   out, i, ch, d, drop, rest) {
+    out = ""; d = 0
+    for (i = 1; i <= length(sel); i++) {
+      rest = substr(sel, i)
+      if (rest ~ /^:is\(/ || rest ~ /^:where\(/) {
+        d++; drop[d] = 1
+        i += (rest ~ /^:is\(/) ? 3 : 6
+        continue
+      }
+      ch = substr(sel, i, 1)
+      if (ch == "(") { d++; drop[d] = 0 }
+      if (ch == ")" && d > 0) { if (drop[d]) { d--; continue }; d-- }
+      out = out ch
+    }
+    return out
   }
 
-  # The last compound of each comma-separated part of a selector list is a
-  # page-level ancestor
-  function parent_is_ancestor(sel,   n, parts, i, p, m, words) {
+  # html, body, :root, main and #brando-main are page-level anywhere. `.content`
+  # is the layout one only under #brando-main, or alone at the top level: alerts,
+  # list rows and block-editor parts have a `.content` of their own, and those
+  # are the rows and cards :has() belongs on.
+  function ancestor_has(sel, toplevel,   sfx) {
+    sfx = "((\\.|#)[A-Za-z_][-A-Za-z0-9_]*|\\[[^]]*\\]|:not\\([^)]*\\))*"
+    if (sel ~ ("(^|[ \t>+~,(])(html|body|:root|main|#brando-main)" sfx ":has\\(")) return 1
+    if (sel ~ ("#brando-main[ \t]*>?[ \t]*\\.content" sfx ":has\\(")) return 1
+    if (toplevel && sel ~ ("(^|,)[ \t]*\\.content" sfx ":has\\(")) return 1
+    return 0
+  }
+
+  # A part of the selector list ends in a page-level ancestor
+  function parent_is_ancestor(sel, toplevel,   n, parts, i, p, m, words, sfx) {
+    sfx = "((\\.|#)[A-Za-z_][-A-Za-z0-9_]*|\\[[^]]*\\])*$"
     n = split(sel, parts, ",")
     for (i = 1; i <= n; i++) {
       p = trim(parts[i])
       m = split(p, words, /[ \t>+~]+/)
-      if (words[m] ~ /^(html|body|:root|main|#brando-main|\.content)((\.|#)[A-Za-z_][-A-Za-z0-9_]*|\[[^]]*\])*$/) return 1
+      if (words[m] ~ ("^(html|body|:root|main|#brando-main)" sfx)) return 1
+      if (p ~ ("#brando-main[ \t>]+\\.content" sfx)) return 1
+      if (toplevel && p ~ ("^\\.content" sfx)) return 1
     }
+    return 0
+  }
+
+  # The nearest enclosing rule below depth d that is not an at-rule, or ""
+  function rule_below(d,   k) {
+    for (k = d - 1; k >= 1; k--) if (stack[k] !~ /^@/) return k
     return 0
   }
 
@@ -69,9 +104,10 @@ awk '
         depth++
         stack[depth] = header
         if (header !~ /^@/ && index(header, ":has(") > 0) {
-          parent = ""
-          for (d = depth - 1; d >= 1; d--) if (stack[d] !~ /^@/) { parent = stack[d]; break }
-          if (ancestor_has(header) || (header ~ /&((\.|#)[A-Za-z_][-A-Za-z0-9_]*|\[[^]]*\])*:has\(/ && parent != "" && parent_is_ancestor(parent))) {
+          sel = unwrap(header)
+          pd = rule_below(depth)
+          parent = pd ? unwrap(stack[pd]) : ""
+          if (ancestor_has(sel, pd == 0) || (sel ~ /&((\.|#)[A-Za-z_][-A-Za-z0-9_]*|\[[^]]*\])*:has\(/ && pd && parent_is_ancestor(parent, rule_below(pd) == 0))) {
             printf "%s:%d: :has() on a page-level ancestor of the block editor: %s\n", FILENAME, FNR, header
             bad++
           }

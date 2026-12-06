@@ -62,4 +62,27 @@ defmodule Brando.Credo.Check.ObanUniquePeriodTest do
     |> issues()
     |> refute_issues()
   end
+
+  test "resolves a module attribute in its own module, at the point of use" do
+    """
+    defmodule Sample.A do
+      @unique [keys: [:tenant_prefix]]
+      use Oban.Worker, unique: @unique
+    end
+
+    defmodule Sample.B do
+      @unique [period: :infinity]
+      use Oban.Worker, unique: @unique
+    end
+
+    defmodule Sample.C do
+      @unique [period: 60]
+      def a(args), do: new(args, unique: @unique)
+      @unique [fields: [:args]]
+      def b(args), do: new(args, unique: @unique)
+    end
+    """
+    |> issues()
+    |> assert_issues(fn issues -> assert Enum.map(issues, & &1.line_no) == [3, 15] end)
+  end
 end

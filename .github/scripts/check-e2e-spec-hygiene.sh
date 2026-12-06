@@ -25,7 +25,8 @@ allowed_plain_test=(
 
 failed=0
 while IFS= read -r spec; do
-  if grep -qE "import[[:space:]]*\{[^}]*\btest\b[^}]*\}[[:space:]]*from[[:space:]]*['\"]@playwright/test['\"]" "$spec"; then
+  # The import may span lines
+  if perl -0ne 'exit(/import\s*\{[^}]*\btest\b[^}]*\}\s*from\s*["\x27]\@playwright\/test["\x27]/ ? 0 : 1)' "$spec"; then
     allowed=false
     for a in "${allowed_plain_test[@]}"; do [ "$spec" = "$a" ] && allowed=true; done
     if [ "$allowed" = false ]; then

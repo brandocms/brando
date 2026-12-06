@@ -52,9 +52,11 @@ defmodule Brando.Credo.Check.ImportOnlyTest do
     |> refute_issues()
   end
 
-  test "flags a bare import inside a quote" do
+  test "leaves imports inside a quote alone, and reads an alias on __MODULE__" do
     """
     defmodule Sample do
+      import __MODULE__.Helpers
+
       defmacro __using__(_) do
         quote do
           import Plug.Conn
@@ -63,6 +65,6 @@ defmodule Brando.Credo.Check.ImportOnlyTest do
     end
     """
     |> issues()
-    |> assert_issue(fn issue -> assert issue.message =~ "Plug.Conn" end)
+    |> assert_issue(fn issue -> assert issue.message =~ "__MODULE__.Helpers" end)
   end
 end

@@ -316,6 +316,10 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check-code-boundaries.sh
 
+      - name: Reject E2E specs that bypass setupAuth, storageState, force clicks or retries
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash .github/scripts/check-e2e-spec-hygiene.sh
+
       - name: Reject a second copy of a CodeMirror package in the lockfiles
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_codemirror_copies.sh
@@ -862,11 +866,6 @@ jobs:
         if: steps.changes.outputs.needed != 'false'
         working-directory: brando
         run: bash .github/scripts/check-e2e-paths.sh
-
-      - name: Reject E2E specs that bypass setupAuth, storageState, force clicks or retries
-        if: steps.changes.outputs.needed != 'false'
-        working-directory: brando
-        run: bash .github/scripts/check-e2e-spec-hygiene.sh
 
       - name: Check out JSON API integration
         if: steps.changes.outputs.needed != 'false'

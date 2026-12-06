@@ -1,6 +1,7 @@
 defmodule Brando.AgentDocsTest do
-  # The agent-facing docs (AGENTS.md, the review and process docs, the skills in
-  # .claude/) name files, functions and mix tasks. A rename or a removed file
+  # The agent-facing docs (AGENTS.md, the review and process docs, the skills
+  # and agents in .claude/; the rest of .claude/ is untracked, agent worktrees
+  # among it) name files, functions and mix tasks. A rename or a removed file
   # leaves them pointing at nothing, and an agent then follows the doc rather
   # than the code. This test resolves every inline-code reference that has an
   # unambiguous shape:
@@ -47,7 +48,7 @@ defmodule Brando.AgentDocsTest do
   end
 
   defp docs do
-    Enum.map(@docs, &Path.join(@root, &1)) ++ Path.wildcard(Path.join(@root, ".claude/**/*.md"))
+    Enum.map(@docs, &Path.join(@root, &1)) ++ Path.wildcard(Path.join(@root, ".claude/{skills,agents}/**/*.md"))
   end
 
   defp spans(text) do
