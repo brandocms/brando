@@ -10,10 +10,13 @@ defmodule Brando.Test.PresenceSandbox do
 
   While the async tests run, the tracker uses an owner of its own, started by
   `start/0` from `test_helper.exs`. It sees no test's rows, so every user
-  looks deleted, which is what those tests saw already, now without an error.
+  looks deleted, which no async test depends on. Its connection is outside
+  the sandbox's transaction: one transaction for the whole async run kept the
+  locks of the tracker's reads and `last_seen` writes on `users`, and a
+  synchronous test's DDL on that table waited for them until it timed out.
   ExUnit runs the synchronous tests after every async one, and the first
-  synchronous test stops the owner (`release/0`): the tracker then reads that
-  test's shared sandbox, or none at all.
+  synchronous `Brando.ConnCase` test stops the owner (`release/0`): the tracker
+  then reads that test's shared sandbox, or none at all.
   """
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -22,7 +25,7 @@ defmodule Brando.Test.PresenceSandbox do
 
   @spec start() :: :ok
   def start do
-    owner = Sandbox.start_owner!(BrandoIntegration.Repo, ownership_timeout: :infinity)
+    owner = Sandbox.start_owner!(BrandoIntegration.Repo, sandbox: false, ownership_timeout: :infinity)
     Process.register(owner, __MODULE__)
     :ok = Sandbox.allow(BrandoIntegration.Repo, owner, @shard)
   end
