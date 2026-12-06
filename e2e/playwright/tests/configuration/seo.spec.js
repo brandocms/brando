@@ -9,6 +9,7 @@ import { syncLV } from '../../utils'
 test('the fallback image uploads into the sharing preview, which fits a phone', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/admin')
+  await syncLV(page)
   await page.getByText('Configuration').click()
   await page.getByRole('link', { name: 'SEO' }).click()
   await expect(page).toHaveURL('/admin/config/seo')

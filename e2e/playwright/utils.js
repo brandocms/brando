@@ -1,21 +1,83 @@
-import { Locator, Page, expect } from '@playwright/test'
+import { Locator, Page, errors, expect } from '@playwright/test'
 import Crypto from 'crypto'
 
 const randomString = (size = 21) => Crypto.randomBytes(size).toString('base64').slice(0, size)
 
-// a helper function to wait until the LV has no pending events
-// timeout defaults to 15s to handle image uploads and other slow operations
+// Runs in the page: what keeps its LiveViews from being settled, empty when
+// they are. The first connected LiveView must be visible, as Playwright's
+// `toBeVisible` judges it, so a page without one never counts as settled.
+// Every LiveView counts, not just the first: the sticky nav joins after the
+// page view, and a click on its server render before then is lost.
+const unsettledLiveViews = () => {
+  const visible = el => {
+    const style = getComputedStyle(el)
+    if (style.display === 'contents') {
+      return [...el.childNodes].some(child => {
+        if (child.nodeType === Node.ELEMENT_NODE) return visible(child)
+        if (child.nodeType !== Node.TEXT_NODE) return false
+        const range = document.createRange()
+        range.selectNode(child)
+        const rect = range.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0
+      })
+    }
+    if (!el.checkVisibility() || style.visibility !== 'visible') return false
+    const rect = el.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+  const describe = els => els.map(el => (el.id ? `#${el.id}` : el.tagName.toLowerCase())).join(', ')
+
+  const unsettled = []
+  const connected = document.querySelector('.phx-connected')
+  if (!connected) unsettled.push('no LiveView is connected (.phx-connected)')
+  else if (!visible(connected)) unsettled.push(`the first connected LiveView is hidden: ${describe([connected])}`)
+
+  const joining = [...document.querySelectorAll('[data-phx-session]:not(.phx-connected)')]
+  if (joining.length) unsettled.push(`LiveViews not connected: ${describe(joining)}`)
+
+  for (const type of ['change', 'click', 'submit']) {
+    const loading = [...document.querySelectorAll(`.phx-${type}-loading`)]
+    if (loading.length) unsettled.push(`.phx-${type}-loading on ${describe(loading)}`)
+  }
+  return unsettled
+}
+
+// What `promise` resolves to, or `fallback` once `ms` have passed. A page whose
+// main thread is blocked (an open dialog, a busy loop) never answers, and
+// Playwright then keeps waiting past the timeout it was given.
+const answeredWithin = (promise, ms, fallback) => {
+  let timer
+  const limit = new Promise(resolve => {
+    timer = setTimeout(() => resolve(fallback), ms)
+  })
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
+
+// Wait until every LiveView on the page has joined and has no change, click or
+// submit event in flight. One check in the page, repeated every animation
+// frame, so a settled page answers in one round trip and a busy one as soon as
+// it settles. The timeout defaults to 15s for image uploads and other slow
+// operations; when it runs out, the error names what was still unsettled.
 const syncLV = async (page, timeout = 15000) => {
-  const promises = [
-    expect(page.locator('.phx-connected').first()).toBeVisible({ timeout }),
-    // Every LiveView, not just the first: the sticky nav joins after the page
-    // view, and a click on its server render before then is lost.
-    expect(page.locator('[data-phx-session]:not(.phx-connected)')).toHaveCount(0, { timeout }),
-    expect(page.locator('.phx-change-loading')).toHaveCount(0, { timeout }),
-    expect(page.locator('.phx-click-loading')).toHaveCount(0, { timeout }),
-    expect(page.locator('.phx-submit-loading')).toHaveCount(0, { timeout }),
-  ]
-  return Promise.all(promises)
+  const wait = page
+    .waitForFunction(`(${unsettledLiveViews})().length === 0`, undefined, { polling: 'raf', timeout })
+    .then(
+      () => true,
+      error => {
+        if (error instanceof errors.TimeoutError) return false
+        throw error
+      }
+    )
+  if (await answeredWithin(wait, timeout + 1000, false)) return
+
+  const message = `syncLV: LiveViews not settled after ${timeout}ms`
+  const unsettled = await answeredWithin(
+    page.evaluate(unsettledLiveViews).catch(checkError => [`checking again failed: ${checkError.message}`]),
+    2000,
+    null
+  )
+  if (!unsettled) throw new Error(`${message}; the page did not answer a check for the cause`)
+  throw new Error(`${message}: ${unsettled.join('; ') || 'settled just after the timeout'}`)
 }
 
 // The two client-side timers the block editor runs before it talks to the

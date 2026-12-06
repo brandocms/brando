@@ -62,13 +62,18 @@ defmodule E2eProjectWeb.Endpoint do
   # when deploying your static files in production.
   plug Brando.Plug.SiteAssets
 
+  # E2E caches like production: each test's browser context starts with an
+  # empty cache, and without a lifetime every navigation in a test fetched
+  # the admin's 3 MB of JS, CSS and fonts again.
+  @cache_static? Brando.env() in [:prod, :e2e]
+
   plug Plug.Static,
     at: "/",
     from: :e2e_project,
     gzip: Brando.env() == :prod,
     only: ~w(assets js fonts images ico favicon.ico),
-    cache_control_for_etags: (Brando.env() == :prod && "public, max-age=31536000") || false,
-    cache_control_for_vsn_requests: (Brando.env() == :prod && "public, max-age=31536000") || false
+    cache_control_for_etags: (@cache_static? && "public, max-age=31536000") || false,
+    cache_control_for_vsn_requests: (@cache_static? && "public, max-age=31536000") || false
 
   plug Brando.Plug.Media, at: "/media"
 
