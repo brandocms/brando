@@ -6,7 +6,8 @@
 //   latency.set(1500)
 //
 // Must be installed before the page opens its socket. Frames to the server are
-// forwarded untouched.
+// forwarded untouched, and so is the server closing the socket, which can
+// therefore overtake frames still held.
 export async function serverLatency(page) {
   let delay = 0
 
@@ -18,15 +19,17 @@ export async function serverLatency(page) {
     // that overtakes its channel's close is dropped).
     const held = []
     const release = () => {
-      while (held.length && held[0].at <= Date.now()) {
-        const { message } = held.shift()
-        if (!page.isClosed()) socket.send(message)
+      // A closed page takes no frames: drop what is held and set no more timers
+      if (page.isClosed()) {
+        held.length = 0
+        return
       }
-      if (held.length) setTimeout(release, held[0].at - Date.now())
+      while (held.length && held[0].at <= performance.now()) socket.send(held.shift().message)
+      if (held.length) setTimeout(release, held[0].at - performance.now())
     }
 
     server.onMessage((message) => {
-      held.push({ message, at: Date.now() + delay })
+      held.push({ message, at: performance.now() + delay })
       if (held.length === 1) setTimeout(release, delay)
     })
   })
