@@ -1,5 +1,6 @@
 import { test, expect } from '../test-support/setupAuth'
 import { syncLV } from '../utils'
+import { seededMedia } from '../test-support/seededMedia'
 
 // The action menus of `Brando.FloatingDropdown` take a menu button's keys:
 // opening moves the focus to the first action, ArrowDown/ArrowUp move and
@@ -82,11 +83,11 @@ test("the entry toolbar's More menu works from the keyboard", async ({ page }) =
 
 test("the image drawer's Replace and More menus work from the keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
+  await seededMedia(page, 'image', 'image:E2eProject.Projects.Project:listing_image', ['image.jpg'], { schema: 'E2eProject.Projects.Project', id: 3 })
   await page.goto('/admin/projects/projects/update/3')
   await syncLV(page)
   const field = page.locator('#project_listing_image-media')
-  await field.locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-  await expect(field.locator('img')).toBeVisible({ timeout: 30000 })
+  await expect(field.locator('img')).toBeVisible()
   await field.getByRole('button', { name: 'Configure', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: 'Image details', exact: true })
 

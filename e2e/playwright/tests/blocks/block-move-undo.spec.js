@@ -4,7 +4,9 @@ import { syncLV, awaitBlockShip } from '../../utils'
 // A block moved, by a drag or by Move up / Move down, shows a "Block moved"
 // notice whose Undo puts it back. ⌘Z (Ctrl+Z) outside a text field undoes the
 // move as well, and ⌘⇧Z makes it again; in a text field both keys stay the
-// field's own undo and redo of typing. Driven in Norwegian.
+// field's own undo and redo of typing. Driven in Norwegian. The moves, the
+// notice's Undo and the saved order are in `block_move_menu_test.exs` and
+// `block_move_undo_test.exs`; these are the parts the browser decides.
 
 test.describe('Undoing and redoing block moves', () => {
   test.setTimeout(120000)
@@ -69,11 +71,18 @@ test.describe('Undoing and redoing block moves', () => {
     await syncLV(page)
   }
 
+  // The block's own menu, not one of a block inside it
+  const menu = (page, index) => rootBlocks(page).nth(index).locator('.block-action-dropdown').first()
+
+  const openMenu = async (page, index) => {
+    await menu(page, index).getByRole('button', { name: 'Handlinger', exact: true }).click()
+    return menu(page, index).locator('.block-action-dropdown-content')
+  }
+
   const choose = async (page, index, name) => {
     await awaitBlockShip(page)
-    const menu = rootBlocks(page).nth(index).locator('.block-action-dropdown').first()
-    await menu.getByRole('button', { name: 'Handlinger', exact: true }).click()
-    await menu.locator('.block-action-dropdown-content').getByRole('button', { name, exact: true }).click()
+    const items = await openMenu(page, index)
+    await items.getByRole('button', { name, exact: true }).click()
     await syncLV(page)
   }
 
@@ -128,33 +137,20 @@ test.describe('Undoing and redoing block moves', () => {
     await expectOrder(page, ['Beta to', 'Gamma', 'Alfa'])
   })
 
-  test("Move down is undone from the notice's Undo", async ({ page }) => {
-    await createPage(page, 'Angre flytt ned', 'angre-flytt-ned')
-    for (const text of ['Alfa', 'Beta']) await addStyledHeader(page, text)
-
-    await choose(page, 0, 'Flytt ned')
-    await expectOrder(page, ['Beta', 'Alfa'])
-
-    await notice(page).getByRole('button', { name: 'Angre', exact: true }).click()
-    await syncLV(page)
-    await expectOrder(page, ['Alfa', 'Beta'])
-    await expect(notice(page)).toBeHidden()
-
-    // ⌘⇧Z moves it down again
-    await outsideFields(page, 'ControlOrMeta+Shift+z')
-    await expectOrder(page, ['Beta', 'Alfa'])
-
-    // Dismissed, the notice goes, and ⌘Z still undoes the move
-    await notice(page).getByRole('button', { name: 'Fjern', exact: true }).click()
-    await syncLV(page)
-    await expect(notice(page)).toBeHidden()
-    await outsideFields(page, 'ControlOrMeta+z')
-    await expectOrder(page, ['Alfa', 'Beta'])
-  })
-
   test('a held ⌘Z undoes one move, not every move in turn', async ({ page }) => {
     await createPage(page, 'Angre holdt tast', 'angre-holdt-tast')
     for (const text of ['Alfa', 'Beta', 'Gamma']) await addStyledHeader(page, text)
+
+    // The menu turns off Flytt opp on the first block and Flytt ned on the
+    // last, as it opens (`markMoveEnds` in uiCommands.js)
+    let items = await openMenu(page, 0)
+    await expect(items.getByRole('button', { name: 'Flytt opp', exact: true })).toBeDisabled()
+    await expect(items.getByRole('button', { name: 'Flytt ned', exact: true })).toBeEnabled()
+    // A click on another block's menu closes this one
+    items = await openMenu(page, 2)
+    await expect(items.getByRole('button', { name: 'Flytt ned', exact: true })).toBeDisabled()
+    await expect(items.getByRole('button', { name: 'Flytt opp', exact: true })).toBeEnabled()
+    await openMenu(page, 2)
 
     await choose(page, 0, 'Flytt ned')
     await choose(page, 1, 'Flytt ned')

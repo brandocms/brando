@@ -1,5 +1,6 @@
 defmodule BrandoAdmin.Components.Form.DraftPreviewTest do
   use ExUnit.Case, async: true
+  import Phoenix.LiveViewTest, only: [render_component: 2]
 
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.TextDiff
@@ -181,5 +182,68 @@ defmodule BrandoAdmin.Components.Form.DraftPreviewTest do
              %{field: "Photo › Image ID", value: 42},
              %{field: "Alignment", value: "left"}
            ]
+  end
+
+  # What the recovery panel draws for each section. Without "Show unchanged
+  # content" the panel's CSS hides unchanged lines and unchanged sections
+  # (`data-changed="false"`), so these attributes are what an editor sees.
+  describe "the recovery panel's diff of a block" do
+    setup do
+      block = fn text ->
+        %{
+          "block" => %{
+            "refs" => [
+              %{
+                "name" => "header",
+                "data" => %{"type" => "header", "data" => %{"text" => text, "extensions" => ["bold"]}}
+              }
+            ],
+            "vars" => [%{"key" => "alignment", "label" => "Alignment", "type" => "select", "value" => "left"}]
+          }
+        }
+      end
+
+      saved = %{"main" => %{"title" => "Autumn campaign"}, "blocks" => %{"blocks" => [block.("A new season of ideas")]}}
+      %{saved: saved, block: block}
+    end
+
+    defp render_sections(saved, recovered) do
+      for {section, index} <- Enum.with_index(DraftPreview.comparisons(saved, recovered)), into: %{} do
+        html =
+          render_component(&TextDiff.diff/1,
+            id: "preview-section-#{index}",
+            label: section.title,
+            before: section.before,
+            after: section.after
+          )
+
+        {section.title, Floki.parse_fragment!(html)}
+      end
+    end
+
+    test "marks the changed lines and the heading above them, and leaves out the editor configuration",
+         %{saved: saved, block: block} do
+      recovered =
+        saved
+        |> put_in(["main", "title"], "Autumn campaign revised")
+        |> put_in(["blocks", "blocks"], [block.("An updated season of ideas")])
+
+      diff = render_sections(saved, recovered)["Block 1"]
+
+      assert Floki.attribute(diff, "section", "data-changed") == ["true"]
+      assert diff |> Floki.find("del") |> Floki.text() =~ "A new season of ideas"
+      assert diff |> Floki.find("ins") |> Floki.text() =~ "An updated season of ideas"
+      assert [_ | _] = Floki.find(diff, ".text-diff-line.is-change-heading")
+      assert diff |> Floki.find(".text-diff-line.is-eq:not(.is-change-heading)") |> Floki.text() =~ "left"
+      refute Floki.text(diff) =~ "Extensions"
+    end
+
+    test "is unchanged after an edit of the title alone", %{saved: saved} do
+      sections = render_sections(saved, put_in(saved, ["main", "title"], "Only the title changed"))
+
+      assert Floki.attribute(sections["Entry fields"], "section", "data-changed") == ["true"]
+      assert Floki.attribute(sections["Block 1"], "section", "data-changed") == ["false"]
+      assert [_] = Floki.find(sections["Block 1"], ".text-diff-counts .is-unchanged")
+    end
   end
 end

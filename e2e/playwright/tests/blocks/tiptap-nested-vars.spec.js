@@ -63,6 +63,13 @@ test('table-row and block-variable links survive other edits, save and reload', 
   await rows.nth(0).getByLabel('Caption', { exact: true }).fill('Visit us')
   await syncLV(page)
   const introduction = page.locator('.block-vars .tiptap-wrapper')
+  const introductionEditor = introduction.locator('.ProseMirror')
+  await introductionEditor.click()
+  await introductionEditor.press('ControlOrMeta+a')
+  await page.keyboard.type('Our ')
+  await page.keyboard.press('ControlOrMeta+b')
+  await page.keyboard.type('locations')
+  await expect(introductionEditor.locator('strong')).toHaveText('locations')
   await link(page, introduction, '/locations')
   await page.getByLabel('Title', { exact: true }).fill('Nested editor links updated')
   await page.getByTestId('submit').click()
@@ -73,6 +80,7 @@ test('table-row and block-variable links survive other edits, save and reload', 
   await expect(second).toHaveText('Bergen')
   await expect(rows.nth(0).getByLabel('Caption', { exact: true })).toHaveValue('Visit us')
   await expect(introduction.locator('.ProseMirror a')).toHaveAttribute('href', '/locations')
+  await expect(introduction.locator('.ProseMirror strong')).toHaveText('locations')
 
   // Cancellation must retain the saved link, and removal must acknowledge too.
   await first.locator('.ProseMirror a').click()

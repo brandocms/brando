@@ -4,8 +4,10 @@ import { drag } from '../../test-support/richTextRows'
 
 // An upload into a row names the row by its key as well as its index, so it
 // lands in the row it was started in when the rows are reordered while it
-// uploads, and in no row when its row is removed (#3899). The upload's frames
-// are held on the socket until the rows have changed.
+// uploads (#3899): the key is the one the browser takes when the file is
+// picked. The upload's frames are held on the socket until the rows have
+// changed. A removed row and a new row saved meanwhile are in
+// subform_relation_test.exs and table_row_upload_test.exs.
 
 async function holdUploads(page) {
   const held = []
@@ -31,13 +33,6 @@ async function holdUploads(page) {
   }
 }
 
-async function saveAndContinue(page) {
-  await page.getByTestId('split-dropdown-button').click()
-  await page.getByRole('button', { name: /Save and continue editing/ }).click()
-  await expect(page).toHaveURL(/\/update\//, { timeout: 30000 })
-  await syncLV(page)
-}
-
 async function fixture(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
   expect(response.ok(), await response.text()).toBeTruthy()
@@ -46,8 +41,6 @@ async function fixture(page, schema, attributes) {
 
 // The field's own media field; a variable's image modal holds another
 const imageField = row => row.locator('.media-field[data-asset-type=image]:not([id$="-var-uploader"])')
-// The toast stack is hidden in tests (setupAuth), so not by its role's accessible name
-const errorToast = page => page.locator('.toast-stack[role=status] .toast--error')
 
 test.describe('subform rows', () => {
   const rows = page => page.locator('.subform--table .subform-table-body > .subform-entry')
@@ -86,23 +79,6 @@ test.describe('subform rows', () => {
 
   })
 
-  test('an upload whose row was removed lands in no row, and the editor is told', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-
-    await imageField(rows(page).nth(0)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await rows(page).nth(0).getByRole('button', { name: 'Remove entry' }).click()
-    await expect(rows(page)).toHaveCount(1)
-    await syncLV(page)
-
-    uploads.release()
-    await expect(errorToast(page)).toHaveCount(1, { timeout: 20000 })
-    await syncLV(page)
-    await expect(imageField(rows(page).nth(0))).not.toHaveAttribute('data-asset-id', /./)
-  })
-
   // The drawer's own upload, finishing after the drawer is closed
   test("an upload from a row's drawer lands in its row after the rows are reordered", async ({ page }) => {
     const uploads = await holdUploads(page)
@@ -137,30 +113,6 @@ test.describe('subform rows', () => {
     await expect(imageField(row(page, 'Second'))).not.toHaveAttribute('data-asset-id', /./)
   })
 
-  // The save gives the new row an id while the file uploads into it
-  test('an upload into a new row lands in it after a save', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-    await saveAndContinue(page)
-    await page.getByRole('button', { name: 'Inline fields' }).click()
-    await expect(rows(page)).toHaveCount(2)
-
-    await page.locator('.subform--table').getByRole('button', { name: 'Add entry' }).click()
-    await expect(rows(page)).toHaveCount(3)
-    await titleOf(rows(page).nth(2)).fill('Third')
-    await syncLV(page)
-
-    await imageField(rows(page).nth(2)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await saveAndContinue(page)
-    await expect(row(page, 'Third')).toHaveAttribute('data-row-key', /^id-/)
-
-    uploads.release()
-    await expect(imageField(row(page, 'Third'))).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
-    await syncLV(page)
-    await expect(errorToast(page)).toHaveCount(0)
-  })
 })
 
 test.describe('block table rows', () => {
@@ -227,38 +179,4 @@ test.describe('block table rows', () => {
     await expect(imageField(row(page, 'Bob'))).not.toHaveAttribute('data-asset-id', /./)
   })
 
-  test('an upload whose row was removed lands in no row, and the editor is told', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-
-    await imageField(rows(page).nth(0)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await rows(page).nth(0).getByRole('button', { name: 'Remove row' }).click()
-    await expect(rows(page)).toHaveCount(1)
-    await syncLV(page)
-
-    uploads.release()
-    await expect(errorToast(page)).toHaveCount(1, { timeout: 20000 })
-    await syncLV(page)
-    await expect(imageField(rows(page).nth(0))).not.toHaveAttribute('data-asset-id', /./)
-  })
-
-  // The page's first save gives the new rows ids while the file uploads
-  test('an upload into a new row lands in it after a save', async ({ page }) => {
-    const uploads = await holdUploads(page)
-    await twoRows(page)
-
-    await imageField(rows(page).nth(0)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
-
-    await saveAndContinue(page)
-    await expect(row(page, 'Alice')).toHaveAttribute('data-table-row-key', /^id-/)
-
-    uploads.release()
-    await expect(imageField(row(page, 'Alice'))).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
-    await syncLV(page)
-    await expect(imageField(row(page, 'Bob'))).not.toHaveAttribute('data-asset-id', /./)
-    await expect(errorToast(page)).toHaveCount(0)
-  })
 })

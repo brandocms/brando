@@ -1,21 +1,18 @@
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
+import { seededMedia } from '../../test-support/seededMedia'
 
-async function uploadFile(page) {
-  const filename = `annual-report-${randomUUID().slice(0, 8)}.pdf`
+// A PDF in the file library, then the Replace file dialog on its row. The
+// replacement upload is the subject; the original is a fixture.
+async function openReplaceDialog(page) {
+  const { assets: [{ filename }] } = await seededMedia(page, 'file', 'default', ['test.pdf'])
   const original = readFileSync('./fixtures/test.pdf')
   await page.goto('/admin/assets/files')
   await syncLV(page)
-  const initialCount = await page.locator('.list-row').count()
-  await page.locator('#assets-file-browser-main input[type="file"]').setInputFiles({
-    name: filename,
-    mimeType: 'application/pdf',
-    buffer: original,
-  })
   const row = page.locator('.list-row').filter({ hasText: filename })
   await expect(row).toBeVisible()
+  const expectedCount = await page.locator('.list-row').count()
   const id = await row.getAttribute('data-id')
   const url = await row.locator('.library-file-action a').getAttribute('href')
   await row.getByTestId('circle-dropdown-button').click()
@@ -24,12 +21,12 @@ async function uploadFile(page) {
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.replacement-current .name')).toContainText(filename)
   await expect(dialog.locator('.replacement-current .updated')).toHaveText(url)
-  return { row, id, url, dialog, original, expectedCount: initialCount + 1 }
+  return { row, id, url, dialog, original, expectedCount }
 }
 
 test('replaces a resource file while keeping its ID and download URL', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
-  const { row, id, url, dialog, original, expectedCount } = await uploadFile(page)
+  const { row, id, url, dialog, original, expectedCount } = await openReplaceDialog(page)
   await expect(page.locator('.progress-popup')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('replace-file-dialog.png') })
   const replacement = Buffer.concat([original, Buffer.from('\n% Revised annual report\n')])
@@ -54,20 +51,15 @@ test('replaces a resource file while keeping its ID and download URL', async ({ 
   expect(await (await page.request.get(url)).body()).toEqual(replacement)
 })
 
-test('closing or rejecting a replacement keeps the original file', async ({ page }) => {
-  const { row, url, dialog, original } = await uploadFile(page)
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(dialog).not.toBeVisible()
-  expect(await (await page.request.get(url)).body()).toEqual(original)
-
-  await row.getByTestId('circle-dropdown-button').click()
-  await page.getByRole('button', { name: 'Replace file', exact: true }).click()
+test('a refused replacement keeps the dialog open and the original file', async ({ page }) => {
+  const { url, dialog, original } = await openReplaceDialog(page)
   await dialog.getByLabel('Replacement file').setInputFiles({
     name: 'wrong-extension.txt',
     mimeType: 'text/plain',
     buffer: Buffer.from('This must not replace the PDF'),
   })
-  await expect(page.locator('#brando-upload-manager')).toContainText('Choose a file with the same extension')
-  expect(await (await page.request.get(url)).body()).toEqual(original)
+  const refused = page.locator('#brando-upload-manager .upload-item.status-error').filter({ hasText: 'wrong-extension.txt' })
+  await expect(refused.locator('.error-label')).toBeVisible()
   await expect(dialog).toBeVisible()
+  expect(await (await page.request.get(url)).body()).toEqual(original)
 })

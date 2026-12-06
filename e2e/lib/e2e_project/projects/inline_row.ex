@@ -68,12 +68,12 @@ defmodule E2eProject.Projects.InlineRow do
 
   relations do
     relation :client, :belongs_to, module: E2eProject.Projects.Client
-    # Picked in the client form's `:related_rows` (masked-entries.spec.js)
+    # Picked in the client form's `:related_rows`
     relation :related_entries, :entries
   end
 
   # Every input of the row on its own, declared locked, alternating
-  # `readonly: true` and `disabled: true` (locked-inputs.spec.js). Opened at
+  # `readonly: true` and `disabled: true` (test/unit/locked_inputs_test.exs). Opened at
   # /admin/projects/inline_rows/update/:entry_id.
   forms do
     form :locked do

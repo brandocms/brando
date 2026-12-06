@@ -1975,7 +1975,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             rebuilds from params the same way the block's `has_many` vars do, so
             "cast leaves unmentioned fields alone" does not hold here either.
             The slot therefore always renders; only the modal chrome is gated.
-            Pinned by `blocks/block-ref-config-persistence.spec.js`. --%>
+            Pinned by `test/brando_admin/live/block_config_persistence_test.exs`. --%>
       <div :if={!@config_open?} class="block-config-carried" hidden>
         <%!-- A ref type that lists its config fields carries just their
               values: the full widgets (labels, radios, error and help

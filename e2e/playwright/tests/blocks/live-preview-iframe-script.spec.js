@@ -94,6 +94,44 @@ test.describe('Live preview iframe script', () => {
     expect(errors).toEqual([])
   })
 
+  // A block switched off is sent with empty HTML and leaves the page; switched
+  // on again, its HTML goes back between its boundary comments.
+  test('a block emptied and then sent again is back in its place', async ({ page }) => {
+    const errors = await load(
+      page,
+      '<main><!-- [+:B<a>] --><p>A</p><!-- [-:B<a>] --><!-- [+:B<b>] --><p>B</p><!-- [-:B<b>] --><!-- [+:B<c>] --><p>C</p><!-- [-:B<c>] --></main>'
+    )
+
+    await push(page, 'update_block', { uid: 'b', rendered_html: '', has_children: false })
+    await expect(page.locator('main > p')).toHaveText(['A', 'C'])
+
+    await push(page, 'update_block', { uid: 'b', rendered_html: '<p>B again</p>', has_children: false })
+    await expect(page.locator('main > p')).toHaveText(['A', 'B again', 'C'])
+
+    await push(page, 'update_block', { uid: 'b', rendered_html: '<p>B edited</p>', has_children: false })
+    await expect(page.locator('main > p')).toHaveText(['A', 'B edited', 'C'])
+    expect((await patched(page)).map((p) => [p.uid, p.elements])).toEqual([
+      ['b', []],
+      ['b', ['P']],
+      ['b', ['P']],
+    ])
+    expect(errors).toEqual([])
+  })
+
+  // The channel's `reload` (a video the provider finished, say) loads the page
+  // again; a framed page asks the admin page to (live-preview-sandbox.spec.js).
+  test('a reload loads the page again', async ({ page }) => {
+    const errors = await load(page, '<main><p>old</p></main>')
+
+    const reloaded = page.waitForEvent('framenavigated')
+    // Deferred: a reload started inside the evaluate could end the call with a destroyed context
+    await page.evaluate(() => {
+      setTimeout(() => window.__lp.handlers.reload({}), 0)
+    })
+    await reloaded
+    expect(errors).toEqual([])
+  })
+
   test('entry updates and full rerenders announce what they patched', async ({ page }) => {
     const errors = await load(page, '<header>Site</header><main><p>old</p></main>')
 

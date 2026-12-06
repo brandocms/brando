@@ -2,7 +2,8 @@ defmodule BrandoIntegration.Repo.Migrations.AddInlineRowRelatedEntries do
   use Ecto.Migration
 
   # An `:entries` input in a subform row of the E2E client form
-  # (`E2eProject.Projects.InlineRow`, masked-entries.spec.js).
+  # (`E2eProject.Projects.InlineRow`). Such an input is tested in
+  # test/brando_admin/live/entries_input_subform_rows_test.exs.
   def change do
     create table(:projects_inline_rows_related_entries_identifiers) do
       add :parent_id, references(:projects_inline_rows, on_delete: :delete_all)

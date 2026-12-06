@@ -33,21 +33,26 @@ of every migration after the baseline. CI runs this once, on `legacy-1`:
 ```
 
 Keep one Playwright worker per server: SQL sandboxes do not isolate PubSub,
-caches or other application state. CI runs the legacy suite in four shards
-(`legacy-1` to `legacy-4`), each on its own runner with its own server and
+caches or other application state. CI runs the legacy suite in eight shards
+(`legacy-1` to `legacy-8`), each on its own runner with its own server and
 PostgreSQL service.
 
-`./test_e2e.sh --shard=2/4` runs whole spec files picked by their recorded
+`./test_e2e.sh --shard=2/8` runs whole spec files picked by their recorded
 durations in `playwright/shard-timings.json`, so the shards take about the same
 time. File filters among the arguments narrow the files to split, matched as
 Playwright matches them; a `file:line` selection needs a run without `--shard`.
-A spec without a recorded duration counts as an average file. When the shards drift apart,
-record the durations of a CI run:
+A spec without a recorded duration counts as its folder's average time per
+test times its number of tests. When the shards drift apart, or `mix check`
+says too many specs have no duration, record the durations of the latest CI
+runs (needs `gh`):
 
 ```sh
-gh run download <run-id> -p 'e2e-artifacts-legacy-*' -D /tmp/e2e-timings
-cd playwright && node scripts/shards.mjs record /tmp/e2e-timings/*/test-results/timings.jsonl
+cd playwright && node scripts/shards.mjs refresh
 ```
+
+It reads the last five pull request runs whose legacy shards all passed
+(their artifacts are kept seven days), or the run IDs you name, and drops
+entries for specs that no longer exist.
 
 Each attempt writes its duration and result to `playwright/test-results/timings.jsonl`
 (or the selected `--output` directory), including on runs interrupted before
@@ -55,19 +60,14 @@ the final HTML/JSON reports. Ordinary actions have a 15-second deadline;
 operations that need longer should set an explicit timeout. CI's Playwright
 deadline leaves time to finish reports before GitHub's job deadline.
 
-CI compiles Elixir and builds the E2E consumer's backend/frontend assets in
-parallel preparation jobs. All five browser jobs download the same run's
-`e2e-consumer-assets` artifact, containing the complete generated `priv/static`
-tree, including both manifests, bundled assets and Vite's copied public files.
-The first legacy shard still installs Brando/backend dependencies for its
-Vite component tests; the other shards only install Playwright's Node packages.
-Every install keeps the frozen lockfile check. pnpm's package store is keyed
-by the lockfiles, with main runs warming it for new PRs; built assets are shared within a run, not restored from a source cache.
-
-If asset preparation fails, fix that job before rerunning the affected browser
-jobs. The shared asset artifact is retained for one day; after it expires,
-rerun all jobs to build and upload it again. Failure traces and test reports
-retain their separate seven-day lifetime.
+On CI each browser job starts with the run, needing no other job. It first
+decides whether the pull request can affect the suite
+(`.github/scripts/e2e-needed.sh`) and skips its remaining steps when it cannot.
+Otherwise it compiles the application and builds the consumer's backend and
+frontend assets itself, from caches that main's `e2e_build` and `e2e_assets`
+jobs seed: the Elixir build, pnpm's package store (keyed by the lockfiles) and
+the Ubuntu packages Chromium needs (keyed by the runner image and Playwright
+version). Every install keeps the frozen lockfile check.
 
 To start your server:
 

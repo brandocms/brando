@@ -96,6 +96,21 @@ defmodule Brando.SearchTest do
       assert %Document{title: "Example Hotel reopened"} = document(page)
     end
 
+    test "a save indexes the text of the entry's blocks, found with its snippet", %{user: user} do
+      page = create_page(user, %{title: "The keeper's house"})
+
+      insert_block(page, user, %{
+        refs: [%{name: "body", uid: "r1", data: text_ref("<p>Kvitsøyfyret lyser over fjorden hver natt.</p>")}]
+      })
+
+      {:ok, _} = Pages.update_page(page.id, %{status: :published}, user)
+
+      assert %Document{status: :published} = document(page)
+      assert [row] = Document |> Query.run("Kvitsøyfyret", []) |> Map.fetch!(:rows)
+      assert row.title == "The keeper's house"
+      assert {:mark, "Kvitsøyfyret"} in row.snippet
+    end
+
     test "a repeated event is harmless and reads the entry as it is now", %{user: user} do
       page = create_page(user, %{title: "Example Hotel"})
 

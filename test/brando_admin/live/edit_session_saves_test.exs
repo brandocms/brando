@@ -1221,6 +1221,42 @@ defmodule BrandoAdmin.EditSessionSavesTest do
       assert uri == trashed.uri
     end
 
+    # Saving a revision loaded as a working copy writes it (5ff186252): the
+    # revision is unsaved changes to the entry as it is now. Were it to become
+    # the form's data, the save would write nothing. This was a browser test
+    # in e2e/playwright/tests/pages/revisions.spec.js.
+    test "saving it after the entry moved on writes the revision's title and block", c do
+      a = open(c.conn, c.identity)
+      title = fn text -> a |> form("#page_form_form", %{"page" => %{"title" => text}}) |> render_change() end
+      saved_title = fn -> Repo.get!(Page, c.identity.id).title end
+
+      title.("Revision kept")
+      type(a, c.first, "<p>Revision block</p>")
+      a |> with_target(form_cid(a)) |> render_hook("store_revision", %{})
+      await(fn -> revisions(c.identity) != nil end)
+      revision = revisions(c.identity)
+
+      title.("Moved on")
+      type(a, c.first, "<p>Moved-on block</p>")
+      stay(a)
+      save_read(a)
+      save_write(a)
+      await(fn -> saved_title.() == "Moved on" end)
+      await(fn -> Map.new(texts(c.identity))[c.first] == "<p>Moved-on block</p>" end)
+      await(fn -> shows_saved?(a, c.first) end)
+
+      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
+      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
+      await(fn -> shown_text(a, c.first) == "<p>Revision block</p>" end)
+      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
+
+      stay(a)
+      save_read(a)
+      save_write(a)
+      await(fn -> saved_title.() == "Revision kept" end)
+      await(fn -> Map.new(texts(c.identity))[c.first] == "<p>Revision block</p>" end)
+    end
+
     test "saving it writes the working copy, and another editor's later work stays", c do
       Application.put_env(:brando, EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)

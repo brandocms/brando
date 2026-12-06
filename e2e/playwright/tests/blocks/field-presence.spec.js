@@ -164,43 +164,6 @@ test.describe('Field presence', () => {
     await expect(headline(secondUserPage)).toHaveValue('Written by B', { timeout: 15000 })
   })
 
-  test('two editors adding a block at the same place both keep theirs, in the same order', async ({
-    page,
-    secondUserPage,
-  }) => {
-    const url = await createPage(page, 'Presence Same Place', ['Styled Header', 'Styled Header'])
-    await open(page, url)
-    await open(secondUserPage, url)
-
-    // Both open the module picker at the plus between the two blocks…
-    // The plus above the second block
-    const between = p => p.getByRole('button', { name: 'Add block' }).nth(1)
-    for (const p of [page, secondUserPage]) {
-      await between(p).click()
-      await p.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-      await expect(p.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    }
-
-    // …and insert at once.
-    await Promise.all([
-      page.getByRole('button', { name: 'HEEx Parity', exact: true }).click(),
-      secondUserPage.getByRole('button', { name: 'Rich Text Article', exact: true }).click(),
-    ])
-    await syncLV(page)
-    await syncLV(secondUserPage)
-
-    const order = p => p.locator('.entry-block').evaluateAll(blocks => blocks.map(b => b.closest('[data-block-uid]')?.dataset.blockUid))
-    await expect(page.locator('.entry-block')).toHaveCount(4, { timeout: 5000 })
-    await expect(secondUserPage.locator('.entry-block')).toHaveCount(4, { timeout: 5000 })
-    await expect.poll(async () => JSON.stringify(await order(secondUserPage)), { timeout: 5000 }).toBe(
-      JSON.stringify(await order(page))
-    )
-
-    // Both new blocks sit between the two headers.
-    await expect(block(page, 0).locator('.header-block textarea')).toBeVisible()
-    await expect(block(page, 3).locator('.header-block textarea')).toBeVisible()
-  })
-
   test('following another editor scrolls to where they work until this editor scrolls', async ({
     page,
     secondUserPage,

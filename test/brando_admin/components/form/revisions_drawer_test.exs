@@ -87,6 +87,66 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     refute html =~ "Delete version"
   end
 
+  test "each version names its author, with their avatar or else their initial, and its state" do
+    avatar = %Brando.Images.Image{
+      status: :processed,
+      path: "images/anne.jpg",
+      sizes: %{"thumb" => "images/thumb/anne.jpg"}
+    }
+
+    author = %Brando.Users.User{id: 1, name: "Anne-Kristine Søndergaard", avatar: avatar}
+    editor = %Brando.Users.User{id: 2, name: "Nora Berg", avatar: nil}
+
+    base = %Revision{
+      inserted_at: ~N[2026-07-15 12:00:00],
+      schema_version: 2,
+      active: false,
+      protected: false,
+      scheduled: false
+    }
+
+    html =
+      render_component(&RevisionsDrawer.render/1, %{
+        id: "revisions-drawer",
+        close: %JS{},
+        form_cid: "form-target",
+        myself: "drawer-target",
+        preview_revision: nil,
+        revision_data:
+          AsyncResult.ok(%{
+            revisions: [
+              %{base | revision: 4, creator: nil},
+              %{base | revision: 3, creator: editor, scheduled: true},
+              %{base | revision: 2, creator: author, protected: true},
+              %{base | revision: 1, creator: author, active: true}
+            ],
+            has_more: false
+          }),
+        schema_version: 2,
+        show_publish_at: nil,
+        status: :open,
+        tab: :revisions,
+        activity: nil,
+        comparison: nil
+      })
+
+    doc = LazyHTML.from_fragment(html)
+    text = &(doc |> LazyHTML.query(&1) |> Enum.map(fn node -> node |> LazyHTML.text() |> String.trim() end))
+
+    assert text.("#revision-line-1.active .modal-person strong") == ["Anne-Kristine Søndergaard"]
+
+    assert [_] =
+             Enum.to_list(
+               LazyHTML.query(doc, ~s(#revision-line-1 .modal-person-avatar img[src$="images/thumb/anne.jpg"]))
+             )
+
+    assert text.("#revision-line-3 .modal-person-avatar > span") == ["N"]
+    assert text.("#revision-line-3 .revision-status.is-scheduled") == ["Scheduled"]
+    assert text.("#revision-line-2 .revision-protection") == ["Protected"]
+    assert text.(".revision-status:not(.is-active):not(.is-scheduled)") == ~w(Inactive Inactive Inactive)
+    assert text.("#revision-line-4 td.user") == ["System"]
+  end
+
   test "renders a retry action when loading fails" do
     failed_result =
       AsyncResult.loading()

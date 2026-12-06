@@ -1,35 +1,20 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, dragAndDrop, fillSlugSource, keepDuplicateUploads, setEntryStatus } from '../../utils'
 
+async function factory(page, schema, attributes) {
+  const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+}
+
 test('creates project', async ({ page }, testInfo) => {
   test.setTimeout(120000)
 
+  await factory(page, 'E2eProject.Projects.Client', { name: 'Microsoft', slug: 'microsoft', status: 'published', language: 'en' })
+  for (const title of ['Design', 'Strategy']) {
+    await factory(page, 'E2eProject.Projects.Category', { title, slug: title.toLowerCase(), status: 'published', language: 'en' })
+  }
+
   await page.goto('/admin')
-  await page.locator('#nav-sections').getByRole('link', { name: 'Clients' }).click()
-  await page.getByRole('link', { name: 'Create new' }).click()
-  await syncLV(page)
-  await setEntryStatus(page, 'published')
-  await page.getByRole('textbox', { name: 'Name' }).click()
-  await page.getByRole('textbox', { name: 'Name' }).fill('Microsoft')
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/projects/clients')
-  await syncLV(page)
-  await page.locator('#nav-sections').getByRole('link', { name: 'Categories', exact: true }).click()
-  await expect(page).toHaveURL(/\/categories/)
-  await syncLV(page)
-  await page.getByRole('link', { name: 'Create new' }).click()
-  await syncLV(page)
-  await page.getByRole('textbox', { name: 'Title' }).click()
-  await page.getByRole('textbox', { name: 'Title' }).fill('Design')
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/projects/categories')
-  await syncLV(page)
-  await page.getByRole('link', { name: 'Create new' }).click()
-  await page.getByRole('textbox', { name: 'Title' }).click()
-  await page.getByRole('textbox', { name: 'Title' }).fill('Strategy')
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/projects/categories')
-  await syncLV(page)
   await page.locator('#nav-sections').getByRole('link', { name: 'Projects' }).click()
   await expect(page).toHaveURL(/\/projects\/projects/)
   await syncLV(page)
@@ -54,18 +39,10 @@ test('creates project', async ({ page }, testInfo) => {
   await editor.click() // Focus the editor
   await editor.pressSequentially('Hello from Playwright!', { delay: 10 })
 
-  // Wait for TipTap to process input, then blur to trigger sync with hidden input
-  await page.waitForTimeout(100)
+  // Blurring syncs TipTap with its hidden input
   await editor.evaluate(el => el.blur())
-  await page.waitForTimeout(200)
-
-  const editorContent = await editor.innerText()
-  expect(editorContent).toBe('Hello from Playwright!')
-
-  // check the input value of `input[name="project[introduction]"]`
-  const introductionInput = page.locator('input[name="project[introduction]"]')
-  const introductionInputValue = await introductionInput.inputValue()
-  expect(introductionInputValue).toBe('<p>Hello from Playwright!</p>')
+  await expect(editor).toHaveText('Hello from Playwright!')
+  await expect(page.locator('input[name="project[introduction]"]')).toHaveValue('<p>Hello from Playwright!</p>')
 
   await syncLV(page)
 
@@ -128,10 +105,6 @@ test('creates project', async ({ page }, testInfo) => {
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
 
-  // Wait for images to be fully persisted to the database
-  await syncLV(page)
-  // Additional wait to ensure async DB operations complete
-  await page.waitForTimeout(300)
   await syncLV(page)
 
   const firstGalleryObjectImgSrc = await firstGalleryObjectImg.getAttribute('src')
@@ -172,23 +145,11 @@ test('creates project', async ({ page }, testInfo) => {
     .locator('[id$="-sortable-gallery-objects"] .gallery-object')
     .first()
 
-  const secondGalleryObjectHandle = page
-    .locator('[id$="-sortable-gallery-objects"] .gallery-object')
-    .nth(1)
-
-  // await firstGalleryObjectHandle.hover()
-  // await page.mouse.down()
-  // await secondGalleryObjectHandle.hover()
-  // await page.waitForTimeout(300)
-  // await page.mouse.up()
-
   const boundingBox = await firstGalleryObjectHandle.boundingBox()
   await dragAndDrop(page, firstGalleryObjectHandle, firstGalleryObjectHandle, {
     x: boundingBox.x + 250,
     y: boundingBox.y + 50,
   })
-
-  await page.waitForTimeout(200)
   await syncLV(page)
 
   await page.getByRole('button', { name: 'Add block' }).click()
@@ -263,41 +224,11 @@ test('creates project', async ({ page }, testInfo) => {
     timeout: 20000,
   })
 
-  // Save + reopen — the uploaded gallery video must persist as a video_id
-  // gallery object.
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/projects/projects')
-  await syncLV(page)
-  await page
-    .locator('.content-list .list-row')
-    .nth(0)
-    .getByRole('link', { name: 'Microsoft' })
-    .click()
-  await syncLV(page)
-  await expect(page.locator('[id$="-sortable-gallery-objects"] .gallery-object')).toHaveCount(4, {
-    timeout: 20000,
-  })
-
   // Upload a local video directly to the cover field.
   const coverVideo = page.locator('#project_cover_video-media')
   await coverVideo.locator('input[type="file"]').setInputFiles('./fixtures/video.mp4')
   await expect(coverVideo).toHaveAttribute('data-asset-id', /\d+/, { timeout: 20000 })
   const videoId = await coverVideo.getAttribute('data-asset-id')
-
-  // Save + reopen — the video field must persist.
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL('/admin/projects/projects')
-  await syncLV(page)
-  await page
-    .locator('.content-list .list-row')
-    .nth(0)
-    .getByRole('link', { name: 'Microsoft' })
-    .click()
-  await syncLV(page)
-  await expect(coverVideo).toHaveAttribute('data-asset-id', videoId, { timeout: 20000 })
-  await expect(page.locator('[id$="-sortable-gallery-objects"] .gallery-object')).toHaveCount(4, {
-    timeout: 20000,
-  })
 
   // Upload the cover file through the same field intake.
   const coverFile = page.locator('#project_cover_file-media')
@@ -306,7 +237,8 @@ test('creates project', async ({ page }, testInfo) => {
   const fileId = await coverFile.getAttribute('data-asset-id')
 
   // Save + reopen — EVERY entry-field asset must persist together: file,
-  // video, listing image and the 4 gallery objects.
+  // video, listing image and the 4 gallery objects, the uploaded gallery
+  // video as a video_id gallery object.
   await page.getByTestId('submit').click()
   await expect(page).toHaveURL('/admin/projects/projects')
   await syncLV(page)

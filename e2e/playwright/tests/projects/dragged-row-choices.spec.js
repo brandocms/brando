@@ -45,9 +45,11 @@ async function openClient(page, slug) {
   })
   expect(response.ok(), await response.text()).toBe(true)
   const { id } = await response.json()
-  await page.goto(`/admin/projects/clients/update/${id}/radio-status`)
+  const url = `/admin/projects/clients/update/${id}/radio-status`
+  await page.goto(url)
   await syncLV(page)
   await expectRows(page, [['First', 'Draft'], ['Second', 'Draft'], ['Third', 'Published']])
+  return url
 }
 
 test('a dragged row and the rows it passes show their choice, while held and after the drop', async ({ page }) => {
@@ -72,11 +74,15 @@ test('a dragged row and the rows it passes show their choice, while held and aft
   await expectRows(page, [['First', 'Draft'], ['Second', 'Draft'], ['Third', 'Published']])
 })
 
-test('dragged rows show their choice after a failed save', async ({ page }) => {
-  await openClient(page, 'dragged-choices-failed-save')
+test('dragged rows show their choice after a failed save, and a save keeps them', async ({ page }) => {
+  const url = await openClient(page, 'dragged-choices-failed-save')
+  const saveState = page.locator('.draft-save-state').first()
+  await expect(saveState).toHaveAttribute('data-state', 'clean')
 
   await drag(page, rows, 2, 1)
   await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
+  // The drag alone marks the form changed
+  await expect(saveState).toHaveAttribute('data-state', 'dirty')
 
   // The name is required
   await page.getByLabel('Name', { exact: true }).fill('')
@@ -87,6 +93,16 @@ test('dragged rows show their choice after a failed save', async ({ page }) => {
   await alert.getByRole('button', { name: 'OK', exact: true }).click()
   await expect(alert).toBeHidden()
 
+  await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
+
+  // This form saves in place
+  await page.getByLabel('Name', { exact: true }).fill('Dragged choices')
+  await syncLV(page)
+  await page.getByTestId('submit').click()
+  await expect(saveState).toHaveAttribute('data-state', 'clean', { timeout: 15000 })
+
+  await page.goto(url)
+  await syncLV(page)
   await expectRows(page, [['First', 'Draft'], ['Third', 'Published'], ['Second', 'Draft']])
 })
 

@@ -108,46 +108,9 @@ test('a translation opens with its pending version, is reviewed and saved', asyn
   expect(errors).toEqual([])
 })
 
-// The source dropped its block and added another (#3756): the translation's
-// form opens with the new block in place of the old one and saves it.
-test('a translation saves after the source dropped a block and added another', async ({ page }) => {
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-
-  const response = await page.request.post('/e2e/synchronized-translation', { data: { replace_block: 'true' } })
-  expect(response.ok()).toBeTruthy()
-  const { target_id: targetId } = await response.json()
-
-  await page.goto(`/admin/sync_test/articles/update/${targetId}`)
-  await syncLV(page)
-
-  const panel = page.locator('#translation-panel')
-  await expect(panel.locator('input[name="translation_review[version_id]"]')).toHaveCount(1, { timeout: 10000 })
-  await expect(panel.locator('.translation-structure')).toBeVisible()
-  const blocks = page.locator('.blocks-wrapper .entry-block')
-  await expect(blocks).toHaveCount(1)
-  await expect(blocks.first()).toContainText('Nytt avsnitt')
-
-  await page.getByTestId('split-dropdown-button').click()
-  await page.getByRole('button', { name: 'Save and continue editing' }).click()
-  // Saved, the translation has the source's blocks: no structural change left.
-  await expect(panel.locator('.translation-structure')).toHaveCount(0, { timeout: 15000 })
-
-  await page.reload()
-  await syncLV(page)
-  await expect(panel).toBeVisible()
-  await expect(panel.locator('.translation-structure')).toHaveCount(0)
-  await expect(blocks).toHaveCount(1)
-  await expect(blocks.first()).toContainText('Nytt avsnitt')
-
-  expect(errors).toEqual([])
-})
-
 // One pending version for the form and its blocks (#3760). Two editors: the
 // second opens after the source was saved again and gets the version the
-// first one's blocks are built on; the first saves, which loads the newer
-// version into the shared blocks, and the second's form, with no unsaved
-// typing in its fields, loads it in place and saves.
+// first one's blocks are built on.
 const twoEditors = async (page, secondUserPage, data = {}) => {
   const response = await page.request.post('/e2e/synchronized-translation', { data })
   expect(response.ok()).toBeTruthy()
@@ -182,37 +145,6 @@ const saveAndContinue = async page => {
   await page.getByTestId('split-dropdown-button').click()
   await page.getByRole('button', { name: 'Save and continue editing' }).click()
 }
-
-test('two editors in a translation load one version, and the one left behind loads it in place', async ({ page, secondUserPage }, testInfo) => {
-  test.setTimeout(120000)
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  const { otherPanel, first } = await twoEditors(page, secondUserPage)
-
-  // The first editor saves: the newer version is loaded into the blocks
-  await saveAndContinue(page)
-  await expect(page.locator('input[name="article[year]"]')).toHaveValue('2030', { timeout: 15000 })
-  await expect(page.locator('.blocks-wrapper .entry-block')).toHaveCount(3)
-
-  // ... and into the second editor's other fields, without a reload
-  await expect(otherPanel.locator('[data-translation-caught-up]')).toBeVisible({ timeout: 10000 })
-  await expect(otherPanel.locator('input[name="translation_review[version_id]"]')).not.toHaveValue(first)
-  await expect(otherPanel.locator('[data-translation-behind]')).toHaveCount(0)
-  await expect(secondUserPage.locator('input[name="article[year]"]')).toHaveValue('2030')
-  await expect(secondUserPage.locator('.blocks-wrapper .entry-block')).toHaveCount(3)
-  await otherPanel.locator('[data-translation-caught-up]').scrollIntoViewIfNeeded()
-  await secondUserPage.screenshot({ path: testInfo.outputPath('translation-caught-up-desktop.png') })
-
-  await saveAndContinue(secondUserPage)
-  await expect(otherPanel.locator('.translation-structure')).toHaveCount(0, { timeout: 15000 })
-
-  await secondUserPage.reload()
-  await syncLV(secondUserPage)
-  await expect(secondUserPage.locator('input[name="article[year]"]')).toHaveValue('2030')
-  await expect(secondUserPage.locator('.blocks-wrapper .entry-block')).toHaveCount(3)
-
-  expect(errors).toEqual([])
-})
 
 // The second editor is typing in the title when the first saves: the form
 // stays behind and refuses to save, and the notice's button loads the

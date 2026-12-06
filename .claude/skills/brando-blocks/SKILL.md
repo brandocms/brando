@@ -81,8 +81,8 @@ Use the kind its widget submits as: plain (`""` when nil), `{:radio, f}`,
 `{:checkbox, f}` (`Input.toggle`) or `{:override, f}`
 (`Input.override_toggle_group`). Hidden-only config that is a list or a nested
 form belongs in the block body, not the slot.
-`e2e/playwright/tests/blocks/block-ref-config-carried.spec.js` compares what
-each ref type submits with its config closed and open; add new ref types there.
+`test/brando_admin/live/block_config_persistence_test.exs` compares what each
+ref type posts with its config closed and open; add new ref types there.
 
 ### Villain (Rendering & Block Types)
 | File | Description |
