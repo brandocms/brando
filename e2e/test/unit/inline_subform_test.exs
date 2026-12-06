@@ -54,6 +54,7 @@ defmodule E2eProjectWeb.InlineSubformTest do
 
   defp row(key), do: ~s(.subform--table [data-row-key="#{key}"])
 
+  @tag :capture_log
   test "entries are inserted between rows, removed, and saved in the order shown", %{conn: conn} do
     {conn, _user} = log_in_as(conn, role: :superuser)
 
