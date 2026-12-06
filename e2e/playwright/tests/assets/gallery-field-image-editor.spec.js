@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
+import { seededMedia } from '../../test-support/seededMedia'
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', {
@@ -35,23 +36,16 @@ test('save as new copy in a gallery field replaces the edited image', async ({ p
     status: 'published',
     language: 'en',
   })
-  const path = `/admin/projects/projects/update/${project.id}`
-  await page.goto(path)
+  await seededMedia(page, 'gallery', 'gallery:E2eProject.Projects.Project:project_gallery', ['image.jpg', 'image2.jpg'], {
+    schema: 'E2eProject.Projects.Project',
+    id: project.id,
+  })
+  await page.goto(`/admin/projects/projects/update/${project.id}`)
   await syncLV(page)
 
   const gallery = page.locator('.gallery-input')
   const objects = gallery.locator('.gallery-object')
-  const chooser = page.waitForEvent('filechooser')
-  await gallery.getByRole('button', { name: 'Upload', exact: true }).click()
-  await (await chooser).setFiles(['./fixtures/image.jpg', './fixtures/image2.jpg'])
-  await expect(objects).toHaveCount(2, { timeout: 30000 })
-  await expect(objects.locator('img')).toHaveCount(2, { timeout: 30000 })
-  await syncLV(page)
-
-  await page.getByTestId('submit').click()
-  await expect(page).toHaveURL(/\/projects\/projects$/, { timeout: 30000 })
-  await page.goto(path)
-  await syncLV(page)
+  await expect(objects.locator('img')).toHaveCount(2)
 
   const saved = (await mediaState(page, project.id)).entry.project_gallery.gallery_objects
   expect(saved).toHaveLength(2)

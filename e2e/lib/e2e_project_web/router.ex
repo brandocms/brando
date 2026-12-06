@@ -59,7 +59,6 @@ defmodule E2eProjectWeb.Router do
       post "/video-quality-fixtures", E2EFixtureController, :video_quality
       post "/synchronized-translation", E2EFixtureController, :synchronized_translation
       post "/synchronized-translation-refs", E2EFixtureController, :synchronized_translation_refs
-      post "/dashboard-access/:mode", E2EFixtureController, :dashboard_access
       post "/authorization-sites/:action", E2EAuthorizationController, :run
       post "/webhook-receiver/:inbox", E2EWebhookReceiverController, :receive_delivery
       get "/webhook-receiver/:inbox", E2EWebhookReceiverController, :list
@@ -74,6 +73,7 @@ defmodule E2eProjectWeb.Router do
       post "/bunny/tus", E2EFakeBunnyTusController, :create
       get "/bunny/tus/:id", E2EFakeBunnyTusController, :show
       patch "/bunny/tus/:id", E2EFakeBunnyTusController, :update
+      post "/seeded-media", E2EFixtureController, :seeded_media
     end
   end
 

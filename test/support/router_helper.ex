@@ -722,6 +722,25 @@ defmodule BrandoIntegrationAdmin.UndeclaredSettingsLive do
   def render(assigns), do: ~H"<p>Undeclared settings</p>"
 end
 
+# The dashboard as `mix brando.install` generates it
+defmodule BrandoIntegrationAdmin.DashboardLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Listing, schema: nil
+
+  def render(assigns) do
+    assigns = assign_new(assigns, :authorization, fn -> nil end)
+
+    ~H"""
+    <.live_component
+      module={BrandoAdmin.Components.Dashboard}
+      id="admin-dashboard"
+      current_user={@current_user}
+      authorization={@authorization}
+    />
+    """
+  end
+end
+
 defmodule BrandoIntegrationWeb.Router do
   @moduledoc false
   use Phoenix.Router
@@ -820,6 +839,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/rich-notes/update/:entry_id/plain", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :plain
     live "/config/shop", BrandoIntegrationAdmin.ShopSettingsLive
     live "/config/undeclared", BrandoIntegrationAdmin.UndeclaredSettingsLive
+    live "/dashboard", BrandoIntegrationAdmin.DashboardLive
   end
 
   form_routes()

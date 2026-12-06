@@ -75,6 +75,30 @@ defmodule BrandoAdmin.ActivityLiveTest do
     assert render(element(view, "#activity-comparison")) =~ "Example Hotel Oslo"
   end
 
+  test "an entry's history drawer lists its saves and compares a change with the revision before it", %{
+    conn: conn,
+    current_user: user
+  } do
+    page = create_page(user, "Activity base")
+    {:ok, _} = Pages.update_page(page.id, %{title: "Activity renamed"}, user)
+
+    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
+    view |> element(".form-tool-revisions") |> render_click()
+
+    drawer = "#page_form-revisions-drawer"
+    html = await_selector(view, "#{drawer} .activity-timeline li")
+    assert has_element?(view, ~s(#{drawer}-tab-activity[aria-selected="true"]))
+    actions = html |> LazyHTML.from_document() |> LazyHTML.query("#{drawer} .activity-timeline li .activity-action")
+    assert Enum.map(actions, &LazyHTML.text/1) == ["Updated", "Created"]
+
+    view |> element("#{drawer} .activity-timeline button.activity-compare-link") |> render_click()
+    assert has_element?(view, "#{drawer} .activity-compare", "Activity base")
+    assert has_element?(view, "#{drawer} .activity-compare", "Activity renamed")
+
+    view |> element("#{drawer} button[phx-click=close_compare]") |> render_click()
+    assert has_element?(view, "#{drawer} .activity-timeline")
+  end
+
   test "a scheduled revision not published because the entry was in the trash says so", %{
     conn: conn,
     current_user: user

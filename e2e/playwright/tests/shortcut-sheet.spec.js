@@ -50,10 +50,13 @@ test('the sheet closed and reopened at once, without motion, stays open', async 
   await expect(page.locator('#shortcut-sheet-title')).toBeFocused()
 })
 
-test('? typed in a text field is text', async ({ page }) => {
+// Single keys on a listing: typed into its filter they are text, and outside
+// it they focus the filter, open a new entry and go to other screens.
+test('single keys type in a text field, and outside it focus the filter, create and go to', async ({ page }) => {
   await page.goto('/admin/projects/projects')
   await syncLV(page)
 
+  // ? typed in a text field is text
   const filter = page.locator('.filter input[type="text"]').first()
   await filter.click()
   await filter.press('?')
@@ -65,12 +68,21 @@ test('? typed in a text field is text', async ({ page }) => {
   await filter.pressSequentially('gd')
   await expect(filter).toHaveValue('gd')
   await expect(page).toHaveURL(/\/admin\/projects\/projects/)
-})
+  await filter.fill('')
+  await filter.blur()
 
-test('g then d goes to the dashboard, g then s to search', async ({ page }) => {
-  await page.goto('/admin/projects/projects')
+  // f focuses the listing's filter, c opens a new entry
+  await page.keyboard.press('f')
+  await expect(filter).toBeFocused()
+  await filter.blur()
+
+  await page.keyboard.press('c')
+  await expect(page).toHaveURL(/\/admin\/projects\/projects\/create$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/admin\/projects\/projects$/)
   await syncLV(page)
 
+  // g then d goes to the dashboard, g then s to search
   await page.keyboard.press('g')
   await page.keyboard.press('d')
   await expect(page).toHaveURL(/\/admin$/)
@@ -79,18 +91,6 @@ test('g then d goes to the dashboard, g then s to search', async ({ page }) => {
   await page.keyboard.press('g')
   await page.keyboard.press('s')
   await expect(page).toHaveURL(/\/admin\/search$/)
-})
-
-test('c on a listing opens a new entry, f focuses its filter', async ({ page }) => {
-  await page.goto('/admin/projects/projects')
-  await syncLV(page)
-
-  await page.keyboard.press('f')
-  await expect(page.locator('.filter input[type="text"]').first()).toBeFocused()
-  await page.locator('.filter input[type="text"]').first().blur()
-
-  await page.keyboard.press('c')
-  await expect(page).toHaveURL(/\/admin\/projects\/projects\/create$/)
 })
 
 test('the command palette and the user menu open the sheet', async ({ page }) => {

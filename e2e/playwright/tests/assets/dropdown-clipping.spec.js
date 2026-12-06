@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
+import { seededMedia } from '../../test-support/seededMedia'
 
 // Visibility/bounding boxes alone pass for menus clipped by overflow: clip.
 // Check the actual hit targets at both edges of every action as well.
@@ -21,22 +22,23 @@ async function expectUnclipped(menu) {
   }).toPass()
 }
 
-for (const [type, module, file] of [
-  ['image', 'Single Image with Caption', 'image.jpg'],
-  ['video', 'Video Player', 'video.mp4'],
-  ['file', 'Media attachment', 'test.pdf'],
-]) {
-  test(`${type} ref replacement escapes clipping and works at desktop and mobile widths`, async ({ page }, testInfo) => {
-    test.setTimeout(120000)
+// One page with an image, a video and a file block, each given its asset
+// through the block's own upload.
+test('image, video and file ref replacement escapes clipping and works at desktop and mobile widths', async ({ page }, testInfo) => {
+  test.setTimeout(180000)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  expect((await page.request.post('/e2e/setup_fixtures/media-upload')).ok()).toBe(true)
+  await page.goto('/admin/pages/create')
+  await syncLV(page)
+  await page.getByLabel('Title', { exact: true }).fill('Ref dropdowns')
+
+  for (const [type, module, file] of [
+    ['image', 'Single Image with Caption', 'image.jpg'],
+    ['video', 'Video Player', 'video.mp4'],
+    ['file', 'Media attachment', 'test.pdf'],
+  ]) {
     await page.setViewportSize({ width: 1440, height: 1000 })
-    if (type === 'file') {
-      const response = await page.request.post('/e2e/setup_fixtures/media-upload')
-      expect(response.ok()).toBe(true)
-    }
-    await page.goto('/admin/pages/create')
-    await syncLV(page)
-    await page.getByLabel('Title', { exact: true }).fill(`${type} dropdown`)
-    await page.getByRole('button', { name: 'Add block', exact: true }).click()
+    await page.getByRole('button', { name: 'Add block', exact: true }).last().click()
     await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
     await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
     await page.getByRole('button', { name: module, exact: true }).click()
@@ -88,17 +90,19 @@ for (const [type, module, file] of [
       await expect(modalMenu).not.toBeVisible()
       await expect(modal).toBeVisible()
       await expect(modalTrigger).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(modal).not.toBeVisible()
     }
-  })
-}
+  }
+})
 
 test('image drawer menus follow scrolling, flip at the viewport edge and dismiss independently', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
+  await seededMedia(page, 'image', 'image:E2eProject.Projects.Project:listing_image', ['image.jpg'], { schema: 'E2eProject.Projects.Project', id: 3 })
   await page.goto('/admin/projects/projects/update/3')
   await syncLV(page)
   const field = page.locator('#project_listing_image-media')
-  await field.locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-  await expect(field.locator('img')).toBeVisible({ timeout: 30000 })
+  await expect(field.locator('img')).toBeVisible()
   await field.getByRole('button', { name: 'Configure', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: 'Image details', exact: true })
   const replace = drawer.getByRole('button', { name: 'Replace', exact: true })

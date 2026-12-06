@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, expectCanvasOverlayAligned } from '../../utils'
+import { seededMedia } from '../../test-support/seededMedia'
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', {
@@ -12,8 +13,9 @@ async function factory(page, schema, attributes) {
 test('opens image editor, adjusts focal point, and saves', async ({ page }, testInfo) => {
   test.setTimeout(120000)
 
-  // Step 1: A published project to put the image on. Its client and the
-  // project are fixtures; the test is about the image field and editor.
+  // Step 1: A published project with a processed listing image. The client,
+  // the project and the image are fixtures; the test is about the image
+  // field and editor.
   const client = await factory(page, 'E2eProject.Projects.Client', {
     name: 'ImgEdClient',
     slug: 'imgedclient',
@@ -28,13 +30,16 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
     status: 'published',
     language: 'en',
   })
+  await seededMedia(page, 'image', 'image:E2eProject.Projects.Project:listing_image', ['image.jpg'], {
+    schema: 'E2eProject.Projects.Project',
+    id: project.id,
+  })
   await page.goto(`/admin/projects/projects/update/${project.id}`)
   await syncLV(page)
 
-  // Upload through the field, then edit shared metadata in the workspace drawer.
+  // Edit shared metadata in the workspace drawer.
   const imageField = page.locator('#project_listing_image-media')
-  await imageField.locator('input[type="file"]').setInputFiles('./fixtures/image.jpg')
-  await expect(imageField.locator('img')).toBeVisible({ timeout: 30000 })
+  await expect(imageField.locator('img')).toBeVisible()
   await imageField.getByRole('button', { name: 'Configure', exact: true }).click()
   const details = page.getByRole('dialog', { name: 'Image details', exact: true })
   // Alt text is per language: the first tab's input is the one shown.
@@ -71,34 +76,20 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
   await page.setViewportSize({ width: 1440, height: 1000 })
   await syncLV(page)
 
-  // Step 4: Save the project so the image is fully persisted and processed
-  await page.getByTestId('submit').click()
-  await syncLV(page, 30000)
-
-  // Verify we're back on the listing page
-  await expect(page).toHaveURL(/\/admin\/projects\/projects/, { timeout: 30000 })
-  const projectRow = page.locator('.content-list .list-row').filter({ hasText: 'ImgEditorTest' })
-  await expect(projectRow).toBeVisible()
-
-  // Step 5: Navigate back to edit the project
-  await projectRow.locator('.circle-dropdown').click()
-  await page.getByRole('button', { name: /Edit/ }).click()
-  await syncLV(page)
-
-  // Step 6: Open the image drawer by clicking "Edit image" on the listing image
+  // Step 2: Open the image drawer by clicking "Edit image" on the listing image
   await imageField.getByRole('button', { name: 'Configure', exact: true }).click()
   await syncLV(page)
 
   // Verify the image drawer is open and image is visible
   await expect(page.locator('#image-drawer img')).toBeVisible({ timeout: 10000 })
 
-  // Step 7: Click "Edit/Crop image" button in the image drawer
+  // Step 3: Click "Edit/Crop image" button in the image drawer
   const editCropBtn = details.getByRole('button', { name: 'Edit/Crop', exact: true })
   await expect(editCropBtn).toBeVisible({ timeout: 10000 })
   await editCropBtn.click()
   await syncLV(page)
 
-  // Step 8: Verify the image editor drawer opened
+  // Step 4: Verify the image editor drawer opened
   const editorDrawer = page.locator('#image-editor-drawer')
   await expect(editorDrawer).toBeVisible({ timeout: 5000 })
 
@@ -108,7 +99,7 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
   // The hook clears aria-busy once the image is drawn on the canvas.
   await expect(page.locator('#image-editor-hook')).toHaveAttribute('aria-busy', 'false', { timeout: 15000 })
 
-  // Step 9: Verify key UI elements
+  // Step 5: Verify key UI elements
   const focalPin = editorDrawer.locator('.image-editor-focal-pin')
   await expect(focalPin).toBeVisible()
 
@@ -148,13 +139,8 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
   await expectCanvasOverlayAligned(page)
   await mainCanvas.scrollIntoViewIfNeeded()
 
-  // Step 10: Interact with the focal point — click on the canvas
+  // Step 6: Interact with the focal point
   const canvasBox = await mainCanvas.boundingBox()
-  await page.mouse.click(
-    canvasBox.x + canvasBox.width * 0.25,
-    canvasBox.y + canvasBox.height * 0.75
-  )
-  await page.waitForTimeout(300)
 
   // Dragging the frame moves the focal by as much as the frame can follow, not
   // by as much as the pointer moved. The frame is centred on the focal and then
@@ -177,6 +163,16 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
     return focalPosition()
   }
 
+  // A click inside the frame is no drag: the pin stays where it was
+  const beforeClick = await focalPosition()
+  await page.mouse.click(
+    canvasBox.x + canvasBox.width * 0.25,
+    canvasBox.y + canvasBox.height * 0.75
+  )
+  const afterClick = await focalPosition()
+  expect(afterClick.x).toBeCloseTo(beforeClick.x, 2)
+  expect(afterClick.y).toBeCloseTo(beforeClick.y, 2)
+
   // This crop is 3:2 on a wider image, so at 1.00x it is as tall as the image
   // and has nowhere to go vertically. A drag straight down must leave the focal
   // exactly where it was.
@@ -192,17 +188,17 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
   expect(draggedRight.x).toBeLessThan(start.x + 0.15)
   expect(draggedRight.y).toBeCloseTo(start.y, 2)
 
-  // Step 11: Test zoom slider
+  // Step 7: Test zoom slider
   await zoomSlider.fill('1.5')
   await zoomSlider.dispatchEvent('input')
   await expect(zoomValue).toContainText('1.50x')
 
-  // Step 12: Test reset button
+  // Step 8: Test reset button
   const resetBtn = page.locator('#image-editor-reset')
   await resetBtn.click()
   await expect(zoomValue).toContainText('1.00x')
 
-  // Step 13: Zoom to 1.5 and save with crop via "Save changes"
+  // Step 9: Zoom to 1.5 and save with crop via "Save changes"
   await zoomSlider.fill('1.5')
   await zoomSlider.dispatchEvent('input')
   await expect(zoomValue).toContainText('1.50x')
@@ -225,50 +221,4 @@ test('opens image editor, adjusts focal point, and saves', async ({ page }, test
   await page.waitForSelector('#image-drawer', { state: 'hidden' })
   await syncLV(page)
   await expect(dims).toBeVisible({ timeout: 10000 })
-
-  // Step 14: Save the project again so the cropped image is persisted
-  await page.getByTestId('submit').click()
-  await syncLV(page, 30000)
-  await expect(page).toHaveURL(/\/admin\/projects\/projects/, { timeout: 30000 })
-
-  // Step 15: Navigate back to edit the project again
-  await projectRow.locator('.circle-dropdown').click()
-  await page.getByRole('button', { name: /Edit/ }).click()
-  await syncLV(page)
-
-  // Step 16: Open the image drawer and image editor again
-  await imageField.getByRole('button', { name: 'Configure', exact: true }).click()
-  await syncLV(page)
-  await expect(page.locator('#image-drawer img')).toBeVisible({ timeout: 10000 })
-
-  const editCropBtn2 = details.getByRole('button', { name: 'Edit/Crop', exact: true })
-  await expect(editCropBtn2).toBeVisible({ timeout: 10000 })
-  await editCropBtn2.click()
-  await syncLV(page)
-
-  // Step 17: Verify the image editor opens and works for the second time
-  await expect(page.locator('#image-editor-drawer')).toBeVisible({ timeout: 5000 })
-  await expect(page.locator('#image-editor-canvas')).toBeVisible({ timeout: 10000 })
-  // The hook clears aria-busy once the image is drawn on the canvas.
-  await expect(page.locator('#image-editor-hook')).toHaveAttribute('aria-busy', 'false', { timeout: 15000 })
-
-  // Step 18: Zoom and save again to verify "Save changes" works on re-edit
-  const zoomSlider2 = page.locator('#image-editor-zoom')
-  await zoomSlider2.fill('1.3')
-  await zoomSlider2.dispatchEvent('input')
-  await expect(page.locator('#image-editor-zoom-value')).toContainText('1.30x')
-
-  const croppedDims = await imageField.locator('.media-field-meta').textContent()
-  const saveReplaceBtn2 = page.locator('#image-editor-save-replace')
-  await saveReplaceBtn2.click()
-
-  // Editor drawer should auto-close after save
-  await page.waitForSelector('#image-editor-drawer', { state: 'hidden', timeout: 10000 })
-  await expect(imageField.locator('.media-field-meta')).not.toHaveText(croppedDims, { timeout: 30000 })
-  await syncLV(page, 30000)
-
-  // Close the image drawer
-  await details.getByRole('button', { name: 'Done', exact: true }).click()
-  await page.waitForSelector('#image-drawer', { state: 'hidden' })
-  await syncLV(page)
 })

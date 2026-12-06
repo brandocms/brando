@@ -7,6 +7,8 @@ defmodule BrandoAdmin.VideoListLiveTest do
 
   alias Brando.Factory
   alias Brando.Videos
+  alias Brando.Videos.Video
+  alias BrandoAdmin.Images.FolderBrowser
 
   test "a video is renamed in place, played in a dialog, and shows where it is used", %{conn: conn} do
     video = Factory.insert(:video, title: nil)
@@ -181,5 +183,87 @@ defmodule BrandoAdmin.VideoListLiveTest do
 
     assert has_element?(view, "#list-row-#{uploaded.id}")
     refute has_element?(view, "#list-row-#{other.id}")
+  end
+
+  test "rows show a video's size, length and source without its query, and follow the folder in view", %{conn: conn} do
+    {:ok, cfg} = Videos.get_config_for(%{config_target: "default"})
+    scope = FolderBrowser.scope_for(cfg.upload_path)
+    {:ok, _} = FolderBrowser.create_folder("Campaigns", scope)
+    folder_id = FolderBrowser.folder_id_for("Campaigns", scope)
+
+    insert = fn title, folder_id ->
+      Brando.Repo.insert!(%Video{
+        title: title,
+        type: :external_file,
+        source_url: "https://example.com/Launch%20film.mp4?signature=private-query",
+        width: 1920,
+        height: 1080,
+        duration: "00:31",
+        config_target: "default",
+        folder_id: folder_id
+      })
+    end
+
+    launch = insert.("Launch%20film.mp4", nil)
+    tour = insert.("Studio tour", nil)
+    campaign = insert.("Campaign film", folder_id)
+
+    {:ok, view, html} = live(conn, "/admin/assets/videos")
+    launch_row = "#list-row-#{launch.id}"
+    assert has_element?(view, ~s(#{launch_row} input[name="title"][value="Launch film.mp4"]))
+    assert has_element?(view, "#{launch_row} a", "example.com/Launch film.mp4")
+    assert has_element?(view, launch_row, "1920 × 1080")
+    assert has_element?(view, launch_row, "00:31")
+    refute html =~ "private-query"
+    assert has_element?(view, "#list-row-#{tour.id}")
+    refute has_element?(view, "#list-row-#{campaign.id}")
+    assert has_element?(view, ".image-picker-main-actions > span", "2 videos")
+
+    {:ok, view, _html} = live(conn, "/admin/assets/videos?filter%3Apath=Studio+tour")
+    assert has_element?(view, "#list-row-#{tour.id}")
+    refute has_element?(view, launch_row)
+
+    {:ok, view, _html} = live(conn, "/admin/assets/videos")
+    view |> element(".folder-row", "Campaigns") |> render_click()
+    assert_patch(view) =~ "folder_id=#{folder_id}"
+    assert has_element?(view, ~s(#list-row-#{campaign.id} input[name="title"][value="Campaign film"]))
+    refute has_element?(view, launch_row)
+    assert has_element?(view, ".image-picker-main-actions > span", "1 video")
+  end
+
+  test "the Not in use filter offers to delete every unused video in the folder, after a confirmation", %{conn: conn} do
+    {:ok, cfg} = Videos.get_config_for(%{config_target: "default"})
+    folder_id = FolderBrowser.folder_id_for("Sweep", FolderBrowser.scope_for(cfg.upload_path))
+
+    [used, unused] =
+      for title <- ["Spring film", "Old showreel"], do: Factory.insert(:video, title: title, folder_id: folder_id)
+
+    page = Factory.insert(:page, title: "Spring campaign")
+    Brando.Content.create_identifier(Brando.Pages.Page, page)
+
+    block =
+      Brando.Repo.insert!(%Brando.Content.Block{
+        type: :module,
+        source: "Elixir.Brando.Pages.Page.Blocks",
+        uid: Brando.Utils.generate_uid()
+      })
+
+    Brando.Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+    Factory.insert(:ref, block_id: block.id, video_id: used.id)
+
+    {:ok, view, _html} = live(conn, "/admin/assets/videos?filter:folder_id=#{folder_id}&filter:unused=true")
+    refute has_element?(view, "button[phx-click=sweep_open]")
+    assert has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "#list-row-#{used.id}")
+
+    # The browser asks first, in a destructive dialog, and a cancel sends
+    # nothing (assets/image-picker-delete-cancel.spec.js cancels one)
+    delete = "[phx-click=delete_unused][data-confirm]:not([data-confirm=''])[data-confirm-destructive][data-confirm-ok]"
+    view |> element(delete) |> render_click()
+    render_async(view)
+    assert Brando.Repo.get!(Video, unused.id).deleted_at
+    refute Brando.Repo.get!(Video, used.id).deleted_at
+    refute has_element?(view, "#list-row-#{unused.id}")
+    refute has_element?(view, "button[phx-click=delete_unused]")
   end
 end
