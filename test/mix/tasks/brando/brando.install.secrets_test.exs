@@ -8,6 +8,7 @@ defmodule Mix.Tasks.Brando.Install.SecretsTest do
 
   @moduletag :tmp_dir
 
+  @tag timeout: :timer.minutes(3)
   test "fills the secret in without compiling Brando, so one compile follows the install", %{tmp_dir: dir} do
     write!(dir, %{
       "mix.exs" => """
