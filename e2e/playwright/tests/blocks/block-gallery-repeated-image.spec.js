@@ -2,8 +2,8 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 
 // A gallery block may hold one image twice (imported content, a script reusing
-// one upload). The editor must open it, and each placement is its own object
-// with its own caption and alt text (#3617).
+// one upload). Each placement is its own object (#3617); that its caption and
+// alt text are saved for it alone is in `gallery_block_repeated_media_test.exs`.
 test.describe('Gallery block with a repeated image', () => {
   const openRepeatedGallery = async page => {
     await page.goto('/admin/pages')
@@ -24,7 +24,9 @@ test.describe('Gallery block with a repeated image', () => {
     await expect(list).toHaveAttribute('aria-pressed', 'true')
   }
 
-  test('opens, and each placement keeps its own caption and alt text', async ({ page }) => {
+  // The alt text popover's textarea is one line: Enter saves it
+  // (`GalleryTextEditor`), on the placement it was opened from
+  test('alt text typed for one placement and saved with Enter shows on that placement', async ({ page }) => {
     await page.request.post('/e2e/setup_fixtures/gallery-repeated-image')
     await openRepeatedGallery(page)
 
@@ -32,7 +34,6 @@ test.describe('Gallery block with a repeated image', () => {
     const objects = gallery.locator('.gallery-object')
     await expect(objects).toHaveCount(2)
 
-    // Alt text for the second placement only
     await objects.nth(1).getByRole('button', { name: 'No alt text' }).click()
     const alt = gallery.locator('textarea.gallery-text-editor-input')
     await expect(alt).toBeFocused()
@@ -43,18 +44,6 @@ test.describe('Gallery block with a repeated image', () => {
     await expect(objects.nth(0).getByRole('button', { name: 'No alt text' })).toBeVisible()
 
     await showList(gallery)
-    await expect(gallery.locator('.gallery-block-list-title')).toHaveText(['First placement', 'Second placement'])
-    await expect(objects.nth(0).locator('.gallery-block-list-alt')).toHaveClass(/is-missing/)
-    await expect(objects.nth(1).locator('.gallery-block-list-alt')).toContainText('Second placement alt')
-
-    // Saved and opened again, each placement still has its own
-    await page.getByRole('button', { name: /^Save and close (⇧⌘S|Ctrl\+Shift\+S)$/ }).click()
-    await expect(page).toHaveURL(/\/admin\/pages$/)
-    await openRepeatedGallery(page)
-
-    await expect(objects).toHaveCount(2)
-    await showList(gallery)
-    await expect(gallery.locator('.gallery-block-list-title')).toHaveText(['First placement', 'Second placement'])
     await expect(objects.nth(0).locator('.gallery-block-list-alt')).toHaveClass(/is-missing/)
     await expect(objects.nth(1).locator('.gallery-block-list-alt')).toContainText('Second placement alt')
   })

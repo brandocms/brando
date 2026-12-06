@@ -79,6 +79,48 @@ defmodule BrandoAdmin.GalleryBlockRepeatedMediaTest do
     assert tile_captions(html) == ["First caption", "Second caption"]
   end
 
+  # The popover's Save pushes its `data-params` and the text
+  # (`GalleryTextEditor`); the hook's own keys are gallery-caption-typing.spec.js's
+  test "alt text given to one placement is saved for that placement only", c do
+    view = open(c)
+    view |> element(".gallery-object:nth-of-type(2) .gallery-tile-icon[phx-click*=alt]") |> render_click()
+
+    [params] = view |> render() |> Floki.parse_document!() |> Floki.attribute(".gallery-text-editor", "data-params")
+    [save] = view |> render() |> Floki.parse_document!() |> Floki.attribute(".gallery-text-editor", "data-save-event")
+
+    view
+    |> with_target(cid_of(view, ".gallery-text-editor"))
+    |> render_hook(save, params |> Jason.decode!() |> Map.put("value", "Second placement alt"))
+
+    refute has_element?(view, ".gallery-text-editor")
+    assert alt_states(render(view)) == ["is-missing", "is-set"]
+
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+    assert_redirect(view, 3_000)
+
+    html = render(open(c))
+    assert alt_states(html) == ["is-missing", "is-set"]
+
+    %{data: %{data: %{gallery_object_overrides: overrides}}} = Repo.get_by!(Ref, block_id: c.block.id, name: "gallery")
+    assert [%{placement: 1, alt: "Second placement alt"}] = Enum.filter(overrides, & &1.alt)
+  end
+
+  defp open(c) do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    await_selector(view, ".gallery-object")
+    view
+  end
+
+  # Each placement's alt icon, set or missing
+  defp alt_states(html) do
+    html
+    |> Floki.parse_document!()
+    |> Floki.attribute(".gallery-object .gallery-tile-icon[phx-click*=alt]", "class")
+    |> Enum.map(&if("is-set" in String.split(&1), do: "is-set", else: "is-missing"))
+  end
+
   test "a caption stored for the image, before placements, shows on both", c do
     put_overrides(c.block, [caption(c.image, "Shared caption")])
 

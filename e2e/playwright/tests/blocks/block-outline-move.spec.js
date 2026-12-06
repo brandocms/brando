@@ -2,9 +2,9 @@ import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, awaitBlockShip } from '../../utils'
 
 // Moving a saved block from one container to another in the block outline.
-// Under its new container the block is saved as a new row, and it used to
-// carry only its unsaved changes there: it came back without its module,
-// vars and refs.
+// What the move saves (below, at the same index, into an earlier container)
+// is in `block_outline_move_test.exs`; this is where the drop lands, and that
+// the hook sends it.
 test.describe('Block outline: moving a block between containers', () => {
   test.setTimeout(90000)
   test.use({ viewport: { width: 1280, height: 2000 } })
@@ -36,8 +36,8 @@ test.describe('Block outline: moving a block between containers', () => {
   }
 
   // The Single Asset sits in container `from` (0 or 1) and moves to the
-  // other one, `position` relative to the Heading there.
-  const moveTest = async (page, title, uri, position, from = 0) => {
+  // other one: above the Heading there, or below it, at the list's end.
+  const moveTest = async (page, title, uri, position, from) => {
     const to = 1 - from
     await page.goto('/admin/pages/create')
     await syncLV(page)
@@ -65,8 +65,6 @@ test.describe('Block outline: moving a block between containers', () => {
     const movedUid = await children(containers(page).nth(from)).first().getAttribute('data-uid')
     const targetUid = await containers(page).nth(to).getAttribute('data-block-uid')
     const headingUid = await children(containers(page).nth(to)).first().getAttribute('data-uid')
-    // the drop has to land where the test says: dropped below the Heading,
-    // a drop meant for the same index would pass as an ordinary move
     const expectedOrder = position === 'above' ? [movedUid, headingUid] : [headingUid, movedUid]
     const targetOrder = () =>
       children(containers(page).nth(to)).evaluateAll(blocks => blocks.map(block => block.dataset.uid))
@@ -116,19 +114,10 @@ test.describe('Block outline: moving a block between containers', () => {
     await expect(moved.locator('.block-vars').getByLabel('String label')).toHaveValue('Kept across the move')
   }
 
-  test('a saved block moved below another container\'s block keeps its vars after saving', async ({ page }) => {
-    await moveTest(page, 'Outline Move Below', 'outline-move-below', 'below')
-  })
-
-  // The block lands at the index it left: the move is still a move.
-  test('a saved block moved to the same place in another container moves', async ({ page }) => {
-    await moveTest(page, 'Outline Move Above', 'outline-move-above', 'above')
-  })
-
-  // Roots are saved in order: the block's new row is written before its
-  // old one is deleted, under a uid that is unique.
-  test('a saved block moved into an earlier container saves', async ({ page }) => {
-    await moveTest(page, 'Outline Move Up', 'outline-move-up', 'below', 1)
+  // From index 0 of one container to index 0 of the other: the indexes
+  // match, and the drop is still a move.
+  test('a block dropped at the same index in another container moves there', async ({ page }) => {
+    await moveTest(page, 'Outline Move Same Index', 'outline-move-same-index', 'above', 0)
   })
 
   // Released over the row it fills at the end of the upper container: the

@@ -67,6 +67,28 @@ defmodule BrandoAdmin.VideoQualityTest do
     assert has_element?(view, ~s(select[name$="[refs][0][data][data][quality]"] option[value="hls"][selected]))
   end
 
+  test "the quality picked in a ref's settings is saved with the entry", %{current_user: user} = ctx do
+    {page, ref_uid} = page_with_video_ref(user, bunny(user, []), %{})
+    view = open_ref_config(ctx, page, ref_uid)
+    [form_id] = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^=entry_block_form-]", "id")
+    path = ["entry_block", "block", "refs", "0", "data", "data", "quality"]
+    assert view |> render() |> form_params("##{form_id}") |> get_in(path) == ""
+
+    params = view |> render() |> form_params("##{form_id}") |> put_in(path, "mp4_720") |> Map.put("_target", path)
+    view |> element("##{form_id}") |> render_change(params)
+    view |> element(~s(.btn--primary[phx-click*="close_block_config"])) |> render_click()
+
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+    assert_redirect(view, 3_000)
+
+    view = open_ref_config(ctx, page, ref_uid)
+    assert has_element?(view, ~s(select[name$="[refs][0][data][data][quality]"] option[value="mp4_720"][selected]))
+    assert %{data: %{data: %{quality: quality}}} = Repo.get_by!(Brando.Content.Ref, uid: ref_uid)
+    assert to_string(quality) == "mp4_720"
+  end
+
   test "a Mux video's ref offers the static renditions Mux has ready", %{current_user: user} = ctx do
     renditions =
       for {resolution, status} <- [{"highest", "ready"}, {"720p", "ready"}, {"1080p", "preparing"}, {"2160p", "ready"}],
