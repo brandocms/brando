@@ -5,6 +5,7 @@ defmodule Brando.WebhooksTest do
   alias Brando.Activity
   alias Brando.Factory
   alias Brando.Pages
+  alias Brando.Repo, as: BrandoRepo
   alias Brando.WebhookReceiver
   alias Brando.Webhooks
   alias Brando.Webhooks.Delivery
@@ -680,16 +681,16 @@ defmodule Brando.WebhooksTest do
         :ok = Brando.Environments.Schema.create(target)
 
         for table <- ["webhooks", "webhook_deliveries", "activity_events"] do
-          Repo.repo().query!(~s|CREATE TABLE "#{target}".#{table} (LIKE "#{source}".#{table} INCLUDING ALL)|)
-          Repo.repo().query!(~s|INSERT INTO "#{target}".#{table} SELECT * FROM "#{source}".#{table}|)
+          BrandoRepo.repo().query!(~s|CREATE TABLE "#{target}".#{table} (LIKE "#{source}".#{table} INCLUDING ALL)|)
+          BrandoRepo.repo().query!(~s|INSERT INTO "#{target}".#{table} SELECT * FROM "#{source}".#{table}|)
         end
 
         if broken?(source, target) do
-          Repo.repo().query!(
+          BrandoRepo.repo().query!(
             ~s|CREATE FUNCTION "#{target}".refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$|
           )
 
-          Repo.repo().query!(
+          BrandoRepo.repo().query!(
             ~s|CREATE TRIGGER refuse BEFORE UPDATE ON "#{target}".webhooks FOR EACH ROW EXECUTE FUNCTION "#{target}".refuse()|
           )
         end
@@ -755,7 +756,7 @@ defmodule Brando.WebhooksTest do
 
           {:ok, webhook} = Webhooks.pause(webhook, :failures, :system)
 
-          Repo.insert!(%Delivery{
+          BrandoRepo.insert!(%Delivery{
             webhook_id: webhook.id,
             delivery_id: Ecto.UUID.generate(),
             event: "entry.updated",
@@ -771,7 +772,7 @@ defmodule Brando.WebhooksTest do
 
     # The details of a webhook's Activity events in the current environment
     defp webhook_activity(id) do
-      Repo.all(
+      BrandoRepo.all(
         from(e in Brando.Activity.Event,
           where: e.schema == ^to_string(Webhook) and e.entry_id == ^id,
           select: e.details

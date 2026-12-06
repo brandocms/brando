@@ -1319,7 +1319,7 @@ defmodule E2EFixtureController do
     apply_proposal = fn page, title, origin, client ->
       op = %{
         "op" => "set_fields",
-        "target" => %{"content_type" => "Pages.Page", "id" => page.id},
+        "target" => %{"content_type" => "Brando.Pages.Page", "id" => page.id},
         "fields" => %{"title" => title}
       }
 
@@ -1387,7 +1387,7 @@ defmodule E2EFixtureController do
 
       op = %{
         "op" => "set_fields",
-        "target" => %{"content_type" => "Pages.Page", "id" => page.id},
+        "target" => %{"content_type" => "Brando.Pages.Page", "id" => page.id},
         "fields" => %{"title" => new_title}
       }
 
@@ -1424,7 +1424,7 @@ defmodule E2EFixtureController do
 
     op = %{
       "op" => "create_entry",
-      "content_type" => "Pages.Page",
+      "content_type" => "Brando.Pages.Page",
       "ref" => "harbour",
       "fields" => %{
         "title" => "The harbour at dusk",
@@ -1568,7 +1568,7 @@ defmodule E2EFixtureController do
     [%{block: %{uid: old}} | _] =
       Brando.Content.Transfer.Catalog.load!(Pages.Page, index.id, user).entry_blocks
 
-    target = %{"content_type" => "Pages.Page", "id" => index.id}
+    target = %{"content_type" => "Brando.Pages.Page", "id" => index.id}
 
     ops = [
       %{
@@ -1638,9 +1638,9 @@ defmodule E2EFixtureController do
       for {page, [first | _]} <- targets do
         %{
           "op" => "copy_block",
-          "target" => %{"content_type" => "Pages.Page", "id" => identity.id},
+          "target" => %{"content_type" => "Brando.Pages.Page", "id" => identity.id},
           "block_uid" => video,
-          "to" => %{"content_type" => "Pages.Page", "id" => page.id},
+          "to" => %{"content_type" => "Brando.Pages.Page", "id" => page.id},
           "placement" => %{"before" => first}
         }
       end
@@ -3450,7 +3450,7 @@ defmodule E2EFixtureController do
         status: :processed,
         width: 292,
         height: 173,
-        config_target: "image:Users.User:avatar",
+        config_target: "image:Brando.Users.User:avatar",
         formats: [:jpg],
         sizes: %{"thumb" => relative_path, "small" => relative_path}
       })
