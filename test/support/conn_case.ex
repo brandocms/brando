@@ -58,9 +58,28 @@ defmodule Brando.ConnCase do
       unless tags[:async], do: Sandbox.mode(BrandoIntegration.Repo, :manual)
     end)
 
+    # A synchronous test shares its sandbox with the presence tracker. When the
+    # test joined presence, its leave is recorded (`last_seen`) after the test
+    # ends: wait for that before the owner stops (on_exit runs last-first).
+    unless tags[:async] do
+      clock = presence_clock()
+      on_exit(fn -> await_presence_since(clock) end)
+    end
+
     # The query cache entries this test makes are its own (Brando.Test.ScopedEnv)
     owner = self()
     :ok = Brando.Test.ScopedEnv.own_cache()
     on_exit(fn -> Brando.Test.ScopedEnv.delete(owner, :cache_owner) end)
+  end
+
+  defp await_presence_since(clock) do
+    if presence_clock() != clock, do: Brando.LiveCase.await_presence_idle()
+  end
+
+  defp presence_clock do
+    case Process.whereis(:"Elixir.BrandoIntegration.Presence_shard0") do
+      nil -> nil
+      shard -> with %{presences: %{replica: replica, context: context}} <- :sys.get_state(shard), do: context[replica]
+    end
   end
 end
