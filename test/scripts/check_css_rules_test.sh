@@ -57,6 +57,8 @@ expect colors accepted "font-family and content" '.a { font-family: var(--brando
 expect colors accepted "a selector with a colour name" '.badge-white, .red > .b { color: var(--brando-ink); }'
 expect colors accepted "in a comment" '/* background: white; */ .a { color: var(--brando-ink); }'
 
+expect colors rejected "a named colour after an escaped quote" '.a::before { content: "\""; } .b { color: white; }'
+
 # accent-color
 expect colors rejected "accent-color in a component" '.a input { accent-color: var(--brando-accent); }'
 expect colors accepted "accent-color in base.css" ':root { accent-color: var(--brando-accent); }' assets/css/base.css
@@ -67,6 +69,7 @@ expect font_weights accepted "400, 500 and 600" '.a { font-weight: 400; } .b { f
 expect font_weights accepted "normal and inherit" '.a { font-weight: normal; } .b { font-weight: inherit; }'
 expect font_weights accepted "a shorthand with 600" '.a { font: 600 var(--brando-text-xs)/1 var(--brando-font-mono); }'
 expect font_weights accepted "a shorthand with a unitless line height" '.a { font: var(--brando-text-lg)/1.5 var(--brando-font-sans); }'
+expect font_weights accepted "a zero size in a shorthand" '.a { font: 0/0 a; }'
 expect font_weights accepted "a weight range in @font-face" '@font-face { font-family: "X"; font-weight: 100 800; }'
 expect font_weights accepted "in a comment" '/* font-weight: bold; */ .a { font-weight: 500; }'
 expect font_weights rejected "bold" '.a { font-weight: bold; }'
@@ -76,6 +79,8 @@ expect font_weights rejected "the last declaration before }" '.a { color: var(--
 expect font_weights rejected "bolder" '.a { font-weight: bolder; }'
 expect font_weights rejected "a shorthand with 700" '.a { font: 700 var(--brando-text-sm)/18px var(--brando-font-sans); }'
 expect font_weights rejected "a shorthand with bold" '.a { font: bold 12px sans-serif; }'
+expect font_weights rejected "a fractional weight in a shorthand" '.a { font: 650.5 12px sans-serif; }'
+expect font_weights rejected "a weight after an escaped quote" ".a::before { content: '\\''; } .b { font-weight: 700; }"
 
 for gate in colors font_weights; do
   if bash "$root/.github/scripts/check_css_$gate.sh" > /dev/null 2>&1; then

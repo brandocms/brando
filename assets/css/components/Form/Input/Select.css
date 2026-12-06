@@ -44,8 +44,12 @@ select.admin-select {
   &:disabled { cursor: not-allowed; opacity: .55; }
 }
 
+/* Forced colours drop a gradient background, so a select with the drawn
+   chevron takes the native one back */
 @media (forced-colors: active) {
-  select.admin-select { appearance: auto; background-image: none; }
+  select.admin-select,
+  .list-filter-select select,
+  .environment-management-live select { appearance: auto !important; background-image: none; }
 }
 
 h2.titlecase {

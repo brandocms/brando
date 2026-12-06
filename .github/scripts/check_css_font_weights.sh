@@ -45,7 +45,8 @@ awk '
     for (i = 1; i <= n; i++) {
       w = words[i]
       if (w ~ /^(bold|bolder|lighter)$/) return 1
-      if (w ~ /^[0-9]+$/ && w !~ /^(400|500|600)$/) return 1
+      # 0 is a size (`font: 0/0 a`); a weight runs from 1 to 1000.
+      if (w ~ /^[0-9]*\.?[0-9]+$/ && w !~ /^(0|400|500|600)$/) return 1
     }
     return 0
   }
@@ -84,7 +85,9 @@ awk '
       ch = substr(out, c, 1)
       if (inquote != "") {
         buf = buf ch
-        if (ch == inquote) inquote = ""
+        # A backslash escapes the next character, a quote included.
+        if (ch == "\\") { c++; buf = buf substr(out, c, 1) }
+        else if (ch == inquote) inquote = ""
         continue
       }
       if (ch == "\"" || ch == "\047") { inquote = ch; buf = buf ch; continue }

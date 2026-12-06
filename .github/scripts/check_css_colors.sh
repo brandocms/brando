@@ -120,7 +120,9 @@ awk -v names="$names" '
       ch = substr(out, c, 1)
       if (inquote != "") {
         buf = buf ch
-        if (ch == inquote) inquote = ""
+        # A backslash escapes the next character, a quote included.
+        if (ch == "\\") { c++; buf = buf substr(out, c, 1) }
+        else if (ch == inquote) inquote = ""
         continue
       }
       if (ch == "\"" || ch == "\047") { inquote = ch; buf = buf ch; continue }

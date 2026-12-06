@@ -605,6 +605,8 @@
       inset: 0 9px 0 auto;
       width: 10px;
       background-color: var(--brando-muted);
+      /* Forced colours would turn the fill into Canvas and hide it */
+      forced-color-adjust: none;
       mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 10px;
       pointer-events: none;
     }

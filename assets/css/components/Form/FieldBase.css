@@ -216,6 +216,7 @@
       margin-top: 1px;
       border-radius: 50%;
       background-color: var(--brando-error-ink);
+      forced-color-adjust: none;
     }
 
     span {
