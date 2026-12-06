@@ -208,29 +208,30 @@ defmodule Brando.Content.Proposals.Review do
     ops = for {%Translate{target: ^target} = op, index} <- Enum.with_index(proposal.operations), do: {op, index}
 
     case ops != [] && translate_context(target, proposal) do
-      %{} = context ->
-        keys = Enum.flat_map(ops, fn {op, _} -> Map.keys(texts_of(op)) ++ reviewed_of(op) end)
-        # Without read on the source, its text is not shown
-        described = Translations.Work.describe(context.schema, context.source || context.entry, context.entry, keys)
-        pending = Map.update!(context.pending, :open, &length(&1 -- keys))
-        open? = proposal.status in ~w(pending approved)
-        # The open reviews' texts before are those of the work the proposal
-        # answers only while it can still be applied
-        previous = if open?, do: context.previous, else: %{}
+      %{} = context -> translate_batches(ops, context, proposal)
+      _ -> []
+    end
+  end
 
-        for {{op, index}, nth} <- Enum.with_index(ops) do
-          %{
-            type: :translate,
-            language: context.language,
-            source_language: context.source_language,
-            units: translate_units(op, described, context.source != nil, previous),
-            pending: if(nth == 0 and open?, do: pending),
-            operations: [index]
-          }
-        end
+  defp translate_batches(ops, context, proposal) do
+    keys = Enum.flat_map(ops, fn {op, _} -> Map.keys(texts_of(op)) ++ reviewed_of(op) end)
+    # Without read on the source, its text is not shown
+    described = Translations.Work.describe(context.schema, context.source || context.entry, context.entry, keys)
+    pending = Map.update!(context.pending, :open, &length(&1 -- keys))
+    open? = proposal.status in ~w(pending approved)
+    # The open reviews' texts before are those of the work the proposal
+    # answers only while it can still be applied
+    previous = if open?, do: context.previous, else: %{}
 
-      _ ->
-        []
+    for {{op, index}, nth} <- Enum.with_index(ops) do
+      %{
+        type: :translate,
+        language: context.language,
+        source_language: context.source_language,
+        units: translate_units(op, described, context.source != nil, previous),
+        pending: if(nth == 0 and open?, do: pending),
+        operations: [index]
+      }
     end
   end
 
@@ -330,17 +331,7 @@ defmodule Brando.Content.Proposals.Review do
       version = Translations.get_pending_version(schema, id)
       entry = if version, do: Translations.pending_content(version, saved), else: saved
 
-      open =
-        for %{resolved_at: nil, kind: kind, path: path} <- (version && version.work_items) || [],
-            kind in [:translate, :review],
-            uniq: true,
-            do: path
-
-      previous =
-        for %{resolved_at: nil, kind: :review, path: path, source_previous: text} <- (version && version.work_items) || [],
-            is_binary(text),
-            into: %{},
-            do: {path, text}
+      {open, previous} = open_work(version)
 
       %{
         schema: schema,
@@ -358,6 +349,25 @@ defmodule Brando.Content.Proposals.Review do
     else
       _ -> nil
     end
+  end
+
+  # The paths of the version's open work, and the open reviews' source texts before
+  defp open_work(version) do
+    items = (version && version.work_items) || []
+
+    open =
+      for %{resolved_at: nil, kind: kind, path: path} <- items,
+          kind in [:translate, :review],
+          uniq: true,
+          do: path
+
+    previous =
+      for %{resolved_at: nil, kind: :review, path: path, source_previous: text} <- items,
+          is_binary(text),
+          into: %{},
+          do: {path, text}
+
+    {open, previous}
   end
 
   defp readable_source(schema, id) do

@@ -285,14 +285,18 @@ defmodule Brando.Content.Proposals do
 
           # A copy has the refs of the saved block it copies.
           %CopyBlock{uid: uid} = copy when uid == op.block_uid ->
-            case saved_entry_block(entries, copy.target, copy.field, copy.block_uid) do
-              %{refs: refs} -> ref_type(refs, name)
-              nil -> nil
-            end
+            copied_slot_type(copy, entries, name)
 
           _ ->
             nil
         end)
+    end
+  end
+
+  defp copied_slot_type(copy, entries, name) do
+    case saved_entry_block(entries, copy.target, copy.field, copy.block_uid) do
+      %{refs: refs} -> ref_type(refs, name)
+      nil -> nil
     end
   end
 
@@ -4830,14 +4834,7 @@ defmodule Brando.Content.Proposals do
   defp apply_locked!(proposal, actor, user, opts) do
     record = record!(proposal.id, actor, lock: true)
     publish = publish_targets!(proposal, actor, opts[:publish] || [])
-    status = if opts[:auto], do: "pending", else: "approved"
-
-    unless record.status == status and record.version == proposal.version,
-      do: Error.fail!(dgettext("content_proposals", "Approve this version of the proposal before applying it."))
-
-    # The connection, locked until the commit, and the person, checked now
-    if opts[:auto], do: AutoApply.authorize!(opts[:auto], actor)
-
+    ensure_approved!(record, proposal, actor, opts)
     order = apply_lock_order(proposal)
     locked = for target <- order, entry = lock_target!(target, proposal, actor), do: entry
 
@@ -4862,22 +4859,11 @@ defmodule Brando.Content.Proposals do
     # A translation `Translate` fills in is saved as its form saves it.
     translated = translated_targets(proposal)
 
-    # Create first: later stages resolve `{:new, ref}` to the saved id.
-    # Otherwise entries are saved in the order the operations name them.
-    # A translation is created in its turn among the creates.
     {saved, {groups, resolved}} =
       proposal
       |> materialize!(entries, user)
       |> Enum.reject(fn {target, _cs} -> target in unchanged or List.keymember?(translated, target, 0) end)
-      |> Enum.map(fn {target, cs} ->
-        if Proposal.key(target) in publish,
-          do: {target, Changeset.put_change(cs, :status, :published)},
-          else: {target, cs}
-      end)
-      |> Enum.concat(translations)
-      |> Enum.concat(translated)
-      |> Enum.sort_by(fn {target, _} -> {!match?({:new, _}, target), first_mention(proposal, target)} end)
-      |> Enum.map_reduce({%{}, %{}}, &save_target!(&1, &2, proposal, user))
+      |> save_targets!(translations ++ translated, proposal, publish, user)
 
     if opts[:auto], do: AutoApply.unpublished!(saved)
 
@@ -4905,6 +4891,31 @@ defmodule Brando.Content.Proposals do
     |> Repo.update!()
 
     {receipt, saved}
+  end
+
+  defp ensure_approved!(record, proposal, actor, opts) do
+    status = if opts[:auto], do: "pending", else: "approved"
+
+    unless record.status == status and record.version == proposal.version,
+      do: Error.fail!(dgettext("content_proposals", "Approve this version of the proposal before applying it."))
+
+    # The connection, locked until the commit, and the person, checked now
+    if opts[:auto], do: AutoApply.authorize!(opts[:auto], actor)
+  end
+
+  # Create first: later stages resolve `{:new, ref}` to the saved id.
+  # Otherwise entries are saved in the order the operations name them.
+  # A translation is created in its turn among the creates.
+  defp save_targets!(changesets, translations, proposal, publish, user) do
+    changesets
+    |> Enum.map(fn {target, cs} ->
+      if Proposal.key(target) in publish,
+        do: {target, Changeset.put_change(cs, :status, :published)},
+        else: {target, cs}
+    end)
+    |> Enum.concat(translations)
+    |> Enum.sort_by(fn {target, _} -> {!match?({:new, _}, target), first_mention(proposal, target)} end)
+    |> Enum.map_reduce({%{}, %{}}, &save_target!(&1, &2, proposal, user))
   end
 
   @doc """

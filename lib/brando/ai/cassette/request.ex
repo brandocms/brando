@@ -30,12 +30,12 @@ defmodule Brando.AI.Cassette.Request do
   recording made against one database matches a run against another.
   """
 
+  alias ReqLLM.Context
   alias ReqLLM.Message.ContentPart
 
   # Struct fields as map patterns, not struct patterns: the cassette compiles
   # without the optional :req_llm dependency (it is only reached through it).
-  @compile {:no_warn_undefined,
-            if(Code.ensure_loaded?(ReqLLM), do: [], else: [ReqLLM.Context, ReqLLM.ToolCall, ReqLLM.Schema])}
+  @compile {:no_warn_undefined, if(Code.ensure_loaded?(ReqLLM), do: [], else: [Context, ReqLLM.ToolCall, ReqLLM.Schema])}
 
   @params ~w(temperature max_tokens top_p top_k presence_penalty frequency_penalty tool_choice stop seed
              reasoning_effort response_format)a
@@ -83,9 +83,9 @@ defmodule Brando.AI.Cassette.Request do
   def model_spec(other), do: inspect(other)
 
   defp context(prompt, opts) do
-    case ReqLLM.Context.normalize(prompt, system_prompt: opts[:system_prompt], validate: false) do
+    case Context.normalize(prompt, system_prompt: opts[:system_prompt], validate: false) do
       {:ok, context} -> context
-      {:error, _} -> ReqLLM.Context.new([ReqLLM.Context.user(inspect(prompt))])
+      {:error, _} -> Context.new([Context.user(inspect(prompt))])
     end
   end
 

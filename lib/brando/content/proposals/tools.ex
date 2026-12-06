@@ -523,18 +523,7 @@ defmodule Brando.Content.Proposals.Tools do
         {name, Enum.map(Map.fetch!(entry, :"entry_#{name}"), & &1.block)}
       end)
 
-    # One part of a long entry, in full: a block and everything below it.
-    roots =
-      case args["block_uid"] do
-        uid when is_binary(uid) ->
-          case roots |> Map.values() |> List.flatten() |> BlockTree.find_saved(uid) do
-            {block, _parent, _index} -> %{part: [block]}
-            nil -> Error.fail!("No block #{uid} in this entry.")
-          end
-
-        _ ->
-          roots
-      end
+    roots = outline_part(roots, args["block_uid"])
 
     assets = entry_assets(schema, entry)
     blocks = roots |> Map.values() |> List.flatten()
@@ -563,21 +552,7 @@ defmodule Brando.Content.Proposals.Tools do
     attempts = for budget <- @outline_budgets, do: {budget, false}
     attempts = if Map.has_key?(roots, :part), do: [{hd(@outline_budgets), true} | attempts], else: attempts
 
-    Enum.find_value(attempts, fn {budget, whole?} ->
-      dimensions = Map.put(dimensions, :whole_texts, whole?)
-
-      {blocks, described} =
-        Enum.map_reduce(roots, 0, fn {name, blocks}, described ->
-          {blocks, described} = outline(blocks, dimensions, described, budget)
-          {{name, blocks}, described}
-        end)
-
-      outline = Map.put(head, :blocks, Map.new(blocks))
-      notes = outline_notes(described > budget && budget, Map.has_key?(roots, :part) and not whole?)
-      outline = if notes == [], do: outline, else: Map.put(outline, :note, Enum.join(notes, " "))
-
-      if budget == 0 or byte_size(Jason.encode!(outline)) <= @outline_bytes, do: outline
-    end)
+    Enum.find_value(attempts, fn {budget, whole?} -> fitting_outline(head, roots, dimensions, budget, whole?) end)
   end
 
   defp run("translation_work", args, %{actor: actor}), do: TranslationWork.run(args, actor)
@@ -882,6 +857,33 @@ defmodule Brando.Content.Proposals.Tools do
       {:error, reason} ->
         Error.fail!(preview_error(reason, proposal, target))
     end
+  end
+
+  # One part of a long entry, in full: a block and everything below it.
+  defp outline_part(roots, uid) when is_binary(uid) do
+    case roots |> Map.values() |> List.flatten() |> BlockTree.find_saved(uid) do
+      {block, _parent, _index} -> %{part: [block]}
+      nil -> Error.fail!("No block #{uid} in this entry.")
+    end
+  end
+
+  defp outline_part(roots, _uid), do: roots
+
+  # The outline at `budget`, or nil when it does not fit in the reply
+  defp fitting_outline(head, roots, dimensions, budget, whole?) do
+    dimensions = Map.put(dimensions, :whole_texts, whole?)
+
+    {blocks, described} =
+      Enum.map_reduce(roots, 0, fn {name, blocks}, described ->
+        {blocks, described} = outline(blocks, dimensions, described, budget)
+        {{name, blocks}, described}
+      end)
+
+    outline = Map.put(head, :blocks, Map.new(blocks))
+    notes = outline_notes(described > budget && budget, Map.has_key?(roots, :part) and not whole?)
+    outline = if notes == [], do: outline, else: Map.put(outline, :note, Enum.join(notes, " "))
+
+    if budget == 0 or byte_size(Jason.encode!(outline)) <= @outline_bytes, do: outline
   end
 
   defp auto_apply?(nil), do: false

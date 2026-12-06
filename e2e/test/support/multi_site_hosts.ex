@@ -55,6 +55,8 @@ defmodule E2E.MultiSiteHosts do
 
   alias Brando.Environments.Environment
   alias Brando.Repo
+  alias Brando.Sites.Usage
+  alias Brando.SSG.Builds
   alias Brando.Tenant
   alias Brando.Tenant.{Access, Cache, Registry, ServedHosts}
   alias Ecto.Adapters.SQL
@@ -83,6 +85,25 @@ defmodule E2E.MultiSiteHosts do
     # Sites cached from an earlier sandbox are gone from the database
     Cache.clear()
 
+    %{acme: acme, acme_live: acme_live, acme_staging: acme_staging, acme_hosts: acme_hosts} =
+      create_sites(admin)
+
+    if opts[:unwritable], do: unwritable(acme_live, acme_hosts)
+
+    delivery_options(acme, acme_live, admin, opts)
+    deploy_options(acme, acme_live, admin, opts)
+    state_options(acme, acme_live, acme_staging, admin, opts)
+
+    if opts[:site_admin] do
+      admin = admin |> Ecto.Changeset.change(role: :admin) |> Repo.update!()
+      {:ok, _} = Access.grant(admin, acme, :admin)
+      admin
+    else
+      admin
+    end
+  end
+
+  defp create_sites(admin) do
     acme = site("Acme", "acme")
     beta = site("Beta", "beta")
 
@@ -152,27 +173,33 @@ defmodule E2E.MultiSiteHosts do
     Cache.warm()
     ServedHosts.check()
 
-    if opts[:unwritable] do
-      # In the file already, then a host the file cannot take
-      File.chmod!(Path.dirname(file()), 0o555)
+    %{acme: acme, acme_live: acme_live, acme_staging: acme_staging, acme_hosts: acme_hosts}
+  end
 
-      Repo.update_all(
-        from(e in Environment, where: e.id == ^acme_live.id),
-        [set: [redirect_hosts: acme_hosts ++ ["shop.acme.example.com"]]],
-        prefix: "public"
-      )
+  # In the file already, then a host the file cannot take
+  defp unwritable(acme_live, acme_hosts) do
+    File.chmod!(Path.dirname(file()), 0o555)
 
-      Cache.warm()
-      ServedHosts.check()
-    end
+    Repo.update_all(
+      from(e in Environment, where: e.id == ^acme_live.id),
+      [set: [redirect_hosts: acme_hosts ++ ["shop.acme.example.com"]]],
+      prefix: "public"
+    )
 
+    Cache.warm()
+    ServedHosts.check()
+  end
+
+  defp delivery_options(acme, acme_live, admin, opts) do
     if opts[:static] || opts[:published] || opts[:deploy_targets],
       do: serve_statically(acme, acme_live, admin, opts[:published])
 
     if opts[:no_preview_host], do: unbind(acme)
     if opts[:publish], do: publish_state(acme, acme_live, admin, opts[:publish])
     if opts[:every_state], do: every_state(acme, acme_live, admin)
+  end
 
+  defp deploy_options(acme, acme_live, admin, opts) do
     if opts[:rsync], do: deploy_with_rsync(acme, admin, opts[:rsync])
     if opts[:publisher], do: publisher(acme, acme_live, admin)
 
@@ -186,20 +213,12 @@ defmodule E2E.MultiSiteHosts do
 
       Cache.warm()
     end
+  end
 
+  defp state_options(acme, acme_live, acme_staging, admin, opts) do
     if opts[:queued], do: queue(acme, acme_live, acme_staging, admin)
-
     if opts[:many_sites], do: many_sites(acme_staging, admin)
-
     if opts[:usage], do: usage(acme, acme_live, admin)
-
-    if opts[:site_admin] do
-      admin = admin |> Ecto.Changeset.change(role: :admin) |> Repo.update!()
-      {:ok, _} = Access.grant(admin, acme, :admin)
-      admin
-    else
-      admin
-    end
   end
 
   @doc """
@@ -240,7 +259,7 @@ defmodule E2E.MultiSiteHosts do
       ready = build(site, live, admin)
 
       {:ok, _failed} =
-        Brando.SSG.Builds.update(build(site, live, admin, false), %{
+        Builds.update(build(site, live, admin, false), %{
           status: :failed,
           built_at: DateTime.utc_now(),
           url_count: 3,
@@ -275,7 +294,7 @@ defmodule E2E.MultiSiteHosts do
 
   defp publish_state(site, live, admin, :failed) do
     {:ok, _failed} =
-      Brando.SSG.Builds.update(build(site, live, admin, false), %{
+      Builds.update(build(site, live, admin, false), %{
         status: :failed,
         built_at: DateTime.utc_now(),
         build_log: "Build failed: the renderer did not answer\n"
@@ -286,10 +305,10 @@ defmodule E2E.MultiSiteHosts do
   defp publish_state(site, live, admin, :publishing) do
     Oban.Testing.with_testing_mode(:manual, fn ->
       {:ok, build} =
-        Brando.SSG.Builds.request_build(Registry.get_site(site.id), live, creator: admin, auto_deploy: true)
+        Builds.request_build(Registry.get_site(site.id), live, creator: admin, auto_deploy: true)
 
       {:ok, _building} =
-        Brando.SSG.Builds.update(build, %{
+        Builds.update(build, %{
           status: :building,
           started_at: DateTime.utc_now(),
           url_count: 40,
@@ -306,17 +325,17 @@ defmodule E2E.MultiSiteHosts do
   defp every_state(site, live, admin) do
     deploy = fn note ->
       ready = build(site, live, admin)
-      {:ok, ready} = Brando.SSG.Builds.update(ready, %{note: note})
+      {:ok, ready} = Builds.update(ready, %{note: note})
       {:ok, deployed} = Brando.SSG.Deploy.deploy(ready, creator: admin)
       deployed
     end
 
     pruned = deploy.(nil)
-    {:ok, _pruned} = Brando.SSG.Builds.update(pruned, %{pruned_at: DateTime.utc_now()})
+    {:ok, _pruned} = Builds.update(pruned, %{pruned_at: DateTime.utc_now()})
     deploy.("Opening hours")
 
     {:ok, _failed} =
-      Brando.SSG.Builds.update(build(site, live, admin, false), %{
+      Builds.update(build(site, live, admin, false), %{
         status: :failed,
         built_at: DateTime.utc_now(),
         url_count: 12,
@@ -326,14 +345,14 @@ defmodule E2E.MultiSiteHosts do
       })
 
     deploy.("Homepage campaign update")
-    {:ok, _ready} = Brando.SSG.Builds.update(build(site, live, admin), %{note: "Christmas campaign"})
+    {:ok, _ready} = Builds.update(build(site, live, admin), %{note: "Christmas campaign"})
 
     # Their jobs wait: the E2E server would run them at once
     Oban.Testing.with_testing_mode(:manual, fn ->
-      {:ok, building} = Brando.SSG.Builds.request_build(Registry.get_site(site.id), live, creator: admin)
+      {:ok, building} = Builds.request_build(Registry.get_site(site.id), live, creator: admin)
 
       {:ok, _building} =
-        Brando.SSG.Builds.update(building, %{
+        Builds.update(building, %{
           status: :building,
           started_at: DateTime.utc_now(),
           url_count: 12,
@@ -344,7 +363,7 @@ defmodule E2E.MultiSiteHosts do
       at = %{tomorrow | hour: 6, minute: 0, second: 0, microsecond: {0, 6}}
 
       {:ok, _scheduled} =
-        Brando.SSG.Builds.request_build(Registry.get_site(site.id), live,
+        Builds.request_build(Registry.get_site(site.id), live,
           creator: admin,
           note: "Christmas opening hours",
           scheduled_at: at
@@ -385,7 +404,7 @@ defmodule E2E.MultiSiteHosts do
     build(site, live, admin)
 
     {:ok, _failed} =
-      Brando.SSG.Builds.update(build(site, live, admin, false), %{
+      Builds.update(build(site, live, admin, false), %{
         status: :failed,
         built_at: DateTime.utc_now(),
         url_count: 3,
@@ -509,10 +528,10 @@ defmodule E2E.MultiSiteHosts do
     for offset <- 0..29 do
       day = Date.add(today, -offset)
       requests = 1_200 + rem(offset * 7_919, 900) - offset * 12
-      :ok = Brando.Sites.Usage.add_traffic([{acme.id, day, requests, requests * 48_000}])
+      :ok = Usage.add_traffic([{acme.id, day, requests, requests * 48_000}])
 
       :ok =
-        Brando.Sites.Usage.put_measurement(acme.id, day, %{
+        Usage.put_measurement(acme.id, day, %{
           media_bytes: 2_400_000_000 - offset * 9_000_000,
           builds_bytes: 0,
           databases: [
@@ -530,20 +549,20 @@ defmodule E2E.MultiSiteHosts do
 
     gamma = site("Gamma", "gamma")
     environment(gamma, admin, "production", "Production", true, "gamma.example.com", [])
-    :ok = Brando.Sites.Usage.add_traffic([{gamma.id, today, 312, 9_400_000}])
+    :ok = Usage.add_traffic([{gamma.id, today, 312, 9_400_000}])
 
     Cache.warm()
   end
 
   # A build with a page, ready to deploy
   defp build(site, environment, admin, ready? \\ true) do
-    {:ok, build} = Brando.SSG.Builds.request_build(Registry.get_site(site.id), environment, creator: admin)
+    {:ok, build} = Builds.request_build(Registry.get_site(site.id), environment, creator: admin)
     File.mkdir_p!(build.build_path)
     File.write!(Path.join(build.build_path, "index.html"), "<h1>Acme</h1>")
 
     if ready? do
       {:ok, ready} =
-        Brando.SSG.Builds.update(build, %{
+        Builds.update(build, %{
           status: :ready,
           built_at: DateTime.utc_now(),
           file_count: 24,

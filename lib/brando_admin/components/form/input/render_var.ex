@@ -539,11 +539,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     # its gallery is not written here
     |> assign_new(:source_locked, fn -> false end)
     |> assign(:value_id, value)
-    |> assign(:image_id, if(type == :image, do: value))
-    |> assign(:file_id, if(type == :file, do: value))
-    |> assign(:video_id, if(type == :video, do: value))
-    |> assign(:gallery_id, if(type == :gallery, do: value))
-    |> assign_new(:own_gallery_ids, fn -> MapSet.new(List.wrap(if(type == :gallery, do: value))) end)
+    |> assign_media_ids(type, value)
     |> assign_form_options(type)
     |> assign(:identifier_id, get_field(changeset, :identifier_id))
     |> assign(:instructions, I18nString.localized(get_field(changeset, :instructions)))
@@ -551,6 +547,15 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> assign(:palette_colors, if(type == :color, do: Input.palette_colors(get_field(changeset, :palette_id))))
     |> assign(:var, var)
     |> assign_provider_hook(type, var)
+  end
+
+  defp assign_media_ids(socket, type, value) do
+    socket
+    |> assign(:image_id, if(type == :image, do: value))
+    |> assign(:file_id, if(type == :file, do: value))
+    |> assign(:video_id, if(type == :video, do: value))
+    |> assign(:gallery_id, if(type == :gallery, do: value))
+    |> assign_new(:own_gallery_ids, fn -> MapSet.new(List.wrap(if(type == :gallery, do: value))) end)
   end
 
   # A video var's provider upload hook, looked up again when its config

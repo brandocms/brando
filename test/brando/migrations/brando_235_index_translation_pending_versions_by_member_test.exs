@@ -5,10 +5,7 @@ defmodule Brando.Migrations.Brando235IndexTranslationPendingVersionsByMemberTest
   use Brando.ConnCase
 
   import Brando.MigrationTemplates
-  import Ecto.Query, only: [from: 2]
 
-  alias Brando.Translations.PendingVersion
-  alias Brando.Translations.WorkItem
   alias BrandoIntegration.Repo
 
   @template "brando_235_index_translation_pending_versions_by_member.exs"
@@ -39,19 +36,6 @@ defmodule Brando.Migrations.Brando235IndexTranslationPendingVersionsByMemberTest
 
     refute index?("public")
     refute index?(@tenant)
-  end
-
-  # `Brando.Translations`' read of a translation's `:translate` items across
-  # its history (`seeded_digests/2`), which runs when the source edits a text
-  # still to translate
-  defp history_query(member_id, paths) do
-    from(w in WorkItem,
-      join: v in PendingVersion,
-      on: v.id == w.pending_version_id,
-      where: v.member_id == ^member_id and w.kind == :translate and w.path in ^paths,
-      distinct: true,
-      select: {w.path, w.source_digest}
-    )
   end
 
   test "the read of a translation's history uses the index, not a scan of every translation's versions" do
@@ -86,7 +70,7 @@ defmodule Brando.Migrations.Brando235IndexTranslationPendingVersionsByMemberTest
 
     try do
       [[member_id]] = rows("SELECT min(id) FROM translation_group_members WHERE entry_type = 'Elixir.History'", [])
-      query = history_query(member_id, ["title1", "title2"])
+      query = Brando.Translations.translate_history_query(member_id, ["title1", "title2"])
 
       plan = Ecto.Adapters.SQL.explain(Repo, :all, query)
 

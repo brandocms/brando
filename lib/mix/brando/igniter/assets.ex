@@ -1221,24 +1221,36 @@ if Code.ensure_loaded?(Igniter) do
         Path.extname(target) == ".ico" ->
           binary_asset(igniter, source, target)
 
-        Path.basename(target) == "package.json" && Igniter.exists?(igniter, target) ->
-          merge_package(igniter, target, template_contents(file, project, brando_version(igniter)))
-
-        # pnpm edits it too (the exemptions `minimumReleaseAge` asks for), and
-        # the application may have its own: an existing one is kept
-        Path.basename(target) == "pnpm-workspace.yaml" && Igniter.exists?(igniter, target) ->
-          notice_workspace_gaps(igniter, target)
-
-        # The site's theme: every site edits it, and a later template's
-        # starting set is no reason to replace it
-        target == "assets/frontend/europa.json5" && Igniter.exists?(igniter, target) ->
-          igniter
+        kept_when_present?(target) && Igniter.exists?(igniter, target) ->
+          plan_present_asset(file, igniter, project)
 
         target == @backend_package ->
           Files.create(igniter, target, template_contents(file, project, brando_version(igniter)))
 
         true ->
           Install.copy(igniter, file, project)
+      end
+    end
+
+    @kept_when_present ["package.json", "pnpm-workspace.yaml"]
+
+    defp kept_when_present?(target),
+      do: Path.basename(target) in @kept_when_present or target == "assets/frontend/europa.json5"
+
+    defp plan_present_asset({_format, _source, target} = file, igniter, project) do
+      case Path.basename(target) do
+        "package.json" ->
+          merge_package(igniter, target, template_contents(file, project, brando_version(igniter)))
+
+        # pnpm edits it too (the exemptions `minimumReleaseAge` asks for), and
+        # the application may have its own: an existing one is kept
+        "pnpm-workspace.yaml" ->
+          notice_workspace_gaps(igniter, target)
+
+        # The site's theme (assets/frontend/europa.json5): every site edits
+        # it, and a later template's starting set is no reason to replace it
+        _theme ->
+          igniter
       end
     end
 

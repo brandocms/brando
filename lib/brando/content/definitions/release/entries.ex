@@ -1,8 +1,8 @@
 defmodule Brando.Content.Definitions.Release.Entries do
   @moduledoc """
-  The entries that use a release's changed modules, containers and palettes,
-  in this environment: the entries a release apply re-renders, which Verify
-  renders as a dry run and the review screen lists.
+  Entries in this environment that use a release's changed modules,
+  containers and palettes: the entries a release apply re-renders, which
+  Verify renders as a dry run and the review screen lists.
   """
 
   import Ecto.Query, only: [from: 2]

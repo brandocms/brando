@@ -74,7 +74,6 @@ defmodule Mix.Tasks.Brando.Modules do
   alias Brando.Content.Definitions.Release
   alias Brando.Content.StaleBlocks
   alias Brando.Tenant
-  alias Brando.Tenant.Registry
 
   @switches [
     out: :string,
@@ -103,7 +102,7 @@ defmodule Mix.Tasks.Brando.Modules do
     try do
       user = Brando.Repo.get(Brando.Users.User, user_id)
       unless user && user.active && is_nil(user.deleted_at), do: Mix.raise("--user must identify an active account")
-      prefix = context!(opts)
+      prefix = Mix.Brando.tenant_prefix!(opts)
       Tenant.with_prefix(prefix, fn -> execute(command, opts, user) end)
     after
       stop(started)
@@ -293,6 +292,10 @@ defmodule Mix.Tasks.Brando.Modules do
         _ -> Mix.raise("resolve requires one --uid UID")
       end
 
+    resolve(uid, opts, user)
+  end
+
+  defp resolve(uid, opts, user) do
     if opts[:dry_run], do: Mix.raise("resolve is a dry run unless --apply is given")
     report = uid |> StaleBlocks.report(user) |> unwrap_resolve!()
     {resolutions, gone} = resolutions!(report, opts)
@@ -317,23 +320,27 @@ defmodule Mix.Tasks.Brando.Modules do
         Mix.shell().info("Dry run: nothing changed. Add --apply to write.")
 
       true ->
-        {result, run} =
-          Definitions.track_refresh(fn ->
-            StaleBlocks.apply(report.module, resolutions, user, expect: plan.fingerprint)
-          end)
-
-        result = unwrap_resolve!(result)
-
-        {revisioned, unrevisioned} = Enum.split_with(result.entries, & &1.revisioned?)
-
-        Mix.shell().info(
-          "Resolved #{length(result.changed)} blocks; #{length(result.stamped)} are now on version #{report.version}, " <>
-            "#{length(result.remaining)} remain. A revision of #{length(revisioned)} of the #{length(result.entries)} " <>
-            "changed entries was stored first." <> no_revisions(unrevisioned)
-        )
-
-        follow_renders!(run, opts)
+        apply_resolutions!(report, resolutions, plan, user, opts)
     end
+  end
+
+  defp apply_resolutions!(report, resolutions, plan, user, opts) do
+    {result, run} =
+      Definitions.track_refresh(fn ->
+        StaleBlocks.apply(report.module, resolutions, user, expect: plan.fingerprint)
+      end)
+
+    result = unwrap_resolve!(result)
+
+    {revisioned, unrevisioned} = Enum.split_with(result.entries, & &1.revisioned?)
+
+    Mix.shell().info(
+      "Resolved #{length(result.changed)} blocks; #{length(result.stamped)} are now on version #{report.version}, " <>
+        "#{length(result.remaining)} remain. A revision of #{length(revisioned)} of the #{length(result.entries)} " <>
+        "changed entries was stored first." <> no_revisions(unrevisioned)
+    )
+
+    follow_renders!(run, opts)
   end
 
   defp apply_import!(plan, directory, opts, user) do
@@ -601,22 +608,6 @@ defmodule Mix.Tasks.Brando.Modules do
   defp wait_options(opts) do
     [wait: Keyword.get(opts, :wait, true)] ++
       if opts[:timeout], do: [timeout: :timer.seconds(opts[:timeout])], else: [timeout: @default_timeout]
-  end
-
-  defp context!(opts) do
-    if Tenant.mode() == :none do
-      if opts[:site] || opts[:environment], do: Mix.raise("Site/environment options require tenant mode")
-      nil
-    else
-      site_key = opts[:site] || Mix.raise("--site is required")
-      environment_key = opts[:environment] || Mix.raise("--environment is required")
-      site = Registry.get_site_by_key(site_key) || Mix.raise("Unknown site #{site_key}")
-
-      environment =
-        Registry.get_environment_by_key(site, environment_key) || Mix.raise("Unknown environment #{environment_key}")
-
-      Tenant.prefix(site, environment)
-    end
   end
 
   defp unwrap!({:ok, value}), do: value

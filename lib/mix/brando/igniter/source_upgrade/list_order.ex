@@ -15,6 +15,7 @@ if Code.ensure_loaded?(Igniter) do
     # earlier in the same function and passed as it is. The rewrite edits that
     # map's text, so `.heex` templates and unformatted code keep their layout.
 
+    alias Mix.Brando.Igniter.Source, as: IgniterSource
     alias Mix.Brando.Igniter.TemplateCode
     alias Mix.Brando.Igniter.UpgradeOrder
     alias Rewrite.Source
@@ -39,12 +40,7 @@ if Code.ensure_loaded?(Igniter) do
     def order_list_queries(igniter) do
       igniter = Igniter.include_glob(igniter, "lib/**/*.{ex,heex}")
 
-      sources =
-        igniter.rewrite
-        |> Rewrite.sources()
-        |> Enum.map(&{Source.get(&1, :path), Source.get(&1, :content)})
-        |> Enum.filter(fn {path, _content} -> String.starts_with?(path, "lib/") and Path.extname(path) in @extensions end)
-        |> Enum.sort()
+      sources = IgniterSource.lib_sources(igniter, @extensions)
 
       contexts = contexts(sources)
 

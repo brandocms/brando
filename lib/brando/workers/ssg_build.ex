@@ -81,37 +81,31 @@ defmodule Brando.Worker.SSGBuild do
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"build_id" => build_id} = args}) do
     case Builds.get_build(build_id) do
-      %Build{status: :ready, auto_deploy: true, deploy_failed_at: nil} = build ->
-        deploy_owed(build)
-
-      %Build{site: %{status: status}} = build when status != :active ->
-        cancel_unbuildable(build, :site_not_active)
-
-      # Switched to dynamic since it was queued or scheduled: nothing to build
-      # for, and an automatic deploy would still copy to the static host
-      %Build{site: %{delivery_mode: mode}, status: status} = build
-      when mode != :static and status in [:queued, :building] ->
-        cancel_unbuildable(build, :site_not_static)
-
-      %Build{environment: nil} = build ->
-        cancel_unbuildable(build, :environment_not_found)
-
-      %Build{status: status} = build when status in [:queued, :building] ->
-        run_with_recorded_set(build, args)
-
-      %Build{status: status} when status in [:ready, :deployed, :archived] ->
-        :ok
-
-      %Build{status: :failed} ->
-        {:cancel, :build_already_failed}
-
-      %Build{} ->
-        {:cancel, :build_not_queued}
-
-      nil ->
-        {:cancel, :build_not_found}
+      %Build{} = build -> perform_build(build, args)
+      nil -> {:cancel, :build_not_found}
     end
   end
+
+  defp perform_build(%Build{status: :ready, auto_deploy: true, deploy_failed_at: nil} = build, _args),
+    do: deploy_owed(build)
+
+  defp perform_build(%Build{site: %{status: status}} = build, _args) when status != :active,
+    do: cancel_unbuildable(build, :site_not_active)
+
+  # Switched to dynamic since it was queued or scheduled: nothing to build
+  # for, and an automatic deploy would still copy to the static host
+  defp perform_build(%Build{site: %{delivery_mode: mode}, status: status} = build, _args)
+       when mode != :static and status in [:queued, :building],
+       do: cancel_unbuildable(build, :site_not_static)
+
+  defp perform_build(%Build{environment: nil} = build, _args), do: cancel_unbuildable(build, :environment_not_found)
+
+  defp perform_build(%Build{status: status} = build, args) when status in [:queued, :building],
+    do: run_with_recorded_set(build, args)
+
+  defp perform_build(%Build{status: status}, _args) when status in [:ready, :deployed, :archived], do: :ok
+  defp perform_build(%Build{status: :failed}, _args), do: {:cancel, :build_already_failed}
+  defp perform_build(%Build{}, _args), do: {:cancel, :build_not_queued}
 
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(30)

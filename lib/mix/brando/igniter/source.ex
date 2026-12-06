@@ -19,6 +19,15 @@ if Code.ensure_loaded?(Igniter) do
       |> Enum.sort()
     end
 
+    @doc "`{path, content}` for the `lib/` files with one of `extensions` the igniter holds, by path."
+    def lib_sources(igniter, extensions) do
+      igniter.rewrite
+      |> Rewrite.sources()
+      |> Enum.map(&{Rewrite.Source.get(&1, :path), Rewrite.Source.get(&1, :content)})
+      |> Enum.filter(fn {path, _content} -> String.starts_with?(path, "lib/") and Path.extname(path) in extensions end)
+      |> Enum.sort()
+    end
+
     def ensure_import(igniter, module, imported, only) do
       ProjectModule.find_and_update_module!(igniter, module, &update_import(&1, imported, only))
     end

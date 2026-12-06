@@ -101,23 +101,8 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     associations = Changeset.get_assoc(field.form.source, field.field) |> Enum.reject(&(&1.action == :replace))
     ids = Enum.map(associations, &Changeset.get_field(&1, :identifier_id)) |> Enum.reject(&is_nil/1)
     key = read_key()
-    fresh? = Map.has_key?(socket.assigns, :selected_read_key) and socket.assigns.selected_read_key == key
-    decisions = if fresh?, do: socket.assigns.identifier_decisions, else: %{}
-    decisions = Map.take(decisions, ids)
-
-    decisions =
-      for %{id: id} = identifier <- List.wrap(socket.assigns[:available_identifiers]),
-          id in ids and not Map.has_key?(decisions, id),
-          into: decisions,
-          do: {id, {identifier, true}}
-
-    preloaded =
-      for association <- associations,
-          %{id: id, schema: _, entry_id: _} = identifier <- [loaded_identifier(association)],
-          id in ids,
-          into: %{},
-          do: {id, identifier}
-
+    decisions = known_decisions(socket, ids, key)
+    preloaded = preloaded_identifiers(associations, ids)
     decided = Map.new(decisions, fn {id, {identifier, _}} -> {id, identifier} end)
     unread = Enum.reject(ids, &(Map.has_key?(preloaded, &1) or Map.has_key?(decided, &1)))
     current = decided |> Map.merge(read_identifiers(unread)) |> Map.merge(preloaded)
@@ -131,13 +116,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
         Map.put(acc, id, {identifier, identifier != nil and {identifier.schema, identifier.entry_id} in readable})
       end)
 
-    selected =
-      Enum.map(ids, fn id ->
-        case decisions[id] do
-          {identifier, true} -> identifier
-          _ -> nil
-        end
-      end)
+    selected = Enum.map(ids, &named_identifier(decisions[&1]))
 
     socket
     |> assign(:selected_read_key, key)
@@ -145,6 +124,29 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     |> assign(:selected_identifiers, Enum.filter(selected, & &1))
     |> assign(:selected_text, Enum.map_join(selected, ", ", &((&1 && &1.title) || IdentifierRow.masked_label())))
   end
+
+  # The decisions still good for `key`, and the picker's identifiers, which are readable
+  defp known_decisions(socket, ids, key) do
+    fresh? = Map.has_key?(socket.assigns, :selected_read_key) and socket.assigns.selected_read_key == key
+    decisions = if fresh?, do: socket.assigns.identifier_decisions, else: %{}
+    decisions = Map.take(decisions, ids)
+
+    for %{id: id} = identifier <- List.wrap(socket.assigns[:available_identifiers]),
+        id in ids and not Map.has_key?(decisions, id),
+        into: decisions,
+        do: {id, {identifier, true}}
+  end
+
+  defp preloaded_identifiers(associations, ids) do
+    for association <- associations,
+        %{id: id, schema: _, entry_id: _} = identifier <- [loaded_identifier(association)],
+        id in ids,
+        into: %{},
+        do: {id, identifier}
+  end
+
+  defp named_identifier({identifier, true}), do: identifier
+  defp named_identifier(_decision), do: nil
 
   # The row's identifier, unless the query that read the row left it out
   # (a project's own query for a subform's rows may): the row is then read

@@ -41,21 +41,6 @@ defmodule E2eProject.Projects.Project do
     attribute :summary, :text
   end
 
-  relations do
-    relation :project_categories, :has_many,
-      module: Projects.ProjectCategory,
-      preload_order: [{:asc, :sequence}],
-      drop_param: :drop_category_ids,
-      sort_param: :sort_category_ids,
-      on_replace: :delete_if_exists,
-      cast: true
-
-    relation :client, :belongs_to, module: Projects.Client, required: true
-    relation :related_entries, :entries, constraints: [max_length: 3]
-    relation :blocks, :has_many, module: :blocks
-    relation :introduction_notes, :has_many, module: :blocks
-  end
-
   assets do
     asset :listing_image, :image,
       cfg: %{
@@ -123,10 +108,61 @@ defmodule E2eProject.Projects.Project do
       }
   end
 
+  relations do
+    relation :project_categories, :has_many,
+      module: Projects.ProjectCategory,
+      preload_order: [{:asc, :sequence}],
+      drop_param: :drop_category_ids,
+      sort_param: :sort_category_ids,
+      on_replace: :delete_if_exists,
+      cast: true
+
+    relation :client, :belongs_to, module: Projects.Client, required: true
+    relation :related_entries, :entries, constraints: [max_length: 3]
+    relation :blocks, :has_many, module: :blocks
+    relation :introduction_notes, :has_many, module: :blocks
+  end
+
   translations do
     context :naming do
       translate :singular, t("case")
       translate :plural, t("cases")
+    end
+  end
+
+  listings do
+    listing do
+      query %{
+        order: [{:asc, :sequence}, {:desc, :inserted_at}]
+      }
+
+      # Text filter
+      filter(
+        label: gettext("Title"),
+        key: "title"
+      )
+
+      # Boolean filter
+      filter(
+        label: gettext("Full case only"),
+        key: "full_case",
+        type: :boolean,
+        default: false
+      )
+
+      # Select filter with static options
+      filter do
+        label gettext("Status")
+        key("status_filter")
+        type :select
+        default nil
+
+        option("All", nil)
+        option("Published", "published")
+        option("Draft", "draft")
+      end
+
+      component &__MODULE__.listing_row/1
     end
   end
 
@@ -275,42 +311,6 @@ defmodule E2eProject.Projects.Project do
             instructions: t("Max 3")
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{
-        order: [{:asc, :sequence}, {:desc, :inserted_at}]
-      }
-
-      # Text filter
-      filter(
-        label: gettext("Title"),
-        key: "title"
-      )
-
-      # Boolean filter
-      filter(
-        label: gettext("Full case only"),
-        key: "full_case",
-        type: :boolean,
-        default: false
-      )
-
-      # Select filter with static options
-      filter do
-        label gettext("Status")
-        key("status_filter")
-        type :select
-        default nil
-
-        option("All", nil)
-        option("Published", "published")
-        option("Draft", "draft")
-      end
-
-      component &__MODULE__.listing_row/1
     end
   end
 

@@ -7,7 +7,6 @@ defmodule E2eProjectWeb.ClientController do
 
   action_fallback FallbackController
 
-  @doc false
   @spec list(conn, map) :: conn
   def list(conn, _params) do
     list_opts = %{}
@@ -20,7 +19,6 @@ defmodule E2eProjectWeb.ClientController do
     end
   end
 
-  @doc false
   @spec detail(conn, map) :: {:error, {:client, :not_found}} | conn
   def detail(conn, %{"slug" => slug}) do
     opts = %{matches: %{slug: slug}, preload: [:alternate_entries], status: :published}

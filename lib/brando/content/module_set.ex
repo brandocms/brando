@@ -40,6 +40,18 @@ defmodule Brando.Content.ModuleSet do
 
   absolute_url ""
 
+  listings do
+    listing do
+      query %{
+        preload: [:module_set_modules],
+        order: [{:asc, :title}, {:desc, :inserted_at}]
+      }
+
+      filter label: gettext("Title"), key: "title"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       tab t("Content") do
@@ -59,18 +71,6 @@ defmodule Brando.Content.ModuleSet do
 
   def get_modules(_, _) do
     Content.list_modules!(%{filter: %{parent_id: nil}, order: "asc namespace, asc name"})
-  end
-
-  listings do
-    listing do
-      query %{
-        preload: [:module_set_modules],
-        order: [{:asc, :title}, {:desc, :inserted_at}]
-      }
-
-      filter label: gettext("Title"), key: "title"
-      component &__MODULE__.listing_row/1
-    end
   end
 
   def listing_row(assigns) do

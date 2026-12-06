@@ -144,17 +144,20 @@ defmodule Brando.SEO.Robots do
   def policy(%{__struct__: _}), do: policy(nil)
 
   def policy(policy) when is_map(policy) do
-    crawlers = Map.get(policy, "crawlers") || Map.get(policy, :crawlers)
+    crawlers = field(policy, :crawlers)
     crawlers = if is_map(crawlers), do: crawlers, else: %{}
 
     blocked = Enum.filter(Crawlers.tokens(), &(Map.get(crawlers, &1) == "block"))
-    ai_train = Map.get(policy, "ai_train") || Map.get(policy, :ai_train)
+    ai_train = field(policy, :ai_train)
     ai_train = if ai_train in ["yes", "no"], do: ai_train
 
     %{blocked: blocked, ai_train: ai_train}
   end
 
   def policy(_), do: %{blocked: [], ai_train: nil}
+
+  # A stored policy has string keys, one built in code atom keys.
+  defp field(policy, key), do: Map.get(policy, Atom.to_string(key)) || Map.get(policy, key)
 
   @doc "Whether `token` is blocked by `policy`."
   @spec blocked?(policy(), String.t()) :: boolean()

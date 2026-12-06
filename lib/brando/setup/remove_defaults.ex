@@ -331,17 +331,7 @@ defmodule Brando.Setup.RemoveDefaults do
   defp describe_entries(keys) do
     labels = Content.Usage.labels(keys)
 
-    rows =
-      keys
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.flat_map(fn {schema, ids} ->
-        fields = Enum.filter([:id, :language, :deleted_at], &(&1 in schema.__schema__(:fields)))
-
-        from(e in schema, where: e.id in ^ids, select: map(e, ^fields))
-        |> Repo.all()
-        |> Enum.map(&{{schema, &1.id}, &1})
-      end)
-      |> Map.new()
+    rows = Content.Usage.states(keys)
 
     Map.new(keys, fn {schema, id} = key ->
       row = Map.get(rows, key, %{})

@@ -2,8 +2,8 @@ defmodule Brando.Content.DefinitionWatcherTest do
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
-  alias Brando.Content.Definition.Watcher
   alias Brando.Content.{Container, Module, Palette}
+  alias Brando.Content.Definition.Watcher
   alias Brando.{Factory, Repo}
   alias Ecto.Changeset
 

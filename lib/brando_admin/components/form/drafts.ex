@@ -189,6 +189,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def capture(socket, params), do: do_capture(socket, params, nil)
 
+  defp block_forms(params) do
+    Map.new(params["blocks"] || %{}, fn {uid, encoded} ->
+      decoded = Plug.Conn.Query.decode(encoded)
+      {uid, decoded["entry_block"] || decoded["child_block"] || %{}}
+    end)
+  end
+
   defp do_capture(socket, params, kind) do
     draft = socket.assigns.draft
     id = Ecto.UUID.generate()
@@ -214,11 +221,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       )
       |> PendingRows.drop(socket.assigns.schema, stale)
 
-    forms =
-      Map.new(params["blocks"] || %{}, fn {uid, encoded} ->
-        decoded = Plug.Conn.Query.decode(encoded)
-        {uid, decoded["entry_block"] || decoded["child_block"] || %{}}
-      end)
+    forms = block_forms(params)
 
     cs =
       if raw,

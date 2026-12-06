@@ -19,8 +19,8 @@ defmodule Brando.Users.TwoFactorTest do
   defp enable(user) do
     secret = TwoFactor.new_secret()
     {:ok, codes} = TwoFactor.enable(user, secret, TwoFactor.current_code(secret), proof: "admin")
-    # The code that turned it on is used up; let the tests use the current
-    # step again.
+    # The code that turned it on is used up; let the tests use the
+    # current step again.
     Repo.update_all(from(s in Security, where: s.user_id == ^user.id), set: [totp_last_step: nil])
     {secret, codes}
   end

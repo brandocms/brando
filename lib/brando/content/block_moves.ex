@@ -36,7 +36,9 @@ defmodule Brando.Content.BlockMoves do
     by_block = BlockReferences.list_entries_for_block_ids(block_ids, include_deleted: true)
     entries = by_block |> Map.values() |> List.flatten() |> Enum.uniq()
     labels = Usage.labels(entries)
-    states = states(entries)
+    # What an entry's identifier row does not say: its language (an entry
+    # without one has it only on itself) and whether it is in the trash.
+    states = Usage.states(entries)
 
     Map.new(by_block, fn {block_id, entries} ->
       {block_id, Enum.map(entries, &entry(&1, labels[&1], Map.get(states, &1, %{})))}
@@ -60,21 +62,6 @@ defmodule Brando.Content.BlockMoves do
   # The listing's trash: an entry in it has no edit page.
   defp trash_url(nil), do: nil
   defp trash_url(url), do: String.replace(url, ~r{/update/\d+$}, "") <> "?status=deleted"
-
-  # What an entry's identifier row does not say: its language (an entry
-  # without one has it only on itself) and whether it is in the trash.
-  defp states(entries) do
-    entries
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.flat_map(fn {schema, ids} ->
-      fields = Enum.filter([:id, :language, :deleted_at], &(&1 in schema.__schema__(:fields)))
-
-      from(e in schema, where: e.id in ^ids, select: map(e, ^fields))
-      |> Repo.all()
-      |> Enum.map(&{{schema, &1.id}, &1})
-    end)
-    |> Map.new()
-  end
 
   @doc """
   Runs `change` on the blocks of `entries` (as `entries/1` gives them), as

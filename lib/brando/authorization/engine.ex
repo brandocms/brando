@@ -333,12 +333,7 @@ defmodule Brando.Authorization.Engine do
   defp own_profile?(_, _, _), do: false
 
   defp publication_allowed?(snapshot, %{data: original, changes: changes} = changeset) do
-    # Setting an entry to pending takes it online when its date comes: the
-    # sweep carries that out as the system, without asking again.
-    published? =
-      Map.get(original, :status) == :published or Ecto.Changeset.get_field(changeset, :status) == :published or
-        Map.get(changes, :status) == :pending
-
+    published? = published_change?(original, changeset, changes)
     scheduled? = Map.has_key?(changes, :publish_at)
     # An expiry unpublishes the entry when it comes, so setting or clearing
     # one takes both rights.
@@ -347,6 +342,13 @@ defmodule Brando.Authorization.Engine do
     (not published? or map_size(changes) == 0 or can?(snapshot, :publish, original.__struct__)) and
       (not (scheduled? or expiry?) or can?(snapshot, :schedule, original.__struct__)) and
       (not expiry? or can?(snapshot, :publish, original.__struct__))
+  end
+
+  # Setting an entry to pending takes it online when its date comes: the
+  # sweep carries that out as the system, without asking again.
+  defp published_change?(original, changeset, changes) do
+    Map.get(original, :status) == :published or Ecto.Changeset.get_field(changeset, :status) == :published or
+      Map.get(changes, :status) == :pending
   end
 
   defp policy_allows?(scope, action, subject) do

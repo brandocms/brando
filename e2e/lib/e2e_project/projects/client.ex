@@ -42,6 +42,21 @@ defmodule E2eProject.Projects.Client do
       preload_order: [asc: :sequence]
   end
 
+  listings do
+    listing do
+      query %{
+        order: [{:asc, :name}]
+      }
+
+      filter(
+        label: gettext("Name"),
+        key: "name"
+      )
+
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     # An `:entries` input in each row. Opened at
     # /admin/projects/clients/related_rows/:entry_id.
@@ -212,21 +227,6 @@ defmodule E2eProject.Projects.Client do
           end
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{
-        order: [{:asc, :name}]
-      }
-
-      filter(
-        label: gettext("Name"),
-        key: "name"
-      )
-
-      component &__MODULE__.listing_row/1
     end
   end
 

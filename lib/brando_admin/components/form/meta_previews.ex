@@ -51,18 +51,20 @@ defmodule BrandoAdmin.Components.Form.MetaPreviews do
             {image, socket}
 
           :error ->
-            image =
-              case Brando.Images.get_image(id) do
-                {:ok, image} -> image
-                _ -> nil
-              end
-
+            image = read_image(id)
             {image, update(socket, :images, &Map.put(&1, id, image))}
         end
     end
   end
 
   defp current_meta_image(_entry, socket), do: {nil, socket}
+
+  defp read_image(id) do
+    case Brando.Images.get_image(id) do
+      {:ok, image} -> image
+      _ -> nil
+    end
+  end
 
   def handle_event("load", _params, %{assigns: %{entry_id: nil}} = socket), do: {:noreply, socket}
 

@@ -115,16 +115,21 @@ defmodule Brando.WebhookTestResolver do
     host = to_string(host)
 
     cond do
-      host == "example.com" or String.ends_with?(host, ".example.com") -> {:ok, [{93, 184, 216, 34}]}
-      host in ["hooks.slack.com", "prod-01.westeurope.logic.azure.com"] -> {:ok, [{93, 184, 216, 34}]}
+      # Before the other b-cdn.net hosts, which are public
+      String.starts_with?(host, "private-") and String.ends_with?(host, ".b-cdn.net") -> {:ok, [{169, 254, 169, 254}]}
+      public_host?(host) -> {:ok, [{93, 184, 216, 34}]}
       String.ends_with?(host, ".internal.test") -> {:ok, [{10, 0, 0, 5}]}
       host == "pinned.test" -> {:ok, [{127, 0, 0, 1}]}
-      String.starts_with?(host, "private-") and String.ends_with?(host, ".b-cdn.net") -> {:ok, [{169, 254, 169, 254}]}
-      host in @video_hosts or String.ends_with?(host, ".b-cdn.net") -> {:ok, [{93, 184, 216, 34}]}
       host == "mixed.test" -> {:ok, [{93, 184, 216, 34}, {192, 168, 1, 1}]}
       host == "rebind.test" -> {:ok, [:persistent_term.get({__MODULE__, :rebind}, {93, 184, 216, 34})]}
       true -> {:error, :nxdomain}
     end
+  end
+
+  defp public_host?(host) do
+    host == "example.com" or String.ends_with?(host, ".example.com") or
+      host in ["hooks.slack.com", "prod-01.westeurope.logic.azure.com"] or
+      host in @video_hosts or String.ends_with?(host, ".b-cdn.net")
   end
 
   def rebind(address), do: :persistent_term.put({__MODULE__, :rebind}, address)

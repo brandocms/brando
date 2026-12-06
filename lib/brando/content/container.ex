@@ -59,6 +59,15 @@ defmodule Brando.Content.Container do
     relation :palette, :belongs_to, module: Brando.Content.Palette
   end
 
+  listings do
+    listing do
+      query %{order: [{:asc, :sequence}, {:desc, :inserted_at}]}
+      filter label: gettext("Title"), key: "title"
+      filter label: gettext("Namespace"), key: "namespace"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       default_params %{"status" => "draft"}
@@ -119,15 +128,6 @@ defmodule Brando.Content.Container do
 
   def get_palette(id) do
     Brando.Content.get_palette!(id)
-  end
-
-  listings do
-    listing do
-      query %{order: [{:asc, :sequence}, {:desc, :inserted_at}]}
-      filter label: gettext("Title"), key: "title"
-      filter label: gettext("Namespace"), key: "namespace"
-      component &__MODULE__.listing_row/1
-    end
   end
 
   def listing_row(assigns) do

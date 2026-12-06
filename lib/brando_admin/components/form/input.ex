@@ -1716,27 +1716,31 @@ defmodule BrandoAdmin.Components.Form.Input do
   defp suggest_event(event) when is_binary(event), do: event
   defp suggest_event(_), do: nil
 
+  # change/2 and legacy values can carry an uncast string. Preserve it in
+  # the default language so submitting another field cannot erase it.
+  defp i18n_value(value) do
+    case I18nString.cast(value) do
+      {:ok, value} -> value
+      :error -> %{}
+    end
+  end
+
+  # Validation params include LiveView's unused-field markers. They are
+  # form metadata, not translations to preserve as hidden controls.
+  defp unlisted_translations(value, languages) do
+    value
+    |> Map.drop(Enum.map(languages, &elem(&1, 0)))
+    |> Map.reject(fn
+      {"_unused_" <> _, _} -> true
+      _ -> false
+    end)
+  end
+
   defp i18n_field(assigns) do
     opts = assigns.opts || []
     languages = i18n_languages(Keyword.get(opts, :languages, :admin))
-
-    # change/2 and legacy values can carry an uncast string. Preserve it in
-    # the default language so submitting another field cannot erase it.
-    value =
-      case I18nString.cast(assigns.field.value) do
-        {:ok, value} -> value
-        :error -> %{}
-      end
-
-    # Validation params include LiveView's unused-field markers. They are
-    # form metadata, not translations to preserve as hidden controls.
-    unlisted_translations =
-      value
-      |> Map.drop(Enum.map(languages, &elem(&1, 0)))
-      |> Map.reject(fn
-        {"_unused_" <> _, _} -> true
-        _ -> false
-      end)
+    value = i18n_value(assigns.field.value)
+    unlisted_translations = unlisted_translations(value, languages)
 
     assigns =
       assigns

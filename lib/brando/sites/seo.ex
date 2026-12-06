@@ -141,7 +141,7 @@ defmodule Brando.Sites.SEO do
     end
   end
 
-  @doc false
+  @doc "Whether the SEO form has no base URL, for the warning the form shows then."
   def base_url_missing?(form), do: form[:base_url].value in [nil, ""]
 
   def search_preview(assigns) do
@@ -166,7 +166,7 @@ defmodule Brando.Sites.SEO do
     """
   end
 
-  @doc false
+  @doc "The form's crawler policy field (`BrandoAdmin.Components.CrawlerPolicy`)."
   def crawler_policy(assigns), do: BrandoAdmin.Components.CrawlerPolicy.render(assigns)
 
   def redirect(socket, _entry, _) do

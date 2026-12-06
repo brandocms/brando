@@ -680,16 +680,16 @@ defmodule Brando.WebhooksTest do
         :ok = Brando.Environments.Schema.create(target)
 
         for table <- ["webhooks", "webhook_deliveries", "activity_events"] do
-          Brando.Repo.repo().query!(~s|CREATE TABLE "#{target}".#{table} (LIKE "#{source}".#{table} INCLUDING ALL)|)
-          Brando.Repo.repo().query!(~s|INSERT INTO "#{target}".#{table} SELECT * FROM "#{source}".#{table}|)
+          Repo.repo().query!(~s|CREATE TABLE "#{target}".#{table} (LIKE "#{source}".#{table} INCLUDING ALL)|)
+          Repo.repo().query!(~s|INSERT INTO "#{target}".#{table} SELECT * FROM "#{source}".#{table}|)
         end
 
         if broken?(source, target) do
-          Brando.Repo.repo().query!(
+          Repo.repo().query!(
             ~s|CREATE FUNCTION "#{target}".refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$|
           )
 
-          Brando.Repo.repo().query!(
+          Repo.repo().query!(
             ~s|CREATE TRIGGER refuse BEFORE UPDATE ON "#{target}".webhooks FOR EACH ROW EXECUTE FUNCTION "#{target}".refuse()|
           )
         end
@@ -755,7 +755,7 @@ defmodule Brando.WebhooksTest do
 
           {:ok, webhook} = Webhooks.pause(webhook, :failures, :system)
 
-          Brando.Repo.insert!(%Delivery{
+          Repo.insert!(%Delivery{
             webhook_id: webhook.id,
             delivery_id: Ecto.UUID.generate(),
             event: "entry.updated",
@@ -771,7 +771,7 @@ defmodule Brando.WebhooksTest do
 
     # The details of a webhook's Activity events in the current environment
     defp webhook_activity(id) do
-      Brando.Repo.all(
+      Repo.all(
         from(e in Brando.Activity.Event,
           where: e.schema == ^to_string(Webhook) and e.entry_id == ^id,
           select: e.details

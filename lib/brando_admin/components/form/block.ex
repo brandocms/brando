@@ -52,10 +52,10 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Tracing
   alias Brando.Utils
   alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block.Events
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
   alias BrandoAdmin.Components.Form.BlockField
-  alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.Input.SubformHelpers

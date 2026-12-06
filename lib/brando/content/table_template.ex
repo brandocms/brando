@@ -42,6 +42,14 @@ defmodule Brando.Content.TableTemplate do
       sort_param: :sort_var_ids
   end
 
+  listings do
+    listing do
+      query %{order: [{:asc, :name}]}
+      filter label: gettext("Name"), key: "name"
+      component &__MODULE__.listing_row/1
+    end
+  end
+
   forms do
     form do
       tab t("Content") do
@@ -57,14 +65,6 @@ defmodule Brando.Content.TableTemplate do
           end
         end
       end
-    end
-  end
-
-  listings do
-    listing do
-      query %{order: [{:asc, :name}]}
-      filter label: gettext("Name"), key: "name"
-      component &__MODULE__.listing_row/1
     end
   end
 

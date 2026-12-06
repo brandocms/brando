@@ -60,7 +60,7 @@ defmodule Brando.SEO.Markdown do
 
   def available?(_entry), do: false
 
-  @doc false
+  @doc "Whether `entry` is published, not deleted and not scheduled for later."
   def published?(entry) do
     Map.get(entry, :status, :published) == :published and
       is_nil(Map.get(entry, :deleted_at)) and
@@ -128,7 +128,7 @@ defmodule Brando.SEO.Markdown do
     end
   end
 
-  @doc false
+  @doc "The entry's first non-blank title as plain text: its title, then its meta titles; nil when it has none."
   def title(%{__struct__: schema} = entry) do
     [Map.get(entry, :title), meta_title(schema, entry), Map.get(entry, :meta_title)]
     |> Enum.find(&(is_binary(&1) and String.trim(&1) != ""))

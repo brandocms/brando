@@ -1,8 +1,8 @@
 defmodule Brando.Content.Definition.Params do
   @moduledoc false
 
-  alias Brando.Content.Definition.{Model, References}
   alias Brando.Content.{Container, Module, Palette, RefGuard, TableTemplate}
+  alias Brando.Content.Definition.{Model, References}
   alias Brando.Content.Var.ValidateValue
   alias Ecto.Changeset
 

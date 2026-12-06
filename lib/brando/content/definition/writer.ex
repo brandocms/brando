@@ -193,14 +193,8 @@ defmodule Brando.Content.Definition.Writer do
         ["  ", to_string(field), " ", literal(definition[to_string(field)]), "\n"]
       end)
 
-    table =
-      if definition["table_template"], do: ["  table_template ", literal(definition["table_template"]), "\n"], else: ""
-
-    media_drop =
-      if child = definition["media_drop_child"],
-        do: ["  media_drop child: ", literal(child), ", ref: ", literal(definition["media_drop_ref"]), "\n"],
-        else: ""
-
+    table = table_template(definition)
+    media_drop = media_drop(definition)
     refs = section("refs", Enum.map(definition["refs"] || [], &ref/1))
     vars = section("vars", Enum.map(definition["vars"] || [], &var/1))
     children = section("children", Enum.map(definition["children"] || [], &["    child ", literal(&1), "\n"]))
@@ -218,6 +212,16 @@ defmodule Brando.Content.Definition.Writer do
     files = [{name <> ".exs", source <> "\n"}]
     if templated?, do: files ++ [{template_name, definition["code"]}], else: files
   end
+
+  defp table_template(%{"table_template" => table}) when table not in [nil, false],
+    do: ["  table_template ", literal(table), "\n"]
+
+  defp table_template(_definition), do: ""
+
+  defp media_drop(%{"media_drop_child" => child} = definition) when child not in [nil, false],
+    do: ["  media_drop child: ", literal(child), ", ref: ", literal(definition["media_drop_ref"]), "\n"]
+
+  defp media_drop(_definition), do: ""
 
   defp fields("module"), do: Model.module_fields() -- [:type, :code, :media_drop_child, :media_drop_ref]
   defp fields("table_template"), do: [:uid, :name]

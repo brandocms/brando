@@ -275,6 +275,13 @@ defmodule BrandoAdmin.Components.Content.List.Row do
     """
   end
 
+  # Copies to another language open in the new version's form, so a schema
+  # with no editor offers none.
+  defp duplicate_langs?(assigns, has_duplicate_fn?, synchronized?) do
+    assigns.editor? && assigns.schema.has_trait(Brando.Trait.Translatable) && has_duplicate_fn? &&
+      Enum.count(Brando.Languages.languages()) > 1 && not synchronized?
+  end
+
   attr :schema, :atom
   attr :content_language, :string
   attr :entry, :map
@@ -300,11 +307,7 @@ defmodule BrandoAdmin.Components.Content.List.Row do
     # offer "Create translation" instead, the same as the form.
     synchronized? = Brando.Translations.synchronized?(assigns.schema)
 
-    # Copies to another language open in the new version's form, so a schema
-    # with no editor offers none.
-    duplicate_langs? =
-      default_actions? && assigns.editor? && assigns.schema.has_trait(Brando.Trait.Translatable) && has_duplicate_fn? &&
-        Enum.count(Brando.Languages.languages()) > 1 && not synchronized?
+    duplicate_langs? = default_actions? && duplicate_langs?(assigns, has_duplicate_fn?, synchronized?)
 
     {translation_source_id, translation_langs} =
       if synchronized? and has_duplicate_fn? and assigns.editor?,

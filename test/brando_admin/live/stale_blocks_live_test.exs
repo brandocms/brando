@@ -194,7 +194,7 @@ defmodule BrandoAdmin.StaleBlocksLiveTest do
     # the block's variable as the editor shows it: its label and value
     shown_var = fn ->
       form = view |> render() |> Floki.parse_document!() |> Floki.find("#entry_block_form-#{first.uid}")
-      label = form |> Floki.find(".block-var label, .var label, label") |> Enum.map(&Floki.text/1) |> Enum.join(" ")
+      label = form |> Floki.find(".block-var label, .var label, label") |> Enum.map_join(" ", &Floki.text/1)
 
       value =
         form |> Floki.raw_html() |> form_params_from_html() |> get_in(["entry_block", "block", "vars", "0", "value"])

@@ -118,27 +118,13 @@ defmodule Brando.Doctor.Checks.ImageConfigs do
       |> Enum.reduce(%{}, &Map.merge(&1, &2, fn _kind, a, b -> a + b end))
 
     summaries =
-      Enum.reject(
-        [
-          unsynced != [] && Enum.join(unsynced, "; "),
-          changed != [] &&
-            dngettext(
-              "doctor",
-              "%{count} config changed since its images were made",
-              "%{count} configs changed since their images were made",
-              length(changed)
-            ) <> " (" <> dngettext("doctor", "%{count} image", "%{count} images", sum.(changed)) <> ")",
-          unrecorded != [] &&
-            dngettext(
-              "doctor",
-              "%{count} image was made before Brando recorded its settings",
-              "%{count} images were made before Brando recorded their settings",
-              unrecorded_count
-            ) <> ": " <> split(unsynced != [], unrecorded_count, matching, differ, likely?),
-          differ > 0 && differences != %{} && differences(differences)
-        ],
-        &(&1 == false)
-      )
+      summaries(unsynced, changed, unrecorded, differences, %{
+        changed_images: sum.(changed),
+        unrecorded: unrecorded_count,
+        matching: matching,
+        differ: differ,
+        likely?: likely?
+      })
 
     stale =
       for {label, target, count} <- rows.(:stale) do
@@ -162,27 +148,54 @@ defmodule Brando.Doctor.Checks.ImageConfigs do
         warning(Enum.join(summaries, "; "),
           fix: if(unsynced == [], do: fix(changed, differ), else: unsynced_fix()),
           link: if(unsynced == [], do: {"#utils-image-sizes", dgettext("doctor", "Go to image sizes")}),
-          items:
-            Enum.map(changed, fn {label, target, count} ->
-              Context.label_item(
-                label,
-                dngettext("doctor", "%{target}: %{count} image", "%{target}: %{count} images", count, target: target)
-              )
-            end) ++
-              Enum.map(unrecorded, fn {label, target, count} ->
-                Context.label_item(
-                  label,
-                  dngettext(
-                    "doctor",
-                    "%{target}: %{count} image without recorded settings",
-                    "%{target}: %{count} images without recorded settings",
-                    count,
-                    target: target
-                  )
-                )
-              end) ++ stale
+          items: warning_items(changed, unrecorded) ++ stale
         )
     end
+  end
+
+  defp summaries(unsynced, changed, unrecorded, differences, counts) do
+    Enum.reject(
+      [
+        unsynced != [] && Enum.join(unsynced, "; "),
+        changed != [] &&
+          dngettext(
+            "doctor",
+            "%{count} config changed since its images were made",
+            "%{count} configs changed since their images were made",
+            length(changed)
+          ) <> " (" <> dngettext("doctor", "%{count} image", "%{count} images", counts.changed_images) <> ")",
+        unrecorded != [] &&
+          dngettext(
+            "doctor",
+            "%{count} image was made before Brando recorded its settings",
+            "%{count} images were made before Brando recorded their settings",
+            counts.unrecorded
+          ) <> ": " <> split(unsynced != [], counts.unrecorded, counts.matching, counts.differ, counts.likely?),
+        counts.differ > 0 && differences != %{} && differences(differences)
+      ],
+      &(&1 == false)
+    )
+  end
+
+  defp warning_items(changed, unrecorded) do
+    Enum.map(changed, fn {label, target, count} ->
+      Context.label_item(
+        label,
+        dngettext("doctor", "%{target}: %{count} image", "%{target}: %{count} images", count, target: target)
+      )
+    end) ++
+      Enum.map(unrecorded, fn {label, target, count} ->
+        Context.label_item(
+          label,
+          dngettext(
+            "doctor",
+            "%{target}: %{count} image without recorded settings",
+            "%{target}: %{count} images without recorded settings",
+            count,
+            target: target
+          )
+        )
+      end)
   end
 
   # Without the files nothing can be done here: adopting finds no files to

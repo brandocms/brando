@@ -2,6 +2,9 @@ defmodule E2eProject.Application do
   @moduledoc false
   use Application
 
+  alias Brando.System, as: BrandoSystem
+  alias Ecto.Adapters.SQL.Sandbox
+
   def start(_type, _args) do
     OpentelemetryBandit.setup()
     OpentelemetryPhoenix.setup(adapter: :bandit)
@@ -50,9 +53,9 @@ defmodule E2eProject.Application do
       if System.get_env("BRANDO_SEEDING") do
         # Seeding mode: checkout a REAL connection (not transactional) so data persists
         # The sandbox: false option means changes are committed immediately, not rolled back
-        :ok = Ecto.Adapters.SQL.Sandbox.checkout(E2eProject.Repo, sandbox: false)
-        Ecto.Adapters.SQL.Sandbox.mode(E2eProject.Repo, {:shared, self()})
-        Brando.System.initialize()
+        :ok = Sandbox.checkout(E2eProject.Repo, sandbox: false)
+        Sandbox.mode(E2eProject.Repo, {:shared, self()})
+        BrandoSystem.initialize()
       else
         # Test serving mode: Set sandbox to auto mode so initialization queries
         # can run without explicit checkout. The per-test sandbox sessions will
@@ -63,12 +66,12 @@ defmodule E2eProject.Application do
         # sandbox transaction and silently read stale data. Brando's repo
         # facade therefore forces `in_parallel: false` on preloads when
         # `config :brando, :sql_sandbox_serial_preloads` is set (e2e.exs).
-        Ecto.Adapters.SQL.Sandbox.mode(E2eProject.Repo, :auto)
-        Brando.System.initialize()
+        Sandbox.mode(E2eProject.Repo, :auto)
+        BrandoSystem.initialize()
       end
     else
       # Normal mode (dev/prod): always initialize
-      Brando.System.initialize()
+      BrandoSystem.initialize()
     end
 
     announce_server()

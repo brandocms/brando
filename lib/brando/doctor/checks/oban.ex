@@ -130,6 +130,13 @@ defmodule Brando.Doctor.Checks.Oban do
           items: items
         )
 
+      true ->
+        jobs_result(summary, paused, findings, items)
+    end
+  end
+
+  defp jobs_result(summary, paused, %{stuck: stuck, discarded: discarded}, items) do
+    cond do
       paused != [] ->
         warning(summary <> " · " <> dngettext("doctor", "%{count} paused", "%{count} paused", length(paused)),
           fix: dgettext("doctor", "resume the paused queues"),

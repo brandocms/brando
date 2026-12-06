@@ -1,8 +1,8 @@
 defmodule Brando.Content.Definition.Model do
   @moduledoc false
 
-  alias Brando.Content.Definition.{Error, Reader, Value}
   alias Brando.Content.{Container, Module, Palette, Ref, TableTemplate, Var}
+  alias Brando.Content.Definition.{Error, Reader, Value}
   alias Brando.Content.Var.FollowLinkDefault
   alias Brando.Villain.Blocks
   alias Ecto.Changeset

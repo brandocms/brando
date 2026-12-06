@@ -18,8 +18,8 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Content.{DefinitionApply, Definitions}
   alias Brando.Content.Definition.{Drops, Plan}
+  alias Brando.Content.{DefinitionApply, Definitions}
   alias Brando.Content.Definitions.Release
   alias Brando.Content.Definitions.Release.{Batches, Entries, Preview, Proposed, Review, Verify}
   alias Brando.Content.StaleBlocks

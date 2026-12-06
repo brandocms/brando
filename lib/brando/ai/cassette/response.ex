@@ -25,8 +25,8 @@ defmodule Brando.AI.Cassette.Response do
 
   alias Brando.AI.Cassette.Request
   alias ReqLLM.{Message, StreamChunk, ToolCall}
-  alias ReqLLM.Response, as: LLMResponse
   alias ReqLLM.Message.ContentPart
+  alias ReqLLM.Response, as: LLMResponse
   alias ReqLLM.StreamResponse.MetadataHandle
 
   # Struct fields as map patterns and structs built with struct!/2: the

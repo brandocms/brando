@@ -1312,12 +1312,12 @@ defmodule Brando.Translations do
     module_uids = module_uids([saved, payload], schema)
     saved_rows = rows_by_path(saved, schema, module_uids)
     reviewed_rows = rows_by_path(payload, schema, module_uids)
-    reviewed_work = MapSet.new(reviewed.work_items, &{&1.path, &1.source_digest})
 
-    reviewed_translate =
-      for %{kind: :translate} = item <- reviewed.work_items, into: %{}, do: {item.path, item.source_digest}
-
-    reviewed_paths = MapSet.new(reviewed.work_items, & &1.path)
+    reviewed_work = %{
+      work: MapSet.new(reviewed.work_items, &{&1.path, &1.source_digest}),
+      translate: for(%{kind: :translate} = item <- reviewed.work_items, into: %{}, do: {item.path, item.source_digest}),
+      paths: MapSet.new(reviewed.work_items, & &1.path)
+    }
 
     acknowledged = MapSet.new(List.wrap(review[:acknowledged]))
     left = unapplied(saved, payload, schema, module_uids)
@@ -1329,33 +1329,37 @@ defmodule Brando.Translations do
           is_nil(item.resolved_at) and not within?(item.path, left) and
             done?(item, saved_rows, reviewed_rows, acknowledged)
 
-        cond do
-          completed? and MapSet.member?(reviewed_work, {item.path, item.source_digest}) ->
-            item
-            |> Changeset.change(resolved_at: timestamp, resolved_generation: reviewed.source_generation)
-            |> Repo.update!()
-
-          # Translated from an older source text: the source changed it while
-          # the editor worked, so the translation is to review now.
-          completed? and item.kind == :translate and Map.has_key?(reviewed_translate, item.path) ->
-            item |> Changeset.change(kind: :review) |> Repo.update!()
-
-          # Answered from the source's text the loaded version was computed
-          # against, which Brando does not keep: the source's text before the
-          # change is no longer what the translation was written from
-          completed? and item.kind == :review and is_binary(item.source_previous) and
-              MapSet.member?(reviewed_paths, item.path) ->
-            item |> Changeset.change(source_previous: nil) |> Repo.update!()
-
-          true ->
-            item
-        end
+        if completed?, do: resolve_completed(item, reviewed, reviewed_work, timestamp), else: item
       end)
 
     current
     |> Changeset.change(status: :applied, applied_at: timestamp)
     |> Repo.update!()
     |> Map.put(:work_items, items)
+  end
+
+  # A work item the save completed
+  defp resolve_completed(item, reviewed, reviewed_work, timestamp) do
+    cond do
+      MapSet.member?(reviewed_work.work, {item.path, item.source_digest}) ->
+        item
+        |> Changeset.change(resolved_at: timestamp, resolved_generation: reviewed.source_generation)
+        |> Repo.update!()
+
+      # Translated from an older source text: the source changed it while
+      # the editor worked, so the translation is to review now.
+      item.kind == :translate and Map.has_key?(reviewed_work.translate, item.path) ->
+        item |> Changeset.change(kind: :review) |> Repo.update!()
+
+      # Answered from the source's text the loaded version was computed
+      # against, which Brando does not keep: the source's text before the
+      # change is no longer what the translation was written from
+      item.kind == :review and is_binary(item.source_previous) and MapSet.member?(reviewed_work.paths, item.path) ->
+        item |> Changeset.change(source_previous: nil) |> Repo.update!()
+
+      true ->
+        item
+    end
   end
 
   # The blocks, refs, vars and rows whose structure or shared values the save
@@ -1950,6 +1954,18 @@ defmodule Brando.Translations do
   defp seeded_digests(_member_id, []), do: MapSet.new()
 
   defp seeded_digests(member_id, paths) do
+    member_id
+    |> translate_history_query(paths)
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
+  @doc """
+  The `{path, source_digest}` of every `:translate` work item a translation
+  member's pending versions held for `paths`, across its history. Run when
+  the source edits a text still to translate; brando_235's index serves it.
+  """
+  def translate_history_query(member_id, paths) do
     from(w in WorkItem,
       join: v in PendingVersion,
       on: v.id == w.pending_version_id,
@@ -1957,8 +1973,6 @@ defmodule Brando.Translations do
       distinct: true,
       select: {w.path, w.source_digest}
     )
-    |> Repo.all()
-    |> MapSet.new()
   end
 
   defp texts(entry, schema, uids),

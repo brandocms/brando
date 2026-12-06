@@ -15,6 +15,7 @@ if Code.ensure_loaded?(Igniter) do
     # assigns from such a variable, and that nothing assigns anything else.
     # Other `…].html` reads are listed.
 
+    alias Mix.Brando.Igniter.Source, as: IgniterSource
     alias Mix.Brando.Igniter.SourceUpgrade.FragmentSources
     alias Mix.Brando.Igniter.TemplateCode
     alias Rewrite.Source
@@ -74,13 +75,7 @@ if Code.ensure_loaded?(Igniter) do
       end)
     end
 
-    defp sources(igniter) do
-      igniter.rewrite
-      |> Rewrite.sources()
-      |> Enum.map(&{Source.get(&1, :path), Source.get(&1, :content)})
-      |> Enum.filter(fn {path, _content} -> String.starts_with?(path, "lib/") and Path.extname(path) in @extensions end)
-      |> Enum.sort()
-    end
+    defp sources(igniter), do: IgniterSource.lib_sources(igniter, @extensions)
 
     # The assigns that hold a fragments map: those the plug names or a
     # function assigns from a fragments variable, unless something assigns

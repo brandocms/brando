@@ -435,14 +435,17 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     end
   end
 
-  @doc false
+  @doc """
+  The draft badge's save state: `"error"`, `"dirty"` while unsaved or saving,
+  `"clean"` when the editor's checksum matches the saved baseline.
+  """
   def save_state(%{status: :error}), do: "error"
   def save_state(%{status: :saving}), do: "dirty"
   def save_state(%{checksum: checksum, baseline: checksum}), do: "clean"
   def save_state(%{}), do: "dirty"
   def save_state(nil), do: "clean"
 
-  @doc false
+  @doc "The draft badge's label: the error, \"Unsaved changes\", or when the entry was saved."
   def save_label(%{status: :error} = state, _saved_at), do: status(state)
 
   def save_label(state, saved_at) do

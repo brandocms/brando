@@ -219,14 +219,17 @@ defmodule Brando.IndexNow do
       |> Enum.group_by(&host_uri/1)
       |> Enum.reject(fn {uri, _} -> is_nil(uri) end)
       |> Enum.flat_map(fn {uri, host_urls} -> host_urls |> Enum.chunk_every(@max_urls) |> Enum.map(&{uri, &1}) end)
-      |> Enum.reduce(:ok, fn {uri, chunk}, result ->
-        case post(uri, chunk, settings.key) do
-          :ok -> result
-          error -> error
-        end
-      end)
+      |> Enum.reduce(:ok, &post_chunk(&1, &2, settings.key))
     else
       :ok
+    end
+  end
+
+  # Every chunk is posted; the result is the last error, if any
+  defp post_chunk({uri, chunk}, result, key) do
+    case post(uri, chunk, key) do
+      :ok -> result
+      error -> error
     end
   end
 

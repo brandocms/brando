@@ -76,11 +76,7 @@ defmodule Brando.Content.Proposals.Preview do
   # reviewer's browser before anyone approves it, and text the checks could
   # not reach may be in it.
   defp renderable(proposal, target, version) do
-    schema =
-      case target do
-        {:new, _} -> Map.get(proposal.targets, target)
-        {schema, _} -> Map.has_key?(proposal.targets, target) && schema
-      end
+    schema = proposal_schema(proposal, target)
 
     cond do
       !schema -> {:error, dgettext("content_proposals", "This entry is not part of the proposal.")}
@@ -90,6 +86,9 @@ defmodule Brando.Content.Proposals.Preview do
       true -> :ok
     end
   end
+
+  defp proposal_schema(proposal, {:new, _} = target), do: Map.get(proposal.targets, target)
+  defp proposal_schema(proposal, {schema, _} = target), do: Map.has_key?(proposal.targets, target) && schema
 
   # `fun` with the target's changeset. A translation the proposal creates
   # exists only inside the transaction `Proposals.with_translation/5` rolls

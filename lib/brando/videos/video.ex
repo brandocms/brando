@@ -13,6 +13,8 @@ defmodule Brando.Videos.Video do
   use Gettext, backend: Brando.Gettext
   import Brando.Blueprint.Listings.Components.Core
 
+  alias Brando.Videos.Playback
+
   content_icon "film"
 
   trait :creator, required: false, derived: [:status, :remote_id, :meta, :width, :height, :aspect_ratio, :duration]
@@ -184,11 +186,11 @@ defmodule Brando.Videos.Video do
   """
   def quality_options(%{source: %Ecto.Changeset{} = changeset}, _opts) do
     video = Ecto.Changeset.apply_changes(changeset)
-    choices = Brando.Videos.Playback.choices(video)
-    current = Brando.Videos.Playback.normalize(video.quality)
+    choices = Playback.choices(video)
+    current = Playback.normalize(video.quality)
     choices = if current && current not in choices, do: choices ++ [current], else: choices
 
-    Enum.map(choices, &%{label: Brando.Videos.Playback.label(&1), value: &1})
+    Enum.map(choices, &%{label: Playback.label(&1), value: &1})
   end
 
   # A local capture: the listing DSL keeps the function at compile time, and a
