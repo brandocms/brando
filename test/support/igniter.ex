@@ -107,7 +107,13 @@ defmodule Brando.IgniterCase do
     end)
   end
 
-  @doc "`fun`'s result, computed once per VM for `key`."
+  @doc """
+  `fun`'s result, computed once per VM for `key`.
+
+  For synchronous modules and `setup_all`: two processes that miss at the
+  same moment would both run `fun`, and the second would replace the first's
+  term.
+  """
   def shared(key, fun) do
     key = {__MODULE__, :crypto.hash(:sha256, :erlang.term_to_binary(key, [:deterministic]))}
 
@@ -119,7 +125,8 @@ defmodule Brando.IgniterCase do
 
   # The files describe a project only until a task changes it
   defp changed?(igniter) do
-    [igniter.issues, igniter.warnings, igniter.notices, igniter.tasks, igniter.rms] != [[], [], [], [], []] or
+    [igniter.issues, igniter.warnings, igniter.notices, igniter.tasks, igniter.rms, igniter.mkdirs] !=
+      [[], [], [], [], [], []] or
       igniter.moves != %{} or Enum.any?(Rewrite.sources(igniter.rewrite), &Rewrite.Source.updated?/1)
   end
 
