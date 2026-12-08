@@ -1,17 +1,9 @@
-defmodule Brando.FormsTest do
-  use Brando.ConnCase, async: true
+defmodule Brando.FormsTest.Helpers do
+  @moduledoc false
 
-  alias Brando.Factory
   alias Brando.Forms
-  alias Brando.Forms.Field
-  alias Brando.Forms.Form
-  alias Brando.Translations
 
-  setup do
-    %{user: Factory.insert(:random_user)}
-  end
-
-  defp create_form(user, attrs \\ %{}) do
+  def create_form(user, attrs \\ %{}) do
     %{
       "title" => "Kontakt",
       "key" => "contact",
@@ -36,13 +28,13 @@ defmodule Brando.FormsTest do
     |> Forms.create_form(user)
   end
 
-  defp load(id) do
+  def load(id) do
     {:ok, form} = Forms.get_form(%{matches: %{id: id}, preload: [:fields, :alternate_entries]})
     form
   end
 
   # No form has id 0.
-  defp submission(key, scope \\ "public", form_id \\ 0) do
+  def submission(key, scope \\ "public", form_id \\ 0) do
     Brando.Repo.insert!(%Brando.Forms.Submission{
       scope: scope,
       form_id: form_id,
@@ -56,7 +48,7 @@ defmodule Brando.FormsTest do
     if self() == test_pid, do: send(test_pid, {:query, metadata.query})
   end
 
-  defp queries_of(fun) do
+  def queries_of(fun) do
     handler = "forms-purge-#{System.unique_integer([:positive])}"
     event = Brando.Repo.repo().config()[:telemetry_prefix] ++ [:query]
     :ok = :telemetry.attach(handler, event, &__MODULE__.send_query/4, self())
@@ -70,12 +62,28 @@ defmodule Brando.FormsTest do
     collect_queries([])
   end
 
-  defp collect_queries(queries) do
+  def collect_queries(queries) do
     receive do
       {:query, query} -> collect_queries([query | queries])
     after
       0 -> Enum.reverse(queries)
     end
+  end
+end
+
+defmodule Brando.FormsTest do
+  use Brando.ConnCase, async: true
+
+  import Brando.FormsTest.Helpers
+
+  alias Brando.Factory
+  alias Brando.Forms
+  alias Brando.Forms.Field
+  alias Brando.Forms.Form
+  alias Brando.Translations
+
+  setup do
+    %{user: Factory.insert(:random_user)}
   end
 
   # Audit F51: nothing read or purged a deleted form's submissions but its key
@@ -137,101 +145,6 @@ defmodule Brando.FormsTest do
       submission("asked", "public", reused.id)
       assert DeleteDescription.describe(Form, reused).html =~ "submission"
       refute DeleteDescription.describe(Form, reused).html =~ "2 submissions"
-    end
-  end
-
-  # A purge deletes personal data for good. Whatever asks for it, it stops at a
-  # key a form in that scope holds.
-  describe "purging the submissions of deleted forms" do
-    alias Brando.Worker.OrphanedRowsPurge
-
-    test "never reaches a live form's submissions", %{user: user} do
-      {:ok, _live} = create_form(user, %{"key" => "live"})
-      live_row = submission("live")
-      orphan = submission("orphan")
-
-      assert Forms.purge_submissions_of_deleted_form("live") == 0
-
-      assert :ok =
-               OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => ["live", "orphan"], "tenant_prefix" => nil}})
-
-      assert Brando.Repo.get(Brando.Forms.Submission, live_row.id)
-      refute Brando.Repo.get(Brando.Forms.Submission, orphan.id)
-    end
-
-    test "the report names keys without a form and deletes nothing", %{user: user} do
-      {:ok, _live} = create_form(user, %{"key" => "live"})
-      submission("live")
-      orphan = submission("orphan")
-      submission("orphan")
-      submission("other-scope", "tenant_other_production")
-
-      assert %{environments: %{}, forms: [%{scope: "public", key: "orphan", count: 2}]} = OrphanedRowsPurge.report()
-      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
-    end
-
-    test "the operator's purge locks the forms table first, deleting a form does not", %{user: user} do
-      submission("orphan")
-      queries = queries_of(fn -> assert Forms.purge_orphaned_submissions(["orphan"]) == 1 end)
-
-      lock = Enum.find_index(queries, &(&1 =~ ~s(LOCK TABLE "public".forms IN SHARE MODE)))
-      delete = Enum.find_index(queries, &(&1 =~ ~s(DELETE FROM "public"."forms_submissions")))
-      assert lock && delete && lock < delete
-
-      {:ok, form} = create_form(user, %{"key" => "gone"})
-      refute Enum.any?(queries_of(fn -> Forms.delete_form(form.id, user) end), &(&1 =~ "LOCK TABLE"))
-    end
-
-    # The key can be edited, and its rows keep the old one
-    test "a renamed form's rows are neither reported nor purged under the old key", %{user: user} do
-      {:ok, form} = create_form(user, %{"key" => "contact"})
-      old = submission("contact", "public", form.id)
-      {:ok, _} = Forms.update_form(form.id, %{"key" => "contact-us"}, user)
-
-      assert OrphanedRowsPurge.report().forms == []
-      assert Forms.submissions_without_form() == []
-      assert Forms.purge_orphaned_submissions(["contact"]) == 0
-      assert Forms.purge_submissions_of_deleted_form("contact") == 0
-
-      assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => ["contact"], "tenant_prefix" => nil}})
-      assert Brando.Repo.get(Brando.Forms.Submission, old.id)
-    end
-
-    test "deleting a new form with a renamed form's old key leaves the renamed form's rows", %{user: user} do
-      {:ok, form} = create_form(user, %{"key" => "contact"})
-      old = submission("contact", "public", form.id)
-      {:ok, _} = Forms.update_form(form.id, %{"key" => "contact-us"}, user)
-
-      {:ok, new} = create_form(user, %{"key" => "contact"})
-      newer = submission("contact", "public", new.id)
-      assert {:ok, _} = Forms.delete_form(new.id, user)
-
-      assert Brando.Repo.get(Brando.Forms.Submission, old.id)
-      refute Brando.Repo.get(Brando.Forms.Submission, newer.id)
-    end
-
-    test "nothing is purged without naming a key", %{user: user} do
-      {:ok, _} = create_form(user, %{"key" => "live"})
-      orphan = submission("orphan")
-
-      assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => [], "tenant_prefix" => nil}})
-      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
-    end
-
-    test "a job naming an environment without tenancy is cancelled, whatever the forms table holds" do
-      orphan = submission("orphan")
-      args = %{"form_keys" => ["orphan"], "tenant_prefix" => "public"}
-
-      assert {:cancel, _reason} = OrphanedRowsPurge.perform(%Oban.Job{args: args})
-      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
-    end
-
-    test "without tenancy there is no environment operation to wait for" do
-      submission("orphan")
-      args = %{"form_keys" => ["orphan"], "tenant_prefix" => nil}
-
-      queries = queries_of(fn -> assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: args}) end)
-      refute Enum.any?(queries, &(&1 =~ "pg_advisory_lock"))
     end
   end
 
@@ -399,6 +312,117 @@ defmodule Brando.FormsTest do
                {"brand", "Brand identity"},
                {"campaign", "campaign"}
              ]
+    end
+  end
+end
+
+defmodule Brando.FormsTest.PurgeTest do
+  # Not async: the operator's purge locks the forms table in SHARE MODE
+  # (Brando.Forms.purge_orphaned_submissions/1) until the sandbox rolls back,
+  # so every test writing a form waits for the whole test, and it for them.
+  use Brando.ConnCase, async: false
+
+  import Brando.FormsTest.Helpers
+
+  alias Brando.Factory
+  alias Brando.Forms
+
+  setup do
+    %{user: Factory.insert(:random_user)}
+  end
+
+  # A purge deletes personal data for good. Whatever asks for it, it stops at a
+  # key a form in that scope holds.
+  describe "purging the submissions of deleted forms" do
+    alias Brando.Worker.OrphanedRowsPurge
+
+    test "never reaches a live form's submissions", %{user: user} do
+      {:ok, _live} = create_form(user, %{"key" => "live"})
+      live_row = submission("live")
+      orphan = submission("orphan")
+
+      assert Forms.purge_submissions_of_deleted_form("live") == 0
+
+      assert :ok =
+               OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => ["live", "orphan"], "tenant_prefix" => nil}})
+
+      assert Brando.Repo.get(Brando.Forms.Submission, live_row.id)
+      refute Brando.Repo.get(Brando.Forms.Submission, orphan.id)
+    end
+
+    test "the report names keys without a form and deletes nothing", %{user: user} do
+      {:ok, _live} = create_form(user, %{"key" => "live"})
+      submission("live")
+      orphan = submission("orphan")
+      submission("orphan")
+      submission("other-scope", "tenant_other_production")
+
+      assert %{environments: %{}, forms: [%{scope: "public", key: "orphan", count: 2}]} = OrphanedRowsPurge.report()
+      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
+    end
+
+    test "the operator's purge locks the forms table first, deleting a form does not", %{user: user} do
+      submission("orphan")
+      queries = queries_of(fn -> assert Forms.purge_orphaned_submissions(["orphan"]) == 1 end)
+
+      lock = Enum.find_index(queries, &(&1 =~ ~s(LOCK TABLE "public".forms IN SHARE MODE)))
+      delete = Enum.find_index(queries, &(&1 =~ ~s(DELETE FROM "public"."forms_submissions")))
+      assert lock && delete && lock < delete
+
+      {:ok, form} = create_form(user, %{"key" => "gone"})
+      refute Enum.any?(queries_of(fn -> Forms.delete_form(form.id, user) end), &(&1 =~ "LOCK TABLE"))
+    end
+
+    # The key can be edited, and its rows keep the old one
+    test "a renamed form's rows are neither reported nor purged under the old key", %{user: user} do
+      {:ok, form} = create_form(user, %{"key" => "contact"})
+      old = submission("contact", "public", form.id)
+      {:ok, _} = Forms.update_form(form.id, %{"key" => "contact-us"}, user)
+
+      assert OrphanedRowsPurge.report().forms == []
+      assert Forms.submissions_without_form() == []
+      assert Forms.purge_orphaned_submissions(["contact"]) == 0
+      assert Forms.purge_submissions_of_deleted_form("contact") == 0
+
+      assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => ["contact"], "tenant_prefix" => nil}})
+      assert Brando.Repo.get(Brando.Forms.Submission, old.id)
+    end
+
+    test "deleting a new form with a renamed form's old key leaves the renamed form's rows", %{user: user} do
+      {:ok, form} = create_form(user, %{"key" => "contact"})
+      old = submission("contact", "public", form.id)
+      {:ok, _} = Forms.update_form(form.id, %{"key" => "contact-us"}, user)
+
+      {:ok, new} = create_form(user, %{"key" => "contact"})
+      newer = submission("contact", "public", new.id)
+      assert {:ok, _} = Forms.delete_form(new.id, user)
+
+      assert Brando.Repo.get(Brando.Forms.Submission, old.id)
+      refute Brando.Repo.get(Brando.Forms.Submission, newer.id)
+    end
+
+    test "nothing is purged without naming a key", %{user: user} do
+      {:ok, _} = create_form(user, %{"key" => "live"})
+      orphan = submission("orphan")
+
+      assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: %{"form_keys" => [], "tenant_prefix" => nil}})
+      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
+    end
+
+    test "a job naming an environment without tenancy is cancelled, whatever the forms table holds" do
+      orphan = submission("orphan")
+      args = %{"form_keys" => ["orphan"], "tenant_prefix" => "public"}
+
+      assert {:cancel, _reason} = OrphanedRowsPurge.perform(%Oban.Job{args: args})
+      assert Brando.Repo.get(Brando.Forms.Submission, orphan.id)
+    end
+
+    test "without tenancy there is no environment operation to wait for" do
+      submission("orphan")
+      args = %{"form_keys" => ["orphan"], "tenant_prefix" => nil}
+
+      queries = queries_of(fn -> assert :ok = OrphanedRowsPurge.perform(%Oban.Job{args: args}) end)
+      refute Enum.any?(queries, &(&1 =~ "pg_advisory_lock"))
     end
   end
 end
