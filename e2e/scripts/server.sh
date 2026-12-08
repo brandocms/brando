@@ -13,7 +13,7 @@
 # start    compiles, creates/migrates the instance database and seeds it when it
 #          is empty (priv/repo/prepare_e2e.exs, like test_e2e.sh), then starts
 #          `MIX_ENV=e2e mix phx.server` in the background and waits until the
-#          admin login page answers. --reset drops and reseeds the database
+#          admin login page answers. --reset empties and reseeds the database
 #          first; --assets rebuilds e2e/assets/backend first (the server caches
 #          the asset manifest, so JS/CSS changes need a rebuild and a restart).
 # stop     sends TERM to the recorded process group, then KILL after 15s.

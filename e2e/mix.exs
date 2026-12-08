@@ -113,13 +113,7 @@ defmodule E2eProject.MixProject do
       "test.all": ["test.unit", "test.e2e"],
       "test.unit": &run_unit_tests/1,
       "test.e2e": &run_e2e_tests/1,
-      "e2e.setup": [
-        "deps.get",
-        "ecto.drop",
-        "ecto.create",
-        "ecto.migrate",
-        "run priv/repo/e2e_seeds.exs"
-      ],
+      "e2e.setup": ["deps.get", "run --no-start priv/repo/prepare_e2e.exs --reset"],
       test: ["ecto.create --quiet", "ecto.migrate", "test"]
     ]
   end
