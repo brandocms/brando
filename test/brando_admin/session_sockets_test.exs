@@ -5,7 +5,9 @@ defmodule BrandoAdmin.SessionSocketsTest do
   sockets, its LiveViews and its admin socket alike, and their old tokens
   are turned away. The user's other sessions keep theirs.
   """
-  use Brando.LiveCase
+  # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
+  # which a test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
   require Phoenix.ChannelTest
@@ -54,6 +56,8 @@ defmodule BrandoAdmin.SessionSocketsTest do
 
     pid =
       spawn(fn ->
+        # Reads the session through the test's sandbox connection, as a Task would
+        Process.put(:"$callers", [test])
         @endpoint.subscribe(socket_id)
         send(test, {:subscribed, self()})
 
