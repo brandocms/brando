@@ -5,7 +5,9 @@ defmodule Brando.Content.ModuleWriteWithAITest do
   import, the module definition files and a version bump for the shared
   library's copies.
   """
-  use ExUnit.Case, async: true, group: :shared_locks
+  # Not async: a definitions apply locks the content tables until the test
+  # ends, which other tests' block writes would wait on or deadlock with
+  use ExUnit.Case, async: false
   use Brando.ConnCase
 
   alias Brando.Content

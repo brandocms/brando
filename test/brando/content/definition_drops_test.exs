@@ -2,7 +2,9 @@ defmodule Brando.Content.DefinitionDropsTest do
   # brandocms/brando#3996, unit B: a release apply asked to drops what blocks
   # hold in the refs and vars it removes, keeps each row for Revert, and
   # Revert puts them back.
-  use ExUnit.Case, async: true, group: :shared_locks
+  # Not async: a release apply locks the content tables until the test
+  # ends, which other tests' block writes would wait on or deadlock with
+  use ExUnit.Case, async: false
   use Brando.ConnCase
 
   @moduletag :capture_log
