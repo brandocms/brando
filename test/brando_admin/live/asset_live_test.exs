@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Sites.AssetLiveTest do
-  # Not async: it registers sites in the tenant cache and sets :media_path,
-  # :sites_path and :site_assets_path, which are the node's
+  # Not async: it sets :media_path and :site_assets_path, which are the node's,
+  # and clears the site assets cache
   use Brando.LiveCase, async: false
 
   alias Brando.Assets.SiteAssets
@@ -96,7 +96,9 @@ end
 
 defmodule BrandoAdmin.Sites.AssetLiveEnvironmentsTest do
   # The environments of the selected site, and the set each one uses
-  use Brando.LiveCase
+  # Not async: it registers the site "acme" in the tenant cache and sets
+  # :site_key, :media_path, :sites_path and :site_assets_path, which are the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Assets.SiteAssets
   alias Brando.SiteAssetsFixtures
