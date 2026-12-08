@@ -1,7 +1,9 @@
 defmodule Brando.AI.WorkTranslationTest do
   # Translating a synchronized translation's open work units with the
   # configured model, for the form to fill in. The model is a stub.
-  use ExUnit.Case, async: true
+  # Not async: Brando.AIStub.configure/0 sets Brando.AI in the application
+  # environment for the node, and restores another test's value on exit.
+  use ExUnit.Case, async: false
 
   alias Brando.AI.WorkTranslation
 

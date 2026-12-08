@@ -1,5 +1,7 @@
 defmodule Brando.SEO.AnalyzeTest do
-  use ExUnit.Case, async: true
+  # Not async: Brando.AIStub.configure/0 sets Brando.AI in the application
+  # environment for the node, and restores another test's value on exit.
+  use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase
 
