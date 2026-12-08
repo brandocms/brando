@@ -31,9 +31,10 @@ Publishing is manual: no workflow builds or publishes the packages yet.
    that it is green. Select the run by the release commit, since a later
    merge starts a newer one:
    `gh run list --workflow ci.yml --branch main --event push --commit <sha>`,
-   where `<sha>` is the merge commit (`git rev-parse origin/main` right after
-   the merge); `gh run watch <run id> --exit-status` waits for it and fails
-   when it does. Do not tag a commit whose run failed. Check out the merged commit with a
+   where `<sha>` is the release pull request's merge commit
+   (`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`);
+   `gh run watch <run id> --exit-status` waits for it and fails when it does.
+   Do not tag a commit whose run failed. Check out that commit with a
    clean working tree, check the tag
    against the version with
    `scripts/release-version check --tag vX.Y.Z[-beta.N]`, then tag and push:

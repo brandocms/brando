@@ -480,25 +480,35 @@ while [ "$i" -le "$partitions" ]; do
 done
 
 # A --gated or --all run runs every test of the files it hands out: a
-# partition that reports none run, or excluded ones while no filter option
-# was passed through, means the test helper left out files it was named
-# (test/support/gated_suites.ex), and `mix test` would have passed on it.
-# The count is ExUnit's "Result:" line, which says how many tests ran
-# ("N passed", "P/N passed" or "0 tests") and how many it excluded.
+# partition that reports none run, or some excluded, means the test helper
+# left out files it was named (test/support/gated_suites.ex), and `mix test`
+# would have passed on it. Not when an option that narrows the run was
+# passed through: then no tests, or excluded ones, is what was asked for.
+# The count is ExUnit's summary: "Result: N passed", "P/N passed" or
+# "0 tests", with ", K excluded" (Elixir 1.20), or "D doctests, N tests,
+# F failures, K excluded" (1.18 and 1.19).
 filtered=false
 for arg in ${1+"$@"}; do
   case "$arg" in
     --only|--only=*|--exclude|--exclude=*|--include|--include=*|--failed|--stale) filtered=true ;;
+    -n|--name-pattern|--name-pattern=*) filtered=true ;;
   esac
 done
-if [ "$by_paths" = false ] && [ "$suites" != default ]; then
+if [ "$by_paths" = false ] && [ "$suites" != default ] && [ "$filtered" = false ]; then
   i=1
   while [ "$i" -le "$partitions" ]; do
     if [ -s "$logs/files$i" ] && [ "$(cat "$logs/status$i")" -eq 0 ]; then
       result="$(grep -E 'Result: ' "$logs/test$i" | tail -n 1)"
-      ran="$(printf '%s\n' "$result" | sed -nE 's#.*Result: ([0-9]+/)?([0-9]+) (passed|tests?).*#\2#p')"
+      if [ -n "$result" ]; then
+        ran="$(printf '%s\n' "$result" | sed -nE 's#.*Result: ([0-9]+/)?([0-9]+) (passed|tests?).*#\2#p')"
+      else
+        result="$(grep -E '^[0-9]+ (doctests?|tests?), ' "$logs/test$i" | tail -n 1)"
+        doctests="$(printf '%s\n' "$result" | sed -nE 's#^([0-9]+) doctests?, .*#\1#p')"
+        tests="$(printf '%s\n' "$result" | sed -nE 's#^([0-9]+ doctests?, )?([0-9]+) tests?, .*#\2#p')"
+        ran=$((${doctests:-0} + ${tests:-0}))
+      fi
       excluded="$(printf '%s\n' "$result" | sed -nE 's#.*, ([0-9]+) excluded.*#\1#p')"
-      if [ "${ran:-0}" -eq 0 ] || { [ "$filtered" = false ] && [ "${excluded:-0}" -gt 0 ]; }; then
+      if [ "${ran:-0}" -eq 0 ] || [ "${excluded:-0}" -gt 0 ]; then
         echo "test-partitions: $label $i/$partitions FAILED: its $(wc -l < "$logs/files$i" | tr -d ' ') test files ran ${ran:-0} tests and excluded ${excluded:-0}; a --$suites run runs every test of its files" >&2
         failed=$((failed + 1))
       fi
