@@ -1,0 +1,1 @@
+- The Create dialog of a select or multi-select saves the values in its form, applies the named form's `default_params` and keeps the fields it locks, stays open with a notice when the editor may not create the entry, and starts empty each time it opens.

@@ -1,7 +1,7 @@
 defmodule E2eProjectAdmin.Projects.InlineRowFormLive do
   @moduledoc """
-  An inline row on its own, which only its `:locked` form opens
-  (locked-inputs.spec.js). Routed as an update form, as `mix brando.doctor`
+  An inline row on its own in its `:locked` form (locked-inputs.spec.js);
+  `InlineRowClientFormLive` opens its `:client` form. Routed as an update form, as `mix brando.doctor`
   expects of a Blueprint with a form.
   """
   use BrandoAdmin.LiveView.Form, schema: E2eProject.Projects.InlineRow

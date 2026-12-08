@@ -1211,6 +1211,21 @@ msgstr ""
 msgid "%{selected} of %{total} selected"
 msgstr ""
 
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} could not be created. Nothing was saved."
+msgstr ""
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} created"
+msgstr ""
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} created. It is not among this field's options, so the field keeps its selection."
+msgstr ""
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{source} could not be read: %{error}"
@@ -4478,10 +4493,10 @@ msgstr ""
 #: lib/brando_admin/components/form/field_actions.ex
 #: lib/brando_admin/components/form/image_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/gallery/image_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
 #: lib/brando_admin/components/form/input/gallery/video_config.ex
-#: lib/brando_admin/components/form/input/multi_select.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/components/form/transformer.ex
@@ -6399,6 +6414,7 @@ msgid "Create"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/multi_select.ex
+#: lib/brando_admin/components/form/input/select.ex
 #, elixir-autogen, elixir-format
 msgid "Create %{singular}"
 msgstr ""
@@ -6456,11 +6472,6 @@ msgstr ""
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "Create default groups and map legacy roles to memberships. Existing changes are preserved."
-msgstr ""
-
-#: lib/brando_admin/components/form/input/select.ex
-#, elixir-autogen, elixir-format
-msgid "Create entry"
 msgstr ""
 
 #: lib/brando_admin/live/sites/environment_live.ex
@@ -18694,11 +18705,10 @@ msgstr ""
 #: lib/brando/frontend_edit/text.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/gallery/image_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
 #: lib/brando_admin/components/form/input/gallery/video_config.ex
-#: lib/brando_admin/components/form/input/multi_select.ex
-#: lib/brando_admin/components/form/input/select.ex
 #: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
@@ -25952,6 +25962,7 @@ msgstr ""
 #: lib/brando_admin/components/file_picker.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/alternates_drawer.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/components/image_picker.ex

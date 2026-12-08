@@ -5,8 +5,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
   alias Brando.Exception.BlueprintError
   alias BrandoAdmin.Components.Content
-  alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.Input
+  alias BrandoAdmin.Components.Form.Input.CreateEntry
   alias BrandoAdmin.Components.Form.Input.Options
   alias BrandoAdmin.Components.Form.Primitives
 
@@ -34,9 +34,10 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   # data select_label, :string
   # data select_form, :form
   # data select_changeset, :any
+  # data creating, :boolean
+  # data created_option, :any
   # data filter_string, :string
   # data modal_id, :string
-  # data form_translations, :any
 
   # slot default
 
@@ -102,6 +103,16 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
           </button>
           <div :if={@open && @inline} class="inline-options">
             <button
+              :if={@select_form}
+              type="button"
+              class="menu-item inline-options-create"
+              phx-click={JS.push("show_form", target: @myself) |> show_modal("##{@create_modal_id}")}
+            >
+              <.icon name="plus" />
+              {gettext("Create %{singular}", singular: @singular_label)}
+            </button>
+            <span :if={@select_form} class="menu-separator" role="separator"></span>
+            <button
               :for={opt <- @input_options}
               type="button"
               class="menu-item options-option"
@@ -126,6 +137,17 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
             narrow={@narrow}
             close={JS.push("close_modal", target: @myself) |> hide_modal("##{@modal_id}")}
           >
+            <:header>
+              <button
+                :if={@select_form}
+                class="btn header-button"
+                type="button"
+                phx-click={JS.push("show_form", target: @myself) |> show_modal("##{@create_modal_id}")}
+              >
+                <.icon name="plus" />
+                {gettext("Create %{singular}", singular: @singular_label)}
+              </button>
+            </:header>
             <%= if @open do %>
               <div class="select-modal">
                 <%= if @show_filter && !Enum.empty?(@input_options) do %>
@@ -222,33 +244,6 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
                     </button>
                   </div>
                 <% end %>
-
-                <%= if @select_form do %>
-                  <.form
-                    :let={entry_form}
-                    id={"#{@field.id}-select-new-entry"}
-                    for={@select_changeset}
-                    phx-change={JS.push("validate_new_entry", target: @myself)}
-                  >
-                    {gettext("Create entry")}
-                    <%= for tab <- @select_form.tabs do %>
-                      <div class="form-tab active" data-tab-name={tab.name}>
-                        <div class="row">
-                          <%= for fieldset <- tab.fields do %>
-                            <Fieldset.render
-                              translations={@form_translations}
-                              form={entry_form}
-                              fieldset={fieldset}
-                            />
-                          <% end %>
-                        </div>
-                      </div>
-                    <% end %>
-                    <button phx-click={JS.push("save_new_entry", target: @myself)} type="button" class="btn btn--primary">
-                      {gettext("Save")}
-                    </button>
-                  </.form>
-                <% end %>
               </div>
             <% end %>
             <:footer>
@@ -272,7 +267,32 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
               </div>
             </:footer>
           </Content.modal>
+          <%!-- What the Create dialog made, chosen as a click on an option
+                is (`b:select-option`, pushed by `save_new_entry`) --%>
+          <button
+            :if={@created_option}
+            id={"#{@field.id}-created-option"}
+            type="button"
+            hidden
+            value={extract_value(@created_option)}
+            phx-value-origin={extract_origin(@created_option)}
+            data-select-label={option_label_html(@created_option)}
+            data-js-select={JS.dispatch("b:select-option")}
+          />
         </div>
+
+        <.portal :if={@select_form} id={"create-#{@field.id}-portal"} target="body">
+          <CreateEntry.modal
+            id={@create_modal_id}
+            title={gettext("Create %{singular}", singular: @singular_label)}
+            form={@select_form}
+            changeset={@select_changeset}
+            form_key={@create_form_key}
+            current_user={@current_user}
+            target={@myself}
+            close={JS.push("hide_form", target: @myself) |> hide_modal("##{@create_modal_id}")}
+          />
+        </.portal>
       </Primitives.field_base>
     </div>
     """
@@ -284,6 +304,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign(:open, false)
      |> assign(:filter_string, "")
      |> assign(:custom_input_value, "")
+     |> assign(:created_option, nil)
      |> assign_new(:publish, fn -> true end)
      |> assign(:initial_run, true)}
   end
@@ -303,9 +324,6 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     resetable = Keyword.get(assigns.opts, :resetable)
     allow_custom = Keyword.get(assigns.opts, :allow_custom, false)
 
-    changeset_fun = Keyword.get(assigns.opts, :changeset_fun)
-    default = Keyword.get(assigns.opts, :default)
-    entry_form = Keyword.get(assigns.opts, :form)
     update_relation = Keyword.get(assigns.opts, :update_relation)
 
     {:ok,
@@ -323,12 +341,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign(:narrow, Map.get(assigns, :narrow, narrow))
      |> assign(:resetable, Map.get(assigns, :resetable, resetable))
      |> assign(:show_filter, Map.get(assigns, :show_filter, show_filter))
-     |> assign(:changeset_fun, Map.get(assigns, :changeset_fun, changeset_fun))
      |> assign(:update_relation, Map.get(assigns, :update_relation, update_relation))
-     |> assign(:default, Map.get(assigns, :default, default))
-     |> assign(:entry_form, Map.get(assigns, :entry_form, entry_form))
-     |> maybe_assign_select_changeset()
-     |> maybe_assign_select_form()
+     |> CreateEntry.assign_create(assigns)
      |> assign_new(:inner_block, fn -> nil end)
      |> assign_new(:modal_id, fn -> "select-#{assigns.id}-modal" end)
      |> assign_relation_schema(assigns.field)
@@ -427,37 +441,6 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
         } = socket
       ) do
     assign(socket, :select_label, get_label(input_options, selected_option, selected_origin, allow_custom))
-  end
-
-  def maybe_assign_select_form(%{assigns: %{entry_form: {target_module, form_name}}} = socket) do
-    select_form = target_module.__form__(form_name)
-    form_translations = target_module.__translations__()
-
-    socket
-    |> assign(:select_form, select_form)
-    |> assign(:form_translations, form_translations)
-  end
-
-  def maybe_assign_select_form(socket) do
-    assign(socket, :select_form, nil)
-  end
-
-  def maybe_assign_select_changeset(%{assigns: %{changeset_fun: nil}} = socket) do
-    assign(socket, :select_changeset, nil)
-  end
-
-  def maybe_assign_select_changeset(
-        %{assigns: %{changeset_fun: changeset_fun, default: default, current_user: current_user}} =
-          socket
-      ) do
-    select_changeset = changeset_fun.(default, %{}, current_user, [])
-    module = select_changeset.data.__struct__
-    singular = module.__naming__().singular
-
-    socket
-    |> assign(:select_changeset, select_changeset)
-    |> assign(:singular, singular)
-    |> assign(:module, module)
   end
 
   # The option's text, for `data-label` (what the filter matches)
@@ -597,56 +580,23 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     {:noreply, assign(socket, :open, !socket.assigns.open)}
   end
 
-  def handle_event(
-        "save_new_entry",
-        _,
-        %{
-          assigns: %{
-            select_changeset: select_changeset,
-            module: module,
-            singular: singular,
-            current_user: current_user
-          }
-        } = socket
-      ) do
-    context = module.__modules__().context
-
-    select_changeset = Map.put(select_changeset, :action, :create)
-
-    case apply(context, :"create_#{singular}", [select_changeset, current_user]) do
-      {:ok, _} ->
-        send(self(), {:toast, "#{String.capitalize(singular)} created"})
-
-        {:noreply,
-         socket
-         |> assign(select_changeset: select_changeset)
-         |> update_input_options()}
-
-      {:error, %Ecto.Changeset{} = select_changeset} ->
-        {:noreply, assign(socket, select_changeset: select_changeset)}
-    end
+  def handle_event("show_form", _, socket) do
+    {:noreply, CreateEntry.open(socket)}
   end
 
-  def handle_event(
-        "validate_new_entry",
-        params,
-        %{
-          assigns: %{
-            singular: singular,
-            changeset_fun: changeset_fun,
-            current_user: current_user,
-            default: default
-          }
-        } = socket
-      ) do
-    entry_params = Map.get(params, singular)
+  def handle_event("hide_form", _, socket) do
+    {:noreply, CreateEntry.close(socket)}
+  end
 
-    select_changeset =
-      default
-      |> changeset_fun.(entry_params, current_user)
-      |> Map.put(:action, :validate)
+  def handle_event("validate_new_entry", params, socket) do
+    {:noreply, CreateEntry.validate(socket, params)}
+  end
 
-    {:noreply, assign(socket, select_changeset: select_changeset)}
+  def handle_event("save_new_entry", params, socket) do
+    case CreateEntry.save(socket, params) do
+      {:ok, entry, socket} -> {:noreply, select_created(update_input_options(socket), entry)}
+      {:error, socket} -> {:noreply, socket}
+    end
   end
 
   def handle_event("select_option", %{"value" => value} = params, socket) do
@@ -694,6 +644,35 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     |> assign_label()
     |> then(&{:noreply, &1})
   end
+
+  # The new entry is chosen as a click on its option chooses it, when the
+  # refreshed options hold it; options from a filtering provider, a static
+  # list or values that are not IDs may not, and the field then keeps its
+  # selection.
+  defp select_created(socket, entry) do
+    id = to_string(entry.id)
+
+    case Enum.find(socket.assigns.input_options, &(to_string(extract_value(&1)) == id)) do
+      nil ->
+        CreateEntry.notify_created(socket, :not_listed)
+        socket
+
+      option ->
+        CreateEntry.notify_created(socket, :selected)
+        params = if origin = extract_origin(option), do: %{"value" => id, "origin" => origin}, else: %{"value" => id}
+        {:noreply, socket} = handle_event("select_option", params, socket)
+
+        socket
+        |> assign(created_option: option, open: false)
+        |> push_event("js-exec", %{to: "##{socket.assigns.field.id}-created-option", attr: "data-js-select"})
+        |> close_picker()
+    end
+  end
+
+  defp close_picker(%{assigns: %{inline: true}} = socket), do: socket
+
+  defp close_picker(socket),
+    do: push_event(socket, "js-exec", %{to: "##{socket.assigns.modal_id}", attr: "data-modal-close"})
 
   defp maybe_register_mutation_listener(%{assigns: %{initial_run: true, relation_schema: schema}} = socket)
        when not is_nil(schema) do

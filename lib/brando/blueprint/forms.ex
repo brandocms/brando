@@ -400,6 +400,8 @@ defmodule Brando.Blueprint.Forms do
       - `narrow` - Use a narrower modal.
       - `inline` - Show options inline instead of in a modal.
       - `filter` - Show filter input in modal. Defaults to `true`.
+      - `form` - `{Module, :form_name}`: a Create button that creates an entry of
+          `Module` with that form and selects it.
       - `allow_custom` - Allow entering custom values not in the options list.
           When enabled, shows a "Custom value" input in the modal and displays
           custom values in the select label instead of "No selection".
