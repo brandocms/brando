@@ -5,7 +5,11 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   # or remove it, which changes only the entry they edit. The text a locked
   # input reads out with its label masks it the same way. Without group
   # authorization every selected entry is named, as before.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: a group or account write anywhere broadcasts
+  # `{:authorization_changed, :all}` on "brando:authorization", and the view
+  # then drops the picker's list and reads its entries again, which these
+  # tests assert on. The tests that write groups are in the group too.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.Test.Users
   import Ecto.Query, only: [from: 2]
