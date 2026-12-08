@@ -2,15 +2,14 @@ defmodule Brando.Migrations.UpgradeFromVillainCheckTest do
   # A pre-blocks site taken through every later upgrade template
   # (Brando.UpgradeFromVillainCase, which has the setup and helpers):
   # `mix brando.check.legacy_conversion` on it.
+  # Not async: sets the node's :otp_app and Mix shell (Brando.UpgradeFromVillainCase)
   use Brando.UpgradeFromVillainCase
 
   alias Brando.Migration.LegacyConversion
 
   describe "mix brando.check.legacy_conversion" do
     test "finds the Villain content in the converted blocks, and lists what they have beyond it" do
-      load_schema()
-      %{contact: contact_id} = insert_villain_site()
-      Enum.each(templates(103..1000), &migrate/1)
+      %{contact: contact_id} = converted_villain_site()
 
       assert {:ok, report} = LegacyConversion.check("public")
       assert report.findings == []
@@ -46,9 +45,7 @@ defmodule Brando.Migrations.UpgradeFromVillainCheckTest do
     end
 
     test "names the refs and fragment_id the converted blocks lost" do
-      load_schema()
-      %{page: page_id, fragment: fragment_id} = insert_villain_site()
-      Enum.each(templates(103..1000), &migrate/1)
+      %{page: page_id, fragment: fragment_id} = converted_villain_site()
 
       first_entry = page_id |> root_block(2) |> child_block(0)
       rows("DELETE FROM content_refs WHERE block_id = $1 AND name = 'p'", [first_entry])

@@ -289,6 +289,10 @@ defmodule BrandoAdmin.Components.Form.Input do
 
   attr :target, :any, default: nil
 
+  # An entry's email field holds someone else's address, never the editor's
+  # login, so it tells the browser and the password managers that look for
+  # their own markers (1Password, LastPass, Bitwarden) not to offer to fill it
+  # or to sign in: an email input alone reads to them as a login form.
   def email(assigns) do
     assigns = prepare_input_component(assigns)
 
@@ -309,6 +313,10 @@ defmodule BrandoAdmin.Components.Form.Input do
         phx-debounce={@debounce}
         phx-target={@target}
         data-watch-focus
+        autocomplete="off"
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore
         class={["text", @monospace && "monospace"]}
       />
     </Primitives.field_base>
@@ -784,7 +792,7 @@ defmodule BrandoAdmin.Components.Form.Input do
 
   attr :rest, :global,
     include:
-      ~w(class placeholder phx-hook phx-debounce rows phx-update data-slug-for data-slug-type data-slug-prefix data-autosize autocorrect spellcheck readonly form)
+      ~w(class placeholder phx-hook phx-debounce rows phx-update data-slug-for data-slug-type data-slug-prefix data-autosize autocomplete autocorrect spellcheck readonly form)
 
   attr :field, FormField, doc: "a form field struct retrieved from the form, for example: @form[:email]"
 

@@ -3,6 +3,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
   # the uids of its modules, their refs and the table templates it makes from
   # the legacy rows, so converting the same site again gives the same uids
   # and definitions exported after one conversion adopt the other's modules
+  # Not async: sets the node's :otp_app and Mix shell (Brando.UpgradeFromVillainCase)
   use Brando.UpgradeFromVillainCase
 
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -35,7 +36,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
 
   test "converting the same site twice gives the same uids, and definitions exported from the first adopt the second",
        %{path: path} do
-    convert!()
+    converted_site()
     first = uids()
 
     # Five templates, two entry templates and the wrapper of the site's
@@ -75,7 +76,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
   end
 
   test "a conversion that failed halfway and ran again gives the same uids" do
-    convert!()
+    converted_site()
     first = uids()
     first_ids = table_template_ids()
 
@@ -97,7 +98,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
   end
 
   test "templates renamed, moved or added since keep the uids the earlier dump gave them" do
-    convert!()
+    converted_site()
     first = uids()
 
     reset!()
@@ -110,12 +111,12 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     assert length(later.modules) == length(first.modules) + 2
   end
 
-  test "two sites converted from the same rows get different uids", %{repo_config: repo_config} do
-    convert!()
+  test "two sites converted from the same rows get different uids" do
+    converted_site()
     brando = uids()
 
     reset!()
-    as_another_site(repo_config)
+    as_another_site()
     convert!()
     another = uids()
 
@@ -130,8 +131,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
     end
   end
 
-  test "modules and table templates the conversion did not give a uid get one from their row and their site",
-       %{repo_config: repo_config} do
+  test "modules and table templates the conversion did not give a uid get one from their row and their site" do
     old_copies = fn ->
       load_schema()
       insert_site()
@@ -157,7 +157,7 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
              )
 
     reset!()
-    as_another_site(repo_config)
+    as_another_site()
     another = old_copies.()
 
     assert [[8]] =
@@ -222,14 +222,17 @@ defmodule Brando.Migrations.UpgradeConversionUidsTest do
   end
 
   # The site's repo from here on is one of another application
-  defp as_another_site(repo_config) do
-    start_supervised!({AnotherSiteRepo, Keyword.put(repo_config, :name, AnotherSiteRepo)})
+  defp as_another_site do
+    start_supervised!({AnotherSiteRepo, Keyword.put(repo_config(), :name, AnotherSiteRepo)})
     put_test_env(:repo_module, AnotherSiteRepo)
   end
 
   defp uid_set(rows), do: MapSet.new(rows, &elem(&1, tuple_size(&1) - 1))
 
   defp without_uids(rows), do: rows |> Enum.map(&Tuple.delete_at(&1, tuple_size(&1) - 1)) |> Enum.sort()
+
+  # `convert!/0`'s site, converted once per run and copied (`start_from/2`)
+  defp converted_site, do: start_from(:templates_site, &convert!/0)
 
   defp convert!(opts \\ []) do
     load_schema()
