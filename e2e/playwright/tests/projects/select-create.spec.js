@@ -12,7 +12,7 @@ async function fixture(page, schema, attributes) {
   return response.json()
 }
 
-test('a client created from the project form becomes its client and is saved with it', async ({ page }) => {
+test('a client created from the project form becomes its client and is saved with it', async ({ page, secondUserPage }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const client = await fixture(page, 'E2eProject.Projects.Client', { name: 'First client', slug: 'first-client', status: 'published', language: 'en' })
   const project = await fixture(page, 'E2eProject.Projects.Project', {
@@ -21,11 +21,18 @@ test('a client created from the project form becomes its client and is saved wit
 
   await page.goto(`/admin/projects/projects/update/${project.id}`)
   await syncLV(page)
+  // Another editor on the entry, who sees the field change as from a click
+  // on an option (field sync)
+  await secondUserPage.goto(`/admin/projects/projects/update/${project.id}`)
+  await syncLV(secondUserPage)
+  const theirLabel = secondUserPage.locator('.brando-form [data-field-presence="project[client_id]"]')
 
   const field = page.locator('#project_client_id-field-wrapper')
   const value = page.locator('input[type="hidden"][name="project[client_id]"]')
   const label = field.locator('.select-label')
+  const saveState = page.locator('.draft-save-state').first()
   await expect(value).toHaveValue(String(client.id))
+  await expect(saveState).toHaveAttribute('data-state', 'clean')
 
   await field.locator('.button-edit').click()
   const picker = page.getByRole('dialog', { name: 'Select option' })
@@ -46,6 +53,9 @@ test('a client created from the project form becomes its client and is saved wit
   await expect(value).not.toHaveValue(String(client.id))
   await expect(value).not.toHaveValue('')
   const created = await value.inputValue()
+  // The form took the change as from a click on an option
+  await expect(saveState).toHaveAttribute('data-state', 'dirty')
+  await expect(theirLabel).toHaveAttribute('data-dirty-by')
 
   // A parent re-render keeps it
   await page.getByLabel('Title', { exact: true }).fill('Client switched')

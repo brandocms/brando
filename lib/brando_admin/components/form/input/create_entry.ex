@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
   @moduledoc """
   The **Create** dialog of a `:select` or `:multi_select` with
   `form: {Module, :form_name}`: `Module`'s named form, cast as the regular
-  form casts a new entry (the form's `default_params`, and the fields it
+  form casts a new entry (the editor's content language, the form's `default_params`, and the fields it
   locks for the editor, `BrandoAdmin.Components.Form.LockedFields`), and
   saved through `Module`'s context.
 
@@ -19,6 +19,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
   alias Brando.Authorization.Boundary
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
@@ -133,13 +134,17 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
   defp entry_params(socket, params), do: Map.get(params, socket.assigns.create_form_key) || %{}
 
-  # As the regular form casts a new entry: its default params apply, and a
-  # field the form locks for the editor keeps the value Brando gives it.
+  # As the regular form casts a new entry: in the editor's content language,
+  # with its default params, and a field the form locks for the editor keeps
+  # the value Brando gives it.
   defp changeset(%{assigns: %{module: module, select_form: form, current_user: user}}, params, superuser?) do
-    entry = struct!(module)
+    entry = Form.prepare_empty_entry(module, user)
     default_params = Brando.Utils.stringify_keys(form.default_params || %{})
     defaults = module.changeset(entry, default_params, user)
-    locked = {LockedFields.server_values(defaults, module, form, superuser?, entry), LockedFields.defaults(module, form, false)}
+
+    locked =
+      {LockedFields.server_values(defaults, module, form, superuser?, entry), LockedFields.defaults(module, form, false)}
+
     params = LockedFields.lock(params, module, form, superuser?, locked, entry)
 
     module.changeset(entry, Map.merge(default_params, params), user)

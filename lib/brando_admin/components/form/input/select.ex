@@ -244,7 +244,6 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
                     </button>
                   </div>
                 <% end %>
-
               </div>
             <% end %>
             <:footer>
@@ -671,7 +670,9 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   end
 
   defp close_picker(%{assigns: %{inline: true}} = socket), do: socket
-  defp close_picker(socket), do: push_event(socket, "js-exec", %{to: "##{socket.assigns.modal_id}", attr: "data-modal-close"})
+
+  defp close_picker(socket),
+    do: push_event(socket, "js-exec", %{to: "##{socket.assigns.modal_id}", attr: "data-modal-close"})
 
   defp maybe_register_mutation_listener(%{assigns: %{initial_run: true, relation_schema: schema}} = socket)
        when not is_nil(schema) do
