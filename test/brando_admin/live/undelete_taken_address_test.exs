@@ -3,7 +3,7 @@ defmodule BrandoAdmin.UndeleteTakenAddressTest do
   # while it was there (#3941): it comes back with a suffix, a draft as
   # well as a published entry. An address it still can't have, or a row
   # gone since the list was drawn, shows the error toast; the view stays up.
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

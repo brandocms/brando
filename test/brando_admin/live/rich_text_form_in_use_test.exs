@@ -6,7 +6,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   # revision. The article has block fields, so every form of it saves
   # through the save with blocks; the save without blocks casts its params
   # the same way (`cast_entry_params/4`).
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]

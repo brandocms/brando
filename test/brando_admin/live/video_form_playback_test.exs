@@ -3,7 +3,7 @@ defmodule BrandoAdmin.VideoFormPlaybackTest do
   # Default leaves it empty, for the page's or Brando's default. Its switches
   # stored `false` for every setting left off on any save, which made a lazy
   # video eager and stopped a loop from looping.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Videos.Video
   alias BrandoAdmin.Components.Form

@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.EmptyVarPickTest do
   # A link or image var saved empty, given an entry or an image in the
   # editor: the save renders what was picked.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
 

@@ -4,7 +4,7 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
   # for it, and keeps the one the form has (the test article's `:locked`
   # form). A locked slug of a new entry is filled in from its source on the
   # server, as the browser's Slug hook would.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

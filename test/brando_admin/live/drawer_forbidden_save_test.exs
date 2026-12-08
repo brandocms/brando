@@ -5,7 +5,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   # and keeps what was typed in the entry. A drawer its close button saved
   # closes, as for a refused event: the browser has hidden it, and the entry's
   # save waits for it.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.Test.Users
 

@@ -4,7 +4,9 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
   # again. Another editor's change leaves the history alone, but a move is
   # only taken back while the blocks around it are as it left them: else it
   # is refused with a notice, and nothing moves.
-  use Brando.LiveCase
+  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
+  # "naming", whose URIs concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
 

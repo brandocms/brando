@@ -4,7 +4,10 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   # alone for that role and still works for an editor. See
   # `BrandoAdmin.Authorization.Events`; `event_classification_test.exs` holds
   # every event to the same table.
-  use Brando.LiveCase
+  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
+  # "naming", whose URIs concurrent transactions would wait on, and join_group!/4
+  # takes the authorization lock (Brando.Authorization.Groups.lock!/0)
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 
