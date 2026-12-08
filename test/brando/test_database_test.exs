@@ -50,7 +50,12 @@ defmodule Brando.Test.DatabaseTest do
     # As start_repo!/0 does, connected to the database itself
     with_connection(config, fn conn -> assert :ok = Database.require_fixture!(conn, :unit) end)
 
+    assert synchronous_commit_setting(config) == "off"
     assert synchronous_commit(config) == "off"
+
+    # A database that has the setting is not altered again
+    with_connection(config, fn conn -> assert :ok = Database.require_fixture!(conn, :unit) end)
+    assert synchronous_commit_setting(config) == "off"
   end
 
   test "a newly provisioned database is recognized on later connections only for its fixture kind" do

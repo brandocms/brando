@@ -107,21 +107,34 @@ defmodule Brando.Test.Database do
     commit_without_flush!(conn, database)
   end
 
-  # For later sessions: one already connected keeps its setting
+  # For later sessions: one already connected keeps its setting. A database
+  # that has it is left alone: two runs altering one database at the same
+  # moment fail with "tuple concurrently updated".
   defp commit_without_flush!(conn, name) do
-    [[statement]] =
-      query!(conn, "SELECT pg_catalog.format('ALTER DATABASE %I SET synchronous_commit = off', $1::text)", [name])
+    [[statement, set?]] =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.format('ALTER DATABASE %I SET synchronous_commit = off', d.datname),
+               EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_db_role_setting s
+                 WHERE s.setdatabase = d.oid AND s.setrole = 0 AND 'synchronous_commit=off' = ANY (s.setconfig)
+               )
+        FROM pg_catalog.pg_database d WHERE d.datname = $1::text
+        """,
+        [name]
+      )
 
-    case Postgrex.query(conn, statement, []) do
-      {:ok, _} ->
-        :ok
-
-      {:error, %Postgrex.Error{postgres: %{code: :insufficient_privilege}}} ->
+    case set? || Postgrex.query(conn, statement, []) do
+      {:error, %Postgrex.Error{} = error} ->
         IO.puts(
           :stderr,
-          "Test database #{name}: synchronous_commit not turned off (only its owner may), " <>
+          "Test database #{name}: synchronous_commit not turned off (#{Exception.message(error)}), " <>
             "so every committed write waits for the disk"
         )
+
+      _set_or_altered ->
+        :ok
     end
   end
 
