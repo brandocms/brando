@@ -7,8 +7,11 @@ defmodule Brando.Test.GatedSuites do
   not touch, so a plain `mix test` skips them. A run includes a suite when its
   command line names a file or directory inside it
   (`mix test test/mix/brando/igniter/agent_files_test.exs`), and both with
-  `mix test --include gated`. `scripts/test-partitions` names the files of
-  each partition, so its `--all` and `--gated` runs include them the same way.
+  `mix test --include gated`. A run with `--failed` or `--stale` leaves
+  nothing out: those already choose the tests to run, and a failed or stale
+  gated test is one the developer asked for. `scripts/test-partitions` names
+  the files of each partition, so its `--all` and `--gated` runs include them
+  the same way.
   CI runs them when a pull request changes what they test
   (`.github/scripts/gated-suites-needed.sh`) and on every push to `main`.
 
@@ -47,7 +50,9 @@ defmodule Brando.Test.GatedSuites do
   @doc false
   @spec left_out([String.t()], list()) :: [String.t()]
   def left_out(argv, include) do
-    if Enum.any?(include, &(&1 == :gated or match?({:gated, _}, &1))) do
+    # --failed and --stale already narrow the run to the tests they choose
+    if Enum.any?(include, &(&1 == :gated or match?({:gated, _}, &1))) or
+         Enum.any?(argv, &(&1 in ["--failed", "--stale"])) do
       []
     else
       named = for arg <- argv, do: Path.expand(String.replace(arg, ~r/(:\d+)+$/, ""))
