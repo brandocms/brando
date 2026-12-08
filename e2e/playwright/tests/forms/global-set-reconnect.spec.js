@@ -1,9 +1,11 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 
-// A global set's unsaved value comes back from a lost connection: LiveView's
-// rejoin renders the stored set and replays the form, and the form shows what
-// the editor typed. A save then writes it.
+// A global set's unsaved value comes back from a lost connection: the open
+// set is in the address, so LiveView's rejoin renders that set's stored form
+// and replays it, and the form shows what the editor typed. A save then
+// writes it. The set edited is the second of two, which a fresh mount does
+// not open without the address.
 
 // Resolves when the form next sends a `validate`
 function watchValidates(page) {
@@ -23,7 +25,10 @@ test('a global set’s typed value survives a lost connection and saves', async 
 
   await page.goto('/admin/globals')
   await syncLV(page)
-  await page.getByRole('button', { name: 'Opening hours', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Address', exact: true })).toBeVisible()
+  const tab = page.getByRole('button', { name: 'Opening hours', exact: true })
+  await tab.click()
+  await expect(page).toHaveURL(/\/admin\/globals\?set=opening_hours$/)
   await syncLV(page)
 
   const set = page.getByRole('region', { name: 'Opening hours', exact: true })
@@ -40,13 +45,16 @@ test('a global set’s typed value survives a lost connection and saves', async 
   await dropConnection(page)
   await restoreConnection(page)
 
+  await expect(tab).toHaveAttribute('aria-pressed', 'true')
   await expect(weekdays).toHaveValue('10–18')
 
   await set.getByRole('button', { name: 'Save', exact: true }).click()
   await syncLV(page)
+  // The saved set stays open
+  await expect(tab).toHaveAttribute('aria-pressed', 'true')
+  await expect(weekdays).toHaveValue('10–18')
+
   await page.reload()
-  await syncLV(page)
-  await page.getByRole('button', { name: 'Opening hours', exact: true }).click()
   await syncLV(page)
   await expect(page.getByRole('region', { name: 'Opening hours', exact: true }).getByLabel('Weekdays', { exact: true })).toHaveValue('10–18')
 })

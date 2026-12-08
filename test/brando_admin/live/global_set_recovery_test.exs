@@ -146,4 +146,59 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
     assert saved["starts_at"].value =~ "2026-12-24T18:30:00"
     assert saved["hero"].image_id == image.id
   end
+
+  describe "with two sets" do
+    # Sorted by label, "About" comes before "Settings"
+    setup %{current_user: user} do
+      {:ok, about} =
+        Brando.Sites.create_global_set(
+          %{
+            label: "About",
+            key: "about",
+            language: "en",
+            vars: [%{key: "name", label: "Name", type: :string, value: "Acme", creator_id: user.id}]
+          },
+          user
+        )
+
+      %{about: about}
+    end
+
+    test "the second set's typed values come back after a reconnect, and it stays open after a save",
+         %{conn: conn, set: set, about: about, image: image} do
+      view = open_globals(conn)
+      assert has_element?(view, form_id(about))
+
+      view |> element("#set-settings-en") |> render_click()
+      assert_patch(view, "/admin/globals?set=settings")
+      view |> form(form_id(set)) |> render_change(typed(set, image))
+
+      # The reconnect: a fresh mount on the page's address, then the form's
+      # replayed `phx-change`
+      {:ok, view, _html} = live(conn, "/admin/globals?set=settings")
+      render_async(view)
+      view |> form(form_id(set)) |> render_change(typed(set, image))
+
+      assert input(view, set, "tagline", "value") =~ ~s(value="Typed tagline")
+
+      %{"global_set" => %{"vars" => vars}} = typed(set, image)
+      pickers = Map.filter(vars, fn {_index, row} -> row["value"] in ["2026-12-24", "2026-12-24T18:30:00Z"] end)
+      view |> form(form_id(set)) |> render_submit(%{"global_set" => %{"vars" => pickers}})
+
+      saved = GlobalSet |> Repo.get!(set.id) |> Repo.preload(:vars) |> Map.fetch!(:vars) |> Map.new(&{&1.key, &1})
+      assert saved["tagline"].value == "Typed tagline"
+
+      assert has_element?(view, form_id(set))
+      refute has_element?(view, form_id(about))
+      assert has_element?(view, ~s(#set-settings-en[aria-pressed="true"]))
+    end
+
+    test "a key that names no set opens the first", %{conn: conn, set: set, about: about} do
+      {:ok, view, _html} = live(conn, "/admin/globals?set=gone")
+      render_async(view)
+
+      assert has_element?(view, form_id(about))
+      refute has_element?(view, form_id(set))
+    end
+  end
 end

@@ -6,9 +6,10 @@ defmodule BrandoAdmin.Globals.GlobalsLive do
   alias BrandoAdmin.Components.GlobalTabs
   alias BrandoAdmin.Components.Workspace
 
-  def mount(_params, _session, socket) do
-    {:ok, assign(socket, :active_tab, nil)}
-  end
+  # The open set is in the address (`?set=<key>`), so a fresh mount on it (a
+  # reconnect, a reload, a shared link) opens that set, and LiveView can
+  # replay its form.
+  def handle_params(params, _url, socket), do: {:noreply, assign(socket, :active_set, params["set"])}
 
   # The values screen is "Globals" in the menu and its heading, not the
   # schema's plural ("Global sets"), which names the setup screen.
@@ -23,7 +24,13 @@ defmodule BrandoAdmin.Globals.GlobalsLive do
     <div class="admin-workspace settings-workspace globals-workspace">
       <Workspace.header icon={@page_icon} title={gettext("Globals")} />
 
-      <.live_component module={GlobalTabs} id="global_tabs" active_tab={@active_tab} current_user={@current_user}>
+      <.live_component
+        module={GlobalTabs}
+        id="global_tabs"
+        active_set={@active_set}
+        path={@uri.path}
+        current_user={@current_user}
+      >
       </.live_component>
     </div>
     """

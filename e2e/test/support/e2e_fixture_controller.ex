@@ -125,20 +125,29 @@ defmodule E2EFixtureController do
     get_admin_user()
   end
 
-  # A global set the Globals screen shows, with one text global
+  # Two global sets the Globals screen shows, each with one text global.
+  # Sorted by label, "Address" opens first.
   defp build_scenario("global-set") do
     user = get_admin_user()
+    language = to_string(user.config.content_language)
 
-    {:ok, _set} =
-      Brando.Sites.create_global_set(
-        %{
-          label: "Opening hours",
-          key: "opening_hours",
-          language: to_string(user.config.content_language),
-          vars: [%{key: "weekdays", label: "Weekdays", type: :string, value: "09–17", creator_id: user.id}]
-        },
-        user
-      )
+    for {label, key, var_key, var_label, value} <- [
+          {"Address", "address", "street", "Street", "Main Street 1"},
+          {"Opening hours", "opening_hours", "weekdays", "Weekdays", "09–17"}
+        ] do
+      {:ok, _set} =
+        Brando.Sites.create_global_set(
+          %{
+            label: label,
+            key: key,
+            language: language,
+            vars: [
+              %{key: var_key, label: var_label, type: :string, value: value, creator_id: user.id}
+            ]
+          },
+          user
+        )
+    end
 
     user
   end

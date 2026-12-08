@@ -33,16 +33,16 @@ defmodule BrandoAdmin.Components.GlobalTabs do
               :key={global_set.key}
               id={"set-#{global_set.key}-#{global_set.language}"}
               type="button"
-              aria-pressed={to_string(@active_tab == index)}
+              aria-pressed={to_string(@active_key == global_set.key)}
               aria-controls={"set-#{index}"}
-              phx-click={JS.push("select_tab", value: %{index: index}, target: @myself)}
+              phx-click={JS.push("select_tab", value: %{key: global_set.key}, target: @myself)}
             >
               {global_set.label}
             </button>
           </nav>
           <div
             :for={{global_set, index} <- @indexed_global_sets}
-            :if={index == @active_tab}
+            :if={global_set.key == @active_key}
             :key={global_set.key}
             id={"set-#{index}"}
             role="region"
@@ -102,10 +102,10 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   def handle_event("focus", _, socket), do: {:noreply, socket}
   def handle_event("blur", _, socket), do: {:noreply, socket}
 
-  def handle_event("select_tab", %{"index" => index}, socket) do
+  def handle_event("select_tab", %{"key" => key}, socket) do
     {:noreply,
      socket
-     |> assign(:active_tab, index)
+     |> push_patch(to: socket.assigns.path <> "?" <> URI.encode_query(set: key))
      |> push_event("b:component:remount", %{})}
   end
 
@@ -137,10 +137,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       {:ok, _entry} ->
         send(self(), {:toast, gettext("Global set updated")})
 
-        {:noreply,
-         socket
-         |> assign(:active_tab, nil)
-         |> load_global_sets()}
+        {:noreply, load_global_sets(socket)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, put_changeset(socket, changeset)}
@@ -163,13 +160,16 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     |> assign(:global_sets, global_sets)
     |> assign(:indexed_global_sets, indexed_global_sets)
     |> assign(:changesets, %{})
-    |> then(fn socket ->
-      if socket.assigns.active_tab == nil && global_sets != [] do
-        assign(socket, :active_tab, 0)
-      else
-        socket
-      end
-    end)
+    |> assign(:active_key, active_key(global_sets, socket.assigns.active_set))
+  end
+
+  # The set the address names, or the first when it names none in this
+  # language
+  defp active_key(global_sets, key) do
+    case Enum.find(global_sets, &(&1.key == key)) || List.first(global_sets) do
+      nil -> nil
+      global_set -> global_set.key
+    end
   end
 
   defp put_changeset(socket, changeset),
