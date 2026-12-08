@@ -8,7 +8,9 @@ defmodule Brando.Test.Committed do
   Dropping a database waits for a PostgreSQL checkpoint, seconds each on a
   busy server, so the template is migrated once per run and every database
   is dropped when the run ends, all at once: concurrent drops share their
-  checkpoints.
+  checkpoints. A run killed before then leaves them, named and marked as an
+  upgrade test's are, and the next run in this checkout drops them
+  (`Brando.Test.Database.start_repo!/0`).
   """
 
   alias Brando.Test.Support
@@ -37,7 +39,8 @@ defmodule Brando.Test.Committed do
   end
 
   def start(template) do
-    config = create_database!(template: template)
+    # Ecto puts the template's name in the statement as it is
+    config = create_database!(template: ~s("#{template}"))
     Support.put_test_env(Repo, config)
     start_supervised!(Repo)
     Support.put_test_env(:test_query_cache_owner, self())
@@ -53,7 +56,7 @@ defmodule Brando.Test.Committed do
   end
 
   defp create_database!(opts) do
-    name = "brando_test_committed_" <> Base.encode16(:crypto.strong_rand_bytes(10), case: :lower)
+    name = Brando.Test.Database.upgrade_database(BrandoIntegration.Repo.config()[:database])
 
     config =
       BrandoIntegration.Repo.config()
@@ -61,8 +64,9 @@ defmodule Brando.Test.Committed do
       |> Keyword.merge(database: name, pool: DBConnection.ConnectionPool)
 
     # Creating and dropping databases can wait for a PostgreSQL checkpoint.
-    # A copy of the template does not inherit its database settings, so each
-    # is provisioned like an upgrade test's: new, never reused.
+    # A copy of the template does not inherit its database settings or its
+    # mark, so each is provisioned like an upgrade test's: new, never reused,
+    # and dropped by the next run if this one is killed first.
     storage = Keyword.put(config, :timeout, :timer.minutes(2))
     :ok = Brando.Test.Database.provision!(Keyword.merge(storage, opts), :upgrade)
     drop_after_run(storage)
@@ -79,13 +83,21 @@ defmodule Brando.Test.Committed do
   end
 
   # Also after each run of `--repeat-until-failure`, which then migrates a
-  # new template
+  # new template. A drop that fails is reported and left to the next run: the
+  # run's result is the tests'.
   defp drop_all do
     :persistent_term.erase({__MODULE__, :template})
 
     __MODULE__.Dropped
     |> Agent.get_and_update(&{&1, []})
-    |> Task.async_stream(&(:ok = Postgres.storage_down(&1)), timeout: :infinity, max_concurrency: 100)
+    |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 100)
     |> Stream.run()
+  end
+
+  defp drop(storage) do
+    case Postgres.storage_down(storage) do
+      :ok -> :ok
+      error -> IO.puts(:stderr, "Not dropped: #{storage[:database]} (#{inspect(error)})")
+    end
   end
 end

@@ -107,6 +107,24 @@ defmodule Brando.Test.DatabaseTest do
     assert_raise RuntimeError, ~r/already_up/, fn -> Database.provision!(config, :upgrade) end
   end
 
+  test "a run drops the databases a killed run of its checkout left, and no other" do
+    owner = isolated_database()[:database]
+    left = Keyword.put(isolated_database(), :database, Database.upgrade_database(owner))
+    unmarked = Keyword.put(isolated_database(), :database, Database.upgrade_database(owner))
+    other_checkout = Keyword.put(isolated_database(), :database, Database.upgrade_database(owner <> "1"))
+
+    :ok = Database.provision!(left, :upgrade)
+    :ok = Ecto.Adapters.Postgres.storage_up(unmarked)
+    :ok = Database.provision!(other_checkout, :upgrade)
+    for config <- [left, unmarked, other_checkout], do: on_exit(fn -> drop(config) end)
+
+    with_connection(Keyword.delete(Repo.config(), :url), &Database.drop_upgrade_databases!(&1, owner))
+
+    assert Ecto.Adapters.Postgres.storage_status(left) == :down
+    assert Ecto.Adapters.Postgres.storage_status(unmarked) == :up
+    assert Ecto.Adapters.Postgres.storage_status(other_checkout) == :up
+  end
+
   defp isolated_database do
     name = "brando_fixture_" <> Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
     Repo.config() |> Keyword.delete(:url) |> Keyword.put(:database, name)

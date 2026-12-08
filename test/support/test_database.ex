@@ -4,8 +4,9 @@ defmodule Brando.Test.Database do
 
   A run that was killed leaves the rows its tests had committed (a Site, a
   Superuser) and the schemas they made, which fail the next run's tests, and
-  the databases of the upgrade tests (`Brando.UpgradeFromVillainCase`),
-  named by `upgrade_database/1`. So a run empties its database and seeds it,
+  the databases of the upgrade tests (`Brando.UpgradeFromVillainCase`) and
+  the committed tests (`Brando.Test.Committed`), named by
+  `upgrade_database/1`. So a run empties its database and seeds it,
   as a new one would be, and drops those databases, when no other session
   uses the database. Faster than dropping the database, which waits for a
   checkpoint.
@@ -164,7 +165,7 @@ defmodule Brando.Test.Database do
       tables?(conn) ->
         empty!(conn)
         Code.eval_file("priv/repo/seeds.exs")
-        drop_upgrade_databases!(conn)
+        drop_upgrade_databases!(conn, database())
 
       true ->
         :ok
@@ -177,8 +178,8 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
-  A new name for an upgrade test's database, made from `database` and a
-  random suffix. The `-` marks it: a worktree's test database has only
+  A new name for an upgrade test's or a committed test's database, made
+  from `database` and a random suffix. The `-` marks it: a worktree's test database has only
   `[a-z0-9_]` in its name. A `database` too long to leave room within
   Postgres's 63 bytes keeps its start and a digest of the whole, so a
   partition's name never shares the prefix of another's.
@@ -257,9 +258,10 @@ defmodule Brando.Test.Database do
     )
   end
 
-  # Only this database's: no run uses them while none uses this one, but a
-  # console may
-  defp drop_upgrade_databases!(conn) do
+  # Only `database`'s, and only those provisioned as an upgrade test's: no run
+  # uses them while none uses `database`, but a console may
+  @doc false
+  def drop_upgrade_databases!(conn, database) do
     candidates =
       query!(
         conn,
@@ -270,7 +272,7 @@ defmodule Brando.Test.Database do
         ["upgrade"]
       )
 
-    for [name, statement] <- candidates, upgrade_database?(name, database()) do
+    for [name, statement] <- candidates, upgrade_database?(name, database) do
       case Postgrex.query(conn, statement, [], @ddl) do
         {:ok, _} -> :ok
         {:error, %Postgrex.Error{postgres: %{code: :object_in_use}}} -> IO.puts(:stderr, "Not dropped, in use: #{name}")
