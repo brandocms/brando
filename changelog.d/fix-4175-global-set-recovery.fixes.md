@@ -1,0 +1,1 @@
+- A global set keeps the values an editor typed through a lost connection, and through a switch to another set and back, until they save.
