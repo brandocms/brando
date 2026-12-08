@@ -56,7 +56,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     ref |> Ecto.Changeset.change(data: %{ref.data | data: %{ref.data.data | text: text}}) |> Repo.update!()
   end
 
-  defp translate(target, texts) do
+  def translate(target, texts) do
     target.id
     |> load()
     |> Map.fetch!(:entry_blocks)
@@ -630,13 +630,13 @@ defmodule BrandoAdmin.TranslationFormTest do
   # opened it. The pending version leaves the dropped rows out, so the
   # changeset it is loaded from marks them `:replace` (#3756).
   describe "the source dropped a block and added another" do
-    defp drop_block(join) do
+    def drop_block(join) do
       Repo.delete!(join)
       Repo.delete!(join.block)
     end
 
     # The source's next save makes the pending version.
-    defp source_saved(c) do
+    def source_saved(c) do
       {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
       Translations.get_pending_version(Article, c.target.id)
     end
@@ -647,7 +647,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       view
     end
 
-    defp assert_follows_source(c, version) do
+    def assert_follows_source(c, version) do
       assert Repo.get!(PendingVersion, version.id).status == :applied
       saved = load(c.target.id)
       assert block_ids(saved) == block_ids(load(c.source.id))
@@ -1185,7 +1185,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     # A source with the setup's block and what `build` adds, and its
     # translation, translated.
-    defp pair(c, build) do
+    def pair(c, build) do
       slug = "kilde-#{System.unique_integer([:positive])}"
 
       {:ok, source} =
@@ -1313,66 +1313,6 @@ defmodule BrandoAdmin.TranslationFormTest do
     def change_source_again(c, year) do
       TranslationFixtures.add_block(c.source, c.module, c.current_user, "Tredje avsnitt", 2)
       change_year(c, year)
-    end
-
-    # 2. The session ended while the editor was away: the reconnected form
-    # loads the version over the typing LiveView replayed, and the block
-    # fields take it whatever they hold (no `joined_with_work?`).
-    test "a reconnect after the session ended, with block typing replayed, saves the version's structure",
-         %{conn: conn} = c do
-      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
-      translate(c.target, ["First paragraph", "Second paragraph"])
-
-      [dropped, _second] = load(c.source.id).entry_blocks
-      drop_block(dropped)
-      TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt avsnitt", 2)
-      version = source_saved(c)
-
-      [_, %{block: %{uid: uid}}] = load(c.target.id).entry_blocks
-      view = open_version(conn, c.target.id, version)
-      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
-      html = render(view)
-      main = form_params(html, "#article_form_form")
-      block = form_params(html, "#entry_block_form-#{uid}")
-      ref = Brando.EditSession.ref(Article, c.target.id, "en")
-      session = Brando.EditSession.whereis(ref)
-      # what the BlockField hook keeps in sessionStorage: the roots it shows
-      # and their forms
-      {:ok, %{state: %{order: root_uids}}} = Brando.EditSession.fetch(session, :blocks)
-      forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
-      monitor = Process.monitor(session)
-      kill_live(view)
-      assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
-
-      view = open(conn, c.target.id)
-
-      # As it mounts, the BlockField hook sends the roots the new render
-      # lacks (the version's new block), before the form loads the version
-      # again (`maybeRecoverBlocks`); LiveView replays the forms.
-      current = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
-      missing = root_uids -- current
-      assert missing != []
-      refute has_element?(view, "input[name='translation_review[version_id]']")
-
-      view
-      |> with_target("[phx-hook='Brando.BlockField']")
-      |> render_hook("recover_blocks", %{
-        "rootUids" => root_uids,
-        "currentUids" => current,
-        "missingUids" => missing,
-        "forms" => Map.take(forms, Enum.map(missing, &"entry_block_form-#{&1}")),
-        "childOrder" => %{}
-      })
-
-      view |> element("#article_form_form") |> render_change(main)
-      view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
-
-      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-      await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
-      save(view)
-
-      saved = assert_follows_source(c, version)
-      assert texts(saved) == ["Typed paragraph", "Nytt avsnitt"]
     end
 
     # 3. The second editor's entry fields load the version the session's
@@ -2220,7 +2160,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       refute waiting?(view)
     end
 
-    defp await(fun), do: Brando.EditSessionEditors.await(fun)
+    def await(fun), do: Brando.EditSessionEditors.await(fun)
   end
 end
 
@@ -2229,11 +2169,19 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
   # they set Page's translation mode, the edit session's grace period and
   # Brando.AI in the application environment, a module's log level, write
   # groups, which takes the authorization lock, or wait for another editor's
-  # presence, whose lookups outlive an async test's sandbox
+  # presence, whose lookups outlive an async test's sandbox. One asserts what
+  # the form shows before its 100 ms translation apply (`send_update_after`),
+  # which a busy async run overshoots.
   use Brando.LiveCase, async: false
 
   import BrandoAdmin.TranslationFormTest,
     only: [
+      assert_follows_source: 2,
+      await: 1,
+      drop_block: 1,
+      pair: 2,
+      source_saved: 1,
+      translate: 2,
       load: 1,
       texts: 1,
       change_source: 1,
@@ -2258,6 +2206,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
 
@@ -2516,5 +2465,65 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     Process.sleep(250)
 
     assert held_version(view) == to_string(first.id)
+  end
+
+  # 2. The session ended while the editor was away: the reconnected form
+  # loads the version over the typing LiveView replayed, and the block
+  # fields take it whatever they hold (no `joined_with_work?`).
+  test "a reconnect after the session ended, with block typing replayed, saves the version's structure",
+       %{conn: conn} = c do
+    c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+    translate(c.target, ["First paragraph", "Second paragraph"])
+
+    [dropped, _second] = load(c.source.id).entry_blocks
+    drop_block(dropped)
+    TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt avsnitt", 2)
+    version = source_saved(c)
+
+    [_, %{block: %{uid: uid}}] = load(c.target.id).entry_blocks
+    view = open_version(conn, c.target.id, version)
+    Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+    html = render(view)
+    main = form_params(html, "#article_form_form")
+    block = form_params(html, "#entry_block_form-#{uid}")
+    ref = Brando.EditSession.ref(Article, c.target.id, "en")
+    session = Brando.EditSession.whereis(ref)
+    # what the BlockField hook keeps in sessionStorage: the roots it shows
+    # and their forms
+    {:ok, %{state: %{order: root_uids}}} = Brando.EditSession.fetch(session, :blocks)
+    forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
+    monitor = Process.monitor(session)
+    kill_live(view)
+    assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
+
+    view = open(conn, c.target.id)
+
+    # As it mounts, the BlockField hook sends the roots the new render
+    # lacks (the version's new block), before the form loads the version
+    # again (`maybeRecoverBlocks`); LiveView replays the forms.
+    current = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
+    missing = root_uids -- current
+    assert missing != []
+    refute has_element?(view, "input[name='translation_review[version_id]']")
+
+    view
+    |> with_target("[phx-hook='Brando.BlockField']")
+    |> render_hook("recover_blocks", %{
+      "rootUids" => root_uids,
+      "currentUids" => current,
+      "missingUids" => missing,
+      "forms" => Map.take(forms, Enum.map(missing, &"entry_block_form-#{&1}")),
+      "childOrder" => %{}
+    })
+
+    view |> element("#article_form_form") |> render_change(main)
+    view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
+
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+    await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
+    save(view)
+
+    saved = assert_follows_source(c, version)
+    assert texts(saved) == ["Typed paragraph", "Nytt avsnitt"]
   end
 end
