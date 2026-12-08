@@ -125,6 +125,24 @@ defmodule E2EFixtureController do
     get_admin_user()
   end
 
+  # A global set the Globals screen shows, with one text global
+  defp build_scenario("global-set") do
+    user = get_admin_user()
+
+    {:ok, _set} =
+      Brando.Sites.create_global_set(
+        %{
+          label: "Opening hours",
+          key: "opening_hours",
+          language: to_string(user.config.content_language),
+          vars: [%{key: "weekdays", label: "Weekdays", type: :string, value: "09–17", creator_id: user.id}]
+        },
+        user
+      )
+
+    user
+  end
+
   defp build_scenario("media-upload") do
     create_media_upload_module()
   end

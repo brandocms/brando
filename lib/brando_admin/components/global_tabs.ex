@@ -48,7 +48,12 @@ defmodule BrandoAdmin.Components.GlobalTabs do
             role="region"
             aria-label={global_set.label}
           >
-            <.set_form global_set={global_set} index={index} target={@myself} />
+            <.set_form
+              global_set={global_set}
+              changeset={@changesets[global_set.id]}
+              index={index}
+              target={@myself}
+            />
           </div>
         </div>
       <% end %>
@@ -56,13 +61,11 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     """
   end
 
+  # The set's form shows the values its last `validate` or failed save
+  # held, so a reconnect's replayed `phx-change` puts the editor's typing
+  # back; the stored set otherwise.
   def set_form(assigns) do
-    assigns =
-      assigns
-      |> assign_new(:entry, fn -> assigns.global_set end)
-      |> assign_new(:changeset, fn ->
-        Sites.GlobalSet.changeset(assigns.global_set, %{})
-      end)
+    assigns = assign(assigns, :changeset, assigns.changeset || Sites.GlobalSet.changeset(assigns.global_set, %{}))
 
     ~H"""
     <.form
@@ -119,7 +122,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       |> Sites.GlobalSet.changeset(VarGuard.global_values(entry, params), current_user)
       |> Map.put(:action, :validate)
 
-    {:noreply, assign(socket, changeset: changeset)}
+    {:noreply, put_changeset(socket, changeset)}
   end
 
   def handle_event(
@@ -140,7 +143,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
          |> load_global_sets()}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, changeset: changeset)}
+        {:noreply, put_changeset(socket, changeset)}
 
       {:error, :forbidden} ->
         send(self(), {:toast, gettext("You do not have permission for this action.")})
@@ -159,6 +162,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     socket
     |> assign(:global_sets, global_sets)
     |> assign(:indexed_global_sets, indexed_global_sets)
+    |> assign(:changesets, %{})
     |> then(fn socket ->
       if socket.assigns.active_tab == nil && global_sets != [] do
         assign(socket, :active_tab, 0)
@@ -167,4 +171,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       end
     end)
   end
+
+  defp put_changeset(socket, changeset),
+    do: assign(socket, :changesets, Map.put(socket.assigns.changesets, changeset.data.id, changeset))
 end
