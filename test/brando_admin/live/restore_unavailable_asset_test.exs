@@ -122,6 +122,33 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
     refute has_element?(view, "[data-testid=draft-unavailable-assets]")
   end
 
+  # A form of its own may name the Meta image field; the Meta drawer's label
+  # is for the field the form does not have
+  test "the notice names a Meta image field by the form's label", %{current_user: user} do
+    form = Article.__form__()
+    [tab | tabs] = form.tabs
+    [fieldset | fieldsets] = tab.fields
+    input = %Brando.Blueprint.Forms.Input{name: :meta_image, type: :image, opts: [label: "Social sharing image"]}
+    fieldset = %{fieldset | fields: fieldset.fields ++ [input]}
+    form = %{form | tabs: [%{tab | fields: [fieldset | fieldsets]} | tabs]}
+
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        id: "article_form",
+        current_user: user,
+        schema: Article,
+        form_blueprint: form,
+        draft: %{unavailable: [], open?: false}
+      }
+    }
+
+    socket = BrandoAdmin.Components.Form.Drafts.unavailable_assets(socket, [:meta_image])
+    label = Brando.Translations.Labels.field_labels(Article, form)["meta_image"]
+    assert socket.assigns.draft.unavailable == [{:meta_image, label}]
+    assert label =~ "Social sharing image"
+  end
+
   test "a copy whose assets are all there restores them without a notice", %{conn: conn, article: article} = c do
     assets = Map.new([:cover, :pdf, :clip], &{&1, new_asset(&1, c.current_user)})
     {view, _html} = open(conn, article)

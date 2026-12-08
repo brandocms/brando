@@ -727,9 +727,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def unavailable_assets(socket, _fields), do: socket
 
-  # The Meta drawer's image is not in the Blueprint's form
-  defp asset_label(_labels, :meta_image), do: gettext("Meta image")
-  defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || Phoenix.Naming.humanize(field)
+  defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(field)
+
+  # The Meta drawer's image, when the form has no input of its own for it
+  defp default_label(:meta_image), do: gettext("Meta image")
+  defp default_label(field), do: Phoenix.Naming.humanize(field)
 
   def discard(socket, id) do
     draft = socket.assigns.draft
