@@ -1,7 +1,7 @@
 defmodule Mix.Brando.Igniter.InstallVersionTest do
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1]
+  import Brando.IgniterCase.Install, only: [project: 1, install: 1, planned: 0]
 
   alias Brando.IgniterCase
 
@@ -20,7 +20,7 @@ defmodule Mix.Brando.Igniter.InstallVersionTest do
   @reads_version ~s[@version "VERSION" |> File.read!() |> String.trim()]
 
   test "phx.new's inline version moves to a VERSION file that mix.exs reads" do
-    igniter = install(project())
+    igniter = planned()
     assert igniter.issues == []
     assert IgniterCase.source(igniter, "VERSION") == "0.1.0\n"
 

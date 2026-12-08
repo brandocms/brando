@@ -33,6 +33,8 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
   @site_section "<!-- brando-site-start -->\n## Our studio\n<!-- brando-site-end -->\n"
 
   defp install(igniter), do: Igniter.compose_task(igniter, Mix.Tasks.Brando.Install, [])
+  # install(project(files)), run once per VM
+  defp planned(files \\ %{}), do: IgniterCase.shared_task(project(files), Mix.Tasks.Brando.Install, [])
   defp gen_agents(igniter, argv \\ []), do: Igniter.compose_task(igniter, Mix.Tasks.Brando.Gen.Agents, argv)
 
   # A file the application has on disk but no task has read yet: what a real
@@ -63,7 +65,7 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
   end
 
   test "install adds the skills and links the usage rules from a new AGENTS.md" do
-    igniter = install(project())
+    igniter = planned()
     assert igniter.issues == []
 
     for {path, contents} <- AgentFiles.skill_files() do
@@ -77,7 +79,7 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
   end
 
   test "install joins the usage-rules section Phoenix writes into AGENTS.md" do
-    agents = project(%{"AGENTS.md" => @phoenix_agents}) |> install() |> IgniterCase.source("AGENTS.md")
+    agents = %{"AGENTS.md" => @phoenix_agents} |> planned() |> IgniterCase.source("AGENTS.md")
 
     assert agents =~ "## Elixir guidelines\n<!-- phoenix:elixir-end -->\n\n<!-- brando-start -->"
     assert agents =~ "<!-- brando-end -->\n\n<!-- usage-rules-end -->"
@@ -99,7 +101,7 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
   end
 
   test "install creates a CLAUDE.md that imports AGENTS.md" do
-    igniter = install(project())
+    igniter = planned()
 
     Igniter.Test.assert_creates(igniter, "CLAUDE.md", "@AGENTS.md\n")
   end
@@ -128,7 +130,7 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
 
   test "the site section goes once before the usage-rules markers, and reruns leave it alone" do
     for existing <- [%{}, %{"AGENTS.md" => @phoenix_agents}] do
-      agents = project(existing) |> install() |> IgniterCase.source("AGENTS.md")
+      agents = existing |> planned() |> IgniterCase.source("AGENTS.md")
 
       assert count(agents, "<!-- brando-site-start -->") == 1
       assert count(agents, "<!-- brando-site-end -->") == 1
@@ -142,7 +144,7 @@ defmodule Mix.Brando.Igniter.AgentFilesTest do
       Igniter.Test.assert_unchanged(rerun, "AGENTS.md")
     end
 
-    phoenix = project(%{"AGENTS.md" => @phoenix_agents}) |> install() |> IgniterCase.source("AGENTS.md")
+    phoenix = %{"AGENTS.md" => @phoenix_agents} |> planned() |> IgniterCase.source("AGENTS.md")
     assert String.starts_with?(phoenix, "This is a web application written using the Phoenix web framework.\n\n")
   end
 

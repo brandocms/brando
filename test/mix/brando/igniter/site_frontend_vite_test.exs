@@ -4,7 +4,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendViteTest do
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,
-    only: [installed: 1, generate: 2, config: 1, notice?: 2]
+    only: [installed: 1, generate: 2, generated: 2, config: 1, notice?: 2]
 
   alias Brando.IgniterCase
 
@@ -17,7 +17,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendViteTest do
   end
 
   test "in :multi, --site creates the site's Vite project from the frontend's templates", %{multi: multi} do
-    result = generate(multi, ["--site", "acme-travel"])
+    result = generated(multi, ["--site", "acme-travel"])
     assert result.issues == []
 
     installed = for {"assets/frontend/" <> path, contents} <- multi.assigns.test_files, into: %{}, do: {path, contents}
@@ -87,7 +87,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendViteTest do
   end
 
   test "in :multi, a site whose modules were edited gets its Vite project and its missing modules", %{multi: multi} do
-    generated = generate(multi, ["--site", "acme-travel"])
+    generated = generated(multi, ["--site", "acme-travel"])
     config = config(generated)
 
     # Generated before the site's Vite project, its layouts edited since, its PageHTML deleted.

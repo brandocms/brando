@@ -5,8 +5,8 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
 
   import Brando.IgniterCase.EncryptionSecret,
     only: [
-      project: 0,
       install: 1,
+      planned: 0,
       notice?: 2,
       secrets_task: 1,
       filled: 1,
@@ -32,7 +32,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
 
   describe "a new install" do
     test "plans one marker in the environment files and config/dev.secret.exs, and reads it in prod and dev" do
-      igniter = install(project())
+      igniter = planned()
       assert igniter.issues == []
 
       # The value is made after the plan is accepted: the diff holds the marker only.
@@ -60,7 +60,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
     end
 
     test "dev.exs reads the secret from config/dev.secret.exs, and runs without it", %{tmp_dir: dir} do
-      igniter = install(project())
+      igniter = planned()
 
       write!(dir, %{"config/dev.exs" => IgniterCase.source(igniter, "config/dev.exs")})
       assert read_config(Path.join(dir, "config/dev.exs"), :dev, nil) == nil
@@ -75,7 +75,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
     end
 
     test "Git and the Docker build leave config/dev.secret.exs out", %{tmp_dir: dir} do
-      igniter = install(project())
+      igniter = planned()
 
       write!(dir, %{".gitignore" => IgniterCase.source(igniter, ".gitignore")})
       {_, 0} = System.cmd("git", ["init", "--quiet", dir])
@@ -93,7 +93,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
     end
 
     test "a rerun replaces nothing" do
-      rerun = project() |> install() |> filled() |> IgniterCase.apply_and_reload() |> install()
+      rerun = planned() |> filled() |> IgniterCase.apply_and_reload() |> install()
 
       assert rerun.issues == []
       Igniter.Test.assert_unchanged(rerun, @config_files ++ @secret_files ++ ~w(.gitignore .dockerignore))
@@ -102,7 +102,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallTest do
     end
 
     test "a rerun after an interrupted secrets task fills in the files still holding the marker" do
-      installed = project() |> install() |> IgniterCase.apply_and_reload()
+      installed = planned() |> IgniterCase.apply_and_reload()
 
       # The task stopped after .envrc.prod
       rerun = installed |> fill(".envrc.prod") |> IgniterCase.apply_and_reload() |> install()

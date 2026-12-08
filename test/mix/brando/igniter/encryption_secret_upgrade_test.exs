@@ -7,7 +7,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretUpgradeTest do
     only: [
       project: 0,
       project: 1,
-      install: 1,
+      planned: 0,
       upgrade: 1,
       notice?: 2,
       secrets_task: 1,
@@ -39,7 +39,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretUpgradeTest do
 
   describe "brando.install.secrets" do
     defp marked_files(dir) do
-      igniter = install(project())
+      igniter = planned()
       write!(dir, Map.new(@secret_files, &{&1, IgniterCase.source(igniter, &1)}))
     end
 
@@ -171,7 +171,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretUpgradeTest do
 
     test "writes each file through a temporary file Git and the Docker build leave out, private from the start",
          %{tmp_dir: dir} do
-      igniter = install(project())
+      igniter = planned()
       write!(dir, %{".gitignore" => IgniterCase.source(igniter, ".gitignore")})
       {_, 0} = System.cmd("git", ["init", "--quiet", dir])
 

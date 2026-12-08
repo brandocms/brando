@@ -4,7 +4,18 @@ defmodule Mix.Brando.Igniter.SiteRoutesTest do
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.Site,
-    only: [project: 0, project: 1, generate: 1, generate: 2, fresh: 0, fresh: 1, install: 1, install: 2]
+    only: [
+      project: 0,
+      project: 1,
+      generate: 1,
+      generate: 2,
+      fresh: 0,
+      fresh: 1,
+      install: 1,
+      install: 2,
+      planned: 0,
+      planned: 1
+    ]
 
   alias Brando.IgniterCase
   alias Brando.IgniterCase.Site
@@ -33,7 +44,7 @@ defmodule Mix.Brando.Igniter.SiteRoutesTest do
 
   describe "a new install" do
     test "says what seeds the homepage in its tenancy mode" do
-      none = install(fresh())
+      none = planned()
       assert Enum.any?(none.notices, &(&1 =~ "mix brando.setup seeds a published\nindex page"))
 
       single = install(fresh(), ["--yes", "--tenancy-mode", "single", "--site-key", "acme"])
@@ -43,7 +54,7 @@ defmodule Mix.Brando.Igniter.SiteRoutesTest do
                &(&1 =~ "mix brando.setup creates the site and seeds a\npublished index page in it")
              )
 
-      multi = install(fresh(), ["--yes", "--tenancy-mode", "multi"])
+      multi = planned(["--yes", "--tenancy-mode", "multi"])
       assert Enum.any?(multi.notices, &(&1 =~ "sites are created at /admin/sites, and each gets\na published index page"))
       refute Enum.any?(multi.notices, &(&1 =~ "mix brando.setup seeds"))
       assert Enum.any?(multi.notices, &(&1 =~ "seeds no content: sites, with theirs, are created at /admin/sites"))
@@ -51,7 +62,7 @@ defmodule Mix.Brando.Igniter.SiteRoutesTest do
     end
 
     test "adds the site, in place of phx.new's unchanged homepage" do
-      result = install(fresh())
+      result = planned()
       assert result.issues == []
       assert Igniter.exists?(result, "lib/studio_web/cms/page_controller.ex")
 
@@ -186,7 +197,7 @@ defmodule Mix.Brando.Igniter.SiteRoutesTest do
 
   test "says how to add the SSG module a static build needs, until the application has one" do
     ssg_notice = "mix brando.gen.ssg writes one that lists each site's published pages"
-    result = install(fresh())
+    result = planned()
     assert Enum.any?(result.notices, &(&1 =~ ssg_notice))
     assert Enum.any?(result.notices, &(&1 =~ "requests the paths StudioWeb.SSG lists"))
 

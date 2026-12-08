@@ -5,7 +5,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendControllerTest do
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,
-    only: [install: 1, installed: 1, generate: 2, notice?: 2]
+    only: [install: 1, installed: 1, generate: 2, generated: 2, notice?: 2]
 
   alias Brando.IgniterCase
 
@@ -135,7 +135,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendControllerTest do
         do: assert(notice?(result, text), text)
 
     # A current application needs none of them.
-    fresh = generate(multi, ["--site", "acme-travel"])
+    fresh = generated(multi, ["--site", "acme-travel"])
     refute notice?(fresh, "does not use Brando.Site.Frontend")
     assert notice?(fresh, "`plug Brando.Plug.SiteFrontend, view: false`")
   end

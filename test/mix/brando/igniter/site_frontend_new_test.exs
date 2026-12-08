@@ -4,7 +4,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendNewTest do
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,
-    only: [installed: 1, generate: 2, config: 1, config: 2, notice?: 2]
+    only: [installed: 1, generate: 2, generated: 2, config: 1, config: 2, notice?: 2]
 
   alias Brando.IgniterCase
 
@@ -61,7 +61,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendNewTest do
   end
 
   test "--site writes the frontend, its layouts and templates, and registers it", %{multi: multi} do
-    result = generate(multi, ["--site", "acme-travel"])
+    result = generated(multi, ["--site", "acme-travel"])
     assert result.issues == []
 
     frontend = IgniterCase.source(result, @frontend)
@@ -120,7 +120,7 @@ defmodule Mix.Brando.Igniter.SiteFrontendNewTest do
 
   test "--site says how to add the SSG module a static build needs, until the application has one",
        %{multi: multi} do
-    assert notice?(generate(multi, ["--site", "acme-travel"]), "mix brando.gen.ssg writes one")
+    assert notice?(generated(multi, ["--site", "acme-travel"]), "mix brando.gen.ssg writes one")
 
     with_ssg =
       multi
