@@ -115,7 +115,7 @@ onto it, so the callback gets one struct carrying everything:
 | Callback | `data` is |
 |---|---|
 | `picture/2` | `%Brando.Images.Image{}`, with the block's presentation settings (`lazyload`, `placeholder`, `moonwalk`, `picture_class`, `img_class`, `link`, `srcset`) merged onto it as virtual fields. Falls back to `%PictureBlock.Data{}` when the ref has no image. |
-| `video/2` | `%Brando.Videos.Video{}`, with the block's overrides merged the same way (`poster`, `opacity`, `play_button`, `progress`, `cover`, `cover_image`, plus the playback columns). Falls back to `%VideoBlock.Data{}`. |
+| `video/2` | `%Brando.Videos.Video{}`, with the block's overrides merged the same way (`poster`, `opacity`, `play_button`, `progress`, `cover`, plus the playback columns), and the block's chosen cover (`cover_image_id`) loaded into the virtual `cover_image` as a `%Brando.Images.Image{}`, nil when none is chosen or its image is deleted. Falls back to `%VideoBlock.Data{}`. |
 | `gallery/2` | `%GalleryBlock.Data{}` with the resolved `%Brando.Galleries.Gallery{}` on its virtual `gallery` field. Read `data.gallery.gallery_objects` — each holds an `image` **or** a `video`, already carrying any per-object caption and playback overrides. |
 | `file/2` | a plain map of the block's fields plus `:file`, `:filename`, `:filesize` and `:mime_type`. |
 
