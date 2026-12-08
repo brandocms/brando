@@ -1,5 +1,8 @@
 defmodule Brando.Villain.RenderInvalidationTest do
-  use ExUnit.Case, async: true
+  # Not async: creating or updating a global set rebuilds the node's globals
+  # cache from this test's sandbox after the commit (Brando.Cache), and the
+  # renders here read it. Another test's write rebuilds it without this one's set.
+  use ExUnit.Case, async: false
   use Brando.ConnCase
 
   alias Brando.Content.Blocks, as: ContentBlocks
