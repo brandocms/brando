@@ -9,11 +9,17 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   alias BrandoAdmin.Components.Form.Input.RenderVar
   alias BrandoAdmin.Components.ImagePicker
 
+  # Choosing a set patches the address, which updates this component: only
+  # the first update and a change of content language read the sets again,
+  # so the other sets keep their unsaved values.
   def update(assigns, socket) do
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> load_global_sets()}
+    socket = assign(socket, assigns)
+
+    if socket.assigns[:language] == socket.assigns.current_user.config.content_language do
+      {:ok, assign(socket, :active_key, active_key(socket.assigns.global_sets, socket.assigns.active_set))}
+    else
+      {:ok, load_global_sets(socket)}
+    end
   end
 
   def render(assigns) do
@@ -157,6 +163,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     indexed_global_sets = Enum.with_index(global_sets)
 
     socket
+    |> assign(:language, language)
     |> assign(:global_sets, global_sets)
     |> assign(:indexed_global_sets, indexed_global_sets)
     |> assign(:changesets, %{})

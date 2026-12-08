@@ -193,6 +193,22 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
       assert has_element?(view, ~s(#set-settings-en[aria-pressed="true"]))
     end
 
+    test "a set keeps its typed values through a switch to another set and back",
+         %{conn: conn, set: set, about: about, image: image} do
+      {:ok, view, _html} = live(conn, "/admin/globals?set=settings")
+      render_async(view)
+      view |> form(form_id(set)) |> render_change(typed(set, image))
+
+      view |> element("#set-about-en") |> render_click()
+      assert_patch(view, "/admin/globals?set=about")
+      assert has_element?(view, form_id(about))
+
+      view |> element("#set-settings-en") |> render_click()
+      assert_patch(view, "/admin/globals?set=settings")
+
+      assert input(view, set, "tagline", "value") =~ ~s(value="Typed tagline")
+    end
+
     test "a key that names no set opens the first", %{conn: conn, set: set, about: about} do
       {:ok, view, _html} = live(conn, "/admin/globals?set=gone")
       render_async(view)
