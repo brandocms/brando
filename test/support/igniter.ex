@@ -122,8 +122,21 @@ defmodule Brando.IgniterCase do
   # template named `.ex` does not parse.
   defp include_files(igniter, files) do
     files
-    |> Map.keys()
-    |> Enum.reject(&String.starts_with?(&1, "priv/templates/"))
-    |> Enum.reduce(igniter, &Igniter.include_existing_file(&2, &1))
+    |> Enum.reject(fn {path, _contents} -> String.starts_with?(path, "priv/templates/") end)
+    |> Enum.reduce(igniter, &include_file(&2, &1))
+  end
+
+  # What `Igniter.include_existing_file/2` does in test mode, less its
+  # `Igniter.exists?/2` check: that always passes for a path of the test files,
+  # and it scans every source with path operations, which made including a
+  # whole project quadratic in its files.
+  defp include_file(igniter, {path, contents}) do
+    if Rewrite.has_source?(igniter.rewrite, path) do
+      igniter
+    else
+      handler = if Path.extname(path) in Rewrite.Source.Ex.extensions(), do: Rewrite.Source.Ex, else: Rewrite.Source
+      source = contents |> handler.from_string(path: path) |> Map.put(:from, :file)
+      %{igniter | rewrite: Rewrite.put!(igniter.rewrite, source)}
+    end
   end
 end
