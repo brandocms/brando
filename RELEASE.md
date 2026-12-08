@@ -27,9 +27,13 @@ Publishing is manual: no workflow builds or publishes the packages yet.
    suite includes the installer and upgrade-replay suites, which pull requests
    run only when they touch what those test (CONTRIBUTING.md). Merge it once
    green (`scripts/queue <PR>`).
-5. Wait for the CI run of the merge's push to `main` and check that it is
-   green: `gh run list --workflow ci.yml --branch main --event push --limit 1`.
-   Do not tag a commit whose run failed. Check out the merged commit with a
+5. Wait for the CI run of the merge's push to `main` to finish, and check
+   that it is green. Select the run by the release commit, since a later
+   merge starts a newer one:
+   `gh run list --workflow ci.yml --branch main --event push --commit <sha>`,
+   where `<sha>` is the merge commit (`git rev-parse origin/main` right after
+   the merge); `gh run watch <run id> --exit-status` waits for it and fails
+   when it does. Do not tag a commit whose run failed. Check out the merged commit with a
    clean working tree, check the tag
    against the version with
    `scripts/release-version check --tag vX.Y.Z[-beta.N]`, then tag and push:

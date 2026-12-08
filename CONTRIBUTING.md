@@ -29,8 +29,13 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
      the Doctor checks (`lib/brando/doctor/**`), or the migration helpers the
      upgrade templates call (`lib/brando/migration/**` and the others the
      script lists),
-   - the suites themselves, `test/test_helper.exs`, `test/fixtures/**`, or a
-     file in `test/support` that defines a module they use,
+   - the upgrade database and snapshot code (`lib/brando/upgrade/**`),
+   - the suites themselves, `test/test_helper.exs`, `test/fixtures/**`,
+     `test/support/gated_suites.ex`, or a file in `test/support` that defines
+     a module they use,
+   - the files they read from the repository: `usage-rules.md` and
+     `usage-rules/**` (copied into applications), the E2E admin's
+     `europa.json5` and `css/app.css`, and `.mise.toml`,
    - `mix.exs`, `mix.lock`, `config/**`, or remove a guide.
 
    The list is what they are written to test. They also run much of the
@@ -42,7 +47,12 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
    reason for each entry; CI decides with it. Run them with
    `scripts/test-partitions --gated`, or by naming their paths:
    `mix test test/mix/brando/igniter/agent_files_test.exs`. A file or directory
-   inside either suite runs without extra flags.
+   inside either suite runs without extra flags. Only a path inside a suite
+   names it: a parent directory does not, so `mix test test/brando` still
+   leaves out `test/brando/migrations`.
+
+   `mix test --failed` and `mix test --stale` leave nothing out: they rerun
+   the failed or stale tests of the gated suites as well.
 
    Everything at once: `scripts/test-partitions --all`, or
    `mix test --include gated`.
