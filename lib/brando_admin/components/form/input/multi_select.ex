@@ -9,8 +9,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   alias Brando.Exception.BlueprintError
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Content.Identifier, as: IdentifierRow
-  alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.Input
+  alias BrandoAdmin.Components.Form.Input.CreateEntry
   alias BrandoAdmin.Components.Form.Input.Options
   alias BrandoAdmin.Components.Form.Primitives
   alias Ecto.Changeset
@@ -254,61 +254,16 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         </div>
 
         <.portal :if={@select_form} id={"create-#{@field.id}-portal"} target="body">
-          <Content.modal
-            title={gettext("Create %{singular}", singular: @singular_label)}
+          <CreateEntry.modal
             id={@create_modal_id}
-            narrow={true}
+            title={gettext("Create %{singular}", singular: @singular_label)}
+            form={@select_form}
+            changeset={@select_changeset}
+            form_key={@create_form_key}
+            current_user={@current_user}
+            target={@myself}
             close={JS.push("hide_form", target: @myself) |> hide_modal("##{@create_modal_id}")}
-          >
-            <.form
-              :let={entry_form}
-              id={"#{@create_modal_id}-form"}
-              for={@select_changeset}
-              as={@create_form_key}
-              phx-change="validate_new_entry"
-              phx-target={@myself}
-              data-js-hide={JS.push("hide_form", target: @myself) |> hide_modal("##{@create_modal_id}")}
-            >
-              <div
-                :for={tab <- @select_form.tabs}
-                :key={tab.name}
-                class={["form-tab", "active", "portal-form"]}
-                data-tab-name={tab.name}
-              >
-                <div class="row">
-                  <Fieldset.render
-                    :for={fieldset <- tab.fields}
-                    form={entry_form}
-                    relations={%{}}
-                    current_user={@current_user}
-                    form_cid={nil}
-                    form_id={nil}
-                    fieldset={fieldset}
-                  />
-                </div>
-              </div>
-            </.form>
-            <:footer>
-              <div class="button-group">
-                <button
-                  type="button"
-                  class="btn btn--sm"
-                  phx-click={JS.push("hide_form", target: @myself) |> hide_modal("##{@create_modal_id}")}
-                  phx-target={@myself}
-                >
-                  {gettext("Cancel")}
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--sm btn--primary"
-                  phx-click={JS.push("save_new_entry", target: @myself)}
-                  phx-target={@myself}
-                >
-                  {gettext("Save")}
-                </button>
-              </div>
-            </:footer>
-          </Content.modal>
+          />
         </.portal>
       </Primitives.field_base>
     </div>
@@ -321,7 +276,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign_new(:inner_block, fn -> nil end)
      |> assign_new(:subform_id, fn -> nil end)
      |> assign(:open, false)
-     |> assign(:creating, false)
      |> assign(:wrapped_labels, false)
      |> assign(:initial_run, true)
      |> assign(:array_touched, false)
@@ -378,9 +332,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     relation_key = Keyword.get(assigns.opts, :relation_key, :id)
     relation = Keyword.get(assigns.opts, :relation, nil)
 
-    changeset_fun = Keyword.get(assigns.opts, :changeset_fun)
-    default = Keyword.get(assigns.opts, :default)
-    entry_form = Keyword.get(assigns.opts, :form)
     update_relation = Keyword.get(assigns.opts, :update_relation)
     changeset = assigns.field.form.source
 
@@ -404,16 +355,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:narrow, narrow)
      |> assign(:resetable, resetable)
      |> assign(:show_filter, show_filter)
-     |> assign(:changeset_fun, changeset_fun)
      |> assign(:update_relation, update_relation)
-     |> assign(:default, default)
-     |> assign(:entry_form, entry_form)
-     |> maybe_assign_select_form()
-     |> maybe_assign_select_changeset()
+     |> CreateEntry.assign_create(assigns)
      |> maybe_register_mutation_listener()
      |> assign_new(:modal_id, fn -> "select-#{assigns.id}-modal" end)
-     |> assign_new(:create_modal_id, fn -> "create-#{assigns.id}-modal" end)
-     |> assign_new(:create_form_key, fn -> "#{assigns.field.id}_new" end)
      |> assign(:initial_run, false)}
   end
 
@@ -761,53 +706,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     Brando.Content.Identifier.title_text(identifier)
   rescue
     _ -> nil
-  end
-
-  def maybe_assign_select_form(%{assigns: %{entry_form: {target_module, form_name}}} = socket) do
-    select_form = target_module.__form__(form_name)
-    assign(socket, :select_form, select_form)
-  end
-
-  def maybe_assign_select_form(socket) do
-    assign(socket, :select_form, nil)
-  end
-
-  def maybe_assign_select_changeset(%{assigns: %{entry_form: entry_form}} = socket)
-      when entry_form in [nil, false] do
-    socket
-    |> assign(:select_changeset, nil)
-    |> assign(:singular, nil)
-    |> assign(:singular_label, nil)
-    |> assign(:module, nil)
-  end
-
-  def maybe_assign_select_changeset(%{assigns: %{entry_form: {module, _form_name}, current_user: current_user}} = socket) do
-    singular = module.__naming__().singular
-
-    empty_struct = struct!(module)
-    select_changeset = module.changeset(empty_struct, %{}, current_user)
-
-    socket
-    |> assign(:select_changeset, select_changeset)
-    |> assign(:singular, singular)
-    |> assign(:singular_label, translated_singular(module))
-    |> assign(:module, module)
-  end
-
-  def maybe_assign_select_changeset(socket) do
-    socket
-    |> assign(:select_changeset, nil)
-    |> assign(:singular, nil)
-    |> assign(:singular_label, nil)
-    |> assign(:module, nil)
-  end
-
-  # The singular in the editor's language, looked up as the listing's toasts do.
-  defp translated_singular(module) do
-    naming = module.__naming__()
-    msgid = Brando.Utils.humanize(naming.singular, :downcase)
-    domain = String.downcase("#{naming.domain}_#{naming.singular}")
-    Gettext.dgettext(module.__modules__(:gettext), domain, msgid)
   end
 
   def selected_options(%{relation_type: relation_type} = assigns)
@@ -1294,62 +1192,29 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     {:noreply, socket}
   end
 
-  def handle_event(
-        "save_new_entry",
-        _,
-        %{
-          assigns: %{
-            select_changeset: select_changeset,
-            module: module,
-            singular: singular,
-            current_user: current_user
-          }
-        } = socket
-      ) do
-    context = module.__modules__().context
+  def handle_event("save_new_entry", params, socket) do
+    case CreateEntry.save(socket, params) do
+      # Select what was just made: creating it from this field means wanting
+      # it here. One the field's options do not hold leaves the selection.
+      {:ok, entry, socket} ->
+        socket = update_input_options(socket)
+        id = to_string(entry.id)
 
-    select_changeset = Map.put(select_changeset, :action, :create)
+        if Enum.any?(socket.assigns.input_options, &(option_value(&1) == id)) do
+          CreateEntry.notify_created(socket, :selected)
+          handle_event("select_option", %{"value" => id}, socket)
+        else
+          CreateEntry.notify_created(socket, :not_listed)
+          {:noreply, socket}
+        end
 
-    case apply(context, :"create_#{singular}", [select_changeset, current_user]) do
-      {:ok, entry} ->
-        send(self(), {:toast, "#{String.capitalize(socket.assigns.singular_label)} created"})
-
-        # Close the create dialog (its form carries the command) and select
-        # what was just made: creating it from this field means wanting it here.
-        socket =
-          socket
-          |> assign(:creating, false)
-          |> update_input_options()
-          |> maybe_assign_select_changeset()
-          |> push_event("js-exec", %{to: "##{socket.assigns.create_modal_id}-form", attr: "data-js-hide"})
-
-        handle_event("select_option", %{"value" => to_string(entry.id)}, socket)
-
-      {:error, %Changeset{} = select_changeset} ->
-        {:noreply, assign(socket, select_changeset: select_changeset)}
+      {:error, socket} ->
+        {:noreply, socket}
     end
   end
 
-  def handle_event(
-        "validate_new_entry",
-        params,
-        %{
-          assigns: %{
-            create_form_key: create_form_key,
-            module: module,
-            current_user: current_user
-          }
-        } = socket
-      ) do
-    entry_params = Map.get(params, create_form_key)
-
-    empty_struct = struct!(module)
-
-    select_changeset =
-      module.changeset(empty_struct, entry_params, current_user)
-      |> Map.put(:action, :validate)
-
-    {:noreply, assign(socket, select_changeset: select_changeset)}
+  def handle_event("validate_new_entry", params, socket) do
+    {:noreply, CreateEntry.validate(socket, params)}
   end
 
   def handle_event(
@@ -1549,11 +1414,11 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   def handle_event("show_form", _, socket) do
-    {:noreply, assign(socket, :creating, true)}
+    {:noreply, CreateEntry.open(socket)}
   end
 
   def handle_event("hide_form", _, socket) do
-    {:noreply, assign(socket, :creating, false)}
+    {:noreply, CreateEntry.close(socket)}
   end
 
   def handle_event("focus", _, socket) do

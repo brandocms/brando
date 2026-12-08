@@ -1,14 +1,16 @@
 defmodule Mix.Brando.Igniter.InstallEndpointTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1, install: 2]
+  import Brando.IgniterCase.Install, only: [project: 1, install: 1, install: 2, planned: 0, planned: 1]
 
   alias Brando.IgniterCase
 
   test "with several sites the /live socket gives its URI; otherwise it is as before" do
     path = "lib/studio_web/endpoint.ex"
 
-    multi = project() |> install(["--tenancy-mode", "multi"])
+    multi = planned(["--tenancy-mode", "multi"])
     assert multi.issues == []
     # Each site's module definitions in a directory of its own
     assert IgniterCase.source(multi, "config/brando.exs") =~ ~s(release_path: "priv/modules/{site_key}")
@@ -22,7 +24,7 @@ defmodule Mix.Brando.Igniter.InstallEndpointTest do
     refute Enum.any?(rerun.notices, &(&1 =~ "socket \"/live\""))
 
     for args <- [[], ["--tenancy-mode", "single", "--site-key", "studio"]] do
-      refute project() |> install(args) |> IgniterCase.source(path) =~ ":uri"
+      refute planned(args) |> IgniterCase.source(path) =~ ":uri"
     end
   end
 
@@ -87,7 +89,7 @@ defmodule Mix.Brando.Igniter.InstallEndpointTest do
   end
 
   test "tokens and keys are kept out of the request logs" do
-    igniter = project() |> install()
+    igniter = planned()
     config = IgniterCase.source(igniter, "config/config.exs")
     assert config =~ ~s(config :phoenix, filter_parameters: ["password", "code", "proof", "secret", "token", "key"])
 

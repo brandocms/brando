@@ -20,7 +20,11 @@ config :e2e_project, E2eProject.Repo,
   database: e2e_database,
   ownership_timeout: 1_000_000,
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: System.schedulers_online() * 2,
+  # A test database holds nothing worth keeping after a crash: commits return
+  # without waiting for the disk. Sent on every connection the repo opens,
+  # the server's and those of ecto.create, ecto.migrate and the seed runs.
+  parameters: [synchronous_commit: "off"]
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.

@@ -1,0 +1,1 @@
+- Restoring a recovery copy whose image, file or video was moved to the trash or deleted keeps the saved entry's media in that field and names the field in the recovery panel, instead of showing one image and saving another.

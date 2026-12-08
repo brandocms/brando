@@ -9,11 +9,17 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   alias BrandoAdmin.Components.Form.Input.RenderVar
   alias BrandoAdmin.Components.ImagePicker
 
+  # Choosing a set patches the address, which updates this component: only
+  # the first update and a change of content language read the sets again,
+  # so the other sets keep their unsaved values.
   def update(assigns, socket) do
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> load_global_sets()}
+    socket = assign(socket, assigns)
+
+    if socket.assigns[:language] == socket.assigns.current_user.config.content_language do
+      {:ok, assign(socket, :active_key, active_key(socket.assigns.global_sets, socket.assigns.active_set))}
+    else
+      {:ok, load_global_sets(socket)}
+    end
   end
 
   def render(assigns) do
@@ -33,22 +39,27 @@ defmodule BrandoAdmin.Components.GlobalTabs do
               :key={global_set.key}
               id={"set-#{global_set.key}-#{global_set.language}"}
               type="button"
-              aria-pressed={to_string(@active_tab == index)}
+              aria-pressed={to_string(@active_key == global_set.key)}
               aria-controls={"set-#{index}"}
-              phx-click={JS.push("select_tab", value: %{index: index}, target: @myself)}
+              phx-click={JS.push("select_tab", value: %{key: global_set.key}, target: @myself)}
             >
               {global_set.label}
             </button>
           </nav>
           <div
             :for={{global_set, index} <- @indexed_global_sets}
-            :if={index == @active_tab}
+            :if={global_set.key == @active_key}
             :key={global_set.key}
             id={"set-#{index}"}
             role="region"
             aria-label={global_set.label}
           >
-            <.set_form global_set={global_set} index={index} target={@myself} />
+            <.set_form
+              global_set={global_set}
+              changeset={@changesets[global_set.id]}
+              index={index}
+              target={@myself}
+            />
           </div>
         </div>
       <% end %>
@@ -56,13 +67,11 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     """
   end
 
+  # The set's form shows the values its last `validate` or failed save
+  # held, so a reconnect's replayed `phx-change` puts the editor's typing
+  # back; the stored set otherwise.
   def set_form(assigns) do
-    assigns =
-      assigns
-      |> assign_new(:entry, fn -> assigns.global_set end)
-      |> assign_new(:changeset, fn ->
-        Sites.GlobalSet.changeset(assigns.global_set, %{})
-      end)
+    assigns = assign(assigns, :changeset, assigns.changeset || Sites.GlobalSet.changeset(assigns.global_set, %{}))
 
     ~H"""
     <.form
@@ -99,10 +108,10 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   def handle_event("focus", _, socket), do: {:noreply, socket}
   def handle_event("blur", _, socket), do: {:noreply, socket}
 
-  def handle_event("select_tab", %{"index" => index}, socket) do
+  def handle_event("select_tab", %{"key" => key}, socket) do
     {:noreply,
      socket
-     |> assign(:active_tab, index)
+     |> push_patch(to: socket.assigns.path <> "?" <> URI.encode_query(set: key))
      |> push_event("b:component:remount", %{})}
   end
 
@@ -119,7 +128,7 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       |> Sites.GlobalSet.changeset(VarGuard.global_values(entry, params), current_user)
       |> Map.put(:action, :validate)
 
-    {:noreply, assign(socket, changeset: changeset)}
+    {:noreply, put_changeset(socket, changeset)}
   end
 
   def handle_event(
@@ -134,13 +143,10 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       {:ok, _entry} ->
         send(self(), {:toast, gettext("Global set updated")})
 
-        {:noreply,
-         socket
-         |> assign(:active_tab, nil)
-         |> load_global_sets()}
+        {:noreply, load_global_sets(socket)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, changeset: changeset)}
+        {:noreply, put_changeset(socket, changeset)}
 
       {:error, :forbidden} ->
         send(self(), {:toast, gettext("You do not have permission for this action.")})
@@ -157,14 +163,22 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     indexed_global_sets = Enum.with_index(global_sets)
 
     socket
+    |> assign(:language, language)
     |> assign(:global_sets, global_sets)
     |> assign(:indexed_global_sets, indexed_global_sets)
-    |> then(fn socket ->
-      if socket.assigns.active_tab == nil && global_sets != [] do
-        assign(socket, :active_tab, 0)
-      else
-        socket
-      end
-    end)
+    |> assign(:changesets, %{})
+    |> assign(:active_key, active_key(global_sets, socket.assigns.active_set))
   end
+
+  # The set the address names, or the first when it names none in this
+  # language
+  defp active_key(global_sets, key) do
+    case Enum.find(global_sets, &(&1.key == key)) || List.first(global_sets) do
+      nil -> nil
+      global_set -> global_set.key
+    end
+  end
+
+  defp put_changeset(socket, changeset),
+    do: assign(socket, :changesets, Map.put(socket.assigns.changesets, changeset.data.id, changeset))
 end

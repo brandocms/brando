@@ -1,0 +1,1 @@
+- An email field in an entry form no longer makes 1Password, LastPass or Bitwarden offer to sign in or fill the editor's own address.

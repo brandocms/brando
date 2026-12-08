@@ -55,7 +55,17 @@ if Code.ensure_loaded?(Igniter) do
         end)
         |> Enum.sort_by(fn {_format, _, target} -> target end)
 
-      Enum.reduce(files, igniter, &copy_missing(&1, &2, project, options))
+      {igniter, _installed} = Enum.reduce(files, {igniter, installed(igniter)}, &copy_missing(&1, &2, project, options))
+      igniter
+    end
+
+    # The migrations in the sources, by directory: read once and kept as
+    # templates are copied, not scanned again for each template
+    defp installed(igniter) do
+      igniter.rewrite.sources
+      |> Map.keys()
+      |> Enum.filter(&(Path.extname(&1) == ".exs"))
+      |> Enum.group_by(&Path.dirname/1)
     end
 
     # Tenant migrations only run with named environments; `mix brando.setup.tenancy`
@@ -78,35 +88,34 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    defp copy_missing({:keep, _, _} = file, igniter, project, _options), do: Install.copy(igniter, file, project)
+    defp copy_missing({:keep, _, _} = file, {igniter, installed}, project, _options),
+      do: {Install.copy(igniter, file, project), installed}
 
-    defp copy_missing({format, source, target}, igniter, project, options) do
+    defp copy_missing({format, source, target}, {igniter, installed}, project, options) do
       directory = Path.dirname(target)
       {version, name} = split_name(target)
+      in_directory = Map.get(installed, directory, [])
 
-      installed =
-        igniter.rewrite.sources
-        |> Map.keys()
-        |> Enum.filter(&(Path.dirname(&1) == directory && Path.extname(&1) == ".exs"))
-
-      matches = Enum.filter(installed, &(elem(split_name(&1), 1) == name))
-
-      case matches do
+      case Enum.filter(in_directory, &(elem(split_name(&1), 1) == name)) do
         [path] ->
           if options[:refresh],
-            do: refresh(igniter, path, Install.render(format, source, project)),
-            else: igniter
+            do: {refresh(igniter, path, Install.render(format, source, project)), installed},
+            else: {igniter, installed}
 
         [] ->
-          latest = installed |> Enum.map(&elem(split_name(&1), 0)) |> Enum.max(fn -> 0 end)
+          latest = in_directory |> Enum.map(&elem(split_name(&1), 0)) |> Enum.max(fn -> 0 end)
           target = Path.join(directory, "#{max(version, latest + 1)}_#{name}")
-          Install.copy(igniter, {format, source, target}, project)
+          igniter = Install.copy(igniter, {format, source, target}, project)
+
+          if Rewrite.has_source?(igniter.rewrite, target),
+            do: {igniter, Map.put(installed, directory, [target | in_directory])},
+            else: {igniter, installed}
 
         _ ->
-          Igniter.add_issue(
-            igniter,
-            "Multiple historical migrations match #{name}. Reconcile the duplicate files before installing."
-          )
+          {Igniter.add_issue(
+             igniter,
+             "Multiple historical migrations match #{name}. Reconcile the duplicate files before installing."
+           ), installed}
       end
     end
 

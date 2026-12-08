@@ -1,4 +1,5 @@
 defmodule Mix.Brando.Igniter.RuntimeConfigurationTest do
+  # Not async: sets :endpoint_module and :router_module for the node
   use ExUnit.Case, async: false
 
   test "runtime entry points respect explicit endpoint and router selection" do

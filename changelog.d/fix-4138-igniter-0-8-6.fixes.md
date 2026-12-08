@@ -1,0 +1,1 @@
+- `mix brando.migrate54` on igniter 0.8.6 writes rewritten calls such as `__MODULE__.get_one(to_string(__MODULE__), identifier)` on one line again, as on 0.8.5, instead of one argument per line.

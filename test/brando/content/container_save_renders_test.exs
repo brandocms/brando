@@ -48,8 +48,14 @@ defmodule Brando.Content.ContainerSaveRendersTest do
       changeset = Container.changeset(c.container, %{"code" => ~s(<div>{{ content }}</div>)}, c.user)
       assert {:ok, _} = Brando.Content.update_container(changeset, c.user)
 
+      # By schema as well: the page from setup gets a job too, and its id can
+      # be an article's
       for article <- [in_blocks, in_notes] do
-        assert [_job] = all_enqueued(worker: Brando.Worker.EntryRenderer, args: %{entry_id: article.id})
+        assert [_job] =
+                 all_enqueued(
+                   worker: Brando.Worker.EntryRenderer,
+                   args: %{entry_id: article.id, schema: to_string(Article)}
+                 )
       end
     end)
   end
@@ -59,7 +65,10 @@ defmodule Brando.Content.ContainerSaveRendersTest do
     Oban.Testing.with_testing_mode(:manual, fn ->
       changeset = Container.changeset(c.container, params, c.user)
       assert {:ok, _} = Brando.Content.update_container(changeset, c.user)
-      assert [job] = all_enqueued(worker: Brando.Worker.EntryRenderer, args: %{entry_id: c.page.id})
+
+      assert [job] =
+               all_enqueued(worker: Brando.Worker.EntryRenderer, args: %{entry_id: c.page.id, schema: to_string(Page)})
+
       job
     end)
   end

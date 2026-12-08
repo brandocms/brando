@@ -1,14 +1,16 @@
 defmodule Mix.Brando.Igniter.InstallRerunTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1, install: 2]
+  import Brando.IgniterCase.Install, only: [project: 1, install: 1, install: 2, planned: 0, planned: 1]
 
   alias Brando.IgniterCase
 
   test "a rerun keeps the site's europa.json5, an earlier template's or edited, and adds the example beside it" do
     example = File.read!("priv/templates/brando.install/assets/frontend/europa.example.json5")
     edited = String.replace(example, "{", "{\n  // the site's own palette", global: false)
-    applied = project() |> install() |> Igniter.Test.apply_igniter!()
+    applied = planned() |> Igniter.Test.apply_igniter!()
 
     for theme <- [example, edited] do
       earlier =
@@ -26,7 +28,7 @@ defmodule Mix.Brando.Igniter.InstallRerunTest do
   end
 
   test "an applied install can be rerun with no changes or duplicate initialization" do
-    igniter = project() |> install(["--tenancy-mode", "single", "--site-key", "studio"]) |> Igniter.Test.apply_igniter!()
+    igniter = planned(["--tenancy-mode", "single", "--site-key", "studio"]) |> Igniter.Test.apply_igniter!()
     reloaded = Enum.reduce(Map.keys(igniter.assigns.test_files), igniter, &Igniter.include_existing_file(&2, &1))
     rerun = install(reloaded)
     assert rerun.issues == []

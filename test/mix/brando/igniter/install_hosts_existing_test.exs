@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.InstallHostsExistingTest do
   # The hosts and environment files brando.install keeps or adds on an
   # application that has some, and brando.install.secrets.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1; changes the working directory
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallHosts, only: [project: 0, project: 1, install: 2, check_origin: 1, host: 2]

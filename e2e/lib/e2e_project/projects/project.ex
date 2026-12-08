@@ -270,6 +270,7 @@ defmodule E2eProject.Projects.Project do
           input :client_id, :select,
             options: &__MODULE__.get_clients/2,
             update_relation: {:client, &__MODULE__.get_client/1},
+            form: {Projects.Client, :quick},
             resetable: true,
             label: t("Client")
         end

@@ -1213,6 +1213,21 @@ msgstr ""
 msgid "%{selected} of %{total} selected"
 msgstr ""
 
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} could not be created. Nothing was saved."
+msgstr ""
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} created"
+msgstr ""
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
+msgid "%{singular} created. It is not among this field's options, so the field keeps its selection."
+msgstr ""
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{source} could not be read: %{error}"
@@ -4480,10 +4495,10 @@ msgstr ""
 #: lib/brando_admin/components/form/field_actions.ex
 #: lib/brando_admin/components/form/image_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/gallery/image_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
 #: lib/brando_admin/components/form/input/gallery/video_config.ex
-#: lib/brando_admin/components/form/input/multi_select.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/components/form/transformer.ex
@@ -6401,6 +6416,7 @@ msgid "Create"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/multi_select.ex
+#: lib/brando_admin/components/form/input/select.ex
 #, elixir-autogen, elixir-format
 msgid "Create %{singular}"
 msgstr ""
@@ -6458,11 +6474,6 @@ msgstr ""
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "Create default groups and map legacy roles to memberships. Existing changes are preserved."
-msgstr ""
-
-#: lib/brando_admin/components/form/input/select.ex
-#, elixir-autogen, elixir-format
-msgid "Create entry"
 msgstr ""
 
 #: lib/brando_admin/live/sites/environment_live.ex
@@ -12674,6 +12685,7 @@ msgstr ""
 msgid "Meta description length"
 msgstr ""
 
+#: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/meta_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Meta image"
@@ -18696,11 +18708,10 @@ msgstr ""
 #: lib/brando/frontend_edit/text.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/gallery/image_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
 #: lib/brando_admin/components/form/input/gallery/video_config.ex
-#: lib/brando_admin/components/form/input/multi_select.ex
-#: lib/brando_admin/components/form/input/select.ex
 #: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
@@ -20431,6 +20442,11 @@ msgstr ""
 msgid "Some images could not be recreated"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Some media is no longer available"
+msgstr ""
+
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
@@ -21671,6 +21687,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/guidance_live.ex
 #, elixir-autogen, elixir-format
 msgid "The copy is loaded into the editor. Nothing changes here until you save it."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
@@ -25954,6 +25975,7 @@ msgstr ""
 #: lib/brando_admin/components/file_picker.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/alternates_drawer.ex
+#: lib/brando_admin/components/form/input/create_entry.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/components/image_picker.ex

@@ -21,7 +21,7 @@ source .envrc
 ./test_e2e.sh --reset tests/blocks/block-var-uploads.spec.js
 ```
 
-`--reset` drops, migrates and seeds the isolated test database. Compilation is
+`--reset` empties, migrates and seeds the isolated test database. Compilation is
 incremental. Without `--reset`, the runner migrates and seeds only a fresh
 database. Setup runs in one Mix VM.
 

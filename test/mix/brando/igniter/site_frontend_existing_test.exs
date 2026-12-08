@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.SiteFrontendExistingTest do
   # mix brando.gen.site --site on an application that has a site or an entry
-  # of its own. Not async: Igniter's test projects share Mix's state.
+  # of its own.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); changes the working directory
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,

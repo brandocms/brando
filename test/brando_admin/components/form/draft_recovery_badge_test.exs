@@ -18,7 +18,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
       error: nil,
       compatible?: false,
       preview: [],
-      issues: []
+      issues: [],
+      unavailable: []
     }
 
     %{id: "draft", state: state, target: nil, entry_id: 1, __changed__: nil}

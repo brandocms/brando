@@ -2,9 +2,11 @@ defmodule Mix.Brando.Igniter.InstallDeployReleaseTest do
   # What brando.install adds for a Florist deploy: ReleaseTasks and a
   # release that writes the tarball, and media, log and port settings that
   # resolve at runtime.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1; sets environment variables
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, notice?: 2]
+  import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, planned: 0, notice?: 2]
 
   alias Brando.IgniterCase
   alias Mix.Brando.Install.Templates
@@ -17,7 +19,7 @@ defmodule Mix.Brando.Igniter.InstallDeployReleaseTest do
   @deploy_files ~w(Dockerfile .dockerignore .gitignore mix.exs config/prod.exs lib/studio/release_tasks.ex)
 
   test "a new application gets Brando's Docker build, release, ignore rules and release paths, once" do
-    igniter = install(project())
+    igniter = planned()
     assert igniter.issues == []
 
     assert IgniterCase.source(igniter, "Dockerfile") == Templates.contents(:copy, "Dockerfile")
@@ -62,7 +64,7 @@ defmodule Mix.Brando.Igniter.InstallDeployReleaseTest do
   end
 
   test "the generated resave_entries/1 returns an error for options it does not take, without raising" do
-    release_tasks = install(project()) |> IgniterCase.source("lib/studio/release_tasks.ex")
+    release_tasks = planned() |> IgniterCase.source("lib/studio/release_tasks.ex")
     module = Module.concat([__MODULE__, "ReleaseTasks#{System.unique_integer([:positive])}"])
     [{^module, _}] = Code.compile_string(String.replace(release_tasks, "Studio.ReleaseTasks", inspect(module)))
 
@@ -79,7 +81,7 @@ defmodule Mix.Brando.Igniter.InstallDeployReleaseTest do
   end
 
   test "the repo gets Brando's soft-delete functions, once, after its use Ecto.Repo" do
-    igniter = install(project())
+    igniter = planned()
     assert igniter.issues == []
 
     repo = IgniterCase.source(igniter, "lib/studio/repo.ex")

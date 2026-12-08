@@ -1,7 +1,9 @@
 defmodule Mix.Brando.Igniter.InstallWatchersTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1]
+  import Brando.IgniterCase.Install, only: [project: 1, install: 1, planned: 0]
 
   alias Brando.IgniterCase
 
@@ -61,7 +63,7 @@ defmodule Mix.Brando.Igniter.InstallWatchersTest do
   end
 
   test "an endpoint without watchers gets the Vite watchers" do
-    igniter = install(project())
+    igniter = planned()
     assert igniter.issues == []
 
     assert dev_watchers(igniter, "/srv/studio") == vite_watchers("/srv/studio")

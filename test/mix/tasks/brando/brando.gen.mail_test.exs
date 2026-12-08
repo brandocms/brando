@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.Gen.MailTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :swoosh)
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase

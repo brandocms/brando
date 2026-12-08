@@ -76,6 +76,24 @@ defmodule E2eProject.Projects.InlineRow do
   # `readonly: true` and `disabled: true` (test/unit/locked_inputs_test.exs). Opened at
   # /admin/projects/inline_rows/update/:entry_id.
   forms do
+    # A select with `form:` and no `update_relation:`: the parent form keeps
+    # the client the Create dialog made only through the browser's
+    # `b:select-option` (select-create.spec.js). Opened at
+    # /admin/projects/inline_rows/client/:entry_id.
+    form :client do
+      tab "Client" do
+        fieldset do
+          size :half
+          input :title, :text, label: "Title"
+
+          input :client_id, :select,
+            label: "Client",
+            options: &E2eProject.Projects.Project.get_clients/2,
+            form: {E2eProject.Projects.Client, :quick}
+        end
+      end
+    end
+
     form :locked do
       tab "Locked" do
         fieldset do

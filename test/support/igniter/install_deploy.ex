@@ -22,5 +22,8 @@ defmodule Brando.IgniterCase.InstallDeploy do
 
   def install(igniter, args \\ ["--yes"]), do: Igniter.compose_task(igniter, Install, args)
 
+  # install(project()), run once per VM (IgniterCase.shared_task/3)
+  def planned, do: IgniterCase.shared_task(project(), Install, ["--yes"])
+
   def notice?(igniter, text), do: Enum.any?(igniter.notices, &(&1 =~ text))
 end

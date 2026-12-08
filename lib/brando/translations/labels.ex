@@ -161,16 +161,16 @@ defmodule Brando.Translations.Labels do
   defp localized(_name), do: gettext("Block")
 
   @doc """
-  The labels of `schema`'s default form, by field name, translated in the
-  schema's domain as the inputs show them; a subform's fields are listed under
-  their subform, as `"subform/field"`.
+  The labels of `schema`'s default form, or of `form`, by field name,
+  translated in the schema's domain as the inputs show them; a subform's
+  fields are listed under their subform, as `"subform/field"`.
   """
-  def field_labels(schema) do
+  def field_labels(schema, form \\ nil) do
     naming = schema.__naming__()
     domain = String.downcase("#{naming.domain}_#{naming.schema}")
     gettext_module = schema.__modules__().gettext
 
-    case schema.__form__() do
+    case form || schema.__form__() do
       %{tabs: tabs} ->
         for tab <- tabs, fieldset <- tab.fields, input <- fieldset.fields, reduce: %{} do
           acc ->

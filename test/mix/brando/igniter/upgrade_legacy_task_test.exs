@@ -1,5 +1,5 @@
 defmodule Mix.Brando.Igniter.UpgradeLegacyTaskTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.IgniterCase
   alias Brando.Migration.TemplateDrift

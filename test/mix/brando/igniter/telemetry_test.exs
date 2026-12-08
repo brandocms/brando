@@ -1,4 +1,5 @@
 defmodule Mix.Brando.Igniter.TelemetryTest do
+  # Not async: compiles the generated module under a fixed name
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase

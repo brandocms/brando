@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.InstallDeployStaticTest do
   # What brando.install leaves in priv/static for a Florist deploy's release
   # build.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallDeploy, only: [project: 1, install: 1, install: 2, notice?: 2]

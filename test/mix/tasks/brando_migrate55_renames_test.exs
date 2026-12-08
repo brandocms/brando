@@ -1,5 +1,7 @@
 defmodule Mix.Tasks.Brando.Migrate55RenamesTest do
   # mix brando.migrate55 on the modules renamed in 0.55
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:swoosh)
   use ExUnit.Case, async: false
 
   import Igniter.Test

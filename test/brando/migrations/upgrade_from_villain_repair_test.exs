@@ -2,6 +2,7 @@ defmodule Brando.Migrations.UpgradeFromVillainRepairTest do
   # A pre-blocks site taken through every later upgrade template
   # (Brando.UpgradeFromVillainCase, which has the setup and helpers):
   # repairing its legacy media weeks after the conversion.
+  # Not async: sets the node's :otp_app and Mix shell (Brando.UpgradeFromVillainCase)
   use Brando.UpgradeFromVillainCase
 
   alias Brando.Utils

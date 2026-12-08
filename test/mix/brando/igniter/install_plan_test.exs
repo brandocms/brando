@@ -1,7 +1,9 @@
 defmodule Mix.Brando.Igniter.InstallPlanTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1, install: 2]
+  import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1, install: 2, planned: 0]
 
   alias Brando.IgniterCase
   alias Mix.Tasks.Brando.Install
@@ -144,7 +146,7 @@ defmodule Mix.Brando.Igniter.InstallPlanTest do
   end
 
   test "AI's req_llm dependency comes with --ai, also on a rerun; without it the notice says how to add it" do
-    plain = project() |> install()
+    plain = planned()
     refute IgniterCase.source(plain, "mix.exs") =~ "req_llm"
     assert Enum.any?(plain.notices, &(&1 =~ ~s|mix brando.install --ai, or add {:req_llm, "~> 1.29"} to deps in mix.exs|))
 
