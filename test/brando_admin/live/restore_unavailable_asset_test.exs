@@ -106,6 +106,22 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
     end
   end
 
+  test "a second attempt that needs review drops the first attempt's notice", %{conn: conn, article: article} = c do
+    asset = new_asset(:cover, c.current_user)
+    {view, _html} = open(conn, article)
+    copy = capture(view, article, %{"cover_id" => to_string(asset.id), "title" => "Restored"})
+    make_unavailable(asset, :trashed)
+    restore(view, copy)
+    assert has_element?(view, "[data-testid=draft-unavailable-assets]")
+
+    # Another editor saves the entry
+    article |> Ecto.Changeset.change(title: "Saved elsewhere") |> Repo.update!()
+    restore(view, copy)
+
+    assert has_element?(view, "[data-testid=draft-panel] button[phx-click=draft_restore_compatible]")
+    refute has_element?(view, "[data-testid=draft-unavailable-assets]")
+  end
+
   test "a copy whose assets are all there restores them without a notice", %{conn: conn, article: article} = c do
     assets = Map.new([:cover, :pdf, :clip], &{&1, new_asset(&1, c.current_user)})
     {view, _html} = open(conn, article)

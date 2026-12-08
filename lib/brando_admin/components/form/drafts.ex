@@ -766,7 +766,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         | selected: original,
           open?: true,
           candidates: candidates(socket, draft.identity, draft.baseline),
-          compatible?: false
+          compatible?: false,
+          unavailable: []
       }
 
       case result do
@@ -781,8 +782,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
                capture: nil,
                base_fingerprint: Drafts.fingerprint(entry),
                error: nil,
-               issues: issues,
-               unavailable: []
+               issues: issues
            }), cs}
 
         {:review, reason, issues} ->
@@ -792,7 +792,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           {:error, put_draft(socket, %{state | error: message})}
       end
     else
-      _ -> {:error, put_draft(socket, %{draft | error: "This recovery copy is no longer available.", open?: true})}
+      _ ->
+        {:error,
+         put_draft(socket, %{draft | error: "This recovery copy is no longer available.", open?: true, unavailable: []})}
     end
   rescue
     _ ->
@@ -800,7 +802,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
        put_draft(socket, %{
          socket.assigns.draft
          | error: "This recovery copy could not be applied. You can continue with the saved entry.",
-           open?: true
+           open?: true,
+           unavailable: []
        })}
   end
 
