@@ -22,7 +22,9 @@ cd "$(dirname "$0")/../.."
 if [ $# -gt 0 ]; then
   files=("$@")
 else
-  mapfile -t files < <(find assets/css -name '*.css' -type f | sort)
+  # A read loop, not mapfile: macOS ships bash 3.2, which has no mapfile
+  files=()
+  while IFS= read -r file; do files+=("$file"); done < <(find assets/css -name '*.css' -type f | sort)
 fi
 
 awk '
