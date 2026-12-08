@@ -83,11 +83,13 @@ jobs:
   # test files split by test/timings.tsv, so the shards take about as long. A
   # BEAM in the synchronous part of the suite keeps about two of a runner's
   # four vCPUs busy, so two share a job. The shard list below is the one place
-  # that sets the count: every job reads it as strategy.job-total. Eight
-  # shards (16 partitions) put about 4.5 minutes of tests in the slowest one;
-  # a pull request's run is about 25 jobs, well inside the organisation's 60
-  # at once. A coverage run is one job, one `mix test --cover`, which exports
-  # one file for the coverage job.
+  # that sets the count: every job reads it as strategy.job-total. These leave
+  # out the installer and upgrade-replay suites, which `unit_gated` runs. Six
+  # shards (12 partitions) put about 3 minutes of tests in the slowest one by
+  # test/timings.tsv; a pull request's run is about 27 jobs, well inside the
+  # organisation's 60 at once. A coverage run is one job, one
+  # `mix test --cover --include gated`, which exports one file for the
+  # coverage job.
   #
   # The older Elixir and OTP Brando supports get `floor_compile` instead.
   # The names start with `unit tests (…) / ` for scripts/ci-wait: it leaves
@@ -103,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.coverage && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON(inputs.coverage && '[1]' || '[1, 2, 3, 4, 5, 6]') }}
     steps:
       # The runner's own PostgreSQL (16 on ubuntu-latest). A service
       # container pulled its image on every job, and the registry's pull
@@ -161,7 +163,7 @@ jobs:
 
       - name: Run Tests (coverage run)
         if: inputs.coverage
-        run: mix test --warnings-as-errors --cover --export-coverage unit
+        run: mix test --warnings-as-errors --cover --export-coverage unit --include gated
 
       - name: Upload unit coverage data
         if: inputs.coverage
@@ -191,12 +193,113 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The installer and generator tests (test/mix) and the upgrade-replay tests
+  # (test/brando/migrations), which the shards above leave out, in shards of
+  # their own: `scripts/test-partitions --gated`. They run on every push to
+  # main and on a pull request or merge queue entry that changes what they
+  # test (.github/scripts/gated-suites-needed.sh, which lists the paths and
+  # why). As in the E2E jobs, each job's first step decides: when the change
+  # cannot affect them, every later step skips and the job passes, so
+  # `mix_test` needs no other case. The coverage run's one job runs them
+  # itself. Four shards (8 partitions) put about 3.7 minutes of tests in the
+  # slowest one by test/timings.tsv. Their names keep the `unit tests (…) / `
+  # prefix for scripts/ci-wait, and scripts/test-partitions --record-from-ci
+  # counts them by `installer and upgrade shard`.
+  unit_gated:
+    name: unit tests (OTP 28.5.0.8 | Elixir 1.20.4) / installer and upgrade shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.reused != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MIX_ENV: test
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      # The merge commit (a pull request's, or the queue entry's) and its first
+      # parent, the base it merges onto: their diff is what the change brings.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # Never fails: anything going wrong runs the suites, as does a push.
+      - name: Decide whether the installer and upgrade suites run
+        id: changes
+        env:
+          COVERAGE: ${{ inputs.coverage }}
+        run: |
+          # Without renames, a moved file lists its old path as well as its new one.
+          case "$GITHUB_EVENT_NAME" in
+            pull_request | merge_group)
+              if paths="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
+                needed="$(bash .github/scripts/gated-suites-needed.sh <<<"$paths")"; then :; else needed=true; fi
+              ;;
+            workflow_dispatch) if [ "$COVERAGE" = true ]; then needed=false; else needed=true; fi ;;
+            *) needed=true ;;
+          esac
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "Installer and upgrade suites needed: $needed" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Start PostgreSQL
+        if: steps.changes.outputs.needed != 'false'
+        run: |
+          sudo systemctl start postgresql.service
+          timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
+          sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'postgres'"
+          sudo -u postgres createdb brando_test
+
+      - name: Set up Elixir
+        if: steps.changes.outputs.needed != 'false'
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: 1.20.4
+          otp-version: 28.5.0.8
+
+      # The cache unit_shards saves; this job saves none.
+      - name: Restore deps and _build cache
+        if: steps.changes.outputs.needed != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps
+            _build
+          key: deps-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+          restore-keys: |
+            deps-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('**/mix.lock') }}-
+            deps-${{ runner.os }}-28.5.0.8-1.20.4
+
+      - name: Install dependencies
+        if: steps.changes.outputs.needed != 'false'
+        run: mix deps.get --only test
+
+      - name: Compile without warnings
+        if: steps.changes.outputs.needed != 'false'
+        run: mix compile --all-warnings --warnings-as-errors
+
+      - name: Run the installer and upgrade suites
+        if: steps.changes.outputs.needed != 'false'
+        run: >-
+          scripts/test-partitions 2 --gated
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          --timings "$RUNNER_TEMP/unit-timings" --warnings-as-errors
+
+      - name: Upload test file timings
+        if: ${{ steps.changes.outputs.needed != 'false' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-timings-gated-${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-timings
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Required by the main ruleset under this name (changing it means changing
   # the ruleset with it): passes when every shard did, or when the merge queue
   # reused the pull request's run.
   mix_test:
     name: mix test (OTP 28.5.0.8 | Elixir 1.20.4)
-    needs: [reuse, unit_shards]
+    needs: [reuse, unit_shards, unit_gated]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -204,14 +307,15 @@ jobs:
       - name: Check the unit test shards
         env:
           RESULT: ${{ needs.unit_shards.result }}
+          GATED: ${{ needs.unit_gated.result }}
           REUSED: ${{ needs.reuse.outputs.reused }}
         run: |
-          if [ "$RESULT" = success ]; then
-            echo "Every unit test shard passed"
-          elif [ "$RESULT" = skipped ] && [ "$REUSED" = true ]; then
+          if [ "$RESULT" = success ] && [ "$GATED" = success ]; then
+            echo "Every unit test shard passed (the installer and upgrade shards say whether they ran)"
+          elif [ "$RESULT" = skipped ] && [ "$GATED" = skipped ] && [ "$REUSED" = true ]; then
             echo "The merge queue reused the pull request's run"
           else
-            echo "::error::The unit test shards ended in '$RESULT'"
+            echo "::error::The unit test shards ended in '$RESULT', the installer and upgrade shards in '$GATED'"
             exit 1
           fi
 
@@ -476,6 +580,10 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: bash test/scripts/e2e_needed_test.sh
 
+      - name: Check which changes skip the installer and upgrade suites
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash test/scripts/gated_suites_needed_test.sh
+
       - name: Check that the shell tests leave the repository alone under a Git hook
         if: needs.reuse.outputs.reused != 'true'
         run: bash test/scripts/hook_env_test.sh
@@ -632,10 +740,11 @@ jobs:
   # success() and a `needs.*.result` filter both find a skipped job.
   record:
     name: Record the tested tree for the merge queue
-    needs: [unit_shards, floor_compile, css_colors, quality, docs, e2e_unit]
+    needs: [unit_shards, unit_gated, floor_compile, css_colors, quality, docs, e2e_unit]
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request'
-      && needs.unit_shards.result == 'success' && needs.floor_compile.result == 'success'
+      && needs.unit_shards.result == 'success' && needs.unit_gated.result == 'success'
+      && needs.floor_compile.result == 'success'
       && needs.css_colors.result == 'success'
       && needs.quality.result == 'success' && needs.docs.result == 'success'
       && needs.e2e_unit.result == 'success' }}

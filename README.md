@@ -76,6 +76,11 @@ are listed in the [changelog](https://github.com/brandocms/brando/blob/main/CHAN
 Start with the [guide index](guides/overview.md). It suggests what to read for
 each task, such as starting a site, defining a content type or deploying.
 
+## Contributing
+
+[CONTRIBUTING.md](https://github.com/brandocms/brando/blob/main/CONTRIBUTING.md)
+says which tests to run before you push a change to Brando.
+
 ## License
 
 [MIT](https://github.com/brandocms/brando/blob/main/LICENSE.md)
