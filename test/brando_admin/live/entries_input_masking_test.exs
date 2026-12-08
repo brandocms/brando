@@ -5,11 +5,10 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   # or remove it, which changes only the entry they edit. The text a locked
   # input reads out with its label masks it the same way. Without group
   # authorization every selected entry is named, as before.
-  # Grouped, one at a time: a group or account write anywhere broadcasts
-  # `{:authorization_changed, :all}` on "brando:authorization", and the view
-  # then drops the picker's list and reads its entries again, which these
-  # tests assert on. The tests that write groups are in the group too.
-  use Brando.LiveCase, async: true, group: :shared_locks
+  # The tests that count the view's reads are in ReadCountTest below: a
+  # foreign `{:authorization_changed, :all}` broadcast would add to them. The
+  # rest show what the database holds when the view reads it again.
+  use Brando.LiveCase, async: true
 
   import Brando.Test.Users
   import Ecto.Query, only: [from: 2]
@@ -28,7 +27,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
 
   setup :linked_article
 
-  # Also the setup of the synchronous module below
+  # Also the setup of the synchronous modules below
   def linked_article(_context) do
     put_test_env(:tenancy_mode, :none)
     secret = page_identifier(@secret)
@@ -63,14 +62,14 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   end
 
   # May edit articles, may not read pages
-  defp article_editor(conn) do
+  def article_editor(conn) do
     put_test_env(:authorization_mode, :groups)
     keys = for action <- [:read, :update], do: Catalog.get(action, Article).key
     {conn, _user} = log_in_as(conn, permissions: ["brando.admin.access" | keys])
     conn
   end
 
-  defp open(conn, article, form \\ "entries") do
+  def open(conn, article, form \\ "entries") do
     tab = %{"brando_tab" => "entries", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
 
     {view, _} =
@@ -102,9 +101,9 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
     |> Floki.text()
   end
 
-  defp params(view), do: view |> render() |> form_params(@form)
+  def params(view), do: view |> render() |> form_params(@form)
 
-  defp change(view, params) do
+  def change(view, params) do
     view |> element(@form) |> render_change(Map.put(params, "_target", ["article", "related_entries"]))
   end
 
@@ -133,10 +132,10 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
     Repo.all(from l in join, where: l.parent_id == ^article.id, order_by: l.sequence, select: l.identifier_id)
   end
 
-  defp open_picker(view, field \\ "article_related_entries"),
+  def open_picker(view, field \\ "article_related_entries"),
     do: view |> element("##{field}-field-wrapper button", "Select entries") |> render_click()
 
-  defp close_picker(view, field \\ "article_related_entries"),
+  def close_picker(view, field \\ "article_related_entries"),
     do: view |> element("##{field}-select-entries .modal-close") |> render_click()
 
   # As `Boundary` broadcasts after a write to groups or accounts. The view
@@ -150,16 +149,16 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
 
   # Queries of the entries' tables (`pages`, `content_identifiers`) the view
   # runs in `fun`
-  defp read_queries(view, fun), do: count_queries(view, fun, &(&1[:source] in ["pages", "content_identifiers"]))
+  def read_queries(view, fun), do: count_queries(view, fun, &(&1[:source] in ["pages", "content_identifiers"]))
 
   # Reads of a picker's list, the only ordered read of identifiers
   # (`Brando.Content.list_identifiers/2`): a save writes the entry's own
   # identifier, and reads it first
-  defp list_reads(view, fun) do
+  def list_reads(view, fun) do
     count_queries(view, fun, &(&1[:source] == "content_identifiers" and &1[:query] =~ "ORDER BY"))
   end
 
-  defp count_queries(view, fun, counted?) do
+  def count_queries(view, fun, counted?) do
     pid = view.pid
     counter = :counters.new(1, [])
     id = {__MODULE__, make_ref()}
@@ -277,17 +276,6 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
       refute render(view) =~ @secret
       assert field_html(view) =~ @masked
     end
-
-    # What the input decided is kept between edits
-    test "an edit reads none of the entries again", %{conn: conn} = c do
-      view = conn |> article_editor() |> open(c.article)
-      view |> element("#article_related_entries-select-entries button", "Pages") |> render_click()
-
-      assert read_queries(view, fn ->
-               change(view, put_in(params(view), ["article", "title"], "Typed"))
-               render(view)
-             end) == 0
-    end
   end
 
   # The grants alone don't tell what may be read: a record read policy
@@ -297,7 +285,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   describe "with a record read policy" do
     setup :record_read_policy
 
-    # Also a setup of the synchronous module below
+    # Also a setup of the synchronous modules below
     def record_read_policy(%{conn: conn} = c) do
       put_test_env(:authorization_mode, :groups)
       keys = for action <- [:read, :update], do: Catalog.get(action, Article).key
@@ -320,13 +308,13 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
     def own(page, user), do: Repo.update_all(from(p in Page, where: p.id == ^page.id), set: [creator_id: user.id])
 
     # A row of the article's items linking the page
-    defp link_in_row(c) do
+    def link_in_row(c) do
       item = Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, label: "Row", sequence: 0})
       join = Brando.SyncTest.ArticleItem.__schema__(:association, :related_entries).related
       Repo.insert!(struct(join, parent_id: item.id, identifier_id: c.identifier.id, sequence: 0))
     end
 
-    defp row_html(view) do
+    def row_html(view) do
       view
       |> render()
       |> Floki.parse_document!()
@@ -482,15 +470,6 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
              end) == 0
     end
 
-    test "opening the picker reads its list once", %{conn: conn} = c do
-      own(c.page, c.editor)
-      view = open(conn, c.article, "policy_entries")
-
-      assert list_reads(view, fn -> open_picker(view) end) == 1
-      close_picker(view)
-      assert list_reads(view, fn -> open_picker(view) end) == 0
-    end
-
     # The entries input of a subform row (form `:item_entries`) and the
     # frontend editor's field decide again as the form's own fields do
     test "an entry in a subform row taken from the editor is masked once permissions change", %{conn: conn} = c do
@@ -516,18 +495,6 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "article_form", action: :refresh_entry)
 
       assert row_html(view) =~ @owned
-    end
-
-    test "an edit reads none of a subform row's entries again", %{conn: conn} = c do
-      link_in_row(c)
-      own(c.page, c.editor)
-      view = open(conn, c.article, "item_entries")
-      assert row_html(view) =~ @owned
-
-      assert read_queries(view, fn ->
-               change(view, put_in(params(view), ["article", "items", "0", "label"], "Typed"))
-               render(view)
-             end) == 0
     end
 
     # Picked from the list shown before the change, with no edit between
@@ -667,5 +634,71 @@ defmodule BrandoAdmin.EntriesInputMaskingTest.FrontendEditTest do
 
     refute render(view) =~ @owned
     assert field_html(view) =~ @masked
+  end
+end
+
+defmodule BrandoAdmin.EntriesInputMaskingTest.ReadCountTest do
+  # Not async: these tests count the view's reads. A user, group or account
+  # write in any test broadcasts `{:authorization_changed, :all}` on the
+  # node's "brando:authorization" topic, and the view then drops the picker's
+  # list and reads its entries again; a group keeps out only the modules in it.
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.EntriesInputMaskingTest,
+    only: [
+      article_editor: 1,
+      change: 2,
+      close_picker: 1,
+      link_in_row: 1,
+      list_reads: 2,
+      open: 2,
+      open: 3,
+      open_picker: 1,
+      own: 2,
+      params: 1,
+      read_queries: 2,
+      row_html: 1
+    ]
+
+  @owned "Owned page marker"
+
+  setup {BrandoAdmin.EntriesInputMaskingTest, :linked_article}
+
+  describe "with group authorization" do
+    # What the input decided is kept between edits
+    test "an edit reads none of the entries again", %{conn: conn} = c do
+      view = conn |> article_editor() |> open(c.article)
+      view |> element("#article_related_entries-select-entries button", "Pages") |> render_click()
+
+      assert read_queries(view, fn ->
+               change(view, put_in(params(view), ["article", "title"], "Typed"))
+               render(view)
+             end) == 0
+    end
+  end
+
+  describe "with a record read policy" do
+    setup {BrandoAdmin.EntriesInputMaskingTest, :record_read_policy}
+
+    test "opening the picker reads its list once", %{conn: conn} = c do
+      own(c.page, c.editor)
+      view = open(conn, c.article, "policy_entries")
+
+      assert list_reads(view, fn -> open_picker(view) end) == 1
+      close_picker(view)
+      assert list_reads(view, fn -> open_picker(view) end) == 0
+    end
+
+    test "an edit reads none of a subform row's entries again", %{conn: conn} = c do
+      link_in_row(c)
+      own(c.page, c.editor)
+      view = open(conn, c.article, "item_entries")
+      assert row_html(view) =~ @owned
+
+      assert read_queries(view, fn ->
+               change(view, put_in(params(view), ["article", "items", "0", "label"], "Typed"))
+               render(view)
+             end) == 0
+    end
   end
 end
