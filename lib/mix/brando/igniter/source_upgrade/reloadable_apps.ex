@@ -18,6 +18,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Igniter.Code.Common
     alias Igniter.Code.Function, as: CodeFunction
     alias Igniter.Project.Application, as: ProjectApplication
+    alias Mix.Brando.Igniter.Source, as: IgniterSource
     alias Rewrite.Source
     alias Sourceror.Zipper
 
@@ -155,7 +156,7 @@ if Code.ensure_loaded?(Igniter) do
 
     defp kept_key(options, kept) do
       Igniter.Code.Keyword.set_keyword_key(options, :reloadable_apps, kept, fn zipper ->
-        {:ok, Common.replace_code(zipper, kept)}
+        {:ok, IgniterSource.replace_code(zipper, kept)}
       end)
     end
 
