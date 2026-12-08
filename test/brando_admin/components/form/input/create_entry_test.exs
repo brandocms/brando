@@ -210,6 +210,34 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
     end
   end
 
+  describe "a multi-select with form:" do
+    test "an entry its options do not hold is created and not selected", %{conn: conn, user: user} do
+      view = mount_host(conn, :multi_select, user, options: :listed_options)
+      open_create(view, :multi_select)
+      submit(view, :multi_select, %{"title" => "Elsewhere"})
+
+      %Category{id: id} = Repo.get_by!(Category, title: "Elsewhere")
+      assert_receive {:toast, message}
+
+      assert message ==
+               Gettext.gettext(
+                 Brando.Gettext,
+                 "%{singular} created. It is not among this field's options, so the field keeps its selection.",
+                 singular: "Category"
+               )
+
+      refute to_string(id) in input_value(view, "category[tags][]")
+      refute dialog_open?(view, :multi_select)
+
+      # The filtering provider holds one whose title starts with "Listed"
+      open_create(view, :multi_select)
+      submit(view, :multi_select, %{"title" => "Listed"})
+
+      %Category{id: id} = Repo.get_by!(Category, title: "Listed")
+      assert to_string(id) in input_value(view, "category[tags][]")
+    end
+  end
+
   describe "a form that does more than the default form" do
     # The card's `:quick` form: rich-text `body`, a locked `code` in its
     # rows, a required slug that is locked and derived from the title. The

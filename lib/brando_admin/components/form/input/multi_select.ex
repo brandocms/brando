@@ -1194,10 +1194,19 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def handle_event("save_new_entry", params, socket) do
     case CreateEntry.save(socket, params) do
-      # Select what was just made: creating it from this field means wanting it here.
+      # Select what was just made: creating it from this field means wanting
+      # it here. One the field's options do not hold leaves the selection.
       {:ok, entry, socket} ->
-        CreateEntry.notify_created(socket, :selected)
-        handle_event("select_option", %{"value" => to_string(entry.id)}, update_input_options(socket))
+        socket = update_input_options(socket)
+        id = to_string(entry.id)
+
+        if Enum.any?(socket.assigns.input_options, &(option_value(&1) == id)) do
+          CreateEntry.notify_created(socket, :selected)
+          handle_event("select_option", %{"value" => id}, socket)
+        else
+          CreateEntry.notify_created(socket, :not_listed)
+          {:noreply, socket}
+        end
 
       {:error, socket} ->
         {:noreply, socket}
