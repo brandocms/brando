@@ -48,8 +48,10 @@ defmodule Brando.Test.Committed do
       |> Keyword.merge(database: name, pool: DBConnection.ConnectionPool)
 
     # Creating and dropping databases can wait for a PostgreSQL checkpoint.
+    # A copy of the template does not inherit its database settings, so each
+    # is provisioned like an upgrade test's: new, never reused.
     storage = Keyword.put(config, :timeout, :timer.minutes(2))
-    :ok = Postgres.storage_up(Keyword.merge(storage, opts))
+    :ok = Brando.Test.Database.provision!(Keyword.merge(storage, opts), :upgrade)
     on_exit(fn -> :ok = Postgres.storage_down(Keyword.put(storage, :force_drop, true)) end)
     config
   end
