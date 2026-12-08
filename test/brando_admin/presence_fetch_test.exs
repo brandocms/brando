@@ -22,6 +22,17 @@ defmodule BrandoAdmin.PresenceFetchTest do
     Brando.Test.PresenceSandbox.release()
   end
 
+  # The users lookup is a cached list query, and the tracker's and this
+  # test's lookups share the query cache's namespace for processes no test
+  # owns. When the tracker looked up a user with one of the ids looked up
+  # here, through the async tests' owner, which sees no rows, the empty list
+  # it cached answered this test's lookup without a connection.
+  setup do
+    Brando.Test.Support.preserve_query_cache(Brando.Users.User)
+    Brando.Cache.Query.evict_schema(Brando.Users.User)
+    :ok
+  end
+
   for topic <- ["lobby", "url:/admin/pages"] do
     test "a users lookup that fails leaves the tracker running (#{topic})" do
       shard = Process.whereis(@shard)
