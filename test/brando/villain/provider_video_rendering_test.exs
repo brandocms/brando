@@ -196,6 +196,25 @@ defmodule Brando.Villain.ProviderVideoRenderingTest do
     assert parsed =~ "<figcaption><p><strong>Tour</strong> film</p></figcaption>"
   end
 
+  # The cover is stored as the image's id. It was a `PictureBlock.Data`
+  # embed, which has held no path or sizes since refs moved to their own
+  # table: a chosen cover was saved without its image and never rendered.
+  test "a video ref's chosen cover renders over the video, from the image record" do
+    image = Factory.insert(:image, width: 1600, height: 900)
+    parsed = render_video_ref(insert_bunny(), %{cover_image_id: image.id})
+
+    [cover] = parsed |> Floki.parse_fragment!() |> Floki.find("[data-smart-video] [data-cover]")
+    assert Floki.raw_html(cover) =~ image.sizes["small"]
+  end
+
+  test "a video ref whose cover image is gone renders without a cover" do
+    image = Factory.insert(:image, path: "images/site/cover.jpg", deleted_at: DateTime.utc_now(:second))
+    parsed = render_video_ref(insert_bunny(), %{cover_image_id: image.id})
+
+    assert parsed =~ "playlist.m3u8"
+    refute parsed =~ "data-cover"
+  end
+
   test "a play button shows when autoplay is left unset" do
     assert Parser.video(bunny(%{play_button: true}), []) =~ "video-play-button"
     refute Parser.video(bunny(%{play_button: true, autoplay: true}), []) =~ "video-play-button"

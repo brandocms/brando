@@ -2168,8 +2168,7 @@ defmodule Brando.Villain.Parser do
         :muted,
         :quality,
         :cover,
-        :aspect_ratio,
-        :cover_image
+        :aspect_ratio
       ])
       # A caption cleared in the editor is `<p></p>`: no title of its own
       |> Map.update(:title, nil, &if(Brando.Captions.present?(&1), do: &1))
@@ -2182,8 +2181,12 @@ defmodule Brando.Villain.Parser do
     # stays as it was, for what reads it as text (Markdown, templates).
     caption = rich_caption(override_attrs[:title]) || Brando.Captions.library_html(video.title)
 
-    %{merged | caption: caption}
+    %{merged | caption: caption, cover_image: cover_image(Map.get(override_data, :cover_image_id))}
   end
+
+  # The cover an editor chose for a video ref; none once the image is deleted
+  defp cover_image(nil), do: nil
+  defp cover_image(image_id), do: Brando.Images.get_live_image(image_id)
 
   # A ref with no block data at all has nothing to override with. `|| %{}`
   # would not do: `Map.from_struct/1` has no clause for a plain map.

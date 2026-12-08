@@ -136,6 +136,15 @@ defmodule Brando.Images do
   end
 
   @doc """
+  The image with `id`, or nil when there is none or it is deleted (in the
+  trash). For an id kept elsewhere, such as a video block's cover.
+  """
+  @spec get_live_image(id) :: Image.t() | nil
+  def get_live_image(id) do
+    Repo.one(from t in Image, where: t.id == ^id and is_nil(t.deleted_at))
+  end
+
+  @doc """
   Get image.
   Raises on failure
   """

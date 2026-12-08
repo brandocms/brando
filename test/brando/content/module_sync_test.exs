@@ -246,15 +246,13 @@ defmodule Brando.Content.ModuleSyncTest do
     end
 
     test "a video keeps its caption, cover and video, and its poster follows the module" do
-      cover = %PictureBlock.Data{credits: "Cover by Kari"}
-
       placed =
         %VideoBlock{
           type: "video",
           data: %VideoBlock.Data{
             title: "<p>Kari's caption</p>",
             poster: "/media/a.jpg",
-            cover_image: cover,
+            cover_image_id: 12,
             video_class: "old"
           }
         }
@@ -269,7 +267,7 @@ defmodule Brando.Content.ModuleSyncTest do
       assert synced.video_id == 9
       assert synced.data.data.title == "<p>Kari's caption</p>"
       assert synced.data.data.poster == "/media/b.jpg"
-      assert synced.data.data.cover_image.credits == "Cover by Kari"
+      assert synced.data.data.cover_image_id == 12
       assert synced.data.data.video_class == "from-module"
     end
 

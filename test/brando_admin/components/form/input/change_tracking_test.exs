@@ -101,11 +101,11 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
     {:ok, socket} = VideoBlock.update(props, %Phoenix.LiveView.Socket{})
 
     socket =
-      socket |> Component.assign(:cover_image, %{path: "picked-cover.jpg"}) |> Component.assign(:cover_image_id, 44)
+      socket
+      |> Component.assign(:cover_image, %Brando.Images.Image{id: 44, path: "picked-cover.jpg"})
+      |> Component.assign(:cover_image_id, 44)
 
-    data = %Brando.Villain.Blocks.VideoBlock.Data{
-      cover_image: %Brando.Villain.Blocks.PictureBlock.Data{alt: "Picked cover"}
-    }
+    data = %Brando.Villain.Blocks.VideoBlock.Data{cover_image_id: 44}
 
     block = to_form(Changeset.change(%Brando.Villain.Blocks.VideoBlock{data: data}), as: "block")
     {:ok, socket} = VideoBlock.update(%{props | block: block}, socket)
