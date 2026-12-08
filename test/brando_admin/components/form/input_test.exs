@@ -93,6 +93,20 @@ defmodule BrandoAdmin.Components.Form.InputTest do
     end
   end
 
+  describe "email/1" do
+    test "tells the browser and password managers not to fill it" do
+      form = %TestEntry{} |> cast(%{}, [:title]) |> to_form(as: :entry)
+
+      html = render_component(&Input.email/1, field: form[:title], label: "Email", opts: [])
+
+      assert html =~ ~s(type="email")
+      assert html =~ ~s(autocomplete="off")
+      assert html =~ "data-1p-ignore"
+      assert html =~ ~s(data-lpignore="true")
+      assert html =~ "data-bwignore"
+    end
+  end
+
   describe "checkbox/1" do
     test "has one presence slot, the field label's, so its id is unique" do
       form = %TestEntry{} |> cast(%{}, [:title]) |> to_form(as: :entry)
