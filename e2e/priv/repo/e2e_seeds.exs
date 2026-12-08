@@ -364,7 +364,7 @@ end
             controls: false,
             cover: "false",
             aspect_ratio: nil,
-            cover_image: nil
+            cover_image_id: nil
           },
           template_gallery: nil,
           template_svg: nil

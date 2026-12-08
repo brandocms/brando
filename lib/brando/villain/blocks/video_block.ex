@@ -44,16 +44,16 @@ defmodule Brando.Villain.Blocks.VideoBlock do
       attribute :video_class, :string
       attribute :container_class, :string
       attribute :config_target, :text
-    end
-
-    relations do
-      relation :cover_image, :embeds_one, module: Brando.Villain.Blocks.PictureBlock.Data
+      # The image an editor chose as the cover, shown over the video until it
+      # plays: rendered from the image record, so it keeps its sizes and focal
+      # point
+      attribute :cover_image_id, :integer
     end
   end
 
   # The placement's caption and the cover the editor chose: a module sync
   # keeps them, and the module's settings (poster, playback, classes …) follow it
-  def protected_attrs, do: [:title, :cover_image]
+  def protected_attrs, do: [:title, :cover_image_id]
 
   def apply_ref(Brando.Villain.Blocks.MediaBlock, ref_src, ref_target_changeset) do
     Brando.Villain.Block.merge_ref_template(:template_video, ref_src, ref_target_changeset, protected_attrs())

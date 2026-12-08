@@ -9,7 +9,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.VideoQuality
-  alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Ecto.Changeset
 
@@ -42,29 +41,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
     :video_class,
     :container_class,
     :config_target,
-    :cover_image
-  ]
-
-  # Override fields for cover image (still used for embedded cover images)
-  @picture_fields_to_take [
-    :picture_class,
-    :img_class,
-    :link,
-    :srcset,
-    :media_queries,
-    :formats,
-    :path,
-    :width,
-    :height,
-    :sizes,
-    :cdn,
-    :lazyload,
-    :moonwalk,
-    :dominant_color,
-    :placeholder,
-    :focal,
-    :fetchpriority
-    # :config_target
+    :cover_image_id
   ]
 
   def update(%{event: "select_video", expected_asset_id: expected} = assigns, socket) do
@@ -175,8 +152,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   end
 
   defp assign_video_display(socket) do
-    # Cover IDs are local picker state: the embedded override intentionally has
-    # no asset ID. Only a different video selection resets its display defaults.
+    # Only a different video selection resets its display defaults.
     source = socket.assigns.ref_media_selection
 
     if socket.assigns[:video_display_source] == source do
@@ -186,8 +162,32 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
 
       socket
       |> assign_video_data(video)
-      |> assign_video_cover(video)
+      |> assign_cover(video)
       |> assign(:video_display_source, source)
+    end
+  end
+
+  # The cover the editor chose, saved in the block, or else the video's own
+  # thumbnail
+  defp assign_cover(socket, video) do
+    case saved_cover(socket.assigns.block) do
+      nil ->
+        assign_video_cover(socket, video)
+
+      cover ->
+        socket
+        |> assign(:cover_image, cover)
+        |> assign(:cover_image_id, cover.id)
+        |> assign(:cover_from_video?, false)
+    end
+  end
+
+  defp saved_cover(block) do
+    block_data = block |> Block.get_block_data_changeset() |> Changeset.apply_changes()
+
+    case Map.get(block_data, :cover_image_id) do
+      nil -> nil
+      id -> Brando.Images.get_live_image(id)
     end
   end
 
@@ -385,30 +385,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
           </:config>
           <%!-- Hidden values the config never edits; rendered here so they do
                 not depend on whether the config is open. --%>
-          <.inputs_for :let={cover_image} :if={block_data[:cover_image].value} field={block_data[:cover_image]}>
-            <Input.input type={:hidden} field={cover_image[:placeholder]} />
-            <Input.input type={:hidden} field={cover_image[:cdn]} />
-            <Input.input type={:hidden} field={cover_image[:moonwalk]} />
-            <Input.input type={:hidden} field={cover_image[:lazyload]} />
-            <Input.input type={:hidden} field={cover_image[:credits]} />
-            <Input.input type={:hidden} field={cover_image[:dominant_color]} />
-            <Input.input type={:hidden} field={cover_image[:height]} />
-            <Input.input type={:hidden} field={cover_image[:width]} />
-            <Input.input type={:hidden} field={cover_image[:path]} />
-
-            <.inputs_for :let={focal_form} field={cover_image[:focal]}>
-              <Input.input type={:hidden} field={focal_form[:x]} />
-              <Input.input type={:hidden} field={focal_form[:y]} />
-            </.inputs_for>
-
-            <Primitives.map_inputs :let={%{value: value, name: name}} field={cover_image[:sizes]}>
-              <input type="hidden" name={"#{name}"} value={"#{value}"} />
-            </Primitives.map_inputs>
-
-            <Primitives.array_inputs :let={%{value: array_value, name: array_name}} field={cover_image[:formats]}>
-              <input type="hidden" name={array_name} value={array_value} />
-            </Primitives.array_inputs>
-          </.inputs_for>
+          <Input.input type={:hidden} field={block_data[:cover_image_id]} />
           <MediaField.field
             id={"block-#{@uid}-video-upload"}
             type={:video}
@@ -503,7 +480,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   end
 
   def handle_event("reset_image", _, socket) do
-    ref_data = Block.current_block_data_map(socket.assigns.block, @video_override_fields, %{cover_image: nil})
+    ref_data = Block.current_block_data_map(socket.assigns.block, @video_override_fields, %{cover_image_id: nil})
 
     socket
     |> Block.commit_ref_data(ref_data: ref_data)
@@ -532,18 +509,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   def handle_event("select_image", %{"id" => id}, socket) do
     {:ok, image} = Brando.Images.get_image(id)
 
-    # For cover images, we still embed the picture data in the video block
-    picture_data =
-      image
-      |> Map.from_struct()
-      |> Map.take(@picture_fields_to_take)
-
     ref_data =
-      Block.current_block_data_map(socket.assigns.block, @video_override_fields, %{cover_image: picture_data})
+      Block.current_block_data_map(socket.assigns.block, @video_override_fields, %{cover_image_id: image.id})
 
     socket
     |> Block.commit_ref_data(ref_data: ref_data)
-    |> assign(:cover_image, picture_data)
+    |> assign(:cover_image, image)
     |> assign(:cover_image_id, image.id)
     |> assign(:cover_from_video?, false)
     |> then(&{:noreply, &1})
@@ -625,12 +596,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
     end
   end
 
-  # The cover image reaches this component two ways: as the video's preloaded
-  # `thumbnail` (a `Brando.Images.Image`, so it has an id) or as the stripped
-  # `picture_data` map that `select_image` builds — which has none, because
-  # `@picture_fields_to_take` omits `:id` and the `PictureBlock.Data` embed it
-  # is cast into has no field that could hold one. `cover_image_id` is therefore
-  # tracked alongside the data rather than read back out of it.
+  # The cover shown is an image record: the video's thumbnail, or the image the
+  # editor chose. Its id marks it in the image picker.
   defp cover_image_id(%{id: id}) when not is_nil(id), do: id
   defp cover_image_id(_cover_image), do: nil
 end
