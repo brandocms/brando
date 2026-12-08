@@ -2,7 +2,9 @@ defmodule Brando.Content.RenderFailureTest do
   # A stored render in which a block's template fails is not stored: the
   # entry keeps the HTML it had, and the render returns what failed, block by
   # block. The live preview and the editor still show the error in the page.
-  use Brando.ConnCase, async: true
+  # Not async: counts the render failures in capture_log/1, which sees every
+  # process's log.
+  use Brando.ConnCase, async: false
 
   import Brando.EditSessionEditors, only: [rows: 1]
   import ExUnit.CaptureLog

@@ -1,5 +1,7 @@
 defmodule Brando.AlternatesTest do
-  use ExUnit.Case, async: true
+  # Not async: refutes put_hreflang's error in capture_log/1, which sees every
+  # process's log.
+  use ExUnit.Case, async: false
   use Brando.ConnCase
 
   import Phoenix.LiveViewTest
