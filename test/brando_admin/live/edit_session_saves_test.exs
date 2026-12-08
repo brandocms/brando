@@ -85,7 +85,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # The view has handled what it was sent and the chains of updates that
   # sent itself (a save's goes Form → block field → Form), and the client
   # has its pushes: what a fixed sleep or a long refute would otherwise wait for.
-  defp idle(view) do
+  def idle(view) do
     settle(view)
     settle(view)
   end
@@ -1096,46 +1096,6 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     end
   end
 
-  # Refreshing a root for another editor's change leaves its seed form alone;
-  # rewriting it would re-render the field and update the block a second time.
-  test "another editor's change updates only the block it changed", c do
-    [first | _] = c.uids
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
-    test = self()
-    handler = "block-updates-#{System.unique_integer()}"
-    a_pid = a.pid
-
-    :telemetry.attach(
-      handler,
-      [:phoenix, :live_component, :update, :stop],
-      fn _event, _measurements, %{component: component, assigns_sockets: assigns_sockets}, _ ->
-        if self() == a_pid and component == BrandoAdmin.Components.Form.Block,
-          do: send(test, {:block_updates, Enum.map(assigns_sockets, fn {_, socket} -> socket.assigns[:uid] end)})
-      end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    type(b, first, "<p>One block changes</p>")
-    await(fn -> shown_text(a, first) == "<p>One block changes</p>" end)
-    idle(a)
-
-    updated = collect_block_updates([])
-    # Once: the replaced form. Writing the root's seed form as well re-rendered
-    # the block a second time, through the field.
-    assert updated == [first]
-  end
-
-  defp collect_block_updates(acc) do
-    receive do
-      {:block_updates, uids} -> collect_block_updates(acc ++ uids)
-    after
-      0 -> acc
-    end
-  end
-
   # Activating a revision outside the drawer (a scheduled activation) writes
   # the entry, and the open editors are told.
   test "activating a revision moves open editors onto it, keeping their unsaved work", c do
@@ -1261,19 +1221,62 @@ end
 
 defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
   # Not async: it sets the edit session's grace period in the application
-  # environment, which every session reads
+  # environment, which every session reads. It also holds the test that counts
+  # a view's Block updates: every module save broadcasts on the node's
+  # "brando:modules" topic, and each open form updates its blocks for it, so a
+  # test saving a module beside it would add to the count.
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
 
   import BrandoAdmin.EditSessionSavesTest,
-    only: [form_cid: 1, open: 2, revisions: 1, save_read: 1, save_write: 1, session_state: 1, stay: 1, texts: 1]
+    only: [form_cid: 1, idle: 1, open: 2, revisions: 1, save_read: 1, save_write: 1, session_state: 1, stay: 1, texts: 1]
 
   alias Brando.EditSession
   alias Brando.Pages.Page
 
   setup {BrandoAdmin.EditSessionSavesTest, :two_editors}
+
+  # Refreshing a root for another editor's change leaves its seed form alone;
+  # rewriting it would re-render the field and update the block a second time.
+  test "another editor's change updates only the block it changed", c do
+    [first | _] = c.uids
+    a = open(c.conn, c.identity)
+    b = open(c.other_conn, c.identity)
+    test = self()
+    handler = "block-updates-#{System.unique_integer()}"
+    a_pid = a.pid
+
+    :telemetry.attach(
+      handler,
+      [:phoenix, :live_component, :update, :stop],
+      fn _event, _measurements, %{component: component, assigns_sockets: assigns_sockets}, _ ->
+        if self() == a_pid and component == BrandoAdmin.Components.Form.Block,
+          do: send(test, {:block_updates, Enum.map(assigns_sockets, fn {_, socket} -> socket.assigns[:uid] end)})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    type(b, first, "<p>One block changes</p>")
+    await(fn -> shown_text(a, first) == "<p>One block changes</p>" end)
+    idle(a)
+
+    updated = collect_block_updates([])
+    # Once: the replaced form. Writing the root's seed form as well re-rendered
+    # the block a second time, through the field.
+    assert updated == [first]
+  end
+
+  defp collect_block_updates(acc) do
+    receive do
+      {:block_updates, uids} -> collect_block_updates(acc ++ uids)
+    after
+      0 -> acc
+    end
+  end
 
   # The revisions drawer's preview loads a revision as an unsaved working
   # copy, replacing the editor's unsaved changes. Those must not stay in the
