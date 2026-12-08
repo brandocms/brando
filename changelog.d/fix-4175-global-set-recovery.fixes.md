@@ -1,0 +1,1 @@
+- A global set keeps the values an editor typed through a lost connection, and through a switch to another set and back, until they save. The Globals screen's address names the open set (`?set=<key>`), so a reconnect, a reload or a shared link opens that set, and a save keeps it open.
