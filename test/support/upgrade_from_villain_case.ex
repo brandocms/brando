@@ -128,21 +128,20 @@ defmodule Brando.UpgradeFromVillainCase do
 
   defp build_snapshot(build) do
     database = new_database()
+    # A build that fails, or that the test's timeout kills, stores no
+    # snapshot: its database goes with the test
+    on_exit(fn -> if not snapshot?(database), do: drop_later(database) end)
     use_database(database)
     empty_schemas()
-
-    result =
-      try do
-        build.()
-      rescue
-        error ->
-          on_exit(fn -> drop_later(database) end)
-          reraise error, __STACKTRACE__
-      end
+    result = build.()
 
     # The copy needs no other session on its template
     stop_supervised!(database)
     {database, result}
+  end
+
+  defp snapshot?(database) do
+    Agent.get(@snapshots, fn snapshots -> Enum.any?(snapshots, &match?({_name, {^database, _result}}, &1)) end)
   end
 
   @doc "The settings of the repo the test runs on now, for another repo on its database."
@@ -210,7 +209,9 @@ defmodule Brando.UpgradeFromVillainCase do
   end
 
   defp finish_drops do
-    for {template, _result} <- Agent.get(@snapshots, &Map.values/1), do: drop_later(template)
+    # Forgotten as they are dropped: a run repeated in this VM
+    # (`--repeat-until-failure`) builds its own
+    for {template, _result} <- Agent.get_and_update(@snapshots, &{Map.values(&1), %{}}), do: drop_later(template)
 
     for pid <- Task.Supervisor.children(@drops) do
       ref = Process.monitor(pid)
