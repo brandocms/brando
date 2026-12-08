@@ -15,12 +15,13 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  import Phoenix.LiveView, only: [push_event: 3]
+
   alias Brando.Authorization.Boundary
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
-  alias Phoenix.LiveView.JS
 
   @doc """
   Assigns the dialog's target for the input's `form:` option. `assigns` are

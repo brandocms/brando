@@ -5,10 +5,11 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
   # one more of each.
   # Grouped, one at a time: a test user with a role takes the authorization
   # lock (Brando.Authorization.Groups.lock!/0).
-  use Brando.LiveCase, async: true, group: :shared_locks
+  use ExUnit.Case, async: true, group: :shared_locks
+  use Brando.ConnCase
   use Brando.Test
 
-  import Ecto.Query, only: [from: 2]
+  import Phoenix.LiveViewTest
 
   alias Brando.Authorization.Catalog
   alias Brando.Authorization.Membership
@@ -29,7 +30,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
        Phoenix.Component.assign(socket,
          form: form,
          input: session["input"],
-         opts: session["opts"],
+         opts: Keyword.update(session["opts"], :options, nil, &Function.capture(Brando.SelectCreateTest.Category, &1, 2)),
          current_user: user,
          test: session["test"],
          renders: 0
@@ -73,13 +74,11 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
 
   @inputs %{
     select: %{
-      dialog: "#create-parent-modal",
       form: "#create-parent-modal-form",
       key: "category_parent_id_new",
       create: "#select-parent-modal .header-button"
     },
     multi_select: %{
-      dialog: "#create-tags-modal",
       form: "#create-tags-modal-form",
       key: "category_tags_new",
       create: "#select-tags-modal .header-button"
@@ -87,7 +86,8 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
   }
 
   defp mount_host(conn, input, user, opts \\ [], parent \\ %{}) do
-    opts = Keyword.merge([options: &Category.all_options/2, form: {Category, :default}], opts)
+    # A session holds no functions: the options provider goes by name
+    opts = Keyword.merge([options: :all_options, form: {Category, :default}], opts)
     session = %{"input" => input, "opts" => opts, "user_id" => user.id, "test" => self(), "parent" => parent}
     {:ok, view, _html} = live_isolated(conn, Host, session: session)
     view
@@ -98,11 +98,22 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
     view |> element(@inputs[input].create) |> render_click()
   end
 
+  # The dialog is in a portal, which `element/3` does not look into: its
+  # events go to the input, the host's first component, and its markup is
+  # read from the whole render.
   defp change(view, input, params),
-    do: view |> element(@inputs[input].form) |> render_change(%{@inputs[input].key => params})
+    do: view |> with_target(1) |> render_change("validate_new_entry", %{@inputs[input].key => params})
 
   defp submit(view, input, params),
-    do: view |> element(@inputs[input].form) |> render_submit(%{@inputs[input].key => params})
+    do: view |> with_target(1) |> render_submit("save_new_entry", %{@inputs[input].key => params})
+
+  defp cancel(view), do: view |> with_target(1) |> render_click("hide_form")
+
+  defp dialog_form(view, input), do: view |> render() |> Floki.parse_fragment!() |> Floki.find(@inputs[input].form)
+
+  defp dialog_html(view, input), do: view |> dialog_form(input) |> Floki.raw_html()
+
+  defp dialog_open?(view, input), do: dialog_form(view, input) != []
 
   defp categories, do: Repo.all(from(c in Category, order_by: c.id))
 
@@ -111,7 +122,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
   end
 
   defp create_permissions do
-    for action <- [:read, :create, :update], do: Catalog.get(action, Category).key
+    for action <- [:read, :create], do: Catalog.get(action, Category).key
   end
 
   setup do
@@ -139,7 +150,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
       assert_push_event(view, "js-exec", %{to: "#create-parent-modal", attr: "data-modal-close"})
       assert view |> element(".select-label") |> render() =~ "Fresh"
 
-      refute has_element?(view, "#create-parent-modal-form")
+      refute dialog_open?(view, :select)
       view |> element(".multiselect > .button-edit") |> render_click()
       assert has_element?(view, ~s(#category_parent_id-options .options-option[value="#{id}"]))
     end
@@ -149,11 +160,12 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
       view = mount_host(conn, :select, user, [], %{parent_id: existing.id})
       open_create(view, :select)
 
-      html = submit(view, :select, %{"title" => ""})
+      submit(view, :select, %{"title" => ""})
+      html = dialog_html(view, :select)
 
       assert [%Category{title: "Existing"}] = categories()
-      assert has_element?(view, "#create-parent-modal-form")
-      assert html =~ "can&#39;t be blank"
+      assert dialog_open?(view, :select)
+      assert html =~ ~r/can.{1,6}t be blank/
       assert input_value(view, "category[parent_id]") == [to_string(existing.id)]
       refute has_element?(view, "#category_parent_id-created-option")
     end
@@ -161,7 +173,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
     test "an entry its options do not hold is created and not selected", %{conn: conn, user: user} do
       existing = Repo.insert!(%Category{title: "Listed first"})
 
-      for options <- [&Category.listed_options/2, &Category.slug_options/2] do
+      for options <- [:listed_options, :slug_options] do
         view = mount_host(conn, :select, user, [options: options], %{parent_id: existing.id})
         open_create(view, :select)
         submit(view, :select, %{"title" => "Elsewhere"})
@@ -170,12 +182,12 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         assert_receive {:toast, _}
         assert input_value(view, "category[parent_id]") == [to_string(existing.id)]
         refute has_element?(view, "#category_parent_id-created-option")
-        refute has_element?(view, "#create-parent-modal-form")
+        refute dialog_open?(view, :select)
         Repo.delete_all(from(c in Category, where: c.title == "Elsewhere"))
       end
 
       # The filtering provider holds one whose title starts with "Listed"
-      view = mount_host(conn, :select, user, [options: &Category.listed_options/2], %{parent_id: existing.id})
+      view = mount_host(conn, :select, user, [options: :listed_options], %{parent_id: existing.id})
       open_create(view, :select)
       submit(view, :select, %{"title" => "Listed second"})
 
@@ -234,10 +246,10 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         change(view, input, %{"title" => "", "note" => "Typed"})
 
         send(view.pid, :rerender)
-        html = view |> element(@inputs[input].form) |> render()
+        html = dialog_html(view, input)
 
         assert html =~ "Typed"
-        assert html =~ "can&#39;t be blank"
+        assert html =~ ~r/can.{1,6}t be blank/
       end
 
       test "opening it again starts empty", %{conn: conn, user: user, input: input} do
@@ -246,29 +258,29 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         change(view, input, %{"title" => "", "note" => "Typed"})
 
         # After Cancel
-        view |> element("#{@inputs[input].dialog} .modal-footer .btn:not(.btn--primary)") |> render_click()
-        refute has_element?(view, @inputs[input].form)
+        cancel(view)
+        refute dialog_open?(view, input)
         view |> element(@inputs[input].create) |> render_click()
-        html = view |> element(@inputs[input].form) |> render()
+        html = dialog_html(view, input)
         refute html =~ "Typed"
-        refute html =~ "can&#39;t be blank"
+        refute html =~ ~r/can.{1,6}t be blank/
 
         # After a create
         submit(view, input, %{"title" => "Made", "note" => "Typed"})
         open_create(view, input)
-        html = view |> element(@inputs[input].form) |> render()
+        html = dialog_html(view, input)
         refute html =~ "Typed"
         refute html =~ "Made"
       end
 
       test "renders the target form only while open, one level deep", %{conn: conn, user: user, input: input} do
         view = mount_host(conn, input, user)
-        refute has_element?(view, @inputs[input].form)
+        refute dialog_open?(view, input)
 
         open_create(view, input)
         forms = view |> render() |> Floki.parse_fragment!() |> Floki.find("form[id^='create-'][id$='-modal-form']")
         assert [{"form", _, _}] = forms
-        assert has_element?(view, @inputs[input].form)
+        assert dialog_open?(view, input)
       end
 
       test "a refusal in legacy mode keeps the editor", %{conn: conn, input: input} do
@@ -282,7 +294,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         assert categories() == []
         assert_receive {:toast, message}
         assert message == Gettext.gettext(Brando.Gettext, "You do not have permission for this action.")
-        assert has_element?(view, @inputs[input].form)
+        assert dialog_open?(view, input)
       end
     end
 
@@ -306,7 +318,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         assert categories() == []
         assert_receive {:toast, message}
         assert message == Gettext.gettext(Brando.Gettext, "You do not have permission for this action.")
-        assert has_element?(view, @inputs[input].form)
+        assert dialog_open?(view, input)
       end
 
       test "a user who may create creates", %{conn: conn, input: input} do
