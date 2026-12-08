@@ -1,4 +1,5 @@
 defmodule Brando.Content.SharedLibraryTest do
+  # Not async: creates tenant schemas; writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

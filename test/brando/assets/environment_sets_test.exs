@@ -4,6 +4,8 @@ defmodule Brando.Assets.EnvironmentSetsTest do
   # `:single`, the standalone active set), else the release. Acme has a live
   # Production on acme.test and a Staging on staging.acme.test, and its site
   # set `acme-one` is active.
+  # Not async: sets :env, :environment_schema_cloner, :media_path, :release_static_path and 5 more
+  # for the node; creates tenant schemas; writes the shared and tenant caches; writes :persistent_term
   use Brando.ConnCase, async: false
 
   alias Brando.Assets.SiteAssets

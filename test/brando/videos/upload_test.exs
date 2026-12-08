@@ -1,4 +1,6 @@
 defmodule Brando.Videos.UploadTest do
+  # Not async: sets the Mux, Bunny and Cloudflare uploaders' config for the node; changes the
+  # application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

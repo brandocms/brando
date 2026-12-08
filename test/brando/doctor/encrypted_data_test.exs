@@ -1,5 +1,5 @@
 defmodule Brando.Doctor.EncryptedDataTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Crypto.Marker

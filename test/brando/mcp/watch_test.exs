@@ -2,7 +2,7 @@ defmodule Brando.MCP.WatchTest do
   # Following a connection's calls (Brando.MCP.Watch): what a real call over
   # the endpoint tells the connection's topic and Activity, and where the
   # live page's link reaches the client.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]

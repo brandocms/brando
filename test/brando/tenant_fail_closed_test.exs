@@ -3,6 +3,7 @@ defmodule Brando.TenantFailClosedTest do
   # assigned, revoked, or only on a suspended site) resolved no tenant and
   # read the public schema's copy of the content a tenant migration leaves
   # behind, and exported its form submissions.
+  # Not async: writes the shared cache
   use Brando.LiveCase
 
   import Ecto.Query, only: [from: 2, union_all: 2]

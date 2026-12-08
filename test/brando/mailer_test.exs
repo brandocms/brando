@@ -1,4 +1,6 @@
 defmodule Brando.MailerTest do
+  # Not async: writes the shared cache; changes the application environment; changes the Logger
+  # configuration
   use Brando.ConnCase, async: false
 
   import ExUnit.CaptureLog

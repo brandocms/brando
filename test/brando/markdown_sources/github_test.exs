@@ -1,4 +1,5 @@
 defmodule Brando.MarkdownSources.GitHubTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   alias Brando.MarkdownSources.GitHub
   @commit String.duplicate("a", 40)

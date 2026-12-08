@@ -1,4 +1,6 @@
 defmodule Brando.NotificationsTest do
+  # Not async: sets Brando.ContentEvents, Brando.Notifications, Brando.Webhooks, :env and 1 more for
+  # the node; creates tenant schemas
   use ExUnit.Case
   use Brando.ConnCase
 

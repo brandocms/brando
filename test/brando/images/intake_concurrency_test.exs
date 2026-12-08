@@ -3,6 +3,7 @@ defmodule Brando.Images.IntakeConcurrencyTest do
   # yet, on two real connections: the first is stopped inside its store, with
   # the folder made, while the second stores. Outside the sandbox, so that
   # the folder's unique index and the commit between them are real.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

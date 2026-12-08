@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.LinkOthersToTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 
   import Phoenix.LiveViewTest, only: [render_component: 2]

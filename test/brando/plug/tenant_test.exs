@@ -1,4 +1,5 @@
 defmodule Brando.Plug.TenantTest do
+  # Not async: sets :site_key for the node; writes the shared and tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -1,5 +1,6 @@
 defmodule Brando.Test.OwnLogTest do
   # Removes ExUnit's capture handler, which every capture in the run shares
+  # Not async: changes the Logger configuration
   use ExUnit.Case, async: false
 
   require Logger

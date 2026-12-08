@@ -5,6 +5,7 @@ defmodule Brando.Images.PixelLimitTest do
   83-byte PNG whose header declares 100,000 × 100,000 pixels; decoding it
   would take about 90 GB.
   """
+  # Not async: sets Brando.Images for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

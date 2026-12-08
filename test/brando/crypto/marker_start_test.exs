@@ -3,6 +3,8 @@ defmodule Brando.Crypto.MarkerStartTest do
   # each process on a connection of its own, so two nodes meet at the row
   # lock and a hung check waits on Postgres. What a test commits is removed
   # after it.
+  # Not async: sets Brando.Crypto, BrandoIntegration.Repo, BrandoIntegrationWeb.Endpoint for the
+  # node; commits outside the sandbox; changes the Logger configuration
   use ExUnit.Case, async: false
 
   import Brando.Test.Support

@@ -1,4 +1,5 @@
 defmodule Brando.SEO.SuggestionsTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

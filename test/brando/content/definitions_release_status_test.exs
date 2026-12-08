@@ -1,6 +1,7 @@
 defmodule Brando.Content.DefinitionsReleaseStatusTest do
   # The background plan of the release's definitions, its cache, and what
   # the admin shows from it
+  # Not async: sets Definitions for the node; changes the Logger configuration
   use Brando.LiveCase, async: false
 
   alias Brando.Content.{Definitions, Module}

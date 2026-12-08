@@ -2,6 +2,7 @@ defmodule Brando.Content.SeedGuideTest do
   # The seed script in guides/seeding.md, run as the guide shows it: read from
   # the guide, in a directory with the file it uploads, against a site with the
   # user and the module it names. A change that breaks the example fails here.
+  # Not async: changes the current directory
   use Brando.ConnCase, async: false
   use Brando.Test
 

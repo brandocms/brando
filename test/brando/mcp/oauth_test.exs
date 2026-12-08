@@ -3,6 +3,7 @@ defmodule Brando.MCP.OAuthTest do
   # metadata, the consent screen, the code exchange with PKCE, refresh
   # rotation with reuse detection, and revocation, with the ways each must
   # fail.
+  # Not async: sets MCP for the node; writes the shared cache; changes the Logger configuration
   use Brando.LiveCase
 
   import Brando.MCPHelpers

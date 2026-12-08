@@ -1,4 +1,6 @@
 defmodule Brando.CacheSyncTest do
+  # Not async: sets :app_module, :site_assets_path for the node; writes the shared and tenant caches;
+  # writes :persistent_term; sets an authorization or tenancy mode for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

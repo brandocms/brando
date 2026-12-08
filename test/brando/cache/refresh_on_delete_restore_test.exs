@@ -3,6 +3,7 @@ defmodule Brando.Cache.RefreshOnDeleteRestoreTest do
   # the database by every write that changes their rows: a delete, a restore
   # from the trash, a duplicate, a create, and a status set from a listing,
   # not only a save in the form.
+  # Not async: writes the shared cache
   use Brando.ConnCase, async: false
 
   alias Brando.Authorization.{Boundary, Migration}

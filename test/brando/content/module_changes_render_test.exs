@@ -3,6 +3,7 @@ defmodule Brando.Content.ModuleChangesRenderTest do
   # again the entries whose blocks use it, and tells the Release changes
   # screen, as a delete does (#3882). With Villain's production query caching on, so a
   # render reads the cached modules.
+  # Not async: writes the shared cache; changes the application environment
   use Brando.ConnCase, async: false
 
   alias Brando.Authorization.Boundary

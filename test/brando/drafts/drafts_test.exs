@@ -1,5 +1,5 @@
 defmodule Brando.DraftsTest do
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
   alias Brando.DraftFixtures
   alias Brando.Drafts
   alias Brando.Drafts.Content

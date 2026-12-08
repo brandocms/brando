@@ -12,6 +12,7 @@ defmodule Brando.Deprecated.RenamedModulesTest do
   The modules renamed in 0.55 (#2833) keep working under their old names
   until 0.57, and say so.
   """
+  # Not async: changes the Logger configuration
   use Brando.LiveCase
 
   require Phoenix.ChannelTest

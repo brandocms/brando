@@ -1,4 +1,6 @@
 defmodule Brando.SSG.SSHTest do
+  # Not async: sets DeployConfig, :media_path, :sites_path, :ssg_builder and 1 more for the node;
+  # writes the shared and tenant caches
   use Brando.ConnCase
 
   import Brando.SSGSSHFixtures, only: [keyscan_line: 1, keyscan_line: 2, host_key: 0, other_host_key: 0]

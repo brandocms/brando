@@ -3,7 +3,7 @@ defmodule Brando.Villain.StatusAttributeRenderTest do
   # without `trait :status` has a publication status (#4121): the stored
   # render leaves out its drafts as it does a page's, through a link var and
   # through a table row, and live preview shows them.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Factory

@@ -1,5 +1,7 @@
 defmodule Brando.Sites.FourOhFourLogTest do
   # The buffer is one global cache.
+  # Not async: sets FourOhFour for the node; commits outside the sandbox; creates tenant schemas;
+  # writes the shared cache; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -3,6 +3,9 @@ defmodule Brando.Cache.SharedPalettesCssTest do
   # and the shared ones enabled for it or used by its blocks, a customized one
   # in place of its shared one. Each shared library action rebuilds it in the
   # site's environments, once it commits (#3902).
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; sets an
+  # authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   alias Brando.Content.Palette

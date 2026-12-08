@@ -1,6 +1,7 @@
 defmodule Brando.Translations.PairingTest do
   # Linking fragments that share their keys as each other's language
   # versions: `Brando.Translations.Pairing` and `mix brando.fragments.pair`
+  # Not async: sets Fragment for the node; swaps the Mix shell
   use Brando.ConnCase, async: false
 
   import Brando.MigrationTemplates, only: [provision: 1, rows: 2, query!: 2]

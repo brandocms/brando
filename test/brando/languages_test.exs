@@ -46,6 +46,8 @@ defmodule Brando.LanguagesTest do
   # (`Brando.Languages`). The installation configures Norwegian and English,
   # English its default (config/test.exs). Acme uses English and Norwegian,
   # Norwegian its default; Beta English only.
+  # Not async: writes the shared and tenant caches; changes the application environment; changes the
+  # Logger configuration
   use Brando.ConnCase, async: false
 
   import ExUnit.CaptureLog

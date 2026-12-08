@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.VerifierTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   import ExUnit.CaptureIO, only: [capture_io: 2]
 
   defmodule MediaItem do
@@ -2137,23 +2137,6 @@ defmodule Brando.Blueprint.VerifierTest do
       assert warning =~ "`ai_prompts:` is set, so `ai:` is ignored. Remove it."
       assert Brando.AI.field_ai_opts(module, :meta_title) == [prompt: "New"]
     end
-
-    test "ai_prompts: compiles without a warning" do
-      warning =
-        capture_io(:stderr, fn ->
-          do_compile_blueprint(
-            quote do
-              trait :meta, ai_prompts: [meta_title: [prompt: "New"]]
-
-              attributes do
-                attribute :title, :string
-              end
-            end
-          )
-        end)
-
-      refute warning =~ "deprecated"
-    end
   end
 
   defp first_subform(module) do
@@ -2180,7 +2163,8 @@ defmodule Brando.Blueprint.VerifierTest do
     Process.delete(:compiled_blueprint)
   end
 
-  defp do_compile_blueprint(body) do
+  @doc false
+  def do_compile_blueprint(body) do
     unique = System.unique_integer([:positive])
     module = Module.concat(__MODULE__, "Invalid#{unique}")
     schema = "Invalid#{unique}"
@@ -2202,5 +2186,33 @@ defmodule Brando.Blueprint.VerifierTest do
     )
 
     module
+  end
+end
+
+defmodule Brando.Blueprint.VerifierWarningsTest do
+  # Not async: refutes a warning on stderr, where another test's compile
+  # warning would land too
+  use ExUnit.Case, async: false
+  import ExUnit.CaptureIO, only: [capture_io: 2]
+
+  alias Brando.Blueprint.VerifierTest
+
+  describe "trait :meta, ai: (renamed ai_prompts: in 0.55)" do
+    test "ai_prompts: compiles without a warning" do
+      warning =
+        capture_io(:stderr, fn ->
+          VerifierTest.do_compile_blueprint(
+            quote do
+              trait :meta, ai_prompts: [meta_title: [prompt: "New"]]
+
+              attributes do
+                attribute :title, :string
+              end
+            end
+          )
+        end)
+
+      refute warning =~ "deprecated"
+    end
   end
 end

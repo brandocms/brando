@@ -1,5 +1,6 @@
 defmodule Brando.Blueprint.BrandoBlueprintsTest do
   # Sets `:otp_app`, which is global application env.
+  # Not async: sets :otp_app for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

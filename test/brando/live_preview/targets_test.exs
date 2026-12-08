@@ -1,5 +1,5 @@
 defmodule Brando.LivePreview.TargetsTest do
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   import ExUnit.CaptureLog
 

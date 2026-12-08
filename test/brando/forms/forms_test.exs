@@ -1,5 +1,5 @@
 defmodule Brando.FormsTest do
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
   alias Brando.Forms

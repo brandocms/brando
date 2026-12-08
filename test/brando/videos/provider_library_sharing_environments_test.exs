@@ -2,6 +2,8 @@ defmodule Brando.Videos.ProviderLibrarySharingEnvironmentsTest do
   # Audit NV6, continued from Brando.Videos.ProviderLibrarySharingTest: purging
   # soft-deleted videos, a site's named environments, single-site
   # installations and choosing a site's group.
+  # Not async: sets Mux, Vimeo, :site_key for the node; creates tenant schemas; changes the Logger
+  # configuration
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

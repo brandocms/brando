@@ -2,6 +2,7 @@ defmodule Brando.MCP.OAuthConcurrencyTest do
   # Two refreshes of the same refresh token on two real connections, the
   # second waiting on the row lock the first holds. Outside the sandbox, so
   # that the lock and the commit between them are real.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Brando.MCPHelpers

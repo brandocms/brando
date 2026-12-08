@@ -1,5 +1,5 @@
 defmodule Brando.Content.Proposals.BaselineTest do
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
   alias Brando.Content.Proposals.Baseline
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.Catalog

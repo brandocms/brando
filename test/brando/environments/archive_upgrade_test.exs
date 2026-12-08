@@ -10,6 +10,9 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
   # That state takes most of a second to build, so the module builds it once,
   # in a sandbox it owns, and each test runs from a savepoint taken after it
   # and is rolled back to it on exit.
+  # Not async: sets :archive_replay_test_pid, :archive_upgrade_migrator, :environment_schema_cloner,
+  # :public_migrations_path and 2 more for the node; creates tenant schemas; writes the shared and
+  # tenant caches
   use ExUnit.Case, async: false
 
   import Brando.MigrationTemplates

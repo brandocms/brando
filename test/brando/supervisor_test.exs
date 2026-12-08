@@ -1,5 +1,6 @@
 defmodule Brando.SupervisorTest do
   # Deletes and restores `config :brando, Oban`, which is global.
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   # Every environment that runs a test sets `testing:` in `config :brando,

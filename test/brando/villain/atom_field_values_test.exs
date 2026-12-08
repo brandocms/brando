@@ -3,7 +3,7 @@ defmodule Brando.Villain.AtomFieldValuesTest do
   # template compares them with text, `{% if e.status == "draft" %}`. A
   # template reads them as text, so the comparison holds and printing them
   # gives what it always did. Tags get the value itself.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Factory

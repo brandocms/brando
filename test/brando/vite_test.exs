@@ -1,5 +1,6 @@
 defmodule Brando.ViteTest do
   # Changes PATH, which the watcher reads to find node
+  # Not async: sets OS environment variables
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureIO

@@ -1,4 +1,5 @@
 defmodule Brando.Content.Proposals.ToolsTest do
+  # Not async: sets :languages for the node
   use Brando.ConnCase, async: false
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.Tools

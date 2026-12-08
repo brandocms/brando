@@ -1,4 +1,5 @@
 defmodule Brando.Images.ConfigResolverTest do
+  # Not async: changes the Logger configuration
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog

@@ -3,7 +3,7 @@ defmodule Brando.SoftDelete.RestoreAddressTest do
   # same scope (a page's address is unique per language), and for a draft too
   # (#3941). One it can't give, or one taken all the same, is an error and the
   # entry stays in the trash. So is a row gone or restored since it was read.
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   alias Brando.Authorization.{Boundary, Migration}
   alias Brando.Factory

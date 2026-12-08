@@ -1,4 +1,5 @@
 defmodule Brando.MarkdownSources.GitHubAddressesTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
   alias Brando.MarkdownSources.{GitHubAddresses, ReadSlots}

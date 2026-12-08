@@ -3,7 +3,7 @@ defmodule Brando.Users.AccountLifecycleTest do
   # authority removing it takes, in both modes; a transfer moves content only,
   # never the account's connections or private working data; the change
   # password screen counts wrong guesses; and a rejected form logs no password.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]

@@ -1,4 +1,5 @@
 defmodule Brando.Setup.SeedsTest do
+  # Not async: sets :site_key for the node; writes the shared cache; swaps the Mix shell
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

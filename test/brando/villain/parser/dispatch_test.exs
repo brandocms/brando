@@ -10,6 +10,7 @@ defmodule Brando.Villain.ParserDispatchTest do
   Nothing warned — a site's override simply became dead code, and pages
   re-rendered with Brando's defaults.
   """
+  # Not async: sets Brando.Villain for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

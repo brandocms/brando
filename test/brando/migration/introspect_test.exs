@@ -1,4 +1,5 @@
 defmodule Brando.Migration.IntrospectTest do
+  # Not async: creates tenant schemas; writes :persistent_term
   use ExUnit.Case
   use Brando.ConnCase
 

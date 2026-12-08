@@ -1,4 +1,5 @@
 defmodule Brando.RepoTenantPrefixTest do
+  # Not async: creates tenant schemas
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

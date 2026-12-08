@@ -10,6 +10,7 @@ defmodule Brando.Content.Proposals.SchemaAllowlistTest do
   # rolled it back: a global set's and a menu's caches kept the rolled-back
   # rows, so a legacy editor could put a global set, which only superusers
   # define, in front of the site's templates.
+  # Not async: writes the shared cache
   use Brando.LiveCase
 
   import Brando.MCPHelpers

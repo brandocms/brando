@@ -4,6 +4,7 @@ defmodule Brando.Cache.QuerySkipInTransactionTest do
   rolled back, no query result is cached, and none cached before is read,
   since its rows may differ from what the transaction sees.
   """
+  # Not async: writes the shared cache
   use Brando.ConnCase, async: false
 
   alias Brando.Cache.Query, as: CacheQuery

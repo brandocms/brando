@@ -8,6 +8,9 @@ defmodule Brando.Content.TransferApplyRaceTest do
   # connection between processes, so the rows are committed, and every row
   # the test adds is deleted after it: in `public`, and in a site's schema,
   # which is dropped.
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; commits outside the sandbox; creates tenant schemas; writes the shared and
+  # tenant caches; sets an authorization or tenancy mode for the node
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

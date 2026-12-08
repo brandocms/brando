@@ -3,7 +3,7 @@ defmodule Brando.Content.TransferValidationErrorsTest do
   # label. A field with no input in the form's tabs (a page's expiry is set
   # in the scheduled publishing drawer) goes by the drawer's label, without a
   # complaint about the form in the log.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   import ExUnit.CaptureLog, only: [capture_log: 1]
 

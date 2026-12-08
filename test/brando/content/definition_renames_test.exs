@@ -2,6 +2,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
   # brandocms/brando#3844: `renamed_from:` on a definition's ref or var moves
   # each block's value from the old key to the new one in the apply that
   # removes the old key and adds the new one.
+  # Not async: swaps the Mix shell
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

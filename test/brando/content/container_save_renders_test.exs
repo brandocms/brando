@@ -1,7 +1,7 @@
 defmodule Brando.Content.ContainerSaveRendersTest do
   # A container saved in the admin renders again the entries whose blocks
   # use it, as a module save does (#3847)
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Content.Container
   alias Brando.Factory

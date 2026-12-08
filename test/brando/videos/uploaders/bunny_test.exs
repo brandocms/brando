@@ -1,4 +1,5 @@
 defmodule Brando.Videos.Uploaders.BunnyTest do
+  # Not async: sets Bunny for the node; changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

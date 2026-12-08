@@ -1,5 +1,6 @@
 defmodule Brando.Blueprint.CompileConfigTest do
   # Sets the global compiler tracers while it compiles Blueprints
+  # Not async: writes :persistent_term
   use ExUnit.Case, async: false
 
   alias Brando.Blueprint.CompileConfig

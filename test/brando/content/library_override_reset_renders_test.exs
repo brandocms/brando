@@ -2,6 +2,9 @@ defmodule Brando.Content.LibraryOverrideResetRendersTest do
   # Reset and Accept update on the shared library screen replace or remove a
   # site's override of a library module: the environment's entries whose
   # blocks use it render again, with the library's code (#3882).
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; sets an
+  # authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

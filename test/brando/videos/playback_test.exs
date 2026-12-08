@@ -1,4 +1,5 @@
 defmodule Brando.Videos.PlaybackTest do
+  # Not async: sets Brando.Videos, Brando.Videos.Uploaders.Bunny for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

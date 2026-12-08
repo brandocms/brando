@@ -1,6 +1,9 @@
 defmodule Brando.TenantEnvironmentDomainTest do
   # Audit F02: binding a host to an environment is the installation's decision,
   # in every path that writes one, and the installation's own hosts are refused.
+  # Not async: sets :endpoint_module, :environment_schema_cloner, :tenant_migrator,
+  # :tenant_structure_cloner for the node; creates tenant schemas; writes the shared and tenant
+  # caches; changes the application environment
   use Brando.ConnCase, async: false
 
   alias Brando.Authorization.Migration

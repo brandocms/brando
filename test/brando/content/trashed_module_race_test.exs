@@ -4,6 +4,7 @@ defmodule Brando.Content.TrashedModuleRaceTest do
   # processes, so the rows are committed here and removed after each test.
   # Whichever reaches the module's row first wins; the other waits for it to
   # commit, and is refused.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

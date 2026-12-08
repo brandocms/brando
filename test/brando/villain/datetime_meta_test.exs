@@ -4,7 +4,7 @@ defmodule Brando.Villain.DatetimeMetaTest do
   # filled before it had that picker holds a date alone. A module template
   # gets either as stored through `entries_with_meta`, and the `date` filter
   # formats both.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Content

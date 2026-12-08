@@ -32,6 +32,8 @@ end
 
 defmodule Brando.Tenant.SiteLanguagesTest do
   # Changes a provisioned site's languages, and requests its homepage
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 2
+  # more for the node; creates tenant schemas; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

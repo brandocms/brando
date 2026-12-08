@@ -5,7 +5,7 @@ defmodule Brando.Content.ModuleMediaDropTest do
   editor and in definition files, goes with duplication, the module export
   and the definition files, and builds the child block for a dropped file.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 
   alias Brando.Content

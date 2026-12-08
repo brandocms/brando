@@ -1,5 +1,5 @@
 defmodule Brando.Content.DefinitionTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.Content.Definition.{Model, Reader, Writer}
   alias Brando.Content.Definitions

@@ -1,4 +1,5 @@
 defmodule Brando.Sites.RedirectsTest do
+  # Not async: writes the shared cache
   use ExUnit.Case
   use Brando.ConnCase
   use BrandoIntegration.TestCase

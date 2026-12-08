@@ -6,6 +6,7 @@ defmodule Brando.Content.TrashedModuleApplyRaceTest do
   # row, and the save, waiting to write its vars, deadlock. The sandbox
   # shares one connection between processes, so the rows are committed, and
   # every row the test adds is deleted after it.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

@@ -1,6 +1,10 @@
 defmodule Brando.Tenant.ServedHostsTest do
   # The node's one ServedHosts process, its global config and status, and the
   # tenant cache it reads: one test at a time
+  # Not async: sets Brando.SSG, ServedHosts, :environment_schema_cloner, :tenant_migrator and 1 more
+  # for the node; creates tenant schemas; writes the shared and tenant caches; writes
+  # :persistent_term; changes the Logger configuration; sets an authorization or tenancy mode for
+  # the node
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -2,6 +2,7 @@ defmodule Brando.Media.OrphanCleanupUntenantedTest do
   # An install without tenancy has one schema and one media root. The cleanup
   # reads the repo's own image and file rows; the nightly job only runs when
   # the site asks for it.
+  # Not async: sets :media_orphan_cleanup, :media_path for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

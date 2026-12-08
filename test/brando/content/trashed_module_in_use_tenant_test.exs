@@ -2,6 +2,9 @@ defmodule Brando.Content.TrashedModuleInUseTenantTest do
   # A save's check for modules in the trash, in a site's environment (#3902):
   # a block finds its module as it renders, by origin. A site module and a
   # library module share an integer id here.
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; sets an
+  # authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   alias Brando.Content.Module

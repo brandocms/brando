@@ -1,5 +1,5 @@
 defmodule Brando.SSGModuleTemplateTest do
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
 

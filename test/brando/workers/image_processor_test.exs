@@ -2,6 +2,7 @@ defmodule Brando.Worker.ImageProcessorTest do
   # The type of an image's original comes from its path's extension. One with
   # none (an image stored before slugging kept the extension) cannot be
   # processed, and a retry would read the same path.
+  # Not async: sets Brando.Images for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

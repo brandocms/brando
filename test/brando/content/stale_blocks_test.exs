@@ -1,4 +1,5 @@
 defmodule Brando.Content.StaleBlocksTest do
+  # Not async: sets Brando.ContentEvents for the node; creates tenant schemas; swaps the Mix shell
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

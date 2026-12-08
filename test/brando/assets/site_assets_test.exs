@@ -1,4 +1,6 @@
 defmodule Brando.Assets.SiteAssetsTest do
+  # Not async: sets :media_path, :site_assets_path, :sites_path for the node; writes the shared and
+  # tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

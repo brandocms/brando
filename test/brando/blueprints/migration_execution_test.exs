@@ -1,4 +1,5 @@
 defmodule Brando.Blueprint.MigrationExecutionTest do
+  # Not async: creates tenant schemas
   use ExUnit.Case, async: false
 
   alias Brando.Blueprint.Migrations

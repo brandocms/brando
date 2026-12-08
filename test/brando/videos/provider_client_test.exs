@@ -20,6 +20,7 @@ defmodule Brando.Videos.ProviderClientTest do
   unsaved change in it. That rescue is covered here from the client side, so it
   stays true if the client is refactored.
   """
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

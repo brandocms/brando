@@ -1,4 +1,5 @@
 defmodule Brando.OEmbedTest do
+  # Not async: sets OEmbed for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support

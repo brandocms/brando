@@ -1,4 +1,6 @@
 defmodule Brando.SSG.TargetHtaccessTest do
+  # Not async: sets DeployConfig, :media_path, :sites_path, :ssg_builder and 1 more for the node;
+  # writes the shared and tenant caches
   use Brando.ConnCase
 
   alias Brando.Sites.DeployConfig

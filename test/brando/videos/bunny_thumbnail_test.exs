@@ -1,5 +1,6 @@
 defmodule Brando.Videos.BunnyThumbnailTest do
   # The CDN hostname is application configuration, read by every test
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   import Phoenix.Component

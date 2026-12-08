@@ -349,6 +349,7 @@ end
 
 defmodule Brando.AI.CassetteConfigTest do
   # Changes Brando.AI's application config.
+  # Not async: sets Brando.AI for the node
   use ExUnit.Case, async: false
   use Brando.Test
 

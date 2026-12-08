@@ -1,4 +1,5 @@
 defmodule Brando.TenantCacheTest do
+  # Not async: sets Brando.Sites.DeployConfig for the node; writes the shared and tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

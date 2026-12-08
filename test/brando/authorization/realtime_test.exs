@@ -1,4 +1,6 @@
 defmodule Brando.Authorization.RealtimeTest do
+  # Not async: its lobby tests wait for the presence tracker's join, which
+  # never arrived when the module ran async
   use Brando.ConnCase
   import Phoenix.ChannelTest
   alias Brando.Authorization.{Boundary, Groups, Migration, Preview, Realtime, Scope}

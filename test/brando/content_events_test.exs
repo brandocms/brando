@@ -1,4 +1,5 @@
 defmodule Brando.ContentEventsTest do
+  # Not async: sets Brando.ContentEvents, Brando.Webhooks for the node
   use ExUnit.Case
   use Brando.ConnCase
 

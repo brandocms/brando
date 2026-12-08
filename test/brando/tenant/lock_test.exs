@@ -1,5 +1,5 @@
 defmodule Brando.Tenant.LockTest do
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Tenant.Lock
 

@@ -1,4 +1,7 @@
 defmodule Brando.SSG.LocalDeliveryTest do
+  # Not async: sets Brando.SSG.LocalDelivery, Brando.Test.LocalDeliveryWeb, DeployConfig,
+  # :environment_schema_cloner and 9 more for the node; creates tenant schemas; writes the shared and
+  # tenant caches
   use Brando.ConnCase
 
   alias Brando.Plug.SiteAssets

@@ -1,4 +1,5 @@
 defmodule Brando.Images.AltTextTest do
+  # Not async: sets Brando.AI for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

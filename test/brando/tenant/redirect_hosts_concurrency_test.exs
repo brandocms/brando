@@ -2,6 +2,9 @@ defmodule Brando.Tenant.RedirectHostsConcurrencyTest do
   # A host is bound once in the installation also when two writes run at
   # once, on their own connections: the second waits for the first to commit,
   # then sees its host and is refused.
+  # Not async: sets :environment_schema_cloner for the node; commits outside the sandbox; creates
+  # tenant schemas; writes the shared and tenant caches; sets an authorization or tenancy mode for the
+  # node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support

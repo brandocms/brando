@@ -2,6 +2,7 @@ defmodule Brando.PageURLTest do
   # A page has one URL in its head: the canonical link, og:url, its own
   # language's alternate and every JSON-LD `@id` and `url` that names the page,
   # whatever path the request used
+  # Not async: writes the shared cache; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

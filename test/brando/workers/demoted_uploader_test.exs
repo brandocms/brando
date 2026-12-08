@@ -2,6 +2,7 @@ defmodule Brando.Worker.DemotedUploaderTest do
   # Sizes, the CDN copy and a provider's status report are the system's work
   # on an asset someone uploaded. They finish when the uploader has been
   # demoted to User (or lost their access) after queueing them.
+  # Not async: sets Brando.Files, Brando.Images for the node; changes the application environment
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

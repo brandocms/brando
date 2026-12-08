@@ -1,4 +1,5 @@
 defmodule Brando.Media.OrphanCleanupTest do
+  # Not async: sets :media_path, :site_key for the node; writes the shared and tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -3,6 +3,7 @@ defmodule Brando.Worker.ImageUploaderTest do
   # a size that failed would otherwise be served from a bucket without it.
   # Until then its files stay in the media folder, even with
   # `keep_local_copy: false`, and the image is served from there.
+  # Not async: changes the application environment; writes :persistent_term
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

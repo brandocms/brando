@@ -1,7 +1,7 @@
 defmodule Brando.JSONLD.GraphLinkageTest do
   # Renders the whole @graph, which reads the cached identity.
   use ExUnit.Case, async: true
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true, group: :shared_locks
   import Phoenix.Component
   import Phoenix.LiveViewTest
   import Brando.HTML

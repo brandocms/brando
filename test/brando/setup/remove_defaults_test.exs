@@ -1,6 +1,9 @@
 defmodule Brando.Setup.RemoveDefaultsTest do
   # `Brando.Setup.Seeds.remove_defaults/1` and `mix brando.seeds.remove_defaults`:
   # what still uses the seeds' modules, and taking away what nothing uses
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; swaps the Mix
+  # shell
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

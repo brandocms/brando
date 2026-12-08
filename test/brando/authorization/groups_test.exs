@@ -1,4 +1,5 @@
 defmodule Brando.Authorization.GroupsTest do
+  # Not async: sets :site_key for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.DatabaseIdentifierTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Blueprint.DatabaseIdentifier

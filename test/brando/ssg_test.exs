@@ -1,4 +1,6 @@
 defmodule Brando.SSGTest do
+  # Not async: sets :endpoint_module, :media_path for the node; writes the shared cache; changes the
+  # application environment
   use Brando.ConnCase
 
   alias Brando.Environments.Environment

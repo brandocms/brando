@@ -4,6 +4,7 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
   # with them and writes nothing; an apply is a batch that can be kept or
   # reverted; a conflict is settled by keeping the version here or taking the
   # release's.
+  # Not async: creates tenant schemas
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

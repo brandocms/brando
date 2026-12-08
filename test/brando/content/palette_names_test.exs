@@ -2,6 +2,7 @@ defmodule Brando.Content.PaletteNamesTest do
   # A palette's key and namespace, and its colours' keys, name the section
   # attribute and the CSS custom properties its colours are written to, in the
   # page and in the palettes stylesheet.
+  # Not async: writes the shared cache; sets an authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [preserve_cache: 1]

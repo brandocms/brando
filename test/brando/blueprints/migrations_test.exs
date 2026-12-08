@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.MigrationsTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.Blueprint.DatabaseIdentifier
   alias Brando.Blueprint.Migrations

@@ -10,6 +10,7 @@ defmodule Brando.Uploads.PendingIntentTest do
   # Intents are written at presign and removed on finalize / error / cancel.
   # What survives is an abandoned transfer, and belongs to
   # `Brando.Worker.UploadIntentReaper`.
+  # Not async: changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

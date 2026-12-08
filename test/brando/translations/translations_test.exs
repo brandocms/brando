@@ -1,4 +1,5 @@
 defmodule Brando.TranslationsTest do
+  # Not async: sets Article, Brando.Pages.Fragment, Brando.Pages.Page, Page for the node
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -1,4 +1,5 @@
 defmodule Brando.MarkdownSources.AuthorizationTest do
+  # Not async: sets :markdown_sources for the node
   use Brando.ConnCase, async: false
   alias Brando.Authorization.{Groups, Migration, Scope}
   alias Brando.MarkdownSources

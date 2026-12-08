@@ -29,6 +29,8 @@ end
 
 defmodule Brando.Sites.UsageTrafficTest do
   # The counters are one named table per node, so these run alone
+  # Not async: sets :media_path, :release_static_path for the node; writes the shared and tenant
+  # caches; changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

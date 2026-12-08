@@ -3,6 +3,7 @@ defmodule Brando.Content.DefinitionRemovalsTest do
   # update, in an import and in a release. The blocks keep what they hold in
   # it as a leftover, as after the same save in the admin, and the plan
   # prints the `resolve` command that clears them.
+  # Not async: swaps the Mix shell
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

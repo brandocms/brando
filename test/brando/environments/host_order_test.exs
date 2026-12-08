@@ -26,6 +26,9 @@ defmodule Brando.Environments.HostOrderTest do
   # their own connections: until the create is done, and from the moment the
   # delete starts, the hosts are unknown (404), never a half-made or dropped
   # schema (5xx).
+  # Not async: sets HoldingMigrator, :cache_sync_settle_ms, :environment_schema_cloner, :media_path
+  # and 3 more for the node; commits outside the sandbox; creates tenant schemas; writes the shared
+  # and tenant caches
   use ExUnit.Case, async: false
 
   import Brando.Test.Support

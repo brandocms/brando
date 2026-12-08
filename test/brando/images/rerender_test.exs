@@ -4,6 +4,7 @@ defmodule Brando.Images.RerenderTest do
   # entries that show it render again: held until a size run's images are
   # done, so a page renders once per run, and in the bulk lane for one image
   # (#3735).
+  # Not async: sets Brando.Images for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

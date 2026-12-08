@@ -2,7 +2,7 @@ defmodule Brando.Content.Proposals.ToolsScopeTest do
   # The tools that describe content types and modules, and the entries they
   # list, answer only for what the actor may see: for the Assistant's own
   # calls and for a tool connected over MCP alike.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]

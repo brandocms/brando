@@ -1,4 +1,5 @@
 defmodule Brando.Webhooks.URLGuardTest do
+  # Not async: sets Brando.Webhooks for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

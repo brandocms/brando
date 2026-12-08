@@ -2,7 +2,7 @@ defmodule Brando.Pages.DeletePageFragmentsGroupsTest do
   # Deleting a page with fragments under group authorization (#3621): the
   # fragments take rights of their own, and the dialog names only those the
   # viewer may read
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Factory

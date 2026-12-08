@@ -1,4 +1,5 @@
 defmodule Brando.EditSessionTest do
+  # Not async: sets EditSession for the node; changes the application environment
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

@@ -1,4 +1,7 @@
 defmodule Brando.MarkdownSources.PublicationTest do
+  # Not async: sets Brando.Sites.DeployConfig, :markdown_sources, :sites_path, :ssg_builder and 1
+  # more for the node; creates tenant schemas; writes the shared cache; changes the application
+  # environment
   use Brando.ConnCase, async: false
   alias Brando.MarkdownSources.{Connection, Publication, Source, Version}
   alias Brando.SSG.{Builds, Deploy}

@@ -13,6 +13,7 @@ defmodule Brando.Uploads.DirectFinalizeTest do
   the whole reason `finalize_direct/3` does a `HEAD` at all instead of believing
   `direct_complete`.
   """
+  # Not async: sets Brando.Files for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

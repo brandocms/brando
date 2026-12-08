@@ -1,4 +1,6 @@
 defmodule Brando.Worker.SiteUsageTest do
+  # Not async: sets :media_path, :sites_path for the node; creates tenant schemas; writes the shared
+  # and tenant caches; changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

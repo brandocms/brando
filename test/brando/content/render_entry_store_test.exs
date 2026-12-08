@@ -4,7 +4,7 @@ defmodule Brando.Content.RenderEntryStoreTest do
   # activated, a proposal applied) is not stored over: the render renders
   # again from what it stored (#3471). The admin form's save is in
   # `BrandoAdmin.RenderStoreOrderTest`.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [rows: 1]
   import Ecto.Query, only: [from: 2]

@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.ConfigTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.Exception.BlueprintError
 

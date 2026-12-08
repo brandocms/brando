@@ -4,6 +4,7 @@ defmodule Brando.Content.DefinitionRenamesConcurrencyTest do
   # sandbox shares one connection between processes, so the race needs two
   # real ones: the rows are committed, and every row the test adds is
   # deleted after it.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

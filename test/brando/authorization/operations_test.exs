@@ -1,5 +1,5 @@
 defmodule Brando.Authorization.OperationsTest do
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true, group: :shared_locks
   alias Brando.Authorization.{Boundary, Catalog, Media, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages

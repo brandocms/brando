@@ -4,6 +4,7 @@ defmodule Brando.MCP.FigmaOAuthCallbackTest do
   # admin, with a stubbed Figma. Without tenancy (and with the admin mounted
   # elsewhere), in single-site mode, and in multi-site mode with two
   # environments behind one admin host.
+  # Not async: sets :router_module, :site_key for the node; writes the shared and tenant caches
   use Brando.LiveCase, async: false
 
   import Brando.FigmaOAuthHelpers

@@ -1,4 +1,5 @@
 defmodule Brando.Guides.WorkflowsTest do
+  # Not async: writes the shared cache
   use Brando.ConnCase
 
   alias Brando.Cache

@@ -1,4 +1,5 @@
 defmodule Brando.Files.ReplacementTest do
+  # Not async: sets Files, :cdn_client, :media_path for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

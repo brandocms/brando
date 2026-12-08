@@ -1,4 +1,6 @@
 defmodule Brando.AI.Agent.GuidanceTest do
+  # Not async: sets Brando.Figma for the node; creates tenant schemas; writes the shared and tenant
+  # caches; changes the application environment
   use Brando.ConnCase, async: false
 
   alias Brando.AI.Agent

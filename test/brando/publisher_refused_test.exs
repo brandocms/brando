@@ -3,6 +3,7 @@ defmodule Brando.PublisherRefusedTest do
   # user who scheduled it, refused when it runs: the user lost the right, or
   # their account is gone. `Brando.Publisher.sweep/1` must not carry it out
   # as the system instead.
+  # Not async: sets Brando.ContentEvents for the node; writes the shared and tenant caches
   use ExUnit.Case
   use Brando.ConnCase
 

@@ -2,6 +2,7 @@ defmodule Brando.Videos.ProviderVideoReaddTest do
   # #3436: a video deleted in Brando and added again from the provider's
   # library, in the same environment, before the deleted record is purged.
   # The purge must not delete at the provider the video the added record plays.
+  # Not async: sets Mux for the node
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

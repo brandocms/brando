@@ -1,4 +1,5 @@
 defmodule Brando.Images.AdoptionTest do
+  # Not async: sets Brando.Images for the node; creates tenant schemas
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -1,4 +1,5 @@
 defmodule Brando.SystemTest do
+  # Not async: changes the application environment; changes the Logger configuration
   use ExUnit.Case
   use Brando.ConnCase
 

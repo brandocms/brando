@@ -1,4 +1,6 @@
 defmodule Brando.EnvironmentsTest do
+  # Not async: sets :cache_sync_settle_ms, :environment_schema_cloner, :tenant_migrator,
+  # :tenant_structure_cloner for the node; creates tenant schemas; writes the shared and tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -1,6 +1,7 @@
 defmodule Brando.TracingTest do
   # The SDK records spans in the test env (config/test.exs); this module has
   # them sent to the test process.
+  # Not async: points the span exporter of the node at the test
   use ExUnit.Case, async: false
 
   require Record
