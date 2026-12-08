@@ -1,7 +1,8 @@
 defmodule BrandoAdmin.IdentityServicesLiveTest do
   # The services on Configuration → Identity: a listing subform, one row per
   # service, whose fields open under the row.
-  use Brando.LiveCase
+  # Not async: saving refreshes the identity cache, which is the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

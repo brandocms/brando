@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.ReleaseChangesLiveTest do
   # Block modules → Release changes (brandocms/brando#3612, round 2)
+  # Not async: applying definitions locks the block tables (`LOCK TABLE`) until the
+  # test ends, which every test writing blocks would wait on
   use Brando.LiveCase, async: false
 
   @moduletag :capture_log

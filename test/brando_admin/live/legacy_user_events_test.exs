@@ -4,7 +4,13 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   # alone for that role and still works for an editor. See
   # `BrandoAdmin.Authorization.Events`; `event_classification_test.exs` holds
   # every event to the same table.
-  use Brando.LiveCase
+  #
+  # Not async: these tests demote an account in the database and then send
+  # one event to its open view. Any user write in another test broadcasts
+  # `{:authorization_changed, :all}` on "brando:authorization", and a view
+  # that receives it reads the role again: it would exit before the event
+  # under test, or read the role a second time where a test counts reads.
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

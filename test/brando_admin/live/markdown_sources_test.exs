@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.MarkdownSourcesTest do
-  use Brando.LiveCase
+  # Not async: it sets :markdown_sources in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   setup do
     old = Application.get_env(:brando, :markdown_sources)

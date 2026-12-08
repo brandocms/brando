@@ -3,7 +3,9 @@ defmodule BrandoAdmin.Sites.PublishingDeployTargetsTest do
   # destination in its delivery setup: the deploy runs with the server's one
   # SSH identity and one set of S3 credentials, and the other site's rights
   # are never consulted.
-  use Brando.LiveCase
+  # Not async: it registers sites in the tenant cache and sets :media_path,
+  # :sites_path and the deploy settings, which are the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Authorization.Groups
   alias Brando.Authorization.Migration

@@ -3,14 +3,19 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
   # Each edit is an op on the one field the editor changed: an editor ships
   # what it changed since its last shipment, a value set back to the saved
   # one included, and never a value it merely holds.
-  use Brando.LiveCase
+  # Grouped, one at a time: it inserts the page "om-oss", whose URI
+  # concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Pages.Page
 
-  setup %{current_user: me, conn: conn} do
+  setup :two_editors
+
+  # Also the setup of the synchronous module below
+  def two_editors(%{current_user: me, conn: conn}) do
     page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss")
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     other_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
@@ -53,7 +58,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     view |> element("#page_form_form") |> render_change(params)
   end
 
-  defp edit(view, field, value) do
+  def edit(view, field, value) do
     focus(view, field)
     type(view, field, value)
     blur(view)
@@ -76,7 +81,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     end)
   end
 
-  defp await_shown(view, field, value), do: await(fn -> shows?(view, field, value) end)
+  def await_shown(view, field, value), do: await(fn -> shows?(view, field, value) end)
 
   # Both editors end where they should, and stay there once every message
   # has arrived.
@@ -320,26 +325,6 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
     to_everyone = for {:fields_shipped, %{to: nil, changes: changes}} <- messages(), change <- changes, do: change.field
     assert to_everyone == [:uri]
-  end
-
-  # A value the form writes itself, with no browser event to follow, ships at
-  # once: an accepted AI suggestion here, an image copy or an uploaded video
-  # likewise (`update_changeset/3,4`).
-  test "a value the form writes itself reaches the other editor", c do
-    Brando.AIStub.configure()
-    Brando.AIStub.reply("A description by A")
-    # The form was open before AI was configured: an edit renders the
-    # Meta drawer's actions
-    edit(c.a, "title", "Om oss, A")
-
-    c.a
-    |> element("button[phx-click='run_field_action'][phx-value-field='meta_description']")
-    |> render_click()
-
-    await_selector(c.a, "#page_meta_description-meta-ai-actions .ai-proposal[data-status='ready']")
-    c.a |> element("#page_meta_description-meta-ai-actions button", "Accept") |> render_click()
-
-    await_shown(c.b, "meta_description", "A description by A")
   end
 
   # The reconnected tab's browser sends its old form (`recover_form`); the
@@ -594,7 +579,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
       assert_receive {:trace, _, :receive, {:brando_active_field_write, _token, ^path, "page[title]"}}, 1_000
     after
-      :erlang.trace(:all, false, [:receive])
+      if Process.alive?(c.a.pid), do: :erlang.trace(c.a.pid, false, [:receive])
     end
 
     test "leaving the entry releases the field", c do
@@ -686,5 +671,35 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     |> Brando.presence().list()
     |> then(&(Map.get(&1, to_string(user.id)) || Map.get(&1, user.id) || %{metas: []}))
     |> Map.get(:metas)
+  end
+end
+
+defmodule BrandoAdmin.EntryFieldSyncTest.AITest do
+  # Not async: it configures Brando.AI in the application environment
+  # (`Brando.AIStub.configure/0`), which every test reads
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.EntryFieldSyncTest, only: [edit: 3, await_shown: 3]
+
+  setup {BrandoAdmin.EntryFieldSyncTest, :two_editors}
+
+  # A value the form writes itself, with no browser event to follow, ships at
+  # once: an accepted AI suggestion here, an image copy or an uploaded video
+  # likewise (`update_changeset/3,4`).
+  test "a value the form writes itself reaches the other editor", c do
+    Brando.AIStub.configure()
+    Brando.AIStub.reply("A description by A")
+    # The form was open before AI was configured: an edit renders the
+    # Meta drawer's actions
+    edit(c.a, "title", "Om oss, A")
+
+    c.a
+    |> element("button[phx-click='run_field_action'][phx-value-field='meta_description']")
+    |> render_click()
+
+    await_selector(c.a, "#page_meta_description-meta-ai-actions .ai-proposal[data-status='ready']")
+    c.a |> element("#page_meta_description-meta-ai-actions button", "Accept") |> render_click()
+
+    await_shown(c.b, "meta_description", "A description by A")
   end
 end

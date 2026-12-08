@@ -6,7 +6,7 @@ defmodule BrandoAdmin.SynchronizedGalleryRefTest do
   # translation's save inserts as its own. Its media then follow the source,
   # and Make independent has nothing of the source's left to copy, so the open
   # form can go on editing the gallery.
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

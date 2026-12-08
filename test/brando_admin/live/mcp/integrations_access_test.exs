@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.MCP.IntegrationsAccessTest do
   # Configuration → Integrations opens for those who manage webhooks or
   # connected AI tools, and shows each of those rows only to its managers.
-  use Brando.LiveCase
+  # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
+  # which a test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Factory

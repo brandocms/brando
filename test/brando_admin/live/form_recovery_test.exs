@@ -8,7 +8,7 @@ defmodule BrandoAdmin.FormRecoveryTest do
   # recoverable **if and only if** it has a DOM input backing it. A value that
   # lives only in changeset `changes` or in component assigns is out of
   # recovery's reach.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Factory
 

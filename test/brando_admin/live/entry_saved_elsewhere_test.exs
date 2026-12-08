@@ -4,7 +4,10 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # change, and a value the save set itself (`publish_at`). The fields B
   # edited keep B's values and stay B's edits. Before, B kept the values it
   # opened with, and B's save (or recovery copy) reverted A's.
-  use Brando.LiveCase
+  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages
+  # "identity" and "naming", and a test inserts the page "om-oss", whose
+  # URIs concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
 
@@ -13,7 +16,10 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   alias Brando.Pages.Page
   alias Brando.SyncTest.Article
 
-  setup %{conn: conn, current_user: me} do
+  setup :two_editors
+
+  # Also the setup of the synchronous module below
+  def two_editors(%{conn: conn, current_user: me}) do
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     %{other_conn: log_in_user(Phoenix.ConnTest.build_conn(), other), a_conn: conn, me: me}
   end
@@ -30,7 +36,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # A keystroke as the browser sends it: the whole form as the view shows it,
   # with one field changed and named. `field` is a path into a subform or an
   # embed as a list (`["items", "0", "label"]`).
-  defp type(view, singular, field, value), do: type_in(view, singular, render(view), field, value)
+  def type(view, singular, field, value), do: type_in(view, singular, render(view), field, value)
 
   # The same, in the form as the browser showed it in `html`.
   defp type_in(view, singular, html, field, value) do
@@ -45,7 +51,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     view |> element("##{singular}_form_form") |> render_change(params)
   end
 
-  defp params(view, singular), do: view |> render() |> form_params("##{singular}_form_form") |> Map.fetch!(singular)
+  def params(view, singular), do: view |> render() |> form_params("##{singular}_form_form") |> Map.fetch!(singular)
 
   # The notice for a relation both tabs changed (`Form.SavedElsewhere`).
   defp conflict?(view, field), do: has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="#{field}"]))
@@ -55,7 +61,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
   # "Save and continue editing". A save of a form with block fields is two
   # submits: the first collects the blocks, the second writes.
-  defp save_and_stay(view, singular, blocks?) do
+  def save_and_stay(view, singular, blocks?) do
     view |> form_of(singular) |> render_hook("save_redirect_target", %{})
     view |> element("##{singular}_form_form") |> render_submit()
 
@@ -754,63 +760,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     end
   end
 
-  describe "an entry whose blocks are still loading" do
-    setup %{current_user: me, a_conn: a_conn, other_conn: other_conn} do
-      {:ok, module} =
-        Brando.Content.create_module(
-          Factory.params_for(:module,
-            name: %{"en" => "Paragraph"},
-            namespace: %{"en" => "Content"},
-            help_text: %{"en" => "Help"},
-            code: "<p>Paragraph</p>"
-          ),
-          me
-        )
-
-      page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss")
-
-      for _ <- 1..(BrandoAdmin.Components.Form.light_block_limit() + 1),
-          do: Brando.Test.insert_block(page, module, user: me)
-
-      path = "/admin/pages/update/#{page.id}"
-      {a, _} = live_form(a_conn, path)
-
-      test = self()
-
-      Application.put_env(:brando, :form_load_gate, fn key ->
-        send(test, {:load_held, key, self()})
-
-        receive do
-          :release -> :ok
-        after
-          5_000 -> :ok
-        end
-      end)
-
-      on_exit(fn -> Application.delete_env(:brando, :form_load_gate) end)
-
-      {:ok, b, _html} = live(other_conn, path)
-      assert_receive {:load_held, :blocks_load, task}
-
-      %{page: page, a: a, b: b, task: task}
-    end
-
-    test "takes A's save in its fields, and its blocks still load", c do
-      type(c.a, "page", "title", "Om oss, A")
-      save_and_stay(c.a, "page", true)
-      await(fn -> Repo.get!(Page, c.page.id).title == "Om oss, A" end)
-      await(fn -> params(c.b, "page")["title"] == "Om oss, A" end)
-
-      send(c.task, :release)
-      render_async(c.b, 5_000)
-      await_selector(c.b, ~s([phx-hook="Brando.BlockField"]))
-
-      count = BrandoAdmin.Components.Form.light_block_limit() + 1
-      assert c.b |> render() |> Floki.parse_document!() |> Floki.find("[data-block-uid]") |> length() >= count
-      assert params(c.b, "page")["title"] == "Om oss, A"
-    end
-  end
-
   describe "an entry's blocks" do
     setup %{a_conn: a_conn, other_conn: other_conn} do
       c = Brando.ProposalFixtures.context()
@@ -1384,6 +1333,76 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
         Repo.get!(Brando.SavedElsewhereTest.Shelf, c.shelf.id).title == "Shelf by B" and
           shelf_labels(c.shelf) == ["Old", "Added by A"]
       end)
+    end
+  end
+end
+
+defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
+  # Not async: it holds block loads back through `:form_load_gate` in the
+  # application environment, which every form's load reads
+  use Brando.LiveCase, async: false
+
+  import Brando.EditSessionEditors, only: [await: 1]
+  import BrandoAdmin.EntrySavedElsewhereTest, only: [params: 2, save_and_stay: 3, type: 4]
+
+  alias Brando.Pages.Page
+
+  setup {BrandoAdmin.EntrySavedElsewhereTest, :two_editors}
+
+  describe "an entry whose blocks are still loading" do
+    setup %{current_user: me, a_conn: a_conn, other_conn: other_conn} do
+      {:ok, module} =
+        Brando.Content.create_module(
+          Factory.params_for(:module,
+            name: %{"en" => "Paragraph"},
+            namespace: %{"en" => "Content"},
+            help_text: %{"en" => "Help"},
+            code: "<p>Paragraph</p>"
+          ),
+          me
+        )
+
+      page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss")
+
+      for _ <- 1..(BrandoAdmin.Components.Form.light_block_limit() + 1),
+          do: Brando.Test.insert_block(page, module, user: me)
+
+      path = "/admin/pages/update/#{page.id}"
+      {a, _} = live_form(a_conn, path)
+
+      test = self()
+
+      Application.put_env(:brando, :form_load_gate, fn key ->
+        send(test, {:load_held, key, self()})
+
+        receive do
+          :release -> :ok
+        after
+          5_000 -> :ok
+        end
+      end)
+
+      on_exit(fn -> Application.delete_env(:brando, :form_load_gate) end)
+
+      {:ok, b, _html} = live(other_conn, path)
+      assert_receive {:load_held, :blocks_load, task}
+
+      %{page: page, a: a, b: b, task: task}
+    end
+
+    test "takes A's save in its fields, and its blocks still load", c do
+      type(c.a, "page", "title", "Om oss, A")
+      save_and_stay(c.a, "page", true)
+      await(fn -> Repo.get!(Page, c.page.id).title == "Om oss, A" end)
+      await(fn -> params(c.b, "page")["title"] == "Om oss, A" end)
+
+      send(c.task, :release)
+      render_async(c.b, 5_000)
+      await_selector(c.b, ~s([phx-hook="Brando.BlockField"]))
+
+      count = BrandoAdmin.Components.Form.light_block_limit() + 1
+      assert c.b |> render() |> Floki.parse_document!() |> Floki.find("[data-block-uid]") |> length() >= count
+      assert params(c.b, "page")["title"] == "Om oss, A"
     end
   end
 end

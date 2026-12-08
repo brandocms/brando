@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.AssistantLiveTest do
-  use Brando.LiveCase
+  # Not async: it configures Brando.AI and :release_static_path in the
+  # application environment, which every test reads
+  use Brando.LiveCase, async: false
   use Brando.Test
   import Ecto.Query, only: [from: 2]
   alias Brando.AI.Agent

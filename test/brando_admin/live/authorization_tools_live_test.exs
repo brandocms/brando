@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.AuthorizationToolsLiveTest do
-  use Brando.LiveCase
+  # Not async: it sets Brando.Doctor in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

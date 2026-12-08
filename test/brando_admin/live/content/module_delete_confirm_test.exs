@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.Live.Content.ModuleDeleteConfirmTest do
   # Deleting a reference or a variable in the module editor asks first, in the
   # admin's dialog (assets/src/confirm.js), and the dialog names what goes.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Content.Ref
   alias Brando.Content.Var

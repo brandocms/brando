@@ -2,7 +2,9 @@ defmodule BrandoAdmin.AltTextSuggestionLiveTest do
   # "Suggest alt text" on an image's own form: the reply waits under the
   # field, one text per language, and reaches the alt text only when the
   # editor accepts it. The model is a stub.
-  use Brando.LiveCase
+  # Not async: it configures Brando.AI in the application environment
+  # (`Brando.AIStub.configure/0`), which every test reads
+  use Brando.LiveCase, async: false
 
   @fixture Path.expand("../../fixtures/sample.jpg", __DIR__)
 

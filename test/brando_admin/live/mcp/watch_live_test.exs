@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.MCP.WatchLiveTest do
   # The live page of a connected tool: who may open it, what it opens on,
   # and calls over the endpoint appearing on it as they happen.
-  use Brando.LiveCase
+  # Not async: it sets Brando.MCP's client metadata fetcher in the application
+  # environment, and registers sites in the tenant cache, which are the node's
+  use Brando.LiveCase, async: false
 
   import Brando.MCPHelpers
 

@@ -6,7 +6,9 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
   # first test of admin-refinements.spec.js). Everything they asserted is
   # server-rendered, so it runs here. Focus, keyboard and narrow-layout checks
   # stay in the browser, in content-transfer.spec.js.
-  use Brando.LiveCase
+  # Not async: it creates tables (DDL) and takes the transfer's locks, which
+  # every test writing those tables would wait on
+  use Brando.LiveCase, async: false
 
   import Brando.ContentTransferFixtures
 

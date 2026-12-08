@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.BlockAuditLiveTest do
   # Utilities → Loose blocks: lists the block trees no entry links to,
   # removes the selected removable ones to the archive, and restores them.
-  use Brando.LiveCase
+  # Not async: removing loose blocks locks the tables that link blocks
+  # (`LOCK TABLE`) until the test ends, which every test writing them would wait on
+  use Brando.LiveCase, async: false
 
   import Ecto.Query
 

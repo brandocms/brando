@@ -4,7 +4,7 @@ defmodule BrandoAdmin.UploadManagerReservationTest do
   them. The manager announces the accepted files at intake — before any of
   them completes — and delivers each asset with its file's ref.
   """
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   test "intake announces accepted files in selection order", %{conn: conn} do
     topic = "form:#{Ecto.UUID.generate()}"

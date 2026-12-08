@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
-  use Brando.LiveCase
+  # Not async: it registers sites in the tenant cache and sets :media_path,
+  # :sites_path and the deploy settings, which are the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

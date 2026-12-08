@@ -3,7 +3,9 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   The manager judges the entry that arrived, not the event that announced it:
   a crafted client can declare one file at intake and send another.
   """
-  use Brando.LiveCase
+  # Not async: it sets Brando.Images in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Tenant.Storage
 

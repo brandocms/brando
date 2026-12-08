@@ -3,7 +3,8 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
   # screen and nothing else: adding, removing or retyping a global, its options
   # and its label take `update`, which includes filling in values. Crafted
   # events and direct context calls are tried as a member of each.
-  use Brando.LiveCase
+  # Not async: saving values refreshes the globals cache, which is the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

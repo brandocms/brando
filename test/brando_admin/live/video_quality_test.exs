@@ -6,7 +6,8 @@ defmodule BrandoAdmin.VideoQualityTest do
   without renditions to choose from has no select, and keeps the ref's value
   in a hidden input.
   """
-  use Brando.LiveCase
+  # Not async: it sets Bunny's configuration, which every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Content.Block
   alias Brando.Pages.Page

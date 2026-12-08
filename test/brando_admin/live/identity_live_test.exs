@@ -3,7 +3,8 @@ defmodule BrandoAdmin.IdentityLiveTest do
   # and drops rows with plain server events. How the identity's title prefix
   # and links render in a page's head: utils_test.exs ("render_title") and
   # meta/render_test.exs.
-  use Brando.LiveCase
+  # Not async: saving refreshes the identity cache, which is the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Sites.Identity
 

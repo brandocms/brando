@@ -4,7 +4,8 @@ defmodule BrandoAdmin.GlobalsLiveTest do
   # (e2e/playwright/tests/configuration/globals.spec.js and
   # e2e/playwright/tests/pages/globals.spec.js). The global set form, its
   # option pickers and the Globals screen are all server-rendered.
-  use Brando.LiveCase
+  # Not async: saving a set refreshes the globals cache, which is the node's
+  use Brando.LiveCase, async: false
 
   setup do
     # Saving a set refreshes the global globals cache. Put back what it held,

@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.CommandPaletteTest do
-  use Brando.ConnCase
+  # Not async: a test configures Brando.AI in the application environment
+  # (`Brando.AIStub.configure/0`), which every test reads
+  use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

@@ -4,7 +4,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
   # gets its own copy (`Brando.Translations.make_independent/3`), and the open
   # form takes it: choosing an image afterwards, and saving, change the
   # translation's gallery and leave the source's as it was.
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 
@@ -47,18 +47,18 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
     entry
   end
 
-  defp media(id) do
+  def media(id) do
     Repo.all(from(o in GalleryObject, where: o.gallery_id == ^id, order_by: o.sequence, select: {o.image_id, o.config}))
   end
 
-  defp save(view, form_id \\ "#article_form_form") do
+  def save(view, form_id \\ "#article_form_form") do
     view |> form(form_id) |> render_submit(%{})
     assert_push_event(view, "b:submit", %{}, 2_000)
     view |> form(form_id) |> render_submit(%{})
     assert_redirect(view, 3_000)
   end
 
-  defp make_independent(view) do
+  def make_independent(view) do
     view |> element(~s(button[phx-click*="make_translation_independent"])) |> render_click()
     _ = :sys.get_state(view.pid)
     render(view)
@@ -168,63 +168,6 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
         assert stored.() == own
         assert media(gallery.id) == before
       end
-    end
-  end
-
-  describe "a page's own gallery variable" do
-    test "gets its own gallery when the translation is made independent", %{conn: conn, current_user: user} do
-      put_test_env(Brando.Pages.Page, translatable: [mode: :synchronized])
-      [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
-      gallery = TranslationFixtures.alt_gallery([first, second])
-      source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
-
-      Repo.insert!(%Brando.Content.Var{
-        type: :gallery,
-        key: "album",
-        label: %{"en" => "Album"},
-        page_id: source.id,
-        gallery_id: gallery.id
-      })
-
-      {:ok, target} = Translations.create_target(Brando.Pages.Page, source.id, :en, user)
-      {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret"}, user)
-
-      stored = fn ->
-        Repo.one(from(v in Brando.Content.Var, where: v.page_id == ^target.id and v.key == "album", select: v.gallery_id))
-      end
-
-      open = fn ->
-        {view, _html} = live_form(conn, "/admin/pages/update/#{target.id}")
-        await_selector(view, "#page_form_form")
-        view
-      end
-
-      var_assigns = fn view ->
-        {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-        Enum.find(components, &(&1.module == RenderVar and &1.assigns[:type] == :gallery)).assigns
-      end
-
-      view = open.()
-      await_selector(view, "input[name='translation_review[version_id]']")
-      save(view, "#page_form_form")
-      assert stored.() == gallery.id
-      before = media(gallery.id)
-
-      view = open.()
-      make_independent(view)
-
-      own = stored.()
-      refute own == gallery.id
-      assert media(own) == before
-      assert var_assigns.(view).gallery_id == own
-
-      view |> with_target(var_assigns.(view).myself.cid) |> render_click("select_image", %{"id" => to_string(third.id)})
-      assert third.id in Enum.map(media(own), &elem(&1, 0))
-      assert media(gallery.id) == before
-
-      save(view, "#page_form_form")
-      assert stored.() == own
-      assert media(gallery.id) == before
     end
   end
 
@@ -537,6 +480,76 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
 
       [%{block: block}] = load(c.target.id).entry_blocks
       refute hd(block.refs).gallery_id == slides.id
+    end
+  end
+end
+
+defmodule BrandoAdmin.IndependentTranslationGalleryTest.PageTest do
+  # Not async: pages are made synchronized through the application env
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.IndependentTranslationGalleryTest, only: [media: 1, save: 2, make_independent: 1]
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Repo
+  alias Brando.TranslationFixtures
+  alias Brando.Translations
+  alias BrandoAdmin.Components.Form.Input.RenderVar
+
+  describe "a page's own gallery variable" do
+    test "gets its own gallery when the translation is made independent", %{conn: conn, current_user: user} do
+      put_test_env(Brando.Pages.Page, translatable: [mode: :synchronized])
+      [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
+      gallery = TranslationFixtures.alt_gallery([first, second])
+      source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+
+      Repo.insert!(%Brando.Content.Var{
+        type: :gallery,
+        key: "album",
+        label: %{"en" => "Album"},
+        page_id: source.id,
+        gallery_id: gallery.id
+      })
+
+      {:ok, target} = Translations.create_target(Brando.Pages.Page, source.id, :en, user)
+      {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret"}, user)
+
+      stored = fn ->
+        Repo.one(from(v in Brando.Content.Var, where: v.page_id == ^target.id and v.key == "album", select: v.gallery_id))
+      end
+
+      open = fn ->
+        {view, _html} = live_form(conn, "/admin/pages/update/#{target.id}")
+        await_selector(view, "#page_form_form")
+        view
+      end
+
+      var_assigns = fn view ->
+        {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+        Enum.find(components, &(&1.module == RenderVar and &1.assigns[:type] == :gallery)).assigns
+      end
+
+      view = open.()
+      await_selector(view, "input[name='translation_review[version_id]']")
+      save(view, "#page_form_form")
+      assert stored.() == gallery.id
+      before = media(gallery.id)
+
+      view = open.()
+      make_independent(view)
+
+      own = stored.()
+      refute own == gallery.id
+      assert media(own) == before
+      assert var_assigns.(view).gallery_id == own
+
+      view |> with_target(var_assigns.(view).myself.cid) |> render_click("select_image", %{"id" => to_string(third.id)})
+      assert third.id in Enum.map(media(own), &elem(&1, 0))
+      assert media(gallery.id) == before
+
+      save(view, "#page_form_form")
+      assert stored.() == own
+      assert media(gallery.id) == before
     end
   end
 end
