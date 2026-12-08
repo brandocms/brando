@@ -12685,6 +12685,7 @@ msgstr ""
 msgid "Meta description length"
 msgstr ""
 
+#: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/meta_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Meta image"
@@ -20441,6 +20442,11 @@ msgstr ""
 msgid "Some images could not be recreated"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Some media is no longer available"
+msgstr ""
+
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
@@ -21681,6 +21687,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/guidance_live.ex
 #, elixir-autogen, elixir-format
 msgid "The copy is loaded into the editor. Nothing changes here until you save it."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex

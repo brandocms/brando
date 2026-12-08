@@ -1,6 +1,7 @@
 defmodule BrandoAdmin.Components.Form.Drafts do
   @moduledoc "Recovery capture coordination. It never uses the save/preview accumulators or ships focus."
   use Brando.Tracing.Decorator
+  use Gettext, backend: Brando.Gettext
 
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3, send_update: 2, send_update_after: 3]
@@ -68,6 +69,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compatible?: false,
         preview: [],
         issues: [],
+        unavailable: [],
         save_generation: nil,
         status: :ready,
         saved_at: nil
@@ -619,6 +621,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         candidates: candidates(socket, identity, checksum, compact: true),
         selected: nil,
         issues: [],
+        unavailable: [],
         error: nil,
         open?: false,
         status: :ready,
@@ -686,6 +689,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
             open?: true,
             error: nil,
             issues: [],
+            unavailable: [],
             compatible?: false,
             preview:
               DraftPreview.comparisons(saved_payload, selected.payload,
@@ -708,6 +712,27 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     })
   end
 
+  @doc """
+  The fields a restored copy pointed at an image, file or video that is in
+  the trash or gone (`put_restored_assets` in the form), by their labels:
+  the recovery panel stays open and names them.
+  """
+  def unavailable_assets(socket, []), do: socket
+
+  def unavailable_assets(%{assigns: %{draft: %{} = draft} = assigns} = socket, fields) do
+    labels = Brando.Translations.Labels.field_labels(assigns.schema, assigns.form_blueprint)
+    unavailable = for field <- Enum.sort(fields), do: {field, asset_label(labels, field)}
+    put_draft(socket, %{draft | unavailable: unavailable, open?: true})
+  end
+
+  def unavailable_assets(socket, _fields), do: socket
+
+  defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(field)
+
+  # The Meta drawer's image, when the form has no input of its own for it
+  defp default_label(:meta_image), do: gettext("Meta image")
+  defp default_label(field), do: Phoenix.Naming.humanize(field)
+
   def discard(socket, id) do
     draft = socket.assigns.draft
     Drafts.discard(draft.identity, id)
@@ -718,7 +743,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         selected: nil,
         open?: false,
         error: nil,
-        issues: []
+        issues: [],
+        unavailable: []
     })
   end
 
@@ -742,7 +768,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         | selected: original,
           open?: true,
           candidates: candidates(socket, draft.identity, draft.baseline),
-          compatible?: false
+          compatible?: false,
+          unavailable: []
       }
 
       case result do
@@ -767,7 +794,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           {:error, put_draft(socket, %{state | error: message})}
       end
     else
-      _ -> {:error, put_draft(socket, %{draft | error: "This recovery copy is no longer available.", open?: true})}
+      _ ->
+        {:error,
+         put_draft(socket, %{draft | error: "This recovery copy is no longer available.", open?: true, unavailable: []})}
     end
   rescue
     _ ->
@@ -775,7 +804,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
        put_draft(socket, %{
          socket.assigns.draft
          | error: "This recovery copy could not be applied. You can continue with the saved entry.",
-           open?: true
+           open?: true,
+           unavailable: []
        })}
   end
 

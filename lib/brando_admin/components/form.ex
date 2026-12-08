@@ -9053,7 +9053,7 @@ defmodule BrandoAdmin.Components.Form do
     revision_entry = working_copy_revision(socket, working_copy)
     revised = revised_changeset(socket, revision_entry)
     {changeset, revised_assets} = put_revision_locked_fields(socket, changeset, revised, source)
-    {changeset, assets} = put_restored_assets(socket, changeset)
+    {changeset, assets, unavailable} = put_restored_assets(socket, changeset, source)
     form = to_form(changeset)
     block_fields = if Keyword.get(opts, :blocks, true), do: socket.assigns.form_blueprint.blocks, else: []
 
@@ -9100,6 +9100,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_locked_server_assets(revised_assets)
     |> assign_entry_for_blocks()
     |> force_svelte_remounts(:all)
+    |> Drafts.unavailable_assets(unavailable)
     |> Drafts.dirty()
   end
 
@@ -9108,13 +9109,29 @@ defmodule BrandoAdmin.Components.Form do
   # (`apply_remote/2`): an asset field is drawn from its relation
   # (`@form[:meta_image]`), which LiveView compares alone, so with the key
   # changed and the relation not, the field kept showing the old asset.
-  defp put_restored_assets(socket, changeset) do
+  #
+  # A recovery copy's asset that is in the trash or gone since is not
+  # restored: the field keeps the entry's, and the editor is told
+  # (`unavailable`). A lookup by `matches` leaves trashed assets out; one by
+  # a bare id, as the image and file inputs make, does not.
+  defp put_restored_assets(socket, changeset, source) do
     asset_fk_map = build_asset_fk_map(socket.assigns.schema)
 
-    for {key, value} <- changeset.changes, {name, schema} <- [asset_fk_map[key]], reduce: {changeset, []} do
-      {changeset, names} -> {put_loaded_asset(changeset, name, schema, value), [name | names]}
+    for {key, value} <- changeset.changes, {name, schema} <- [asset_fk_map[key]], reduce: {changeset, [], []} do
+      {changeset, names, unavailable} ->
+        if source == :recovery_copy and not available_asset?(schema, value) do
+          changeset = %{Changeset.delete_change(changeset, key) | params: drop_param(changeset.params, key)}
+          {changeset, names, [name | unavailable]}
+        else
+          {put_loaded_asset(changeset, name, schema, value), [name | names], unavailable}
+        end
     end
   end
+
+  defp available_asset?(_schema, nil), do: true
+  defp available_asset?(Images.Image, id), do: match?({:ok, _}, Images.get_image(%{matches: %{id: id}}))
+  defp available_asset?(Brando.Files.File, id), do: match?({:ok, _}, Brando.Files.get_file(%{matches: %{id: id}}))
+  defp available_asset?(Brando.Videos.Video, id), do: match?({:ok, _}, Brando.Videos.get_video(%{matches: %{id: id}}))
 
   # The revision a recovered working copy is of, if it is still there: its
   # blocks then go where the copy has them without the revision's module
