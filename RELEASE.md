@@ -23,9 +23,14 @@ Publishing is manual: no workflow builds or publishes the packages yet.
    `### Upgrading` prose.
 3. Run `mise exec -- mix check`, then commit as `Release X.Y.Z[-beta.N]`.
 4. Open a pull request. Its CI runs the unit suite, documentation, the
-   consumer asset build and the E2E suite; merge it once green
-   (`scripts/queue <PR>`).
-5. Check out the merged commit with a clean working tree, check the tag
+   consumer asset build and the E2E suite. It changes `mix.exs`, so the unit
+   suite includes the installer and upgrade-replay suites, which pull requests
+   run only when they touch what those test (CONTRIBUTING.md). Merge it once
+   green (`scripts/queue <PR>`).
+5. Wait for the CI run of the merge's push to `main` and check that it is
+   green: `gh run list --workflow ci.yml --branch main --event push --limit 1`.
+   Do not tag a commit whose run failed. Check out the merged commit with a
+   clean working tree, check the tag
    against the version with
    `scripts/release-version check --tag vX.Y.Z[-beta.N]`, then tag and push:
    `git tag vX.Y.Z[-beta.N]` and `git push origin vX.Y.Z[-beta.N]`.

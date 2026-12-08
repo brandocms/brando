@@ -4,8 +4,10 @@
 # to the database name). Most of the suite is synchronous, so one
 # `mix test` leaves most cores idle. CI's mix test jobs run this.
 #
-#   scripts/test-partitions                    4 partitions
+#   scripts/test-partitions                    4 partitions, without the gated suites
 #   scripts/test-partitions 3                  3 partitions
+#   scripts/test-partitions --all              the whole suite, the gated suites too
+#   scripts/test-partitions --gated            only the gated suites
 #   scripts/test-partitions 2 --shard 3/8      this machine's 2 of 16 partitions
 #   scripts/test-partitions --record           also rewrite test/timings.tsv
 #   scripts/test-partitions --timings DIR      keep each partition's timings
@@ -35,8 +37,17 @@
 # --check-timings fails when more than 10% of the test files are missing
 # from test/timings.tsv (`mix check` runs it).
 #
+# The gated suites, the installer and generator tests (test/mix) and the
+# upgrade-replay tests (test/brando/migrations), are left out unless --all or
+# --gated asks for them; CONTRIBUTING.md says when they are needed. A
+# partition's `mix test` names its files, which is what makes the test helper
+# run a gated file (test/support/gated_suites.ex); `mix test --include gated`
+# is the same for a run without this script. Each choice of files is balanced
+# on its own, so CI's gated shard jobs and its other shard jobs each finish
+# together.
+#
 # Given test paths, it falls back to `mix test --partitions N` over them, and
-# takes no --shard or timings option.
+# takes no --shard, timings, --all or --gated option.
 #
 # Compiles once, then creates and migrates each partition's database, which
 # its run empties and seeds (test/support/test_database.ex). Prints one line
@@ -61,6 +72,8 @@ shard=1
 shards=1
 record=false
 timings_dir=""
+# default (without the gated suites), all or gated (only them)
+suites=default
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -77,6 +90,8 @@ while [ $# -gt 0 ]; do
       fi
       ;;
     --record) record=true ;;
+    --all) suites=all ;;
+    --gated) suites=gated ;;
     --timings|--timings=*)
       if [ "$1" = --timings ]; then timings_dir="${2:-}"; shift; else timings_dir="${1#--timings=}"; fi
       [ -n "$timings_dir" ] || { echo "test-partitions: --timings takes a directory" >&2; exit 2; }
@@ -92,6 +107,19 @@ done
 timings=test/timings.tsv
 
 test_files() { find test -name '*_test.exs' -not -path '*/.*'; }
+
+# The suites the test helper leaves out of a run that does not name them
+# (test/support/gated_suites.ex)
+gated='^test/(mix|brando/migrations)/'
+
+# The test files this run splits: all, the gated ones or the others.
+chosen_test_files() {
+  case "$suites" in
+    all) test_files ;;
+    gated) test_files | grep -E "$gated" ;;
+    default) test_files | grep -vE "$gated" ;;
+  esac
+}
 
 # Writes test/timings.tsv from the formatter's JSON files given: seconds per
 # test file (the median when several files time it), over the old times of
@@ -150,8 +178,9 @@ merge_timings() {
 }
 
 # Merges the unit-timings artifacts of the latest green push runs on main
-# that have them for every shard (a run can predate the artifacts' expiry by
-# a day or two, and a run the merge queue reused ran no shards).
+# that have them for every shard, the installer and upgrade shards included
+# (a run can predate the artifacts' expiry by a day or two, and a run the
+# merge queue reused ran no shards).
 record_from_ci() {
   local downloads run runs=0 status expected got
   if ! command -v gh >/dev/null 2>&1; then
@@ -162,7 +191,7 @@ record_from_ci() {
   for run in $(gh run list --workflow ci.yml --branch main --event push --status success \
       --limit 20 --json databaseId --jq '.[].databaseId'); do
     expected="$(gh run view "$run" --json jobs \
-      --jq '[.jobs[].name | select(test(" / shard [0-9]+ of [0-9]+$"))] | length' 2> /dev/null)"
+      --jq '[.jobs[].name | select(test(" / (installer and upgrade )?shard [0-9]+ of [0-9]+$"))] | length' 2> /dev/null)"
     positive "${expected:-}" || continue
     if ! gh run download "$run" -p 'unit-timings-*' -D "$downloads/$run" > /dev/null 2>&1; then
       rm -rf "${downloads:?}/$run"
@@ -232,8 +261,8 @@ for arg in ${1+"$@"}; do
     *.exs|*.exs:*|test/*) [ ! -e "${arg%%:*}" ] || by_paths=true ;;
   esac
 done
-if [ "$by_paths" = true ] && { [ "$shards" -gt 1 ] || [ "$record" = true ] || [ -n "$timings_dir" ]; }; then
-  echo "test-partitions: --shard and the timings options cover the whole suite; drop the test paths" >&2
+if [ "$by_paths" = true ] && { [ "$shards" -gt 1 ] || [ "$record" = true ] || [ -n "$timings_dir" ] || [ "$suites" != default ]; }; then
+  echo "test-partitions: --shard, --all, --gated and the timings options choose the files themselves; drop the test paths" >&2
   exit 2
 fi
 
@@ -274,7 +303,7 @@ interrupted() {
 }
 trap interrupted INT TERM
 
-# Every test file mix test runs (`test/**/*_test.exs`; the wildcard skips
+# Every test file this run chooses (`test/**/*_test.exs`; the wildcard skips
 # hidden directories), with its partition among N×M: longest first, each to
 # the partition with the least time so far, ties to the lower number. Each
 # file also costs a fixed 0.2 s, for loading it and its setup_all, which the
@@ -288,7 +317,7 @@ trap interrupted INT TERM
 # test takes far longer than an average file.
 assign() {
   local buckets="$1"
-  test_files | LC_ALL=C sort > "$logs/test-files"
+  chosen_test_files | LC_ALL=C sort > "$logs/test-files"
   # shellcheck disable=SC2046 # one argument per file; test paths have no spaces
   awk '
       FNR == 1 { state = "" }
@@ -339,6 +368,9 @@ if ! "${mix_cmd[@]}" compile > "$logs/compile" 2>&1; then
 fi
 
 if [ "$by_paths" = false ]; then
+  if [ "$suites" = default ]; then
+    echo "test-partitions: left out the $(test_files | grep -cE "$gated") test files of test/mix and test/brando/migrations; --all runs them too, --gated only them"
+  fi
   assign $((partitions * shards)) > "$logs/assignment"
   i=1
   while [ "$i" -le "$partitions" ]; do

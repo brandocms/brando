@@ -1,0 +1,63 @@
+# Contributing to Brando
+
+This is for changes to Brando itself. Testing an application built on Brando
+is in [guides/testing.md](guides/testing.md).
+
+## Set up
+
+In a fresh clone or worktree, run `scripts/worktree-setup`. It installs the
+dependencies, creates a private test database, and prints the environment to
+use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
+`mise exec --`).
+
+## Before you push
+
+1. **Unit tests.** `scripts/test-partitions` runs the suite in four
+   partitions at once, each in its own BEAM and database; `mix test` runs it
+   in one. Both leave out the two gated suites below and say what they left
+   out. To run a file or directory, name it:
+   `mix test test/brando/pages_test.exs`.
+2. **The gated suites, when your change needs them.** The installer and
+   generator tests (`test/mix`) and the upgrade-replay tests
+   (`test/brando/migrations`) take about two fifths of the suite's time and
+   test code most changes do not touch. Run them when you change:
+
+   - `lib/mix/**` (installers, generators, upgrade tasks),
+     `priv/templates/**` (what generators write, the upgrade migration
+     templates) or `priv/repo/**` (the test schema and seeds),
+   - the Blueprint DSL (`lib/brando/blueprint.ex`, `lib/brando/blueprint/**`),
+   - the migration helpers the upgrade templates call
+     (`lib/brando/migration/**` and the others listed in the script below),
+   - the suites themselves, `test/support/**`, `test/fixtures/**` or
+     `test/test_helper.exs`,
+   - `mix.exs`, `mix.lock`, `config/**`, or remove a guide.
+
+   `.github/scripts/gated-suites-needed.sh` is the full list, with the
+   reason for each entry; CI decides with it. Run them with
+   `scripts/test-partitions --gated`, or by naming their paths:
+   `mix test test/mix/brando/igniter/install_test.exs`. A file or directory
+   inside either suite runs without extra flags.
+
+   Everything at once: `scripts/test-partitions --all`, or
+   `mix test --include gated`.
+3. **`mix check`.** CI's fast gates: formatting, compile warnings, strict
+   Credo on the whole tree, the Gettext catalogues, compile cycles, the
+   changelog fragments, the repository's shell tooling tests and
+   `mix docs`. It does not run the unit or E2E suites. The pre-push hook runs
+   `mix check --fast`, which skips `mix docs`.
+4. **E2E, when you change the admin's behaviour.** A change to JavaScript,
+   CSS, a HEEx template, a hook or a LiveView: run the Playwright specs that
+   cover it (`AGENTS.md` has the commands). CI runs the whole E2E suite on
+   every pull request that can affect it.
+
+## What CI runs
+
+Every pull request runs the unit suite in shards, the gated suites when the
+script above says the change needs them, the compile on the oldest supported
+Elixir, the gates `mix check` runs, and the E2E suite when the change can
+affect it. Every push to `main` runs the gated suites whatever changed. The
+release pull request changes `mix.exs`, so it runs them too.
+
+Changelog fragments, translations and the admin UI's rules are in
+[changelog.d/README.md](changelog.d/README.md), [TRANSLATIONS.md](TRANSLATIONS.md)
+and [CODING_STANDARDS.md](CODING_STANDARDS.md).
