@@ -78,4 +78,7 @@ defmodule Brando.IgniterCase.Site do
   end
 
   def install(project, options \\ ["--yes"]), do: Igniter.compose_task(project, Mix.Tasks.Brando.Install, options)
+
+  # install(fresh(), options), run once per VM (IgniterCase.shared_task/3)
+  def planned(options \\ ["--yes"]), do: IgniterCase.shared_task(fresh(), Mix.Tasks.Brando.Install, options)
 end

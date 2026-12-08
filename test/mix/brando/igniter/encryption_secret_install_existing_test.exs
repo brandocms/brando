@@ -1,10 +1,12 @@
 defmodule Mix.Brando.Igniter.EncryptionSecretInstallExistingTest do
   # Brando.Crypto's secret, one per site: what brando.install writes for a new
   # site over configuration or a clone that already has one.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.EncryptionSecret,
-    only: [project: 0, project: 1, install: 1, notice?: 2, secrets_task: 1, filled: 1, in_docker_context?: 2]
+    only: [project: 1, install: 1, planned: 0, notice?: 2, secrets_task: 1, filled: 1, in_docker_context?: 2]
 
   alias Brando.IgniterCase
 
@@ -78,7 +80,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallExistingTest do
     # environment files, so they are planned again, but production holds its
     # secret_key_base, which no run can know.
     test "a rerun in a clone of a site installed without the secret generates no value" do
-      installed = project() |> install() |> filled() |> IgniterCase.apply_and_reload()
+      installed = planned() |> filled() |> IgniterCase.apply_and_reload()
 
       clone =
         installed
@@ -101,7 +103,7 @@ defmodule Mix.Brando.Igniter.EncryptionSecretInstallExistingTest do
     end
 
     test "a rerun in a clone of a site installed with the secret generates no value" do
-      installed = project() |> install() |> filled() |> IgniterCase.apply_and_reload()
+      installed = planned() |> filled() |> IgniterCase.apply_and_reload()
 
       clone =
         installed

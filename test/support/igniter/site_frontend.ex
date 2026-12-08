@@ -37,9 +37,18 @@ defmodule Brando.IgniterCase.SiteFrontend do
     )
   end
 
-  def install(options), do: fresh() |> Igniter.compose_task(Mix.Tasks.Brando.Install, ["--yes" | options])
-  def installed(options), do: options |> install() |> tap(&([] = &1.issues)) |> IgniterCase.apply_and_reload()
+  # install/1, installed/1 and generated/2 run once per VM for their arguments
+  # (IgniterCase.shared_task/3)
+  def install(options), do: IgniterCase.shared_task(fresh(), Mix.Tasks.Brando.Install, ["--yes" | options])
+
+  def installed(options),
+    do:
+      IgniterCase.shared({__MODULE__, :installed, options}, fn ->
+        options |> install() |> tap(&([] = &1.issues)) |> IgniterCase.apply_and_reload()
+      end)
+
   def generate(igniter, options), do: Igniter.compose_task(igniter, Mix.Tasks.Brando.Gen.Site, options)
+  def generated(igniter, options), do: IgniterCase.shared_task(igniter, Mix.Tasks.Brando.Gen.Site, options)
 
   def config(igniter, file \\ "config/brando.exs"), do: IgniterCase.source(igniter, file)
 

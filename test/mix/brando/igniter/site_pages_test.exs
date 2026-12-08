@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.SitePagesTest do
   # What mix brando.gen.site does to an application's error pages, lockdown
   # page, live preview, robots.txt and icons.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.Site,

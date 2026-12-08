@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.Migrate55Test do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:swoosh)
   use ExUnit.Case, async: false
 
   import Igniter.Test

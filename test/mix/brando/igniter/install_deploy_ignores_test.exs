@@ -1,8 +1,10 @@
 defmodule Mix.Brando.Igniter.InstallDeployIgnoresTest do
   # The ignore rules brando.install adds for a Florist deploy.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
-  import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, install: 2, notice?: 2]
+  import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, install: 2, planned: 0, notice?: 2]
 
   alias Brando.IgniterCase
   alias Mix.Brando.Install.Templates
@@ -13,7 +15,7 @@ defmodule Mix.Brando.Igniter.InstallDeployIgnoresTest do
   end
 
   test "the generated .gitignore covers what the Vite builds copy from public/ into priv/static" do
-    gitignore = install(project()) |> IgniterCase.source(".gitignore")
+    gitignore = planned() |> IgniterCase.source(".gitignore")
     dir = Path.join(System.tmp_dir!(), "brando-gitignore-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
@@ -72,7 +74,7 @@ defmodule Mix.Brando.Igniter.InstallDeployIgnoresTest do
     assert single =~ ~r{^/site_assets/$}m
     refute single =~ "/assets/sites/"
 
-    none = project() |> install() |> IgniterCase.source(".gitignore")
+    none = planned() |> IgniterCase.source(".gitignore")
     assert none =~ ~r{^/site_assets/$}m
     refute none =~ ~r{^/sites/$}m
     refute none =~ "/assets/sites/"
@@ -118,6 +120,6 @@ defmodule Mix.Brando.Igniter.InstallDeployIgnoresTest do
     assert notice?(igniter, ".gitignore has exceptions")
     assert notice?(igniter, "  /priv/static/")
 
-    refute install(project()) |> notice?(".gitignore has exceptions")
+    refute planned() |> notice?(".gitignore has exceptions")
   end
 end

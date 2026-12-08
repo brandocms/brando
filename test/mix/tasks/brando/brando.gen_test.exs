@@ -71,6 +71,7 @@ defmodule GeneratorStudio.Catalog.Reading do
 end
 
 defmodule Mix.Tasks.Brando.Gen.Test do
+  # Not async: compiles the GeneratorStudio context and its modules under fixed names
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase

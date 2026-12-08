@@ -31,6 +31,9 @@ defmodule Brando.IgniterCase.EncryptionSecret do
 
   def install(igniter), do: Igniter.compose_task(igniter, Install, ["--yes"])
 
+  # install(project()), run once per VM (IgniterCase.shared_task/3)
+  def planned, do: IgniterCase.shared_task(project(), Install, ["--yes"])
+
   def upgrade(igniter),
     do:
       Igniter.compose_task(igniter, Mix.Tasks.Brando.Upgrade, ["0.54.0", Application.spec(:brando, :vsn) |> to_string()])

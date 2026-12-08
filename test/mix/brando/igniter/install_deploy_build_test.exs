@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.InstallDeployBuildTest do
   # What brando.install adds to a Florist deploy's release build: the
   # Dockerfile and the .dockerignore.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, install: 2, notice?: 2]

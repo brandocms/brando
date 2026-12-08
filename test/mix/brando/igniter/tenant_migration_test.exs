@@ -1,4 +1,5 @@
 defmodule Mix.Brando.Igniter.TenantMigrationTest do
+  # Not async: sets Mix.shell/1
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase

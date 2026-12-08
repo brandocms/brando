@@ -25,4 +25,7 @@ defmodule Brando.IgniterCase.Install do
   end
 
   def install(igniter, args \\ []), do: Igniter.compose_task(igniter, Install, args)
+
+  # install(project(), args), run once per VM (IgniterCase.shared_task/3)
+  def planned(args \\ []), do: IgniterCase.shared_task(project(), Install, args)
 end

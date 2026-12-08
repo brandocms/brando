@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.InstallHostsOptionsTest do
   # The hosts brando.install serves and trusts, from its options or its
   # questions.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallHosts, only: [project: 0, project: 1, install: 2, check_origin: 1, host: 2]

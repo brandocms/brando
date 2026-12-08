@@ -84,6 +84,52 @@ defmodule Brando.IgniterCase do
     include_files(igniter, files)
   end
 
+  @doc """
+  `Igniter.compose_task/3` on a project with no changes yet, run once per VM
+  for the same files, assigns, task and arguments: every caller gets the same
+  result.
+
+  An Igniter is plain data, so a test that goes on to change the result
+  changes its own copy. For a task whose result is all a test reads: not for
+  one whose Mix shell messages a test asserts, nor for one a test compares
+  with another run of the same task, nor for one in a test that changes what
+  else the task reads (the environment variables of the toolchain check).
+  """
+  def shared_task(igniter, task, argv) do
+    if changed?(igniter), do: raise(ArgumentError, "shared_task/3 runs a task on a project with no changes yet")
+
+    # Not :igniter_exs, read from the files' .igniter.exs: its regexes hold a
+    # reference of their own each time
+    assigns = Map.delete(igniter.assigns, :igniter_exs)
+
+    shared({task, argv, assigns, Map.keys(igniter.rewrite.sources)}, fn ->
+      Igniter.compose_task(igniter, task, argv)
+    end)
+  end
+
+  @doc """
+  `fun`'s result, computed once per VM for `key`.
+
+  For synchronous modules and `setup_all`: two processes that miss at the
+  same moment would both run `fun`, and the second would replace the first's
+  term.
+  """
+  def shared(key, fun) do
+    key = {__MODULE__, :crypto.hash(:sha256, :erlang.term_to_binary(key, [:deterministic]))}
+
+    case :persistent_term.get(key, nil) do
+      nil -> tap(fun.(), &:persistent_term.put(key, &1))
+      result -> result
+    end
+  end
+
+  # The files describe a project only until a task changes it
+  defp changed?(igniter) do
+    [igniter.issues, igniter.warnings, igniter.notices, igniter.tasks, igniter.rms, igniter.mkdirs] !=
+      [[], [], [], [], [], []] or
+      igniter.moves != %{} or Enum.any?(Rewrite.sources(igniter.rewrite), &Rewrite.Source.updated?/1)
+  end
+
   def source(igniter, path) do
     igniter.rewrite |> Rewrite.source!(path) |> Rewrite.Source.get(:content)
   end
@@ -122,8 +168,21 @@ defmodule Brando.IgniterCase do
   # template named `.ex` does not parse.
   defp include_files(igniter, files) do
     files
-    |> Map.keys()
-    |> Enum.reject(&String.starts_with?(&1, "priv/templates/"))
-    |> Enum.reduce(igniter, &Igniter.include_existing_file(&2, &1))
+    |> Enum.reject(fn {path, _contents} -> String.starts_with?(path, "priv/templates/") end)
+    |> Enum.reduce(igniter, &include_file(&2, &1))
+  end
+
+  # What `Igniter.include_existing_file/2` does in test mode, less its
+  # `Igniter.exists?/2` check: that always passes for a path of the test files,
+  # and it scans every source with path operations, which made including a
+  # whole project quadratic in its files.
+  defp include_file(igniter, {path, contents}) do
+    if Rewrite.has_source?(igniter.rewrite, path) do
+      igniter
+    else
+      handler = if Path.extname(path) in Rewrite.Source.Ex.extensions(), do: Rewrite.Source.Ex, else: Rewrite.Source
+      source = contents |> handler.from_string(path: path) |> Map.put(:from, :file)
+      %{igniter | rewrite: Rewrite.put!(igniter.rewrite, source)}
+    end
   end
 end
