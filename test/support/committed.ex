@@ -1,13 +1,19 @@
 defmodule Brando.Test.Committed do
   @moduledoc """
   Gives synchronous multi-connection tests a private PostgreSQL database.
-  Migrate a template once in `setup_all`, then start a fresh copy for each
-  test. The main repo stays in manual sandbox mode throughout.
+  `template/0` in `setup_all` gives the run's migrated template, then
+  `start/1` a fresh copy of it for each test. The main repo stays in manual
+  sandbox mode throughout.
+
+  Dropping a database waits for a PostgreSQL checkpoint, seconds each on a
+  busy server, so the template is migrated once per run and every database
+  is dropped when the run ends, all at once: concurrent drops share their
+  checkpoints.
   """
 
   alias Brando.Test.Support
   alias Ecto.Adapters.Postgres
-  import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, stop_supervised!: 1]
+  import ExUnit.Callbacks, only: [start_supervised!: 1, stop_supervised!: 1]
 
   defmodule Repo do
     @moduledoc false
@@ -16,11 +22,18 @@ defmodule Brando.Test.Committed do
   end
 
   def template do
-    config = create_database!([])
-    start_supervised!({Repo, config})
-    Brando.MigrationTemplates.migrate(Application.app_dir(:brando, "priv/repo/migrations"), :up, Repo)
-    stop_supervised!(Repo)
-    %{template: config[:database]}
+    case :persistent_term.get({__MODULE__, :template}, nil) do
+      nil ->
+        config = create_database!([])
+        start_supervised!({Repo, config})
+        Brando.MigrationTemplates.migrate(Application.app_dir(:brando, "priv/repo/migrations"), :up, Repo)
+        stop_supervised!(Repo)
+        :persistent_term.put({__MODULE__, :template}, config[:database])
+        %{template: config[:database]}
+
+      template ->
+        %{template: template}
+    end
   end
 
   def start(template) do
@@ -50,7 +63,27 @@ defmodule Brando.Test.Committed do
     # Creating and dropping databases can wait for a PostgreSQL checkpoint.
     storage = Keyword.put(config, :timeout, :timer.minutes(2))
     :ok = Postgres.storage_up(Keyword.merge(storage, opts))
-    on_exit(fn -> :ok = Postgres.storage_down(Keyword.put(storage, :force_drop, true)) end)
+    drop_after_run(storage)
     config
+  end
+
+  defp drop_after_run(storage) do
+    case Agent.start(fn -> [] end, name: __MODULE__.Dropped) do
+      {:ok, _} -> ExUnit.after_suite(fn _result -> drop_all() end)
+      {:error, {:already_started, _}} -> :ok
+    end
+
+    Agent.update(__MODULE__.Dropped, &[Keyword.put(storage, :force_drop, true) | &1])
+  end
+
+  # Also after each run of `--repeat-until-failure`, which then migrates a
+  # new template
+  defp drop_all do
+    :persistent_term.erase({__MODULE__, :template})
+
+    __MODULE__.Dropped
+    |> Agent.get_and_update(&{&1, []})
+    |> Task.async_stream(&(:ok = Postgres.storage_down(&1)), timeout: :infinity, max_concurrency: 100)
+    |> Stream.run()
   end
 end
