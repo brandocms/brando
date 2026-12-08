@@ -14,6 +14,12 @@ defmodule Brando.Test.Database do
   database comments identify the kind of fixture, the database OID and its
   name, so copying or renaming a database does not authorize resetting it.
 
+  Those databases run with `synchronous_commit` off, a setting of the
+  database, so every connection to it has it, `pg_dump` and `psql` included:
+  a commit does not wait for the disk, which on some machines takes 10 ms. A
+  server crash can lose the last commits, never corrupt the database, and
+  every run empties and seeds it.
+
   Several sessions share a machine's Postgres, and two runs in one checkout
   share its database. Each run holds an advisory lock on the database,
   shared, until it ends; the reset takes it exclusive first, and needs no
@@ -66,7 +72,7 @@ defmodule Brando.Test.Database do
             )
 
           query!(conn, statement, [])
-          :ok
+          commit_without_flush!(conn, name)
 
         {:error, :already_up} when kind == :unit ->
           require_fixture!(conn, kind, name)
@@ -79,6 +85,8 @@ defmodule Brando.Test.Database do
     end
   end
 
+  # Raises unless the database is a provisioned fixture of `kind`, then turns
+  # its synchronous_commit off, for a database provisioned before that was
   @doc false
   def require_fixture!(conn, kind, name \\ nil) when kind in [:unit, :upgrade] do
     [[database, marked?]] =
@@ -96,7 +104,25 @@ defmodule Brando.Test.Database do
               "Run `scripts/worktree-setup my_new_slug` with an unused slug, then export the environment it prints."
     end
 
-    :ok
+    commit_without_flush!(conn, database)
+  end
+
+  # For later sessions: one already connected keeps its setting
+  defp commit_without_flush!(conn, name) do
+    [[statement]] =
+      query!(conn, "SELECT pg_catalog.format('ALTER DATABASE %I SET synchronous_commit = off', $1::text)", [name])
+
+    case Postgrex.query(conn, statement, []) do
+      {:ok, _} ->
+        :ok
+
+      {:error, %Postgrex.Error{postgres: %{code: :insufficient_privilege}}} ->
+        IO.puts(
+          :stderr,
+          "Test database #{name}: synchronous_commit not turned off (only its owner may), " <>
+            "so every committed write waits for the disk"
+        )
+    end
   end
 
   @doc """

@@ -21,6 +21,36 @@ defmodule Brando.Test.DatabaseTest do
       assert %{rows: [[25, true]]} =
                Postgrex.query!(conn, "SELECT value, to_regnamespace('retained') IS NOT NULL FROM sentinel", [])
     end)
+
+    assert synchronous_commit_setting(config) == nil
+  end
+
+  test "a provisioned database of either kind has synchronous_commit off on every new connection" do
+    for kind <- [:unit, :upgrade] do
+      config = isolated_database()
+      :ok = Database.provision!(config, kind)
+      on_exit(fn -> drop(config) end)
+
+      assert synchronous_commit_setting(config) == "off"
+      assert synchronous_commit(config) == "off"
+    end
+  end
+
+  test "an existing provisioned database gets synchronous_commit off when a run checks it" do
+    config = isolated_database()
+    :ok = Database.provision!(config)
+    on_exit(fn -> drop(config) end)
+
+    with_connection(config, fn conn ->
+      Postgrex.query!(conn, ~s(ALTER DATABASE "#{config[:database]}" RESET synchronous_commit), [])
+    end)
+
+    assert synchronous_commit_setting(config) == nil
+
+    # As start_repo!/0 does, connected to the database itself
+    with_connection(config, fn conn -> assert :ok = Database.require_fixture!(conn, :unit) end)
+
+    assert synchronous_commit(config) == "off"
   end
 
   test "a newly provisioned database is recognized on later connections only for its fixture kind" do
@@ -91,6 +121,36 @@ defmodule Brando.Test.DatabaseTest do
   end
 
   defp drop(config), do: Ecto.Adapters.Postgres.storage_down(config)
+
+  # The database's own setting, not a role's or the server's
+  defp synchronous_commit_setting(config) do
+    with_connection(config, fn conn ->
+      %{rows: rows} =
+        Postgrex.query!(
+          conn,
+          """
+          SELECT substring(setting FROM '^synchronous_commit=(.*)$')
+          FROM pg_db_role_setting
+          JOIN pg_database ON pg_database.oid = setdatabase
+          CROSS JOIN unnest(setconfig) AS setting
+          WHERE datname = current_database() AND setrole = 0 AND setting LIKE 'synchronous\\_commit=%'
+          """,
+          []
+        )
+
+      case rows do
+        [[value]] -> value
+        [] -> nil
+      end
+    end)
+  end
+
+  defp synchronous_commit(config) do
+    with_connection(config, fn conn ->
+      %{rows: [[value]]} = Postgrex.query!(conn, "SHOW synchronous_commit", [])
+      value
+    end)
+  end
 
   test "an upgrade test's database is named after the test database, with a random suffix" do
     name = Database.upgrade_database("brando_test")
