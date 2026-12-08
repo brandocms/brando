@@ -1272,8 +1272,6 @@ defmodule BrandoAdmin.TranslationFormTest do
   # (`Brando.EditSession.take_version/3`). The form decides at mount, at a
   # reconnect and after its own save, never on a parent update (#3760).
   describe "one pending version for the form and its block fields" do
-    @text Brando.EditSessionEditors.text_path()
-
     def held_version(view),
       do: view |> render() |> form_params("#article_form_form") |> get_in(["translation_review", "version_id"])
 
