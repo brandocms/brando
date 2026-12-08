@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
   alias Brando.Authorization.Catalog
   alias Brando.Authorization.Membership
   alias Brando.Repo
+  alias Brando.SelectCreateTest.Card
   alias Brando.SelectCreateTest.Category
   alias BrandoAdmin.Components.Form.Input.MultiSelect
   alias BrandoAdmin.Components.Form.Input.Select
@@ -206,6 +207,39 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
       %Category{id: id} = Repo.get_by!(Category, title: "Inline")
       assert input_value(view, "category[parent_id]") == [to_string(id)]
       refute has_element?(view, ".inline-options")
+    end
+  end
+
+  describe "a form that does more than the default form" do
+    # The card's `:quick` form: rich-text `body`, a locked `code` in its
+    # rows, a required slug that is locked and derived from the title. The
+    # dialog saves as the regular form saves a new entry from it.
+
+    test "checks its rich text, which the default form does not", %{conn: conn, user: user} do
+      view = mount_host(conn, :select, user, form: {Card, :quick})
+      open_create(view, :select)
+      submit(view, :select, %{"title" => "Card", "body" => ~s{<p onclick="alert(1)">text</p>}})
+
+      assert Repo.all(Card) == []
+      assert dialog_open?(view, :select)
+      assert [_ | _] = view |> dialog_form(:select) |> Floki.find("[id$='_body-error'] .field-error")
+    end
+
+    test "a locked field in a row keeps its value", %{conn: conn, user: user} do
+      view = mount_host(conn, :select, user, form: {Card, :quick})
+      open_create(view, :select)
+      rows = %{"0" => %{"label" => "First", "code" => "replaced"}}
+      submit(view, :select, %{"title" => "Card", "rows" => rows})
+
+      assert [%Card{rows: [%{label: "First", code: "standard"}]}] = Repo.all(Card)
+    end
+
+    test "a required, locked slug is derived from its source", %{conn: conn, user: user} do
+      view = mount_host(conn, :select, user, form: {Card, :quick})
+      open_create(view, :select)
+      submit(view, :select, %{"title" => "Fresh Card", "slug" => "typed"})
+
+      assert [%Card{slug: "fresh-card"}] = Repo.all(Card)
     end
   end
 

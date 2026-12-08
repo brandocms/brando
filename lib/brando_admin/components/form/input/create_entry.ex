@@ -134,9 +134,10 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
   defp entry_params(socket, params), do: Map.get(params, socket.assigns.create_form_key) || %{}
 
-  # As the regular form casts a new entry: in the editor's content language,
-  # with its default params, and a field the form locks for the editor keeps
-  # the value Brando gives it.
+  # As the regular form casts and saves a new entry: in the editor's content
+  # language, with its default params; a field the form locks for the editor,
+  # in a row too, keeps the value Brando gives it, and a locked slug left
+  # empty is derived from its source; the form's rich text is checked.
   defp changeset(%{assigns: %{module: module, select_form: form, current_user: user}}, params, superuser?) do
     entry = Form.prepare_empty_entry(module, user)
     default_params = Brando.Utils.stringify_keys(form.default_params || %{})
@@ -145,9 +146,23 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
     locked =
       {LockedFields.server_values(defaults, module, form, superuser?, entry), LockedFields.defaults(module, form, false)}
 
-    params = LockedFields.lock(params, module, form, superuser?, locked, entry)
+    params =
+      params
+      |> LockedFields.lock_row_params(module, form, superuser?, entry)
+      |> LockedFields.lock(module, form, superuser?, locked, entry)
+      |> then(&Map.merge(default_params, &1))
 
-    module.changeset(entry, Map.merge(default_params, params), user)
+    changeset = module.changeset(entry, params, user)
+
+    changeset =
+      case LockedFields.derive_slugs(params, changeset, module, form, superuser?) do
+        ^params -> changeset
+        params -> module.changeset(entry, params, user)
+      end
+
+    changeset
+    |> Brando.RichText.validate_form(form)
+    |> LockedFields.lock_rows(module, form, superuser?)
   end
 
   @doc """

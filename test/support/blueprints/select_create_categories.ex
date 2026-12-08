@@ -60,6 +60,93 @@ defmodule Brando.SelectCreateTest.Category do
   end
 end
 
+# Cards a category's select creates with the `:quick` form, which does more
+# than the default one (Input.CreateEntryTest): its `body` is rich text, a
+# row's `code` is locked, and its required slug is locked and derived from
+# the title.
+defmodule Brando.SelectCreateTest.Card do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "SelectCreateTest",
+    schema: "Card",
+    singular: "card",
+    plural: "cards",
+    gettext_module: Brando.Gettext
+
+  table "select_create_cards"
+
+  trait :timestamped
+
+  identifier "{{ entry.title }}"
+  persist_identifier false
+
+  attributes do
+    attribute :title, :string, required: true
+    attribute :slug, :slug, required: true
+    attribute :body, :text
+  end
+
+  relations do
+    relation :rows, :embeds_many, module: Brando.SelectCreateTest.CardRow, on_replace: :delete
+  end
+
+  forms do
+    form do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+          input :body, :text
+        end
+      end
+    end
+
+    form :quick do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title, readonly: true
+          input :body, :rich_text
+
+          inputs_for :rows do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+            input :code, :text, readonly: true, default: "standard"
+          end
+        end
+      end
+    end
+  end
+end
+
+defmodule Brando.SelectCreateTest.CardRow do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "SelectCreateTest",
+    schema: "CardRow",
+    singular: "card_row",
+    plural: "card_rows",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+
+  trait :ensure_uid
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :uid, :string
+    attribute :label, :string
+    attribute :code, :string
+  end
+end
+
 defmodule Brando.SelectCreateTest do
   @moduledoc false
   use BrandoAdmin, :context
@@ -67,6 +154,7 @@ defmodule Brando.SelectCreateTest do
 
   import Ecto.Query
 
+  alias Brando.SelectCreateTest.Card
   alias Brando.SelectCreateTest.Category
 
   query :single, Category, do: fn query -> from(q in query) end
@@ -77,4 +165,5 @@ defmodule Brando.SelectCreateTest do
   end
 
   mutation :create, Category
+  mutation :create, Card
 end
