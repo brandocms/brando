@@ -1,5 +1,7 @@
 defmodule Brando.Blueprint.MigrationsTest do
-  use ExUnit.Case, async: true
+  # Not async: purges and deletes Brando.MigrationTest.Property and .Profile
+  # from the node, which another test may be loading or calling.
+  use ExUnit.Case, async: false
 
   alias Brando.Blueprint.DatabaseIdentifier
   alias Brando.Blueprint.Migrations
