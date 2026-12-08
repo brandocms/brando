@@ -32,7 +32,7 @@ defmodule Brando.Test.GatedSuites do
         :ok
 
       suites ->
-        pattern = ~r/^(#{Enum.map_join(suites, "|", &Regex.escape(Path.expand(&1)))})\//
+        pattern = ~r/^#{Regex.escape(File.cwd!())}\/(#{Enum.map_join(suites, "|", &Regex.escape/1)})\//
         :persistent_term.put(__MODULE__, %{suites: suites, pattern: pattern})
 
         ExUnit.configure(
