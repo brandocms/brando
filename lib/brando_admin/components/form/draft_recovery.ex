@@ -139,6 +139,21 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             </div>
           </div>
 
+          <div :if={@state.unavailable != []} class="draft-error" role="status" data-testid="draft-unavailable-assets">
+            <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
+            <div>
+              <h3>{gettext("Some media is no longer available")}</h3>
+              <p>
+                {gettext(
+                  "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
+                )}
+              </p>
+              <ul>
+                <li :for={{field, label} <- @state.unavailable} data-field={field}>{label}</li>
+              </ul>
+            </div>
+          </div>
+
           <div :if={@state.selected} class="draft-selected-content">
             <div class="draft-preview-heading">
               <div>

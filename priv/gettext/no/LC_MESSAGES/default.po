@@ -12674,6 +12674,7 @@ msgstr "Metabeskrivelse"
 msgid "Meta description length"
 msgstr "Lengde på metabeskrivelse"
 
+#: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/meta_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Meta image"
@@ -20431,6 +20432,11 @@ msgstr "Noen bilder kunne ikke beskrives"
 msgid "Some images could not be recreated"
 msgstr "Noen bilder kunne ikke lages på nytt"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Some media is no longer available"
+msgstr "Noen mediefiler er ikke lenger tilgjengelige"
+
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
@@ -21672,6 +21678,11 @@ msgstr "Kopien ligger i biblioteket. Skjemaet kunne ikke legge den i feltet den 
 #, elixir-autogen, elixir-format
 msgid "The copy is loaded into the editor. Nothing changes here until you save it."
 msgstr "Kopien hentes inn i redigeringen. Ingenting endres her før du lagrer den."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
+msgstr "Kopien peker disse feltene til et bilde, en fil eller en video som ligger i papirkurven eller er slettet. De beholder mediene fra den lagrede oppføringen; resten av kopien ble gjenopprettet."
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format

@@ -1,6 +1,7 @@
 defmodule BrandoAdmin.Components.Form.Drafts do
   @moduledoc "Recovery capture coordination. It never uses the save/preview accumulators or ships focus."
   use Brando.Tracing.Decorator
+  use Gettext, backend: Brando.Gettext
 
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3, send_update: 2, send_update_after: 3]
@@ -68,6 +69,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compatible?: false,
         preview: [],
         issues: [],
+        unavailable: [],
         save_generation: nil,
         status: :ready,
         saved_at: nil
@@ -619,6 +621,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         candidates: candidates(socket, identity, checksum, compact: true),
         selected: nil,
         issues: [],
+        unavailable: [],
         error: nil,
         open?: false,
         status: :ready,
@@ -686,6 +689,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
             open?: true,
             error: nil,
             issues: [],
+            unavailable: [],
             compatible?: false,
             preview:
               DraftPreview.comparisons(saved_payload, selected.payload,
@@ -708,6 +712,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     })
   end
 
+  @doc """
+  The fields a restored copy pointed at an image, file or video that is in
+  the trash or gone (`put_restored_assets` in the form), by their labels:
+  the recovery panel stays open and names them.
+  """
+  def unavailable_assets(socket, []), do: socket
+
+  def unavailable_assets(%{assigns: %{draft: %{} = draft} = assigns} = socket, fields) do
+    labels = Brando.Translations.Labels.field_labels(assigns.schema, assigns.form_blueprint)
+    unavailable = for field <- Enum.sort(fields), do: {field, asset_label(labels, field)}
+    put_draft(socket, %{draft | unavailable: unavailable, open?: true})
+  end
+
+  def unavailable_assets(socket, _fields), do: socket
+
+  # The Meta drawer's image is not in the Blueprint's form
+  defp asset_label(_labels, :meta_image), do: gettext("Meta image")
+  defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || Phoenix.Naming.humanize(field)
+
   def discard(socket, id) do
     draft = socket.assigns.draft
     Drafts.discard(draft.identity, id)
@@ -718,7 +741,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         selected: nil,
         open?: false,
         error: nil,
-        issues: []
+        issues: [],
+        unavailable: []
     })
   end
 
@@ -757,7 +781,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
                capture: nil,
                base_fingerprint: Drafts.fingerprint(entry),
                error: nil,
-               issues: issues
+               issues: issues,
+               unavailable: []
            }), cs}
 
         {:review, reason, issues} ->
