@@ -2,7 +2,10 @@ defmodule Brando.MCP.WatchTest do
   # Following a connection's calls (Brando.MCP.Watch): what a real call over
   # the endpoint tells the connection's topic and Activity, and where the
   # live page's link reaches the client.
-  use Brando.LiveCase, async: true
+  # Grouped with the other callers of setup_fetcher/0, which clears the node's
+  # MCP client document cache and rate limits, and switches on the one MCP
+  # setting row they share.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]
