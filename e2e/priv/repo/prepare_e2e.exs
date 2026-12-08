@@ -21,6 +21,9 @@ if opts[:reset] do
     |> Keyword.drop([:name, :pool, :pool_size, :url])
     |> Postgrex.start_link()
 
+  database = E2eProject.Repo.config()[:database]
+  stop_server = "stop the E2E server on it (scripts/server.sh stop) and try again"
+
   # Another session would block the reset on its locks, or keep using tables
   # that are gone: refuse, as dropping the database did
   %{rows: [[others]]} =
@@ -34,52 +37,72 @@ if opts[:reset] do
       []
     )
 
-  if others > 0 do
-    Mix.raise("""
-    #{others} other session(s) use #{E2eProject.Repo.config()[:database]}: \
-    stop the E2E server on it (scripts/server.sh stop) and try again\
-    """)
+  if others > 0, do: Mix.raise("#{others} other session(s) use #{database}: #{stop_server}")
+
+  # A session that connects after that count and holds a lock would make a
+  # drop wait for it without end: give up instead
+  Postgrex.query!(conn, "SET lock_timeout = '15s'", [])
+
+  # The other schemas go one statement each. In one transaction with `public`
+  # they could hold more locks than the server has room for (about 17 per
+  # table, against 64 per allowed connection).
+  %{rows: other_schemas} =
+    Postgrex.query!(
+      conn,
+      """
+      SELECT format('DROP SCHEMA %I CASCADE', nspname) FROM pg_namespace
+      WHERE nspname NOT IN ('public', 'information_schema') AND nspname NOT LIKE 'pg\\_%'
+      """,
+      []
+    )
+
+  # `public` is dropped and made again in one transaction, so an interrupted
+  # reset never leaves the database without it
+  replace_public = """
+  DO $$
+  DECLARE
+    old pg_namespace%ROWTYPE;
+    comment text := obj_description('public'::regnamespace, 'pg_namespace');
+    statement text;
+  BEGIN
+    SELECT * INTO old FROM pg_namespace WHERE nspname = 'public';
+
+    DROP SCHEMA public CASCADE;
+    EXECUTE format('CREATE SCHEMA public AUTHORIZATION %I', pg_get_userbyid(old.nspowner));
+    EXECUTE format('COMMENT ON SCHEMA public IS %L', comment);
+
+    FOR statement IN
+      SELECT format(
+        'GRANT %s ON SCHEMA public TO %s%s',
+        privilege_type,
+        CASE grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(grantee)) END,
+        CASE WHEN is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+      )
+      FROM aclexplode(old.nspacl)
+      WHERE grantee <> old.nspowner
+    LOOP
+      EXECUTE statement;
+    END LOOP;
+
+    PERFORM lo_unlink(oid) FROM pg_largeobject_metadata;
+  END $$
+  """
+
+  try do
+    for [statement] <- other_schemas ++ [[replace_public]],
+        do: Postgrex.query!(conn, statement, [], timeout: :infinity)
+  rescue
+    error in Postgrex.Error ->
+      case error do
+        %{postgres: %{code: :lock_not_available}} ->
+          Mix.raise(
+            "A session that connected during the reset holds a lock in #{database}: #{stop_server}"
+          )
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
   end
-
-  Postgrex.query!(
-    conn,
-    """
-    DO $$
-    DECLARE
-      old pg_namespace%ROWTYPE;
-      comment text := obj_description('public'::regnamespace, 'pg_namespace');
-      statement text;
-    BEGIN
-      SELECT * INTO old FROM pg_namespace WHERE nspname = 'public';
-
-      FOR statement IN
-        SELECT format('DROP SCHEMA %I CASCADE', nspname) FROM pg_namespace
-        WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%'
-      LOOP
-        EXECUTE statement;
-      END LOOP;
-
-      EXECUTE format('CREATE SCHEMA public AUTHORIZATION %I', pg_get_userbyid(old.nspowner));
-      EXECUTE format('COMMENT ON SCHEMA public IS %L', comment);
-
-      FOR statement IN
-        SELECT format(
-          'GRANT %s ON SCHEMA public TO %s',
-          privilege_type,
-          CASE grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(grantee)) END
-        )
-        FROM aclexplode(old.nspacl)
-        WHERE grantee <> old.nspowner
-      LOOP
-        EXECUTE statement;
-      END LOOP;
-
-      PERFORM lo_unlink(oid) FROM pg_largeobject_metadata;
-    END $$
-    """,
-    [],
-    timeout: :infinity
-  )
 
   GenServer.stop(conn)
 end
