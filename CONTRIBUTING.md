@@ -22,20 +22,26 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
    (`test/brando/migrations`) take about two fifths of the suite's time and
    test code most changes do not touch. Run them when you change:
 
-   - `lib/mix/**` (installers, generators, upgrade tasks),
+   - `lib/mix/**` (installers, generators, upgrade tasks, `brando.doctor`),
      `priv/templates/**` (what generators write, the upgrade migration
      templates) or `priv/repo/**` (the test schema and seeds),
    - the Blueprint DSL (`lib/brando/blueprint.ex`, `lib/brando/blueprint/**`),
-   - the migration helpers the upgrade templates call
-     (`lib/brando/migration/**` and the others listed in the script below),
-   - the suites themselves, `test/support/**`, `test/fixtures/**` or
-     `test/test_helper.exs`,
+     the Doctor checks (`lib/brando/doctor/**`), or the migration helpers the
+     upgrade templates call (`lib/brando/migration/**` and the others the
+     script lists),
+   - the suites themselves, `test/test_helper.exs`, `test/fixtures/**`, or a
+     file in `test/support` that defines a module they use,
    - `mix.exs`, `mix.lock`, `config/**`, or remove a guide.
+
+   The list is what they are written to test. They also run much of the
+   content and site code through the upgrades; a change there is covered by
+   its own tests, and by these suites on `main` after the merge. Run them
+   anyway when you change how a replayed migration's code behaves.
 
    `.github/scripts/gated-suites-needed.sh` is the full list, with the
    reason for each entry; CI decides with it. Run them with
    `scripts/test-partitions --gated`, or by naming their paths:
-   `mix test test/mix/brando/igniter/install_test.exs`. A file or directory
+   `mix test test/mix/brando/igniter/agent_files_test.exs`. A file or directory
    inside either suite runs without extra flags.
 
    Everything at once: `scripts/test-partitions --all`, or

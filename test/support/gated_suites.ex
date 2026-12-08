@@ -6,7 +6,7 @@ defmodule Brando.Test.GatedSuites do
   They take about two fifths of the suite's time and test code most changes do
   not touch, so a plain `mix test` skips them. A run includes a suite when its
   command line names a file or directory inside it
-  (`mix test test/mix/brando/igniter/install_test.exs`), and both with
+  (`mix test test/mix/brando/igniter/agent_files_test.exs`), and both with
   `mix test --include gated`. `scripts/test-partitions` names the files of
   each partition, so its `--all` and `--gated` runs include them the same way.
   CI runs them when a pull request changes what they test
