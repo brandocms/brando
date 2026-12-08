@@ -76,7 +76,27 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
 
   defp input(view, set, key, field) do
     index = set.vars |> Enum.sort_by(& &1.sequence) |> Enum.find_index(&(&1.key == key))
-    view |> element(~s(#{form_id(set)} [name="global_set[vars][#{index}][#{field}]"]:not([type=checkbox][value=false]))) |> render()
+    name = "global_set[vars][#{index}][#{field}]"
+
+    view
+    |> element(form_id(set))
+    |> render()
+    |> Floki.parse_fragment!()
+    |> Floki.find(~s|[name="#{name}"]|)
+    |> Floki.raw_html()
+  end
+
+  # A date picker's input is the browser's own (`phx-update="ignore"`): its
+  # hook takes the value the server renders from the wrapper's `data-value`
+  defp picker_value(view, set, key, picker) do
+    index = set.vars |> Enum.sort_by(& &1.sequence) |> Enum.find_index(&(&1.key == key))
+
+    view
+    |> element("[id$='_vars_#{index}_value-#{picker}']")
+    |> render()
+    |> Floki.parse_fragment!()
+    |> Floki.attribute("data-value")
+    |> List.first()
   end
 
   defp render_var_ids(view, set) do
@@ -101,15 +121,19 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
     assert input(view, set, "open", "value_boolean") =~ "checked"
     assert input(view, set, "accent", "value") =~ ~s(value="#ff0000")
     assert input(view, set, "size", "value") =~ ~s(value="large")
-    assert input(view, set, "opens_on", "value") =~ ~s(value="2026-12-24")
-    assert input(view, set, "starts_at", "value") =~ "2026-12-24T18:30:00"
+    assert picker_value(view, set, "opens_on", "datepicker") =~ "2026-12-24"
+    assert picker_value(view, set, "starts_at", "datetimepicker") =~ "2026-12-24T18:30:00"
     assert input(view, set, "hero", "image_id") =~ ~s(value="#{image.id}")
 
     # The variables are the same components, once each
     assert render_var_ids(view, set) == ids
 
-    # The save sends what the form shows
-    view |> form(form_id(set)) |> render_submit()
+    # The save sends what the form shows. The date pickers' inputs are the
+    # browser's, which holds the picked values; the test's copy of the page
+    # keeps them as first rendered.
+    %{"global_set" => %{"vars" => vars}} = typed(set, image)
+    pickers = Map.filter(vars, fn {_index, row} -> row["value"] in ["2026-12-24", "2026-12-24T18:30:00Z"] end)
+    view |> form(form_id(set)) |> render_submit(%{"global_set" => %{"vars" => pickers}})
 
     saved = GlobalSet |> Repo.get!(set.id) |> Repo.preload(:vars) |> Map.fetch!(:vars) |> Map.new(&{&1.key, &1})
     assert saved["tagline"].value == "Typed tagline"
