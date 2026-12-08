@@ -1215,6 +1215,11 @@ msgstr "%{selected} av %{total} valgt"
 
 #: lib/brando_admin/components/form/input/create_entry.ex
 #, elixir-autogen, elixir-format
+msgid "%{singular} could not be created. Nothing was saved."
+msgstr "%{singular} kunne ikke opprettes. Ingenting ble lagret."
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
 msgid "%{singular} created"
 msgstr "%{singular} opprettet"
 

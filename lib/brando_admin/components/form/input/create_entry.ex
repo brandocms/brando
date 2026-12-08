@@ -17,6 +17,8 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
   import Phoenix.LiveView, only: [push_event: 3]
 
+  require Logger
+
   alias Brando.Authorization.Boundary
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form
@@ -88,7 +90,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
   @doc """
   Creates the entry from the submitted form. `{:ok, entry, socket}` closes
   the dialog (`notify_created/2` tells the editor); `{:error, socket}` keeps it open, with the errors on its fields
-  or, when the context refuses the editor, the permission notice sent.
+  or, when the context refuses the editor or answers another error, a notice sent.
   """
   def save(%{assigns: %{creating: true}} = socket, params) do
     %{module: module, singular: singular, current_user: user} = socket.assigns
@@ -107,6 +109,15 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
       {:error, :forbidden} ->
         send(self(), {:toast, gettext("You do not have permission for this action.")})
+        {:error, socket}
+
+      {:error, reason} ->
+        Logger.error("Creating #{inspect(module)} from a select failed: #{inspect(reason)}")
+
+        message =
+          gettext("%{singular} could not be created. Nothing was saved.", singular: capitalized_singular(socket))
+
+        send(self(), {:toast, message})
         {:error, socket}
     end
   end

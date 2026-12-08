@@ -88,7 +88,11 @@ defmodule Brando.SelectCreateTest.Card do
   end
 
   relations do
-    relation :rows, :embeds_many, module: Brando.SelectCreateTest.CardRow, on_replace: :delete
+    relation :rows, :embeds_many,
+      module: Brando.SelectCreateTest.CardRow,
+      on_replace: :delete,
+      sort_param: :sort_rows_ids,
+      drop_param: :drop_rows_ids
   end
 
   forms do
@@ -147,6 +151,38 @@ defmodule Brando.SelectCreateTest.CardRow do
   end
 end
 
+# Entries whose context answers an error that is neither a changeset nor a
+# refusal (Input.CreateEntryTest): nothing reaches its table.
+defmodule Brando.SelectCreateTest.Stub do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "SelectCreateTest",
+    schema: "Stub",
+    singular: "stub",
+    plural: "stubs",
+    gettext_module: Brando.Gettext
+
+  table "select_create_stubs"
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :title, :string
+  end
+
+  forms do
+    form do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+        end
+      end
+    end
+  end
+end
+
 defmodule Brando.SelectCreateTest do
   @moduledoc false
   use BrandoAdmin, :context
@@ -166,4 +202,6 @@ defmodule Brando.SelectCreateTest do
 
   mutation :create, Category
   mutation :create, Card
+
+  def create_stub(_changeset, _user), do: {:error, :unavailable}
 end

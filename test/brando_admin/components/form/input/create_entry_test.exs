@@ -16,6 +16,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
   alias Brando.Repo
   alias Brando.SelectCreateTest.Card
   alias Brando.SelectCreateTest.Category
+  alias Brando.SelectCreateTest.Stub
   alias BrandoAdmin.Components.Form.Input.MultiSelect
   alias BrandoAdmin.Components.Form.Input.Select
 
@@ -342,6 +343,21 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
         open_create(view, input)
         forms = view |> render() |> Floki.parse_fragment!() |> Floki.find("form[id^='create-'][id$='-modal-form']")
         assert [{"form", _, _}] = forms
+        assert dialog_open?(view, input)
+      end
+
+      test "another error from the context keeps the editor", %{conn: conn, user: user, input: input} do
+        view = mount_host(conn, input, user, form: {Stub, :default})
+        open_create(view, input)
+
+        assert ExUnit.CaptureLog.capture_log(fn -> submit(view, input, %{"title" => "Unavailable"}) end) =~
+                 ":unavailable"
+
+        assert_receive {:toast, message}
+
+        assert message ==
+                 Gettext.gettext(Brando.Gettext, "%{singular} could not be created. Nothing was saved.", singular: "Stub")
+
         assert dialog_open?(view, input)
       end
 

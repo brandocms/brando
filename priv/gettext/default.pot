@@ -1213,6 +1213,11 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/create_entry.ex
 #, elixir-autogen, elixir-format
+msgid "%{singular} could not be created. Nothing was saved."
+msgstr ""
+
+#: lib/brando_admin/components/form/input/create_entry.ex
+#, elixir-autogen, elixir-format
 msgid "%{singular} created"
 msgstr ""
 
