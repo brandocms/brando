@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
-  use Brando.LiveCase
+  # Not async: it registers sites with fixed keys in the tenant cache and sets
+  # the tenant settings, which are the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

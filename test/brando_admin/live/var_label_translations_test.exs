@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.VarLabelTranslationsTest do
   # A var's label is a language map. The module editor edits one label per
   # admin language, and saving keeps both.
-  use Brando.LiveCase
+  # Not async: it sets :admin_languages in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Content.Module
   alias Brando.Repo

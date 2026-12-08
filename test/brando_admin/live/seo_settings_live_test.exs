@@ -3,7 +3,8 @@ defmodule BrandoAdmin.SEOSettingsLiveTest do
   # preview, the fallback description in a page's meta tags, robots.txt and
   # redirects. This was most of e2e/playwright/tests/configuration/seo.spec.js.
   # Uploading the fallback image and the narrow layout stay in the browser.
-  use Brando.LiveCase
+  # Not async: saving the settings refreshes the SEO cache, which is the node's
+  use Brando.LiveCase, async: false
 
   import Phoenix.Component, only: [sigil_H: 2]
 

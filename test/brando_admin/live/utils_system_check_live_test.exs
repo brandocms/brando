@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.UtilsSystemCheckLiveTest do
-  use Brando.LiveCase
+  # Not async: it sets the video providers, the deploy and tenant settings and
+  # :media_path, and registers sites in the tenant cache, which are the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.DoctorFixtures.{Healthy, Warns}
 

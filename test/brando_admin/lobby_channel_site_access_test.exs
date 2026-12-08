@@ -2,7 +2,9 @@ defmodule BrandoAdmin.LobbyChannelSiteAccessTest do
   # Audit F24: in legacy authorization with several sites, a lobby channel
   # signed inside a site kept delivering that site's mutation toasts after the
   # user lost access to it.
-  use Brando.ConnCase
+  # Not async: it registers sites in the tenant cache, and joins the lobby,
+  # whose presence every test shares
+  use Brando.ConnCase, async: false
   import Phoenix.ChannelTest
 
   alias Brando.Authorization.{Realtime, Scope}

@@ -1,6 +1,8 @@
 defmodule BrandoAdmin.NavPublishTest do
   # The Publish button under the site switcher (`Brando.SSG.Publishing`):
   # who sees it, its states, its panel and its actions
+  # Not async: it registers sites in the tenant cache and sets :media_path,
+  # :sites_path and the SSG and tenant settings, which are the node's
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

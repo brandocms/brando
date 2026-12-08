@@ -3,7 +3,9 @@ defmodule BrandoAdmin.MenuConfigItemsAccessTest do
   # (`BrandoAdmin.Menu.config_item/3`) shows to those who may open its route:
   # the requirement its LiveView declares decides, and a LiveView that
   # declares none opens for no one.
-  use Brando.LiveCase
+  # Not async: it sets :admin_module in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Authorization.{Boundary, Migration, Scope}
   alias Brando.Factory

@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.Sites.SiteDeployTargetsLiveTest do
   # The Delivery section's allowed deploy targets on the Sites screen, which
   # only a superuser reaches
-  use Brando.LiveCase
+  # Not async: it registers sites in the tenant cache and sets the deploy
+  # settings, which are the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

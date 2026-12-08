@@ -3,7 +3,9 @@ defmodule BrandoAdmin.RevisionCancelledRestoreTest do
   # it is a revision restore (against a release apply moving values in the
   # same blocks, `Brando.Content.DefinitionRenamesConcurrencyTest`), the
   # drawer says so and activating it again restores it.
-  use Brando.LiveCase
+  # Not async: it puts a trigger on the pages table (DDL), which every test writing
+  # pages would meet
+  use Brando.LiveCase, async: false
 
   alias Brando.Pages.Page
 

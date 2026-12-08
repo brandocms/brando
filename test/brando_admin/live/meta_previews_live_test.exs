@@ -1,7 +1,8 @@
 defmodule BrandoAdmin.MetaPreviewsLiveTest do
   # The Previews tab in an entry's Meta drawer: cards that follow the form,
   # and the Markdown version read from the saved entry when the tab opens.
-  use Brando.LiveCase
+  # Not async: it refreshes the SEO and identity caches, which are the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Utils
 

@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.Forms.SubmissionsLiveTest do
-  use Brando.LiveCase
+  # Not async: it sets :mailer in the application environment, which every
+  # test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Forms
 

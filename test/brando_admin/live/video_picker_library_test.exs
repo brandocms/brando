@@ -3,7 +3,8 @@ defmodule BrandoAdmin.VideoPickerLibraryTest do
   "Add from <provider>" in the video picker: browse the provider's own library
   and add one of its videos, mounted in a real entry form.
   """
-  use Brando.LiveCase
+  # Not async: it sets Vimeo's configuration, which every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Videos.Uploaders.Vimeo
 

@@ -2,7 +2,9 @@ defmodule BrandoAdmin.TranslationAIFillTest do
   # Translate with AI on a synchronized translation's work list (#3749): the
   # model's texts fill the form as unsaved changes, for the editor to check
   # and save. The model is a stub.
-  use Brando.LiveCase
+  # Not async: it configures Brando.AI and Page's translation mode in the
+  # application environment, which every test reads
+  use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]

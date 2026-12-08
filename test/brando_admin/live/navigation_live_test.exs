@@ -5,7 +5,8 @@ defmodule BrandoAdmin.NavigationLiveTest do
   # server-rendered, and the site renders its menu from the navigation cache
   # with `Brando.HTML.menu/1`, which is what the checks below render.
   # Reordering by dragging stays in the browser.
-  use Brando.LiveCase
+  # Not async: saving a menu refreshes the navigation cache, which is the node's
+  use Brando.LiveCase, async: false
 
   import Phoenix.Component, only: [sigil_H: 2]
 

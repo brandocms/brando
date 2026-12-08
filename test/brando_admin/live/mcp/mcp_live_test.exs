@@ -2,7 +2,9 @@ defmodule BrandoAdmin.MCP.MCPLiveTest do
   # The admin side of connected AI tools: the switch and everyone's
   # connections under Configuration, the person's own Connected apps on the
   # security page, and what Activity shows.
-  use Brando.LiveCase
+  # Not async: it sets Brando.Figma and Brando.MCP's client metadata fetcher
+  # in the application environment, which every test reads
+  use Brando.LiveCase, async: false
 
   import Brando.MCPHelpers
   import Brando.Test.Support, only: [put_test_env: 2]
