@@ -19,6 +19,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Igniter.Project.Module, as: ProjectModule
     alias Igniter.Refactors.Rename
     alias Mix.Brando.Igniter.FloristConfig
+    alias Mix.Brando.Igniter.Source, as: IgniterSource
     alias Mix.Brando.Igniter.SourceUpgrade.BlueprintCatalogs
     alias Mix.Brando.Igniter.SourceUpgrade.Datasources
     alias Mix.Brando.Igniter.SourceUpgrade.NavigationItems
@@ -361,7 +362,7 @@ if Code.ensure_loaded?(Igniter) do
               end
             end
 
-          {:ok, Common.replace_code(zipper, new_datasource)}
+          {:ok, IgniterSource.replace_code(zipper, new_datasource)}
         end
       )
     end
@@ -381,7 +382,7 @@ if Code.ensure_loaded?(Igniter) do
               end
             end
 
-          {:ok, Common.replace_code(zipper, new_datasource)}
+          {:ok, IgniterSource.replace_code(zipper, new_datasource)}
         end
       )
     end
@@ -402,7 +403,7 @@ if Code.ensure_loaded?(Igniter) do
               end
             end
 
-          {:ok, Common.replace_code(zipper, new_datasource)}
+          {:ok, IgniterSource.replace_code(zipper, new_datasource)}
         end
       )
     end
@@ -694,7 +695,7 @@ if Code.ensure_loaded?(Igniter) do
     defp rewrite_json_ld_reference(zipper, name, reference) do
       case reference_target(reference) do
         {:ok, target} ->
-          Common.replace_code(zipper, json_ld_reference_field(name, target))
+          IgniterSource.replace_code(zipper, json_ld_reference_field(name, target))
 
         :error ->
           rename_call(zipper, :field)
@@ -742,7 +743,7 @@ if Code.ensure_loaded?(Igniter) do
           end
         end
 
-      Common.replace_code(zipper, replacement)
+      IgniterSource.replace_code(zipper, replacement)
     end
 
     defp access_key_ast(key) do
@@ -2299,7 +2300,7 @@ if Code.ensure_loaded?(Igniter) do
                 layout {unquote(module_arg), unquote(layout_template)}
               end
 
-            {:ok, Common.replace_code(zipper, new_code)}
+            {:ok, IgniterSource.replace_code(zipper, new_code)}
 
           _other ->
             {:ok, zipper}
@@ -2351,7 +2352,7 @@ if Code.ensure_loaded?(Igniter) do
     defp replace_view_template(zipper, view_module) do
       case Zipper.node(zipper) do
         {:view_template, _metadata, [template_arg]} ->
-          {:ok, Common.replace_code(zipper, view_template_code(view_module, template_arg))}
+          {:ok, IgniterSource.replace_code(zipper, view_template_code(view_module, template_arg))}
 
         _other ->
           {:ok, zipper}

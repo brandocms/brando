@@ -72,6 +72,30 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
+    @doc """
+    `Igniter.Code.Common.replace_code/2` for quoted code, laid out the same on every igniter.
+
+    From igniter 0.8.6, `replace_code/2` prints quoted code and parses it back,
+    then sets each node's line to 0 but leaves the parsed closing-bracket
+    lines, so the formatter puts a call's arguments one per line. This parses
+    the code here, where igniter leaves it alone, with closing lines at 0 too.
+    """
+    def replace_code(zipper, quoted) do
+      code =
+        quoted
+        |> Sourceror.to_string()
+        |> Sourceror.parse_string!()
+        |> Macro.prewalk(fn
+          {form, meta, args} when is_list(meta) ->
+            {form, Keyword.replace_lazy(meta, :closing, &Keyword.put(&1, :line, 0)), args}
+
+          other ->
+            other
+        end)
+
+      Common.replace_code(zipper, code)
+    end
+
     def ensure_call(igniter, module, name, arities, first_arg, code, options \\ []) do
       ProjectModule.find_and_update_module!(igniter, module, fn zipper ->
         case find_call(zipper, name, arities, first_arg) do

@@ -61,8 +61,8 @@ defmodule Mix.Tasks.Brando.Migrate54DatasourcesTest do
     igniter = migrate(@member)
     blueprint = source(igniter, @path)
 
-    assert blueprint =~ "datasource(:all) do\n      type(:list)"
-    assert blueprint =~ "datasource(:all) do\n      type(:selection)"
+    assert blueprint =~ "datasource :all do\n      type(:list)"
+    assert blueprint =~ "datasource :all do\n      type(:selection)"
     refute blueprint =~ "all_selection"
     refute Enum.any?(igniter.notices, &(&1 =~ "declared more than once"))
 
