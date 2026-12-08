@@ -1,4 +1,6 @@
 defmodule BrandoAdmin.EnvironmentControllerTest do
+  # Not async: its setup clears the tenant cache, which is the node's, and
+  # registers the site with the fixed key "acme"
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

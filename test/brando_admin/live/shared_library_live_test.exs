@@ -1,5 +1,6 @@
 defmodule BrandoAdmin.Content.SharedLibraryLiveTest do
-  # Not async: it registers sites in the tenant cache, which is the node's
+  # Not async: it registers sites in the tenant cache and clears
+  # SharedLibrary.Cache, which are the node's
   use Brando.LiveCase, async: false
 
   alias Brando.Content.SharedLibrary
