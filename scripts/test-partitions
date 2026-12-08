@@ -499,7 +499,7 @@ if [ "$by_paths" = false ] && [ "$suites" != default ]; then
       ran="$(printf '%s\n' "$result" | sed -nE 's#.*Result: ([0-9]+/)?([0-9]+) (passed|tests?).*#\2#p')"
       excluded="$(printf '%s\n' "$result" | sed -nE 's#.*, ([0-9]+) excluded.*#\1#p')"
       if [ "${ran:-0}" -eq 0 ] || { [ "$filtered" = false ] && [ "${excluded:-0}" -gt 0 ]; }; then
-        echo "test-partitions: $label $i/$partitions ran ${ran:-0} tests and excluded ${excluded:-0} of its $(wc -l < "$logs/files$i" | tr -d ' ') test files; a $suites run runs all of them" >&2
+        echo "test-partitions: $label $i/$partitions FAILED: its $(wc -l < "$logs/files$i" | tr -d ' ') test files ran ${ran:-0} tests and excluded ${excluded:-0}; a --$suites run runs every test of its files" >&2
         failed=$((failed + 1))
       fi
     fi
