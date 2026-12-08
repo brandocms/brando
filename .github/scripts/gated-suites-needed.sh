@@ -53,6 +53,9 @@ gated_path() {
     # The suites themselves, the test helper, and the fixtures they read
     # (test/fixtures/upgrade, backend_054, phx_new, gallery_loops, ...).
     test/mix/* | test/brando/migrations/* | test/test_helper.exs | test/fixtures/*) return 0 ;;
+    # The helper that leaves them out of other runs: a break there can make
+    # a gated run exclude the very tests it names.
+    test/support/gated_suites.ex) return 0 ;;
     # The support modules they load: their case templates and helpers
     # (test/support/igniter*, migration_templates.ex, ...) and shared ones.
     test/support/*) named_in_suites "$1" ;;
@@ -71,11 +74,22 @@ gated_path() {
     # legacy content conversion and media repair, and each context's own.
     lib/brando/migration/* | lib/brando/environments/archive_upgrade.ex | lib/brando/forms/migration.ex | \
       lib/brando/markdown_sources/migration.ex | lib/brando/soft_delete/migration.ex) return 0 ;;
+    # The upgrade database and snapshot code (Brando.Upgrade.Database,
+    # Brando.Upgrade.Snapshot), tested only by brando_upgrade_database_test.exs
+    # and brando_upgrade_snapshot_test.exs.
+    lib/brando/upgrade/*) return 0 ;;
     # `mix brando.doctor`, which the installer tests run, runs every check.
     lib/brando/doctor.ex | lib/brando/doctor/*) return 0 ;;
     # A guide a generated skill names: the installer tests check that every
     # guide named ships, so only a removed guide matters.
     guides/*.md) [ ! -e "$root/$1" ] ;;
+    # The usage rules and site skills brando.install copies into the
+    # application (agent_files_test.exs checks their frontmatter and links).
+    usage-rules.md | usage-rules/*) return 0 ;;
+    # Repository files the installer tests compare with the templates: the
+    # E2E admin's EuropaCSS config and stylesheet (assets_test.exs) and
+    # Brando's toolchain pins (install_deploy_toolchain_test.exs).
+    e2e/assets/backend/europa.json5 | e2e/assets/backend/css/app.css | .mise.toml) return 0 ;;
     # Dependencies (Igniter, Ecto) and the configuration of the test runs.
     mix.exs | mix.lock | config/* | .formatter.exs) return 0 ;;
     # How CI and scripts/test-partitions choose and run them, and this script.
