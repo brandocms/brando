@@ -130,7 +130,16 @@ defmodule Brando.UpgradeFromVillainCase do
     database = new_database()
     use_database(database)
     empty_schemas()
-    result = build.()
+
+    result =
+      try do
+        build.()
+      rescue
+        error ->
+          on_exit(fn -> drop_later(database) end)
+          reraise error, __STACKTRACE__
+      end
+
     # The copy needs no other session on its template
     stop_supervised!(database)
     {database, result}
