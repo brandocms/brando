@@ -149,7 +149,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 )}
               </p>
               <ul>
-                <li :for={{field, label} <- @state.unavailable} data-field={field}>{label}</li>
+                <li :for={{field, label} <- @state.unavailable} data-field={field}><strong>{label}</strong></li>
               </ul>
             </div>
           </div>
