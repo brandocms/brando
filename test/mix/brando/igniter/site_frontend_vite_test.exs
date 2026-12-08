@@ -1,6 +1,7 @@
 defmodule Mix.Brando.Igniter.SiteFrontendViteTest do
-  # mix brando.gen.site --site in :multi: a site's own Vite project. Not
-  # async: Igniter's test projects share Mix's state.
+  # mix brando.gen.site --site in :multi: a site's own Vite project.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,

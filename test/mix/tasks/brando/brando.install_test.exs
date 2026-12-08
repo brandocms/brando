@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.GenerateTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case
 
   setup do

@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.SiteRoutesTest do
   # What mix brando.gen.site plans on a new install, and how it takes over
   # the homepage and routes an application already has.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.Site,

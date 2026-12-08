@@ -1,4 +1,6 @@
 defmodule Mix.Brando.Igniter.UpgradeVersionsTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :swoosh)
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.Upgrade, only: [installed_version: 0]

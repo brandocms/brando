@@ -1,5 +1,7 @@
 defmodule Mix.Brando.Igniter.InstallDeployIgnoresTest do
   # The ignore rules brando.install adds for a Florist deploy.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, install: 2, planned: 0, notice?: 2]

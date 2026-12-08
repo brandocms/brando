@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Migrate54Test do
+  # Not async: sets :endpoint_module for the node and captures stderr while it compiles
   use ExUnit.Case, async: false
 
   import Igniter.Test

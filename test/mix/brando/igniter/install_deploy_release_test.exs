@@ -2,6 +2,8 @@ defmodule Mix.Brando.Igniter.InstallDeployReleaseTest do
   # What brando.install adds for a Florist deploy: ReleaseTasks and a
   # release that writes the tarball, and media, log and port settings that
   # resolve at runtime.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1; sets environment variables
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, planned: 0, notice?: 2]

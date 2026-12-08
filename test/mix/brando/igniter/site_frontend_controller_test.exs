@@ -1,7 +1,8 @@
 defmodule Mix.Brando.Igniter.SiteFrontendControllerTest do
   # mix brando.gen.site --site on an application that has a page controller
-  # or templates of its own. Not async: Igniter's test projects share Mix's
-  # state.
+  # or templates of its own.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh)
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.SiteFrontend,

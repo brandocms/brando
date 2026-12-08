@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.Migrate54ConfigTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :logger, :swoosh)
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureIO, only: [with_io: 2]

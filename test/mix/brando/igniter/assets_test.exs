@@ -1,4 +1,5 @@
 defmodule Mix.Brando.Igniter.AssetsTest do
+  # Not async: changes the working directory and sets environment variables
   use ExUnit.Case, async: false
 
   alias Brando.IgniterCase

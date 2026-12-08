@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.Migrate54ListingRowsTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :swoosh); captures stderr while it compiles
   use ExUnit.Case, async: false
 
   import Igniter.Test

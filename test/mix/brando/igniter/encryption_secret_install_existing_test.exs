@@ -1,6 +1,8 @@
 defmodule Mix.Brando.Igniter.EncryptionSecretInstallExistingTest do
   # Brando.Crypto's secret, one per site: what brando.install writes for a new
   # site over configuration or a clone that already has one.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.EncryptionSecret,

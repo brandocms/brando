@@ -1,4 +1,6 @@
 defmodule Mix.Brando.Igniter.InstallConfigTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.Install, only: [project: 0, project: 1, install: 1, install: 2, planned: 0]

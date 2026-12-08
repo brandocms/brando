@@ -1,5 +1,7 @@
 defmodule Mix.Brando.Igniter.InstallDeployToolchainTest do
   # The .tool-versions brando.install pins a Florist deploy's build to.
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :phoenix, :swoosh); sets Mix.shell/1; sets environment variables
   use ExUnit.Case, async: false
 
   import Brando.IgniterCase.InstallDeploy, only: [project: 0, project: 1, install: 1, notice?: 2]

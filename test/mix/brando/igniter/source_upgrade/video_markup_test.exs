@@ -1,4 +1,6 @@
 defmodule Mix.Brando.Igniter.SourceUpgrade.VideoMarkupTest do
+  # Not async: Igniter's formatter puts the project's config into the application environment
+  # (:brando, :swoosh); changes the working directory
   use ExUnit.Case, async: false
 
   import Igniter.Test
