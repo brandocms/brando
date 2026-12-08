@@ -71,3 +71,51 @@ test('a client created from the project form becomes its client and is saved wit
   await expect(page.locator('input[type="hidden"][name="project[client_id]"]')).toHaveValue(created)
   await expect(page.locator('#project_client_id-field-wrapper .select-label')).toHaveText('Fresh client')
 })
+
+// A select without `update_relation:` (the inline row's `:client` form):
+// the parent form keeps the new client only through the browser's
+// `b:select-option`, so another field's edit and the save keep it.
+test('a select without update_relation keeps the created client through other edits and the save', async ({ page }) => {
+  const client = await fixture(page, 'E2eProject.Projects.Client', { name: 'Plain client', slug: 'plain-client', status: 'published', language: 'en' })
+  const row = await fixture(page, 'E2eProject.Projects.InlineRow', { title: 'Plain row', status: 'published', client_id: client.id })
+
+  await page.goto(`/admin/projects/inline_rows/client/${row.id}`)
+  await syncLV(page)
+
+  const field = page.locator('#inline_row_client_id-field-wrapper')
+  const value = page.locator('input[type="hidden"][name="inline_row[client_id]"]')
+  const label = field.locator('.select-label')
+  await expect(value).toHaveValue(String(client.id))
+
+  await field.locator('.button-edit').click()
+  const picker = page.getByRole('dialog', { name: 'Select option' })
+  await picker.getByRole('button', { name: 'Create client' }).click()
+  const create = page.getByRole('dialog', { name: 'Create client' })
+  await expect(create).toBeVisible()
+  await create.getByLabel('Name', { exact: true }).fill('Plain new client')
+  await create.getByLabel('Slug', { exact: true }).fill('plain-new-client')
+  await syncLV(page)
+  await create.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(create).toBeHidden()
+  await expect(label).toHaveText('Plain new client')
+  const created = await value.inputValue()
+  expect(created).not.toBe(String(client.id))
+
+  // Another field's edit sends the form again: the select keeps the client
+  await page.getByLabel('Title', { exact: true }).fill('Plain row edited')
+  await syncLV(page)
+  await expect(value).toHaveValue(created)
+  await expect(label).toHaveText('Plain new client')
+
+  await page.evaluate(() => {
+    window.rowSaved = false
+    window.addEventListener('phx:b:draft-reset', () => { window.rowSaved = true }, { once: true })
+  })
+  await page.keyboard.press('ControlOrMeta+s')
+  await page.waitForFunction(() => window.rowSaved)
+
+  await page.reload()
+  await syncLV(page)
+  await expect(page.locator('input[type="hidden"][name="inline_row[client_id]"]')).toHaveValue(created)
+  await expect(page.locator('#inline_row_client_id-field-wrapper .select-label')).toHaveText('Plain new client')
+})
