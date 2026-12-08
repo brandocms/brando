@@ -5,8 +5,9 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   # `BrandoAdmin.Authorization.Events`; `event_classification_test.exs` holds
   # every event to the same table.
   # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on, and join_group!/4
-  # takes the authorization lock (Brando.Authorization.Groups.lock!/0)
+  # "naming", and the setup the page "om-oss", whose URIs concurrent transactions
+  # would wait on, and join_group!/4 takes the authorization lock
+  # (Brando.Authorization.Groups.lock!/0)
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

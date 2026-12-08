@@ -4,7 +4,10 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # change, and a value the save set itself (`publish_at`). The fields B
   # edited keep B's values and stay B's edits. Before, B kept the values it
   # opened with, and B's save (or recovery copy) reverted A's.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages
+  # "identity" and "naming", and a test inserts the page "om-oss", whose
+  # URIs concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
 

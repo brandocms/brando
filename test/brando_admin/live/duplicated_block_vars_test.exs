@@ -2,7 +2,9 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
   # A block duplicated in the editor holds the entry and the image its
   # original's vars point at. Given its own, in a var or in a table row's
   # var, the copy saves with them, and the original keeps its own.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: it inserts the page "cards", whose URI
+  # concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
 

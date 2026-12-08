@@ -3,7 +3,9 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
   # Each edit is an op on the one field the editor changed: an editor ships
   # what it changed since its last shipment, a value set back to the saved
   # one included, and never a value it merely holds.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: it inserts the page "om-oss", whose URI
+  # concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]

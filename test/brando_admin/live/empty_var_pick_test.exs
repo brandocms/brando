@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.EmptyVarPickTest do
   # A link or image var saved empty, given an entry or an image in the
   # editor: the save renders what was picked.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: it inserts the page "cards", whose URI
+  # concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
 
