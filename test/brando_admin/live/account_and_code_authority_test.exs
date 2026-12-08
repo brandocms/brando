@@ -3,7 +3,7 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
   # non-superuser may not take over, disable or delete a superuser, an admin
   # may not grant :superuser, and only superusers write module and container
   # code, which the server compiles and evaluates.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
   import Swoosh.TestAssertions
@@ -28,8 +28,8 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
   end
 
   # Opens the module form and saves HEEx code into it, as the browser would,
-  # when the form opens at all.
-  defp try_save_module_code(conn, module) do
+  # when the form opens at all. Public for the synchronous module below.
+  def try_save_module_code(conn, module) do
     case live(conn, "/admin/config/content/modules/update/#{module.id}") do
       {:error, {:redirect, %{to: "/admin/access-denied"}}} ->
         :access_denied
@@ -269,6 +269,21 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
       assert {:ok, %{name: "Myself"}} = Users.update_user(user.id, %{name: "Myself"}, user)
     end
   end
+end
+
+defmodule BrandoAdmin.AccountAndCodeAuthorityTest.SitesTest do
+  # Not async: it registers a site with a fixed key and clears the tenant
+  # cache, which are the node's
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.AccountAndCodeAuthorityTest, only: [try_save_module_code: 2]
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Authorization.{Boundary, Catalog, Groups, Migration, Scope}
+  alias Brando.Tenant
+  alias Brando.Tenant.{Access, Cache, Registry}
+
+  @heex ~s(<p id="code-authority">{"code-authority-" <> "marker"}</p>)
 
   describe "groups mode, several sites" do
     setup %{current_user: owner} do

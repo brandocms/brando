@@ -2,7 +2,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # Saves, outside writes and recovery copies with two editors in one entry's
   # edit session, through real LiveViews. Each test is a way work could be lost
   # or corrupted (#2992).
-  use Brando.LiveCase
+  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
+  # "naming", whose URIs concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
@@ -18,7 +20,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   @block_field "page_form-blocks-blocks"
 
-  setup %{current_user: me} do
+  setup :two_editors
+
+  # Also the setup of the synchronous module below
+  def two_editors(%{current_user: me}) do
     c = Brando.ProposalFixtures.context()
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     other_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
@@ -26,9 +31,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     Map.merge(c, %{me: me, other: other, other_conn: other_conn, uids: uids})
   end
 
-  defp texts(page), do: Enum.map(rows(page), &{&1.block.uid, hd(&1.block.refs).data.data.text})
+  def texts(page), do: Enum.map(rows(page), &{&1.block.uid, hd(&1.block.refs).data.data.text})
 
-  defp open(conn, page) do
+  def open(conn, page) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
     view
@@ -36,18 +41,18 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   # A save is two submits: the first collects the blocks (the session's
   # state is read here), the second writes.
-  defp save_read(view) do
+  def save_read(view) do
     view |> form("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
   end
 
-  defp save_write(view), do: view |> form("#page_form_form") |> render_submit()
+  def save_write(view), do: view |> form("#page_form_form") |> render_submit()
 
   # "Save and continue editing": the editor stays open after the save.
-  defp stay(view), do: view |> with_target(form_cid(view)) |> render_hook("save_redirect_target", %{})
+  def stay(view), do: view |> with_target(form_cid(view)) |> render_hook("save_redirect_target", %{})
 
   # The Form component's id, to send it the events its buttons send.
-  defp form_cid(view), do: cid_of(view, "#page_form-el")
+  def form_cid(view), do: cid_of(view, "#page_form-el")
 
   defp insert_block(view, c, sequence) do
     Phoenix.LiveView.send_update(view.pid, BlockField,
@@ -87,7 +92,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   defp session_pid(page), do: EditSession.whereis(EditSession.ref(Page, page.id, page.language))
 
-  defp session_state(page) do
+  def revisions(page),
+    do: Repo.one(from(r in Brando.Revisions.Revision, where: r.entry_id == ^page.id, select: max(r.revision)))
+
+  def session_state(page) do
     {:ok, %{state: state}} = EditSession.fetch(session_pid(page), :blocks)
     state
   end
@@ -1154,6 +1162,119 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     assert shown_text(b, second) == "<p>B, unsaved</p>"
   end
 
+  # Were loading a revision as a working copy to make the revision's rows the
+  # form's data, the form would hold no changes and Save would write nothing:
+  # the editor would show the revision restored while the database kept what
+  # it had.
+  describe "saving a revision loaded as a working copy" do
+    defp work_rows(page) do
+      Page
+      |> Repo.get!(page.id)
+      |> Repo.preload([entry_blocks: [block: [:refs, :vars, children: [:refs, :vars]]]], force: true)
+      |> Map.get(:entry_blocks)
+      |> Enum.sort_by(& &1.sequence)
+    end
+
+    defp content(page) do
+      page = Repo.get!(Page, page.id)
+
+      blocks =
+        Enum.map(work_rows(page), fn %{block: block} ->
+          %{
+            module_id: block.module_id,
+            refs: block.refs |> Enum.map(&{&1.name, get_in(&1.data.data, [Access.key(:text)])}) |> Enum.sort(),
+            children:
+              Enum.map(block.children, fn child ->
+                {child.refs |> Enum.map(&{&1.name, get_in(&1.data.data, [Access.key(:text)])}) |> Enum.sort(),
+                 Enum.map(child.vars, &{&1.key, &1.value})}
+              end)
+          }
+        end)
+
+      vars = Brando.Content.Var |> where([v], v.page_id == ^page.id) |> Repo.all() |> Enum.map(&{&1.key, &1.value})
+      {page.title, vars, blocks}
+    end
+
+    defp set_child(view, uid, path, value) do
+      selector = "#child_block_form-#{uid}"
+      params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
+      view |> element(selector) |> render_change(params)
+    end
+
+    test "writes the revision's fields, blocks and nested refs and vars", c do
+      c = Brando.ProposalFixtures.multi_context(c)
+      [alpha | _] = c.child_uids
+
+      var =
+        Repo.insert!(%Brando.Content.Var{
+          type: :string,
+          key: "subtitle",
+          label: "Subtitle",
+          value: "As in the revision",
+          page_id: c.work.id,
+          sequence: 0
+        })
+
+      entry = Page |> Repo.get!(c.work.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+      {:ok, _} = Brando.Revisions.create_revision(entry, c.user)
+      revision = revisions(c.work)
+      before = content(c.work)
+
+      # the entry moves on: fields (one an entry var), a nested ref and var,
+      # a block removed and one added
+      var |> Ecto.Changeset.change(value: "Moved on") |> Repo.update!()
+      a = open(c.conn, c.work)
+      stay(a)
+
+      a
+      |> form("#page_form_form")
+      |> render_change(%{"page" => %{"title" => "Moved on"}, "_target" => ["page", "title"]})
+
+      set_child(a, alpha, ["child_block", "refs", "0", "data", "data", "text"], "<p>Alpha, moved on</p>")
+      set_child(a, alpha, ["child_block", "vars", "0", "value"], "50")
+      Phoenix.LiveView.send_update(a.pid, BlockField, id: @block_field, event: "delete_block", uid: c.intro_uid)
+      insert_block(a, c, 1)
+      await(fn -> length(session_state(c.work).order) == 2 and c.intro_uid not in session_state(c.work).order end)
+      save_read(a)
+      save_write(a)
+      await(fn -> content(c.work) != before and elem(content(c.work), 0) == "Moved on" end)
+      moved_on = content(c.work)
+      assert moved_on != before
+
+      # the revision, loaded and saved
+      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
+      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
+      title = fn -> a |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) end
+      await(fn -> title.() == "Work" end)
+      # the editor says it has unsaved changes
+      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
+
+      stay(a)
+      save_read(a)
+      save_write(a)
+
+      await(fn -> content(c.work) == before end)
+      assert Process.alive?(a.pid)
+    end
+  end
+end
+
+defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
+  # Not async: it sets the edit session's grace period in the application
+  # environment, which every session reads
+  use Brando.LiveCase, async: false
+
+  import Brando.EditSessionEditors
+  import Brando.EditSessionRejoin
+
+  import BrandoAdmin.EditSessionSavesTest,
+    only: [form_cid: 1, open: 2, revisions: 1, save_read: 1, save_write: 1, session_state: 1, stay: 1, texts: 1]
+
+  alias Brando.EditSession
+  alias Brando.Pages.Page
+
+  setup {BrandoAdmin.EditSessionSavesTest, :two_editors}
+
   # The revisions drawer's preview loads a revision as an unsaved working
   # copy, replacing the editor's unsaved changes. Those must not stay in the
   # edit session as unsaved work, or a replica would rejoin with them when the
@@ -1167,9 +1288,6 @@ defmodule BrandoAdmin.EditSessionSavesTest do
       [first, second | _] = c.uids
       Map.merge(c, %{first: first, second: second})
     end
-
-    defp revisions(page),
-      do: Repo.one(from(r in Brando.Revisions.Revision, where: r.entry_id == ^page.id, select: max(r.revision)))
 
     # Revision: the working copy, stored from the editor's unsaved state.
     # Then an edit the preview discards, and the preview.
@@ -1377,102 +1495,6 @@ defmodule BrandoAdmin.EditSessionSavesTest do
         {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
         _ -> nil
       end)
-    end
-  end
-
-  # Were loading a revision as a working copy to make the revision's rows the
-  # form's data, the form would hold no changes and Save would write nothing:
-  # the editor would show the revision restored while the database kept what
-  # it had.
-  describe "saving a revision loaded as a working copy" do
-    defp work_rows(page) do
-      Page
-      |> Repo.get!(page.id)
-      |> Repo.preload([entry_blocks: [block: [:refs, :vars, children: [:refs, :vars]]]], force: true)
-      |> Map.get(:entry_blocks)
-      |> Enum.sort_by(& &1.sequence)
-    end
-
-    defp content(page) do
-      page = Repo.get!(Page, page.id)
-
-      blocks =
-        Enum.map(work_rows(page), fn %{block: block} ->
-          %{
-            module_id: block.module_id,
-            refs: block.refs |> Enum.map(&{&1.name, get_in(&1.data.data, [Access.key(:text)])}) |> Enum.sort(),
-            children:
-              Enum.map(block.children, fn child ->
-                {child.refs |> Enum.map(&{&1.name, get_in(&1.data.data, [Access.key(:text)])}) |> Enum.sort(),
-                 Enum.map(child.vars, &{&1.key, &1.value})}
-              end)
-          }
-        end)
-
-      vars = Brando.Content.Var |> where([v], v.page_id == ^page.id) |> Repo.all() |> Enum.map(&{&1.key, &1.value})
-      {page.title, vars, blocks}
-    end
-
-    defp set_child(view, uid, path, value) do
-      selector = "#child_block_form-#{uid}"
-      params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
-      view |> element(selector) |> render_change(params)
-    end
-
-    test "writes the revision's fields, blocks and nested refs and vars", c do
-      c = Brando.ProposalFixtures.multi_context(c)
-      [alpha | _] = c.child_uids
-
-      var =
-        Repo.insert!(%Brando.Content.Var{
-          type: :string,
-          key: "subtitle",
-          label: "Subtitle",
-          value: "As in the revision",
-          page_id: c.work.id,
-          sequence: 0
-        })
-
-      entry = Page |> Repo.get!(c.work.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
-      {:ok, _} = Brando.Revisions.create_revision(entry, c.user)
-      revision = revisions(c.work)
-      before = content(c.work)
-
-      # the entry moves on: fields (one an entry var), a nested ref and var,
-      # a block removed and one added
-      var |> Ecto.Changeset.change(value: "Moved on") |> Repo.update!()
-      a = open(c.conn, c.work)
-      stay(a)
-
-      a
-      |> form("#page_form_form")
-      |> render_change(%{"page" => %{"title" => "Moved on"}, "_target" => ["page", "title"]})
-
-      set_child(a, alpha, ["child_block", "refs", "0", "data", "data", "text"], "<p>Alpha, moved on</p>")
-      set_child(a, alpha, ["child_block", "vars", "0", "value"], "50")
-      Phoenix.LiveView.send_update(a.pid, BlockField, id: @block_field, event: "delete_block", uid: c.intro_uid)
-      insert_block(a, c, 1)
-      await(fn -> length(session_state(c.work).order) == 2 and c.intro_uid not in session_state(c.work).order end)
-      save_read(a)
-      save_write(a)
-      await(fn -> content(c.work) != before and elem(content(c.work), 0) == "Moved on" end)
-      moved_on = content(c.work)
-      assert moved_on != before
-
-      # the revision, loaded and saved
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-      title = fn -> a |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) end
-      await(fn -> title.() == "Work" end)
-      # the editor says it has unsaved changes
-      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
-
-      stay(a)
-      save_read(a)
-      save_write(a)
-
-      await(fn -> content(c.work) == before end)
-      assert Process.alive?(a.pid)
     end
   end
 end

@@ -5,7 +5,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   # or remove it, which changes only the entry they edit. The text a locked
   # input reads out with its label masks it the same way. Without group
   # authorization every selected entry is named, as before.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.Test.Users
   import Ecto.Query, only: [from: 2]
@@ -22,7 +22,10 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   @masked "An entry you can't view"
   @owned "Owned page marker"
 
-  setup do
+  setup :linked_article
+
+  # Also the setup of the synchronous module below
+  def linked_article(_context) do
     put_test_env(:tenancy_mode, :none)
     secret = page_identifier(@secret)
     listed = article_identifier(@listed)
@@ -87,7 +90,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   end
 
   # The field's rows, as text
-  defp field_html(view) do
+  def field_html(view) do
     view
     |> render()
     |> Floki.parse_document!()
@@ -135,7 +138,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   # As `Boundary` broadcasts after a write to groups or accounts. The view
   # takes it, and the form then draws its fields again: the first render
   # returns once the view has taken it, the next once the form has drawn.
-  defp permissions_changed(view) do
+  def permissions_changed(view) do
     send(view.pid, {:authorization_changed, :all})
     render(view)
     render(view)
@@ -288,7 +291,10 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   # otherwise with the same grants. A form that reads its entry again, and
   # a change of permissions, check the rows and the picker's list again.
   describe "with a record read policy" do
-    setup %{conn: conn} = c do
+    setup :record_read_policy
+
+    # Also a setup of the synchronous module below
+    def record_read_policy(%{conn: conn} = c) do
       put_test_env(:authorization_mode, :groups)
       keys = for action <- [:read, :update], do: Catalog.get(action, Article).key
       {conn, editor} = log_in_as(conn, permissions: ["authorization.policy_pages.read" | keys])
@@ -307,7 +313,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
       {:ok, conn: conn, editor: editor, other: other, page: page, identifier: identifier}
     end
 
-    defp own(page, user), do: Repo.update_all(from(p in Page, where: p.id == ^page.id), set: [creator_id: user.id])
+    def own(page, user), do: Repo.update_all(from(p in Page, where: p.id == ^page.id), set: [creator_id: user.id])
 
     # A row of the article's items linking the page
     defp link_in_row(c) do
@@ -322,17 +328,6 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
       |> Floki.parse_document!()
       |> Floki.find("#article_items_0_related_entries-field-wrapper .identifier-list")
       |> Floki.text()
-    end
-
-    defp enable_frontend_edit do
-      previous = Application.get_env(:brando, Brando.FrontendEdit)
-      Application.put_env(:brando, Brando.FrontendEdit, enabled: true)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:brando, Brando.FrontendEdit, previous),
-          else: Application.delete_env(:brando, Brando.FrontendEdit)
-      end)
     end
 
     test "an entry handed to the editor is named after a save in place", %{conn: conn} = c do
@@ -531,21 +526,6 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
              end) == 0
     end
 
-    test "the frontend editor's field masks an entry taken from the editor once permissions change",
-         %{conn: conn} = c do
-      enable_frontend_edit()
-      own(c.page, c.editor)
-      key = Brando.FrontendEdit.Fields.key(Article, c.article.id, :related_entries)
-      {view, _html} = live_form(conn, "/admin/frontend-edit?field=#{key}", "article_form")
-      assert field_html(view) =~ @owned
-
-      own(c.page, c.other)
-      permissions_changed(view)
-
-      refute render(view) =~ @owned
-      assert field_html(view) =~ @masked
-    end
-
     # Picked from the list shown before the change, with no edit between
     test "a pick from the picker's list before a change of permissions is checked", %{conn: conn} = c do
       Repo.delete_all(from l in c.join, where: l.identifier_id == ^c.identifier.id)
@@ -639,5 +619,49 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
                render(view)
              end) == 0
     end
+  end
+end
+
+defmodule BrandoAdmin.EntriesInputMaskingTest.FrontendEditTest do
+  # Not async: it sets Brando.FrontendEdit in the application environment,
+  # which every test reads
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.EntriesInputMaskingTest, only: [field_html: 1, own: 2, permissions_changed: 1]
+
+  alias Brando.SyncTest.Article
+
+  @masked "An entry you can't view"
+  @owned "Owned page marker"
+
+  setup [
+    {BrandoAdmin.EntriesInputMaskingTest, :linked_article},
+    {BrandoAdmin.EntriesInputMaskingTest, :record_read_policy}
+  ]
+
+  defp enable_frontend_edit do
+    previous = Application.get_env(:brando, Brando.FrontendEdit)
+    Application.put_env(:brando, Brando.FrontendEdit, enabled: true)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:brando, Brando.FrontendEdit, previous),
+        else: Application.delete_env(:brando, Brando.FrontendEdit)
+    end)
+  end
+
+  test "the frontend editor's field masks an entry taken from the editor once permissions change",
+       %{conn: conn} = c do
+    enable_frontend_edit()
+    own(c.page, c.editor)
+    key = Brando.FrontendEdit.Fields.key(Article, c.article.id, :related_entries)
+    {view, _html} = live_form(conn, "/admin/frontend-edit?field=#{key}", "article_form")
+    assert field_html(view) =~ @owned
+
+    own(c.page, c.other)
+    permissions_changed(view)
+
+    refute render(view) =~ @owned
+    assert field_html(view) =~ @masked
   end
 end
