@@ -2,6 +2,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
   # A pre-blocks site taken through every later upgrade template
   # (Brando.UpgradeFromVillainCase, which has the setup and helpers):
   # its content, and its legacy media and multi module code.
+  # Not async: sets the node's :otp_app and Mix shell (Brando.UpgradeFromVillainCase)
   use Brando.UpgradeFromVillainCase
 
   alias Brando.Migration.LegacyConversion
@@ -9,10 +10,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
   alias Mix.Tasks.Brando.Repair.LegacyMedia, as: RepairTask
 
   test "a pre-blocks site's Villain content comes through brando_103 onwards" do
-    load_schema()
-    %{page: page_id, fragment: fragment_id} = insert_villain_site()
-
-    Enum.each(templates(103..1000), &migrate/1)
+    %{page: page_id, fragment: fragment_id} = converted_villain_site()
 
     blocks =
       rows(
@@ -111,11 +109,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
 
   describe "legacy media and multi module code (koi)" do
     test "brando_133 makes images of picture and gallery data that matches no row" do
-      load_schema()
-      insert_villain_site()
-      %{page: page_id, images: images} = insert_koi_page()
-
-      Enum.each(templates(103..1000), &migrate/1)
+      %{page: page_id, images: images} = converted_koi_page()
 
       assert [
                ["pic", "images/site/posts/1n60vo3o9p06.jpg", false, nil],
@@ -159,11 +153,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
     end
 
     test "the check names the media the shipped brando_133 lost" do
-      load_schema()
-      insert_villain_site()
-      %{page: page_id, koi_path: koi_path} = insert_koi_page()
-
-      migrate_with_shipped_133()
+      %{page: page_id, koi_path: koi_path} = lost_media()
 
       at = ~s|pages ##{page_id} › block 1 (module "Jobb med oss")|
       since = "(lost in the conversion, or removed by an editor since)"
@@ -184,11 +174,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
     end
 
     test "the repair task puts back what the shipped brando_133 lost, after a dry run that writes nothing" do
-      load_schema()
-      insert_villain_site()
-      %{page: page_id, images: images} = insert_koi_page()
-
-      migrate_with_shipped_133()
+      %{page: page_id, images: images} = lost_media()
 
       state = fn ->
         {ref_media(page_id), rows("SELECT id, path, deleted_at FROM images ORDER BY id"),
@@ -256,10 +242,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
     end
 
     test "the repair task stops when the Villain columns are gone" do
-      load_schema()
-      insert_villain_site()
-      insert_koi_page()
-      migrate_with_shipped_133()
+      lost_media()
 
       for table <- ~w(pages pages_fragments content_templates), do: rows("ALTER TABLE #{table} DROP COLUMN data")
 
@@ -271,11 +254,7 @@ defmodule Brando.Migrations.UpgradeFromVillainTest do
     end
 
     test "brando_219 rewrites the services module to read its entries' vars" do
-      load_schema()
-      insert_villain_site()
-      %{services: services_id} = insert_koi_page()
-
-      Enum.each(templates(103..1000), &migrate/1)
+      %{services: services_id} = converted_koi_page()
 
       assert [[code]] = rows("SELECT code FROM content_modules WHERE id = $1", [services_id])
 

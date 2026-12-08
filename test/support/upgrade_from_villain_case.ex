@@ -12,9 +12,11 @@ defmodule Brando.UpgradeFromVillainCase do
   dropped afterwards, its schemas emptied before each test. The templates
   read `information_schema` for `public` and create and drop tables across
   it, so a sandboxed copy of the test database, which already has today's
-  tables, cannot stand in for the old one.
+  tables, cannot stand in for the old one. A state several tests start
+  from, such as `lost_media/0`'s, is built once per run and copied for each
+  (`start_from/2`).
 
-  The tests are in three modules, so they run in separate partitions; the
+  The tests are in several modules, so they run in separate partitions; the
   setup and helpers are here.
   """
   use ExUnit.CaseTemplate
@@ -49,45 +51,29 @@ defmodule Brando.UpgradeFromVillainCase do
   # loaded machine takes longer than a query's default 15 seconds
   @ddl [timeout: :timer.minutes(2)]
 
-  # One database for the module, created once: `CREATE DATABASE` and
-  # `DROP DATABASE` are what time out on a loaded machine, not the tests.
-  # Each test empties its schemas instead.
+  # States several tests start from (`start_from/2`), each built once per run
+  # in a database of its own, by name
+  @snapshots __MODULE__.Snapshots
+  # The drops not finished yet (`drop_later/1`)
+  @drops __MODULE__.Drops
+
+  # One database for the module, created once, each test emptying its
+  # schemas. `CREATE DATABASE` takes a fraction of a second, but `DROP
+  # DATABASE` waits for a checkpoint, half a minute on a loaded machine: the
+  # databases are dropped in the background (`drop_later/1`).
   setup_all do
-    database = Brando.Test.Database.upgrade_database(Repo.config()[:database])
-    storage = Repo.config() |> Keyword.put(:database, database) |> Keyword.merge(@ddl)
-
-    :ok = Brando.Test.Database.provision!(storage, :upgrade)
-    # A connection the pool has not closed yet does not hold the drop up
-    on_exit(fn -> :ok = Ecto.Adapters.Postgres.storage_down(Keyword.put(storage, :force_drop, true)) end)
-
+    start_run!()
+    database = new_database()
+    on_exit(fn -> drop_later(database) end)
     %{database: database}
   end
 
   setup %{database: database} do
-    # The test repo's own connection settings (parsed from its url, which CI
-    # gives credentials in), pointed at the new database and out of the sandbox
-    repo_config =
-      Repo.config()
-      |> Keyword.drop([:ownership_pool, :pool_size, :pool_overflow])
-      |> Keyword.merge(
-        name: nil,
-        url: nil,
-        database: database,
-        pool: DBConnection.ConnectionPool,
-        pool_size: 2,
-        log: false
-      )
-
-    repo = start_supervised!({Repo, repo_config})
-
-    Repo.put_dynamic_repo(repo)
+    use_database(database)
 
     # What the previous test's chain made, dropped: `public` starts empty, as
     # in a new database
-    for [schema] <- rows("SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"),
-        do: Repo.query!(~s(DROP SCHEMA "#{schema}" CASCADE), [], @ddl)
-
-    Repo.query!("CREATE SCHEMA public", [], @ddl)
+    empty_schemas()
 
     # Templates that walk the site's Blueprints (`Brando.Blueprint.list_blueprints/0`)
     # would find the test app's, whose tables this database never had. The
@@ -108,7 +94,129 @@ defmodule Brando.UpgradeFromVillainCase do
 
     put_test_env(:public_migrations_path, copies)
 
-    %{copies: copies, repo_config: repo_config}
+    %{copies: copies}
+  end
+
+  @doc """
+  Moves the test to a copy of the database `build` leaves, and returns what
+  `build` returned.
+
+  The first test of the run that asks for `name` builds it, in an empty
+  database of its own (as the setup leaves the module's), which every test
+  that asks for it then copies (`CREATE DATABASE … TEMPLATE`, a fraction of a
+  second against seconds for the chain). Each test starts from the same rows,
+  and its writes stay in its copy. `build` runs with the settings of the
+  test that builds it, so a name belongs to the tests of one setup.
+  """
+  def start_from(name, build) do
+    {template, result} =
+      case Agent.get(@snapshots, &Map.get(&1, name)) do
+        nil ->
+          snapshot = build_snapshot(build)
+          Agent.update(@snapshots, &Map.put(&1, name, snapshot))
+          snapshot
+
+        snapshot ->
+          snapshot
+      end
+
+    database = new_database(template: template)
+    on_exit(fn -> drop_later(database) end)
+    use_database(database)
+    result
+  end
+
+  defp build_snapshot(build) do
+    database = new_database()
+    # A build that fails, or that the test's timeout kills, stores no
+    # snapshot: its database goes with the test
+    on_exit(fn -> if not snapshot?(database), do: drop_later(database) end)
+    use_database(database)
+    empty_schemas()
+    result = build.()
+
+    # The copy needs no other session on its template
+    stop_supervised!(database)
+    {database, result}
+  end
+
+  defp snapshot?(database) do
+    Agent.get(@snapshots, fn snapshots -> Enum.any?(snapshots, &match?({_name, {^database, _result}}, &1)) end)
+  end
+
+  @doc "The settings of the repo the test runs on now, for another repo on its database."
+  def repo_config, do: Process.get({__MODULE__, :repo_config})
+
+  # The test repo's own connection settings (parsed from its url, which CI
+  # gives credentials in), pointed at `database` and out of the sandbox. The
+  # test's queries and the templates go to it from here on.
+  defp use_database(database) do
+    repo_config =
+      Repo.config()
+      |> Keyword.drop([:ownership_pool, :pool_size, :pool_overflow])
+      |> Keyword.merge(
+        name: nil,
+        url: nil,
+        database: database,
+        pool: DBConnection.ConnectionPool,
+        pool_size: 2,
+        log: false
+      )
+
+    repo = start_supervised!({Repo, repo_config}, id: database)
+    Repo.put_dynamic_repo(repo)
+    Process.put({__MODULE__, :repo_config}, repo_config)
+  end
+
+  defp empty_schemas do
+    for [schema] <- rows("SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"),
+        do: Repo.query!(~s(DROP SCHEMA "#{schema}" CASCADE), [], @ddl)
+
+    Repo.query!("CREATE SCHEMA public", [], @ddl)
+  end
+
+  # Named and marked so that a killed run's are dropped by the next
+  # (`Brando.Test.Database.drop_upgrade_databases!`)
+  defp new_database(opts \\ []) do
+    database = Brando.Test.Database.upgrade_database(Repo.config()[:database])
+    # Ecto puts the template's name in the statement as it is
+    opts = Keyword.new(opts, fn {:template, name} -> {:template, ~s("#{name}")} end)
+    :ok = database |> storage() |> Keyword.merge(opts) |> Brando.Test.Database.provision!(:upgrade)
+    database
+  end
+
+  defp storage(database), do: Repo.config() |> Keyword.put(:database, database) |> Keyword.merge(@ddl)
+
+  # Drops that wait at the same time share a checkpoint, and the tests go on
+  # meanwhile. A connection the pool has not closed yet does not hold one up.
+  defp drop_later(database) do
+    drop = database |> storage() |> Keyword.merge(force_drop: true, timeout: :infinity)
+    {:ok, _} = Task.Supervisor.start_child(@drops, fn -> :ok = Ecto.Adapters.Postgres.storage_down(drop) end)
+  end
+
+  # The snapshots and the drops outlive the modules that start them. The run
+  # ends once the snapshots are dropped and every drop has finished.
+  defp start_run! do
+    case Agent.start(fn -> %{} end, name: @snapshots) do
+      {:ok, _} ->
+        {:ok, drops} = Task.Supervisor.start_link(name: @drops)
+        Process.unlink(drops)
+        ExUnit.after_suite(fn _ -> finish_drops() end)
+
+      {:error, {:already_started, _}} ->
+        :ok
+    end
+  end
+
+  defp finish_drops do
+    # Forgotten as they are dropped: a run repeated in this VM
+    # (`--repeat-until-failure`) builds its own
+    for {template, _result} <- Agent.get_and_update(@snapshots, &{Map.values(&1), %{}}), do: drop_later(template)
+
+    for pid <- Task.Supervisor.children(@drops) do
+      ref = Process.monitor(pid)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end
   end
 
   @doc "The migration version the templates run under, plus their number."
@@ -726,21 +834,45 @@ defmodule Brando.UpgradeFromVillainCase do
     end
   end
 
+  # `insert_villain_site/0`'s pages through the whole chain
+  def converted_villain_site do
+    start_from(:villain_site, fn ->
+      load_schema()
+      site = insert_villain_site()
+      Enum.each(templates(103..1000), &migrate/1)
+      site
+    end)
+  end
+
+  # `insert_koi_page/0`'s page beside `insert_villain_site/0`'s, through the
+  # whole chain
+  def converted_koi_page do
+    start_from(:koi_page, fn ->
+      load_schema()
+      insert_villain_site()
+      koi = insert_koi_page()
+      Enum.each(templates(103..1000), &migrate/1)
+      koi
+    end)
+  end
+
   # The page with its media lost by the shipped brando_133, how the repair
   # sees it, and a way to tell nothing was written
   def lost_media do
-    load_schema()
-    %{page: about} = insert_villain_site()
-    koi = insert_koi_page()
-    migrate_with_shipped_133()
+    start_from(:lost_media, fn ->
+      load_schema()
+      %{page: about} = insert_villain_site()
+      koi = insert_koi_page()
+      migrate_with_shipped_133()
 
-    state = fn ->
-      {ref_media(koi.page), rows("SELECT id, path, deleted_at FROM images ORDER BY id"),
-       rows("SELECT id, gallery_id, image_id, sequence, config FROM galleries_gallery_objects ORDER BY id"),
-       rows("SELECT id, video_id FROM content_refs ORDER BY id"), rows("SELECT id, deleted_at FROM videos ORDER BY id")}
-    end
+      state = fn ->
+        {ref_media(koi.page), rows("SELECT id, path, deleted_at FROM images ORDER BY id"),
+         rows("SELECT id, gallery_id, image_id, sequence, config FROM galleries_gallery_objects ORDER BY id"),
+         rows("SELECT id, video_id FROM content_refs ORDER BY id"), rows("SELECT id, deleted_at FROM videos ORDER BY id")}
+      end
 
-    koi |> Map.put(:state, state) |> Map.put(:about, about)
+      koi |> Map.put(:state, state) |> Map.put(:about, about)
+    end)
   end
 
   def repairs(opts \\ []) do
