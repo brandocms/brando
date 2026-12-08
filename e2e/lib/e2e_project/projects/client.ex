@@ -58,6 +58,20 @@ defmodule E2eProject.Projects.Client do
   end
 
   forms do
+    # The project form's Create client dialog (select-create.spec.js):
+    # published, so the client select's options list it
+    form :quick do
+      default_params %{"status" => "published"}
+
+      tab gettext("Content") do
+        fieldset do
+          size :full
+          input :name, :text, label: t("Name")
+          input :slug, :slug, source: :name, label: t("Slug")
+        end
+      end
+    end
+
     # An `:entries` input in each row. Opened at
     # /admin/projects/clients/related_rows/:entry_id.
     form :related_rows do

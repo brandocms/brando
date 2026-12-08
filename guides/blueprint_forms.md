@@ -533,7 +533,16 @@ input :client_id, :select,
   the fetcher receives the chosen ID and returns `{:ok, entry}` or the entry
   (a `get_x!` query), which is put on the relation so the form and the live
   preview show it without a reload, also when another editor picks it. The
-  relation must declare `module:`. It works on top-level inputs only.
+  relation must declare `module:`. It works on top-level inputs only;
+* `form: {Module, :form_name}`: a **Create** button, in the dialog's header
+  or at the top of an inline list. It opens `Module`'s `:form_name` form in
+  a dialog and creates the entry through `Module`'s context, as the regular
+  form creates one: the form's `default_params` apply, and a field it locks
+  for the editor keeps the value Brando gives it. The new entry becomes the
+  field's value when the options, loaded again, hold it; options from a
+  function that filters them, a static list or values that are not IDs may
+  not, and the field then keeps its value. The context decides who may
+  create: an editor it refuses gets a notice, and the dialog stays open.
 
 ### Multi-select
 
@@ -567,7 +576,7 @@ supported; use a join schema.
 It also reads `options_depends_on`, `resetable`, `filter`, `narrow` and
 `wrapped_labels: true` (labels wrap instead of being cut off). `form: {Module,
 :form_name}` adds a **Create** button that creates a new entry of `Module`
-with that form.
+with that form, as for `:select`, and adds it to the selection.
 
 ### Related entries
 

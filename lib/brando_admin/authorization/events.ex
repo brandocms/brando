@@ -207,7 +207,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.Select" => [
       read:
-        ~w(close_modal reset select_custom_value select_option toggle_inline_options toggle_modal update_custom_value validate_new_entry),
+        ~w(close_modal hide_form reset select_custom_value select_option show_form toggle_inline_options toggle_modal update_custom_value validate_new_entry),
       write: ~w(save_new_entry)
     ],
     "BrandoAdmin.Components.Form.Input.Vars" => [

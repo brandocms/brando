@@ -1,0 +1,1 @@
+- A `:select` with `form: {Module, :form_name}` has a **Create** button, as the multi-select has: it opens that form in a dialog, creates the entry and selects it. An inline select shows the button at the top of its list.
