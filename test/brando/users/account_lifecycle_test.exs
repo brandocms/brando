@@ -3,11 +3,10 @@ defmodule Brando.Users.AccountLifecycleTest do
   # authority removing it takes, in both modes; a transfer moves content only,
   # never the account's connections or private working data; the change
   # password screen counts wrong guesses; and a rejected form logs no password.
-  # Not async: a transfer reads every foreign key to users from
-  # information_schema (`Users.get_user_foreign_key_references/0`), which ran
-  # past the 15 s checkout limit under load, synchronous or not; beside other
-  # tests it does so more often
-  use Brando.LiveCase
+  # Grouped, one at a time: a user with a role, and the groups mode, take
+  # the authorization lock (Brando.Authorization.Groups.lock!/0), which a
+  # test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]
