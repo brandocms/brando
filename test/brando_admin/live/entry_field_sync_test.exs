@@ -577,7 +577,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
       assert_receive {:trace, _, :receive, {:brando_active_field_write, _token, ^path, "page[title]"}}, 1_000
     after
-      :erlang.trace(:all, false, [:receive])
+      if Process.alive?(c.a.pid), do: :erlang.trace(c.a.pid, false, [:receive])
     end
 
     test "leaving the entry releases the field", c do
