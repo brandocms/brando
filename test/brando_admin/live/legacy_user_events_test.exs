@@ -4,11 +4,13 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   # alone for that role and still works for an editor. See
   # `BrandoAdmin.Authorization.Events`; `event_classification_test.exs` holds
   # every event to the same table.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", and the setup the page "om-oss", whose URIs concurrent transactions
-  # would wait on, and join_group!/4 takes the authorization lock
-  # (Brando.Authorization.Groups.lock!/0)
-  use Brando.LiveCase, async: true, group: :shared_locks
+  #
+  # Not async: these tests demote an account in the database and then send
+  # one event to its open view. Any user write in another test broadcasts
+  # `{:authorization_changed, :all}` on "brando:authorization", and a view
+  # that receives it reads the role again: it would exit before the event
+  # under test, or read the role a second time where a test counts reads.
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 
@@ -26,10 +28,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   alias Brando.Test.Users, as: TestUsers
   alias BrandoAdmin.Images.FolderBrowser
 
-  setup :accounts_and_page
-
-  # Also the setup of the synchronous module below
-  def accounts_and_page(_context) do
+  setup do
     owner = TestUsers.insert_user(role: :superuser)
     user = TestUsers.insert_user(role: :user)
     editor = TestUsers.insert_user(role: :editor)
@@ -46,7 +45,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     }
   end
 
-  def status(page), do: Repo.get!(Page, page.id).status
+  defp status(page), do: Repo.get!(Page, page.id).status
 
   defp demote(user), do: Repo.update!(Ecto.Changeset.change(user, role: :user))
 
@@ -87,7 +86,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   end
 
   # Counts what the view's process reads of account roles from here on.
-  def watch_role_reads(view) do
+  defp watch_role_reads(view) do
     test = self()
     handler = "role-reads-#{System.unique_integer([:positive])}"
     pid = view.pid
@@ -399,6 +398,15 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
       render_hook(view, "set_status", %{"id" => c.page.id, "status" => "published", "schema" => to_string(Page)})
       assert status(c.page) == :published
+    end
+
+    test "a refused event reads the role once", c do
+      {:ok, view, _} = live(c.user_conn, "/admin/pages")
+      reads = watch_role_reads(view)
+
+      render_hook(view, "set_status", %{"id" => c.page.id, "status" => "published", "schema" => to_string(Page)})
+      assert status(c.page) == :draft
+      assert reads.() == 1
     end
 
     test "a read-only event is let through: a :user's filter works", c do
@@ -1079,30 +1087,5 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       text: "Suggested",
       status: :pending
     })
-  end
-end
-
-defmodule BrandoAdmin.LegacyUserEventsTest.RoleReadsTest do
-  # Not async: it counts the view's reads of account roles. A user or group
-  # write in any test broadcasts `{:authorization_changed, :all}` on the
-  # node's "brando:authorization" topic, and the view then reads the role
-  # again; a group keeps out only the modules in it.
-  use Brando.LiveCase, async: false
-
-  import BrandoAdmin.LegacyUserEventsTest, only: [status: 1, watch_role_reads: 1]
-
-  alias Brando.Pages.Page
-
-  setup {BrandoAdmin.LegacyUserEventsTest, :accounts_and_page}
-
-  describe "an open socket" do
-    test "a refused event reads the role once", c do
-      {:ok, view, _} = live(c.user_conn, "/admin/pages")
-      reads = watch_role_reads(view)
-
-      render_hook(view, "set_status", %{"id" => c.page.id, "status" => "published", "schema" => to_string(Page)})
-      assert status(c.page) == :draft
-      assert reads.() == 1
-    end
   end
 end
