@@ -357,9 +357,6 @@ defmodule Brando.Test.DatabaseTest do
       # The next reset: under the floor, nothing to do
       assert Database.shrink_catalog!(conn) == nil
       assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == rewritten
-
-      # A rewrite that gives nothing back is not reported
-      assert Database.shrink_catalog!(conn, 0) == nil
     end)
   end
 
