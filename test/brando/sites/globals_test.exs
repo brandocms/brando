@@ -7,34 +7,37 @@ defmodule Brando.Sites.GlobalsTest do
 
   setup do
     preserve_cache(:globals)
-    ExMachina.Sequence.reset()
     user = Factory.insert(:user)
     {:ok, %{user: user}}
   end
 
-  test "get_global_path", %{user: user} do
-    params =
-      Factory.params_for(:global_set, creator_id: user.id) |> Brando.Utils.map_from_struct()
+  # The factory numbers var keys from a sequence of the whole node, which
+  # async tests share
+  defp global_set_with_title(user) do
+    vars = [Factory.build(:var_text, key: "title"), Factory.build(:var_text, key: "subtitle")]
 
-    Brando.Sites.create_global_set(params, user)
+    :global_set
+    |> Factory.params_for(creator_id: user.id, vars: vars)
+    |> Brando.Utils.map_from_struct()
+  end
+
+  test "get_global_path", %{user: user} do
+    Brando.Sites.create_global_set(global_set_with_title(user), user)
     assert Brando.Cache.Globals.update({:ok, :dummy}) === {:ok, :dummy}
     assert Brando.Sites.get_global_path("non_existing") == {:error, {:global, :not_found}}
 
-    {:ok, global} = Brando.Sites.get_global_path("en.system.key-0")
-    assert global.key == "key-0"
+    {:ok, global} = Brando.Sites.get_global_path("en.system.title")
+    assert global.key == "title"
   end
 
   test "get_global_path!", %{user: user} do
-    params =
-      Factory.params_for(:global_set, creator_id: user.id) |> Brando.Utils.map_from_struct()
-
-    Brando.Sites.create_global_set(params, user)
+    Brando.Sites.create_global_set(global_set_with_title(user), user)
 
     assert Brando.Cache.Globals.update({:ok, :dummy}) === {:ok, :dummy}
     assert Brando.Sites.get_global_path!("non_existing") == ""
 
-    global = Brando.Sites.get_global_path!("en.system.key-0")
-    assert global.key == "key-0"
+    global = Brando.Sites.get_global_path!("en.system.title")
+    assert global.key == "title"
   end
 
   test "render_global", %{user: user} do
