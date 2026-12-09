@@ -2,7 +2,8 @@ defmodule Brando.MCP.GuidanceTest do
   # The site's guidance over the MCP endpoint: a pointer in the server's
   # instructions, the guidance and the fields' descriptions in
   # describe_content_type, its cap, and that it changes no permission.
-  # Not async: changes the application environment
+  # Not async: sets Brando.MCP's client metadata fetcher for the node, and
+  # resets the node's MCP rate limits and client metadata cache
   use Brando.LiveCase
 
   import Brando.MCPHelpers
@@ -27,12 +28,7 @@ defmodule Brando.MCP.GuidanceTest do
   setup %{conn: conn, current_user: user} do
     setup_fetcher()
     enable_two_factor(user)
-    previous = Application.get_env(:brando, Agent)
-    Application.put_env(:brando, Agent, [])
-
-    on_exit(fn ->
-      if previous, do: Application.put_env(:brando, Agent, previous), else: Application.delete_env(:brando, Agent)
-    end)
+    put_test_env(Agent, [])
 
     tenant = MCP.tenant(nil, nil) |> switch!()
     tokens = connect!(conn, tenant)
@@ -91,7 +87,7 @@ defmodule Brando.MCP.GuidanceTest do
 
     test "returns the developers' guidance for the content type and the administrators'",
          %{tenant: tenant, token: token} = c do
-      Application.put_env(:brando, Agent, guidance: PageGuidance)
+      put_test_env(Agent, guidance: PageGuidance)
       save!("Administrators: credits go last.", c.user)
       save!("Figma: header and footer are page chrome.", c.user, kind: :figma)
 
@@ -119,7 +115,7 @@ defmodule Brando.MCP.GuidanceTest do
 
     test "keeps both parts within 12,000 characters, cutting the developers' first",
          %{tenant: tenant, token: token} = c do
-      Application.put_env(:brando, Agent, guidance: String.duplicate("d", 5_000))
+      put_test_env(Agent, guidance: String.duplicate("d", 5_000))
       save!(String.duplicate("a", 11_000), c.user)
 
       %{"structuredContent" => %{"guidance" => guidance}} = describe_type(tenant, token)
@@ -167,7 +163,7 @@ defmodule Brando.MCP.GuidanceTest do
     end
 
     test "cuts the developers' part first when the encoded guidance does not fit", %{tenant: tenant, token: token} = c do
-      Application.put_env(:brando, Agent, guidance: String.duplicate("d\n", 2_000))
+      put_test_env(Agent, guidance: String.duplicate("d\n", 2_000))
       save!(String.duplicate(~s("), 8_000), c.user)
 
       result = describe_type(tenant, token)
@@ -212,7 +208,7 @@ defmodule Brando.MCP.GuidanceTest do
       {:ok, group} = Groups.create(scope, %{name: "MCP only"}, ["brando.admin.access", "brando.mcp.connect"])
       {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
 
-      Application.put_env(:brando, Agent, guidance: "Everyone may edit pages.")
+      put_test_env(Agent, guidance: "Everyone may edit pages.")
       save!("Administrators: everyone may edit pages.", owner)
       tenant = MCP.tenant(nil, nil)
       tokens = connect_directly(user, tenant)

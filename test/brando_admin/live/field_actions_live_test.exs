@@ -2,8 +2,8 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
   # The test article's subtitle declares two AI actions (`ai_actions:` in
   # test/support/blueprints/synced_article.ex). The model is a stub: no test
   # reaches a provider.
-  # Not async: it configures Brando.AI and :ai_blocks_collect_ms in the
-  # application environment, which every test reads
+  # Not async: sets :ai_blocks_collect_ms for the node; tests create modules,
+  # which broadcast on "brando:modules"
   use Brando.LiveCase, async: false
 
   alias Brando.SyncTest
@@ -592,7 +592,7 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
     test "the block_text site prompt adds the site's instructions", %{conn: conn, current_user: user} do
       put_test_env(
         Brando.AI,
-        Keyword.put(Application.get_env(:brando, Brando.AI), :prompts, block_text: [prompt: "Skriv enkelt."])
+        Keyword.put(Brando.config(Brando.AI), :prompts, block_text: [prompt: "Skriv enkelt."])
       )
 
       {article, ref_uid} = article_with_text_block(user, "<p>Et avsnitt.</p>", true)
@@ -612,7 +612,7 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
          %{conn: conn, current_user: user} do
       put_test_env(
         Brando.AI,
-        Keyword.put(Application.get_env(:brando, Brando.AI), :prompts, block_text: [write_with_ai: false])
+        Keyword.put(Brando.config(Brando.AI), :prompts, block_text: [write_with_ai: false])
       )
 
       {article, ref_uid} = article_with_text_block(user, "<p>Et avsnitt.</p>", true)
@@ -843,7 +843,7 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
   end
 
   test "without AI configured, no actions are offered", %{conn: conn, article: article} do
-    Application.delete_env(:brando, Brando.AI)
+    put_test_env(Brando.AI, nil)
     view = open(conn, article)
 
     refute has_element?(view, "button[phx-click='run_field_action']")

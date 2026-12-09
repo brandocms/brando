@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.AssistantGuidanceLiveTest do
-  # Not async: it configures Brando.AI and Brando.AI.Agent in the application
-  # environment, which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.AI.Agent.Guidance
   alias Brando.AI.Agent.Guidance.Version
@@ -65,9 +63,7 @@ defmodule BrandoAdmin.AssistantGuidanceLiveTest do
   end
 
   test "the developers' guidance is shown read-only", %{conn: conn} do
-    previous = Application.get_env(:brando, Brando.AI.Agent)
-    Application.put_env(:brando, Brando.AI.Agent, guidance: "From the code: keep headings short.")
-    on_exit(fn -> Application.put_env(:brando, Brando.AI.Agent, previous || []) end)
+    put_test_env(Brando.AI.Agent, guidance: "From the code: keep headings short.")
 
     {:ok, view, _html} = live(conn, "/admin/config/assistant")
     assert has_element?(view, ".guidance-code pre", "From the code: keep headings short.")

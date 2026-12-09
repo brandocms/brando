@@ -140,7 +140,7 @@ defmodule Brando.AI do
   @spec settings() :: [String.t()]
   def settings do
     config = config()
-    agent = Application.get_env(:brando, Brando.AI.Agent, [])
+    agent = Brando.config(Brando.AI.Agent) || []
 
     if Keyword.get(config, :enabled, true) in [false, nil] do
       []
@@ -540,7 +540,5 @@ defmodule Brando.AI do
 
   defp get_field_config(_, _), do: nil
 
-  defp config do
-    Application.get_env(:brando, __MODULE__, [])
-  end
+  defp config, do: Brando.config(__MODULE__) || []
 end

@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.CommandPaletteTest do
-  # Not async: a test configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
+  # Not async: runs the groups migration and writes groups, which broadcast on
+  # "brando:authorization"
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
