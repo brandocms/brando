@@ -139,7 +139,7 @@
   }
 
   .brando-villain-variable {
-    background-color: gold;
+    background-color: var(--brando-attention);
     font-family: var(--brando-font-mono);
     font-size: 80%;
     padding: 6px 2px;

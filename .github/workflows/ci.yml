@@ -404,13 +404,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.reuse.outputs.reused != 'true'
 
-      - name: Reject new hex colours outside the tokens file
+      - name: Reject colour literals (hex, functions, named colours) and accent-color outside base.css
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_css_colors.sh
 
       - name: Reject pixel font sizes outside the type scale
         if: needs.reuse.outputs.reused != 'true'
         run: bash .github/scripts/check_css_font_sizes.sh
+
+      - name: Reject font weights other than 400, 500 and 600
+        if: needs.reuse.outputs.reused != 'true'
+        run: bash .github/scripts/check_css_font_weights.sh && bash test/scripts/check_css_rules_test.sh
 
       - name: Reject :has() on a page-level ancestor of the block editor
         if: needs.reuse.outputs.reused != 'true'

@@ -74,7 +74,7 @@
 
     button {
       border: none;
-      background-color: white;
+      background-color: var(--brando-surface);
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -84,7 +84,7 @@
         background-color: var(--brando-ink);
 
         [data-icon] {
-          color: white;
+          color: var(--brando-ink-inverse);
         }
       }
     }
