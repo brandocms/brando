@@ -1,9 +1,10 @@
 defmodule BrandoAdmin.AssistantAppliedLiveTest do
   # An applied or undone proposal shows what was applied: its changes against
   # the entries as they were before, not once more on top of the result.
-  # Not async: ProposalFixtures creates modules, which broadcast on
-  # "brando:modules"
-  use Brando.LiveCase, async: false
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
   alias Brando.AI.Agent
   alias Brando.Content.Proposals
   alias Brando.Content.Transfer.Catalog

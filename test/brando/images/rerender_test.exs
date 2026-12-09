@@ -1,11 +1,10 @@
 defmodule Brando.Images.RerenderTest do
-  # Saved entries serve their stored render. When an image's processing
-  # changes what a render reads from it (its sizes, formats, dimensions), the
-  # entries that show it render again: held until a size run's images are
-  # done, so a page renders once per run, and in the bulk lane for one image
-  # (#3735).
-  # Not async: creates modules (ProposalFixtures), broadcast on
-  # "brando:modules"; processes the fixtures' avatar in the shared media folder
+  # Saved entries serve their stored render. When an image's processing changes
+  # what a render reads from it (its sizes, formats, dimensions), the entries
+  # that show it render again: held until a size run's images are done, so a
+  # page renders once per run, and in the bulk lane for one image (#3735).
+  #
+  # Not async: processes the fixtures' avatar in the shared media folder.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

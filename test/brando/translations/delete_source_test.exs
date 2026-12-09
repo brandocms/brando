@@ -1,10 +1,14 @@
 defmodule Brando.Translations.DeleteSourceTest do
   # Deleting the source of synchronized translations (#3926): with its
   # translations, which go to the trash with it and come back with it, or
-  # keeping them, with one of them the source or all independent. Each in
-  # one transaction, against the group as the editor confirmed it. Not async:
-  # a test runs the groups migration, which broadcasts on "brando:authorization".
-  use Brando.ConnCase, async: false
+  # keeping them, with one of them the source or all independent. Each in one
+  # transaction, against the group as the editor confirmed it.
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, unique rows
+  # another test inserting the same one waits on, and a test runs the groups
+  # migration, which takes the authorization lock
+  # (`Brando.Authorization.Groups.lock!/0`); both are held until the test ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

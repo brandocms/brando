@@ -1,5 +1,6 @@
 defmodule Brando.Content.TransferTest do
-  # Not async: its setup creates a module, which broadcasts on "brando:modules"; a test runs the groups migration, which broadcasts on "brando:authorization"
+  # Not async: a test adds a constraint to content_blocks (DDL), which locks the
+  # table for every test that writes it until this one ends.
   use Brando.ConnCase, async: false
   alias Brando.Content.{Block, Transfer}
   alias Brando.Content.Transfer.{Catalog, Receipt}

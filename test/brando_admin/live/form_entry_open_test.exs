@@ -1,11 +1,9 @@
 defmodule BrandoAdmin.FormEntryOpenTest do
-  # Opening an entry (`Form.open_entry/1`). The entry is read before the
-  # form's first render. Up to `Form.light_block_limit/0` blocks render with
-  # it; with more, the fields come first, read-only beside block outlines,
-  # and the blocks follow. Save, the recovery copies and the edit session
-  # wait for them.
-  # Not async: its setup creates a module, which broadcasts on "brando:modules"
-  use Brando.LiveCase, async: false
+  # Opening an entry (`Form.open_entry/1`). The entry is read before the form's
+  # first render. Up to `Form.light_block_limit/0` blocks render with it; with
+  # more, the fields come first, read-only beside block outlines, and the blocks
+  # follow. Save, the recovery copies and the edit session wait for them.
+  use Brando.LiveCase, async: true
 
   alias Brando.Content.Blocks
   alias Brando.Factory

@@ -2,8 +2,10 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
   # The test article's subtitle declares two AI actions (`ai_actions:` in
   # test/support/blueprints/synced_article.ex). The model is a stub: no test
   # reaches a provider.
-  # Not async: tests create modules, which broadcast on "brando:modules"
-  use Brando.LiveCase, async: false
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.SyncTest
 

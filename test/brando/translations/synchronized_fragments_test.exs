@@ -1,8 +1,10 @@
 defmodule Brando.Translations.SynchronizedFragmentsTest do
-  # Fragments configured as synchronized translations, as pages are
-  # (`config :brando, Brando.Pages.Fragment, translatable: [...]`). Not async:
-  # its setup creates a module, which broadcasts on "brando:modules".
-  use Brando.ConnCase, async: false
+  # Fragments configured as synchronized translations, as pages are (`config
+  # :brando, Brando.Pages.Fragment, translatable: [...]`).
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

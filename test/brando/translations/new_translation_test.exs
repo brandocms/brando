@@ -1,8 +1,10 @@
 defmodule Brando.Translations.NewTranslationTest do
   # A new synchronized translation starts with every text it copied from the
-  # source marked to translate (#3618). Not async: it
-  # creates a module, which broadcasts on "brando:modules".
-  use Brando.ConnCase, async: false
+  # source marked to translate (#3618).
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
