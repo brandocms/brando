@@ -12,7 +12,8 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
   # Each save is the browser's, as in TransformerSavedElsewhereTest: a first
   # `save_form` collects the rows (and blocks), the second, with the token
   # from `b:submit`, writes. Answering the prompt changes the SEO redirects,
-  # whose cache is the node's: not async.
+  # whose cache is the node's: not async. Its two editors also join presence,
+  # whose lookups outlive an async test's sandbox (AuthorizationSitesLiveTest).
   use Brando.LiveCase, async: false
 
   @moduletag :capture_log

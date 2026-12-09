@@ -504,7 +504,7 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
     test "an image refocused in a row after a removed row goes on that row of the entry", ctx do
       original = Path.join(Brando.Tenant.Storage.current_media_root(), ctx.saved_image.path)
       File.mkdir_p!(Path.dirname(original))
-      on_exit(fn -> File.rm_rf!(Path.dirname(original)) end)
+      on_exit(fn -> File.rm(original) end)
       File.cp!(Path.expand("../../../fixtures/sample.jpg", __DIR__), original)
 
       {socket, removed, _shown} =
@@ -525,7 +525,7 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
     test "a save without a mode keeps the stored mode of a point that did not move", ctx do
       original = Path.join(Brando.Tenant.Storage.current_media_root(), ctx.saved_image.path)
       File.mkdir_p!(Path.dirname(original))
-      on_exit(fn -> File.rm_rf!(Path.dirname(original)) end)
+      on_exit(fn -> File.rm(original) end)
       File.cp!(Path.expand("../../../fixtures/sample.jpg", __DIR__), original)
 
       placed =
