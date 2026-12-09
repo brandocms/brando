@@ -64,11 +64,10 @@ defmodule Brando.Content.ResaveTest do
 
   describe "with Villain's production query caching on" do
     setup do
-      Application.put_env(:brando, :villain_query_cache, true)
+      put_test_env(:villain_query_cache, true)
       Cachex.clear(:query)
 
       on_exit(fn ->
-        Application.delete_env(:brando, :villain_query_cache)
         Cachex.clear(:query)
       end)
 

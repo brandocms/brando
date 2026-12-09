@@ -11,11 +11,10 @@ defmodule Brando.Content.ModuleChangesRenderTest do
   alias Brando.Pages.Page
 
   setup do
-    Application.put_env(:brando, :villain_query_cache, true)
+    put_test_env(:villain_query_cache, true)
     Cachex.clear(:query)
 
     on_exit(fn ->
-      Application.delete_env(:brando, :villain_query_cache)
       Cachex.clear(:query)
     end)
 

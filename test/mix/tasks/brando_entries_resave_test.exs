@@ -209,11 +209,10 @@ defmodule Mix.Tasks.Brando.Entries.ResaveTest do
     end
 
     test "with Villain's query cache on, each environment's pages render its fragments as stored, not as cached" do
-      Application.put_env(:brando, :villain_query_cache, true)
+      put_test_env(:villain_query_cache, true)
       Cachex.clear(:query)
 
       on_exit(fn ->
-        Application.delete_env(:brando, :villain_query_cache)
         Cachex.clear(:query)
       end)
 
