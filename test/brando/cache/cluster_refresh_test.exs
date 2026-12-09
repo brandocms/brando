@@ -134,6 +134,8 @@ defmodule Brando.Cache.ClusterRefreshTest do
       menu |> Ecto.Changeset.change(title: "New") |> Repo.update!()
       send_remote({Cache, {:navigation, nil}})
       refresh = Task.async(&CacheSync.sync/0)
+      # A look while the earlier fill holds, not a wait: a refresh still
+      # running is awaited below
       finished = Task.yield(refresh, 200)
 
       resume(earlier)

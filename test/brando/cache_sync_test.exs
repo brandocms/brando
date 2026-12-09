@@ -107,6 +107,8 @@ defmodule Brando.CacheSyncTest do
       # ...when a write here commits and warms
       environment |> Environment.changeset(%{domain: "new.acme.test"}) |> Repo.update!()
       later = Task.async(&Cache.warm/0)
+      # A look while the earlier warm holds, not a wait: a warm still running
+      # is awaited below
       finished = Task.yield(later, 200)
 
       resume(earlier)
