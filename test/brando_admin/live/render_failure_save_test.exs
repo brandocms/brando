@@ -2,8 +2,9 @@ defmodule BrandoAdmin.RenderFailureSaveTest do
   # An editor's save renders the entry inline. When a block template fails,
   # the entry's fields and blocks save, its stored HTML stays as it was, and
   # the editor is told which block failed and why, on the entry.
-  # Grouped, as BrandoAdmin.RenderStoreOrderTest: ProposalFixtures.context/0
-  # inserts pages whose URIs concurrent transactions would wait on.
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors

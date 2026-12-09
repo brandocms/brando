@@ -3,8 +3,9 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
   # as a new component. An upload finishing into one of its refs while it
   # moves stays with the block. (Typing just before a move is in
   # e2e/playwright/tests/blocks/block-remount-work.spec.js.)
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

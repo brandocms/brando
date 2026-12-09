@@ -78,8 +78,8 @@ takes as long as its longest chain of synchronous modules. A new module is
   the next broadcast on `"lobby"`.
 
 A module that waits on a fixed row or lock (the authorization lock
-`Groups.lock!/0`, the proposal and transfer advisory locks, ProposalFixtures'
-pages, the media folders a list or picker creates) is
+`Groups.lock!/0`, the proposal and transfer advisory locks, the media folders
+a list or picker creates) is
 `async: true, group: :shared_locks`: one at a time with the others in that
 group, beside everything else. Run a new async module's file with
 `--repeat-until-failure`, and the suite with a few `--seed`s.

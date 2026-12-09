@@ -3,9 +3,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
   # Each edit is an op on the one field the editor changed: an editor ships
   # what it changed since its last shipment, a value set back to the saved
   # one included, and never a value it merely holds.
-  # Grouped, one at a time: it inserts the page "om-oss", whose URI
-  # concurrent transactions would wait on
-  use Brando.LiveCase, async: true, group: :shared_locks
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]
@@ -16,7 +14,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
   # Also the setup of the synchronous module below
   def two_editors(%{current_user: me, conn: conn}) do
-    page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss")
+    page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss-#{System.unique_integer([:positive])}")
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     other_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
 

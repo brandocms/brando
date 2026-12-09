@@ -324,8 +324,9 @@ defmodule Brando.Query.MutationsTest do
     # insert must come back as an error rather than raise and crash the view.
     test "a copy that takes a unique value returns an error and saves nothing" do
       user = Factory.insert(:random_user)
-      Factory.insert(:page, title: "Indeks", uri: "index", language: :no)
-      original = Factory.insert(:page, title: "Index", uri: "index", language: :en)
+      uri = "index-#{System.unique_integer([:positive])}"
+      Factory.insert(:page, title: "Indeks", uri: uri, language: :no)
+      original = Factory.insert(:page, title: "Index", uri: uri, language: :en)
       count = Brando.Repo.aggregate(Page, :count)
 
       assert {:error, %Ecto.Changeset{} = changeset} =

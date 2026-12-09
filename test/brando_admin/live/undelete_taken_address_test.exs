@@ -14,38 +14,40 @@ defmodule BrandoAdmin.UndeleteTakenAddressTest do
   setup %{current_user: user} do
     put_test_env(:tenancy_mode, :none)
     Brando.endpoint().subscribe("user:#{user.id}")
-    :ok
+    %{address: "about-#{System.unique_integer([:positive])}"}
   end
 
   test "a draft page comes back a draft, at its address with a suffix", c do
-    draft = trashed_page!(c.current_user, %{uri: "about", status: :draft})
-    page!(c.current_user, %{uri: "about"})
+    draft = trashed_page!(c.current_user, %{uri: c.address, status: :draft})
+    page!(c.current_user, %{uri: c.address})
 
     view = open_trash(c.conn, "/admin/pages")
     undelete(view, draft)
 
     assert {_message, :success} = toast()
-    assert %Page{deleted_at: nil, status: :draft, uri: "about-1"} = Repo.get!(Page, draft.id)
+    suffixed = "#{c.address}-1"
+    assert %Page{deleted_at: nil, status: :draft, uri: ^suffixed} = Repo.get!(Page, draft.id)
     assert render(view)
   end
 
   test "a draft of another type comes back a draft, at its address with a suffix", c do
-    draft = project!(c.current_user, %{slug: "about", status: :draft})
+    draft = project!(c.current_user, %{slug: c.address, status: :draft})
     {:ok, draft} = Brando.Repo.soft_delete(draft)
-    project!(c.current_user, %{slug: "about"})
+    project!(c.current_user, %{slug: c.address})
 
     view = open_trash(c.conn, "/admin/restore/projects")
     undelete(view, draft)
 
     assert {_message, :success} = toast()
-    assert %Project{deleted_at: nil, status: :draft, slug: "about-1"} = Repo.get!(Project, draft.id)
+    suffixed = "#{c.address}-1"
+    assert %Project{deleted_at: nil, status: :draft, slug: ^suffixed} = Repo.get!(Project, draft.id)
     assert render(view)
   end
 
   test "an address taken all the same shows the error toast and leaves the page in the trash", c do
-    draft = trashed_page!(c.current_user, %{uri: "about", status: :draft})
+    draft = trashed_page!(c.current_user, %{uri: c.address, status: :draft})
     # Trashed without freeing its address: the check passes over the trash, the index does not
-    held = page!(c.current_user, %{uri: "about"})
+    held = page!(c.current_user, %{uri: c.address})
     Brando.Repo.soft_delete_all(from(p in Page, where: p.id == ^held.id))
 
     view = open_trash(c.conn, "/admin/pages")
@@ -57,7 +59,7 @@ defmodule BrandoAdmin.UndeleteTakenAddressTest do
   end
 
   test "a page deleted for good since the list was drawn shows the error toast", c do
-    page = trashed_page!(c.current_user, %{uri: "about"})
+    page = trashed_page!(c.current_user, %{uri: c.address})
     view = open_trash(c.conn, "/admin/pages")
     assert :ok = Brando.SoftDelete.Query.purge_entry(Page, page.id, page.deleted_at, c.current_user)
 
@@ -68,7 +70,7 @@ defmodule BrandoAdmin.UndeleteTakenAddressTest do
   end
 
   test "a page restored since the list was drawn is not reported restored again", c do
-    page = trashed_page!(c.current_user, %{uri: "about"})
+    page = trashed_page!(c.current_user, %{uri: c.address})
     view = open_trash(c.conn, "/admin/pages")
     {:ok, _} = Brando.Authorization.Boundary.restore(c.current_user, Repo.get!(Page, page.id))
 

@@ -10,7 +10,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       Forms.create_form(
         %{
           "title" => "Contact",
-          "key" => "contact",
+          "key" => "contact-#{System.unique_integer([:positive])}",
           "language" => "en",
           "status" => "published",
           "fields" => [

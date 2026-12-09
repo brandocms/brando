@@ -4,8 +4,9 @@ defmodule Brando.Content.ModuleRerenderTest do
   them, from scratch (Oban runs inline here). Blocks inside a multi block are
   reached through their root.
   """
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 

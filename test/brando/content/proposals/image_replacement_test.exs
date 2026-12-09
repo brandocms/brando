@@ -6,9 +6,8 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
   # file the field does not take, an entry the person may not change, a
   # failure after the file was taken.
   #
-  # Grouped, one at a time, as `Brando.Content.ProposalsTest`:
-  # ProposalFixtures.context/0 inserts pages whose URIs concurrent
-  # transactions would wait on, and the group tests take the authorization lock.
+  # Grouped, one at a time, as `Brando.Content.ProposalsTest`: the group
+  # tests take the authorization lock.
   use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

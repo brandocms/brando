@@ -360,7 +360,7 @@ defmodule Brando.Content.SaveSyncsBlocksTest do
     # A Case block from before version tracking, with a ref its module no
     # longer defines: `sync_module/2` never stamps it
     setup c do
-      page = Brando.Factory.insert(:page, creator: c.user, title: "Case", uri: "case")
+      page = Brando.Factory.insert(:page, creator: c.user, title: "Case")
 
       refs = [
         %{"uid" => Brando.Utils.generate_uid(), "name" => "cover", "data" => %{"type" => "picture", "data" => %{}}},

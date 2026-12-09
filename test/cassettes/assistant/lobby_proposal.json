@@ -130,7 +130,7 @@
                   "language": "en",
                   "status": "published",
                   "title": "Identity",
-                  "url": "/en/identity"
+                  "url": "/en/{{identity_uri}}"
                 }
               ]
             },
@@ -273,7 +273,7 @@
                   "language": "en",
                   "status": "published",
                   "title": "Identity",
-                  "url": "/en/identity"
+                  "url": "/en/{{identity_uri}}"
                 }
               ]
             },

@@ -39,7 +39,13 @@ defmodule Brando.SoftDelete.PurgeEntriesTest do
 
     {:ok, page} =
       Pages.create_page(
-        %{language: "en", template: "default.html", title: "Live", uri: "live", status: :published},
+        %{
+          language: "en",
+          template: "default.html",
+          title: "Live",
+          uri: "live-#{System.unique_integer([:positive])}",
+          status: :published
+        },
         creator
       )
 

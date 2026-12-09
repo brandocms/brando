@@ -70,8 +70,9 @@ defmodule Brando.SoftDelete.PurgeReferencesTest do
   end
 
   test "a revision taken before the purge restores, keeping the reference the purge cleared", %{user: user} do
-    about = page!(user, %{title: "About", uri: "about"})
-    team = page!(user, %{title: "Team", uri: "about/team", parent_id: about.id})
+    about_uri = "about-#{System.unique_integer([:positive])}"
+    about = page!(user, %{title: "About", uri: about_uri})
+    team = page!(user, %{title: "Team", uri: "#{about_uri}/team", parent_id: about.id})
     fragment = Factory.insert(:fragment, creator: user, page_id: about.id, parent_key: "about", key: "intro")
     {:ok, team_revision} = Brando.Revisions.create_revision(Repo.get!(Page, team.id), user)
     {:ok, fragment_revision} = Brando.Revisions.create_revision(Repo.get!(Fragment, fragment.id), user)
@@ -128,7 +129,7 @@ defmodule Brando.SoftDelete.PurgeReferencesTest do
   test "an expired row something still refers to is kept, quietly, and the others are purged", %{user: user} do
     creator = Factory.insert(:random_user)
     stale_user = Factory.insert(:random_user)
-    live_page = page!(creator, %{title: "Live", uri: "live"})
+    live_page = page!(creator, %{title: "Live", uri: "live-#{System.unique_integer([:positive])}"})
     stale_page = page!(user, %{title: "Old", uri: "old"})
     expire(User, [creator.id, stale_user.id])
     expire(Page, [stale_page.id])

@@ -196,7 +196,7 @@ defmodule Brando.Cache.RefreshAfterCommitTest do
 
     menu_url = fn -> "linked" |> Cache.Navigation.get("en") |> Map.fetch!(:items) |> hd() |> HTML.get_menu_item_url() end
     url = menu_url.()
-    assert url =~ "naming"
+    assert url =~ c.naming.uri
 
     ops = [
       %SetFields{target: {Page, c.naming.id}, fields: %{uri: "naming-moved"}},
@@ -210,7 +210,7 @@ defmodule Brando.Cache.RefreshAfterCommitTest do
     Factory.insert(:page, uri: "identity-taken", language: "en", creator: c.user)
 
     assert {:error, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-    assert Repo.get!(Page, c.naming.id).uri == "naming"
+    assert Repo.get!(Page, c.naming.id).uri == c.naming.uri
     assert menu_url.() == url
   end
 end

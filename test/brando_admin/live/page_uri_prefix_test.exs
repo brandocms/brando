@@ -9,9 +9,9 @@ defmodule BrandoAdmin.PageUriPrefixTest do
 
   describe "uri_prefix/1" do
     test "is the parent's URI and a slash" do
-      parent = Factory.insert(:page, uri: "about", language: "en")
+      parent = Factory.insert(:page, language: "en")
 
-      assert Page.uri_prefix(Ecto.Changeset.change(%Page{}, parent_id: parent.id)) == "about/"
+      assert Page.uri_prefix(Ecto.Changeset.change(%Page{}, parent_id: parent.id)) == "#{parent.uri}/"
     end
 
     test "is empty without a parent, or under the homepage" do
@@ -23,16 +23,16 @@ defmodule BrandoAdmin.PageUriPrefixTest do
   end
 
   test "the URI input follows the chosen parent", %{conn: conn} do
-    parent = Factory.insert(:page, uri: "about", title: "About", language: "en")
+    parent = Factory.insert(:page, title: "About", language: "en")
 
     {:ok, view, html} = live(conn, "/admin/pages/create")
-    refute html =~ ~s(data-slug-prefix="about/")
+    refute html =~ ~s(data-slug-prefix="#{parent.uri}/")
 
     html =
       view
       |> form("#page_form_form")
       |> render_change(%{"page" => %{"parent_id" => to_string(parent.id), "language" => "en"}})
 
-    assert html =~ ~s(data-slug-prefix="about/")
+    assert html =~ ~s(data-slug-prefix="#{parent.uri}/")
   end
 end

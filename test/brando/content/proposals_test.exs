@@ -1,7 +1,5 @@
 defmodule Brando.Content.ProposalsTest do
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on; and
-  # it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
+  # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
   # which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
   alias Brando.Content.Block
@@ -349,7 +347,7 @@ defmodule Brando.Content.ProposalsTest do
   end
 
   test "a URI in use is a problem, not silently renamed", c do
-    ops = [%SetFields{target: {Page, c.naming.id}, fields: %{uri: "identity"}}]
+    ops = [%SetFields{target: {Page, c.naming.id}, fields: %{uri: c.identity.uri}}]
     assert {:ok, proposal} = Proposals.propose(ops, c.user)
     assert [%{code: :taken, target: {Page, _}}] = proposal.problems
   end
@@ -387,7 +385,7 @@ defmodule Brando.Content.ProposalsTest do
   test "a failure on a later entry rolls back the earlier ones", c do
     ops = [
       %InsertBlock{target: {Page, c.identity.id}, module: c.case_module.id},
-      %SetFields{target: {Page, c.naming.id}, fields: %{uri: "naming-renamed"}}
+      %SetFields{target: {Page, c.naming.id}, fields: %{uri: "#{c.naming.uri}-renamed"}}
     ]
 
     assert {:ok, proposal} = Proposals.propose(ops, c.user)
@@ -398,11 +396,11 @@ defmodule Brando.Content.ProposalsTest do
     # Another entry takes the URI between review and apply. The naming entry
     # is saved after the identity entry, so the identity insert must roll back
     # rather than the URI being renamed on save.
-    Factory.insert(:page, uri: "naming-renamed", language: :en, creator: c.user)
+    Factory.insert(:page, uri: "#{c.naming.uri}-renamed", language: :en, creator: c.user)
 
     assert {:error, message} = approve_and_apply(proposal, c.user)
     assert message =~ "already in use"
-    assert Repo.get!(Page, c.naming.id).uri == "naming"
+    assert Repo.get!(Page, c.naming.id).uri == c.naming.uri
     assert block_count() == blocks
     assert revisions(c.identity) == revisions
     assert Repo.all(Receipt) == []
@@ -1901,7 +1899,7 @@ defmodule Brando.Content.ProposalsTest do
     end
 
     test "a recomputed trail is no change: it blocks neither applying nor undoing", c do
-      parent = Factory.insert(:page, creator: c.user, title: "About", uri: "about")
+      parent = Factory.insert(:page, creator: c.user, title: "About")
       {1, _} = Repo.update_all(from(p in Page, where: p.id == ^c.work.id), set: [parent_id: parent.id])
       {:ok, _} = Brando.Pages.update_breadcrumbs(Repo.get!(Page, c.work.id))
       {:ok, _} = Brando.Revisions.create_revision(load(c.work, c.user), c.user)

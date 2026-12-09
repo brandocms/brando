@@ -2,9 +2,7 @@ defmodule BrandoAdmin.AssistantApplyFailureTest do
   # An apply that fails on an exception Brando did not foresee is shown in
   # the review as a failed apply, and the review stays up. Before, the
   # exception took the LiveView down and the review showed nothing of it.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on; and
-  # it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
+  # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
   # which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 

@@ -3,8 +3,8 @@ defmodule Brando.Content.Proposals.ExternalTest do
   # `Proposals.Tools` as the admin's agent, as BrandoMCP calls them, but with
   # no conversation. They record their origin and are reviewed in the Assistant
   # under "From connected tools".
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

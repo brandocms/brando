@@ -4,8 +4,9 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
   # was dropped in) or in the Outline (`outline_reposition`). The store takes
   # the move before either row shows it, so a move it refuses leaves the
   # entry in its own row, never in both and never in neither.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

@@ -16,7 +16,9 @@ defmodule Brando.Test.PresenceSandbox do
   synchronous test's DDL on that table waited for them until it timed out.
   ExUnit runs the synchronous tests after every async one, and the first
   synchronous `Brando.ConnCase` test stops the owner (`release/0`): the tracker
-  then reads that test's shared sandbox, or none at all.
+  then reads that test's shared sandbox, or none at all. With
+  `--repeat-until-failure`, `test_helper.exs` starts it again after each
+  round, for the next round's async tests.
   """
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -25,9 +27,13 @@ defmodule Brando.Test.PresenceSandbox do
 
   @spec start() :: :ok
   def start do
-    owner = Sandbox.start_owner!(BrandoIntegration.Repo, sandbox: false, ownership_timeout: :infinity)
-    Process.register(owner, __MODULE__)
-    :ok = Sandbox.allow(BrandoIntegration.Repo, owner, @shard)
+    if Process.whereis(__MODULE__) do
+      :ok
+    else
+      owner = Sandbox.start_owner!(BrandoIntegration.Repo, sandbox: false, ownership_timeout: :infinity)
+      Process.register(owner, __MODULE__)
+      :ok = Sandbox.allow(BrandoIntegration.Repo, owner, @shard)
+    end
   end
 
   @spec release() :: :ok
