@@ -56,6 +56,13 @@ defmodule Brando.Forms.StaticDeliveryTest do
     assert Delivery.finalize(@stored) == ~s(<form id="form-contact" action="#{action}" method="post"></form>)
   end
 
+  test "a static site posts to the configured submit URL" do
+    put_test_env(Brando.Forms, submit_url: "https://admin.example.com/")
+    Tenant.put_prefix("tenant_acme_production")
+
+    assert Delivery.action("contact") == "https://admin.example.com/__brando/forms/static/acme/production/contact"
+  end
+
   test "a static site drops only the form's token input" do
     Tenant.put_prefix("tenant_acme_production")
     action = Brando.endpoint().url() <> "/__brando/forms/static/acme/production/contact"

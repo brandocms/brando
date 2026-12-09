@@ -29,6 +29,20 @@ defmodule Brando.Villain.RenderSourceQueryTest do
     refute_received :query
   end
 
+  test "Brando.Villain.render_modules/1 caches its list when the test turns the query cache on" do
+    preserve_query_cache(Brando.Content.Module)
+    Brando.Cache.Query.evict_schema(Brando.Content.Module)
+    first = Factory.insert(:module)
+    assert ids(Brando.Villain.render_modules()) == [first.id]
+    second = Factory.insert(:module)
+    assert ids(Brando.Villain.render_modules()) == Enum.sort([first.id, second.id])
+
+    put_test_env(:villain_query_cache, true)
+    assert ids(Brando.Villain.render_modules()) == Enum.sort([first.id, second.id])
+    Factory.insert(:module)
+    assert ids(Brando.Villain.render_modules()) == Enum.sort([first.id, second.id])
+  end
+
   test "a render batch reuses its source snapshot and the next render sees fresh data" do
     first = Factory.insert(:module)
 
@@ -96,4 +110,6 @@ defmodule Brando.Villain.RenderSourceQueryTest do
     assert {:ok, palettes} = RenderSourceQuery.list_palettes()
     assert Enum.map(palettes, & &1.id) == [palette.id]
   end
+
+  defp ids(modules), do: modules |> Enum.map(& &1.id) |> Enum.sort()
 end

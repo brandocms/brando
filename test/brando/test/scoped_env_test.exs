@@ -10,7 +10,9 @@ defmodule Brando.Test.ScopedEnvTest do
   alias Brando.Test.ScopedEnv
   alias Brando.Trait.Translatable
 
-  # {key, a value, another value, the read in lib/ that the key reaches}
+  # {key, a value, another value, the read in lib/ that the key reaches}. Where
+  # that read is private, the row reads the key itself, and the comment names
+  # the test that fails when the read in lib/ bypasses the lookup.
   @cases [
     {Brando.Pages.Page, [translatable: [mode: :synchronized, source_controlled_fields: [:template]]],
      [translatable: [mode: :synchronized, source_controlled_fields: [:is_homepage]]], &__MODULE__.page_config/0},
@@ -26,15 +28,26 @@ defmodule Brando.Test.ScopedEnvTest do
     {Brando.MCP, [requests_per_minute: 1], [requests_per_minute: 2], &__MODULE__.mcp_rate/0},
     {Brando.Figma, [guidance: "a"], [guidance: "b"], &__MODULE__.figma/0},
     {Brando.Crypto, [secret: String.duplicate("a", 32)], [secret: String.duplicate("b", 32)], &__MODULE__.hmac/0},
+    # BrandoAdmin.FormEntryOpenTest "while a heavy entry's blocks are held back",
+    # BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest
     {:form_load_gate, &__MODULE__.gate_a/1, &__MODULE__.gate_b/1, &__MODULE__.form_load_gate/0},
+    # BrandoAdmin.FieldActionsLiveTest "an action whose blocks do not come in
+    # time says so, without asking the model"
     {:ai_blocks_collect_ms, 1, 2, &__MODULE__.ai_blocks_collect_ms/0},
     {:default_site_frontend, A, B, &Brando.Site.Frontend.current/0},
     {:site_frontends, %{"a" => A}, %{"b" => B}, &__MODULE__.site_frontends/0},
-    {:page_html_module, A, B, &__MODULE__.page_html_module/0},
+    {:page_html_module, A, B, &Brando.Site.Frontend.page_html/0},
     {:media_url, "/a", "/b", &Brando.Utils.media_url/0},
+    # Brando.Villain.RenderSourceQueryTest "Brando.Villain.render_modules/1 caches
+    # its list when the test turns the query cache on"
     {:villain_query_cache, false, true, &__MODULE__.villain_query_cache/0},
     {:mailer, A, B, &Brando.Mailer.mailer/0},
     {Brando.Mailer, [from: "a@brandocms.com"], [from: "b@brandocms.com"], &Brando.Mailer.sender/0},
+    # Brando.Forms.SubmitTest "a visitor is limited per window" and "with
+    # Turnstile configured, the token must be confirmed",
+    # Brando.Forms.StaticDeliveryTest "a static site posts to the configured
+    # submit URL", Brando.Forms.FormTagTest "the configured component renders
+    # the form"
     {Brando.Forms, [submit_url: "https://a.test"], [submit_url: "https://b.test"], &__MODULE__.forms/0},
     {Brando.FrontendEdit, [enabled: true], [enabled: false, x: 1], &__MODULE__.frontend_edit/0}
   ]
@@ -94,8 +107,13 @@ defmodule Brando.Test.ScopedEnvTest do
   def gate_b(_key), do: :b
   def form_load_gate, do: Brando.config(:form_load_gate)
   def ai_blocks_collect_ms, do: Brando.RuntimeConfig.get_or(:ai_blocks_collect_ms, nil)
-  def site_frontends, do: Brando.config(:site_frontends)
-  def page_html_module, do: Brando.config(:page_html_module)
+
+  def site_frontends do
+    Brando.Site.Frontend.validate_config!()
+  rescue
+    e in Brando.Exception.ConfigError -> e.message
+  end
+
   def villain_query_cache, do: Brando.RuntimeConfig.get_or(:villain_query_cache, :absent)
   def forms, do: Brando.RuntimeConfig.get_or(Brando.Forms, [])
   def frontend_edit, do: {Brando.FrontendEdit.enabled?(), Brando.config(Brando.FrontendEdit)}
