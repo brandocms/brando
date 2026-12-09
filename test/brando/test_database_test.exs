@@ -385,14 +385,22 @@ defmodule Brando.Test.DatabaseTest do
     :ok = Database.provision!(config)
 
     with_connection(config, fn conn ->
+      leave_dead_rows(conn)
       own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
-      # A role that owns neither the database nor the cluster, and exists on every server
-      Postgrex.query!(conn, "SET ROLE pg_monitor", [])
 
-      assert Database.shrink_catalog!(conn, 0) == nil
+      # A role that owns neither the database nor the cluster, and exists on
+      # every server. A login that is neither a superuser nor a member of it
+      # (one with CREATEDB that owns its database) cannot take it: there the
+      # test checks only that the owner may rewrite.
+      case Postgrex.query(conn, "SET ROLE pg_monitor", []) do
+        {:ok, _} ->
+          assert Database.shrink_catalog!(conn, 0) == nil
+          Postgrex.query!(conn, "RESET ROLE", [])
+          assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
 
-      Postgrex.query!(conn, "RESET ROLE", [])
-      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
+        {:error, %Postgrex.Error{postgres: %{code: :insufficient_privilege}}} ->
+          assert {_before, _now} = Database.shrink_catalog!(conn, 0)
+      end
     end)
   end
 
