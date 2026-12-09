@@ -1,5 +1,5 @@
 defmodule Brando.UtilsTest do
-  # Not async: sets Brando.Images for the node
+  # Not async: captures stderr, which is the node's
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

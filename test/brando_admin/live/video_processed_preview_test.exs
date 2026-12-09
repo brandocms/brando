@@ -10,7 +10,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   The report is not an edit: the block's state in the edit session stays as
   it was, so nothing is marked changed, shipped or saved.
   """
-  # Not async: it sets Bunny's configuration, which every test reads
+  # Not async: creates modules (ProposalFixtures), broadcast on "brando:modules"
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]

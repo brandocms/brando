@@ -1,8 +1,6 @@
 defmodule Brando.ReleaseBunnyTest do
-  # Run as over `rpc`: the application is running. Bunny's configuration is
-  # the application's, read by every test.
-  # Not async: sets Bunny for the node
-  use ExUnit.Case, async: false
+  # Run as over `rpc`: the application is running.
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import ExUnit.CaptureIO
@@ -14,7 +12,7 @@ defmodule Brando.ReleaseBunnyTest do
 
   setup do
     put_test_env(Bunny, api_key: "key", library_id: "133", req_options: [plug: {ReqTest, Bunny}])
-    %{user: Factory.insert(:user)}
+    %{user: Factory.insert(:random_user)}
   end
 
   defp video(guid, user) do

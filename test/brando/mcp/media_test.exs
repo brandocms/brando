@@ -4,7 +4,7 @@ defmodule Brando.MCP.MediaTest do
   # the URL guard (from a local server), with its focal point and texts.
   # And what a leaked URL, another connection, an oversized, mislabelled or
   # slow body, or a private or redirecting address can do: nothing.
-  # Not async: sets Brando.Images, Brando.MCP, Brando.Webhooks for the node; commits outside the
+  # Not async: sets Brando.MCP, Brando.Webhooks for the node; commits outside the
   # sandbox; changes the Logger configuration
   use Brando.LiveCase
 
@@ -510,7 +510,7 @@ defmodule Brando.MCP.MediaTest do
     # The default image config takes SVGs; the test config does not
     test "an SVG, uploaded or imported, gets the focal point, title and alt text given",
          %{tenant: tenant, token: token} do
-      images_env = Application.get_env(:brando, Brando.Images, [])
+      images_env = Brando.config(Brando.Images)
 
       put_test_env(
         Brando.Images,
@@ -913,7 +913,7 @@ defmodule Brando.MCP.MediaTest do
 
       # The folder is made before the store, which refuses an image over the
       # pixel limit only once it has the file
-      put_test_env(Brando.Images, Keyword.put(Application.get_env(:brando, Brando.Images, []), :max_pixels, 10))
+      put_test_env(Brando.Images, Keyword.put(Brando.config(Brando.Images), :max_pixels, 10))
       png = WebhookReceiver.start(fn _request -> {200, @png} end)
 
       assert %{"isError" => true} =

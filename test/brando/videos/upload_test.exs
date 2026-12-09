@@ -1,7 +1,5 @@
 defmodule Brando.Videos.UploadTest do
-  # Not async: sets the Mux, Bunny and Cloudflare uploaders' config for the node; changes the
-  # application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Factory
@@ -215,7 +213,7 @@ defmodule Brando.Videos.UploadTest do
     put_test_env(cloudflare, [])
     refute Brando.Videos.upload_available?(:mux)
 
-    Application.put_env(:brando, mux,
+    put_test_env(mux,
       access_token_id: "id",
       access_token_secret: "secret",
       webhook_secret: "webhook"
@@ -223,7 +221,7 @@ defmodule Brando.Videos.UploadTest do
 
     assert Brando.Videos.upload_available?(:mux)
 
-    Application.put_env(:brando, bunny,
+    put_test_env(bunny,
       api_key: "api",
       library_id: "133",
       cdn_hostname: "video.example.com"
@@ -231,7 +229,7 @@ defmodule Brando.Videos.UploadTest do
 
     refute Brando.Videos.upload_available?(:bunny)
 
-    Application.put_env(:brando, bunny,
+    put_test_env(bunny,
       api_key: "api",
       library_id: "133",
       cdn_hostname: "video.example.com",
@@ -240,14 +238,14 @@ defmodule Brando.Videos.UploadTest do
 
     assert Brando.Videos.upload_available?(:bunny)
 
-    Application.put_env(:brando, cloudflare,
+    put_test_env(cloudflare,
       account_id: "account",
       api_token: "token"
     )
 
     refute Brando.Videos.upload_available?(:cloudflare)
 
-    Application.put_env(:brando, cloudflare,
+    put_test_env(cloudflare,
       account_id: "account",
       api_token: "token",
       webhook_secret: "webhook"

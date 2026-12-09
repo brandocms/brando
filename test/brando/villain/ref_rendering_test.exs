@@ -1,5 +1,5 @@
 defmodule Brando.Villain.RefRenderingTest do
-  # Not async: sets Brando.Images, Brando.Videos.Uploaders.Bunny for the node
+  # Not async: creates modules, broadcast on "brando:modules"
   use ExUnit.Case, async: false
   use Brando.ConnCase
   alias Brando.Content
@@ -1499,7 +1499,7 @@ defmodule Brando.Villain.RefRenderingTest do
   # tests are here, in a module that does not run async.
   describe "the site's dominant_color_faded strength" do
     defp put_site_opacity(opacity) do
-      images_config = Application.get_env(:brando, Brando.Images)
+      images_config = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(images_config, :faded_placeholder_opacity, opacity))
     end
 

@@ -4,7 +4,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
   lands, how large it really is and what it really holds, whatever the client
   declared when it asked to upload.
   """
-  # Not async: sets Brando.Files, Brando.Images for the node
+  # Not async: a test counts the atoms on the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -236,7 +236,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
     test "a direct key keeps the name in the upload path" do
       put_test_env(
         Brando.Files,
-        Keyword.put(Application.get_env(:brando, Brando.Files, []), :default_config, %{
+        Keyword.put(Brando.config(Brando.Files), :default_config, %{
           upload_path: @upload_path,
           allowed_mimetypes: ["application/pdf"],
           random_filename: false,
@@ -484,7 +484,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
 
   describe "direct images, checked on the body fetched back" do
     setup do
-      original = Application.get_env(:brando, Brando.Images, [])
+      original = Brando.config(Brando.Images)
 
       put = fn overrides ->
         config =

@@ -43,9 +43,7 @@ defmodule BrandoAdmin.VideoPickerCredentialsTest do
   the first on `Process.alive?/1` — the view having died of the RuntimeError
   the provider raises.
   """
-  # Not async: it sets Cloudflare's configuration and the video upload
-  # strategy, which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   @credentials [account_id: "acct", api_token: "token", webhook_secret: "whsec"]
 

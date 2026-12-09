@@ -161,7 +161,7 @@ defmodule BrandoWeb.Plugs.BunnyWebhook do
   end
 
   defp get_webhook_secret do
-    config = Application.get_env(:brando, Brando.Videos.Uploaders.Bunny, [])
+    config = Brando.RuntimeConfig.get_or(Brando.Videos.Uploaders.Bunny, [])
     Keyword.get(config, :webhook_secret) || Keyword.get(config, :read_only_api_key)
   end
 end

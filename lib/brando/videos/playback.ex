@@ -232,7 +232,7 @@ defmodule Brando.Videos.Playback do
   """
   @spec default_mp4_resolution() :: pos_integer()
   def default_mp4_resolution do
-    case :brando |> Application.get_env(Brando.Videos, []) |> Keyword.get(:default_mp4_resolution) do
+    case Keyword.get(Brando.RuntimeConfig.get_or(Brando.Videos, []), :default_mp4_resolution) do
       resolution when is_integer(resolution) and resolution > 0 -> resolution
       _ -> @default_mp4_resolution
     end
@@ -243,8 +243,7 @@ defmodule Brando.Videos.Playback do
   end
 
   defp bunny_cdn_hostname do
-    :brando
-    |> Application.get_env(Brando.Videos.Uploaders.Bunny, [])
+    Brando.RuntimeConfig.get_or(Brando.Videos.Uploaders.Bunny, [])
     |> Keyword.get(:cdn_hostname, "")
   end
 end

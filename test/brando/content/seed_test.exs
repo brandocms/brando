@@ -1,6 +1,5 @@
 defmodule Brando.Content.SeedTest do
-  # Not async: sets Brando.Videos, :environment_schema_cloner, :media_path, :sites_path and 2 more
-  # for the node; creates tenant schemas; writes the shared and tenant caches; sets an authorization
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path and 2 more for the node; creates tenant schemas; writes the shared and tenant caches; sets an authorization
   # or tenancy mode for the node
   use Brando.ConnCase, async: false
   use Brando.Test

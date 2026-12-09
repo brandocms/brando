@@ -1,5 +1,5 @@
 defmodule Brando.Images.AdoptionTest do
-  # Not async: sets Brando.Images for the node; creates tenant schemas
+  # Not async: creates tenant schemas
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -93,7 +93,7 @@ defmodule Brando.Images.AdoptionTest do
     end
 
     test "the files processing makes today match" do
-      images_config = Application.get_env(:brando, Brando.Images, [])
+      images_config = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, Brando.Images.Processor.Vix))
 
       # A fixture original test_helper copies into the media path; Oban runs

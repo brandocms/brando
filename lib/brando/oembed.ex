@@ -19,7 +19,7 @@ defmodule Brando.OEmbed do
   # seven seconds, and `Req.get!/1` raises when the provider can't be reached.
   def fetch(url) do
     [url: url, retry: false, receive_timeout: 5_000, connect_options: [timeout: 5_000]]
-    |> Keyword.merge(Keyword.get(Application.get_env(:brando, __MODULE__, []), :req_options, []))
+    |> Keyword.merge(Keyword.get(Brando.RuntimeConfig.get_or(__MODULE__, []), :req_options, []))
     |> Req.new()
     |> Req.get()
     |> case do

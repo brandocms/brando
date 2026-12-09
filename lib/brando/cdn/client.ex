@@ -78,7 +78,7 @@ defmodule Brando.CDN.Client do
   Read per call rather than at compile time so a test can swap it without a
   recompile, and so an application can point at its own client.
   """
-  def impl, do: Application.get_env(:brando, :cdn_client, Brando.CDN.Client.ExAws)
+  def impl, do: Brando.RuntimeConfig.get_or(:cdn_client, Brando.CDN.Client.ExAws)
 end
 
 defmodule Brando.CDN.Client.ExAws do

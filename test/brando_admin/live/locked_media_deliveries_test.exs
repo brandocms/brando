@@ -4,8 +4,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
   # selection, an upload delivery, a removal, a drawer's reset, a gallery
   # edit or a recovery copy. The same delivery to the open form (`:media`)
   # changes the field, so each case exercises the path it names.
-  # Not async: it sets Bunny's configuration and the video upload strategy,
-  # which every test reads
+  # Not async: puts Req.Test in shared mode, where every test's stubs are one
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

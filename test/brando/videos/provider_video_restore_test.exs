@@ -3,7 +3,7 @@ defmodule Brando.Videos.ProviderVideoRestoreTest do
   # record of the same remote video is in its environment: that record was
   # added again from the provider's library meanwhile, and two live records
   # of one video break the provider webhooks, which expect one.
-  # Not async: sets Mux, ProviderHoldings for the node
+  # Not async: sets ProviderHoldings for the node
   use Brando.LiveCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

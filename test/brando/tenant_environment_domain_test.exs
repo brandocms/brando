@@ -146,17 +146,9 @@ defmodule Brando.TenantEnvironmentDomainTest do
       Application.put_env(:brando, :media_url, "https://Media.Example.com/media")
       on_exit(fn -> Application.put_env(:brando, :media_url, original) end)
 
-      original_files = Application.get_env(:brando, Brando.Files)
-
-      Application.put_env(:brando, Brando.Files,
+      put_test_env(Brando.Files,
         cdn: %Brando.CDN.Config{enabled: true, media_url: "https://cdn.example.com", s3: :default}
       )
-
-      on_exit(fn ->
-        if original_files,
-          do: Application.put_env(:brando, Brando.Files, original_files),
-          else: Application.delete_env(:brando, Brando.Files)
-      end)
 
       assert "media.example.com" in InstallationHosts.list()
 

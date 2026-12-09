@@ -7,8 +7,8 @@ defmodule Brando.Videos.VideoTopicTest do
   sequence of their own, so a test gives a video in one the id of a video in
   the other.
   """
-  # Synchronous: provider settings are the application's, and the
-  # environments' schemas have fixed names.
+  # Synchronous: media paths are the application's, and the environments'
+  # schemas have fixed names.
   use Brando.LiveCase, async: false
   use Oban.Testing, repo: BrandoIntegration.Repo
 

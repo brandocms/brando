@@ -1,6 +1,8 @@
 defmodule BrandoAdmin.VideoListFetchDetailsTest do
-  # Synchronous: Bunny's configuration is the application's, read by every test
-  use Brando.LiveCase, async: false
+  # Grouped, one at a time: mounting the video list creates the library's
+  # default folder when it is missing (BrandoAdmin.Images.FolderBrowser),
+  # unique by path, which concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [where: 2]
 

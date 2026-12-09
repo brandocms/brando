@@ -5,8 +5,7 @@ defmodule BrandoAdmin.VideoLibraryAddTest do
   at the root into the default video config's folder, which the root is.
   The lookups are stubbed: the oEmbed endpoint and Vimeo's API.
   """
-  # Not async: it sets Brando.OEmbed, Brando.Videos, Vimeo's configuration and
-  # the video upload strategy, which every test reads
+  # Not async: puts Req.Test in shared mode, where every test's stubs are one
   use Brando.LiveCase, async: false
 
   alias Brando.Authorization.{Boundary, Groups, Migration, Scope}

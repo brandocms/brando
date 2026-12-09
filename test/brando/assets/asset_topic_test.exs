@@ -6,8 +6,8 @@ defmodule Brando.Assets.AssetTopicTest do
   production and a staging environment, each in its own schema; a test gives
   an asset in one the id of an asset in the other.
   """
-  # Synchronous: media paths and CDN settings are the application's, and the
-  # environments' schemas have fixed names.
+  # Synchronous: media paths are the application's, and the environments'
+  # schemas have fixed names.
   use Brando.LiveCase, async: false
   use Oban.Testing, repo: BrandoIntegration.Repo
 

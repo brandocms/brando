@@ -1,8 +1,7 @@
 defmodule Brando.Videos.BunnyThumbnailTest do
-  # The CDN hostname is application configuration, read by every test
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
+  import Brando.Test.Support, only: [put_test_env: 2]
   import Phoenix.Component
   import Phoenix.LiveViewTest
 
@@ -11,14 +10,7 @@ defmodule Brando.Videos.BunnyThumbnailTest do
   alias Brando.Videos.Video
 
   setup do
-    previous = Application.get_env(:brando, Bunny)
-    Application.put_env(:brando, Bunny, cdn_hostname: "vz-test.b-cdn.net")
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, Bunny, previous),
-        else: Application.delete_env(:brando, Bunny)
-    end)
+    put_test_env(Bunny, cdn_hostname: "vz-test.b-cdn.net")
   end
 
   defp video(bunny_meta) do
@@ -83,7 +75,7 @@ defmodule Brando.Videos.BunnyThumbnailTest do
 
     assert Helpers.thumbnail_url(%{video | status: :processing}) == nil
 
-    Application.put_env(:brando, Bunny, [])
+    put_test_env(Bunny, [])
     assert Helpers.thumbnail_url(video) == nil
   end
 end

@@ -8,7 +8,8 @@ defmodule Brando.Videos.Uploaders.ReqOptionsTest do
   `ReqOptions`' `@doc` names them, and prose nobody can falsify is how the
   previous version of that doc came to claim more than the code did.
   """
-  # Not async: changes the application environment
+  # Not async: sets a provider key in the application environment, and one
+  # test needs it absent from the node's
   use ExUnit.Case, async: false
 
   alias Brando.Videos.Uploaders.ReqOptions

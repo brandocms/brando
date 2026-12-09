@@ -3,7 +3,7 @@ defmodule Brando.Villain.ProviderVideoRenderingTest do
   # Vimeo account) renders as `Brando.HTML.video/1` renders the record, with
   # the block's settings. The parser had clauses for YouTube, Vimeo, external
   # files and uploads only, and rendered every provider video as "".
-  # Not async: sets Brando.Videos.Uploaders.Bunny for the node
+  # Not async: creates modules, broadcast on "brando:modules"
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

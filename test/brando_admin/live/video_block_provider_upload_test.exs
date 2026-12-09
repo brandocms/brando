@@ -8,8 +8,8 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
   the video. Before, they offered no Upload and refused a drop with "Use
   Select video to upload a video with this provider".
   """
-  # Not async: it sets Bunny's configuration and the video upload strategy,
-  # which every test reads
+  # Not async: puts Req.Test in shared mode, where every test's stubs are one; creates
+  # modules (ProposalFixtures), broadcast on "brando:modules"
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]

@@ -608,7 +608,7 @@ defmodule Brando.Videos.Uploader do
       end
 
     if uploader do
-      config = Application.get_env(:brando, uploader, [])
+      config = Brando.RuntimeConfig.get_or(uploader, [])
       Keyword.get(config, :delete_remote_on, :on_purge)
     else
       false

@@ -396,8 +396,7 @@ defmodule Brando.Videos.Uploaders.Mux do
   """
   @spec static_rendition_resolutions() :: [pos_integer()]
   def static_rendition_resolutions do
-    :brando
-    |> Application.get_env(Brando.Videos, [])
+    Brando.RuntimeConfig.get_or(Brando.Videos, [])
     |> Keyword.get(:mux_static_renditions, @default_static_renditions)
     |> List.wrap()
     |> Enum.flat_map(&parse_resolution/1)
@@ -1179,8 +1178,7 @@ defmodule Brando.Videos.Uploaders.Mux do
   end
 
   defp get_config(key) do
-    :brando
-    |> Application.get_env(__MODULE__, [])
+    Brando.RuntimeConfig.get_or(__MODULE__, [])
     |> Keyword.get(key)
   end
 

@@ -1,8 +1,7 @@
 defmodule Brando.Images.Processor.VixSizesTest do
   # Every size geometry the config accepts, through the real pipeline:
   # Sizing works out the parameters and Vix writes the file.
-  # Not async: sets Brando.Images for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
@@ -73,7 +72,7 @@ defmodule Brando.Images.Processor.VixSizesTest do
   ]
 
   setup do
-    images_config = Application.get_env(:brando, Brando.Images, [])
+    images_config = Brando.config(Brando.Images)
     put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, Brando.Images.Processor.Vix))
 
     dir = "images/vix_sizes_#{System.unique_integer([:positive])}"

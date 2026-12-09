@@ -531,7 +531,7 @@ defmodule Brando.Videos do
   def upload_available?(_strategy), do: false
 
   @doc false
-  def provider_config(provider), do: Application.get_env(:brando, provider, [])
+  def provider_config(provider), do: Brando.RuntimeConfig.get_or(provider, [])
 
   # Deliberately looser than the providers' own `present?/1`, which requires a
   # non-empty binary. This one guards ids and hostnames, not credentials — see

@@ -70,8 +70,7 @@ defmodule Brando.RuntimeDefaultsTest do
   # `overrides` over the default_config in effect, as an application's
   # runtime.exs writes a whole one
   defp put_default_config(context, overrides) do
-    original = Application.get_env(:brando, context)
-    on_exit(fn -> restore(context, original) end)
+    original = Brando.config(context)
 
     base =
       case original && Keyword.get(original, :default_config) do
@@ -79,7 +78,7 @@ defmodule Brando.RuntimeDefaultsTest do
         configured -> Map.new(configured)
       end
 
-    Application.put_env(:brando, context, Keyword.put(original || [], :default_config, Map.merge(base, overrides)))
+    put_test_env(context, Keyword.put(original || [], :default_config, Map.merge(base, overrides)))
   end
 
   defp restore(key, nil), do: Application.delete_env(:brando, key)

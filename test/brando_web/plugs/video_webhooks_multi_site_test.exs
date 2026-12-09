@@ -10,8 +10,8 @@ defmodule BrandoWeb.Plugs.VideoWebhooksMultiSiteTest do
   id sequence, so a test gives the video in one the id of the video in
   another.
   """
-  # Synchronous: provider settings are the application's, and the
-  # environments' schemas have fixed names.
+  # Synchronous: sets :site_key for the node, and the environments' schemas
+  # have fixed names.
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]
