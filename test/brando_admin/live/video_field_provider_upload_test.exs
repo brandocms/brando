@@ -241,8 +241,8 @@ defmodule BrandoAdmin.VideoFieldProviderUploadTest do
 
   defp save(view) do
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 end

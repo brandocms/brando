@@ -115,12 +115,8 @@ defmodule Brando.Content.DefinitionsReleaseStatusEnvironmentsTest do
   defp planned(prefix) do
     origin = CacheSync.origin()
 
-    receive do
-      {:brando_cache_sync, ^origin, {ReleaseStatus, {:planned, ^prefix, value}}} ->
-        value
-    after
-      2_000 -> flunk("#{prefix} was not planned")
-    end
+    assert_receive {:brando_cache_sync, ^origin, {ReleaseStatus, {:planned, ^prefix, value}}}
+    value
   end
 
   # Nothing this node planned was sent to the others
@@ -144,7 +140,7 @@ defmodule Brando.Content.DefinitionsReleaseStatusEnvironmentsTest do
     end
   end
 
-  defp eventually(fun, tries \\ 100) do
+  defp eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     if fun.() || tries == 0 do
       assert fun.()
     else

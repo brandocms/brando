@@ -49,7 +49,7 @@ defmodule BrandoAdmin.TransformerUnsavedRowsTest do
 
   defp form_target(%{view: view}), do: with_target(view, cid_of(view, "#article_form-el"))
 
-  defp await(fun, tries \\ 100) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("never came true")

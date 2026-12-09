@@ -78,7 +78,7 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
   defp form_target(view), do: with_target(view, cid_of(view, "#article_form-el"))
 
-  defp await(fun, tries \\ 100) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("never came true")
@@ -340,8 +340,7 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
     assert_receive {:trace, _, :receive,
                     {:phoenix, :send_update,
-                     {^block, %{event: "update_entry_field", path: [_], change: [_ | _] = change}}}},
-                   2_000
+                     {^block, %{event: "update_entry_field", path: [_], change: [_ | _] = change}}}}
 
     :erlang.trace(view.pid, false, [:receive])
     assert Enum.map(change, & &1.text) == [linked(c.identifier, @new_url), "<p>Changed</p>"]

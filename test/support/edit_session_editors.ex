@@ -72,8 +72,8 @@ defmodule Brando.EditSessionEditors do
     id not in [nil, ""]
   end
 
-  @doc "Waits for `fun` to hold, polling every 20 ms."
-  def await(fun, tries \\ 150) do
+  @doc "Waits for `fun` to hold, polling every 20 ms, as long as an `assert_receive` waits."
+  def await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("condition never held")

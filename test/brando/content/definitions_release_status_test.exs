@@ -32,7 +32,7 @@ defmodule Brando.Content.DefinitionsReleaseStatusTest do
   defp hero, do: Repo.get_by!(Module, uid: "hero-test")
 
   # Retried until `fun` holds: the server plans in its own process
-  defp eventually(fun, tries \\ 100) do
+  defp eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     if fun.() || tries == 0 do
       assert fun.()
     else

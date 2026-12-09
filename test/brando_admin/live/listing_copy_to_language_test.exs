@@ -36,7 +36,7 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
 
     assert [_, copy] = norwegian_pages()
     assert copy.uri == "index-2"
-    assert_redirect(view, "/admin/pages/update/#{copy.id}", 1_000)
+    assert_redirect(view, "/admin/pages/update/#{copy.id}")
     assert Brando.Translations.alternate_languages(Page, c.en_index.id) == ["no"]
 
     # The copy opens in the editor with its address in the other language
@@ -128,7 +128,7 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
     [link] = Repo.preload(hotel_en, author: [links: :related_entries]).author.links
     assert [%{identifier_id: ^annex_en_identifier}] = link.related_entries
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "1 link" <> _}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "1 link" <> _}}
   end
 
   @tag :capture_log

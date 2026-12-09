@@ -59,8 +59,8 @@ defmodule Brando.TransformerForms do
   def transformer_target(%{view: view} = form),
     do: with_target(view, LiveCase.cid_of(view, "##{transformer(form).id}-uploader"))
 
-  @doc "Waits until `fun` returns true, 100 tries 20 ms apart, then fails."
-  def await(fun, tries \\ 100) do
+  @doc "Waits until `fun` returns true, polling every 20 ms as long as an `assert_receive` waits, then fails."
+  def await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("never came true")

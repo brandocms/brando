@@ -82,7 +82,7 @@ defmodule BrandoAdmin.VideoQualityTest do
     view |> element("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     view = open_ref_config(ctx, page, ref_uid)
     assert has_element?(view, ~s(select[name$="[refs][0][data][data][quality]"] option[value="mp4_720"][selected]))

@@ -163,7 +163,7 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
 
   defp save_title(view, title) do
     view |> form("#page_form_form", %{"page" => %{"title" => title}}) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form", %{"page" => %{"title" => title}}) |> render_submit()
   end
 
@@ -210,7 +210,7 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
     end
 
     save_title(view, "Edited only in staging")
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     assert titles() == %{
              "auth-alpha/staging" => "Edited only in staging",
@@ -311,9 +311,9 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
 
       # Saving the staging editor would write anything that leaked into its form.
       editor |> form("#page_form_form") |> render_submit()
-      assert_push_event(editor, "b:submit", %{}, 2_000)
+      assert_push_event(editor, "b:submit", %{})
       editor |> form("#page_form_form") |> render_submit()
-      assert_redirect(editor, 3_000)
+      assert_redirect(editor)
 
       assert titles() == %{
                "auth-alpha/staging" => "Alpha staging page",

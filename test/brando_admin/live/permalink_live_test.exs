@@ -41,13 +41,13 @@ defmodule BrandoAdmin.PermalinkLiveTest do
   defp save(view, uri) do
     params = %{"page" => %{"uri" => uri}}
     view |> form(@form, params) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form, params) |> render_submit()
   end
 
   defp save_and_continue(view, uri) do
     view |> element("#save-dropdown button", "Save and continue editing") |> render_click()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     save(view, uri)
   end
 
@@ -95,7 +95,7 @@ defmodule BrandoAdmin.PermalinkLiveTest do
 
     assert prompt(view) == {"/en/about-our-studio", "/en/our-studio"}
     create_redirect(view)
-    assert_redirect(view, "/admin/pages", 3_000)
+    assert_redirect(view, "/admin/pages")
 
     redirect = visit("/en/about-our-studio")
     assert redirect.status == 301
@@ -120,7 +120,7 @@ defmodule BrandoAdmin.PermalinkLiveTest do
     save(view, "studio")
     assert {"/en/our-studio", _} = prompt(view)
     dismiss(view)
-    assert_redirect(view, "/admin/pages", 3_000)
+    assert_redirect(view, "/admin/pages")
   end
 
   test "renaming back removes the redirect to it, even when the new one is declined", %{conn: conn, page: page} do
@@ -133,7 +133,7 @@ defmodule BrandoAdmin.PermalinkLiveTest do
     save(view, "about-our-studio")
     assert prompt(view) == {"/en/our-studio", "/en/about-our-studio"}
     dismiss(view)
-    assert_redirect(view, "/admin/pages", 3_000)
+    assert_redirect(view, "/admin/pages")
 
     # Neither address redirects any more, and SEO lists no rule
     refute redirects?("/en/about-our-studio")

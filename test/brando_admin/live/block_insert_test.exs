@@ -84,7 +84,7 @@ defmodule BrandoAdmin.BlockInsertTest do
 
   # The first preview render, of the block or the page, that `accept?` takes
   defp assert_preview(key, accept?) do
-    deadline = System.monotonic_time(:millisecond) + 3_000
+    deadline = System.monotonic_time(:millisecond) + ExUnit.configuration()[:assert_receive_timeout]
     await_preview(key, accept?, deadline)
   end
 

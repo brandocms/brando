@@ -623,11 +623,11 @@ defmodule Brando.Content.TransferTest do
 
     assert {:ok, receipt} = Transfer.apply(preview(c, export(c)), c.user)
     [copied] = blocks(c.target, c.user)
-    assert_receive {:edit_session, :blocks, %{kind: :rebase, state: state}}, 2_000
+    assert_receive {:edit_session, :blocks, %{kind: :rebase, state: state}}
     assert state.order == [copied.uid]
 
     assert {:ok, _} = Transfer.restore(receipt.id, c.user)
-    assert_receive {:edit_session, :blocks, %{kind: :rebase, state: state}}, 2_000
+    assert_receive {:edit_session, :blocks, %{kind: :rebase, state: state}}
     assert state.order == []
   end
 

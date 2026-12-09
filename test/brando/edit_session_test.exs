@@ -344,7 +344,7 @@ defmodule Brando.EditSessionTest do
       assert EditSession.whereis(ref) == session
 
       unlink_and_kill(b)
-      assert_receive {:DOWN, ^monitor, :process, ^session, :normal}, 2_000
+      assert_receive {:DOWN, ^monitor, :process, ^session, :normal}
       wait_until(fn -> EditSession.whereis(ref) == nil end)
     end
 
@@ -1309,7 +1309,7 @@ defmodule Brando.EditSessionTest do
 
       # the insert was turned away (its parent went meanwhile, say)
       :ok = GenServer.cast(session, {:rescued, p1, @field, "b"})
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
     end
 
     test "an editor who does not answer in time is replaced by the next" do
@@ -1320,7 +1320,7 @@ defmodule Brando.EditSessionTest do
       # one who joins after the work was removed never saw it, and is not told
       {late, _} = editor(ref, without_b())
 
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
       send(p2, {:local, {:insert, "b-kept", :end, %{}}})
       assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true, present: present}}
       assert Enum.sort(present) == Enum.sort([p1, p2])
@@ -1331,12 +1331,12 @@ defmodule Brando.EditSessionTest do
       {_ref, session, p1, p2} = removed_with_work()
       {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
       assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
-      assert_receive {:edit_session, @field, %{kind: :rescue, rescuer: ^p2}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescue, rescuer: ^p2}}
 
       # p2 has no copy to make; p1's insert lands late
       :ok = GenServer.cast(session, {:rescued, p2, @field, "b"})
       send(p1, {:local, {:insert, "b-kept", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true}}
       refute_receive {:edit_session, @field, %{kind: :rescued, ok?: false}}, 1_200
     end
 
@@ -1348,10 +1348,10 @@ defmodule Brando.EditSessionTest do
       assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
 
       unlink_and_kill(p1)
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
 
       unlink_and_kill(p2)
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: false, orphan?: false}}, 3_000
+      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: false, orphan?: false}}
     end
 
     # The origin of an outside write is asked too; otherwise the only editor,
@@ -1395,7 +1395,7 @@ defmodule Brando.EditSessionTest do
 
       # a joiner whose newer rows lack "b"
       {joiner, _} = editor(ref, without_b(), rebase: true)
-      assert_receive {:edit_session, @field, %{kind: :rebase, origin: ^joiner, rescues: [pending]}}, 1_000
+      assert_receive {:edit_session, @field, %{kind: :rebase, origin: ^joiner, rescues: [pending]}}
       assert %{group: "b", rescuer: ^other, orphan?: true} = pending
     end
 
@@ -1667,7 +1667,7 @@ defmodule Brando.EditSessionTest do
     Process.exit(pid, :kill)
   end
 
-  defp wait_until(fun, tries \\ 100) do
+  defp wait_until(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("condition never held")

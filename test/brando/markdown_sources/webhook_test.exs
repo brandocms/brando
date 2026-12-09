@@ -516,7 +516,7 @@ defmodule Brando.MarkdownSources.WebhookTest do
 
     defp sleep(ms), do: fn -> Process.sleep(ms) end
 
-    defp wait_until(check, tries \\ 400) do
+    defp wait_until(check, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 5)) do
       cond do
         check.() ->
           :ok
@@ -558,7 +558,7 @@ defmodule Brando.MarkdownSources.WebhookTest do
       checking = hold_check()
 
       task = deliver(%{signed(payload()) | remote_ip: @github}, body_timeout: 300)
-      assert Task.yield(task, 2_000) == {:ok, 429}
+      assert Task.yield(task) == {:ok, 429}
       # The read slot comes back by a cast from the request's process
       wait_until(fn -> :sys.get_state(ReadSlots).free == 16 end)
 
@@ -575,7 +575,7 @@ defmodule Brando.MarkdownSources.WebhookTest do
       Process.sleep(50)
       send(checking, :release)
 
-      assert Task.yield(task, 1_500) == {:ok, 202}
+      assert Task.yield(task) == {:ok, 202}
     end
 
     test "a request from another address waits its turn in the flood, up to its deadline" do
@@ -586,7 +586,7 @@ defmodule Brando.MarkdownSources.WebhookTest do
       Process.sleep(50)
       send(checking, :release)
 
-      assert Task.yield(task, 1_500) == {:ok, 429}
+      assert Task.yield(task) == {:ok, 429}
     end
   end
 end

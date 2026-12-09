@@ -175,7 +175,7 @@ defmodule Brando.Environments.StructureCloner.PostgresIntegrationTest do
       send(test, :written)
     end)
 
-    assert_receive :written, 2_000
+    assert_receive :written
 
     assert %{num_rows: 0} =
              Ecto.Adapters.SQL.query!(

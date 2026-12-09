@@ -377,7 +377,7 @@ defmodule BrandoAdmin.Users.GroupsLiveTest do
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("select_preview_target", %{"name" => "listing"})
 
     view |> element("[phx-click*=share_link]") |> render_click()
-    assert_push_event(view, "b:alert", %{type: "info", html: html}, 2_000)
+    assert_push_event(view, "b:alert", %{type: "info", html: html})
     [url] = html |> Floki.parse_fragment!() |> Floki.attribute("a", "href")
 
     shared = get(build_conn(), URI.parse(url).path)

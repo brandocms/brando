@@ -226,7 +226,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
       |> file_input("#page_form_form", :image_editor_upload, [%{name: "copy.html", content: body, type: "image/jpeg"}])
       |> render_upload("copy.html")
 
-      assert_push_event(view, "b:alert", %{type: "error", message: "Unsupported image type" <> _}, 2_000)
+      assert_push_event(view, "b:alert", %{type: "error", message: "Unsupported image type" <> _})
       assert Repo.aggregate(Brando.Images.Image, :count) == images
       assert stored(dir) == []
     end
@@ -241,7 +241,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
       |> file_input("#page_form_form", :image_editor_upload, [%{name: "copy.png", content: body, type: "image/png"}])
       |> render_upload("copy.png")
 
-      assert_push_event(view, "b:alert", %{type: "error", message: message}, 2_000)
+      assert_push_event(view, "b:alert", %{type: "error", message: message})
       assert message =~ "image/png"
       assert Repo.aggregate(Brando.Images.Image, :count) == images
       assert stored(dir) == []

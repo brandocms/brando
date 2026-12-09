@@ -313,7 +313,7 @@ defmodule Brando.Content.Proposals.AutoApplyConcurrencyTest do
 
   # Until another connection waits on a lock in a statement containing
   # `text`: a table's name, or the lock function's
-  defp await_lock_wait(text, tries \\ 100) do
+  defp await_lock_wait(text, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     waiting =
       unboxed(fn ->
         Repo.query!(

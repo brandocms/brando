@@ -13,7 +13,7 @@ defmodule BrandoAdmin.FormValidationA11yTest do
 
   defp save(view, params) do
     view |> form("#page_form_form", params) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form", params) |> render_submit()
   end
 

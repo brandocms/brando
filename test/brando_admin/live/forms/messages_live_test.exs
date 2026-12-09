@@ -14,7 +14,7 @@ defmodule BrandoAdmin.Forms.MessagesLiveTest do
     |> form("#messages_form_form", %{"messages" => %{"required" => %{"no" => "Må fylles ut.", "en" => "Required."}}})
     |> render_submit()
 
-    assert {"/admin/config/forms", _} = assert_redirect(view, 3_000)
+    assert {"/admin/config/forms", _} = assert_redirect(view)
     assert Forms.message(:required, "no") == "Må fylles ut."
     assert Forms.message(:required, "en") == "Required."
     assert Forms.message(:too_long, "no") == Messages.built_in(:too_long, "no")

@@ -33,7 +33,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
 
   # The toast that asks to save again; a refusal is an error
   defp assert_try_again_toast do
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error, type: :notification}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error, type: :notification}}
   end
 
   defp open(conn, page) do
@@ -46,7 +46,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -66,11 +66,13 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
   defp save(view) do
     params = view |> render() |> form_params("#page_form_form")
     view |> element("#page_form_form") |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element("#page_form_form") |> render_submit(params)
   end
 
-  defp saved_title(page, title, tries \\ 100) do
+  # The same poll as in the other save test's file; each test file keeps its own helpers
+  # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
+  defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title
       other when tries == 0 -> other
@@ -122,13 +124,13 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
 
   defp save_new(view, params) do
     view |> form("#page_form_form", params) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form", params) |> render_submit()
   end
 
   defp fresh_pages, do: Repo.aggregate(from(p in Brando.Pages.Page, where: p.uri == "fresh"), :count)
 
-  defp await_fresh_pages(tries \\ 100) do
+  defp await_fresh_pages(tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case fresh_pages() do
       0 when tries > 0 -> Process.sleep(20) && await_fresh_pages(tries - 1)
       count -> count
