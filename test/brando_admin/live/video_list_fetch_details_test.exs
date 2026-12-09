@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.VideoListFetchDetailsTest do
-  # Synchronous: Bunny's configuration is the application's, read by every test
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [where: 2]
 

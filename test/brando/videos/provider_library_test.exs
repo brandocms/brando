@@ -1,6 +1,5 @@
 defmodule Brando.Videos.ProviderLibraryTest do
-  # Not async: sets Bunny, Cloudflare, Mux, Vimeo for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Brando.Test.Support, only: [put_test_env: 2]

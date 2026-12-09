@@ -1,7 +1,8 @@
 defmodule Brando.JSONLD.Schema.VideoObjectTest do
   # Bunny's player and poster URLs read application config.
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.JSONLD.Schema.VideoObject
   alias Brando.Videos.Video
@@ -52,9 +53,7 @@ defmodule Brando.JSONLD.Schema.VideoObjectTest do
     end
 
     test "Bunny: the poster frame, stream and player from the video guid" do
-      previous = Application.get_env(:brando, Brando.Videos.Uploaders.Bunny)
-      Application.put_env(:brando, Brando.Videos.Uploaders.Bunny, cdn_hostname: "vz-test.b-cdn.net", library_id: "42")
-      on_exit(fn -> restore(Brando.Videos.Uploaders.Bunny, previous) end)
+      put_test_env(Brando.Videos.Uploaders.Bunny, cdn_hostname: "vz-test.b-cdn.net", library_id: "42")
 
       node =
         [type: :bunny, duration: "01:02:03", meta: %{"bunny" => %{"video_guid" => "guid-1"}}]
@@ -163,7 +162,4 @@ defmodule Brando.JSONLD.Schema.VideoObjectTest do
     assert VideoObject.duration("1:02:03:04") == nil
     assert VideoObject.duration(nil) == nil
   end
-
-  defp restore(key, nil), do: Application.delete_env(:brando, key)
-  defp restore(key, value), do: Application.put_env(:brando, key, value)
 end

@@ -2,9 +2,7 @@ defmodule BrandoAdmin.RowProviderVideoTest do
   # A provider (here Bunny) upload from a subform row's video drawer
   # completes through the form's own handler, not the upload manager, and
   # goes to the row it was started in after the rows are reordered (#3899).
-  # Synchronous: the video upload strategy and the provider's settings are
-  # the application's, which every test running beside it would read.
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.SyncTest
 

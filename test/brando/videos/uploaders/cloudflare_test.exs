@@ -1,6 +1,5 @@
 defmodule Brando.Videos.Uploaders.CloudflareTest do
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Plug.Conn
@@ -9,20 +8,12 @@ defmodule Brando.Videos.Uploaders.CloudflareTest do
   alias Brando.Videos.Uploaders.Cloudflare
 
   setup do
-    previous = Application.get_env(:brando, Cloudflare)
-
-    Application.put_env(:brando, Cloudflare,
+    put_test_env(Cloudflare,
       account_id: "account-id",
       api_token: "api-token",
       webhook_secret: "webhook-secret",
       req_options: [plug: {Req.Test, Cloudflare}]
     )
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, Cloudflare, previous),
-        else: Application.delete_env(:brando, Cloudflare)
-    end)
   end
 
   test "provisions a direct-user tus resource without exposing the API token" do

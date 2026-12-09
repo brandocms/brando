@@ -1,8 +1,7 @@
 defmodule Brando.Images.ForConfigTargetTest do
   # An image picked for a field whose image config it was not made for is
   # used as a copy made for that config, so the field renders sizes it has.
-  # Not async: sets Brando.Images for the node
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
   alias Brando.Images
@@ -137,7 +136,7 @@ defmodule Brando.Images.ForConfigTargetTest do
     setup :verify_on_exit!
 
     setup %{image: image} do
-      original = Application.get_env(:brando, Brando.Images, [])
+      original = Brando.config(Brando.Images)
       default_config = Map.new(Keyword.get(original, :default_config, %{}))
 
       cdn = %{
@@ -175,7 +174,7 @@ defmodule Brando.Images.ForConfigTargetTest do
     # The image's own config has no CDN; the uploader falls back to the one
     # under `config :brando, Brando.Images, cdn: …`
     setup %{image: image} do
-      original = Application.get_env(:brando, Brando.Images, [])
+      original = Brando.config(Brando.Images)
 
       cdn = %{
         enabled: true,

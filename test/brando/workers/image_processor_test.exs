@@ -2,8 +2,7 @@ defmodule Brando.Worker.ImageProcessorTest do
   # The type of an image's original comes from its path's extension. One with
   # none (an image stored before slugging kept the extension) cannot be
   # processed, and a retry would read the same path.
-  # Not async: sets Brando.Images for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import ExUnit.CaptureLog
@@ -82,7 +81,7 @@ defmodule Brando.Worker.ImageProcessorTest do
   end
 
   test "a run that started on the image's previous file writes nothing over the file it has now" do
-    images_config = Application.get_env(:brando, Brando.Images, [])
+    images_config = Brando.config(Brando.Images)
     put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, ReplacingProcessor))
 
     path = "images/replaced/old-#{System.unique_integer([:positive])}.jpg"

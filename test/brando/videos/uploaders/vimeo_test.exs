@@ -1,6 +1,5 @@
 defmodule Brando.Videos.Uploaders.VimeoTest do
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
@@ -13,18 +12,10 @@ defmodule Brando.Videos.Uploaders.VimeoTest do
   @upload_link "https://us-files.tus.vimeo.com/files/vimeo-prod-src-tus-us/abc123"
 
   setup do
-    previous = Application.get_env(:brando, Vimeo)
-
-    Application.put_env(:brando, Vimeo,
+    put_test_env(Vimeo,
       access_token: "vimeo-token",
       req_options: [plug: {Req.Test, Vimeo}]
     )
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, Vimeo, previous),
-        else: Application.delete_env(:brando, Vimeo)
-    end)
   end
 
   describe "initiate_upload/3" do

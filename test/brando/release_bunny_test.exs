@@ -1,8 +1,6 @@
 defmodule Brando.ReleaseBunnyTest do
-  # Run as over `rpc`: the application is running. Bunny's configuration is
-  # the application's, read by every test.
-  # Not async: sets Bunny for the node
-  use ExUnit.Case, async: false
+  # Run as over `rpc`: the application is running.
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import ExUnit.CaptureIO

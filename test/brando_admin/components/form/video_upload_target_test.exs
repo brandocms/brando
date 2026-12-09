@@ -15,7 +15,7 @@ defmodule BrandoAdmin.Components.Form.VideoUploadTargetTest do
   # Each case is observable without touching a provider: intake validation runs
   # before any HTTP call, and the two schemas below fail it with distinct,
   # deterministic messages.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import ExUnit.CaptureLog, only: [with_log: 1]

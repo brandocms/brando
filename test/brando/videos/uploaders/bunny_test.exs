@@ -1,20 +1,12 @@
 defmodule Brando.Videos.Uploaders.BunnyTest do
-  # Not async: sets Bunny for the node; changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Factory
   alias Brando.Videos.Uploaders.Bunny
 
   setup do
-    previous = Application.get_env(:brando, Bunny)
-    Application.put_env(:brando, Bunny, library_id: "133")
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, Bunny, previous),
-        else: Application.delete_env(:brando, Bunny)
-    end)
+    put_test_env(Bunny, library_id: "133")
   end
 
   test "late processing webhooks cannot regress a ready video" do

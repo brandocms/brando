@@ -16,8 +16,7 @@ defmodule Brando.Uploads.DirectImageTest do
     * `hidden_folder` files the image where the media library, the alt-text
       page and the pickers don't look.
   """
-  # Not async: sets Brando.Images for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Mox
@@ -50,7 +49,7 @@ defmodule Brando.Uploads.DirectImageTest do
   setup :verify_on_exit!
 
   defp put_image_config(overrides) do
-    original = Application.get_env(:brando, Brando.Images, [])
+    original = Brando.config(Brando.Images)
 
     config =
       Map.merge(
