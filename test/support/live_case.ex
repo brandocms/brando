@@ -94,14 +94,11 @@ defmodule Brando.LiveCase do
   callbacks.
   """
   def await_presence_idle(deadline \\ System.monotonic_time(:millisecond) + 1_000) do
-    case Process.whereis(:"Elixir.BrandoIntegration.Presence_shard0") do
-      nil ->
-        :ok
-
-      shard ->
-        %{presences: %{pids: tracked}} = :sys.get_state(shard)
-        await_tracker(shard, tracked, deadline)
-    end
+    await_tracker(deadline)
+  catch
+    # The tracker stopped or restarted under the wait (a test that crashes it
+    # on purpose): nothing of it is left to wait for
+    :exit, _reason -> :ok
   end
 
   # A tracked process that is dead, or exiting (killed by the test), is a
@@ -109,34 +106,47 @@ defmodule Brando.LiveCase do
   # tracker its exit, and the call after that returns once the tracker has
   # handled it, and started the lookup. A lookup is waited out by its task's
   # exit. The table is read before the call: read after it, a leave handled
-  # in between would be missed.
-  defp await_tracker(shard, tracked, deadline) do
-    gone = for {pid, _topic, _key} <- :ets.tab2list(tracked), not Process.alive?(pid), uniq: true, do: pid
-    left = deadline - System.monotonic_time(:millisecond)
-
-    if left > 0 and Enum.all?(gone, &await_exit(&1, left)) do
+  # in between would be missed. The tracker is looked up on every pass: one
+  # that restarted has another table.
+  defp await_tracker(deadline) do
+    with shard when is_pid(shard) <- Process.whereis(:"Elixir.BrandoIntegration.Presence_shard0"),
+         %{presences: %{pids: tracked}} = :sys.get_state(shard),
+         {:ok, gone} <- gone(tracked),
+         left = deadline - System.monotonic_time(:millisecond),
+         true <- left > 0 and Enum.all?(gone, &await_exit(&1, left)) do
       case :sys.get_state(shard) do
         %{tracker_state: %{current_task: {_ref, %Task{pid: task}}}} ->
-          await_exit(task, left) && await_tracker(shard, tracked, deadline)
+          if await_exit(task, left), do: await_tracker(deadline), else: :ok
 
         %{tracker_state: %{current_task: nil}} when gone != [] ->
-          await_tracker(shard, tracked, deadline)
+          await_tracker(deadline)
 
         _idle ->
           :ok
       end
     else
-      :ok
+      _stopped_or_out_of_time -> :ok
     end
   end
 
+  # The tracked processes that are no longer alive; :error when the table
+  # went with its tracker
+  defp gone(tracked) do
+    {:ok, for({pid, _topic, _key} <- :ets.tab2list(tracked), not Process.alive?(pid), uniq: true, do: pid)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  # Whether `pid` exited within `left` ms
   defp await_exit(pid, left) do
     ref = Process.monitor(pid)
 
     receive do
       {:DOWN, ^ref, :process, ^pid, _reason} -> true
     after
-      left -> Process.demonitor(ref, [:flush])
+      left ->
+        Process.demonitor(ref, [:flush])
+        false
     end
   end
 
