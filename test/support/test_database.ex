@@ -180,7 +180,7 @@ defmodule Brando.Test.Database do
   @doc """
   Migrates the database with `repo` from `directory` and returns nil, unless
   its schema is stale (`schema_change/2`) for another reason than migrations
-  added since it was built: then returns why and leaves it to `start_repo!/0`
+  added after the newest it has run: then returns why and leaves it to `start_repo!/0`
   to rebuild. A new migration can need an edit to an older one that a stale
   database has not run.
   """
@@ -208,12 +208,16 @@ defmodule Brando.Test.Database do
   end
 
   # The record is the digest of the migrations that have run: the others
-  # were added since
+  # were added since. One dated before a migration that has run would run
+  # after it here and before it in a new database, so it is not this case.
   defp only_added?(conn, directory) do
     with [["Brando test schema " <> recorded]] <-
            query!(conn, "SELECT pg_catalog.obj_description(to_regnamespace('public'), 'pg_namespace')", []),
          %MapSet{} = ran <- ran_versions(conn) do
-      recorded == schema_digest(directory, &(&1 in ran))
+      newest = Enum.max(ran, fn -> 0 end)
+      added = for path <- migration_files(directory), version <- [version(path)], version, version not in ran, do: version
+
+      recorded == schema_digest(directory, &(&1 in ran)) and Enum.all?(added, &(&1 > newest))
     else
       _other -> false
     end

@@ -256,6 +256,23 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
+  test "a new migration dated before one that has run is left to the rebuild" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      # A new database would run it before the people migration, not after
+      File.write!(Path.join(directory, "20160218000000_pets.exs"), pets_migration())
+
+      assert Database.migrate!(conn, MigrationRepo, directory) =~ "changed"
+      assert tables(conn) == ["people", "schema_migrations"]
+    end)
+  end
+
   test "two migrations of one database at once run each migration once" do
     config = isolated_database()
     drop_later(config)
