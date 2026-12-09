@@ -57,14 +57,29 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
    Everything at once: `scripts/test-partitions --all`, or
    `mix test --include gated`.
 3. **`mix check`.** CI's fast gates: formatting, compile warnings, strict
-   Credo on the whole tree, the Gettext catalogues, compile cycles, the
-   changelog fragments, the repository's shell tooling tests and
-   `mix docs`. It does not run the unit or E2E suites. The pre-push hook runs
-   `mix check --fast`, which skips `mix docs`.
+   Credo on the whole tree, the Gettext catalogues, compile cycles, a reason
+   on every synchronous test module, the changelog fragments, the
+   repository's shell tooling tests and `mix docs`. It does not run the
+   unit or E2E suites. The pre-push hook runs `mix check --fast`, which
+   skips `mix docs`.
 4. **E2E, when you change the admin's behaviour.** A change to JavaScript,
    CSS, a HEEx template, a hook or a LiveView: run the Playwright specs that
    cover it (`AGENTS.md` has the commands). CI runs the whole E2E suite on
    every pull request that can affect it.
+
+## Writing tests
+
+A test module is `async: true` unless it shares something with the tests
+running beside it: application environment other than the per-test keys of
+`put_test_env/2` (`:tenancy_mode` and `:authorization_mode`), a cache or
+PubSub topic of the whole node, a tenant schema, rows it commits, a table it
+locks (DDL in the sandbox does), the node's log or atom table, or
+`Mix.shell/1`. The case templates (`Brando.ConnCase`, `Brando.LiveCase`) are
+synchronous unless given `async: true`, and synchronous modules run one at a
+time after the async ones, so a module that stays synchronous says what it
+shares in a comment directly above its `use` line
+(`# Not async: sets Mix.shell/1`); `mix check` and CI reject one that does
+not (`.github/scripts/check_sync_test_reasons.exs`).
 
 ## What CI runs
 
