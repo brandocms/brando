@@ -158,6 +158,7 @@ defmodule Brando.Cache.SiteCacheTeardownTest do
       end)
 
       assert module.of(:globals) == :globals
+
       assert Brando.Tenant.with_prefix("tenant_acme_production", fn -> module.of(:globals) end) ==
                {:tenant, "tenant_acme_production", :globals}
 
