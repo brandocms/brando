@@ -1,6 +1,7 @@
 defmodule Brando.Images.ForConfigTargetTest do
   # An image picked for a field whose image config it was not made for is
   # used as a copy made for that config, so the field renders sizes it has.
+  # Not async: sets Brando.Images for the node
   use Brando.ConnCase, async: false
 
   alias Brando.Factory

@@ -1,4 +1,5 @@
 defmodule Brando.Plug.LivePreviewTest do
+  # Not async: sets :live_preview_content_security_policy for the node; writes the shared cache
   use ExUnit.Case
   use Brando.ConnCase
 

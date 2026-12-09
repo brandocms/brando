@@ -2,6 +2,8 @@ defmodule Brando.Assets.PreviewAssetsTest do
   # In `:multi` the admin serves live previews and shared previews from its
   # own host, which belongs to no site. Their pages name the site's assets
   # host-relative, so that host must answer them from the site's sets.
+  # Not async: sets :env, :media_path, :release_static_path, :site_assets_path and 2 more for the
+  # node; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   alias Brando.Assets.SiteAssets

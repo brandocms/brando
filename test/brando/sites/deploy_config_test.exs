@@ -4,6 +4,7 @@ defmodule Brando.Sites.DeployConfigTest do
   # a remote [user@]host:/absolute/path on another server, among the
   # destinations the operator lists for that site. An S3 deploy empties its
   # target the same way, under the application's one set of credentials.
+  # Not async: sets DeployConfig for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

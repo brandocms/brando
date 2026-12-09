@@ -5,7 +5,7 @@ defmodule Brando.Villain.GetEntryStatusTest do
   # which the site serves, shows only a published entry, and the pages that
   # link to it render again when it is published, unpublished or deleted.
   # Live preview shows the entry whatever its status (#3547).
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 
   import Ecto.Query, only: [from: 2]

@@ -3,6 +3,9 @@ defmodule Brando.Content.DefinitionsReleaseStatusEnvironmentsTest do
   # environments a change plans again, how often, and how the result reaches
   # the other nodes (`Brando.CacheSync`). One node in a test run: a result
   # "from another node" is a message that carries another node's origin.
+  # Not async: sets Definitions, :environment_schema_cloner, :media_path, :sites_path and 3 more for
+  # the node; creates tenant schemas; writes the shared and tenant caches; sets an authorization or
+  # tenancy mode for the node
   use Brando.ConnCase, async: false
 
   alias Brando.CacheSync

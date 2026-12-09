@@ -1,4 +1,5 @@
 defmodule Brando.SEO.RedirectSuggestionsTest do
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

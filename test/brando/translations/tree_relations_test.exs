@@ -2,7 +2,7 @@ defmodule Brando.Translations.TreeRelationsTest do
   # Which `belongs_to` relations a synchronized translation points at the
   # related entry's version in its language: none of an application's own
   # relations to another schema, source-controlled or not.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
   alias Brando.Pages.Page

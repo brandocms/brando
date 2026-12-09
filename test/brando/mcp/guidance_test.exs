@@ -2,6 +2,7 @@ defmodule Brando.MCP.GuidanceTest do
   # The site's guidance over the MCP endpoint: a pointer in the server's
   # instructions, the guidance and the fields' descriptions in
   # describe_content_type, its cap, and that it changes no permission.
+  # Not async: changes the application environment
   use Brando.LiveCase
 
   import Brando.MCPHelpers

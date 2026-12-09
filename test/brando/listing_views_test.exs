@@ -1,4 +1,5 @@
 defmodule Brando.ListingViewsTest do
+  # Not async: creates tenant schemas
   use ExUnit.Case
   use Brando.ConnCase
 

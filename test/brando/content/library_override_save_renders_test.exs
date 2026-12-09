@@ -6,7 +6,7 @@ defmodule Brando.Content.LibraryOverrideSaveRendersTest do
   #
   # The library entry and the override share one schema here: the save picks
   # the blocks by id and origin alone.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   alias Brando.Content.Container
   alias Brando.Content.Module

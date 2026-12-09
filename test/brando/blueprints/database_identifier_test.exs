@@ -1,4 +1,6 @@
 defmodule Brando.Blueprint.DatabaseIdentifierTest do
+  # Not async: creates a table with a fixed name, and drops it on exit
+  # through the shared sandbox
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -1,4 +1,5 @@
 defmodule Brando.Test.BlocksTest do
+  # Not async: creates tenant schemas
   use Brando.ConnCase, async: false
   use Brando.Test
 

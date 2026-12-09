@@ -2,6 +2,9 @@ defmodule Brando.SSG.PublishingTest do
   # The state of the environment a site publishes from, and the actions of
   # the Publish button, on real environment schemas: the activity log and
   # the notification routes are the environment's own
+  # Not async: sets Brando.Notifications, Brando.Sites.DeployConfig, Brando.Webhooks,
+  # :environment_schema_cloner and 5 more for the node; creates tenant schemas; writes the shared and
+  # tenant caches
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

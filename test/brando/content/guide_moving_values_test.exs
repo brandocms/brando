@@ -2,7 +2,7 @@ defmodule Brando.Content.GuideMovingValuesTest do
   # Runs the example in guides/module_definitions.md, "Moving values to
   # child modules", as the guide prints it, so the guide cannot drift from
   # the functions it calls.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Ecto.Query, only: [from: 2]

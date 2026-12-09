@@ -1,4 +1,5 @@
 defmodule Brando.Forms.NotificationTest do
+  # Not async: changes the application environment
   use Brando.ConnCase, async: false
 
   import Swoosh.TestAssertions

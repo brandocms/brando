@@ -1,4 +1,5 @@
 defmodule Brando.Doctor.TestDatabaseTest do
+  # Not async: sets OS environment variables
   use ExUnit.Case, async: false
 
   alias Brando.Doctor.Checks.TestDatabase

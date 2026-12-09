@@ -5,7 +5,7 @@ defmodule Brando.Content.Proposals.PalettesTest do
   # modes, whatever the actor's palette permissions say. A refused proposal
   # stores nothing, and a stored one that touches a palette, from before the
   # upgrade, is neither approved nor applied.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]

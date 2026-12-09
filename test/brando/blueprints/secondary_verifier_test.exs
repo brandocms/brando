@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.SecondaryVerifierTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   defmodule JSONLDRoot do
     defstruct "@type": "Thing",

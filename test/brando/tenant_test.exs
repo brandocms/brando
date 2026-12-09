@@ -1,4 +1,6 @@
 defmodule Brando.TenantTest do
+  # Not async: sets :site_key for the node; creates tenant schemas; changes the application
+  # environment
   use ExUnit.Case, async: false
 
   alias Brando.Environments.Environment

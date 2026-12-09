@@ -3,6 +3,8 @@ defmodule Brando.Tenant.RedirectHostsTest do
   # superuser, carried with the domain, answered from the cache. Also the
   # LiveView origin check and the noindex header for an environment that is
   # not live.
+  # Not async: sets :app_module, :endpoint_module, :environment_schema_cloner, :site_key and 1 more
+  # for the node; creates tenant schemas; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   import Plug.Test, only: [conn: 3]

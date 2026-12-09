@@ -1,4 +1,5 @@
 defmodule Brando.Content.TransferTest do
+  # Not async: sets Page for the node
   use Brando.ConnCase, async: false
   alias Brando.Content.{Block, Transfer}
   alias Brando.Content.Transfer.{Catalog, Receipt}

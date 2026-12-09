@@ -1,4 +1,5 @@
 defmodule Brando.Content.DefinitionsTest do
+  # Not async: sets :markdown_sources for the node; creates tenant schemas
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

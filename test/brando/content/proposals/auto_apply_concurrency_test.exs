@@ -4,6 +4,7 @@ defmodule Brando.Content.Proposals.AutoApplyConcurrencyTest do
   # discard, on real connections with commits between them: outside the
   # sandbox, so the locks are real. The apply stops at a query until the
   # test lets it go on.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Brando.MCPHelpers, only: [enable_two_factor: 1, switch!: 2]

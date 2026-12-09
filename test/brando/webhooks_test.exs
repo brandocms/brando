@@ -1,4 +1,6 @@
 defmodule Brando.WebhooksTest do
+  # Not async: sets Brando.ContentEvents, Brando.Webhooks, :environment_schema_cloner, :sites_path
+  # and 1 more for the node; creates tenant schemas; writes the shared and tenant caches
   use ExUnit.Case
   use Brando.ConnCase
 

@@ -91,6 +91,9 @@ end
 defmodule Brando.SiteURLTest do
   # The absolute URLs a site's pages carry name the host of the environment
   # rendered, not the endpoint's (the admin's)
+  # Not async: sets ExtraSeeder, :endpoint_module, :environment_schema_cloner, :media_path and 6
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; swaps the Mix
+  # shell
   use Brando.ConnCase, async: false
 
   import Phoenix.LiveViewTest, only: [render_component: 2]

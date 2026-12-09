@@ -1,4 +1,5 @@
 defmodule Brando.Villain.RefRenderingTest do
+  # Not async: sets Brando.Images, Brando.Videos.Uploaders.Bunny for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
   alias Brando.Content

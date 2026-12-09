@@ -2,6 +2,8 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
   # A provider error while a deleted video is purged, or deleted with
   # `delete_remote_on: :on_delete`: a transient one (a timeout, a connection
   # error, a 5xx or a 429) is tried again, and any other is not.
+  # Not async: sets Brando.SoftDelete.Query, Bunny, Cloudflare, Mux and 1 more for the node; changes
+  # the application environment; changes the Logger configuration
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

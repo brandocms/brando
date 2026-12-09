@@ -1,4 +1,5 @@
 defmodule Brando.Authorization.SiteContextTest do
+  # Not async: writes the shared and tenant caches
   use Brando.ConnCase
   import Phoenix.LiveViewTest
   alias Brando.Authorization.{Boundary, Groups, Media, Migration, Scope}

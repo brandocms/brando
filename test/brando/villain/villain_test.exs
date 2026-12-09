@@ -27,6 +27,8 @@ defmodule Brando.VillainTest do
     def comment(_, _), do: nil
   end
 
+  # Not async: sets Brando.Videos.Uploaders.Bunny for the node; writes the shared cache; changes the
+  # application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
   import Brando.Test.Support, only: [preserve_cache: 1, strip_spark_metadata: 1]

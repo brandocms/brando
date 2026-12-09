@@ -5,7 +5,7 @@ defmodule Brando.Content.RenderRunTest do
   wait as rows until the test drains them, as a server or the task's own
   queue would run them.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   @moduletag :capture_log
   use Brando.ConnCase

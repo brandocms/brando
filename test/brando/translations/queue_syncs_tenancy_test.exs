@@ -1,6 +1,9 @@
 defmodule Brando.Translations.QueueSyncsTenancyTest do
   # `mix brando.translations.resync` with tenancy: each environment's groups
   # are queued under its prefix, and group ids repeat across prefixes.
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; sets an
+  # authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   @moduletag :capture_log

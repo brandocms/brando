@@ -4,6 +4,7 @@ defmodule Brando.Villain.InertEditorTextTest do
   Liquid; what Liquid reads of entry data prints as text unless a template opts
   in; and credentials never reach a template.
   """
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

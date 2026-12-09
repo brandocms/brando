@@ -1,4 +1,5 @@
 defmodule Brando.Villain.ComponentsTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   import Phoenix.LiveViewTest, only: [rendered_to_string: 1]
   alias Brando.Blueprint.Identifier.HEExTest.HEExIdentifierSchema

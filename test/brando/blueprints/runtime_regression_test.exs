@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.RuntimeRegressionTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.Blueprint
   alias Brando.Blueprint.Assets

@@ -4,6 +4,9 @@ defmodule Brando.Content.LibraryResetOpenFormTest do
   # the block with the module it uses now; the form's save, of the block as
   # it loaded it, syncs it too, so the save keeps the library's settings and
   # var and the editor's edit (#3901).
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; sets an
+  # authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

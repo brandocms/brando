@@ -1,4 +1,5 @@
 defmodule Brando.AI.CostTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   alias Brando.AI.Cost

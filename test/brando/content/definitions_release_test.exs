@@ -1,6 +1,7 @@
 defmodule Brando.Content.DefinitionsReleaseTest do
   # A release's definitions against this database's own baseline
   # (`content_definition_applies`), not the developer's lockfile
+  # Not async: sets Definitions for the node; swaps the Mix shell
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

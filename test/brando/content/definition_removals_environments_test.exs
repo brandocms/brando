@@ -2,6 +2,9 @@ defmodule Brando.Content.DefinitionRemovalsEnvironmentsTest do
   # brandocms/brando#3540: a release that removes a var from a module both
   # environments of a site have counts and resolves the blocks of the
   # environment it plans, and changes only that one.
+  # Not async: sets Definitions, :environment_schema_cloner, :media_path, :sites_path and 2 more for
+  # the node; creates tenant schemas; writes the shared and tenant caches; swaps the Mix shell; sets
+  # an authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   @moduletag :capture_log

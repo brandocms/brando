@@ -27,6 +27,9 @@ end
 
 defmodule Brando.Setup.SiteTest do
   # `mix brando.setup` provisions the one site of a `:single` installation
+  # Not async: sets :default_language, :environment_schema_cloner, :languages, :media_path and 4
+  # more for the node; creates tenant schemas; writes the shared and tenant caches; swaps the Mix
+  # shell
   use Brando.ConnCase, async: false
 
   alias Brando.Pages

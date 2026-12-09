@@ -30,6 +30,8 @@ end
 defmodule Brando.Tenant.SeederTest do
   # Provisions sites with the default seeder, as `/admin/sites` does, and
   # requests their homepages on their hosts
+  # Not async: sets :environment_schema_cloner, :media_path, :site_key, :sites_path and 3 more for
+  # the node; creates tenant schemas; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

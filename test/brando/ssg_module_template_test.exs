@@ -1,4 +1,5 @@
 defmodule Brando.SSGModuleTemplateTest do
+  # Not async: compiles the generator's template into a fixed module name
   use Brando.ConnCase
 
   alias Brando.Factory

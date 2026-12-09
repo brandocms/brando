@@ -1,4 +1,5 @@
 defmodule Brando.Sites.ServicesTest do
+  # Not async: writes the shared cache; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

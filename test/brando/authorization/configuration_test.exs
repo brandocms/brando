@@ -1,4 +1,5 @@
 defmodule Brando.Authorization.ConfigurationTest do
+  # Not async: writes the shared and tenant caches
   use Brando.ConnCase
   alias Brando.Authorization.{Administration, AuditEvent, Configuration, Engine, Group, Groups, Migration, Scope}
   alias Brando.Factory

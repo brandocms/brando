@@ -3,7 +3,7 @@ defmodule Brando.Translations.SharedGalleriesTest do
   # variables and assets point at them (`Brando.Translations.Sync`). Made
   # independent, it gets its own copy of each, so an edit there no longer
   # reaches the source and the other translations.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

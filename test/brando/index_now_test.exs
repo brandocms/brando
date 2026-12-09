@@ -1,4 +1,5 @@
 defmodule Brando.IndexNowTest do
+  # Not async: sets Brando.ContentEvents, Brando.IndexNow for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

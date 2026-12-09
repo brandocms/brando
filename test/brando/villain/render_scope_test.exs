@@ -1,5 +1,5 @@
 defmodule Brando.Villain.RenderScopeTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 

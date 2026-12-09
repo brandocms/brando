@@ -1,4 +1,6 @@
 defmodule Brando.Assets.PreviewPinningTest do
+  # Not async: sets :media_path, :release_static_path, :site_assets_path, :sites_path for the node;
+  # writes the shared and tenant caches; writes :persistent_term
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

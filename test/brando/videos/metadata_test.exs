@@ -1,4 +1,5 @@
 defmodule Brando.Videos.MetadataTest do
+  # Not async: sets Brando.Webhooks, Metadata for the node; changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

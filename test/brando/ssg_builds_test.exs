@@ -35,6 +35,8 @@ defmodule Brando.SSGBuildsTest.BrowserRouter do
 end
 
 defmodule Brando.SSGBuildsTest do
+  # Not async: sets Brando.Webhooks, DeployConfig, :endpoint_module, :media_path and 3 more for the
+  # node; writes the shared and tenant caches
   use Brando.ConnCase
 
   alias Brando.Sites.DeployConfig

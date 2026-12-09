@@ -4,6 +4,7 @@ defmodule Brando.Cache.ClusterRefreshTest do
   # others through `Brando.CacheSync` once it has committed. One node in a
   # test run: a refresh "from another node" is a message that carries another
   # node's origin, and a row "another node wrote" is written with the repo.
+  # Not async: writes the shared cache; sets an authorization or tenancy mode for the node
   use Brando.ConnCase, async: false
 
   alias Brando.Authorization.{Boundary, Groups, Migration, Scope}

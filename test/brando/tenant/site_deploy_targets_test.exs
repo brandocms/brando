@@ -3,6 +3,7 @@ defmodule Brando.Tenant.SiteDeployTargetsTest do
   # may replace, with the server's SSH identity or the installation's S3
   # credentials. Only a superuser (or :system) sets them; nothing a site
   # administrator reaches can.
+  # Not async: sets DeployConfig for the node; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   alias Brando.Factory

@@ -4,7 +4,7 @@ defmodule Brando.Content.TransferTrashedModuleTest do
   # after the preview, and a recovery refuses the blocks it would put back.
   # The source's module is mapped to another module on the destination, so
   # the one in the trash has another id than the bundle's.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   alias Brando.Content.Block
   alias Brando.Content.Transfer

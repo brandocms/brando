@@ -1,4 +1,5 @@
 defmodule Brando.I18n.HelpersTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   import Brando.I18n.Helpers

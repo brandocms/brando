@@ -3,6 +3,7 @@ defmodule Brando.Content.VarGuardTest do
   # save sends; a saved block's module changes only for a superuser, and then
   # holds what the block has; and whatever is stored prints inert in Liquid.
   # The payloads would each only set the page's title.
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

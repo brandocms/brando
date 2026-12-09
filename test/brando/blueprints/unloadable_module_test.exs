@@ -1,5 +1,6 @@
 defmodule Brando.Blueprint.UnloadableModuleTest do
   # Sets `:otp_app` and the Logger level, both global
+  # Not async: sets :otp_app for the node; writes :persistent_term; changes the Logger configuration
   use Brando.ConnCase, async: false
 
   import ExUnit.CaptureLog

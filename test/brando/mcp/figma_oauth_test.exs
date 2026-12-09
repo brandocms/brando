@@ -2,7 +2,7 @@ defmodule Brando.MCP.FigmaOAuthTest do
   # Figma connected with OAuth (Brando.Figma.OAuth): the site environment's
   # app, which credential a call uses, the authorization request, and the
   # access token's renewal, against a stubbed Figma.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.FigmaOAuthHelpers
   import Ecto.Query, only: [from: 2]

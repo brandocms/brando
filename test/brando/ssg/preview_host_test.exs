@@ -1,6 +1,8 @@
 defmodule Brando.SSG.PreviewHostTest do
   # The preview host pattern is application config and the tenant cache is
   # the node's: one test at a time
+  # Not async: sets Brando.SSG, Brando.Sites.DeployConfig, :lockdown, :media_path and 4 more for the
+  # node; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   import Phoenix.LiveViewTest

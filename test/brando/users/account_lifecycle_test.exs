@@ -3,7 +3,10 @@ defmodule Brando.Users.AccountLifecycleTest do
   # authority removing it takes, in both modes; a transfer moves content only,
   # never the account's connections or private working data; the change
   # password screen counts wrong guesses; and a rejected form logs no password.
-  use Brando.LiveCase
+  # Grouped, one at a time: a user with a role, and the groups mode, take
+  # the authorization lock (Brando.Authorization.Groups.lock!/0), which a
+  # test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.MCPHelpers
   import Ecto.Query, only: [from: 2]

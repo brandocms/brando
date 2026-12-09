@@ -1,4 +1,5 @@
 defmodule Brando.Content.DefinitionsPalettesContainersTest do
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

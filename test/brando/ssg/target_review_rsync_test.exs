@@ -6,6 +6,8 @@ defmodule Brando.SSG.TargetReviewRsyncTest do
   here, so rsync speaks its remote protocol (the filter rules travel to the
   receiver as they do over ssh), and the target's path for a local one.
   """
+  # Not async: sets DeployConfig, :media_path, :sites_path for the node; writes the shared and tenant
+  # caches
   use Brando.ConnCase
 
   alias Brando.Sites.DeployConfig

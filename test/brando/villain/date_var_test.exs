@@ -1,7 +1,7 @@
 defmodule Brando.Villain.DateVarTest do
   # A `date` variable holds an ISO 8601 date. A module template prints it as
   # it is, and the `date` filter formats it as a date.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Content

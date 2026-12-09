@@ -1,4 +1,5 @@
 defmodule Brando.Users.PasswordResetTest do
+  # Not async: changes the application environment
   use Brando.ConnCase, async: false
 
   import Ecto.Query

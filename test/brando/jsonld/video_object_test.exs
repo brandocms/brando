@@ -1,5 +1,6 @@
 defmodule Brando.JSONLD.Schema.VideoObjectTest do
   # Bunny's player and poster URLs read application config.
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   alias Brando.JSONLD.Schema.VideoObject

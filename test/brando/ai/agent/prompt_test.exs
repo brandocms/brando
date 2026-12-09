@@ -1,4 +1,5 @@
 defmodule Brando.AI.Agent.PromptTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   import Brando.Test.Support
   import ExUnit.CaptureLog

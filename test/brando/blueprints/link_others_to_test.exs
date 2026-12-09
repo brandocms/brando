@@ -1,4 +1,6 @@
 defmodule Brando.Blueprint.LinkOthersToTest do
+  # Not async: "a cached menu item" reads its menu from the node's navigation
+  # cache, which another test's menu write rebuilds from that test's sandbox.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

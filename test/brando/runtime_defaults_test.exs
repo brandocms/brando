@@ -6,6 +6,7 @@ defmodule Brando.RuntimeDefaultsTest do
   `config/runtime.exs` does), Brando's own Blueprints and an application's
   follow them.
   """
+  # Not async: changes the application environment; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

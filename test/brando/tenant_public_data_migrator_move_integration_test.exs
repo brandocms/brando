@@ -1,4 +1,5 @@
 defmodule Brando.Tenant.PublicDataMigrator.MoveIntegrationTest do
+  # Not async: commits outside the sandbox; creates tenant schemas
   use ExUnit.Case, async: false
 
   alias Brando.Tenant.PublicDataMigrator.Move

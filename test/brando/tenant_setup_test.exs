@@ -1,4 +1,7 @@
 defmodule Brando.Tenant.SetupTest do
+  # Not async: sets :cache_sync_settle_ms, :environment_schema_cloner, :media_path, :sites_path and
+  # 3 more for the node; creates tenant schemas; writes the shared and tenant caches; writes
+  # :persistent_term
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

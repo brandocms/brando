@@ -4,6 +4,7 @@ defmodule Brando.Content.Proposals.SyncTranslationConcurrencyTest do
   # with commits between them: outside the sandbox, so the locks are real.
   # The apply stops after its recheck, before the save, until the test lets
   # it go on.
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

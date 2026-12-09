@@ -1,4 +1,5 @@
 defmodule Brando.Content.RenderQueueTest do
+  # Not async: writes the shared cache
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

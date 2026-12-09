@@ -1,5 +1,6 @@
 defmodule Brando.I18nSingleLanguageTest do
   # Changes the global :languages config.
+  # Not async: sets :languages for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

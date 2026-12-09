@@ -1,4 +1,6 @@
 defmodule Brando.Crypto.AuditTest do
+  # Not async: sets Brando.Authorization, Brando.Crypto, Brando.Figma for the node; commits outside
+  # the sandbox; creates tenant schemas; writes the shared and tenant caches
   use ExUnit.Case
   use Brando.ConnCase
 

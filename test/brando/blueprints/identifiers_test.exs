@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.IdentifiersTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Brando.BlueprintTest.Project
   alias Brando.Content.Var

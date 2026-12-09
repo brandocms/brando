@@ -3,6 +3,7 @@ defmodule Brando.EditorSinksTest do
   # run with the cookies of whoever views them (#3354). The payloads in
   # `test/fixtures/editor_sinks/payloads.json` would each only set the page's
   # title; `active/1` counts what in a rendering a browser would run.
+  # Not async: sets :media_path for the node; writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

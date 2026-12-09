@@ -1,4 +1,5 @@
 defmodule Brando.Test.CommittedTest do
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   alias Brando.Revisions.Revision

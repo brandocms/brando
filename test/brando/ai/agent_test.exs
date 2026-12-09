@@ -1,4 +1,6 @@
 defmodule Brando.AI.AgentTest do
+  # Not async: changes the application environment; sets an authorization or tenancy mode for the
+  # node
   use Brando.ConnCase, async: false
   use Brando.Test
   import Ecto.Query, only: [from: 2]

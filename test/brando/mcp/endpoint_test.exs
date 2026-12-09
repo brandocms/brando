@@ -1,6 +1,7 @@
 defmodule Brando.MCP.EndpointTest do
   # The MCP endpoint itself: Streamable HTTP for both protocol eras, every
   # tool over JSON-RPC, Activity, and the limits on origin, size and rate.
+  # Not async: sets MCP for the node
   use Brando.LiveCase
 
   import Brando.MCPHelpers

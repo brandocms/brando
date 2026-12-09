@@ -1,4 +1,5 @@
 defmodule Brando.JSONLDRenderTest do
+  # Not async: writes the shared cache
   use ExUnit.Case
   use Brando.ConnCase, async: false
   import Phoenix.Component

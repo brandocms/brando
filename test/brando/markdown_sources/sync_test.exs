@@ -1,4 +1,5 @@
 defmodule Brando.MarkdownSources.SyncTest do
+  # Not async: writes the shared cache; changes the application environment
   use Brando.ConnCase, async: false
   alias Brando.MarkdownSources
   alias Brando.MarkdownSources.{Connection, Source, Version}

@@ -1,5 +1,5 @@
 defmodule Brando.Blueprint.BlueprintTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
   import Brando.Test.Support, only: [strip_spark_metadata: 1]
 
   test "naming" do

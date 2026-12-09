@@ -1,4 +1,6 @@
 defmodule Brando.Crypto.MarkerTest do
+  # Not async: sets Brando.Crypto for the node; creates tenant schemas; writes the shared and tenant
+  # caches; changes the Logger configuration
   use ExUnit.Case
   use Brando.ConnCase
 

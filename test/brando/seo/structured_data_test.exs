@@ -1,4 +1,5 @@
 defmodule Brando.SEO.StructuredDataTest do
+  # Not async: sets Brando.JSONLDTest for the node; writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

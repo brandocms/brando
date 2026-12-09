@@ -1,6 +1,9 @@
 defmodule Brando.Assets.DevSiteTest do
   # A multi-site installation in development, with HMR on: two sites with an
   # active uploaded set each, `acme` the dev site and `beta` the other
+  # Not async: sets :env, :media_path, :otp_app, :release_static_path and 4 more for the node; uses
+  # the shared and tenant caches; changes the application environment; writes :persistent_term;
+  # changes the current directory
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

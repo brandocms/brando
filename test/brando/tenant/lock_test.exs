@@ -1,5 +1,7 @@
 defmodule Brando.Tenant.LockTest do
-  use Brando.ConnCase, async: false
+  # Not async: a test hands its shared sandbox connection to a process it
+  # spawns, unallowed, to hold it
+  use Brando.ConnCase
 
   alias Brando.Tenant.Lock
 

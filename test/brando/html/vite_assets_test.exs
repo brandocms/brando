@@ -1,4 +1,7 @@
 defmodule Brando.HTML.ViteAssetsTest do
+  # Not async: sets :env, :hmr, :otp_app, :ssg_run for the node; changes the application
+  # environment; sets OS environment variables; writes :persistent_term; changes the current
+  # directory
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

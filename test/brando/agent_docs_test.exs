@@ -139,13 +139,25 @@ defmodule Brando.AgentDocsTest do
       Enum.any?(all_modules(), &(function_exported?(&1, name, arity) or macro_exported?(&1, name, arity)))
   end
 
-  # The modules of every loaded application, Elixir's and the dependencies'
+  # The modules of every loaded application, Elixir's and the dependencies'.
+  # Listed once per test: each check walks them, and every listing asks the
+  # code server about each module, which a compiling test keeps busy
   defp all_modules do
-    for {app, _, _} <- Application.loaded_applications(),
-        {:ok, modules} = :application.get_key(app, :modules),
-        module <- modules,
-        Code.ensure_loaded?(module),
-        do: module
+    case Process.get({__MODULE__, :all_modules}) do
+      nil ->
+        modules =
+          for {app, _, _} <- Application.loaded_applications(),
+              {:ok, modules} = :application.get_key(app, :modules),
+              module <- modules,
+              Code.ensure_loaded?(module),
+              do: module
+
+        Process.put({__MODULE__, :all_modules}, modules)
+        modules
+
+      modules ->
+        modules
+    end
   end
 
   # Every def/defp/defmacro/defmacrop name under lib/ and priv/templates/,

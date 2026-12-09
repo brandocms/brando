@@ -1,5 +1,5 @@
 defmodule Brando.Doctor.TestObanTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Brando.Doctor.Checks.TestDatabase
   alias Brando.Doctor.Checks.TestOban

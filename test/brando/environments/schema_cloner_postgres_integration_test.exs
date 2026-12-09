@@ -1,4 +1,5 @@
 defmodule Brando.Environments.SchemaCloner.PostgresIntegrationTest do
+  # Not async: creates tenant schemas; sets OS environment variables
   use ExUnit.Case, async: false
 
   alias Brando.Environments.SchemaCloner.Postgres

@@ -5,6 +5,9 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
   stubbed at the transport (`Req.Test`), as in `Brando.Videos.ProviderClientTest`,
   by an account that keeps its assets and refuses what Mux refuses.
   """
+  # Not async: sets Brando.Videos, Mux, :environment_schema_cloner, :media_path and 3 more for the
+  # node; commits outside the sandbox; creates tenant schemas; writes the shared and tenant caches;
+  # changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

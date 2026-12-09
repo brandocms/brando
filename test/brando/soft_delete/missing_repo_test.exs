@@ -1,4 +1,5 @@
 defmodule Brando.SoftDelete.MissingRepoTest do
+  # Not async: sets :repo_module for the node
   use Brando.ConnCase
 
   alias Brando.Doctor.Checks.SoftDeleteRepo

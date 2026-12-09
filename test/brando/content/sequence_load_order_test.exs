@@ -6,6 +6,9 @@ defmodule Brando.SequenceLoadOrderTest do
   # breaks the tie everywhere these rows are loaded. Each test writes two rows
   # with the same sequence, rewrites the first so it moves behind the second
   # on disk, and checks they still load in the order they were written.
+  # Not async: its global set and menu writes rebuild the node's globals and
+  # navigation caches from this test's sandbox (Brando.Cache), which drops
+  # another test's rows from them.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

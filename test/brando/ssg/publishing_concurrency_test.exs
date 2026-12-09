@@ -2,6 +2,8 @@ defmodule Brando.SSG.PublishingConcurrencyTest do
   # Two people pressing Publish at once start one build: the state is read
   # and the build queued under the site's build lock. Two connections at
   # once, so outside the sandbox, on committed rows (`Brando.Test.Committed`).
+  # Not async: sets :sites_path for the node; commits outside the sandbox; writes the shared and
+  # tenant caches
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

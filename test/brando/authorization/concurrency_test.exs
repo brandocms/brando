@@ -1,4 +1,5 @@
 defmodule Brando.Authorization.ConcurrencyTest do
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
   import Brando.Test.Support
   import Ecto.Query, only: [from: 2]

@@ -1,4 +1,5 @@
 defmodule Brando.Forms.SubmissionControllerTest do
+  # Not async: changes the application environment
   use Brando.ConnCase, async: false
 
   alias Brando.Factory

@@ -1,5 +1,5 @@
 defmodule Brando.Test.FormsTest do
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
   use Brando.Test
 
   import ExUnit.CaptureIO, only: [with_io: 2]

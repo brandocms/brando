@@ -1,4 +1,5 @@
 defmodule Brando.Plug.AdminTenantTest do
+  # Not async: writes the shared and tenant caches
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

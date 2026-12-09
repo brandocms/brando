@@ -1,4 +1,5 @@
 defmodule Brando.SEO.AnalyticsTest do
+  # Not async: writes the shared cache; changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

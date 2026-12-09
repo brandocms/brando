@@ -59,6 +59,7 @@ defmodule Brando.HTML.Forms.LiveFormTenantTest do
   # Audit F29: a LiveForm's connected process had no tenant prefix, so its
   # submissions were stored under "public", outside the site's listing and
   # retention purge, with the public schema's copy of the form.
+  # Not async: sets :site_key for the node; creates tenant schemas; writes the shared cache
   use Brando.ConnCase, async: false
 
   import Phoenix.LiveViewTest

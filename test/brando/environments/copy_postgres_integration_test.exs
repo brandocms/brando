@@ -1,4 +1,6 @@
 defmodule Brando.Environments.CopyPostgresIntegrationTest do
+  # Not async: creates tenant schemas; writes the shared and tenant caches; changes the application
+  # environment
   use ExUnit.Case, async: false
 
   alias Brando.Environments

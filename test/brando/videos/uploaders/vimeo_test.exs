@@ -1,4 +1,5 @@
 defmodule Brando.Videos.Uploaders.VimeoTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

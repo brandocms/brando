@@ -4,6 +4,7 @@ defmodule Brando.Uploads.ReceivedUploadTest do
   lands, how large it really is and what it really holds, whatever the client
   declared when it asked to upload.
   """
+  # Not async: sets Brando.Files, Brando.Images for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

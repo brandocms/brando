@@ -16,6 +16,7 @@ defmodule Brando.Uploads.DirectImageTest do
     * `hidden_folder` files the image where the media library, the alt-text
       page and the pickers don't look.
   """
+  # Not async: sets Brando.Images for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

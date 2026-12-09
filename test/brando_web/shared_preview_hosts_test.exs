@@ -1,6 +1,8 @@
 defmodule BrandoWeb.SharedPreviewHostsTest do
   # Which hosts open a shared preview's link (`/__p__/:key`), through a
   # router as an installation generates it
+  # Not async: sets :endpoint_module, :site_key, :use_default_errors for the node; writes the shared
+  # and tenant caches
   use Brando.ConnCase, async: false
 
   alias Brando.Assets.SiteAssets.Retention

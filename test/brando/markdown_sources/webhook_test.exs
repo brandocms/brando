@@ -1,4 +1,5 @@
 defmodule Brando.MarkdownSources.WebhookTest do
+  # Not async: changes the application environment
   use Brando.ConnCase, async: false
   alias Brando.MarkdownSources.{Delivery, ReadSlots}
   alias BrandoWeb.Plugs.GitHubMarkdownWebhook, as: Webhook

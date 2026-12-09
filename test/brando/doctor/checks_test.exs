@@ -1,4 +1,7 @@
 defmodule Brando.Doctor.ChecksTest do
+  # Not async: sets Brando.AI, Brando.AI.Agent, Brando.CDN.S, Brando.Images and 10 more for the
+  # node; creates tenant schemas; writes the shared cache; changes the application environment; sets
+  # OS environment variables; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

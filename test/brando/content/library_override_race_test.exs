@@ -3,6 +3,9 @@ defmodule Brando.Content.LibraryOverrideRaceTest do
   # its own connection (#3902): the sandbox shares one connection between
   # processes, so the site, its schema and the library module are committed
   # here, and removed after each test.
+  # Not async: sets :environment_schema_cloner, :media_path, :sites_path, :tenant_migrator and 1
+  # more for the node; commits outside the sandbox; creates tenant schemas; writes the shared and
+  # tenant caches; sets an authorization or tenancy mode for the node
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

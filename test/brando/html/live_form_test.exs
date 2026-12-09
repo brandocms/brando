@@ -22,6 +22,7 @@ defmodule Brando.HTML.Forms.LiveFormTest.FormLive do
 end
 
 defmodule Brando.HTML.Forms.LiveFormTest do
+  # Not async: changes the application environment
   use Brando.ConnCase, async: false
 
   import Phoenix.LiveViewTest

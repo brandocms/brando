@@ -1,4 +1,5 @@
 defmodule Brando.Forms.StaticDeliveryTest do
+  # Not async: sets :endpoint_module, :site_key for the node; writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   alias Brando.Environments.Environment

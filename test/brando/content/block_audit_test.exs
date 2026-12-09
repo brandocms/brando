@@ -1,4 +1,6 @@
 defmodule Brando.Content.BlockAuditTest do
+  # Not async: the audit locks every block link table in share mode until
+  # the test ends, which deadlocked another test's block insert
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

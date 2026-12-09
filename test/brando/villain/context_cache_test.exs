@@ -1,4 +1,5 @@
 defmodule Brando.Villain.ContextCacheTest do
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
 
   alias Brando.Cache

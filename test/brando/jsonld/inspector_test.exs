@@ -1,5 +1,6 @@
 defmodule Brando.JSONLD.InspectorTest do
   # Renders the whole @graph, which reads the cached identity.
+  # Not async: sets Brando.JSONLDTest for the node
   use Brando.ConnCase, async: false
 
   import Phoenix.Component

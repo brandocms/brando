@@ -1,4 +1,5 @@
 defmodule Brando.Blueprint.AbsoluteURLTest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   alias Brando.Pages.Page

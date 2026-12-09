@@ -2,6 +2,9 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
   # pg_dump and psql connect on their own and cannot see a sandbox
   # transaction, so this file commits through its own repo and removes what
   # it made.
+  # Not async: sets :media_path, :repo_module, :sites_path, :tenant_migrator for the node; creates
+  # tenant schemas; writes the shared and tenant caches; changes the application environment; swaps
+  # the Mix shell
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

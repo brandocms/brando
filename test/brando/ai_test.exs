@@ -1,4 +1,5 @@
 defmodule Brando.AITest do
+  # Not async: changes the application environment
   use ExUnit.Case, async: false
 
   defmodule TraitConfiguredMetaSchema do

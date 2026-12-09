@@ -5,6 +5,9 @@ defmodule Brando.Content.ModuleMediaDropTest do
   editor and in definition files, goes with duplication, the module export
   and the definition files, and builds the child block for a dropped file.
   """
+  # Not async: a definitions apply locks the content tables in SHARE ROW
+  # EXCLUSIVE mode (Brando.Content.Definition.Importer) until the sandbox rolls
+  # back, so every test writing blocks waits for the whole test.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

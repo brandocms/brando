@@ -1,4 +1,5 @@
 defmodule Brando.DoctorTest do
+  # Not async: sets Brando.Doctor for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

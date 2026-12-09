@@ -3,6 +3,8 @@ defmodule BrandoWeb.ProposalPreviewHostsTest do
   # shared preview with `proposal_id`) opens, through a router as an
   # installation generates it: only while the proposal is under review, and
   # in multi-site mode only under its own site and environment
+  # Not async: sets :endpoint_module, :site_key, :use_default_errors for the node; writes the shared
+  # and tenant caches
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

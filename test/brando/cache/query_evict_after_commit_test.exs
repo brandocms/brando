@@ -6,6 +6,7 @@ defmodule Brando.Cache.QueryEvictAfterCommitTest do
   These tests put the old row back in the cache at that point, as such a read
   does, and check it is gone once the transaction has committed.
   """
+  # Not async: writes the shared cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

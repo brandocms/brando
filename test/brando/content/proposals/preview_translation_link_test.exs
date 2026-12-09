@@ -5,6 +5,8 @@ defmodule Brando.Content.Proposals.PreviewTranslationLinkTest do
   # its connection, which needs two connections at once. So outside the
   # sandbox, on committed rows (`Brando.Test.Committed`). A barrier holds the
   # renderer at its first render query, after the copy is made.
+  # Not async: commits outside the sandbox; sets Page, the repo's timeout, :release_static_path and
+  # :site_assets_path for the node
   use ExUnit.Case, async: false
 
   # A renderer stopped at its deadline takes its connection down, which the
