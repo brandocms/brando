@@ -1,5 +1,7 @@
 defmodule Brando.ContentEventsTest do
-  use Brando.ConnCase, async: true
+  # Not async: a test subscribes to the node's content events topic
+  # (`ContentEvents.subscribe/0`), where every save in another test arrives
+  use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
 
