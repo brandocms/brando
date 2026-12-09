@@ -1,6 +1,6 @@
 defmodule Brando.AI.AgentTest do
-  # Not async: changes the application environment; sets an authorization or tenancy mode for the
-  # node
+  # Not async: stops every run of Brando.AI.Agent.Supervisor on exit; inserts
+  # ProposalFixtures' pages; a test sets the authorization mode for the node
   use Brando.ConnCase, async: false
   use Brando.Test
   import Ecto.Query, only: [from: 2]
@@ -29,14 +29,7 @@ defmodule Brando.AI.AgentTest do
     Map.put(c, :conversation, conversation)
   end
 
-  defp put_config(opts) do
-    previous = Application.get_env(:brando, Agent)
-    Application.put_env(:brando, Agent, opts)
-
-    on_exit(fn ->
-      if previous, do: Application.put_env(:brando, Agent, previous), else: Application.delete_env(:brando, Agent)
-    end)
-  end
+  defp put_config(opts), do: put_test_env(Agent, opts)
 
   defp roles(c), do: Enum.map(Agent.messages(c.conversation.id, c.user), & &1.role)
   defp blocks(c), do: length(Catalog.load!(Page, c.identity.id, c.user).entry_blocks)
@@ -676,7 +669,7 @@ defmodule Brando.AI.AgentTest do
   end
 
   test "an unconfigured site says so" do
-    Application.put_env(:brando, Brando.AI, enabled: false)
+    put_test_env(Brando.AI, enabled: false)
     user = Factory.insert(:random_user)
     {:ok, conversation} = Agent.start_conversation(user)
     refute Agent.available?()
@@ -685,7 +678,7 @@ defmodule Brando.AI.AgentTest do
   end
 
   test "the Anthropic tool exchange round-trips through ReqLLM", c do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       enabled: true,
       default_model: "anthropic:claude-opus-5-5",
       providers: [anthropic: [api_key: "test-key"]],

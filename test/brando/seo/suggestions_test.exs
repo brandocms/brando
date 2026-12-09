@@ -1,5 +1,5 @@
 defmodule Brando.SEO.SuggestionsTest do
-  # Not async: changes the application environment
+  # Not async: a test sets Brando.SEO's max_batch for the node
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

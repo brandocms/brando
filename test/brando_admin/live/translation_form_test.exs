@@ -2164,8 +2164,8 @@ end
 
 defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
   # The tests of TranslationFormTest that share the node's state. Not async:
-  # they set Page's translation mode, the edit session's grace period and
-  # Brando.AI in the application environment, a module's log level, write
+  # they set Page's translation mode and the edit session's grace period in
+  # the application environment, a module's log level, write
   # groups, which takes the authorization lock, or wait for another editor's
   # presence, whose lookups outlive an async test's sandbox. One asserts what
   # the form shows before its 100 ms translation apply (`send_update_after`),

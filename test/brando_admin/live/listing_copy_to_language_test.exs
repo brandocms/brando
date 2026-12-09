@@ -1,11 +1,10 @@
 defmodule BrandoAdmin.ListingCopyToLanguageTest do
   # The Pages listing's "Duplicate to [NO]" and "Translate to [NO]" copy a page
-  # into another language. The Index page is the common case where that
-  # language already has a page at the same URI: the copy must not hit the
-  # unique index on (uri, language), raise, and take the listing down.
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
-  use Brando.LiveCase, async: false
+  # into another language. When that language already has a page at the same
+  # URI (the Index page is the common case), the copy must not hit the unique
+  # index on (uri, language), raise, and take the listing down. Each test's
+  # pages share a URI of their own, so async tests never insert the same row.
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 
@@ -14,9 +13,10 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
   @path "/admin/pages"
 
   setup do
-    no_index = Factory.insert(:page, title: "Indeks", uri: "index", language: :no)
-    en_index = Factory.insert(:page, title: "Index", uri: "index", language: :en)
-    %{no_index: no_index, en_index: en_index}
+    uri = "index-#{System.unique_integer([:positive])}"
+    no_index = Factory.insert(:page, title: "Indeks", uri: uri, language: :no)
+    en_index = Factory.insert(:page, title: "Index", uri: uri, language: :en)
+    %{uri: uri, no_index: no_index, en_index: en_index}
   end
 
   defp open_listing(conn) do
@@ -35,13 +35,13 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
     view |> element(action(:duplicate, c.en_index)) |> render_click()
 
     assert [_, copy] = norwegian_pages()
-    assert copy.uri == "index-2"
+    assert copy.uri == "#{c.uri}-2"
     assert_redirect(view, "/admin/pages/update/#{copy.id}")
     assert Brando.Translations.alternate_languages(Page, c.en_index.id) == ["no"]
 
     # The copy opens in the editor with its address in the other language
     {_editor, html} = live_form(c.conn, "/admin/pages/update/#{copy.id}")
-    assert html =~ "/no/index-2"
+    assert html =~ "/no/#{c.uri}-2"
   end
 
   test "Duplicate to a language links the related entries' versions in it", c do
@@ -169,7 +169,7 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
     await_selector(view, ".translation-dialog-link", 5_000)
 
     assert [_, copy] = norwegian_pages()
-    assert {copy.uri, copy.title} == {"index-2", "Indeks"}
+    assert {copy.uri, copy.title} == {"#{c.uri}-2", "Indeks"}
     refute has_element?(view, ".translation-dialog-error")
   end
 

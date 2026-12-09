@@ -14,30 +14,21 @@ defmodule Brando.AIStub do
         Brando.AIStub.reply("A description")
       end
   """
-  import ExUnit.Callbacks, only: [on_exit: 1]
-
   alias Brando.AI.Cassette
 
   @doc """
-  Configures a provider and restores the previous configuration on exit. The
-  client is `Brando.AI.Cassette`, so a call no stub or cassette answers fails
-  instead of reaching a provider.
+  Configures a provider for the calling test and the processes that carry it
+  in their `$callers` (`Brando.Test.Support.put_test_env/2`), until the test
+  ends. The client is `Brando.AI.Cassette`, so a call no stub or cassette
+  answers fails instead of reaching a provider.
   """
   def configure do
-    previous = Application.get_env(:brando, Brando.AI)
-
-    Application.put_env(:brando, Brando.AI,
+    Brando.Test.Support.put_test_env(Brando.AI,
       enabled: true,
       default_model: "openai:gpt-4o-mini",
       providers: [openai: [api_key: "test-key"]],
       client: Cassette
     )
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, Brando.AI, previous),
-        else: Application.delete_env(:brando, Brando.AI)
-    end)
   end
 
   @doc """

@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.Images.AltTextLiveTest do
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.Factory
   alias Brando.Images.AltText
@@ -81,7 +79,8 @@ defmodule BrandoAdmin.Images.AltTextLiveTest do
   end
 
   test "each suggestion shows the image's folder and links the entries showing it", %{conn: conn} do
-    folder = Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: "acme-rebrand", path: "cases/acme-rebrand"})
+    name = "acme-rebrand-#{System.unique_integer([:positive])}"
+    folder = Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: name, path: "cases/#{name}"})
     used = Factory.insert(:image, folder_id: folder.id)
     unused = Factory.insert(:image)
 
@@ -99,7 +98,7 @@ defmodule BrandoAdmin.Images.AltTextLiveTest do
 
     url = Brando.Pages.Page.__admin_route__(:update, [page.id])
     assert has_element?(view, ~s(#suggestion-#{with_context.id} .usage-inline a[href="#{url}"]), "Acme rebrand")
-    assert has_element?(view, "#suggestion-#{with_context.id} .alt-text-folder", "cases › acme-rebrand")
+    assert has_element?(view, "#suggestion-#{with_context.id} .alt-text-folder", "cases › #{name}")
     refute has_element?(view, "#suggestion-#{without.id} .usage-inline")
     refute has_element?(view, "#suggestion-#{without.id} .alt-text-folder")
   end
