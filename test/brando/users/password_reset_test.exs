@@ -15,7 +15,7 @@ defmodule Brando.Users.PasswordResetTest do
   @endpoint BrandoIntegrationWeb.Endpoint
 
   setup do
-    previous = Map.new([:mailer, :env], &{&1, Application.get_env(:brando, &1)})
+    previous = Map.new([:env], &{&1, Application.get_env(:brando, &1)})
 
     on_exit(fn ->
       Enum.each(previous, fn
@@ -77,12 +77,12 @@ defmodule Brando.Users.PasswordResetTest do
     end
 
     test "without a mailer, development and test are told" do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
       assert_raise ConfigError, fn -> Users.request_password_reset("ada@example.com") end
     end
 
     test "without a mailer, production says so whether or not the account exists", %{user: user} do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
       Application.put_env(:brando, :env, :prod)
 
       ExUnit.CaptureLog.capture_log(fn ->
@@ -202,7 +202,7 @@ defmodule Brando.Users.PasswordResetTest do
     end
 
     test "changes the password without a mailer, with no email", %{user: user} do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
       attrs = %{"password" => "a new password", "password_confirmation" => "a new password"}
       assert {:ok, _} = Users.update_user_password(user, "admin", attrs)
       assert_no_email_sent()
@@ -314,7 +314,7 @@ defmodule Brando.Users.PasswordResetTest do
       Oban.Testing.with_testing_mode(:manual, fn ->
         :ok = Users.request_password_reset(user.email)
         Application.put_env(:brando, :env, :prod)
-        Application.delete_env(:brando, :mailer)
+        put_test_env(:mailer, nil)
 
         [job] = all_enqueued(worker: Brando.Worker.PasswordReset)
         assert {:cancel, :no_mailer} = perform_job(Brando.Worker.PasswordReset, job.args)
@@ -378,7 +378,7 @@ defmodule Brando.Users.PasswordResetTest do
     end
 
     test "works without a mailer, with no email", %{user: user, admin: admin} do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
       attrs = %{"password" => "set by admin", "password_confirmation" => "set by admin"}
       assert {:ok, _} = Users.set_user_password(user.id, attrs, admin)
       assert_no_email_sent()

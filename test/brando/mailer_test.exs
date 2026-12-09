@@ -16,7 +16,7 @@ defmodule Brando.MailerTest do
   alias Swoosh.Email
 
   setup do
-    previous = Map.new([:mailer, Brando.Mailer, :env, :tenancy_mode], &{&1, Application.get_env(:brando, &1)})
+    previous = Map.new([:env, :tenancy_mode], &{&1, Application.get_env(:brando, &1)})
 
     on_exit(fn ->
       Enum.each(previous, fn
@@ -30,13 +30,13 @@ defmodule Brando.MailerTest do
 
   describe "the sender" do
     test "is the configured one, with its reply-to address" do
-      Application.put_env(:brando, Brando.Mailer, from: {"Brando", "noreply@example.com"}, reply_to: "post@example.com")
+      put_test_env(Brando.Mailer, from: {"Brando", "noreply@example.com"}, reply_to: "post@example.com")
 
       assert %Email{from: {"Brando", "noreply@example.com"}, reply_to: {"", "post@example.com"}} = email()
     end
 
     test "is the site's own on a multi-site installation" do
-      Application.put_env(:brando, Brando.Mailer,
+      put_test_env(Brando.Mailer,
         from: {"Studio", "noreply@studio.test"},
         sites: %{"acme" => [from: {"Acme", "noreply@acme.no"}, reply_to: "post@acme.no"]}
       )
@@ -51,7 +51,7 @@ defmodule Brando.MailerTest do
     end
 
     test "a plain address is sent in the name of the site's identity" do
-      Application.put_env(:brando, Brando.Mailer, from: "noreply@example.com")
+      put_test_env(Brando.Mailer, from: "noreply@example.com")
 
       assert {name, "noreply@example.com"} = Mailer.sender()[:from]
       assert name == Brando.Cache.Identity.get("en").name
@@ -93,14 +93,14 @@ defmodule Brando.MailerTest do
     end
 
     test "without a mailer, development and test are told" do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
 
       assert_raise ConfigError, ~r/config :brando, mailer: MyApp.Mailer/, fn -> Mailer.deliver(email()) end
       assert_raise ConfigError, fn -> Mailer.deliver_later(email()) end
     end
 
     test "without a mailer, production warns and lets the caller carry on" do
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
       Application.put_env(:brando, :env, :prod)
       previous = Logger.level()
       Logger.configure(level: :warning)
@@ -125,7 +125,7 @@ defmodule Brando.MailerTest do
             {"Lett", "post@example.net"},
             "noreply@lett.example"
           ] do
-        Application.put_env(:brando, Brando.Mailer, from: from)
+        put_test_env(Brando.Mailer, from: from)
         assert Mailer.sender()[:from] == nil
 
         log = capture_log(fn -> assert {:error, :no_sender} = Mailer.deliver(Email.new(to: "ada@example.com")) end)
@@ -134,7 +134,7 @@ defmodule Brando.MailerTest do
 
       # A placeholder the email already carries: set by the caller, or queued
       # before the upgrade.
-      Application.put_env(:brando, Brando.Mailer, from: {"Lett", "post@studio.test"})
+      put_test_env(Brando.Mailer, from: {"Lett", "post@studio.test"})
       placeholder = Email.new(to: "ada@example.com", from: {"Lett", "noreply@example.com"})
 
       capture_log(fn ->
@@ -145,16 +145,16 @@ defmodule Brando.MailerTest do
 
       assert_no_email_sent()
 
-      Application.put_env(:brando, Brando.Mailer, from: {"Lett", "noreply@examples.com"})
+      put_test_env(Brando.Mailer, from: {"Lett", "noreply@examples.com"})
       assert Mailer.sender()[:from] == {"Lett", "noreply@examples.com"}
 
       Application.put_env(:brando, :env, :dev)
-      Application.put_env(:brando, Brando.Mailer, from: {"Lett", "noreply@example.com"})
+      put_test_env(Brando.Mailer, from: {"Lett", "noreply@example.com"})
       assert Mailer.sender()[:from] == {"Lett", "noreply@example.com"}
     end
 
     test "without a sender, production warns, and a queued email is not retried" do
-      Application.put_env(:brando, Brando.Mailer, [])
+      put_test_env(Brando.Mailer, [])
       Application.put_env(:brando, :env, :prod)
 
       capture_log(fn ->

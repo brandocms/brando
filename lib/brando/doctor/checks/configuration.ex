@@ -153,7 +153,7 @@ defmodule Brando.Doctor.Checks.Configuration do
   # password reset from the login page), and each site sends from its own,
   # or else the general one.
   defp senders do
-    config = Application.get_env(:brando, Mailer, [])
+    config = Brando.RuntimeConfig.get_or(Mailer, [])
     sites = if is_map(config[:sites]), do: config[:sites], else: %{}
 
     [{nil, config[:from]} | for(key <- site_keys(sites), do: {key, (sites[key] || [])[:from] || config[:from]})]

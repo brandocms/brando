@@ -81,9 +81,7 @@ defmodule BrandoAdmin.Forms.SubmissionsLiveTest do
     form = Forms.get_published_form("contact", "en")
     {:ok, _} = Forms.update_form(form.id, %{"recipients" => [%{"email" => "post@example.com"}]}, user)
 
-    previous = Application.get_env(:brando, :mailer)
-    on_exit(fn -> Application.put_env(:brando, :mailer, previous) end)
-    Application.put_env(:brando, :mailer, BrandoIntegration.FailingMailer)
+    put_test_env(:mailer, BrandoIntegration.FailingMailer)
 
     {:ok, submission, _} =
       Forms.submit("contact", %{"fields" => %{"name" => "Ada"}, "_language" => "en"}, %{ip: "203.0.113.1"})
@@ -94,7 +92,7 @@ defmodule BrandoAdmin.Forms.SubmissionsLiveTest do
     view |> element("#submission-#{submission.id} button", "Open") |> render_click()
     assert has_element?(view, "#submission-detail .form-submission-error", "503")
 
-    Application.put_env(:brando, :mailer, BrandoIntegration.Mailer)
+    put_test_env(:mailer, BrandoIntegration.Mailer)
     view |> element("#submission-detail button", "Send again") |> render_click()
 
     assert has_element?(view, "#submission-#{submission.id} .form-submission-email.is-sent")
