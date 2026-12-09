@@ -13,8 +13,10 @@ defmodule Brando.TestTimingsFormatter do
 
   defp now, do: System.monotonic_time(:microsecond)
 
+  # A parameterized module starts once per parameter set, and the sets can
+  # run at the same time: its wall runs from the first start to the last end
   def handle_cast({:module_started, %{name: module}}, state),
-    do: {:noreply, put_in(state.started[module], now())}
+    do: {:noreply, %{state | started: Map.put_new(state.started, module, now())}}
 
   def handle_cast({:module_finished, %{name: module}}, state) do
     started = Map.fetch!(state.started, module)
