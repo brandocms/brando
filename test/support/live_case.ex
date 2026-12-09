@@ -80,37 +80,63 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
-  Waits, up to a second, until the presence tracker has no lookup running.
+  Waits, up to a second, until the presence tracker has handled the exit of
+  every process it tracked that is gone, and has no lookup running.
 
   A LiveView that closes with the test leaves presence, and presence looks
   the user up in the database in a task. Should that task still run when the
   test's sandbox owner stops, the lookup fails on the closed connection and
   logs an error (`BrandoAdmin.Presence.users/1`), or reads the next test's
   sandbox.
+
+  On exit the views are gone before this runs: ExUnit stops the test's
+  supervisor, which `live/2` starts them under, before the `on_exit`
+  callbacks.
   """
   def await_presence_idle(deadline \\ System.monotonic_time(:millisecond) + 1_000) do
-    shard = :"Elixir.BrandoIntegration.Presence_shard0"
+    case Process.whereis(:"Elixir.BrandoIntegration.Presence_shard0") do
+      nil ->
+        :ok
 
-    idle? =
-      case Process.whereis(shard) do
-        nil -> true
-        pid -> match?(%{tracker_state: %{current_task: nil}}, :sys.get_state(pid))
-      end
-
-    cond do
-      idle? and settled?(shard) -> :ok
-      System.monotonic_time(:millisecond) > deadline -> :ok
-      true -> await_presence_idle(deadline)
+      shard ->
+        %{presences: %{pids: tracked}} = :sys.get_state(shard)
+        await_tracker(shard, tracked, deadline)
     end
   end
 
-  # Idle twice, a moment apart: a leave may still be on its way
-  defp settled?(shard) do
-    Process.sleep(20)
+  # A tracked process that is dead, or exiting (killed by the test), is a
+  # leave on its way. Its monitor's `:DOWN` comes once it has sent the
+  # tracker its exit, and the call after that returns once the tracker has
+  # handled it, and started the lookup. A lookup is waited out by its task's
+  # exit. The table is read before the call: read after it, a leave handled
+  # in between would be missed.
+  defp await_tracker(shard, tracked, deadline) do
+    gone = for {pid, _topic, _key} <- :ets.tab2list(tracked), not Process.alive?(pid), uniq: true, do: pid
+    left = deadline - System.monotonic_time(:millisecond)
 
-    case Process.whereis(shard) do
-      nil -> true
-      pid -> match?(%{tracker_state: %{current_task: nil}}, :sys.get_state(pid))
+    if left > 0 and Enum.all?(gone, &await_exit(&1, left)) do
+      case :sys.get_state(shard) do
+        %{tracker_state: %{current_task: {_ref, %Task{pid: task}}}} ->
+          await_exit(task, left) && await_tracker(shard, tracked, deadline)
+
+        %{tracker_state: %{current_task: nil}} when gone != [] ->
+          await_tracker(shard, tracked, deadline)
+
+        _idle ->
+          :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp await_exit(pid, left) do
+    ref = Process.monitor(pid)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> true
+    after
+      left -> Process.demonitor(ref, [:flush])
     end
   end
 

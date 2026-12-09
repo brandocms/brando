@@ -26,6 +26,12 @@ defmodule BrandoAdmin.Authorization.EventClassificationTest do
     "BrandoAdmin.Sites.UtilsLive" => ~r/^authorization_/
   }
 
+  # The source is parsed once for the module rather than in each test: under
+  # load, parsing lib/ took one test past its 60 s
+  setup_all do
+    {:ok, events: events()}
+  end
+
   defp sources, do: Path.wildcard("lib/**/*.ex")
 
   defp parse(file), do: file |> File.read!() |> Code.string_to_quoted!()
@@ -119,9 +125,9 @@ defmodule BrandoAdmin.Authorization.EventClassificationTest do
     found
   end
 
-  test "every event in lib/ has a class" do
+  test "every event in lib/ has a class", %{events: events} do
     unclassified =
-      for {module, event} <- events(), is_nil(Events.declared_class(module, event)), do: "#{module}: #{event}"
+      for {module, event} <- events, is_nil(Events.declared_class(module, event)), do: "#{module}: #{event}"
 
     assert unclassified == [], """
     These events have no class in BrandoAdmin.Authorization.Events. Add each to
@@ -131,8 +137,8 @@ defmodule BrandoAdmin.Authorization.EventClassificationTest do
     """
   end
 
-  test "the table names no event that no longer exists" do
-    current = MapSet.new(events())
+  test "the table names no event that no longer exists", %{events: events} do
+    current = MapSet.new(events)
 
     stale =
       for {module, classes} <- Events.table(),
