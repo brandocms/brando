@@ -137,7 +137,8 @@ defmodule Brando.Test.Forms do
   block editor does, and return the new block's uid once it is shown.
 
   Options: `field:` (the schema's first block field by default),
-  `sequence:` (the position; the end by default) and `form_id:`.
+  `sequence:` (the position; the end by default) and `form_id:`. It waits
+  `wait_limit/1` for the block editor and for the new block.
   """
   @spec add_block(struct(), module(), Brando.Content.Module.t() | integer(), keyword()) :: String.t()
   def add_block(view, schema, module, opts \\ []) do
@@ -154,7 +155,7 @@ defmodule Brando.Test.Forms do
       module_id: module_id(module)
     )
 
-    await_new_block(view, field_id, known, System.monotonic_time(:millisecond) + 2_000)
+    await_new_block(view, field_id, known, System.monotonic_time(:millisecond) + wait_limit())
   end
 
   defp module_id(%{id: id}), do: id
@@ -189,13 +190,16 @@ defmodule Brando.Test.Forms do
   without either writes on the first. Returns `{:ok, path}` with the path the form went to
   after saving, or `{:error, errors}` with the validation errors the form
   shows, by field (see `form_errors/2`).
+
+  Each submit waits `timeout:` milliseconds for the form's answer, by
+  default `wait_limit/1`.
   """
   @spec save_form(struct(), module(), map() | keyword(), keyword()) ::
           {:ok, String.t()} | {:error, %{atom() => [String.t()]}}
   def save_form(view, schema, attrs \\ %{}, opts \\ []) do
     selector = "##{opts[:form_id] || form_id(schema)}_form"
     params = form_params(schema, attrs)
-    timeout = Keyword.get(opts, :timeout, 2_000)
+    timeout = Keyword.get_lazy(opts, :timeout, &wait_limit/0)
     submit = fn -> view |> LiveViewTest.form(selector) |> LiveViewTest.render_submit(params) end
 
     submit.()
