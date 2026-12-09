@@ -1930,7 +1930,7 @@ defmodule BrandoAdmin.Components.Form do
   # where `config :brando, :form_load_gate?, true` (config/test.exs).
   if Application.compile_env(:brando, :form_load_gate?, false) do
     defp gated(key, load) do
-      case Application.get_env(:brando, :form_load_gate) do
+      case Brando.config(:form_load_gate) do
         nil ->
           load
 
@@ -10282,7 +10282,7 @@ defmodule BrandoAdmin.Components.Form do
   # Brando's own tests shorten the wait (`:ai_blocks_collect_ms`), compiled
   # in only where `config :brando, :form_load_gate?, true`.
   if Application.compile_env(:brando, :form_load_gate?, false) do
-    defp ai_blocks_collect_ms, do: Application.get_env(:brando, :ai_blocks_collect_ms, @ai_blocks_collect_ms)
+    defp ai_blocks_collect_ms, do: Brando.RuntimeConfig.get_or(:ai_blocks_collect_ms, @ai_blocks_collect_ms)
   else
     defp ai_blocks_collect_ms, do: @ai_blocks_collect_ms
   end

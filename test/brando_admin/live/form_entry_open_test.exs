@@ -116,7 +116,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       add_blocks(c.page, c.module, c.current_user, Form.light_block_limit() + 1)
       test = self()
 
-      Application.put_env(:brando, :form_load_gate, fn key ->
+      put_test_env(:form_load_gate, fn key ->
         send(test, {:load_held, key, self()})
 
         receive do
@@ -126,7 +126,6 @@ defmodule BrandoAdmin.FormEntryOpenTest do
         end
       end)
 
-      on_exit(fn -> Application.delete_env(:brando, :form_load_gate) end)
       :ok
     end
 

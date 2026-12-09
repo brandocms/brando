@@ -1380,7 +1380,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
 
       test = self()
 
-      Application.put_env(:brando, :form_load_gate, fn key ->
+      put_test_env(:form_load_gate, fn key ->
         send(test, {:load_held, key, self()})
 
         receive do
@@ -1389,8 +1389,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
           5_000 -> :ok
         end
       end)
-
-      on_exit(fn -> Application.delete_env(:brando, :form_load_gate) end)
 
       {:ok, b, _html} = live(other_conn, path)
       assert_receive {:load_held, :blocks_load, task}
