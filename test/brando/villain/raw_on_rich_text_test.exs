@@ -6,8 +6,7 @@ defmodule Brando.Villain.RawOnRichTextTest do
   as it is, also after a filter and through `assign`, and decodes any other text
   as it always did.
   """
-  # Not async: writes the shared cache
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Content

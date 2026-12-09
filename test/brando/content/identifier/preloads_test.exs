@@ -100,6 +100,7 @@ defmodule Brando.Content.Identifier.PreloadsTest do
   describe "render_identifier/2" do
     test "reads nothing for an identifier that reads no association" do
       page = %Brando.Pages.Page{id: 1, status: :draft, language: "en", uri: "about-us", title: "About Us"}
+      warm_site_caches()
 
       assert {%{title: "About Us"}, 0} =
                counting_queries(fn -> Brando.Content.render_identifier(Brando.Pages.Page, page) end)
@@ -123,6 +124,7 @@ defmodule Brando.Content.Identifier.PreloadsTest do
 
     test "reads nothing for an identifier that reads no association" do
       page = %Brando.Pages.Page{id: 1, status: :draft, language: "en", uri: "about-us", title: "About Us"}
+      warm_site_caches()
 
       assert {%{title: "About Us"}, 0} =
                counting_queries(fn -> Brando.Content.Identifier.Queries.identifier_for(page) end)
@@ -221,6 +223,14 @@ defmodule Brando.Content.Identifier.PreloadsTest do
     test "reads nothing for an empty list" do
       assert {[], 0} = counting_queries(fn -> Brando.Content.preload_identifier(Track, []) end)
     end
+  end
+
+  # The identifier renders with the site's identity, globals and menus: the
+  # test's own copies (Brando.Test.ScopedEnv), which its first read loads
+  defp warm_site_caches do
+    Brando.Cache.Identity.get("en")
+    Brando.Cache.Globals.get("en")
+    Brando.Cache.Navigation.get()
   end
 
   defp counting_queries(fun) do
