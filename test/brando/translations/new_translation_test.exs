@@ -1,7 +1,7 @@
 defmodule Brando.Translations.NewTranslationTest do
   # A new synchronized translation starts with every text it copied from the
-  # source marked to translate (#3618). Not async: the Page tests set the
-  # application's Page configuration.
+  # source marked to translate (#3618). Not async: it
+  # creates a module, which broadcasts on "brando:modules".
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

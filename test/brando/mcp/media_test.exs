@@ -4,8 +4,7 @@ defmodule Brando.MCP.MediaTest do
   # the URL guard (from a local server), with its focal point and texts.
   # And what a leaked URL, another connection, an oversized, mislabelled or
   # slow body, or a private or redirecting address can do: nothing.
-  # Not async: sets Brando.Images, Brando.MCP, Brando.Webhooks for the node; commits outside the
-  # sandbox; changes the Logger configuration
+  # Not async: sets Brando.Images for the node; commits outside the sandbox; changes the Logger configuration
   use Brando.LiveCase
 
   import Brando.MCPHelpers

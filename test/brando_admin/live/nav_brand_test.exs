@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.NavBrandTest do
   # The navigation shows the selected site's frontend's admin_brand/0, else
   # client_brand. The login screen, where no site is selected, keeps
-  # client_brand. Not async: it sets :client_brand and :site_frontends, and
+  # client_brand. Not async: it sets :client_brand, and
   # registers sites in the tenant cache, which is the node's.
   use Brando.LiveCase, async: false
 

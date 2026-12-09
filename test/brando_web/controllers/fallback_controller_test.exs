@@ -1,5 +1,5 @@
 defmodule BrandoWeb.FallbackControllerTest do
-  # Not async: it sets :use_default_errors and :page_html_module.
+  # Not async: it sets :use_default_errors.
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

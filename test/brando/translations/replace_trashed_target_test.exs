@@ -2,8 +2,8 @@ defmodule Brando.Translations.ReplaceTrashedTargetTest do
   # Creating a translation in a language whose version is in the trash, as the
   # admin does after asking: the version in the trash is deleted for good, the
   # way the trash's purge deletes it, and the new one is created, in one
-  # transaction (#3762). Not async: pages are made synchronized through the
-  # application env.
+  # transaction (#3762). Not async:
+  # a test runs the groups migration, which broadcasts on "brando:authorization".
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

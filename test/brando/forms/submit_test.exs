@@ -1,5 +1,5 @@
 defmodule Brando.Forms.SubmitTest do
-  # Not async: changes the application environment
+  # Not async: resets the node's form rate limits (`Brando.Forms.RateLimit.reset/0`)
   use Brando.ConnCase, async: false
 
   alias Brando.Factory

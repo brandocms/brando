@@ -2,7 +2,7 @@ defmodule Brando.PublisherUnpublishTest do
   # Scheduled expiry: `unpublish_at` on `Brando.Trait.ScheduledPublishing`,
   # the job `Brando.Publisher` schedules for it and `Brando.Worker.EntryPublisher`
   # running it.
-  # Not async: sets Brando.ContentEvents for the node; changes the Logger configuration
+  # Not async: changes the Logger configuration
   use ExUnit.Case
   use Brando.ConnCase
 

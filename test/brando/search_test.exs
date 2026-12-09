@@ -1,5 +1,5 @@
 defmodule Brando.SearchTest do
-  # Not async: sets Brando.ContentEvents, Brando.Search for the node; creates tenant schemas
+  # Not async: creates tenant schemas
   use ExUnit.Case
   use Brando.ConnCase
 

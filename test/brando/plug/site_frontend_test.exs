@@ -1,6 +1,5 @@
 defmodule Brando.Plug.SiteFrontendTest do
-  # Not async: it sets :site_frontends and :default_site_frontend, and the
-  # tenant cache is shared.
+  # Not async: it registers sites in the tenant cache, which is the node's.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

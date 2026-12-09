@@ -1,5 +1,5 @@
 defmodule Brando.FrontendEditTest do
-  # Not async: changes the application environment
+  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
   use ExUnit.Case, async: false
 
   use Brando.ConnCase

@@ -2,8 +2,8 @@ defmodule BrandoAdmin.AssistantConnectedLiveTest do
   # "From connected tools" follows the person's proposals as connected tools
   # store and change them, and as they are applied or discarded elsewhere,
   # while the proposal under review stays as it was read.
-  # Not async: it sets Brando.MCP's client metadata fetcher in the application
-  # environment (`MCPHelpers.setup_fetcher/0`), which every test reads
+  # Not async: it creates a module, which broadcasts on "brando:modules"; resets
+  # the node's MCP rate limits (`MCPHelpers.setup_fetcher/0`)
   use Brando.LiveCase, async: false
 
   import Brando.MCPHelpers

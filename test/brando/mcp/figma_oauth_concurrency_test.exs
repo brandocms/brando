@@ -2,7 +2,7 @@ defmodule Brando.MCP.FigmaOAuthConcurrencyTest do
   # Renewing a Figma OAuth access token under the settings row's lock, on
   # real connections outside the sandbox, so that the lock, the wait and the
   # commit between them are real.
-  # Not async: sets Brando.Figma for the node; commits outside the sandbox
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Brando.FigmaOAuthHelpers

@@ -1,7 +1,7 @@
 defmodule Brando.MCP.ClientMetadataTest do
   # Client ID Metadata Documents: what a client's document must say, and
   # where a client may send the person back to.
-  # Not async: changes the application environment
+  # Not async: inserts a site with the fixed key "acme"
   use Brando.ConnCase, async: false
 
   alias Brando.MCP.ClientMetadata

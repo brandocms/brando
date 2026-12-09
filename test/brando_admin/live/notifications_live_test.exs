@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.Sites.NotificationsLiveTest do
-  # Not async: it sets Brando.Webhooks' resolver in the application environment,
-  # which every test reads
+  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -1,7 +1,6 @@
 defmodule Brando.Content.Proposals.PreviewTranslationTest do
   # `preview_proposal` of a synchronized translation's page. Not async:
-  # pages are made synchronized through the application env
-  # (`put_test_env(Page, …)`), which the async tests beside it would see.
+  # it creates a module, which broadcasts on "brando:modules"; a test runs the groups migration, which broadcasts on "brando:authorization".
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

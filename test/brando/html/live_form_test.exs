@@ -22,7 +22,7 @@ defmodule Brando.HTML.Forms.LiveFormTest.FormLive do
 end
 
 defmodule Brando.HTML.Forms.LiveFormTest do
-  # Not async: changes the application environment
+  # Not async: resets the node's form rate limits (`Brando.Forms.RateLimit.reset/0`)
   use Brando.ConnCase, async: false
 
   import Phoenix.LiveViewTest
