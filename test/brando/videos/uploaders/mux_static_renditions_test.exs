@@ -675,6 +675,13 @@ defmodule Brando.Videos.Uploaders.MuxStaticRenditionsTest do
           nil
       end)
 
+      # Req would try the failed read three times more, over seven seconds
+      put_test_env(Mux,
+        access_token_id: "id",
+        access_token_secret: "secret",
+        req_options: [plug: {Req.Test, Mux}, retry: false]
+      )
+
       capture_log(fn -> send(self(), {:results, Mux.add_static_renditions(interval: 0)}) end)
       assert_received {:results, [result]}
       assert %{clear: [:highest], requested: [720, 1080], error: %{"error" => %{"type" => "server"}}} = result
