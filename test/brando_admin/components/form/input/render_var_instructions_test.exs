@@ -2,8 +2,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVarInstructionsTest do
   # A var's instructions are a language map, as its label is: the editor
   # reads them in their admin language, else the default one
   # (brandocms/brando#3541).
-  use ExUnit.Case, async: false
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   import Phoenix.Component, only: [to_form: 2]
   require Phoenix.LiveViewTest

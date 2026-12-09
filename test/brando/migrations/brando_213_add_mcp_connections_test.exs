@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando213AddMCPConnectionsTest do
   # Runs the upgrade template inside the sandbox transaction, with the tables
   # dropped first; Postgres DDL is transactional, so everything is undone.
+  # Not async: its DDL locks public.mcp_settings, public.mcp_grants, public.mcp_tokens and
+  # public.mcp_authorization_codes until the test ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

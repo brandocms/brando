@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando245AddUidsToPalettesAndContainersTest do
   # Runs the upgrade template inside the sandbox transaction, with the
   # columns dropped first; Postgres DDL is transactional, so everything is
   # undone.
+  # Not async: its DDL locks public.content_palettes and public.content_containers until the test
+  # ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

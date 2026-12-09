@@ -2,7 +2,8 @@ defmodule Brando.Content.DefinitionRenamesTest do
   # brandocms/brando#3844: `renamed_from:` on a definition's ref or var moves
   # each block's value from the old key to the new one in the apply that
   # removes the old key and adds the new one.
-  # Not async: swaps the Mix shell
+  # Not async: swaps the Mix shell, and its definitions apply locks the content tables (SHARE ROW
+  # EXCLUSIVE) until the test ends, which every test writing modules, refs or vars would wait on
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

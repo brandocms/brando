@@ -2,6 +2,9 @@ defmodule Brando.Migrations.Brando255ClearRefVideoPreloadFalseTest do
   # Runs the upgrade template inside the sandbox transaction, over module
   # and block refs holding the Lazy load Off the module editor stored on
   # every save (#4011).
+  # Not async: creates the schemas tenant_acme_staging and tenant_acme_preview, fixed names
+  # that a test beside it creating the same schema would wait on, and its release applies
+  # lock the content tables until the test ends
   use Brando.ConnCase
 
   import Brando.MigrationTemplates
