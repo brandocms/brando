@@ -12,7 +12,7 @@ defmodule Brando.Test.DatabaseTest do
   test "setup and startup refuse a populated, unmarked database and keep its contents" do
     config = isolated_database()
     :ok = Ecto.Adapters.Postgres.storage_up(config)
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
 
     with_connection(config, fn conn ->
       Postgrex.query!(conn, "CREATE TABLE sentinel AS SELECT 25 AS value", [])
@@ -34,7 +34,7 @@ defmodule Brando.Test.DatabaseTest do
     for kind <- [:unit, :upgrade] do
       config = isolated_database()
       :ok = Database.provision!(config, kind)
-      on_exit(fn -> drop(config) end)
+      Database.drop_after_run(config)
 
       assert synchronous_commit_setting(config) == "off"
       assert synchronous_commit(config) == "off"
@@ -44,7 +44,7 @@ defmodule Brando.Test.DatabaseTest do
   test "an existing provisioned database gets synchronous_commit off when a run checks it" do
     config = isolated_database()
     :ok = Database.provision!(config)
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
 
     with_connection(config, fn conn ->
       Postgrex.query!(conn, ~s(ALTER DATABASE "#{config[:database]}" RESET synchronous_commit), [])
@@ -68,7 +68,7 @@ defmodule Brando.Test.DatabaseTest do
     first = Task.async(fn -> Database.provision!(config) end)
     second = Task.async(fn -> Database.provision!(config) end)
     assert :ok = Task.await(first, :timer.seconds(30))
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
     assert :ok = Task.await(second, :timer.seconds(30))
     assert :ok = Database.provision!(config)
 
@@ -81,7 +81,7 @@ defmodule Brando.Test.DatabaseTest do
     # Restoring its comment as well still cannot authorize resetting the copy.
     copy = isolated_database()
     :ok = Ecto.Adapters.Postgres.storage_up(Keyword.put(copy, :template, config[:database]))
-    on_exit(fn -> drop(copy) end)
+    Database.drop_after_run(copy)
 
     with_connection(copy, fn conn ->
       %{rows: [[restore_comment]]} =
@@ -102,7 +102,7 @@ defmodule Brando.Test.DatabaseTest do
   test "an upgrade test never reuses an existing database" do
     config = isolated_database()
     :ok = Database.provision!(config, :upgrade)
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
 
     with_connection(config, fn conn ->
       assert :ok = Database.require_fixture!(conn, :upgrade)
@@ -120,7 +120,7 @@ defmodule Brando.Test.DatabaseTest do
 
     # Each drop is registered before its database is made: a failure halfway
     # leaves none behind, and no later run would find these names
-    for config <- [left, unmarked, other_checkout], do: on_exit(fn -> drop(config) end)
+    for config <- [left, unmarked, other_checkout], do: Database.drop_after_run(config)
     :ok = Database.provision!(left, :upgrade)
     :ok = Ecto.Adapters.Postgres.storage_up(unmarked)
     :ok = Database.provision!(other_checkout, :upgrade)
@@ -134,7 +134,7 @@ defmodule Brando.Test.DatabaseTest do
 
   test "a new database records the test migrations it is migrated from, and an older one is rebuilt from them" do
     config = isolated_database()
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
     :ok = Database.provision!(config)
     with_connection(config, fn conn -> assert Database.schema_change(conn) == nil end)
 
@@ -183,7 +183,7 @@ defmodule Brando.Test.DatabaseTest do
 
   test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
     config = isolated_database()
-    on_exit(fn -> drop(config) end)
+    Database.drop_after_run(config)
     :ok = Database.provision!(config)
 
     with_connection(config, fn conn ->
@@ -266,12 +266,6 @@ defmodule Brando.Test.DatabaseTest do
     after
       GenServer.stop(conn)
     end
-  end
-
-  # A drop waits for a PostgreSQL checkpoint, longer than the default 15 s on a
-  # busy server; a drop that gave up left its database behind for good
-  defp drop(config) do
-    Ecto.Adapters.Postgres.storage_down(Keyword.merge(config, timeout: :timer.seconds(50), force_drop: true))
   end
 
   # The database's own setting, not a role's or the server's

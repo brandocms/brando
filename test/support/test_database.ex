@@ -384,6 +384,39 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
+  Drops the database of `storage` when the run ends, with every other one
+  given here, all at once. A drop waits for a PostgreSQL checkpoint, seconds
+  each on a busy server, and drops that run at once share theirs; one in each
+  test's `on_exit` made a module of twelve tests wait 220 s. A drop that
+  fails is reported and left: the run's result is the tests'. Also after each
+  run of `--repeat-until-failure`.
+  """
+  def drop_after_run(storage) do
+    case Agent.start(fn -> [] end, name: __MODULE__.Dropped) do
+      {:ok, _} -> ExUnit.after_suite(fn _result -> drop_all() end)
+      {:error, {:already_started, _}} -> :ok
+    end
+
+    Agent.update(__MODULE__.Dropped, &[Keyword.merge(storage, force_drop: true, timeout: :timer.minutes(2)) | &1])
+  end
+
+  defp drop_all do
+    __MODULE__.Dropped
+    |> Agent.get_and_update(&{&1, []})
+    |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 100)
+    |> Stream.run()
+  end
+
+  defp drop(storage) do
+    case Ecto.Adapters.Postgres.storage_down(storage) do
+      :ok -> :ok
+      # Dropped by its test, or never made
+      {:error, :already_down} -> :ok
+      error -> IO.puts(:stderr, "Not dropped: #{storage[:database]} (#{inspect(error)})")
+    end
+  end
+
+  @doc """
   A new name for an upgrade test's or a committed test's database, made
   from `database` and a random suffix. The `-` marks it: a worktree's test database has only
   `[a-z0-9_]` in its name. A `database` too long to leave room within

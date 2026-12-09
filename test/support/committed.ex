@@ -13,8 +13,8 @@ defmodule Brando.Test.Committed do
   (`Brando.Test.Database.start_repo!/0`).
   """
 
+  alias Brando.Test.Database
   alias Brando.Test.Support
-  alias Ecto.Adapters.Postgres
   import ExUnit.Callbacks, only: [start_supervised!: 1, stop_supervised!: 1]
 
   defmodule Repo do
@@ -31,6 +31,9 @@ defmodule Brando.Test.Committed do
         Brando.MigrationTemplates.migrate(Application.app_dir(:brando, "priv/repo/migrations"), :up, Repo)
         stop_supervised!(Repo)
         :persistent_term.put({__MODULE__, :template}, config[:database])
+        # Dropped with the copies when the run ends: a later round of
+        # `--repeat-until-failure` migrates a new one
+        ExUnit.after_suite(fn _result -> :persistent_term.erase({__MODULE__, :template}) end)
         %{template: config[:database]}
 
       template ->
@@ -56,7 +59,7 @@ defmodule Brando.Test.Committed do
   end
 
   defp create_database!(opts) do
-    name = Brando.Test.Database.upgrade_database(BrandoIntegration.Repo.config()[:database])
+    name = Database.upgrade_database(BrandoIntegration.Repo.config()[:database])
 
     config =
       BrandoIntegration.Repo.config()
@@ -68,36 +71,8 @@ defmodule Brando.Test.Committed do
     # mark, so each is provisioned like an upgrade test's: new, never reused,
     # and dropped by the next run if this one is killed first.
     storage = Keyword.put(config, :timeout, :timer.minutes(2))
-    :ok = Brando.Test.Database.provision!(Keyword.merge(storage, opts), :upgrade)
-    drop_after_run(storage)
+    :ok = Database.provision!(Keyword.merge(storage, opts), :upgrade)
+    Database.drop_after_run(storage)
     config
-  end
-
-  defp drop_after_run(storage) do
-    case Agent.start(fn -> [] end, name: __MODULE__.Dropped) do
-      {:ok, _} -> ExUnit.after_suite(fn _result -> drop_all() end)
-      {:error, {:already_started, _}} -> :ok
-    end
-
-    Agent.update(__MODULE__.Dropped, &[Keyword.put(storage, :force_drop, true) | &1])
-  end
-
-  # Also after each run of `--repeat-until-failure`, which then migrates a
-  # new template. A drop that fails is reported and left to the next run: the
-  # run's result is the tests'.
-  defp drop_all do
-    :persistent_term.erase({__MODULE__, :template})
-
-    __MODULE__.Dropped
-    |> Agent.get_and_update(&{&1, []})
-    |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 100)
-    |> Stream.run()
-  end
-
-  defp drop(storage) do
-    case Postgres.storage_down(storage) do
-      :ok -> :ok
-      error -> IO.puts(:stderr, "Not dropped: #{storage[:database]} (#{inspect(error)})")
-    end
   end
 end
