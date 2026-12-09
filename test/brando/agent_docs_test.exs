@@ -166,8 +166,8 @@ defmodule Brando.AgentDocsTest do
     case :persistent_term.get({__MODULE__, :lib_index}, nil) do
       nil ->
         index =
-          ["lib/**/*.ex", "priv/templates/**/*.ex"]
-          |> Enum.flat_map(&Path.wildcard(Path.join(@root, &1)))
+          ["lib", "priv/templates"]
+          |> Brando.Test.SourceFiles.files([".ex"])
           |> Enum.reduce(%{}, &index_file/2)
 
         :persistent_term.put({__MODULE__, :lib_index}, index)
@@ -178,9 +178,7 @@ defmodule Brando.AgentDocsTest do
     end
   end
 
-  defp index_file(file, acc) do
-    text = File.read!(file)
-
+  defp index_file({_file, text}, acc) do
     case Code.string_to_quoted(text) do
       {:ok, ast} -> index_ast(ast, acc)
       # A template with EEx tags does not parse: read its heads by pattern

@@ -7,7 +7,10 @@ defmodule BrandoAdmin.ConfirmAttributeTest do
 
   # Brando's own templates, the generators' templates that end up in apps, and
   # the E2E app's.
-  @globs ["lib/**/*.{ex,heex}", "priv/templates/**/*.{ex,exs,heex,eex}", "e2e/lib/**/*.{ex,heex}"]
+  @sources [
+    {["lib", "e2e/lib"], ~w(.ex .heex)},
+    {["priv/templates"], ~w(.ex .exs .heex .eex)}
+  ]
 
   # As a HEEx attribute (`=` may sit on the next line), a map key or a keyword.
   # `phx-confirm-click` and attributes that only end in `phx-confirm` pass.
@@ -40,8 +43,8 @@ defmodule BrandoAdmin.ConfirmAttributeTest do
 
   test "no template uses the dead phx-confirm attribute" do
     offenders =
-      for file <- Enum.flat_map(@globs, &Path.wildcard/1),
-          source = File.read!(file),
+      for {roots, extensions} <- @sources,
+          {file, source} <- Brando.Test.SourceFiles.files(roots, extensions),
           [{offset, _length}] <- Regex.scan(@dead, source, return: :index),
           do: "#{file}:#{line_number(source, offset)}"
 

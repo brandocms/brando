@@ -9,8 +9,6 @@ defmodule Brando.TenantSharedTablesTest do
 
   alias Brando.Tenant.SharedTables
 
-  @root Path.expand("../..", __DIR__)
-
   # `create table(:name, ..., prefix: "public")`, over several lines too
   @create_public ~r/create(?:_if_not_exists)?\s+table\(\s*:?"?(\w+)"?\s*,[^)]*?prefix:\s*"public"/s
 
@@ -27,11 +25,10 @@ defmodule Brando.TenantSharedTablesTest do
   end
 
   defp tables_created_in_public do
-    ["priv/templates/**/*.exs", "lib/**/*.ex"]
-    |> Enum.flat_map(&Path.wildcard(Path.join(@root, &1)))
-    |> Enum.flat_map(fn file ->
-      for [_, table] <- Regex.scan(@create_public, File.read!(file)), do: {Path.relative_to(file, @root), table}
-    end)
+    for {roots, extensions} <- [{["priv/templates"], [".exs"]}, {["lib"], [".ex"]}],
+        {file, source} <- Brando.Test.SourceFiles.files(roots, extensions),
+        [_, table] <- Regex.scan(@create_public, source),
+        do: {file, table}
   end
 
   test "every table a schema pins to public is shared" do

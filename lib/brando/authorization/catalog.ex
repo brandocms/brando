@@ -133,7 +133,9 @@ defmodule Brando.Authorization.Catalog do
       options = if function_exported?(schema, :__authorization__, 0), do: schema.__authorization__(), else: []
       context = schema.__modules__().context
       naming = schema.__naming__()
-      Code.ensure_loaded?(context)
+      # Once per schema: each check of a context that does not exist asks the
+      # code server, which compiles and loads for every other process
+      functions = if Code.ensure_loaded?(context), do: context.__info__(:functions), else: []
 
       actions =
         [
@@ -143,7 +145,7 @@ defmodule Brando.Authorization.Catalog do
           {:delete, "delete_#{naming.singular}", 2},
           {:duplicate, "duplicate_#{naming.singular}", 2}
         ]
-        |> Enum.filter(fn {_action, name, arity} -> exported?(context, name, arity) end)
+        |> Enum.filter(fn {_action, name, arity} -> exported?(functions, name, arity) end)
         |> Enum.map(&elem(&1, 0))
         |> extra_actions(schema)
         |> Kernel.++(Keyword.get(options, :actions, []))
@@ -307,11 +309,8 @@ defmodule Brando.Authorization.Catalog do
   defp maybe_add(actions, true, action), do: actions ++ [action]
   defp maybe_add(actions, false, _action), do: actions
 
-  defp exported?(context, name, arity) do
-    Code.ensure_loaded?(context) and
-      Enum.any?(context.__info__(:functions), fn {fun, count} ->
-        Atom.to_string(fun) == name and count == arity
-      end)
+  defp exported?(functions, name, arity) do
+    Enum.any?(functions, fn {fun, count} -> Atom.to_string(fun) == name and count == arity end)
   end
 
   defp blueprint?(module) do
