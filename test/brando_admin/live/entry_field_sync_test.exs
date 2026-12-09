@@ -673,9 +673,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 end
 
 defmodule BrandoAdmin.EntryFieldSyncTest.AITest do
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import BrandoAdmin.EntryFieldSyncTest, only: [edit: 3, await_shown: 3]
 
