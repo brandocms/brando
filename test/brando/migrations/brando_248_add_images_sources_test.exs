@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando248AddImagesSourcesTest do
   # Runs the upgrade template inside the sandbox transaction; Postgres DDL is
   # transactional, so everything is undone afterwards.
+  # Not async: its DDL locks public.images_sources until the test ends, so tests beside it that use
+  # the table would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates

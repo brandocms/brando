@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.Media.SweepTest do
   # "Sort by use" for videos and files: the same sweep as images
   # (test/brando_admin/images/sweep_test.exs), by asset type.
-  # Not async: creates a tenant schema with a fixed name
+  # Not async: creates the schema tenant_sweep_production, a fixed name
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

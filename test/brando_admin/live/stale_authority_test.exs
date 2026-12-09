@@ -3,7 +3,8 @@ defmodule BrandoAdmin.StaleAuthorityTest do
   # account, a revoked site or a lost read grant takes effect on an open view's
   # next action, and an unrelated change disturbs nobody.
   # Not async: it registers sites with fixed keys, clears the tenant cache and
-  # the site key, which are the node's, and compiles module code
+  # the site key, which are the node's, and compiles module code. Two tests subscribe to
+  # "brando:authorization" and wait for a broadcast any other test's user write also sends.
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

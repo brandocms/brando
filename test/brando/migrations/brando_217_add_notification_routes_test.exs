@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando217AddNotificationRoutesTest do
   # Runs the upgrade template inside the sandbox transaction, with the tables
   # dropped first; Postgres DDL is transactional, so everything is undone.
+  # Not async: its DDL locks public.notification_routes and public.notification_deliveries until the
+  # test ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

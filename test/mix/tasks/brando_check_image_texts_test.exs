@@ -1,28 +1,18 @@
 defmodule Mix.Tasks.Brando.Check.ImageTextsTest do
-  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
-  use ExUnit.Case, async: false
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
   alias Mix.Tasks.Brando.Check.ImageTexts
 
   test "lists module templates that print an image's texts without a language" do
-    user = Factory.insert(:random_user)
+    # Inserted, not created through the context: a create tells every open
+    # block form on the node, in other tests too
+    Factory.insert(:module,
+      name: %{"en" => "Cover caption"},
+      code: "<figure>{% picture entry.cover %}\n<figcaption>{{ entry.cover.title }}</figcaption></figure>"
+    )
 
-    {:ok, _} =
-      Brando.Content.create_module(
-        Factory.params_for(:module, %{
-          name: %{"en" => "Cover caption"},
-          code: "<figure>{% picture entry.cover %}\n<figcaption>{{ entry.cover.title }}</figcaption></figure>"
-        }),
-        user
-      )
-
-    {:ok, _} =
-      Brando.Content.create_module(
-        Factory.params_for(:module, %{name: %{"en" => "Already fine"}, code: "{{ entry.cover.alt | i18n }}"}),
-        user
-      )
+    Factory.insert(:module, name: %{"en" => "Already fine"}, code: "{{ entry.cover.alt | i18n }}")
 
     findings = ImageTexts.scan([])
 

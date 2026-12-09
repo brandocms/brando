@@ -2,8 +2,9 @@ defmodule Brando.Videos.ProviderLibrarySharingTest do
   # Audit NV6: the provider accounts are the installation's, so in a multi-site
   # installation what one site may list, add and delete at the provider follows
   # the sites' provider library groups.
-  # Not async: sets Brando.Videos.ProviderHoldings, :repo_module for the node; changes
-  # the Logger configuration
+  # Not async: sets Brando.Videos.ProviderHoldings, :repo_module for the node; changes the Logger
+  # configuration; registers the sites nv-alpha to nv-delta, fixed keys, creates their schemas and
+  # clears the tenant cache (Brando.Test.ProviderLibrarySharing.setup_sites/1)
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

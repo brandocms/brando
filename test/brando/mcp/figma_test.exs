@@ -2,7 +2,7 @@ defmodule Brando.MCP.FigmaTest do
   # The Figma tools over the MCP endpoint: the site environment's token, a
   # frame read through Figma's API (stubbed), and its images downloaded
   # through the URL guard (from a local server) into the media library.
-  # Not async: sets Brando.Figma, Brando.Images, Brando.Webhooks for the node
+  # Not async: sets Brando.Figma, Brando.Webhooks for the node
   use Brando.LiveCase
 
   import Brando.MCPHelpers

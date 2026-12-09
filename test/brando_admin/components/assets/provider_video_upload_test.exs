@@ -4,7 +4,7 @@ defmodule BrandoAdmin.Components.Assets.ProviderVideoUploadTest do
   # uploading and onto the field. The browser now sends back the token the
   # server signed when it created the video; every completion handler goes
   # through `complete/3`.
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   alias Brando.Factory
   alias Brando.Repo
