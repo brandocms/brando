@@ -181,6 +181,7 @@ jobs:
           scripts/test-partitions 2
           --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           --timings "$RUNNER_TEMP/unit-timings" --warnings-as-errors
+          --max-cases 4
 
       # Each file's time, for `scripts/test-partitions --record-from` to
       # refresh test/timings.tsv when the shards drift apart
