@@ -4,6 +4,11 @@ defmodule Brando.Test.DatabaseTest do
   alias Brando.Test.Database
   alias BrandoIntegration.Repo
 
+  # Migrates an isolated database, as the suite's repo migrates its own
+  defmodule MigrationRepo do
+    use Ecto.Repo, otp_app: :brando, adapter: Ecto.Adapters.Postgres
+  end
+
   test "setup and startup refuse a populated, unmarked database and keep its contents" do
     config = isolated_database()
     :ok = Ecto.Adapters.Postgres.storage_up(config)
@@ -125,6 +130,107 @@ defmodule Brando.Test.DatabaseTest do
     assert Ecto.Adapters.Postgres.storage_status(left) == :down
     assert Ecto.Adapters.Postgres.storage_status(unmarked) == :up
     assert Ecto.Adapters.Postgres.storage_status(other_checkout) == :up
+  end
+
+  test "a new database records the test migrations it is migrated from, and an older one is rebuilt from them" do
+    config = isolated_database()
+    :ok = Database.provision!(config)
+    on_exit(fn -> drop(config) end)
+    with_connection(config, fn conn -> assert Database.schema_change(conn) == nil end)
+
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      # As migrated from the test migrations, before they gained a table
+      assert Database.schema_change(conn, directory) =~ "changed"
+      Postgrex.query!(conn, "CREATE TABLE sentinel (value integer)", [])
+      Postgrex.query!(conn, "CREATE SCHEMA tenant", [])
+
+      Database.rebuild!(conn, MigrationRepo, directory)
+
+      assert Database.schema_change(conn, directory) == nil
+      assert Database.schema_change(conn) =~ "changed"
+      assert tables(conn) == ["people", "schema_migrations"]
+      assert columns(conn, "people") == ["email", "id"]
+      assert %{rows: [[nil]]} = Postgrex.query!(conn, "SELECT to_regnamespace('tenant')::oid", [])
+
+      # The migration edited in place, under the same version
+      File.write!(Path.join(directory, "20160219000000_people.exs"), migration(:name))
+      assert Database.schema_change(conn, directory) =~ "changed"
+      Database.rebuild!(conn, MigrationRepo, directory)
+
+      assert Database.schema_change(conn, directory) == nil
+      assert columns(conn, "people") == ["id", "name"]
+
+      Postgrex.query!(conn, "COMMENT ON SCHEMA public IS NULL", [])
+      assert Database.schema_change(conn, directory) =~ "not recorded"
+    end)
+  end
+
+  test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
+    config = isolated_database()
+    :ok = Database.provision!(config)
+    on_exit(fn -> drop(config) end)
+
+    with_connection(config, fn conn ->
+      Postgrex.query!(conn, "CREATE TABLE dropped (value integer)", [])
+      Postgrex.query!(conn, "DROP TABLE dropped", [])
+      # Statistics reach other transactions when the session is next idle
+      Postgrex.query!(conn, "SELECT pg_stat_force_next_flush()", [])
+
+      assert Database.vacuum_catalog!(conn, 1_000_000_000) == []
+      vacuumed = Database.vacuum_catalog!(conn, 0)
+
+      assert "pg_attribute" in vacuumed
+      assert "pg_class" in vacuumed
+      refute "pg_database" in vacuumed
+
+      assert %{rows: [[true]]} =
+               Postgrex.query!(
+                 conn,
+                 "SELECT last_vacuum IS NOT NULL FROM pg_stat_sys_tables WHERE relid = 'pg_attribute'::regclass",
+                 []
+               )
+    end)
+  end
+
+  defp migrations_directory(column) do
+    directory = Path.join(System.tmp_dir!(), "brando-migrations-" <> Base.encode16(:crypto.strong_rand_bytes(6)))
+    File.mkdir_p!(directory)
+    on_exit(fn -> File.rm_rf!(directory) end)
+    File.write!(Path.join(directory, "20160219000000_people.exs"), migration(column))
+    directory
+  end
+
+  defp migration(column) do
+    """
+    defmodule Brando.Test.DatabaseTest.People do
+      use Ecto.Migration
+
+      def change do
+        create table(:people) do
+          add :#{column}, :text
+        end
+      end
+    end
+    """
+  end
+
+  defp tables(conn) do
+    %{rows: rows} = Postgrex.query!(conn, "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1", [])
+    List.flatten(rows)
+  end
+
+  defp columns(conn, table) do
+    %{rows: rows} =
+      Postgrex.query!(
+        conn,
+        "SELECT column_name FROM information_schema.columns WHERE table_name = $1 ORDER BY 1",
+        [table]
+      )
+
+    List.flatten(rows)
   end
 
   defp isolated_database do
