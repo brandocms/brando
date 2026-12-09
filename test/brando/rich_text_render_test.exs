@@ -71,12 +71,26 @@ defmodule Brando.RichTextRenderTest do
     end
   end
 
+  # Counts reductions, not time, so a slow or loaded runner cannot fail it (as
+  # `Brando.HTML.TreeTest` does): removing refused elements by counting tags
+  # took about 16 times the work for 4 times the input, the parser about 4.
+  # The time bound is for work no reduction counts (the parser is native
+  # code), far above what a loaded runner takes: the render took 5.3 s
+  # beside fifteen other tests on a CI runner.
   test "many refused elements in a row are removed" do
-    html = "<p>Intro</p>" <> String.duplicate("<object></object><p>Rest</p>", 20_000)
-    {microseconds, rendered} = :timer.tc(fn -> RichText.render_html(html) end)
+    html = fn elements -> "<p>Intro</p>" <> String.duplicate("<object></object><p>Rest</p>", elements) end
+    rest = fn elements -> "<p>Intro</p>" <> String.duplicate("<p>Rest</p>", elements) end
 
-    assert rendered == "<p>Intro</p>" <> String.duplicate("<p>Rest</p>", 20_000)
-    assert microseconds < 5_000_000
+    # Each measured render must also be a whole one
+    render = fn elements ->
+      reductions(fn -> assert RichText.render_html(html.(elements)) == rest.(elements) end)
+    end
+
+    {microseconds, large} = :timer.tc(fn -> render.(20_000) end)
+    ratio = large / render.(5_000)
+
+    assert ratio < 8, "4 times the input took #{Float.round(ratio, 1)} times the reductions"
+    assert microseconds < 30_000_000
   end
 
   test "a refused attribute or element is removed, and the markup around it kept" do
@@ -131,5 +145,17 @@ defmodule Brando.RichTextRenderTest do
 
       assert render.(html) == render.(rendered), "#{filters}: #{html}"
     end
+  end
+
+  # The reductions `fun` takes in a process of its own.
+  defp reductions(fun) do
+    fn ->
+      {:reductions, before} = Process.info(self(), :reductions)
+      fun.()
+      {:reductions, after_fun} = Process.info(self(), :reductions)
+      after_fun - before
+    end
+    |> Task.async()
+    |> Task.await(:infinity)
   end
 end
