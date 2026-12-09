@@ -21,8 +21,8 @@ defmodule Brando.Pages.DeletePageFragmentsGroupsTest do
     user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
     {:ok, _} = Migration.run()
 
-    parent = Factory.insert(:page, uri: "parent", title: "Parent", status: :draft)
-    page = Factory.insert(:page, uri: "parent/child", title: "Child", parent_id: parent.id, status: :draft)
+    parent = Factory.insert(:page, title: "Parent", status: :draft)
+    page = Factory.insert(:page, title: "Child", parent_id: parent.id, status: :draft)
     fragment = Factory.insert(:fragment, page_id: page.id, title: "Secret footer", key: "footer", status: :draft)
 
     %{owner: owner, user: user, parent: parent, page: page, fragment: fragment, scope: Scope.standalone(owner)}

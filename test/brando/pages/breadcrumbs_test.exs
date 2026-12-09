@@ -21,9 +21,10 @@ defmodule Brando.Pages.BreadcrumbsTest do
   defp trail(page), do: Enum.map(Repo.get!(Page, page.id).breadcrumbs, & &1["title"])
 
   defp trash_and_restore(user) do
-    about = page!(user, %{title: "About", uri: "about"})
-    team = page!(user, %{title: "Team", uri: "about/team", parent_id: about.id})
-    people = page!(user, %{title: "People", uri: "about/team/people", parent_id: team.id})
+    about_uri = "about-#{System.unique_integer([:positive])}"
+    about = page!(user, %{title: "About", uri: about_uri})
+    team = page!(user, %{title: "Team", uri: "#{about_uri}/team", parent_id: about.id})
+    people = page!(user, %{title: "People", uri: "#{about_uri}/team/people", parent_id: team.id})
     app_name = Brando.config(:app_name)
 
     assert trail(people) == [app_name, "About", "Team", "People"]
@@ -81,8 +82,9 @@ defmodule Brando.Pages.BreadcrumbsTest do
   test "restoring a revision of a page does not bring back its old trail" do
     put_test_env(:tenancy_mode, :none)
     user = Factory.insert(:random_user, role: :superuser)
-    about = page!(user, %{title: "About", uri: "about"})
-    team = page!(user, %{title: "Team", uri: "about/team", parent_id: about.id})
+    about_uri = "about-#{System.unique_integer([:positive])}"
+    about = page!(user, %{title: "About", uri: about_uri})
+    team = page!(user, %{title: "Team", uri: "#{about_uri}/team", parent_id: about.id})
     {:ok, revision} = Brando.Revisions.create_revision(Repo.get!(Page, team.id), user)
 
     {:ok, _} = Pages.update_page(about.id, %{title: "About us"}, user)

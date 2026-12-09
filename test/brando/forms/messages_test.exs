@@ -10,12 +10,13 @@ defmodule Brando.Forms.MessagesTest do
 
   setup do
     user = Factory.insert(:random_user)
+    key = "contact-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
       Forms.create_form(
         %{
           "title" => "Contact",
-          "key" => "contact",
+          "key" => key,
           "language" => "en",
           "status" => "published",
           "fields" => [%{"key" => "name", "type" => "text", "label" => "Name", "required" => "true"}]
@@ -24,7 +25,7 @@ defmodule Brando.Forms.MessagesTest do
       )
 
     # A language Brando has no translation for, as a site could have
-    %{user: user, form: %{Forms.get_published_form("contact", "en") | language: "de"}}
+    %{user: user, form: %{Forms.get_published_form(key, "en") | language: "de"}}
   end
 
   test "without the site's wording, Brando's is used: translated where it has a translation" do

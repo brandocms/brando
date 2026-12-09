@@ -16,7 +16,9 @@ defmodule Brando.Pages.DeletePageFragmentsTest do
     %{user: Factory.insert(:random_user, role: :superuser)}
   end
 
+  # A URI no other test's page has: the tests here name pages by their titles
   defp page!(user, attrs) do
+    attrs = Map.update!(attrs, :uri, &"#{&1}-#{System.unique_integer([:positive])}")
     params = Map.merge(%{language: "en", template: "default.html", status: :published}, attrs)
     {:ok, page} = Pages.create_page(params, user)
     page

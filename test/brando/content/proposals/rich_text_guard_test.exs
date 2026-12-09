@@ -2,8 +2,9 @@ defmodule Brando.Content.Proposals.RichTextGuardTest do
   # The proposal guard reports rich text a browser would build a handler or
   # script address from, however another parser reads it. The handlers
   # would only set document.title.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.ConnCase, async: true, group: :shared_locks
 
   alias Brando.Content.Proposals

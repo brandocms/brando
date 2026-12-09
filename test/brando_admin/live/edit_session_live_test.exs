@@ -3,8 +3,8 @@ defmodule BrandoAdmin.EditSessionLiveTest do
   # (`Brando.EditSession`) orders their block ops, gives a joiner the unsaved
   # state, survives being killed, and takes an applied Assistant proposal in
   # without a reload.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
