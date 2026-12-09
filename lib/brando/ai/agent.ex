@@ -74,7 +74,7 @@ defmodule Brando.AI.Agent do
         receive_timeout: :timer.minutes(2),
         max_retries: 1
       ],
-      Application.get_env(:brando, __MODULE__, [])
+      Brando.config(__MODULE__) || []
     )
   end
 

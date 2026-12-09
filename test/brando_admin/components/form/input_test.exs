@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.Components.Form.InputTest do
-  # Not async: sets the node's :default_language and Brando.AI configuration, which every test
-  # reads
+  # Not async: sets the node's :default_language, which every test reads
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

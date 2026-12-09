@@ -1,18 +1,11 @@
 defmodule Brando.AI.CostTest do
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.AI.Cost
 
-  setup do
-    previous = Application.get_env(:brando, Brando.AI)
-
-    on_exit(fn ->
-      if previous, do: Application.put_env(:brando, Brando.AI, previous), else: Application.delete_env(:brando, Brando.AI)
-    end)
-  end
-
-  defp model(spec), do: Application.put_env(:brando, Brando.AI, default_model: spec)
+  defp model(spec), do: put_test_env(Brando.AI, default_model: spec)
 
   test "counts image tokens with each provider's formula" do
     assert Cost.image_tokens(%{provider: :anthropic}, 750, 500) == 500

@@ -1,6 +1,5 @@
 defmodule Brando.Images.AltTextTest do
-  # Not async: sets Brando.AI for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
   use BrandoIntegration.TestCase
   use Brando.Test
@@ -206,7 +205,7 @@ defmodule Brando.Images.AltTextTest do
 
     Brando.Test.Support.put_test_env(
       Brando.AI,
-      Keyword.put(Application.get_env(:brando, Brando.AI), :prompts,
+      Keyword.put(Brando.config(Brando.AI), :prompts,
         alt: [prompt: "Describe the boats only.", model: "openai:gpt-4o"]
       )
     )

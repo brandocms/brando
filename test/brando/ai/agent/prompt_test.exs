@@ -1,6 +1,5 @@
 defmodule Brando.AI.Agent.PromptTest do
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   import Brando.Test.Support
   import ExUnit.CaptureLog
 
@@ -51,14 +50,7 @@ defmodule Brando.AI.Agent.PromptTest do
     "language" => "en"
   }
 
-  defp put_guidance(guidance) do
-    previous = Application.get_env(:brando, Agent)
-    Application.put_env(:brando, Agent, guidance: guidance)
-
-    on_exit(fn ->
-      if previous, do: Application.put_env(:brando, Agent, previous), else: Application.delete_env(:brando, Agent)
-    end)
-  end
+  defp put_guidance(guidance), do: put_test_env(Agent, guidance: guidance)
 
   defp conversation(target \\ nil), do: %Conversation{language: "en", target: target}
 

@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.Images.AltTextLiveTest do
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.Factory
   alias Brando.Images.AltText

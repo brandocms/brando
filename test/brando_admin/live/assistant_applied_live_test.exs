@@ -1,8 +1,8 @@
 defmodule BrandoAdmin.AssistantAppliedLiveTest do
   # An applied or undone proposal shows what was applied: its changes against
   # the entries as they were before, not once more on top of the result.
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
+  # Not async: ProposalFixtures creates modules, which broadcast on
+  # "brando:modules"
   use Brando.LiveCase, async: false
   alias Brando.AI.Agent
   alias Brando.Content.Proposals

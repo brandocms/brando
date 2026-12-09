@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.Components.Form.MetaDrawerTest do
-  # Not async: sets the node's Brando.AI configuration, which every test reads
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Changeset, only: [change: 1]
