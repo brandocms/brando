@@ -12,7 +12,7 @@ defmodule Brando.ReleaseBunnyTest do
 
   setup do
     put_test_env(Bunny, api_key: "key", library_id: "133", req_options: [plug: {ReqTest, Bunny}])
-    %{user: Factory.insert(:user)}
+    %{user: Factory.insert(:random_user)}
   end
 
   defp video(guid, user) do

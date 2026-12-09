@@ -10,7 +10,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
   end
 
   test "late processing webhooks cannot regress a ready video" do
-    user = Factory.insert(:user)
+    user = Factory.insert(:random_user)
     guid = Ecto.UUID.generate()
 
     video =
@@ -51,7 +51,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     end
 
     test "a finished video stores which MP4s Bunny made" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       Factory.insert(:video,
@@ -75,7 +75,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     # Stored before Brando kept the flag: the sweep behind Fetch details looks
     # it up, and changes nothing else an editor may have set
     test "a ready video without the flag is looked up by Fetch details, keeping its own settings" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       video =
@@ -119,7 +119,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
 
     @tag :capture_log
     test "a video Bunny no longer has gets no MP4s, and isn't looked up again" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       video =
@@ -140,7 +140,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     end
 
     test "Fetch details stores a thumbnail name changed in Bunny, and tells open forms" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       video =
@@ -174,7 +174,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     end
 
     test "Fetch details keeps the stored thumbnail name when Bunny sends none" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       video =
@@ -193,7 +193,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     end
 
     test "Fetch details writes nothing when nothing changed" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
       guid = Ecto.UUID.generate()
 
       video =
@@ -220,7 +220,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
     end
 
     test "Fetch details answers an error for a body that is not a JSON object" do
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
 
       video =
         Factory.insert(:video,
@@ -238,7 +238,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
 
     test "Fetch details leaves Bunny videos alone without Bunny credentials" do
       put_test_env(Bunny, library_id: "133")
-      user = Factory.insert(:user)
+      user = Factory.insert(:random_user)
 
       video =
         Factory.insert(:video,
@@ -254,7 +254,7 @@ defmodule Brando.Videos.Uploaders.BunnyTest do
   end
 
   test "terminal errors ignore later stale provider status" do
-    user = Factory.insert(:user)
+    user = Factory.insert(:random_user)
     guid = Ecto.UUID.generate()
 
     video =
