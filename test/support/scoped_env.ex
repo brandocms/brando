@@ -25,7 +25,14 @@ defmodule Brando.Test.ScopedEnv do
   # every test at once, so a module that sets one stays synchronous. The
   # module names are atoms, not aliases: an alias here would make this module
   # depend on Brando.AI at compile time, and Brando.RuntimeConfig on this one.
-  @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"]
+  @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"] ++
+          [:"Elixir.Brando.Pages.Page", :"Elixir.Brando.Pages.Fragment"] ++
+          [:"Elixir.Brando.Webhooks", :"Elixir.Brando.ContentEvents", :"Elixir.Brando.Notifications"] ++
+          [:"Elixir.Brando.IndexNow", :"Elixir.Brando.Search"] ++
+          [:"Elixir.Brando.MCP", :"Elixir.Brando.Figma", :"Elixir.Brando.Crypto"] ++
+          [:form_load_gate, :ai_blocks_collect_ms] ++
+          [:site_frontends, :default_site_frontend, :page_html_module, :media_url, :villain_query_cache] ++
+          [:mailer, :"Elixir.Brando.Mailer", :"Elixir.Brando.Forms", :"Elixir.Brando.FrontendEdit"]
 
   @doc "The keys `put/2` takes."
   @spec keys() :: [atom()]
