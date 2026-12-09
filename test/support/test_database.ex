@@ -38,7 +38,9 @@ defmodule Brando.Test.Database do
   Tests create and drop schemas and tables, which leaves dead rows in the
   database's own catalog. Autovacuum does not reach them on a server with
   hundreds of databases, and a catalog query (`information_schema`) slows to
-  seconds, so a reset vacuums the catalog tables past `@dead_rows`.
+  seconds, so a reset vacuums the catalog tables past `@dead_rows`. A vacuum
+  does not make a table smaller, so a reset also rewrites a catalog that grew
+  far past what one run leaves (`@catalog_bytes`).
   """
 
   alias BrandoIntegration.Repo
@@ -58,6 +60,11 @@ defmodule Brando.Test.Database do
   # A whole-suite run leaves about a million in pg_attribute; one test file a
   # few thousand. Vacuuming a few hundred thousand takes about a second.
   @dead_rows 200_000
+
+  # The database's own catalog takes 11 MB new, and grows to hold the dead
+  # rows of one run between two vacuums: CATALOG_MB_AFTER_RUNS. One that ran
+  # for weeks before it was vacuumed keeps gigabytes a vacuum does not give back.
+  @catalog_bytes 1_073_741_824
 
   @doc """
   Creates a disposable unit-test database, or verifies a previously provisioned
@@ -206,6 +213,11 @@ defmodule Brando.Test.Database do
   defp reset!(conn) do
     Code.eval_file("priv/repo/seeds.exs")
     drop_upgrade_databases!(conn, database())
+
+    with {before, now} <- shrink_catalog!(conn) do
+      IO.puts(:stderr, "Test database #{database()}: catalog shrunk from #{megabytes(before)} to #{megabytes(now)}")
+    end
+
     vacuum_catalog!(conn)
   end
 
@@ -384,6 +396,40 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
+  Rewrites the tables of the database's own catalog (`VACUUM FULL`) when
+  together they take more than `bytes`, and returns their size in bytes
+  before and after, or nil when they take less or the role may not (it owns
+  neither the database nor the cluster).
+  """
+  def shrink_catalog!(conn, bytes \\ @catalog_bytes) do
+    {size, tables, allowed?} = catalog(conn)
+
+    if allowed? and size > bytes do
+      query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
+      {size, elem(catalog(conn), 0)}
+    end
+  end
+
+  defp catalog(conn) do
+    [[size, tables, allowed?]] =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(c.oid))::bigint,
+               pg_catalog.string_agg(pg_catalog.format('pg_catalog.%I', c.relname), ', '),
+               pg_catalog.pg_has_role(d.datdba, 'MEMBER')
+        FROM pg_catalog.pg_class c, pg_catalog.pg_database d
+        WHERE c.relnamespace = 'pg_catalog'::pg_catalog.regnamespace AND c.relkind = 'r' AND NOT c.relisshared
+          AND d.datname = pg_catalog.current_database()
+        GROUP BY d.datdba
+        """,
+        []
+      )
+
+    {size, tables, allowed?}
+  end
+
+  @doc """
   A new name for an upgrade test's or a committed test's database, made
   from `database` and a random suffix. The `-` marks it: a worktree's test database has only
   `[a-z0-9_]` in its name. A `database` too long to leave room within
@@ -408,6 +454,8 @@ defmodule Brando.Test.Database do
   defp clip(string, bytes), do: clip(String.slice(string, 0..-2//1), bytes)
 
   defp database, do: Repo.config()[:database]
+
+  defp megabytes(bytes), do: "#{div(bytes, 1_048_576)} MB"
 
   defp connection_options(config) do
     config

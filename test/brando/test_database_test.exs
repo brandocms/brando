@@ -240,6 +240,62 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
+  test "a catalog past the limit is rewritten smaller, shared catalogs and the cluster untouched" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+
+    with_connection(config, fn conn ->
+      for n <- 1..100, do: Postgrex.query!(conn, "CREATE TABLE dropped_#{n} (a integer, b text, c date)", [])
+      for n <- 1..100, do: Postgrex.query!(conn, "DROP TABLE dropped_#{n}", [])
+      Postgrex.query!(conn, "VACUUM pg_catalog.pg_attribute, pg_catalog.pg_class, pg_catalog.pg_type", [])
+
+      own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
+      shared = filenodes(conn, "pg_database", "pg_authid", "pg_db_role_setting")
+      settings = Postgrex.query!(conn, "SELECT name, setting FROM pg_settings ORDER BY name", []).rows
+
+      assert Database.shrink_catalog!(conn, 1_000_000_000_000) == nil
+      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
+
+      assert {before, now} = Database.shrink_catalog!(conn, 0)
+      assert now < before
+
+      rewritten = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
+      assert Enum.zip_with(rewritten, own, &(&1 != &2)) == [true, true, true]
+      assert filenodes(conn, "pg_database", "pg_authid", "pg_db_role_setting") == shared
+      assert Postgrex.query!(conn, "SELECT name, setting FROM pg_settings ORDER BY name", []).rows == settings
+    end)
+  end
+
+  test "a role that may not rewrite the catalog leaves it as it is, quietly" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+
+    with_connection(config, fn conn ->
+      own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
+      # A role that owns neither the database nor the cluster, and exists on every server
+      Postgrex.query!(conn, "SET ROLE pg_monitor", [])
+
+      assert Database.shrink_catalog!(conn, 0) == nil
+
+      Postgrex.query!(conn, "RESET ROLE", [])
+      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
+    end)
+  end
+
+  # A rewrite gives a table a new file
+  defp filenodes(conn, a, b, c) do
+    %{rows: [row]} =
+      Postgrex.query!(
+        conn,
+        "SELECT pg_relation_filenode($1::text::regclass), pg_relation_filenode($2::text::regclass), pg_relation_filenode($3::text::regclass)",
+        [a, b, c]
+      )
+
+    row
+  end
+
   defp migrations_directory(column) do
     directory = Path.join(System.tmp_dir!(), "brando-migrations-" <> Base.encode16(:crypto.strong_rand_bytes(6)))
     File.mkdir_p!(directory)
