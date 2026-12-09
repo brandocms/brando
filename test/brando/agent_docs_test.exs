@@ -140,17 +140,23 @@ defmodule Brando.AgentDocsTest do
   end
 
   # The modules of every loaded application, Elixir's and the dependencies'.
-  # Listed once per test: each check walks them, and every listing asks the
-  # code server about each module, which a compiling test keeps busy
+  # Listed once per test: each check walks them. Loaded in one call to the
+  # code server, which a compiling test keeps busy: a call per module that
+  # cannot load (an optional dependency's) took this test past its 60 s
   defp all_modules do
     case Process.get({__MODULE__, :all_modules}) do
       nil ->
-        modules =
+        listed =
           for {app, _, _} <- Application.loaded_applications(),
               {:ok, modules} = :application.get_key(app, :modules),
               module <- modules,
-              Code.ensure_loaded?(module),
               do: module
+
+        modules =
+          case :code.ensure_modules_loaded(listed) do
+            :ok -> listed
+            {:error, failed} -> listed -- Enum.map(failed, &elem(&1, 0))
+          end
 
         Process.put({__MODULE__, :all_modules}, modules)
         modules
@@ -166,8 +172,8 @@ defmodule Brando.AgentDocsTest do
     case :persistent_term.get({__MODULE__, :lib_index}, nil) do
       nil ->
         index =
-          ["lib/**/*.ex", "priv/templates/**/*.ex"]
-          |> Enum.flat_map(&Path.wildcard(Path.join(@root, &1)))
+          ["lib", "priv/templates"]
+          |> Brando.Test.SourceFiles.files([".ex"])
           |> Enum.reduce(%{}, &index_file/2)
 
         :persistent_term.put({__MODULE__, :lib_index}, index)
@@ -178,9 +184,7 @@ defmodule Brando.AgentDocsTest do
     end
   end
 
-  defp index_file(file, acc) do
-    text = File.read!(file)
-
+  defp index_file({_file, text}, acc) do
     case Code.string_to_quoted(text) do
       {:ok, ast} -> index_ast(ast, acc)
       # A template with EEx tags does not parse: read its heads by pattern
@@ -226,23 +230,36 @@ defmodule Brando.AgentDocsTest do
     # what the docs mean
     with source when is_list(source) <- module.module_info(:compile)[:source],
          path = List.to_string(source),
-         true <- String.starts_with?(path, @root),
-         {:ok, text} <- File.read(path),
-         {:ok, ast} <- Code.string_to_quoted(text) do
-      name = String.to_atom(fun)
-
-      {_ast, arities} =
-        Macro.prewalk(ast, [], fn
-          {kind, _, [head | _]} = node, acc when kind in [:def, :defp, :defmacro, :defmacrop] ->
-            {node, clause_arities(head, name) ++ acc}
-
-          node, acc ->
-            {node, acc}
-        end)
-
-      arities
+         true <- String.starts_with?(path, @root) do
+      path |> source_index() |> Map.get(String.to_atom(fun), [])
     else
       _ -> []
+    end
+  end
+
+  # Each file's index once per test: the docs name many functions of one module
+  defp source_index(path) do
+    case Process.get({__MODULE__, :source_index, path}) do
+      nil ->
+        index =
+          with {:ok, text} <- read_source(path),
+               {:ok, ast} <- Code.string_to_quoted(text),
+               do: index_ast(ast, %{}),
+               else: (_ -> %{})
+
+        Process.put({__MODULE__, :source_index, path}, index)
+        index
+
+      index ->
+        index
+    end
+  end
+
+  # lib/ from the read the source scans share; test/support from the disk
+  defp read_source(path) do
+    case List.keyfind(Brando.Test.SourceFiles.files(["lib"], [".ex"]), Path.relative_to(path, @root), 0) do
+      {_path, text} -> {:ok, text}
+      nil -> File.read(path)
     end
   end
 

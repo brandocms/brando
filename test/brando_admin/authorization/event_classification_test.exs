@@ -32,14 +32,10 @@ defmodule BrandoAdmin.Authorization.EventClassificationTest do
     {:ok, events: events()}
   end
 
-  defp sources, do: Path.wildcard("lib/**/*.ex")
-
-  defp parse(file), do: file |> File.read!() |> Code.string_to_quoted!()
-
   # `{module, event}` for every literal event in a clause head or its guard.
   defp events do
-    for file <- sources(),
-        {module, body} <- modules(parse(file)),
+    for {_file, source} <- Brando.Test.SourceFiles.files(["lib"], [".ex"]),
+        {module, body} <- modules(Code.string_to_quoted!(source)),
         module not in @not_admin,
         not (module =~ @not_liveview),
         event <- module_events(body),
