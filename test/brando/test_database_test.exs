@@ -134,8 +134,8 @@ defmodule Brando.Test.DatabaseTest do
 
   test "a new database records the test migrations it is migrated from, and an older one is rebuilt from them" do
     config = isolated_database()
-    :ok = Database.provision!(config)
     on_exit(fn -> drop(config) end)
+    :ok = Database.provision!(config)
     with_connection(config, fn conn -> assert Database.schema_change(conn) == nil end)
 
     directory = migrations_directory(:email)
@@ -155,6 +155,16 @@ defmodule Brando.Test.DatabaseTest do
       assert columns(conn, "people") == ["email", "id"]
       assert %{rows: [[nil]]} = Postgrex.query!(conn, "SELECT to_regnamespace('tenant')::oid", [])
 
+      # As a new database has it, not owned by the role that rebuilt it
+      assert %{rows: [["pg_database_owner"]]} =
+               Postgrex.query!(conn, "SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'public'", [])
+
+      # A migration that did not finish: recorded, but a version is missing
+      Postgrex.query!(conn, "DELETE FROM schema_migrations", [])
+      assert Database.schema_change(conn, directory) =~ "have not run"
+      Database.rebuild!(conn, MigrationRepo, directory)
+      assert Database.schema_change(conn, directory) == nil
+
       # The migration edited in place, under the same version
       File.write!(Path.join(directory, "20160219000000_people.exs"), migration(:name))
       assert Database.schema_change(conn, directory) =~ "changed"
@@ -173,8 +183,8 @@ defmodule Brando.Test.DatabaseTest do
 
   test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
     config = isolated_database()
-    :ok = Database.provision!(config)
     on_exit(fn -> drop(config) end)
+    :ok = Database.provision!(config)
 
     with_connection(config, fn conn ->
       Postgrex.query!(conn, "CREATE TABLE dropped (value integer)", [])
@@ -187,7 +197,11 @@ defmodule Brando.Test.DatabaseTest do
 
       assert "pg_attribute" in vacuumed
       assert "pg_class" in vacuumed
-      refute "pg_database" in vacuumed
+
+      # None of the catalogs every database of the server shares
+      %{rows: shared} = Postgrex.query!(conn, "SELECT relname::text FROM pg_class WHERE relisshared", [])
+      assert "pg_database" in List.flatten(shared)
+      assert vacuumed -- List.flatten(shared) == vacuumed
 
       assert %{rows: [[true]]} =
                Postgrex.query!(

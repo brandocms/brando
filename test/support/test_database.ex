@@ -217,10 +217,32 @@ defmodule Brando.Test.Database do
     current = "Brando test schema " <> schema_digest(directory)
 
     case query!(conn, "SELECT pg_catalog.obj_description(to_regnamespace('public'), 'pg_namespace')", []) do
-      [[^current]] -> nil
+      [[^current]] -> unfinished_migration(conn, directory)
       [["Brando test schema " <> _other]] -> "its test migrations changed since it was built"
       # Postgres's own comment, "standard public schema", or none
       _unrecorded -> "the migrations it was built from are not recorded"
+    end
+  end
+
+  # A new database gets its record before `ecto.migrate` runs: a migration
+  # that stopped halfway left the record and only some of the tables. A
+  # database with no migration run at all is not this case: test_helper.exs
+  # says how to build it.
+  defp unfinished_migration(conn, directory) do
+    case query!(conn, "SELECT to_regclass('public.schema_migrations') IS NOT NULL", []) do
+      [[true]] ->
+        ran = conn |> query!("SELECT version FROM public.schema_migrations", []) |> List.flatten() |> MapSet.new()
+
+        versions =
+          for path <- migration_files(directory), {version, _name} <- [Integer.parse(Path.basename(path))], do: version
+
+        case Enum.count(versions, &(&1 not in ran)) do
+          0 -> nil
+          missing -> "#{missing} of its test migrations have not run"
+        end
+
+      _not_migrated ->
+        nil
     end
   end
 
@@ -231,24 +253,72 @@ defmodule Brando.Test.Database do
   and the next run rebuilds again.
   """
   def rebuild!(conn, repo, directory \\ migrations()) do
+    # A session that connected after the count of other sessions and holds a
+    # lock would make a drop wait without end: give up instead
+    query!(conn, "SET lock_timeout = '15s'", [])
+
+    # A statement per table, then per schema: dropped in one transaction they
+    # hold about 17 locks per table until it commits, and every partition
+    # rebuilds at the same moment after a merge, which is more than a server
+    # with default settings has room for
+    drops =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.format('DROP TABLE IF EXISTS %I.%I CASCADE', schemaname, tablename), 1
+        FROM pg_catalog.pg_tables
+        WHERE schemaname <> 'information_schema' AND schemaname NOT LIKE 'pg\\_%'
+        UNION ALL
+        SELECT pg_catalog.format('DROP SCHEMA IF EXISTS %I CASCADE', nspname), 2
+        FROM pg_catalog.pg_namespace
+        WHERE nspname NOT IN ('public', 'information_schema') AND nspname NOT LIKE 'pg\\_%'
+        ORDER BY 2
+        """,
+        []
+      )
+
+    for [statement, _order] <- drops, do: query!(conn, statement, [], @ddl)
+
+    # `public` is dropped and made again in one transaction, with the owner
+    # and grants it had, as a new database has it; its comment, the record of
+    # what it was built from, goes with it
     query!(
       conn,
       """
       DO $$
-      DECLARE name text;
+      DECLARE
+        old pg_namespace%ROWTYPE;
+        statement text;
       BEGIN
-        FOR name IN
-          SELECT nspname FROM pg_namespace
-          WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%'
+        SELECT * INTO old FROM pg_namespace WHERE nspname = 'public';
+
+        IF NOT FOUND THEN
+          CREATE SCHEMA public;
+          RETURN;
+        END IF;
+
+        DROP SCHEMA public CASCADE;
+        EXECUTE format('CREATE SCHEMA public AUTHORIZATION %I', pg_get_userbyid(old.nspowner));
+
+        FOR statement IN
+          SELECT format(
+            'GRANT %s ON SCHEMA public TO %s%s',
+            privilege_type,
+            CASE grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(grantee)) END,
+            CASE WHEN is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+          )
+          FROM aclexplode(old.nspacl)
+          WHERE grantee <> old.nspowner
         LOOP
-          EXECUTE format('DROP SCHEMA %I CASCADE', name);
+          EXECUTE statement;
         END LOOP;
-        CREATE SCHEMA public;
       END $$
       """,
       [],
       @ddl
     )
+
+    query!(conn, "RESET lock_timeout", [])
 
     Brando.MigrationTemplates.migrate(directory, :up, repo)
     record_schema!(conn, directory)
@@ -272,14 +342,16 @@ defmodule Brando.Test.Database do
   # What the test schema is built from: the migrations, and the version of
   # Oban, whose `Oban.Migrations.up/0` the test migration runs
   defp schema_digest(directory) do
-    files =
-      for path <- Enum.sort(Path.wildcard(Path.join(directory, "*.exs"))), do: {Path.basename(path), File.read!(path)}
+    files = for path <- migration_files(directory), do: {Path.relative_to(path, directory), File.read!(path)}
 
     source = :erlang.term_to_binary({Application.spec(:oban, :vsn), files})
     :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower)
   end
 
   defp migrations, do: Application.app_dir(:brando, "priv/repo/migrations")
+
+  # As Ecto finds them: in subdirectories too
+  defp migration_files(directory), do: Enum.sort(Path.wildcard(Path.join(directory, "**/*.exs")))
 
   @doc """
   Vacuums the tables of the database's own catalog with more than
@@ -298,6 +370,12 @@ defmodule Brando.Test.Database do
         """,
         [dead_rows]
       )
+
+    # The first one on a database that ran for weeks takes a while
+    if tables != [] and dead_rows == @dead_rows do
+      names = Enum.map_join(tables, ", ", &hd/1)
+      IO.puts(:stderr, "Test database #{database()}: vacuuming its catalog (#{names})")
+    end
 
     for [table, statement] <- tables do
       query!(conn, statement, [], @ddl)
