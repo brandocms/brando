@@ -42,15 +42,21 @@ defmodule Brando.Test.ScopedEnvTest do
   test "two tests that set a key each read their own value; a process outside both reads the node's" do
     for {key, a, b, read} <- @cases do
       node_value = outside(read)
-      ref_a = owner(key, a, read)
-      ref_b = owner(key, b, read)
+      owner_a = owner(key, a)
+      owner_b = owner(key, b)
 
-      assert_receive {:read, ^ref_a, read_a}
-      assert_receive {:read, ^ref_b, read_b}
+      # Both values are set, and stay set while all three processes read
+      read_a = read_in(owner_a, read)
+      read_b = read_in(owner_b, read)
+      read_outside = outside(read)
+
+      release(owner_a)
+      release(owner_b)
 
       assert read_a != node_value, "#{inspect(key)}: #{inspect(a)} reads as the node's value"
       assert read_b != node_value, "#{inspect(key)}: #{inspect(b)} reads as the node's value"
       assert read_a != read_b, "#{inspect(key)}: both owners read #{inspect(read_a)}"
+      assert read_outside == node_value, "#{inspect(key)}: a process outside both reads #{inspect(read_outside)}"
       assert outside(read) == node_value
     end
   end
@@ -100,19 +106,43 @@ defmodule Brando.Test.ScopedEnvTest do
     e in BlueprintError -> e
   end
 
-  # A process that sets `key` for itself, as a test does, and reads it
-  defp owner(key, value, read) do
+  # A process that sets `key` for itself, as a test does, and holds it until
+  # `release/1`: it reads when `read_in/2` asks, then removes what it set
+  defp owner(key, value) do
     test = self()
-    ref = make_ref()
 
-    spawn_link(fn ->
-      :ok = ScopedEnv.put(key, value)
-      result = read.()
-      :ok = ScopedEnv.delete(self(), key)
-      send(test, {:read, ref, result})
-    end)
+    pid =
+      spawn_link(fn ->
+        :ok = ScopedEnv.put(key, value)
+        send(test, {:set, self()})
+        serve(key, test)
+      end)
 
-    ref
+    assert_receive {:set, ^pid}
+    pid
+  end
+
+  defp serve(key, test) do
+    receive do
+      {:read, read} ->
+        send(test, {:read, self(), read.()})
+        serve(key, test)
+
+      :release ->
+        :ok = ScopedEnv.delete(self(), key)
+        send(test, {:released, self()})
+    end
+  end
+
+  defp read_in(owner, read) do
+    send(owner, {:read, read})
+    assert_receive {:read, ^owner, value}
+    value
+  end
+
+  defp release(owner) do
+    send(owner, :release)
+    assert_receive {:released, ^owner}
   end
 
   # A process that sets nothing and does not carry the test in its `$callers`
