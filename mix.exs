@@ -351,7 +351,7 @@ defmodule Brando.Mixfile do
       # AI: optional; a site that uses it adds it to its own deps (Brando.AI)
       {:req_llm, "~> 1.29", optional: true},
       {:req, "~> 0.5 or ~> 1.0"},
-      {:gettext, "~> 1.0.0"},
+      {:gettext, "~> 1.1.0"},
       {:mdex, "~> 0.15.1"},
       {:mint, "~> 1.7"},
       {:jason, "~> 1.0"},
