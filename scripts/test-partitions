@@ -4,7 +4,8 @@
 # to the database name). Most of the suite is synchronous, so one
 # `mix test` leaves most cores idle. CI's mix test jobs run this.
 #
-#   scripts/test-partitions                    4 partitions, without the gated suites
+#   scripts/test-partitions                    as many partitions as the machine
+#                                              has room for, without the gated suites
 #   scripts/test-partitions 3                  3 partitions
 #   scripts/test-partitions --all              the whole suite, the gated suites too
 #   scripts/test-partitions --gated            only the gated suites
@@ -24,13 +25,21 @@
 # the nearest parent directory that has some. --shard I/M splits the suite
 # into N×M partitions and runs the Ith N of them: CI runs one shard per job.
 #
+# Without a number, it runs one partition per core the process may use
+# (nproc, which honours taskset), at most 8, and no more than PostgreSQL's
+# free connections hold: each partition opens its repo's pool twice over
+# and a few connections besides (connection_room below). It says on stderr
+# which number it chose and why.
+#
 # --record times every test file, the gated suites too (--gated --record
 # only those), and, when every partition passed, writes the times into
 # test/timings.tsv: files the run did not cover keep theirs, deleted ones
-# drop out. --timings DIR writes the times of the files the run chooses
-# (without the gated suites unless --all or --gated) to
-# DIR/timings-<partition>.json instead, as CI's shards do for their
-# artifacts. --record-from merges such files; a test file timed in several
+# drop out. It refuses an option that runs only some of a file's tests
+# (--only, --name-pattern, …), whose time would stand for the whole file's.
+# --timings DIR writes the times of the files the run chooses (without the
+# gated suites unless --all or --gated) to DIR/timings-<partition>.json
+# instead, as CI's shards do for their artifacts, those of a partition that
+# failed too. --record-from merges such files; a test file timed in several
 # of them, as in several CI runs, gets the median of its times.
 #
 # --record-from-ci downloads the `unit-timings-*` artifacts of the latest
@@ -52,7 +61,9 @@
 # takes no --shard, timings, --all or --gated option.
 #
 # Compiles once, then creates and migrates each partition's database, which
-# its run empties and seeds (test/support/test_database.ex). Prints one line
+# its run empties and seeds (test/support/test_database.ex); a database whose
+# test migrations changed since it was built is left to that run, which
+# rebuilds it. Prints one line
 # per partition, and the output of those that failed; on GitHub Actions, the
 # others' output folded in a group each. Fails if any partition fails.
 #
@@ -69,7 +80,7 @@ positive() {
   esac
 }
 
-partitions=4
+partitions=""
 shard=1
 shards=1
 record=false
@@ -272,6 +283,25 @@ if [ "$by_paths" = true ] && { [ "$shards" -gt 1 ] || [ "$record" = true ] || [ 
   exit 2
 fi
 
+# The options passed through to `mix test` that run only some tests of the
+# files a partition names (`narrowing`, the first of them), and those that
+# change which tests ExUnit excludes (`filtered`)
+narrowing=""
+filtered=false
+for arg in ${1+"$@"}; do
+  case "$arg" in
+    --only|--only=*|--exclude|--exclude=*|--failed|--stale|-n|--name-pattern|--name-pattern=*|--partitions|--partitions=*|--dry-run)
+      [ -n "$narrowing" ] || narrowing="${arg%%=*}"
+      filtered=true
+      ;;
+    --include|--include=*) filtered=true ;;
+  esac
+done
+if [ "$record" = true ] && [ -n "$narrowing" ]; then
+  echo "test-partitions: --record times whole test files, and $narrowing runs only some of their tests; drop one of them" >&2
+  exit 2
+fi
+
 if command -v mix >/dev/null 2>&1; then
   mix_cmd=(mix)
   elixir_cmd=(elixir)
@@ -319,9 +349,10 @@ trap interrupted INT TERM
 # in an ExUnit group (`group: :shared_locks`) run one after another too,
 # beside the rest: they are dealt out first, longest first, each to the
 # partition whose grouped files hold the least time, so no partition gets a
-# long chain of them. The first
-# `use` in the file's top-level ...Test module says whether it is async, not
-# a helper module's or one in a string of generated code. A file the
+# long chain of them. The `use` lines of the file's top-level ...Test module
+# say whether it is async and grouped, whichever of them has the option and
+# over however many lines its options run; not a helper module's or one in a
+# string of generated code, which are indented further. A file the
 # timings do not list counts as the average of the listed files in its
 # directory, or in the nearest parent directory that has some: a new Igniter
 # test takes far longer than an average file.
@@ -330,11 +361,18 @@ assign() {
   chosen_test_files | LC_ALL=C sort > "$logs/test-files"
   # shellcheck disable=SC2046 # one argument per file; test paths have no spaces
   awk '
-      FNR == 1 { state = "" }
+      FNR == 1 { state = ""; async = 0; group = 0 }
       state == "" && /^defmodule [A-Za-z0-9_.]+Test do/ { state = "module"; next }
-      state == "module" && /^[[:space:]]*use [A-Za-z.]+/ {
+      state == "module" && /^  use [A-Za-z.]+/ { state = "use" }
+      state == "use" {
+        if (/async: true/) async = 1
+        if (/group: :/) group = 1
+        if (!/,[[:space:]]*$/) state = "module"
+        next
+      }
+      state == "module" && /^end/ {
         state = "done"
-        if (/^[[:space:]]*use [A-Za-z.]+, async: true/) print FILENAME (/group: :/ ? "\tgroup" : "")
+        if (async) print FILENAME (group ? "\tgroup" : "")
       }' $(cat "$logs/test-files") > "$logs/async-files"
   awk -F'\t' -v timings="$timings" -v async_files="$logs/async-files" '
       function directory(path) { return sub(/\/[^\/]*$/, "", path) ? path : "" }
@@ -388,6 +426,55 @@ if ! "${mix_cmd[@]}" compile > "$logs/compile" 2>&1; then
   exit 1
 fi
 
+# Prints PostgreSQL's free connections and how many one partition opens: its
+# repo's pool, the pool of Brando.Test.Committed's repo on the same settings
+# while a test uses it, and four single connections (the run's lock, the one
+# that creates a database, and those a test opens of its own).
+connection_room() {
+  "${mix_cmd[@]}" run --no-start --no-compile -e '
+    {:ok, _} = Application.ensure_all_started(:postgrex)
+    config = BrandoIntegration.Repo.config()
+
+    {:ok, conn} =
+      config
+      |> Keyword.drop([:url, :name, :pool, :ownership_pool, :pool_overflow, :pool_size])
+      |> Keyword.put(:database, Keyword.get(config, :maintenance_database, "postgres"))
+      |> Postgrex.start_link()
+
+    %{rows: [[free]]} =
+      Postgrex.query!(conn, """
+      SELECT current_setting($$max_connections$$)::int
+        - current_setting($$superuser_reserved_connections$$)::int
+        - coalesce(current_setting($$reserved_connections$$, true)::int, 0)
+        - (SELECT count(*) FROM pg_stat_activity
+           WHERE coalesce(backend_type, $$client backend$$) = $$client backend$$)
+      """, [])
+
+    IO.puts("#{free} #{2 * Keyword.get(config, :pool_size, 10) + 4}")' 2> /dev/null | tail -n 1
+}
+
+if [ -z "$partitions" ]; then
+  cores="$(nproc 2> /dev/null || getconf _NPROCESSORS_ONLN 2> /dev/null || echo 1)"
+  partitions="$cores"
+  reason="$cores cores"
+  if [ "$partitions" -gt 8 ]; then
+    partitions=8
+    reason="$reason, at most 8"
+  fi
+  room="$(connection_room)"
+  room_pattern='^-?[0-9]+ [0-9]+$'
+  if [[ $room =~ $room_pattern ]]; then
+    free="${room% *}" each="${room#* }"
+    fits=$((free / each))
+    [ "$fits" -ge 1 ] || fits=1
+    [ "$fits" -ge "$partitions" ] || partitions="$fits"
+    reason="$reason; PostgreSQL's $free free connections hold $fits at $each each"
+  else
+    reason="$reason; PostgreSQL's free connections not read"
+  fi
+  echo "test-partitions: $partitions partitions ($reason); give a number to choose" >&2
+fi
+
 if [ "$by_paths" = false ]; then
   if [ "$suites" = default ]; then
     echo "test-partitions: left out the $(test_files | grep -cE "$gated") test files of test/mix and test/brando/migrations; --all runs them too, --gated only them"
@@ -402,9 +489,7 @@ if [ "$by_paths" = false ]; then
 fi
 
 prepare() {
-  # shellcheck disable=SC1010 # `do` is mix's task here
-  MIX_TEST_PARTITION="$1" "${mix_cmd[@]}" do \
-    test.db.create --no-compile + ecto.migrate --quiet --no-compile
+  MIX_TEST_PARTITION="$1" "${mix_cmd[@]}" run --no-start --no-compile -e 'Brando.Test.Database.prepare!()'
 }
 
 i=1
@@ -460,11 +545,12 @@ while [ "$i" -le "$partitions" ]; do
 done
 
 failed=0
+failed_partitions=""
 i=1
 for pid in "${pids[@]}"; do
   wait "$pid"
   status=$?
-  [ "$status" -eq 0 ] || failed=$((failed + 1))
+  [ "$status" -eq 0 ] || { failed=$((failed + 1)) failed_partitions="$failed_partitions $i"; }
   echo "$status" > "$logs/status$i"
   i=$((i + 1))
 done
@@ -502,13 +588,6 @@ done
 # The count is ExUnit's summary: "Result: N passed", "P/N passed" or
 # "0 tests", with ", K excluded" (Elixir 1.20), or "D doctests, N tests,
 # F failures, K excluded" (1.18 and 1.19).
-filtered=false
-for arg in ${1+"$@"}; do
-  case "$arg" in
-    --only|--only=*|--exclude|--exclude=*|--include|--include=*|--failed|--stale) filtered=true ;;
-    -n|--name-pattern|--name-pattern=*) filtered=true ;;
-  esac
-done
 if [ "$by_paths" = false ] && [ "$suites" != default ] && [ "$filtered" = false ]; then
   i=1
   while [ "$i" -le "$partitions" ]; do
@@ -525,19 +604,15 @@ if [ "$by_paths" = false ] && [ "$suites" != default ] && [ "$filtered" = false 
       excluded="$(printf '%s\n' "$result" | sed -nE 's#.*, ([0-9]+) excluded.*#\1#p')"
       if [ "${ran:-0}" -eq 0 ] || [ "${excluded:-0}" -gt 0 ]; then
         echo "test-partitions: $label $i/$partitions FAILED: its $(wc -l < "$logs/files$i" | tr -d ' ') test files ran ${ran:-0} tests and excluded ${excluded:-0}; a --$suites run runs every test of its files" >&2
-        failed=$((failed + 1))
+        failed=$((failed + 1)) failed_partitions="$failed_partitions $i"
       fi
     fi
     i=$((i + 1))
   done
 fi
 
-if [ "$failed" -gt 0 ]; then
-  [ "$record" = false ] || echo "test-partitions: $timings left as it was: a partition failed" >&2
-  echo "test-partitions: $failed of $partitions partition(s) failed ($((SECONDS - started))s)" >&2
-  exit 1
-fi
-
+# A partition that failed wrote the times of the tests it ran, unless it
+# stopped before the end
 if [ -n "$timings_dir" ]; then
   mkdir -p "$timings_dir"
   i=1
@@ -545,6 +620,12 @@ if [ -n "$timings_dir" ]; then
     [ ! -e "$logs/timings$i.json" ] || cp "$logs/timings$i.json" "$timings_dir/timings-$i.json"
     i=$((i + 1))
   done
+fi
+
+if [ "$failed" -gt 0 ]; then
+  [ "$record" = false ] || echo "test-partitions: $timings left as it was: a partition failed" >&2
+  echo "test-partitions: $failed of $partitions partition(s) failed:$failed_partitions ($((SECONDS - started))s)" >&2
+  exit 1
 fi
 
 if [ "$record" = true ]; then

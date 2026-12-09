@@ -311,6 +311,7 @@ git_helpers_reads='^(scripts/(install-git-helpers|gettext-merge-driver|worktree-
 e2e_needed_reads='^(\.github/scripts/e2e-needed\.sh|test/scripts/e2e_needed_test\.sh)$'
 gated_needed_reads='^(\.github/scripts/gated-suites-needed\.sh|test/scripts/gated_suites_needed_test\.sh)$'
 sync_reasons_reads='^(\.github/scripts/check_sync_test_reasons\.exs|test/scripts/check_sync_test_reasons_test\.sh)$'
+test_partitions_reads='^(scripts/test-partitions|test/scripts/(test_partitions_test|isolate)\.sh)$'
 
 # tooling_step NAME PATTERN COMMAND... — run_step, when a file the branch or
 # working tree changes matches PATTERN, or when there is no base to compare.
@@ -352,6 +353,7 @@ if [ "$others" = true ]; then
   tooling_step "E2E skip selection" "$e2e_needed_reads" bash test/scripts/e2e_needed_test.sh
   tooling_step "gated suites selection" "$gated_needed_reads" bash test/scripts/gated_suites_needed_test.sh
   tooling_step "synchronous test reasons" "$sync_reasons_reads" bash test/scripts/check_sync_test_reasons_test.sh
+  tooling_step "test-partitions script" "$test_partitions_reads" bash test/scripts/test_partitions_test.sh
 fi
 
 if [ "$fast" = true ]; then

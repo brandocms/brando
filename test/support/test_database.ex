@@ -157,6 +157,36 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
+  Creates the database or checks it (`provision!/1`) and migrates it with
+  `migrate!/3`: scripts/test-partitions prepares each partition's this way.
+  """
+  def prepare! do
+    provision!()
+    {:ok, conn} = Postgrex.start_link(connection_options(Repo.config()))
+
+    try do
+      {:ok, _change, _apps} = Ecto.Migrator.with_repo(Repo, &migrate!(conn, &1))
+    after
+      GenServer.stop(conn)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Migrates the database with `repo` from `directory` and returns nil, unless
+  its schema is stale (`schema_change/2`): then returns why and leaves it to
+  `start_repo!/0` to rebuild. A new migration can need an edit to an older
+  one that a stale database has not run.
+  """
+  def migrate!(conn, repo, directory \\ migrations()) do
+    with nil <- schema_change(conn, directory) do
+      Brando.MigrationTemplates.migrate(directory, :up, repo)
+      nil
+    end
+  end
+
+  @doc """
   Starts the test repo, on its database emptied and seeded when no other
   session uses it. The lock's connection is linked to the caller, and its
   lock goes with it.

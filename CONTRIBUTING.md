@@ -12,11 +12,17 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
 
 ## Before you push
 
-1. **Unit tests.** `scripts/test-partitions` runs the suite in four
-   partitions at once, each in its own BEAM and database; `mix test` runs it
-   in one. Both leave out the two gated suites below and say what they left
-   out. To run a file or directory, name it:
-   `mix test test/brando/pages_test.exs`.
+1. **Unit tests.** `scripts/test-partitions` runs the suite in partitions
+   at once, each in its own BEAM and database; `mix test` runs it in one.
+   Both leave out the two gated suites below and say what they left out. To
+   run a file or directory, name it: `mix test test/brando/pages_test.exs`.
+
+   The script runs one partition per core it may use (`nproc`, which
+   `taskset` limits), at most eight, and no more than PostgreSQL's free
+   connections hold: a partition opens its repo's pool twice over, and four
+   connections besides (24 with the default pool of 10). It says on stderr
+   which number it chose and why. A number chooses another:
+   `scripts/test-partitions 2`.
 2. **The gated suites, when your change needs them.** The installer and
    generator tests (`test/mix`) and the upgrade-replay tests
    (`test/brando/migrations`) take about two fifths of the suite's time and

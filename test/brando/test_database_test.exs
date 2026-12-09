@@ -209,6 +209,35 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
+  test "a stale database is left to the rebuild, not migrated: a new migration can need an edit to an older one" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      assert Database.migrate!(conn, MigrationRepo, directory) == nil
+
+      # The older migration gains a column, and a new one indexes it
+      File.write!(Path.join(directory, "20160219000000_people.exs"), migration(:name))
+      File.write!(Path.join(directory, "20160220000000_people_name.exs"), name_index_migration())
+
+      assert Database.migrate!(conn, MigrationRepo, directory) =~ "changed"
+      assert columns(conn, "people") == ["email", "id"]
+
+      Database.rebuild!(conn, MigrationRepo, directory)
+      assert columns(conn, "people") == ["id", "name"]
+
+      # As a new database is: its record made, no migration run
+      Postgrex.query!(conn, "DROP TABLE people, schema_migrations", [])
+      assert Database.migrate!(conn, MigrationRepo, directory) == nil
+      assert columns(conn, "people") == ["id", "name"]
+      assert %{rows: [[true]]} = Postgrex.query!(conn, "SELECT to_regclass('people_name_index') IS NOT NULL", [])
+    end)
+  end
+
   test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
     config = isolated_database()
     drop_later(config)
@@ -257,6 +286,18 @@ defmodule Brando.Test.DatabaseTest do
         create table(:people) do
           add :#{column}, :text
         end
+      end
+    end
+    """
+  end
+
+  defp name_index_migration do
+    """
+    defmodule Brando.Test.DatabaseTest.PeopleName do
+      use Ecto.Migration
+
+      def change do
+        create index(:people, [:name])
       end
     end
     """
