@@ -65,7 +65,7 @@ defmodule Brando.Forms.Turnstile do
   defp error_codes(_), do: []
 
   defp config do
-    :brando |> Application.get_env(Brando.Forms, []) |> Keyword.get(:turnstile, [])
+    Brando.Forms |> Brando.RuntimeConfig.get_or([]) |> Keyword.get(:turnstile, [])
   end
 
   defp present?(value), do: is_binary(value) and value != ""

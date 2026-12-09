@@ -146,7 +146,7 @@ defmodule Brando.Forms.Delivery do
   end
 
   defp submit_url do
-    (Application.get_env(:brando, Brando.Forms, [])[:submit_url] || Brando.endpoint().url())
+    (Brando.RuntimeConfig.get_or(Brando.Forms, [])[:submit_url] || Brando.endpoint().url())
     |> String.trim_trailing("/")
   end
 end

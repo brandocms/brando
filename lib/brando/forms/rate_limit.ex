@@ -66,7 +66,7 @@ defmodule Brando.Forms.RateLimit do
   @spec confirmation(String.t(), String.t()) :: :ok | {:error, :rate_limited}
   def confirmation(scope, address) do
     config =
-      Keyword.merge(@confirmation_defaults, Application.get_env(:brando, Brando.Forms, [])[:confirmation_limit] || [])
+      Keyword.merge(@confirmation_defaults, Brando.RuntimeConfig.get_or(Brando.Forms, [])[:confirmation_limit] || [])
 
     address = address |> String.trim() |> String.downcase()
     hash = :sha256 |> :crypto.hash(address) |> Base.encode16(case: :lower)
@@ -86,7 +86,7 @@ defmodule Brando.Forms.RateLimit do
     Brando.RateLimit.reset(&match?({:form_confirmation, _, _}, &1))
   end
 
-  defp config, do: Keyword.merge(@defaults, Application.get_env(:brando, Brando.Forms, [])[:rate_limit] || [])
+  defp config, do: Keyword.merge(@defaults, Brando.RuntimeConfig.get_or(Brando.Forms, [])[:rate_limit] || [])
   defp window(config), do: div(System.system_time(:millisecond), config[:window])
   defp count(key, ttl), do: Brando.RateLimit.increment(key, ttl)
 

@@ -111,8 +111,7 @@ defmodule Brando.HTML.Forms.LiveFormTest do
   end
 
   test "too many submissions show the site's message", %{conn: conn} do
-    Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 0])
-    on_exit(fn -> Application.delete_env(:brando, Brando.Forms) end)
+    put_test_env(Brando.Forms, rate_limit: [per_visitor: 0])
     {:ok, view, _html} = mount_form(conn)
 
     view |> form("#contact-form", %{"fields" => %{"name" => "Ada", "email" => "ada@example.com"}}) |> render_submit()

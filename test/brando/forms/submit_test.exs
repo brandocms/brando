@@ -9,8 +9,6 @@ defmodule Brando.Forms.SubmitTest do
 
   setup do
     Brando.Forms.RateLimit.reset()
-    previous = Application.get_env(:brando, Brando.Forms)
-    on_exit(fn -> Application.put_env(:brando, Brando.Forms, previous || []) end)
 
     user = Factory.insert(:random_user)
 
@@ -132,7 +130,7 @@ defmodule Brando.Forms.SubmitTest do
     end
 
     test "a visitor is limited per window" do
-      Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 2])
+      put_test_env(Brando.Forms, rate_limit: [per_visitor: 2])
       params = %{"fields" => valid(), "_language" => "en"}
 
       assert {:ok, _, _} = Forms.submit("contact", params, meta())
@@ -144,7 +142,7 @@ defmodule Brando.Forms.SubmitTest do
 
     # Audit F21: one client's refused posts must not block the form for others
     test "posts that are refused do not use up the form's budget" do
-      Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 100, per_form: 2])
+      put_test_env(Brando.Forms, rate_limit: [per_visitor: 100, per_form: 2])
       invalid = %{"fields" => valid(%{"email" => "x"}), "_language" => "en"}
 
       for i <- 1..20 do
@@ -160,7 +158,7 @@ defmodule Brando.Forms.SubmitTest do
     end
 
     test "an IPv6 visitor is counted by its /64" do
-      Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 1])
+      put_test_env(Brando.Forms, rate_limit: [per_visitor: 1])
       params = %{"fields" => valid(), "_language" => "en"}
 
       assert {:ok, _, _} = Forms.submit("contact", params, %{meta() | ip: "2001:db8:0:1::1"})
@@ -169,7 +167,7 @@ defmodule Brando.Forms.SubmitTest do
     end
 
     test "a visitor over its limit stops before it counts against the form" do
-      Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 1, per_form: 2])
+      put_test_env(Brando.Forms, rate_limit: [per_visitor: 1, per_form: 2])
       params = %{"fields" => valid(), "_language" => "en"}
       attacker = %{meta() | ip: "198.51.100.1"}
 
@@ -183,7 +181,7 @@ defmodule Brando.Forms.SubmitTest do
     end
 
     test "with Turnstile configured, the token must be confirmed" do
-      Application.put_env(:brando, Brando.Forms,
+      put_test_env(Brando.Forms,
         turnstile: [site_key: "site", secret_key: "secret", req_options: [plug: {Req.Test, Brando.Forms.Turnstile}]]
       )
 
@@ -201,7 +199,7 @@ defmodule Brando.Forms.SubmitTest do
     end
 
     test "posts Turnstile rejects do not count against the form" do
-      Application.put_env(:brando, Brando.Forms,
+      put_test_env(Brando.Forms,
         rate_limit: [per_visitor: 100, per_form: 1],
         turnstile: [site_key: "site", secret_key: "secret", req_options: [plug: {Req.Test, Brando.Forms.Turnstile}]]
       )

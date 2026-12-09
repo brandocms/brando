@@ -92,7 +92,7 @@ defmodule Brando.Villain.Tags.Form do
 
   defp render_component(assigns) do
     {module, function} =
-      Application.get_env(:brando, Brando.Forms, [])[:component] || {Brando.HTML.Forms, :site_form}
+      Brando.RuntimeConfig.get_or(Brando.Forms, [])[:component] || {Brando.HTML.Forms, :site_form}
 
     assigns =
       if {module, function} == {Brando.HTML.Forms, :site_form} do
