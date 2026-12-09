@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.ModuleFilesTest do
-  use Brando.LiveCase
+  # Not async: applying definitions locks the block tables (`LOCK TABLE`) until the
+  # test ends, which every test writing blocks would wait on
+  use Brando.LiveCase, async: false
   alias Brando.Content.Definition.Archive
   alias Brando.Content.{Definitions, Module}
   alias Ecto.Changeset

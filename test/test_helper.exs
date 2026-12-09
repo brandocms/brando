@@ -526,6 +526,10 @@ Mox.defmock(Brando.CDN.Client.Mock, for: Brando.CDN.Client)
 # slows an assertion that fails anyway. `refute_receive` keeps its 100 ms.
 ExUnit.start(assert_receive_timeout: 1_000)
 
+# test/mix and test/brando/migrations run only when named, or with
+# `--include gated` (CONTRIBUTING.md)
+:ok = Brando.Test.GatedSuites.configure()
+
 # Its handler stays for the run: adding one per capture raced the others
 :ok = Brando.Test.OwnLog.install()
 

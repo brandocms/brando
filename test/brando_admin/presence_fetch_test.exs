@@ -12,6 +12,8 @@ defmodule BrandoAdmin.PresenceFetchTest do
   owner has gone.
   """
 
+  # Not async: it releases the presence tracker's sandbox owner
+  # (`Brando.Test.PresenceSandbox.release/0`), which the async tests use
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog

@@ -11,7 +11,9 @@ defmodule BrandoAdmin.VideoPickerUploadTest do
   only if that field shows what it showed then; otherwise it stays in the
   library. Before, it went to whichever field had opened the picker last.
   """
-  use Brando.LiveCase
+  # Not async: it sets Bunny's configuration and the video upload strategy,
+  # which every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.Repo
   alias Brando.SyncTest

@@ -4,7 +4,9 @@ defmodule BrandoAdmin.VideoPickerURLTest do
   oEmbed lookup is a call to a third party: it must not hold up the editor,
   and its failure must not take it down.
   """
-  use Brando.LiveCase
+  # Not async: it sets Brando.OEmbed in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   import ExUnit.CaptureLog, only: [capture_log: 1]
 

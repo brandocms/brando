@@ -1,4 +1,5 @@
 defmodule BrandoAdmin.ToastTest do
+  # Not async: it waits for the next broadcast on "lobby", which every test shares
   use ExUnit.Case, async: false
 
   alias Brando.Content.Identifier

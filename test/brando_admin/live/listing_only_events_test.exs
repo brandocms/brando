@@ -3,7 +3,7 @@ defmodule BrandoAdmin.ListingOnlyEventsTest do
   # events that open an entry or a new language version in its form. One sent
   # anyway is dropped, rather than raising in `__admin_route__(:update, …)`
   # and taking the editor's listing down.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.ListingOnlyTest.Placement
 

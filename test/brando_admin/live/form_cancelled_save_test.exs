@@ -3,7 +3,9 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
   # for each other. When it is an editor's save (against a release apply
   # moving values in the same blocks), the form stays open with what was
   # typed, says so, and the next save writes it.
-  use Brando.LiveCase
+  # Not async: it puts a trigger on a shared table (DDL), which every test writing it
+  # would meet
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

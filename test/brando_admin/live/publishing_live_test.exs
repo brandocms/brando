@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.Sites.PublishingLiveTest do
-  use Brando.LiveCase
+  # Not async: it registers sites in the tenant cache and sets :media_path,
+  # :sites_path and the SSG and deploy settings, which are the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.SSG.Builds
   alias Brando.Tenant.Cache

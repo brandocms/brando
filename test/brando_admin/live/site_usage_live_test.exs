@@ -1,7 +1,9 @@
 defmodule BrandoAdmin.Sites.SiteUsageLiveTest do
   # The Usage section and the usage line in the site list on the Sites
   # screen, which only a superuser sees
-  use Brando.LiveCase
+  # Not async: it registers sites in the tenant cache and sets :media_path and
+  # :sites_path, which are the node's
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

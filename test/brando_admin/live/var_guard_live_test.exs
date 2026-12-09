@@ -2,7 +2,8 @@ defmodule BrandoAdmin.VarGuardLiveTest do
   # The block editor's and the Globals screen's saves, as an editor's browser
   # sends them with a crafted type, key or option beside a value, in both
   # authorization modes.
-  use Brando.LiveCase
+  # Not async: a save refreshes the globals cache, which is the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Content.Var
   alias Brando.ProposalFixtures

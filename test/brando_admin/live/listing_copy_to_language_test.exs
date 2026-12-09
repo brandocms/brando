@@ -3,7 +3,9 @@ defmodule BrandoAdmin.ListingCopyToLanguageTest do
   # into another language. The Index page is the common case where that
   # language already has a page at the same URI: the copy must not hit the
   # unique index on (uri, language), raise, and take the listing down.
-  use Brando.LiveCase
+  # Not async: it configures Brando.AI in the application environment
+  # (`Brando.AIStub.configure/0`), which every test reads
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

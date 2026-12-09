@@ -38,7 +38,9 @@ defmodule BrandoAdmin.ReadScopesTest do
   # Reads that name another entry answer for the viewer: an account that may
   # read the entry sees what it always did, and one that may not learns that
   # something is there, never what. Legacy mode has no read narrowing.
-  use Brando.LiveCase
+  # Grouped, one at a time: the image folder tests create the media folder
+  # "images/site/default", whose path concurrent transactions would wait on
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.Test.Users
 
@@ -63,7 +65,10 @@ defmodule BrandoAdmin.ReadScopesTest do
   @secret "Secret page marker"
   @page_read ~w(brando.pages.read)
 
-  setup do
+  setup :secret_page_in_groups_mode
+
+  # Also the setup of the synchronous module below
+  def secret_page_in_groups_mode(_context) do
     put_test_env(:authorization_mode, :groups)
     put_test_env(:tenancy_mode, :none)
     Boundary.put_scope(nil)
@@ -628,6 +633,57 @@ defmodule BrandoAdmin.ReadScopesTest do
     end
   end
 
+  describe "the helper" do
+    test "reads each schema once, under one snapshot", c do
+      user = insert_user(permissions: ["brando.admin.access" | @page_read])
+      as(user)
+      entries = for page <- [c.page | Enum.map(1..5, fn n -> secret_page("Other #{n}") end)], do: {Page, page.id}
+
+      readable = Boundary.readable_entries(entries)
+      assert MapSet.size(readable) == length(entries)
+
+      one = queries(fn -> Boundary.readable_entries(Enum.take(entries, 1)) end)
+      all = queries(fn -> Boundary.readable_entries(entries) end)
+      assert all == one
+      assert Engine.can?(Scope.standalone(user), :read, Page)
+    end
+
+    test "answers per record, following the resource's read policy" do
+      as(insert_user(permissions: ~w(brando.admin.access)))
+      refute MapSet.member?(Boundary.readable_entries([{Page, -1}]), {Page, -1})
+    end
+
+    test "an entry of a schema that no longer exists is not readable, and does not raise" do
+      as(insert_user(permissions: ["brando.admin.access"]))
+      assert Boundary.readable_entries([{Gone.Blueprint, 1}]) == MapSet.new()
+    end
+
+    test "without a scope or groups, every entry is readable", c do
+      entry = {Page, c.page.id}
+      assert MapSet.member?(Boundary.readable_entries([entry]), entry)
+    end
+  end
+end
+
+defmodule BrandoAdmin.ReadScopesTest.AcrossSitesTest do
+  # Not async: it registers sites with fixed keys and clears the tenant
+  # cache, which are the node's
+  use Brando.LiveCase, async: false
+
+  import Brando.Test.Users
+
+  alias Brando.Authorization.{Boundary, Scope}
+  alias Brando.Content.Proposals.EntryFields
+  alias Brando.Content.Usage
+  alias Brando.Pages.Page
+  alias Brando.Tenant
+  alias Brando.Users.User
+  alias BrandoAdmin.ReadScopesTest.Shelf
+
+  @secret "Secret page marker"
+
+  setup {BrandoAdmin.ReadScopesTest, :secret_page_in_groups_mode}
+
   describe "across sites" do
     setup do
       put_test_env(:tenancy_mode, :multi)
@@ -763,37 +819,6 @@ defmodule BrandoAdmin.ReadScopesTest do
           refute MapSet.member?(Boundary.readable_entries([entry]), entry)
         end)
       end)
-    end
-  end
-
-  describe "the helper" do
-    test "reads each schema once, under one snapshot", c do
-      user = insert_user(permissions: ["brando.admin.access" | @page_read])
-      as(user)
-      entries = for page <- [c.page | Enum.map(1..5, fn n -> secret_page("Other #{n}") end)], do: {Page, page.id}
-
-      readable = Boundary.readable_entries(entries)
-      assert MapSet.size(readable) == length(entries)
-
-      one = queries(fn -> Boundary.readable_entries(Enum.take(entries, 1)) end)
-      all = queries(fn -> Boundary.readable_entries(entries) end)
-      assert all == one
-      assert Engine.can?(Scope.standalone(user), :read, Page)
-    end
-
-    test "answers per record, following the resource's read policy" do
-      as(insert_user(permissions: ~w(brando.admin.access)))
-      refute MapSet.member?(Boundary.readable_entries([{Page, -1}]), {Page, -1})
-    end
-
-    test "an entry of a schema that no longer exists is not readable, and does not raise" do
-      as(insert_user(permissions: ["brando.admin.access"]))
-      assert Boundary.readable_entries([{Gone.Blueprint, 1}]) == MapSet.new()
-    end
-
-    test "without a scope or groups, every entry is readable", c do
-      entry = {Page, c.page.id}
-      assert MapSet.member?(Boundary.readable_entries([entry]), entry)
     end
   end
 end

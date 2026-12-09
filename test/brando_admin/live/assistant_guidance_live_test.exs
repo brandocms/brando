@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.AssistantGuidanceLiveTest do
-  use Brando.LiveCase
+  # Not async: it configures Brando.AI and Brando.AI.Agent in the application
+  # environment, which every test reads
+  use Brando.LiveCase, async: false
 
   alias Brando.AI.Agent.Guidance
   alias Brando.AI.Agent.Guidance.Version

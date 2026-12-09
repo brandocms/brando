@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.EncryptedDataLiveTest do
-  use Brando.LiveCase
+  # Not async: it sets Brando.Crypto in the application environment, which
+  # every test reads
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

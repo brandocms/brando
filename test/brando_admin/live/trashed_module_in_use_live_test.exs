@@ -2,7 +2,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
   # The editor is told when a save or restore would bring a module in the
   # trash back into use (#3902): the entry form keeps what was typed and
   # names the module and the block, and the trash names the module.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Live.Content.ModuleRefVideoFlagsTest do
   # The module editor's playback settings on a video ref and a media ref's
   # video template (#4011): Default, On and Off, where Default stores nil
   # and leaves the setting to the video or the template.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   @moduletag :capture_log
 

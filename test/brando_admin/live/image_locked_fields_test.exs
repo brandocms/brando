@@ -3,7 +3,7 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
   # browser only renders it so: the save takes no value for those fields from
   # anyone else, nor for the sizes processing writes, so a crafted request
   # cannot point an image's path (which the crop editor writes to) elsewhere.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Images.Image
   alias BrandoAdmin.Components.Form.LockedFields

@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Live.Content.ModuleMediaDropSettingsTest do
   # The module editor's media drop settings (#3491): a multi module with
   # children offers its children, then the chosen child's media, picture and
   # video refs, and says which one is wrong before it saves.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   @moduletag :capture_log
 

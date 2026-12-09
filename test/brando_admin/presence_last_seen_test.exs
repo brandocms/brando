@@ -15,6 +15,8 @@ defmodule BrandoAdmin.PresenceLastSeenTest do
   tabs has not left, and must not have a departure recorded.
   """
 
+  # Not async: it tracks users on the presence shard every admin LiveView shares,
+  # and waits for the departures it broadcasts
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

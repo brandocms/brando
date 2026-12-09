@@ -2,7 +2,9 @@ defmodule BrandoAdmin.CalendarLiveTest do
   # The calendar (`/admin/calendar`): what is planned for entries, by day, in
   # the site's time zone; only what the user may read; and moving an item to
   # another day, keeping its time, only where the user may.
-  use Brando.LiveCase
+  # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
+  # which a test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

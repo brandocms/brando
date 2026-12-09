@@ -1,5 +1,7 @@
 defmodule BrandoAdmin.MenuTest do
-  use ExUnit.Case
+  # Not async: it sets :admin_module and :endpoint_module in the application
+  # environment, which every test reads, and compiles modules at run time
+  use ExUnit.Case, async: false
   # The menu asks the database whether there are global sets.
   use Brando.ConnCase
 

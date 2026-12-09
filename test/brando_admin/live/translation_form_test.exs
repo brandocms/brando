@@ -2,7 +2,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   # The editor side of synchronized translations: a translation opens with its
   # pending version in the form, lists its work, and the save resolves only
   # what the editor reviewed.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Content.Block
   alias Brando.Pages.Page
@@ -13,7 +13,10 @@ defmodule BrandoAdmin.TranslationFormTest do
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
 
-  setup %{current_user: user} do
+  setup :synchronized_article
+
+  # Also the setup of the synchronous module below
+  def synchronized_article(%{current_user: user}) do
     {:ok, module} =
       Brando.Content.create_module(
         Factory.params_for(:module,
@@ -41,19 +44,19 @@ defmodule BrandoAdmin.TranslationFormTest do
     %{module: module, source: source, target: target}
   end
 
-  defp load(id) do
+  def load(id) do
     {:ok, entry} = SyncTest.get_article(%{matches: %{id: id}, preload: Brando.Blueprint.preloads_for(Article)})
     entry
   end
 
-  defp texts(entry), do: Enum.map(entry.entry_blocks, &hd(&1.block.refs).data.data.text)
+  def texts(entry), do: Enum.map(entry.entry_blocks, &hd(&1.block.refs).data.data.text)
 
   defp set_text(block, text) do
     [ref] = Repo.preload(block, :refs).refs
     ref |> Ecto.Changeset.change(data: %{ref.data | data: %{ref.data.data | text: text}}) |> Repo.update!()
   end
 
-  defp translate(target, texts) do
+  def translate(target, texts) do
     target.id
     |> load()
     |> Map.fetch!(:entry_blocks)
@@ -93,20 +96,20 @@ defmodule BrandoAdmin.TranslationFormTest do
   end
 
   # The source adds a block and changes the year.
-  defp change_source(c) do
+  def change_source(c) do
     TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt avsnitt", 1)
     {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
     Translations.get_pending_version(Article, c.target.id)
   end
 
-  defp open(conn, id) do
+  def open(conn, id) do
     {view, _html} = live_form(conn, "/admin/articles/update/#{id}", "article_form")
     view
   end
 
   # Submits the main form as the browser would, then waits for the save,
   # which collects the block fields first.
-  defp save(view) do
+  def save(view) do
     # The first submit collects the block fields; the Submit hook then submits
     # again (`b:submit`), which saves and returns to the listing.
     view |> form("#article_form_form") |> render_submit()
@@ -417,33 +420,6 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert Enum.any?(items, &(&1.path == item.path and is_nil(&1.resolved_at)))
     end
 
-    # The blocks the form can't show stay as they were, which the save may
-    # do; the forged year is neither the saved nor the pending one, and is
-    # the only thing refused.
-    test "a forged value it has no input for is still refused", %{conn: conn} = c do
-      version = change_source(c)
-      {view, _html} = live_form(conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
-      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-
-      Logger.put_module_level(BrandoAdmin.Components.Form, :warning)
-      on_exit(fn -> Logger.delete_module_level(BrandoAdmin.Components.Form) end)
-      params = %{"article" => %{"title" => "Title", "year" => "1999"}}
-
-      log =
-        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
-          view |> form("#article_form_form") |> render_submit(params)
-          assert_push_event(view, "b:submit", %{}, 2_000)
-          view |> form("#article_form_form") |> render_submit(params)
-          render(view)
-        end)
-
-      assert log =~ ~s(source-controlled content: ["year"])
-
-      saved = load(c.target.id)
-      assert saved.title == "Tittel"
-      assert saved.year == 2020
-    end
-
     # The source swaps the picture's image and rewrites its alt text. The form
     # can't show the picture, so the image stays pending, and marking the alt
     # text reviewed doesn't resolve its review: the save left the picture as
@@ -499,78 +475,6 @@ defmodule BrandoAdmin.TranslationFormTest do
       saved = load(c.target.id)
       assert saved.title == "Title"
       assert saved.cover_id == cover.id
-    end
-  end
-
-  # The form opens an entry in the trash, so a translation there saves, its
-  # pending version with it.
-  test "a translation in the trash saves", %{conn: conn, current_user: user} do
-    put_test_env(Page, translatable: [mode: :synchronized])
-    source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
-    {:ok, target} = Translations.create_target(Page, source.id, :en, user)
-    {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret"}, user)
-    version = Translations.get_pending_version(Page, target.id)
-    {:ok, _} = Brando.Pages.delete_page(target.id, user)
-
-    {view, _html} = live_form(conn, "/admin/pages/update/#{target.id}")
-    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-    view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
-    view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
-    assert_redirect(view, 3_000)
-
-    {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: target.id}, with_deleted: true})
-    assert {saved.title, saved.deleted_at != nil} == {"About us", true}
-    assert Repo.get!(PendingVersion, version.id).status == :applied
-  end
-
-  # The trash gives a translation's URI a trash form, freeing it for another
-  # page. A pending version taken before the trash holds the live URI, one
-  # taken in the trash holds the trash form: the save takes the version's
-  # content and leaves the URI as the entry has it.
-  describe "a translation in the trash" do
-    setup %{current_user: user} do
-      put_test_env(Page, translatable: [mode: :synchronized, source_controlled_fields: [:css_classes]])
-      source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
-      {:ok, target} = Translations.create_target(Page, source.id, :en, user)
-      {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret", css_classes: "wide"}, user)
-      version = Translations.get_pending_version(Page, target.id)
-      {:ok, _} = Brando.Pages.delete_page(target.id, user)
-
-      %{target: Repo.get!(Page, target.id), version: version}
-    end
-
-    defp save_page(conn, id) do
-      {view, _html} = live_form(conn, "/admin/pages/update/#{id}")
-      await_selector(view, "input[name='translation_review[version_id]']")
-      view |> form("#page_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
-      view |> form("#page_form_form") |> render_submit()
-      assert_redirect(view, 3_000)
-
-      {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: id}, with_deleted: true})
-      saved
-    end
-
-    test "keeps its trash URI and takes the source's content", %{conn: conn, target: target, version: version} do
-      assert target.uri =~ "$$$"
-
-      saved = save_page(conn, target.id)
-
-      assert {saved.uri, saved.css_classes, saved.deleted_at != nil} == {target.uri, "wide", true}
-      assert Repo.get!(PendingVersion, version.id).status == :applied
-    end
-
-    test "restored, gets its URI back and keeps the source's content", c do
-      _ = save_page(c.conn, c.target.id)
-      {:ok, restored} = Brando.Authorization.Boundary.restore(c.current_user, Repo.get!(Page, c.target.id))
-      assert {restored.uri, restored.css_classes, restored.deleted_at} == {"om-oss", "wide", nil}
-
-      # The title's review is still open, in a version taken in the trash
-      assert Translations.get_pending_version(Page, c.target.id)
-
-      saved = save_page(c.conn, c.target.id)
-      assert {saved.uri, saved.css_classes, saved.deleted_at} == {"om-oss", "wide", nil}
     end
   end
 
@@ -645,33 +549,6 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert %{role: :target} = Translations.get_member(Article, created.id)
       assert %{role: :source} = Translations.get_member(Article, entry.id)
     end
-  end
-
-  test "creating a translation needs permission to create entries", %{current_user: user} = c do
-    put_test_env(:authorization_mode, :groups)
-    {:ok, _} = Brando.Authorization.Migration.run()
-    alias Brando.Authorization.{Catalog, Groups, Scope}
-    editor = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-    scope = Scope.standalone(user)
-
-    {:ok, group} =
-      Groups.create(scope, %{name: "Article editors"}, [
-        Catalog.get(:access, :backend).key,
-        Catalog.get(:read, Article).key,
-        Catalog.get(:update, Article).key
-      ])
-
-    {:ok, :ok} = Groups.add_member(scope, group.id, editor.id)
-    {:ok, entry} = SyncTest.create_article(%{title: "Alene", slug: "alene", language: "no", status: "draft"}, user)
-
-    view = open(log_in_user(build_conn(), editor), entry.id)
-    refute has_element?(view, ".translation-create")
-
-    # A forged event is refused as well.
-    [cid] = view |> render() |> Floki.parse_document!() |> Floki.attribute("#article_title", "phx-target")
-    view |> with_target("[data-phx-component='#{cid}']") |> render_click("create_translation", %{"language" => "en"})
-    assert Translations.get_member(Article, entry.id) == nil
-    _ = c
   end
 
   describe "listing" do
@@ -753,24 +630,24 @@ defmodule BrandoAdmin.TranslationFormTest do
   # opened it. The pending version leaves the dropped rows out, so the
   # changeset it is loaded from marks them `:replace` (#3756).
   describe "the source dropped a block and added another" do
-    defp drop_block(join) do
+    def drop_block(join) do
       Repo.delete!(join)
       Repo.delete!(join.block)
     end
 
     # The source's next save makes the pending version.
-    defp source_saved(c) do
+    def source_saved(c) do
       {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
       Translations.get_pending_version(Article, c.target.id)
     end
 
-    defp open_version(conn, id, version) do
+    def open_version(conn, id, version) do
       view = open(conn, id)
       await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
       view
     end
 
-    defp assert_follows_source(c, version) do
+    def assert_follows_source(c, version) do
       assert Repo.get!(PendingVersion, version.id).status == :applied
       saved = load(c.target.id)
       assert block_ids(saved) == block_ids(load(c.source.id))
@@ -1283,7 +1160,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       end
     end
 
-    defp change_year(c, year) do
+    def change_year(c, year) do
       {:ok, _} = SyncTest.update_article(c.source.id, %{year: year}, c.current_user)
       Translations.get_pending_version(Article, c.target.id)
     end
@@ -1308,7 +1185,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     # A source with the setup's block and what `build` adds, and its
     # translation, translated.
-    defp pair(c, build) do
+    def pair(c, build) do
       slug = "kilde-#{System.unique_integer([:positive])}"
 
       {:ok, source} =
@@ -1395,24 +1272,22 @@ defmodule BrandoAdmin.TranslationFormTest do
   # (`Brando.EditSession.take_version/3`). The form decides at mount, at a
   # reconnect and after its own save, never on a parent update (#3760).
   describe "one pending version for the form and its block fields" do
-    @text Brando.EditSessionEditors.text_path()
-
-    defp held_version(view),
+    def held_version(view),
       do: view |> render() |> form_params("#article_form_form") |> get_in(["translation_review", "version_id"])
 
-    defp shown_year(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "year"])
-    defp shown_title(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "title"])
+    def shown_year(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "year"])
+    def shown_title(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "title"])
 
-    defp type_title(view, title) do
+    def type_title(view, title) do
       params = view |> render() |> form_params("#article_form_form") |> put_in(["article", "title"], title)
       view |> element("#article_form_form") |> render_change(Map.put(params, "_target", ["article", "title"]))
     end
 
-    defp waiting?(view), do: has_element?(view, "#translation-panel [data-translation-waiting]")
+    def waiting?(view), do: has_element?(view, "#translation-panel [data-translation-waiting]")
 
     # Save and continue editing: the form stays, and loads what the save
     # leaves pending.
-    defp save_and_stay(view) do
+    def save_and_stay(view) do
       view |> element("button", "Save and continue editing") |> render_click()
       assert_push_event(view, "b:submit", %{}, 2_000)
       view |> form("#article_form_form") |> render_submit()
@@ -1420,116 +1295,22 @@ defmodule BrandoAdmin.TranslationFormTest do
       view |> form("#article_form_form") |> render_submit()
     end
 
-    defp other_conn do
+    def other_conn do
       other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
       {other, log_in_user(Phoenix.ConnTest.build_conn(), other)}
     end
 
-    defp first_block_uid(c), do: hd(load(c.target.id).entry_blocks).block.uid
+    def first_block_uid(c), do: hd(load(c.target.id).entry_blocks).block.uid
 
-    defp stop_session(c) do
+    def stop_session(c) do
       if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")),
         do: GenServer.stop(pid, :normal)
     end
 
     # The source adds another block and changes the year again.
-    defp change_source_again(c, year) do
+    def change_source_again(c, year) do
       TranslationFixtures.add_block(c.source, c.module, c.current_user, "Tredje avsnitt", 2)
       change_year(c, year)
-    end
-
-    # 1. A presence update reads the newer version and leaves it waiting:
-    # the entry fields keep the version the block fields hold, and the
-    # editor's typing in both.
-    test "a newer version waits while the form holds unsaved block work", %{conn: conn} = c do
-      first = change_source(c)
-      view = open_version(conn, c.target.id, first)
-      uid = first_block_uid(c)
-      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
-      type_title(view, "Typed title")
-
-      second = change_source_again(c, 2030)
-      refute second.id == first.id
-
-      {other, other_conn} = other_conn()
-      _other = open(other_conn, c.target.id)
-      await_selector(view, "[data-presence-user-id='#{other.id}']")
-      await_selector(view, "#translation-panel [data-translation-waiting]")
-      # On main the update scheduled a load 100 ms later
-      # (`schedule_translation_apply/1`); what is asserted is that none comes.
-      Process.sleep(250)
-
-      assert held_version(view) == to_string(first.id)
-      assert {shown_year(view), shown_title(view)} == {"2024", "Typed title"}
-      assert Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph"
-
-      save_and_stay(view)
-
-      # the save wrote the version the form held, then the form loads the newer one
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
-      saved = load(c.target.id)
-      assert {saved.year, saved.title, hd(texts(saved))} == {2024, "Typed title", "Typed paragraph"}
-      refute waiting?(view)
-    end
-
-    # 2. The session ended while the editor was away: the reconnected form
-    # loads the version over the typing LiveView replayed, and the block
-    # fields take it whatever they hold (no `joined_with_work?`).
-    test "a reconnect after the session ended, with block typing replayed, saves the version's structure",
-         %{conn: conn} = c do
-      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
-      translate(c.target, ["First paragraph", "Second paragraph"])
-
-      [dropped, _second] = load(c.source.id).entry_blocks
-      drop_block(dropped)
-      TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt avsnitt", 2)
-      version = source_saved(c)
-
-      [_, %{block: %{uid: uid}}] = load(c.target.id).entry_blocks
-      view = open_version(conn, c.target.id, version)
-      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
-      html = render(view)
-      main = form_params(html, "#article_form_form")
-      block = form_params(html, "#entry_block_form-#{uid}")
-      ref = Brando.EditSession.ref(Article, c.target.id, "en")
-      session = Brando.EditSession.whereis(ref)
-      # what the BlockField hook keeps in sessionStorage: the roots it shows
-      # and their forms
-      {:ok, %{state: %{order: root_uids}}} = Brando.EditSession.fetch(session, :blocks)
-      forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
-      monitor = Process.monitor(session)
-      kill_live(view)
-      assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
-
-      view = open(conn, c.target.id)
-
-      # As it mounts, the BlockField hook sends the roots the new render
-      # lacks (the version's new block), before the form loads the version
-      # again (`maybeRecoverBlocks`); LiveView replays the forms.
-      current = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
-      missing = root_uids -- current
-      assert missing != []
-      refute has_element?(view, "input[name='translation_review[version_id]']")
-
-      view
-      |> with_target("[phx-hook='Brando.BlockField']")
-      |> render_hook("recover_blocks", %{
-        "rootUids" => root_uids,
-        "currentUids" => current,
-        "missingUids" => missing,
-        "forms" => Map.take(forms, Enum.map(missing, &"entry_block_form-#{&1}")),
-        "childOrder" => %{}
-      })
-
-      view |> element("#article_form_form") |> render_change(main)
-      view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
-
-      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-      await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
-      save(view)
-
-      saved = assert_follows_source(c, version)
-      assert texts(saved) == ["Typed paragraph", "Nytt avsnitt"]
     end
 
     # 3. The second editor's entry fields load the version the session's
@@ -1603,44 +1384,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert load(c.target.id).status == :published
     end
 
-    # 4. A reconnect within the grace period finds the session, which keeps
-    # the version its blocks are built on: the entry fields load it too.
-    test "a reconnect within the grace period after a second source save keeps the session's version",
-         %{conn: conn} = c do
-      put_test_env(Brando.EditSession, grace_period: 30_000)
-      on_exit(fn -> stop_session(c) end)
-
-      first = change_source(c)
-      view = open_version(conn, c.target.id, first)
-      uid = first_block_uid(c)
-      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
-      html = render(view)
-      main = form_params(html, "#article_form_form")
-      block = form_params(html, "#entry_block_form-#{uid}")
-      kill_live(view)
-
-      second = change_source_again(c, 2030)
-      refute second.id == first.id
-      assert Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
-
-      view = open(conn, c.target.id)
-      view |> element("#article_form_form") |> render_change(main)
-      view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
-      await_selector(view, "input[name='translation_review[version_id]'][value='#{first.id}']")
-      assert shown_year(view) == "2024"
-      assert Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph"
-      assert waiting?(view)
-
-      save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
-      saved = load(c.target.id)
-      assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
-      stop_session(c)
-    end
-
     defp caught_up?(view), do: has_element?(view, "#translation-panel [data-translation-caught-up]")
 
-    defp load_session_version(view),
+    def load_session_version(view),
       do: view |> element("#translation-panel [data-testid=translation-load-version]") |> render_click()
 
     # 5. One editor's save takes the newer version into the session: the
@@ -2173,47 +1919,6 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert held_version(other) == to_string(first.id)
     end
 
-    # Translate with AI reads the work of the version the form holds, and
-    # refuses while the database has a newer one: a form behind starts no
-    # run. Once its button loads the session's version, the run fills.
-    test "translate with AI started while behind starts after the button loads the version", %{conn: conn} = c do
-      Brando.AIStub.configure()
-
-      Brando.AIStub.reply(fn prompt ->
-        [json] = Regex.run(~r/\{"items":.*\}/s, prompt)
-        json |> Jason.decode!() |> Map.fetch!("items") |> Map.new(&{&1["n"], "EN " <> &1["source"]}) |> Jason.encode!()
-      end)
-
-      first = change_source(c)
-      view = open_version(conn, c.target.id, first)
-      {other_user, other_conn} = other_conn()
-      other = open_version(other_conn, c.target.id, first)
-      type_title(other, "Typed title")
-
-      change_source_again(c, 2030)
-      save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
-      await_selector(other, "#translation-panel [data-translation-behind]")
-
-      Brando.endpoint().subscribe("user:#{other_user.id}")
-      other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
-      render_async(other, 1_000)
-      refute has_element?(other, "#translation-panel [data-ai-status]")
-      refute has_element?(other, "#translation-panel [data-ai='filled']")
-      # it says to load the newer changes, not to save first: the save is refused
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: told}}, 2_000
-      refute told == Gettext.gettext(Brando.Gettext, "The source changed. Save the translation, then translate with AI.")
-
-      load_session_version(other)
-      third = Translations.get_pending_version(Article, c.target.id)
-      await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
-
-      other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
-      render_async(other, 5_000)
-      await_selector(other, "#translation-panel [data-ai='filled']", 3_000)
-      save(other)
-    end
-
     # 6. The second reverted attempt kept a flag no version consumed: a
     # version with only work items left it set, and the next version's
     # blocks were skipped while its entry fields loaded.
@@ -2271,23 +1976,6 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "#translation-panel [data-translation-waiting]")
       assert held_version(view) == to_string(first.id)
       assert shown_year(view) == "2024"
-    end
-
-    # 8. No block fields, no session: the form decides alone, at mount and
-    # after its save.
-    test "a form without block fields keeps its version across a presence update", %{conn: conn} = c do
-      first = change_year(c, 2024)
-      {view, _html} = live_form(conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
-      await_selector(view, "input[name='translation_review[version_id]'][value='#{first.id}']")
-
-      change_year(c, 2030)
-      {other, other_conn} = other_conn()
-      {_other, _} = live_form(other_conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
-      await_selector(view, "[data-presence-user-id='#{other.id}']")
-      await_selector(view, "#translation-panel [data-translation-waiting]")
-      Process.sleep(250)
-
-      assert held_version(view) == to_string(first.id)
     end
 
     # 9. Applying a translate proposal writes the translation outside the
@@ -2470,6 +2158,370 @@ defmodule BrandoAdmin.TranslationFormTest do
       refute waiting?(view)
     end
 
-    defp await(fun), do: Brando.EditSessionEditors.await(fun)
+    def await(fun), do: Brando.EditSessionEditors.await(fun)
+  end
+end
+
+defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
+  # The tests of TranslationFormTest that share the node's state. Not async:
+  # they set Page's translation mode, the edit session's grace period and
+  # Brando.AI in the application environment, a module's log level, write
+  # groups, which takes the authorization lock, or wait for another editor's
+  # presence, whose lookups outlive an async test's sandbox. One asserts what
+  # the form shows before its 100 ms translation apply (`send_update_after`),
+  # which a busy async run overshoots.
+  use Brando.LiveCase, async: false
+
+  import BrandoAdmin.TranslationFormTest,
+    only: [
+      assert_follows_source: 2,
+      await: 1,
+      drop_block: 1,
+      pair: 2,
+      source_saved: 1,
+      translate: 2,
+      load: 1,
+      texts: 1,
+      change_source: 1,
+      open: 2,
+      save: 1,
+      open_version: 3,
+      change_source_again: 2,
+      change_year: 2,
+      held_version: 1,
+      shown_title: 1,
+      other_conn: 0,
+      first_block_uid: 1,
+      stop_session: 1,
+      shown_year: 1,
+      waiting?: 1,
+      save_and_stay: 1,
+      type_title: 2,
+      load_session_version: 1
+    ]
+
+  alias Brando.Pages.Page
+  alias Brando.Repo
+  alias Brando.SyncTest
+  alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
+  alias Brando.Translations
+  alias Brando.Translations.PendingVersion
+
+  @text Brando.EditSessionEditors.text_path()
+
+  setup {BrandoAdmin.TranslationFormTest, :synchronized_article}
+
+  # The blocks the form can't show stay as they were, which the save may
+  # do; the forged year is neither the saved nor the pending one, and is
+  # the only thing refused.
+  test "a forged value it has no input for is still refused", %{conn: conn} = c do
+    version = change_source(c)
+    {view, _html} = live_form(conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+
+    Logger.put_module_level(BrandoAdmin.Components.Form, :warning)
+    on_exit(fn -> Logger.delete_module_level(BrandoAdmin.Components.Form) end)
+    params = %{"article" => %{"title" => "Title", "year" => "1999"}}
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+        view |> form("#article_form_form") |> render_submit(params)
+        assert_push_event(view, "b:submit", %{}, 2_000)
+        view |> form("#article_form_form") |> render_submit(params)
+        render(view)
+      end)
+
+    assert log =~ ~s(source-controlled content: ["year"])
+
+    saved = load(c.target.id)
+    assert saved.title == "Tittel"
+    assert saved.year == 2020
+  end
+
+  # The form opens an entry in the trash, so a translation there saves, its
+  # pending version with it.
+  test "a translation in the trash saves", %{conn: conn, current_user: user} do
+    put_test_env(Page, translatable: [mode: :synchronized])
+    source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+    {:ok, target} = Translations.create_target(Page, source.id, :en, user)
+    {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret"}, user)
+    version = Translations.get_pending_version(Page, target.id)
+    {:ok, _} = Brando.Pages.delete_page(target.id, user)
+
+    {view, _html} = live_form(conn, "/admin/pages/update/#{target.id}")
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+    view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 2_000)
+    view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
+    assert_redirect(view, 3_000)
+
+    {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: target.id}, with_deleted: true})
+    assert {saved.title, saved.deleted_at != nil} == {"About us", true}
+    assert Repo.get!(PendingVersion, version.id).status == :applied
+  end
+
+  # The trash gives a translation's URI a trash form, freeing it for another
+  # page. A pending version taken before the trash holds the live URI, one
+  # taken in the trash holds the trash form: the save takes the version's
+  # content and leaves the URI as the entry has it.
+  describe "a translation in the trash" do
+    setup %{current_user: user} do
+      put_test_env(Page, translatable: [mode: :synchronized, source_controlled_fields: [:css_classes]])
+      source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+      {:ok, target} = Translations.create_target(Page, source.id, :en, user)
+      {:ok, _} = Brando.Pages.update_page(source.id, %{title: "Om oss, endret", css_classes: "wide"}, user)
+      version = Translations.get_pending_version(Page, target.id)
+      {:ok, _} = Brando.Pages.delete_page(target.id, user)
+
+      %{target: Repo.get!(Page, target.id), version: version}
+    end
+
+    defp save_page(conn, id) do
+      {view, _html} = live_form(conn, "/admin/pages/update/#{id}")
+      await_selector(view, "input[name='translation_review[version_id]']")
+      view |> form("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:submit", %{}, 2_000)
+      view |> form("#page_form_form") |> render_submit()
+      assert_redirect(view, 3_000)
+
+      {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: id}, with_deleted: true})
+      saved
+    end
+
+    test "keeps its trash URI and takes the source's content", %{conn: conn, target: target, version: version} do
+      assert target.uri =~ "$$$"
+
+      saved = save_page(conn, target.id)
+
+      assert {saved.uri, saved.css_classes, saved.deleted_at != nil} == {target.uri, "wide", true}
+      assert Repo.get!(PendingVersion, version.id).status == :applied
+    end
+
+    test "restored, gets its URI back and keeps the source's content", c do
+      _ = save_page(c.conn, c.target.id)
+      {:ok, restored} = Brando.Authorization.Boundary.restore(c.current_user, Repo.get!(Page, c.target.id))
+      assert {restored.uri, restored.css_classes, restored.deleted_at} == {"om-oss", "wide", nil}
+
+      # The title's review is still open, in a version taken in the trash
+      assert Translations.get_pending_version(Page, c.target.id)
+
+      saved = save_page(c.conn, c.target.id)
+      assert {saved.uri, saved.css_classes, saved.deleted_at} == {"om-oss", "wide", nil}
+    end
+  end
+
+  # 4. A reconnect within the grace period finds the session, which keeps
+  # the version its blocks are built on: the entry fields load it too.
+  test "a reconnect within the grace period after a second source save keeps the session's version",
+       %{conn: conn} = c do
+    put_test_env(Brando.EditSession, grace_period: 30_000)
+    on_exit(fn -> stop_session(c) end)
+
+    first = change_source(c)
+    view = open_version(conn, c.target.id, first)
+    uid = first_block_uid(c)
+    Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+    html = render(view)
+    main = form_params(html, "#article_form_form")
+    block = form_params(html, "#entry_block_form-#{uid}")
+    kill_live(view)
+
+    second = change_source_again(c, 2030)
+    refute second.id == first.id
+    assert Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
+
+    view = open(conn, c.target.id)
+    view |> element("#article_form_form") |> render_change(main)
+    view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{first.id}']")
+    assert shown_year(view) == "2024"
+    assert Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph"
+    assert waiting?(view)
+
+    save_and_stay(view)
+    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    saved = load(c.target.id)
+    assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
+    stop_session(c)
+  end
+
+  # Translate with AI reads the work of the version the form holds, and
+  # refuses while the database has a newer one: a form behind starts no
+  # run. Once its button loads the session's version, the run fills.
+  test "translate with AI started while behind starts after the button loads the version", %{conn: conn} = c do
+    Brando.AIStub.configure()
+
+    Brando.AIStub.reply(fn prompt ->
+      [json] = Regex.run(~r/\{"items":.*\}/s, prompt)
+      json |> Jason.decode!() |> Map.fetch!("items") |> Map.new(&{&1["n"], "EN " <> &1["source"]}) |> Jason.encode!()
+    end)
+
+    first = change_source(c)
+    view = open_version(conn, c.target.id, first)
+    {other_user, other_conn} = other_conn()
+    other = open_version(other_conn, c.target.id, first)
+    type_title(other, "Typed title")
+
+    change_source_again(c, 2030)
+    save_and_stay(view)
+    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    await_selector(other, "#translation-panel [data-translation-behind]")
+
+    Brando.endpoint().subscribe("user:#{other_user.id}")
+    other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
+    render_async(other, 1_000)
+    refute has_element?(other, "#translation-panel [data-ai-status]")
+    refute has_element?(other, "#translation-panel [data-ai='filled']")
+    # it says to load the newer changes, not to save first: the save is refused
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: told}}, 2_000
+    refute told == Gettext.gettext(Brando.Gettext, "The source changed. Save the translation, then translate with AI.")
+
+    load_session_version(other)
+    third = Translations.get_pending_version(Article, c.target.id)
+    await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
+
+    other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
+    render_async(other, 5_000)
+    await_selector(other, "#translation-panel [data-ai='filled']", 3_000)
+    save(other)
+  end
+
+  test "creating a translation needs permission to create entries", %{current_user: user} = c do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    alias Brando.Authorization.{Catalog, Groups, Scope}
+    editor = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
+    scope = Scope.standalone(user)
+
+    {:ok, group} =
+      Groups.create(scope, %{name: "Article editors"}, [
+        Catalog.get(:access, :backend).key,
+        Catalog.get(:read, Article).key,
+        Catalog.get(:update, Article).key
+      ])
+
+    {:ok, :ok} = Groups.add_member(scope, group.id, editor.id)
+    {:ok, entry} = SyncTest.create_article(%{title: "Alene", slug: "alene", language: "no", status: "draft"}, user)
+
+    view = open(log_in_user(build_conn(), editor), entry.id)
+    refute has_element?(view, ".translation-create")
+
+    # A forged event is refused as well.
+    [cid] = view |> render() |> Floki.parse_document!() |> Floki.attribute("#article_title", "phx-target")
+    view |> with_target("[data-phx-component='#{cid}']") |> render_click("create_translation", %{"language" => "en"})
+    assert Translations.get_member(Article, entry.id) == nil
+    _ = c
+  end
+
+  # 1. A presence update reads the newer version and leaves it waiting:
+  # the entry fields keep the version the block fields hold, and the
+  # editor's typing in both.
+  test "a newer version waits while the form holds unsaved block work", %{conn: conn} = c do
+    first = change_source(c)
+    view = open_version(conn, c.target.id, first)
+    uid = first_block_uid(c)
+    Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+    type_title(view, "Typed title")
+
+    second = change_source_again(c, 2030)
+    refute second.id == first.id
+
+    {other, other_conn} = other_conn()
+    _other = open(other_conn, c.target.id)
+    await_selector(view, "[data-presence-user-id='#{other.id}']")
+    await_selector(view, "#translation-panel [data-translation-waiting]")
+    # On main the update scheduled a load 100 ms later
+    # (`schedule_translation_apply/1`); what is asserted is that none comes.
+    Process.sleep(250)
+
+    assert held_version(view) == to_string(first.id)
+    assert {shown_year(view), shown_title(view)} == {"2024", "Typed title"}
+    assert Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph"
+
+    save_and_stay(view)
+
+    # the save wrote the version the form held, then the form loads the newer one
+    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    saved = load(c.target.id)
+    assert {saved.year, saved.title, hd(texts(saved))} == {2024, "Typed title", "Typed paragraph"}
+    refute waiting?(view)
+  end
+
+  # 8. No block fields, no session: the form decides alone, at mount and
+  # after its save.
+  test "a form without block fields keeps its version across a presence update", %{conn: conn} = c do
+    first = change_year(c, 2024)
+    {view, _html} = live_form(conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{first.id}']")
+
+    change_year(c, 2030)
+    {other, other_conn} = other_conn()
+    {_other, _} = live_form(other_conn, "/admin/articles/update/#{c.target.id}/no-blocks", "article_form")
+    await_selector(view, "[data-presence-user-id='#{other.id}']")
+    await_selector(view, "#translation-panel [data-translation-waiting]")
+    Process.sleep(250)
+
+    assert held_version(view) == to_string(first.id)
+  end
+
+  # 2. The session ended while the editor was away: the reconnected form
+  # loads the version over the typing LiveView replayed, and the block
+  # fields take it whatever they hold (no `joined_with_work?`).
+  test "a reconnect after the session ended, with block typing replayed, saves the version's structure",
+       %{conn: conn} = c do
+    c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+    translate(c.target, ["First paragraph", "Second paragraph"])
+
+    [dropped, _second] = load(c.source.id).entry_blocks
+    drop_block(dropped)
+    TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt avsnitt", 2)
+    version = source_saved(c)
+
+    [_, %{block: %{uid: uid}}] = load(c.target.id).entry_blocks
+    view = open_version(conn, c.target.id, version)
+    Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+    html = render(view)
+    main = form_params(html, "#article_form_form")
+    block = form_params(html, "#entry_block_form-#{uid}")
+    ref = Brando.EditSession.ref(Article, c.target.id, "en")
+    session = Brando.EditSession.whereis(ref)
+    # what the BlockField hook keeps in sessionStorage: the roots it shows
+    # and their forms
+    {:ok, %{state: %{order: root_uids}}} = Brando.EditSession.fetch(session, :blocks)
+    forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
+    monitor = Process.monitor(session)
+    kill_live(view)
+    assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
+
+    view = open(conn, c.target.id)
+
+    # As it mounts, the BlockField hook sends the roots the new render
+    # lacks (the version's new block), before the form loads the version
+    # again (`maybeRecoverBlocks`); LiveView replays the forms.
+    current = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
+    missing = root_uids -- current
+    assert missing != []
+    refute has_element?(view, "input[name='translation_review[version_id]']")
+
+    view
+    |> with_target("[phx-hook='Brando.BlockField']")
+    |> render_hook("recover_blocks", %{
+      "rootUids" => root_uids,
+      "currentUids" => current,
+      "missingUids" => missing,
+      "forms" => Map.take(forms, Enum.map(missing, &"entry_block_form-#{&1}")),
+      "childOrder" => %{}
+    })
+
+    view |> element("#article_form_form") |> render_change(main)
+    view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
+
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+    await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
+    save(view)
+
+    saved = assert_follows_source(c, version)
+    assert texts(saved) == ["Typed paragraph", "Nytt avsnitt"]
   end
 end

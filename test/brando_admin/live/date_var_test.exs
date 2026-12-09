@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.DateVarTest do
   # A block's `date` variable is edited with the date input, and saves the
   # date it is given as an ISO 8601 date.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
 

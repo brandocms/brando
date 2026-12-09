@@ -8,7 +8,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
   # B is in a quote's input when A saves: the quotes A ships, and A's save
   # itself, wait until B leaves them (`held_remote`). Until then B's rows
   # stay where B's browser draws them, so B's typing goes into B's rows.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
 

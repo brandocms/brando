@@ -1,4 +1,6 @@
 defmodule BrandoAdmin.WorkTest do
+  # Not async: a test sets the global Logger level, and the tests send Oban job
+  # telemetry, which Work's handler takes from every job
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

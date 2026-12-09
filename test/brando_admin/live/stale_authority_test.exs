@@ -2,7 +2,9 @@ defmodule BrandoAdmin.StaleAuthorityTest do
   # Authority is read when it is used, not when a view mounted: a demoted
   # account, a revoked site or a lost read grant takes effect on an open view's
   # next action, and an unrelated change disturbs nobody.
-  use Brando.LiveCase
+  # Not async: it registers sites with fixed keys, clears the tenant cache and
+  # the site key, which are the node's, and compiles module code
+  use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]
 

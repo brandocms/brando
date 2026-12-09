@@ -4,7 +4,8 @@ defmodule BrandoAdmin.PermalinkLiveTest do
   # the prompt, the save that follows and the SEO settings are server-rendered.
   # permalink_test.exs covers the handlers' redirect bookkeeping; this mounts
   # the real form. Escape and focus in the prompt stay in the spec.
-  use Brando.LiveCase
+  # Not async: it rebuilds the SEO cache, which is the node's
+  use Brando.LiveCase, async: false
 
   alias Brando.Pages.Page
 

@@ -6,7 +6,7 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
   reads the status), and what was saved held no image. The block now keeps
   the image's id.
   """
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Content.Block
   alias Brando.Content.Ref

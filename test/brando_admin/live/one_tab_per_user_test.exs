@@ -1,7 +1,10 @@
 defmodule BrandoAdmin.OneTabPerUserTest do
   # One editor, two tabs on one entry, through real LiveViews: one tab edits
   # at a time (`BrandoAdmin.LiveView.Form.Tabs`).
-  use Brando.LiveCase, async: true
+  #
+  # In the group: its setup inserts the page "om-oss", as other async
+  # modules' do, and two tests that insert it at once wait on each other.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, await: 2]
 
