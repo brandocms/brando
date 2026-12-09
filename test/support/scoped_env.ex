@@ -25,7 +25,20 @@ defmodule Brando.Test.ScopedEnv do
   # every test at once, so a module that sets one stays synchronous. The
   # module names are atoms, not aliases: an alias here would make this module
   # depend on Brando.AI at compile time, and Brando.RuntimeConfig on this one.
-  @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"]
+  @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"] ++
+          [
+            # Video providers, images and files
+            :default_video_upload_strategy,
+            :"Elixir.Brando.Videos",
+            :"Elixir.Brando.Videos.Uploaders.Bunny",
+            :"Elixir.Brando.Videos.Uploaders.Cloudflare",
+            :"Elixir.Brando.Videos.Uploaders.Mux",
+            :"Elixir.Brando.Videos.Uploaders.Vimeo",
+            :"Elixir.Brando.OEmbed",
+            :"Elixir.Brando.Images",
+            :"Elixir.Brando.Files",
+            :cdn_client
+          ]
 
   @doc "The keys `put/2` takes."
   @spec keys() :: [atom()]
