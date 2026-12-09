@@ -27,6 +27,23 @@ defmodule Brando.RuntimeConfig do
   end
 
   @doc """
+  Gets the configuration for `key` under the `:brando` application, or
+  `default` when the key is absent, as `Application.get_env/3`: a key set to
+  `nil` or `false` returns that value.
+  """
+  @spec get_or(term(), term()) :: term()
+  if Application.compile_env(:brando, :scoped_test_env, false) do
+    def get_or(key, default) do
+      case Brando.Test.ScopedEnv.fetch(key) do
+        {:ok, value} -> value
+        :error -> Application.get_env(:brando, key, default)
+      end
+    end
+  else
+    def get_or(key, default), do: Application.get_env(:brando, key, default)
+  end
+
+  @doc """
   Where videos upload when a config doesn't choose: the site's
   `default_video_upload_strategy`, else `:none`. Uploads are opt-in.
   """
