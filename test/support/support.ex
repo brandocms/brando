@@ -175,18 +175,57 @@ defmodule Brando.Test.Support do
   is read by whichever test runs next. Call it in `setup`, before the test
   writes: `preserve_cache([:identity, :seo])`. The `TestCacheRestore` Credo
   check accepts it as the restore.
+
+  A test with a sandbox has its own copy of the site caches (identity, SEO,
+  globals, navigation, palettes; `Brando.Test.ScopedEnv.own_cache/0`), which
+  goes when it ends: their keys are restored in that copy, never in the
+  node's.
   """
   def preserve_cache(keys) do
-    for key <- List.wrap(keys) do
-      cached = Cache.get(key)
-      ExUnit.Callbacks.on_exit(fn -> restore_cache(key, cached) end)
-    end
+    test = self()
+    Enum.each(List.wrap(keys), &preserve_cache_key(test, &1))
+  end
 
-    :ok
+  defp preserve_cache_key(test, key) do
+    cached = Cache.get(key)
+    ExUnit.Callbacks.on_exit(fn -> as_caller_of(test, fn -> restore_cache(key, cached) end) end)
+  end
+
+  # `on_exit` runs outside the test's `$callers`. A test that owns a copy of
+  # the site caches (`Brando.Test.ScopedEnv.own_cache/0`) restores that copy,
+  # which goes when it ends, and never the node's from it.
+  defp as_caller_of(test, fun) do
+    callers = Process.get(:"$callers")
+    Process.put(:"$callers", [test | callers || []])
+
+    try do
+      fun.()
+    after
+      if callers, do: Process.put(:"$callers", callers), else: Process.delete(:"$callers")
+    end
   end
 
   defp restore_cache(key, nil), do: Cache.del(key)
   defp restore_cache(key, cached), do: Cache.put(key, cached, :infinite)
+
+  @doc """
+  Puts `value` in the test's own copy of the site cache `key` (`:identity`,
+  `:seo`, `:globals`, `:navigation`, `:palettes` or `:palettes_css`), under
+  the current tenant prefix, as a fixture a request or render reads instead
+  of the database. The copy goes when the test ends
+  (`Brando.Test.ScopedEnv.own_cache/0`); a test without one, or another
+  key, which the node keeps, raises.
+  """
+  def put_site_cache(key, value) do
+    if key not in ~w(identity seo globals navigation palettes palettes_css)a,
+      do: raise(ArgumentError, "put_site_cache/2 takes a site cache's key, got: #{inspect(key)}")
+
+    if Brando.Test.ScopedEnv.cache_owner() == nil,
+      do: raise(ArgumentError, "put_site_cache/2 needs a test that owns its caches (Brando.ConnCase)")
+
+    {:ok, true} = Cache.put(key, value, :infinite)
+    :ok
+  end
 
   @doc """
   Puts the query cache entries of `schemas` (lists and single entries, under

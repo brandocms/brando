@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando253AddContentDefinitionDropsTest do
   # Runs the upgrade template inside the sandbox transaction, with the table
   # dropped first; Postgres DDL is transactional, so everything is undone.
+  # Not async: its DDL locks public.content_definition_drops until the test ends, so tests beside it
+  # that use the table would wait
   use ExUnit.Case
   use Brando.ConnCase
 

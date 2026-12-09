@@ -2,7 +2,8 @@ defmodule Brando.SSG.ContentChangesTest do
   # Marks are written after the commit, by a separate process for a
   # transaction begun on the repo itself, and told on the build topic
   # Not async: sets :endpoint_module, :environment_schema_cloner, :media_path, :site_key and 4 more
-  # for the node; creates tenant schemas; writes the shared and tenant caches
+  # for the node; creates tenant schemas; writes the shared and tenant caches; one test holds
+  # public.ssg_content_changes in EXCLUSIVE MODE on a connection of its own
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

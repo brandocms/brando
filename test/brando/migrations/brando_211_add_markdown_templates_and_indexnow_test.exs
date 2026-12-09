@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando211AddMarkdownTemplatesAndIndexnowTest do
   # Runs the upgrade template inside the sandbox transaction against tables
   # rolled back to before it; Postgres DDL is transactional, so everything
   # is undone afterwards.
+  # Not async: its DDL locks public.content_modules and public.sites_indexnow until the test ends,
+  # so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

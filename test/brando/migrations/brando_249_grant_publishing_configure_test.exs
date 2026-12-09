@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando249GrantPublishingConfigureTest do
   # Runs the upgrade template inside the sandbox transaction, over groups
   # granted before building, deploying and scheduling stopped including
   # configuring publishing (#3985).
+  # Not async: clears the node's tenant cache (Brando.Tenant.Cache.clear/0), which the
+  # tests beside it read
   use Brando.ConnCase
 
   import Brando.MigrationTemplates

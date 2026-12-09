@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando234TranslateVarInstructionsTest do
   # Runs the upgrade template inside the sandbox transaction, with the column
   # turned back into text first; Postgres DDL is transactional, so everything
   # is undone.
+  # Not async: its DDL locks public.content_vars until the test ends, so tests beside it that use
+  # the table would wait
   use ExUnit.Case
   use Brando.ConnCase
 

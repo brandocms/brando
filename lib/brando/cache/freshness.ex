@@ -30,7 +30,6 @@ defmodule Brando.Cache.Freshness do
   # node that runs the job refreshes the input whatever it has heard.
 
   alias Brando.Repo
-  alias Brando.Tenant
 
   @cache_module Application.compile_env(:brando, :cache_module, Cachex)
   @key {__MODULE__, :tokens}
@@ -114,7 +113,7 @@ defmodule Brando.Cache.Freshness do
 
     tokens =
       latest
-      |> Map.merge(Map.get(pending, Tenant.cache_key(@key), %{}))
+      |> Map.merge(Map.get(pending, site_key(), %{}))
       |> Map.merge(Map.get(pending, @registry_key, %{}))
       |> Map.to_list()
 
@@ -201,7 +200,7 @@ defmodule Brando.Cache.Freshness do
 
   defp sources, do: Enum.map(@render_schemas, & &1.__schema__(:source))
 
-  defp tokens, do: Map.merge(read(Tenant.cache_key(@key)), read(@registry_key))
+  defp tokens, do: Map.merge(read(site_key()), read(@registry_key))
 
   defp read(key) do
     case @cache_module.get(:cache, key) do
@@ -210,9 +209,12 @@ defmodule Brando.Cache.Freshness do
     end
   end
 
-  # The registry is cached once for the node, the other inputs per site
+  # The registry is cached once for the node, the other inputs per site, as
+  # the site caches are (`Brando.Cache.SiteKey`)
   defp store_key(:registry), do: @registry_key
-  defp store_key(_input), do: Tenant.cache_key(@key)
+  defp store_key(_input), do: site_key()
+
+  defp site_key, do: Brando.Cache.SiteKey.of(@key)
 
   defp update(site, fun), do: @cache_module.get_and_update(:cache, site, &fun.(&1 || %{}))
 end

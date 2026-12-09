@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando205AddPasskeysAndSessionDetailsTest do
   # Runs the upgrade template inside the sandbox transaction against a schema
   # rolled back to before it; Postgres DDL is transactional, so everything is
   # undone afterwards.
+  # Not async: its DDL locks public.users_passkeys and public.users_tokens until the test ends, so
+  # tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

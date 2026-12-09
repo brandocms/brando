@@ -9,6 +9,8 @@ defmodule Brando.Cache.ClearContentTest do
   # Synchronous: it rebuilds the site caches and empties the query cache.
   use Brando.ConnCase, async: false
 
+  import Cachex.Spec, only: [entry: 1]
+
   alias Brando.Cache
   alias Brando.Cache.Freshness
   alias Brando.Cache.Query, as: QueryCache
@@ -17,6 +19,7 @@ defmodule Brando.Cache.ClearContentTest do
   alias Brando.Content.SharedLibrary
   alias Brando.{Factory, Repo}
   alias Brando.Pages.{Fragment, Page}
+  alias Brando.Test.ScopedEnv
 
   @other_node "another-node"
   @tokens {Brando.Cache.Freshness, :tokens}
@@ -411,10 +414,36 @@ defmodule Brando.Cache.ClearContentTest do
   end
 
   # Started again before `preserve_cache/1` puts the site caches back: on_exit
-  # callbacks run last-first
-  defp stop_child(id) do
+  # callbacks run last-first. The main cache comes back with what it held:
+  # the node's copy of the site caches among it, which `preserve_cache/1`
+  # does not restore (it restores the test's own copy). Left empty, the next
+  # test without a sandbox fails to fill it.
+  defp stop_child(:main_cache = id) do
+    node_copy = node_entries()
+    on_exit(fn -> assert node_entries() == node_copy end)
+    {:ok, entries} = Cachex.export(:cache)
+    on_exit(fn -> {:ok, _} = Cachex.import(:cache, entries) end)
+    terminate_child(id)
+  end
+
+  defp stop_child(id), do: terminate_child(id)
+
+  defp terminate_child(id) do
     :ok = Supervisor.terminate_child(Brando.Supervisor, id)
     on_exit(fn -> {:ok, _} = Supervisor.restart_child(Brando.Supervisor, id) end)
+  end
+
+  # What the main cache keeps outside every test's own copy: the entries that
+  # never expire, the site caches among them. One with a time to live can run
+  # out between the two reads, and an import leaves out what has run out.
+  defp node_entries do
+    {:ok, entries} = Cachex.export(:cache)
+
+    Enum.sort(
+      for entry(key: key, value: value, expiration: nil) <- entries,
+          not match?({ScopedEnv, _, _}, key),
+          do: {key, value}
+    )
   end
 
   # Every gathered refresh this node has sent so far

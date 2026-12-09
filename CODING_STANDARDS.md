@@ -24,7 +24,12 @@ sandbox, so a leak shows up as another test failing, by suite order.
   `Cachex.clear`, `Brando.Cache.put`, `Brando.Cache.SEO.set()` and the like.
   It cannot see a context function that refreshes a cache (`update_identity`,
   `update_seo`, `create_global_set`), so check those by hand: a test that
-  calls one needs the restore too.
+  calls one needs the restore too. A test with a sandbox has its own copy of
+  the site caches (identity, SEO, globals, navigation, palettes;
+  `Brando.Test.ScopedEnv.own_cache/0`), removed when it ends: what it writes
+  there reaches no other test, and `preserve_cache/1` restores that copy, not
+  the node's. Put a site cache fixture with `put_site_cache/2`, not with
+  `Cachex` under a key of your own.
 - **An unshared sandbox.** Start the owner with `Sandbox.start_owner!/1` and
   `Sandbox.allow/3` the processes that need it; in shared mode a process left
   over from an earlier test can take the connection and lock rows (#3119).
@@ -60,17 +65,18 @@ takes as long as its longest chain of synchronous modules. A new module is
 - **Application env other than the keys of `Brando.Test.ScopedEnv.keys/0`.**
   `put_test_env/2` sets those for the test and the Tasks, LiveViews and
   channels it starts; every other key, and one of those with `global: true`
-  for a GenServer to see, is global. A key joins the list only when every
-  read of it in `lib/` goes through `Brando.config/1` or
-  `Brando.RuntimeConfig.get_or/2`, at runtime, and no process outside the
-  test's `$callers` keeps or reads it on the paths the tests run. So are
-  helpers that save and restore it (`AnalyticsStub.configure/1`): two at
-  once restore each other's values. `MCPHelpers.setup_fetcher/0` sets
-  `Brando.MCP` per test, but resets the node's MCP rate limits.
-- **A singleton cache refreshed from the sandbox**: identity, SEO, global
-  sets, palettes, navigation (`Sites.update_identity/2`,
-  `create_global_set/2`, and the admin forms that save them). The query
-  cache is not one: each test reads only its own entries.
+  for a GenServer to see, is global. So are helpers that save and restore
+  it (`AnalyticsStub.configure/1`): two at once restore each other's values.
+  `MCPHelpers.setup_fetcher/0` sets `Brando.MCP` per test, but resets the
+  node's MCP rate limits. A key joins the list only when every read of it in
+  `lib/` goes through `Brando.config/1` or `Brando.RuntimeConfig.get_or/2`,
+  at runtime, and no process outside the test's `$callers` keeps or reads it
+  on the paths the tests run.
+- **The seeded identity and SEO rows**: every sandbox updates the same row
+  (`Sites.update_identity/3`, `update_seo/3`, and the admin forms that save
+  them), so two tests that update one at once wait on its lock, or deadlock.
+  The caches built from them are not shared: each test with a sandbox reads
+  only its own copy of the site caches and its own query cache entries.
 - **DDL or `LOCK TABLE`**: migration tests, `MigrationTemplates`,
   `BlockAudit`, the definition importer. A lock taken in the sandbox lasts
   until the test ends, and blocks every test that writes the table.

@@ -2,7 +2,7 @@ defmodule Brando.Sites.GetLinkTest do
   # Not async: it writes the node's identity cache
   use Brando.ConnCase, async: false
 
-  import Brando.Test.Support, only: [preserve_cache: 1, put_test_env: 2]
+  import Brando.Test.Support, only: [preserve_cache: 1, put_site_cache: 2, put_test_env: 2]
 
   alias Brando.Sites
   alias Brando.Sites.Identity
@@ -55,20 +55,13 @@ defmodule Brando.Sites.GetLinkTest do
     end
 
     test "reads the current site's identity" do
-      key = {:tenant, @prefix, :identity}
-      cached = Cachex.get!(:cache, key)
-
-      on_exit(fn ->
-        if cached, do: Cachex.put!(:cache, key, cached), else: Cachex.del!(:cache, key)
-      end)
-
-      Cachex.put!(:cache, key, %{
-        "en" => %Identity{links: [%Link{name: "Instagram", url: "https://instagram.com/acme"}]}
-      })
-
       put_test_env(:tenancy_mode, :multi)
       Tenant.put_prefix(@prefix)
       on_exit(fn -> Tenant.put_prefix(nil) end)
+
+      put_site_cache(:identity, %{
+        "en" => %Identity{links: [%Link{name: "Instagram", url: "https://instagram.com/acme"}]}
+      })
 
       assert Sites.get_link("en", "instagram") == "https://instagram.com/acme"
       assert Sites.get_link("no", "instagram") == ""

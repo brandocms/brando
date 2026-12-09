@@ -2,7 +2,7 @@ defmodule BrandoWeb.FallbackControllerTest do
   # Not async: it sets :use_default_errors.
   use Brando.ConnCase, async: false
 
-  import Brando.Test.Support, only: [put_test_env: 2]
+  import Brando.Test.Support, only: [put_site_cache: 2, put_test_env: 2]
   import ExUnit.CaptureLog, only: [capture_log: 1]
 
   alias Brando.Factory
@@ -80,17 +80,6 @@ defmodule BrandoWeb.FallbackControllerTest do
     for table <- ~w(pages pages_alternates content_vars pages_fragments sites_seos sites_identities) do
       BrandoIntegration.Repo.query!(~s{CREATE TABLE "#{prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)})
     end
-
-    # The site's error page caches its SEO and identity under its prefix
-    cached = for key <- [:seo, :identity], into: %{}, do: {key, Cachex.get!(:cache, {:tenant, prefix, key})}
-
-    on_exit(fn ->
-      for {key, value} <- cached do
-        if value,
-          do: Cachex.put(:cache, {:tenant, prefix, key}, value),
-          else: Cachex.del(:cache, {:tenant, prefix, key})
-      end
-    end)
 
     Brando.Tenant.put_prefix(prefix)
 
@@ -179,16 +168,8 @@ defmodule BrandoWeb.FallbackControllerTest do
 
     # The site's redirects, as its SEO cache holds them: the site has no schema
     seo = %Brando.Sites.SEO{redirects: [%Brando.Sites.Redirect{from: "/articles/gone", to: "/", code: 410}]}
-    cached = Cachex.get!(:cache, {:tenant, prefix, :seo})
-    Cachex.put(:cache, {:tenant, prefix, :seo}, %{"en" => seo})
-
-    on_exit(fn ->
-      if cached,
-        do: Cachex.put(:cache, {:tenant, prefix, :seo}, cached),
-        else: Cachex.del(:cache, {:tenant, prefix, :seo})
-
-      Brando.Tenant.put_prefix(nil)
-    end)
+    put_site_cache(:seo, %{"en" => seo})
+    on_exit(fn -> Brando.Tenant.put_prefix(nil) end)
 
     conn =
       build_conn(:get, "/articles/missing")
@@ -250,9 +231,7 @@ defmodule BrandoWeb.FallbackControllerTest do
       ]
     }
 
-    cached = Cachex.get!(:cache, :seo)
-    Cachex.put(:cache, :seo, %{"en" => seo})
-    on_exit(fn -> if cached, do: Cachex.put(:cache, :seo, cached), else: Cachex.del(:cache, :seo) end)
+    put_site_cache(:seo, %{"en" => seo})
 
     request = fn path, build? ->
       conn = build_conn(:get, path)

@@ -5,7 +5,7 @@ defmodule Brando.Content.DefinitionsReleaseStatusEnvironmentsTest do
   # "from another node" is a message that carries another node's origin.
   # Not async: sets Definitions, :environment_schema_cloner, :media_path, :sites_path and 3 more for
   # the node; creates tenant schemas; writes the shared and tenant caches; sets an authorization or
-  # tenancy mode for the node
+  # tenancy mode for the node; its release applies lock the content tables until the test ends
   use Brando.ConnCase, async: false
 
   alias Brando.CacheSync
