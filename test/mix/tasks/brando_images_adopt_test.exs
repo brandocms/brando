@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Images.AdoptTest do
+  # Not async: sets Mix.shell/1, and creates the schema tenant_adopttask_preview by a fixed name
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

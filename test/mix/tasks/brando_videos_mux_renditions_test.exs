@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Videos.MuxRenditionsTest do
+  # Not async: sets Mix.shell/1
   use ExUnit.Case, async: false
 
   alias Mix.Tasks.Brando.Videos.MuxRenditions

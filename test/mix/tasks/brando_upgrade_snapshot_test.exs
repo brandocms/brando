@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Upgrade.SnapshotTest do
+  # Not async: one test sets Mix.shell/1
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

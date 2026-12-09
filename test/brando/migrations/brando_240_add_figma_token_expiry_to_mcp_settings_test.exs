@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.AddFigmaTokenExpiryToMCPSettingsTest do
+  # Not async: its DDL locks public.mcp_settings until the test ends, so tests beside it that use
+  # the table would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates, only: [down: 2, query!: 1, rows: 2, up: 1]

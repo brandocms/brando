@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Migrations.CheckTest do
+  # Not async: sets Mix.shell/1 and the :priv of the Repo configuration, which every test reads
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -6,6 +6,7 @@ defmodule BrandoAdmin.Components.Form.ErrorDisplayTest do
   reddens with nothing to explain it, or the message never appears at all — so
   both halves are pinned here.
   """
+  # Not async: refutes a warning in the captured log, which also takes in what tests beside it log
   use ExUnit.Case, async: false
 
   import Ecto.Changeset, only: [cast: 3, add_error: 3, add_error: 4]

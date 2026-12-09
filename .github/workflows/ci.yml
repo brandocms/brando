@@ -520,6 +520,13 @@ jobs:
         if: needs.reuse.outputs.reused != 'true'
         run: mix xref graph --format cycles --label compile-connected --fail-above 0
 
+      # Synchronous test modules run one at a time, after the async ones
+      - name: Reject synchronous test modules that do not say why
+        if: needs.reuse.outputs.reused != 'true'
+        run: |
+          elixir .github/scripts/check_sync_test_reasons.exs
+          bash test/scripts/check_sync_test_reasons_test.sh
+
       # `--check-up-to-date` only compares the POT files, so extract and merge
       # for real and require a clean tree: every string in the code is in the
       # POT and PO files, and no message whose call was removed is left over.

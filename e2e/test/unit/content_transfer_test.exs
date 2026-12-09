@@ -1,4 +1,5 @@
 defmodule E2eProject.ContentTransferTest do
+  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
   use E2eProject.DataCase, async: false
   alias Brando.{Content, Repo}
   alias Brando.Content.Transfer

@@ -30,6 +30,7 @@ defmodule Mix.Tasks.Brando.UpgradeDatabaseTest.Outcome do
 end
 
 defmodule Mix.Tasks.Brando.Upgrade.DatabaseTest do
+  # Not async: sets Mix.shell/1
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

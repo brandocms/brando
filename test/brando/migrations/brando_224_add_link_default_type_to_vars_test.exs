@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.AddLinkDefaultTypeToVarsTest do
+  # Not async: the template alters content_vars, which locks public.content_vars until the test
+  # ends, so tests beside it that use the table would wait
   use Brando.ConnCase
 
   alias Brando.Content.Var

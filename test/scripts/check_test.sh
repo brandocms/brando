@@ -19,6 +19,9 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 printf '#!/bin/sh\necho "$*" >>"$MIX_CALLS"\n' >"$tmp/bin/mix"
 chmod +x "$tmp/bin/mix"
+# The gates run with elixir name their script, which the stub notes as a gate.
+printf '#!/bin/sh\necho "$1" >>"$GATE_CALLS"\n' >"$tmp/bin/elixir"
+chmod +x "$tmp/bin/elixir"
 
 git_q() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main "$@"; }
 
@@ -159,18 +162,19 @@ expect "runs the Elixir gates once deps/ has every package" 0 "check: all gates 
 
 # Tooling gates run when the branch or working tree changes a file they
 # exercise.
-all_tooling="ci_wait merge_queue_reuse changelog release_version queue hook_env check git_helpers e2e_needed gated_suites_needed"
+all_tooling="ci_wait merge_queue_reuse changelog release_version queue hook_env check git_helpers e2e_needed gated_suites_needed check_sync_test_reasons"
 scenario lib-only
 change lib/a.ex
 deps alpha beta
 expect "a lib/ change skips the tooling gates" 0 \
   "check: ci-wait flake matching       skipped (no tooling changes)" ran --fast
 expect_tooling "  … and runs none of them"
-if gate_ran scripts/changelog && gate_ran scripts/release-version && gate_ran .github/scripts/check_css_colors.sh; then
-  echo "ok     … but still the changelog, release version and CSS gates"
+if gate_ran scripts/changelog && gate_ran scripts/release-version && gate_ran .github/scripts/check_css_colors.sh &&
+  gate_ran .github/scripts/check_sync_test_reasons.exs; then
+  echo "ok     … but still the changelog, release version, CSS and synchronous test gates"
 else
   failures=$((failures + 1))
-  echo "FAIL   … but still the changelog, release version and CSS gates"
+  echo "FAIL   … but still the changelog, release version, CSS and synchronous test gates"
   sed 's/^/     | /' "$tmp/gate_calls" 2>/dev/null
 fi
 
