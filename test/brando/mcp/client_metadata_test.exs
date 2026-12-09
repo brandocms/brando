@@ -41,9 +41,7 @@ defmodule Brando.MCP.ClientMetadataTest do
     refute ClientMetadata.valid_client_id?("https://#{own}/media/client.json")
     assert ClientMetadata.valid_client_id?("https://client.example:443/oauth/client.json")
 
-    original = Application.get_env(:brando, :media_url)
-    Application.put_env(:brando, :media_url, "https://media.example.com/media")
-    on_exit(fn -> Application.put_env(:brando, :media_url, original) end)
+    put_test_env(:media_url, "https://media.example.com/media")
     refute ClientMetadata.valid_client_id?("https://media.example.com/media/client.json")
   end
 
