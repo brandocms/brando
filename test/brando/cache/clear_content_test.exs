@@ -433,10 +433,17 @@ defmodule Brando.Cache.ClearContentTest do
     on_exit(fn -> {:ok, _} = Supervisor.restart_child(Brando.Supervisor, id) end)
   end
 
-  # What the main cache holds outside every test's own copy
+  # What the main cache keeps outside every test's own copy: the entries that
+  # never expire, the site caches among them. One with a time to live can run
+  # out between the two reads, and an import leaves out what has run out.
   defp node_entries do
     {:ok, entries} = Cachex.export(:cache)
-    Enum.sort(for entry(key: key, value: value) <- entries, not match?({ScopedEnv, _, _}, key), do: {key, value})
+
+    Enum.sort(
+      for entry(key: key, value: value, expiration: nil) <- entries,
+          not match?({ScopedEnv, _, _}, key),
+          do: {key, value}
+    )
   end
 
   # Every gathered refresh this node has sent so far
