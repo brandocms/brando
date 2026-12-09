@@ -206,9 +206,13 @@ defmodule Brando.Test.Support do
   `:seo`, `:globals`, `:navigation`, `:palettes` or `:palettes_css`), under
   the current tenant prefix, as a fixture a request or render reads instead
   of the database. The copy goes when the test ends
-  (`Brando.Test.ScopedEnv.own_cache/0`); a test without one raises.
+  (`Brando.Test.ScopedEnv.own_cache/0`); a test without one, or another
+  key, which the node keeps, raises.
   """
   def put_site_cache(key, value) do
+    if key not in ~w(identity seo globals navigation palettes palettes_css)a,
+      do: raise(ArgumentError, "put_site_cache/2 takes a site cache's key, got: #{inspect(key)}")
+
     if Brando.Test.ScopedEnv.cache_owner() == nil,
       do: raise(ArgumentError, "put_site_cache/2 needs a test that owns its caches (Brando.ConnCase)")
 

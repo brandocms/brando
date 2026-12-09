@@ -157,6 +157,10 @@ defmodule Brando.Cache.SiteCacheOwnerTest do
     end_test(green)
   end
 
+  test "put_site_cache/2 refuses a key no test has a copy of" do
+    assert_raise ArgumentError, fn -> Brando.Test.Support.put_site_cache(:palette_css, "") end
+  end
+
   describe "freshness tokens" do
     @prefix "tenant_freshness-owner_production"
     @input {:site_cache, :globals}
