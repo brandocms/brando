@@ -113,10 +113,12 @@ defmodule Brando.Test.DatabaseTest do
     unmarked = Keyword.put(isolated_database(), :database, Database.upgrade_database(owner))
     other_checkout = Keyword.put(isolated_database(), :database, Database.upgrade_database(owner <> "1"))
 
+    # Each drop is registered before its database is made: a failure halfway
+    # leaves none behind, and no later run would find these names
+    for config <- [left, unmarked, other_checkout], do: on_exit(fn -> drop(config) end)
     :ok = Database.provision!(left, :upgrade)
     :ok = Ecto.Adapters.Postgres.storage_up(unmarked)
     :ok = Database.provision!(other_checkout, :upgrade)
-    for config <- [left, unmarked, other_checkout], do: on_exit(fn -> drop(config) end)
 
     with_connection(Keyword.delete(Repo.config(), :url), &Database.drop_upgrade_databases!(&1, owner))
 
@@ -143,7 +145,11 @@ defmodule Brando.Test.DatabaseTest do
     end
   end
 
-  defp drop(config), do: Ecto.Adapters.Postgres.storage_down(config)
+  # A drop waits for a PostgreSQL checkpoint, longer than the default 15 s on a
+  # busy server; a drop that gave up left its database behind for good
+  defp drop(config) do
+    Ecto.Adapters.Postgres.storage_down(Keyword.merge(config, timeout: :timer.seconds(50), force_drop: true))
+  end
 
   # The database's own setting, not a role's or the server's
   defp synchronous_commit_setting(config) do
