@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.Brando250AddSSGContentChangesTest do
+  # Not async: its DDL locks public.ssg_builds and public.ssg_content_changes until the test ends,
+  # so tests beside it that use them would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates,

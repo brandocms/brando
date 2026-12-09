@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.Brando.Entries.ResaveTest do
+  # Not async: sets Mix.shell/1, the node's :media_path, :sites_path, tenant migrator and cloners
+  # and :villain_query_cache, and :elixir's :ansi_enabled; clears the query cache
   use Brando.ConnCase
 
   alias Mix.Tasks.Brando.Entries.Resave

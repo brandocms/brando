@@ -152,10 +152,13 @@ if [ "$elixir" = true ]; then
   # boxes).
   if command -v mix >/dev/null 2>&1; then
     mix_cmd=(mix)
+    elixir_cmd=(elixir)
   elif command -v mise >/dev/null 2>&1; then
     mix_cmd=(mise exec -- mix)
+    elixir_cmd=(mise exec -- elixir)
   elif [ -x "$HOME/.local/bin/mise" ]; then
     mix_cmd=("$HOME/.local/bin/mise" exec -- mix)
+    elixir_cmd=("$HOME/.local/bin/mise" exec -- elixir)
   else
     echo "check: mix not found on PATH, and no mise to run it with" >&2
     exit 1
@@ -291,6 +294,7 @@ if [ "$elixir" = true ]; then
     --checks Brando.Credo.Check.ObanUniquePeriod "lib/**/*.ex" "test/**/*.{ex,exs}" "priv/templates/**/*.ex"
   run_step "Gettext catalogues up to date" gettext_up_to_date
   run_step "xref compile cycles" mix_in test xref graph --format cycles --label compile-connected --fail-above 0
+  run_step "synchronous tests say why" "${elixir_cmd[@]}" .github/scripts/check_sync_test_reasons.exs
 fi
 # The files a tooling gate exercises, beyond its own test: the script under
 # test, what the test copies or reads from this checkout, and isolate.sh.
@@ -306,6 +310,7 @@ check_reads='^(scripts/check|\.githooks/pre-push|test/scripts/(check_test|isolat
 git_helpers_reads='^(scripts/(install-git-helpers|gettext-merge-driver|worktree-setup)|\.githooks/.*|\.gitattributes|test/scripts/(git_helpers_test|isolate)\.sh)$'
 e2e_needed_reads='^(\.github/scripts/e2e-needed\.sh|test/scripts/e2e_needed_test\.sh)$'
 gated_needed_reads='^(\.github/scripts/gated-suites-needed\.sh|test/scripts/gated_suites_needed_test\.sh)$'
+sync_reasons_reads='^(\.github/scripts/check_sync_test_reasons\.exs|test/scripts/check_sync_test_reasons_test\.sh)$'
 
 # tooling_step NAME PATTERN COMMAND... — run_step, when a file the branch or
 # working tree changes matches PATTERN, or when there is no base to compare.
@@ -346,6 +351,7 @@ if [ "$others" = true ]; then
   tooling_step "Git hooks not from the tree" "$git_helpers_reads" bash test/scripts/git_helpers_test.sh
   tooling_step "E2E skip selection" "$e2e_needed_reads" bash test/scripts/e2e_needed_test.sh
   tooling_step "gated suites selection" "$gated_needed_reads" bash test/scripts/gated_suites_needed_test.sh
+  tooling_step "synchronous test reasons" "$sync_reasons_reads" bash test/scripts/check_sync_test_reasons_test.sh
 fi
 
 if [ "$fast" = true ]; then

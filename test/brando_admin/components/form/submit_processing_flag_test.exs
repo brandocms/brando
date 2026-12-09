@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.SubmitProcessingFlagTest do
   observe what is a plain assign.
   """
 
+  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

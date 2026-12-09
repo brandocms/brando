@@ -1,4 +1,5 @@
 defmodule Brando.Migrations.FixLegacyContentDataTest do
+  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
   use ExUnit.Case
   use Brando.ConnCase
 

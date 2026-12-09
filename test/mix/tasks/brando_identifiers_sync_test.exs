@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.Identifiers.SyncTest do
+  # Not async: sets Mix.shell/1
   use Brando.ConnCase
 
   import ExUnit.CaptureIO

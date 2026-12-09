@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.Brando243AddSitesUsageDaysTest do
+  # Not async: its DDL locks public.sites_usage_days until the test ends, so tests beside it that
+  # use the table would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates, only: [columns: 2, down: 2, indexes: 2, query!: 1, table?: 2, up: 1]

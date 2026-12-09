@@ -27,6 +27,7 @@ defmodule Brando.MigrationTest.SharedPublic do
 end
 
 defmodule Mix.Tasks.Brando.Gen.BlueprintMigrationTest do
+  # Not async: sets Mix.shell/1
   use ExUnit.Case, async: false
 
   alias Brando.Blueprint.Snapshot

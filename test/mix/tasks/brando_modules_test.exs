@@ -4,6 +4,7 @@ defmodule Mix.Tasks.Brando.ModulesTest do
   for a running server with `--no-wait` (brandocms/brando#3611). Oban runs
   `:manual` here: a drainer process stands in for the queue that runs them.
   """
+  # Not async: sets Mix.shell/1 and the node's Oban and Watcher configuration
   use ExUnit.Case, async: false
 
   @moduletag :capture_log

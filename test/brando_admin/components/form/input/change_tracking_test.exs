@@ -1,4 +1,5 @@
 defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
+  # Not async: one test sets the node's :languages, which every test reads
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

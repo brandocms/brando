@@ -7,6 +7,8 @@ defmodule BrandoIntegrationWeb.SSG do
 end
 
 defmodule Mix.Tasks.Brando.SsgTest do
+  # Not async: sets Mix.shell/1, the node's :endpoint_module, :otp_app, :media_path and
+  # :sites_path, and Phoenix's :serve_endpoints
   use Brando.ConnCase
 
   alias Brando.Tenant.Cache
