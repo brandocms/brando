@@ -1,5 +1,6 @@
 defmodule Brando.SEO.RedirectSuggestionsTest do
-  # Not async: writes the shared cache
+  # Not async: it updates the seeded identity or SEO rows, which every test's
+  # sandbox shares: two tests that update one at once wait on its lock, or deadlock
   use ExUnit.Case, async: false
   use Brando.ConnCase
   use BrandoIntegration.TestCase

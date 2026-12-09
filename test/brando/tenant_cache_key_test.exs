@@ -3,20 +3,24 @@ defmodule Brando.TenantCacheKeyTest do
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
+  # The cache writes here go to the test's own copy of the site caches
+  # (`Brando.Test.ScopedEnv`) or under this module's own prefixes, which
+  # `on_exit` removes: there is no node value to put back.
+  # credo:disable-for-this-file Brando.Credo.Check.TestCacheRestore
+
   alias Brando.Cache.Query
   alias Brando.Tenant
+  alias Brando.Test.ScopedEnv
 
   @prefixes ~w(tenant_cache-a_production tenant_cache-a_preview tenant_cache-b_production)
 
   setup do
-    previous_identity = Cachex.get(:cache, :identity)
     put_test_env(:tenancy_mode, :multi)
     cleanup_tenant_entries()
 
     on_exit(fn ->
       Tenant.put_prefix(nil)
       cleanup_tenant_entries()
-      restore_cache_entry(:cache, :identity, previous_identity)
     end)
 
     :ok
@@ -33,9 +37,10 @@ defmodule Brando.TenantCacheKeyTest do
     Tenant.put_prefix("tenant_cache-a_production")
     assert Brando.Cache.get(:navigation) == %{site: "a"}
 
+    # The test's own copy (Brando.Test.ScopedEnv) of each site's
     assert {:ok, keys} = Cachex.keys(:cache)
-    assert {:tenant, "tenant_cache-a_production", :navigation} in keys
-    assert {:tenant, "tenant_cache-b_production", :navigation} in keys
+    assert {ScopedEnv, self(), {:tenant, "tenant_cache-a_production", :navigation}} in keys
+    assert {ScopedEnv, self(), {:tenant, "tenant_cache-b_production", :navigation}} in keys
   end
 
   test "query cache misses and hits independently for each environment" do
@@ -60,7 +65,7 @@ defmodule Brando.TenantCacheKeyTest do
     Tenant.put_prefix(nil)
 
     assert {:ok, true} = Brando.Cache.put(:identity, %{name: "Legacy"}, :infinite)
-    assert {:ok, %{name: "Legacy"}} = Cachex.get(:cache, :identity)
+    assert {:ok, %{name: "Legacy"}} = Cachex.get(:cache, {ScopedEnv, self(), :identity})
     assert {:list, "pages", _hash} = Query.hash_query({:list, "pages", %{}})
   end
 
@@ -93,7 +98,4 @@ defmodule Brando.TenantCacheKeyTest do
 
   defp tenant_test_key?({:tenant, prefix, _key}), do: prefix in @prefixes
   defp tenant_test_key?(_key), do: false
-
-  defp restore_cache_entry(cache, key, {:ok, nil}), do: Cachex.del(cache, key)
-  defp restore_cache_entry(cache, key, {:ok, value}), do: Cachex.put(cache, key, value)
 end
