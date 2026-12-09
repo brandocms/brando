@@ -13,16 +13,21 @@ defmodule Brando.Cache.SiteCacheOwnerTest do
 
   # Runs `fun` as a test does: in a process outside the caller's `$callers`,
   # with a sandbox and caches of its own. It holds them until `end_test/1`,
-  # which removes its caches from another process, as `on_exit` does.
+  # which removes its caches from another process, as `on_exit` does; the
+  # test's own exit ends it too, when an assertion failed before that.
   defp start_test do
     caller = self()
 
-    spawn(fn ->
-      sandbox = Sandbox.start_owner!(BrandoIntegration.Repo, shared: false)
-      :ok = ScopedEnv.own_cache()
-      loop(caller)
-      Sandbox.stop_owner(sandbox)
-    end)
+    test =
+      spawn(fn ->
+        sandbox = Sandbox.start_owner!(BrandoIntegration.Repo, shared: false)
+        :ok = ScopedEnv.own_cache()
+        loop(caller)
+        Sandbox.stop_owner(sandbox)
+      end)
+
+    on_exit(fn -> end_test(test) end)
+    test
   end
 
   defp loop(caller) do
@@ -96,6 +101,24 @@ defmodule Brando.Cache.SiteCacheOwnerTest do
 
     end_test(one)
     end_test(two)
+  end
+
+  test "a simulated test the test never ends is ended when the test exits" do
+    # Registered before `start_test/0`, so it runs after the clean-up that registers
+    {:ok, started} = Agent.start(fn -> nil end)
+
+    on_exit(fn ->
+      test = Agent.get(started, & &1)
+      Agent.stop(started)
+      refute Process.alive?(test)
+      {:ok, keys} = Cachex.keys(:cache)
+      refute Enum.any?(keys, &match?({ScopedEnv, ^test, _key}, &1))
+    end)
+
+    test = start_test()
+    Agent.update(started, fn _ -> test end)
+    :ok = run(test, fn -> write_global_set_and_menu("left") end)
+    assert {["left"], ["left"]} = run(test, &read_globals_and_menus/0)
   end
 
   test "a test's global set is not read by a process of the next test" do
