@@ -522,9 +522,11 @@ end
 Mox.defmock(Brando.CDN.Client.Mock, for: Brando.CDN.Client)
 
 # `render_async/2`, `assert_patch/2`, `assert_push/3` and friends default to
-# this timeout. ExUnit's 100 ms flaked on loaded CI runners; a longer one only
-# slows an assertion that fails anyway. `refute_receive` keeps its 100 ms.
-ExUnit.start(assert_receive_timeout: 1_000)
+# this timeout. A longer one only slows an assertion that fails anyway. On a
+# busy machine a LiveView went more than a second without handling the
+# message a test sent it; 5 s is what `Phoenix.LiveViewTest` gives a view to
+# answer the call behind every render. `refute_receive` keeps its 100 ms.
+ExUnit.start(assert_receive_timeout: 5_000)
 
 # test/mix and test/brando/migrations run only when named, or with
 # `--include gated` (CONTRIBUTING.md)

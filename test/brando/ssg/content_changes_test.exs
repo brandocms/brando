@@ -322,7 +322,9 @@ defmodule Brando.SSG.ContentChangesTest do
 
   test "changes within a second are told once at once and once at its end", c do
     ContentChanges.touch_environment(c.production)
-    assert_receive {:ssg_content_changed, _}
+    # Within the second: the default limit is longer, and would take the tell
+    # at the second's end for this one
+    assert_receive {:ssg_content_changed, _}, 900
 
     ContentChanges.touch_environment(c.production)
     ContentChanges.touch_environment(c.production)
