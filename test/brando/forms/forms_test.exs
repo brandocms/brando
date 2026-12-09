@@ -72,7 +72,11 @@ defmodule Brando.FormsTest.Helpers do
 end
 
 defmodule Brando.FormsTest do
-  use Brando.ConnCase, async: true
+  # Not async: its forms have the key "contact" in "no" and "en", as the forms
+  # of async tests beside it have (FormTagTest). Two tests that insert both in
+  # opposite order wait on each other's rows, and Postgres ends one of them as
+  # a deadlock.
+  use Brando.ConnCase, async: false
 
   import Brando.FormsTest.Helpers
 

@@ -315,7 +315,11 @@ trap interrupted INT TERM
 # file also costs a fixed 0.2 s, for loading it and its setup_all, which the
 # timings leave out: without it, the files that record 0.0 s all went to one
 # partition. An async file counts a third of its time: a BEAM runs its async
-# modules side by side, its synchronous ones one after another. The first
+# modules side by side, its synchronous ones one after another. Async modules
+# in an ExUnit group (`group: :shared_locks`) run one after another too,
+# beside the rest: they are dealt out first, longest first, each to the
+# partition whose grouped files hold the least time, so no partition gets a
+# long chain of them. The first
 # `use` in the file's top-level ...Test module says whether it is async, not
 # a helper module's or one in a string of generated code. A file the
 # timings do not list counts as the average of the listed files in its
@@ -330,7 +334,7 @@ assign() {
       state == "" && /^defmodule [A-Za-z0-9_.]+Test do/ { state = "module"; next }
       state == "module" && /^[[:space:]]*use [A-Za-z.]+/ {
         state = "done"
-        if (/^[[:space:]]*use [A-Za-z.]+, async: true/) print FILENAME
+        if (/^[[:space:]]*use [A-Za-z.]+, async: true/) print FILENAME (/group: :/ ? "\tgroup" : "")
       }' $(cat "$logs/test-files") > "$logs/async-files"
   awk -F'\t' -v timings="$timings" -v async_files="$logs/async-files" '
       function directory(path) { return sub(/\/[^\/]*$/, "", path) ? path : "" }
@@ -342,7 +346,11 @@ assign() {
           dir = directory(field[1]); dir_sum[dir] += field[2]; dir_known[dir]++
         }
         average = known ? sum / known : 1
-        while ((getline line < async_files) > 0) async[line] = 1
+        while ((getline line < async_files) > 0) {
+          split(line, field, "\t")
+          async[field[1]] = 1
+          if (field[2] == "group") grouped[field[1]] = 1
+        }
       }
       {
         if ($0 in time) {
@@ -352,15 +360,22 @@ assign() {
           for (dir = directory($0); dir != ""; dir = directory(dir))
             if (dir in dir_known) { weight = dir_sum[dir] / dir_known[dir]; break }
         }
+        chain = ($0 in grouped) ? weight + 0.2 : 0
         if ($0 in async) weight = weight / 3
-        printf "%.3f\t%s\n", weight + 0.2, $0
+        printf "%.3f\t%s\t%.3f\n", weight + 0.2, $0, chain
       }' "$logs/test-files" |
-    LC_ALL=C sort -t "$(printf '\t')" -k1,1gr -k2,2 |
+    LC_ALL=C sort -t "$(printf '\t')" -k3,3gr -k1,1gr -k2,2 |
     awk -F'\t' -v buckets="$buckets" '
-      BEGIN { for (b = 1; b <= buckets; b++) load[b] = 0 }
+      BEGIN { for (b = 1; b <= buckets; b++) { load[b] = 0; chain[b] = 0 } }
       {
         best = 1
-        for (b = 2; b <= buckets; b++) if (load[b] < load[best]) best = b
+        if ($3 > 0) {
+          for (b = 2; b <= buckets; b++)
+            if (chain[b] < chain[best] || (chain[b] == chain[best] && load[b] < load[best])) best = b
+          chain[best] += $3
+        } else {
+          for (b = 2; b <= buckets; b++) if (load[b] < load[best]) best = b
+        }
         load[best] += $1
         print best "\t" $2
       }'
