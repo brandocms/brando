@@ -176,11 +176,14 @@ defmodule BrandoAdmin.SuperuserChecksTest do
       test = self()
       id = {__MODULE__, :membership_reads, test}
 
+      # The handler runs in every process that queries; another test's
+      # reads are not this view's
       :telemetry.attach(
         id,
         [:brando_integration, :repo, :query],
         fn _event, _measurements, meta, _config ->
-          if meta.source == "authorization_user_groups", do: send(test, :membership_read)
+          if meta.source == "authorization_user_groups" and test in [self() | Process.get(:"$callers", [])],
+            do: send(test, :membership_read)
         end,
         nil
       )

@@ -548,10 +548,13 @@ if Brando.Cache.Identity.set() == %{} or Brando.Cache.SEO.set() == %{} do
   )
 end
 
-# Renders read globals and menus too, and fill them from the database when
-# cold: warm here, an async test that renders without a database reads them.
+# Renders read globals, menus and palettes too, and fill them from the
+# database when cold: warm here, from the seeded rows, a test that renders
+# without a database reads them. A test with a sandbox reads and fills its
+# own copy (Brando.Test.ScopedEnv), so nothing else fills this one.
 Brando.Cache.Globals.set()
 Brando.Cache.Navigation.set()
+Brando.Cache.Palettes.set()
 
 # ReqLLM's model catalogue loads on its first lookup, which takes seconds on a
 # loaded runner. Loaded here, no test pays for it inside a timed wait.

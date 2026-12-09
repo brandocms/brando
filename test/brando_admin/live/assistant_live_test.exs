@@ -1,6 +1,7 @@
 defmodule BrandoAdmin.AssistantLiveTest do
-  # Not async: it configures Brando.AI and :release_static_path in the
-  # application environment, which every test reads
+  # Not async: sets :release_static_path for the node; ProposalFixtures
+  # creates modules, which broadcast on "brando:modules"; tests run the groups
+  # migration, which broadcasts on "brando:authorization"
   use Brando.LiveCase, async: false
   use Brando.Test
   import Ecto.Query, only: [from: 2]
@@ -154,7 +155,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
     end
 
     test "is hidden without a model", %{conn: conn} = c do
-      Application.delete_env(:brando, Brando.AI)
+      put_test_env(Brando.AI, nil)
       {view, _html} = live_form(conn, "/admin/pages/update/#{c.empty.id}")
       await_selector(view, ".blocks-welcome")
       refute has_element?(view, "[data-testid=build-with-ai]")
@@ -394,9 +395,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
     {:ok, view, _} = live(conn, "/admin/assistant/#{conversation.id}")
     assert has_element?(view, ".assistant-cost", "Estimated cost so far: $0.42")
 
-    previous = Application.get_env(:brando, Agent, [])
-    Application.put_env(:brando, Agent, Keyword.put(previous, :show_cost, false))
-    on_exit(fn -> Application.put_env(:brando, Agent, previous) end)
+    put_test_env(Agent, Keyword.put(Brando.config(Agent) || [], :show_cost, false))
 
     {:ok, view, _} = live(conn, "/admin/assistant/#{conversation.id}")
     refute has_element?(view, ".assistant-cost")
@@ -1624,7 +1623,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
     end
 
     test "without a model, the Assistant is in the menu while proposals wait", c do
-      Application.delete_env(:brando, Brando.AI)
+      put_test_env(Brando.AI, nil)
       refute Enum.any?(menu_items(c.current_user), &(&1.url == "/admin/assistant"))
 
       id = mcp_proposal(c, c.current_user)

@@ -49,6 +49,7 @@ defmodule Brando.ConnCase do
     # share the cache with each other while they run.
     unless tags[:async], do: Brando.Test.Support.preserve_tenant_query_cache()
     unless tags[:async], do: Brando.Test.PresenceSandbox.release()
+    own_cache(tags)
     pid = Sandbox.start_owner!(BrandoIntegration.Repo, shared: not tags[:async])
 
     on_exit(fn ->
@@ -66,10 +67,20 @@ defmodule Brando.ConnCase do
       on_exit(fn -> await_presence_since(clock) end)
     end
 
-    # The query cache entries this test makes are its own (Brando.Test.ScopedEnv)
+    :ok
+  end
+
+  # The query cache entries and the site caches this test makes are its own
+  # (Brando.Test.ScopedEnv), removed after every other `on_exit` has run. A
+  # synchronous test shares its sandbox with every process, so it is their
+  # fallback owner too: a GenServer reads and fills the test's copy, not the
+  # node's from the test's rows. ExUnit runs the synchronous modules after
+  # every async one has finished, so no async test is running to get it.
+  defp own_cache(tags) do
     owner = self()
     :ok = Brando.Test.ScopedEnv.own_cache()
-    on_exit(fn -> Brando.Test.ScopedEnv.delete(owner, :cache_owner) end)
+    on_exit(fn -> Brando.Test.ScopedEnv.release_cache(owner) end)
+    unless tags[:async], do: Brando.Test.Support.put_test_env(:test_cache_owner, owner)
   end
 
   defp await_presence_since(clock) do

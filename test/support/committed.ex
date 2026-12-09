@@ -15,7 +15,7 @@ defmodule Brando.Test.Committed do
 
   alias Brando.Test.Support
   alias Ecto.Adapters.Postgres
-  import ExUnit.Callbacks, only: [start_supervised!: 1, stop_supervised!: 1]
+  import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, stop_supervised!: 1]
 
   defmodule Repo do
     @moduledoc false
@@ -43,7 +43,11 @@ defmodule Brando.Test.Committed do
     config = create_database!(template: ~s("#{template}"))
     Support.put_test_env(Repo, config)
     start_supervised!(Repo)
-    Support.put_test_env(:test_query_cache_owner, self())
+    # Owns the caches of every process, its site caches removed once the
+    # fallback is restored
+    owner = self()
+    on_exit(fn -> Brando.Test.ScopedEnv.release_cache(owner) end)
+    Support.put_test_env(:test_cache_owner, owner)
     Support.put_test_env(:repo_module, Repo)
     Code.eval_file(Application.app_dir(:brando, "priv/repo/seeds.exs"))
     :ok

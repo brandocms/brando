@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Sites.SEOLiveTest do
-  # Not async: it configures Brando.AI and analytics in the application
-  # environment, and refreshes the SEO cache, which are the node's
+  # Not async: it configures analytics in the application environment, and
+  # refreshes the SEO cache, which are the node's
   use Brando.LiveCase, async: false
 
   alias Brando.Sites.Redirects
