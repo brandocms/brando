@@ -1,4 +1,6 @@
 defmodule E2eProject.RichTextIdentifierTest do
+  # Not async: puts an entry in the query cache, which is the node's, and checks that the update
+  # evicts it
   use E2eProject.DataCase, async: false
   use Oban.Testing, repo: E2eProject.Repo
   alias Brando.Content.{Block, Ref}

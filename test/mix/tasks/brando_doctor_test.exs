@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.DoctorTest do
+  # Not async: sets Mix.shell/1 and the node's Brando.Doctor checks
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

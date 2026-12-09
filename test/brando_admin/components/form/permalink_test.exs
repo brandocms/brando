@@ -1,4 +1,5 @@
 defmodule BrandoAdmin.Components.Form.PermalinkTest do
+  # Not async: sets the SEO cache, which is the node's
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

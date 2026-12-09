@@ -1,4 +1,5 @@
 defmodule Brando.Migrations.HashPreviewKeysTest do
+  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
   use Brando.ConnCase
 
   alias Brando.Sites.Preview

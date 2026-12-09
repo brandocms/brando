@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.Brando252AddCryptoMarkerTest do
+  # Not async: its DDL locks public.crypto_marker until the test ends, so tests beside it that use
+  # the table would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates,

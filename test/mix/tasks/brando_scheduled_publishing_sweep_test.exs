@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Brando.ScheduledPublishing.SweepTest do
+  # Not async: sets Mix.shell/1
   use ExUnit.Case, async: false
 
   alias Mix.Tasks.Brando.ScheduledPublishing.Sweep

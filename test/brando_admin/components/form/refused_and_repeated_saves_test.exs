@@ -6,6 +6,8 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
   here is the changeset the second one builds.
   """
 
+  # Not async: saving a palette updates the palette cache, which is the node's, and one test
+  # refutes a warning in the captured log, which also takes in what tests beside it log
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

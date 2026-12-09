@@ -1,4 +1,6 @@
 defmodule Mix.Tasks.BrandoMigrateToTenantTest do
+  # Not async: sets Mix.shell/1 and the node's :media_path, :sites_path and tenant migrators and
+  # cloners; clears the tenant cache
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

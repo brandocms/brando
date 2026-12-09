@@ -1,4 +1,6 @@
 defmodule Brando.Migrations.RewriteMultiModuleEntryPathsTest do
+  # Not async: captures the node's stderr, and create_environment/2 adds a foreign key to
+  # public.content_table_templates, which locks that table against writes until the test ends
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
