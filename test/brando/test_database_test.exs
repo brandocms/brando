@@ -209,6 +209,95 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
+  test "a stale database is left to the rebuild, not migrated: a new migration can need an edit to an older one" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      assert Database.migrate!(conn, MigrationRepo, directory) == nil
+
+      # The older migration gains a column, and a new one indexes it
+      File.write!(Path.join(directory, "20160219000000_people.exs"), migration(:name))
+      File.write!(Path.join(directory, "20160220000000_people_name.exs"), name_index_migration())
+
+      assert Database.migrate!(conn, MigrationRepo, directory) =~ "changed"
+      assert columns(conn, "people") == ["email", "id"]
+
+      Database.rebuild!(conn, MigrationRepo, directory)
+      assert columns(conn, "people") == ["id", "name"]
+
+      # As a new database is: its record made, no migration run
+      Postgrex.query!(conn, "DROP TABLE people, schema_migrations", [])
+      assert Database.migrate!(conn, MigrationRepo, directory) == nil
+      assert columns(conn, "people") == ["id", "name"]
+      assert %{rows: [[true]]} = Postgrex.query!(conn, "SELECT to_regclass('people_name_index') IS NOT NULL", [])
+    end)
+  end
+
+  test "a database short only of new migrations is migrated, and records them" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      File.write!(Path.join(directory, "20160220000000_pets.exs"), pets_migration())
+      assert Database.schema_change(conn, directory) =~ "changed"
+
+      assert Database.migrate!(conn, MigrationRepo, directory) == nil
+      assert tables(conn) == ["people", "pets", "schema_migrations"]
+      assert Database.schema_change(conn, directory) == nil
+    end)
+  end
+
+  test "a new migration dated before one that has run is left to the rebuild" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 2)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      # A new database would run it before the people migration, not after
+      File.write!(Path.join(directory, "20160218000000_pets.exs"), pets_migration())
+
+      assert Database.migrate!(conn, MigrationRepo, directory) =~ "changed"
+      assert tables(conn) == ["people", "schema_migrations"]
+    end)
+  end
+
+  test "two migrations of one database at once run each migration once" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+    directory = migrations_directory(:email)
+    File.write!(Path.join(directory, "20160220000000_pets.exs"), pets_migration())
+    start_supervised!({MigrationRepo, Keyword.merge(config, pool: DBConnection.ConnectionPool, pool_size: 4)})
+
+    with_connection(config, fn conn ->
+      Database.rebuild!(conn, MigrationRepo, directory)
+      # As a new database is: its record made, no migration run
+      Postgrex.query!(conn, "DROP TABLE people, pets, schema_migrations", [])
+    end)
+
+    results =
+      [config, config]
+      |> Enum.map(fn config ->
+        Task.async(fn -> with_connection(config, &Database.migrate!(&1, MigrationRepo, directory)) end)
+      end)
+      |> Task.await_many(:timer.minutes(1))
+
+    assert results == [nil, nil]
+    with_connection(config, fn conn -> assert tables(conn) == ["people", "pets", "schema_migrations"] end)
+  end
+
   test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
     config = isolated_database()
     drop_later(config)
@@ -257,6 +346,30 @@ defmodule Brando.Test.DatabaseTest do
         create table(:people) do
           add :#{column}, :text
         end
+      end
+    end
+    """
+  end
+
+  defp name_index_migration do
+    """
+    defmodule Brando.Test.DatabaseTest.PeopleName do
+      use Ecto.Migration
+
+      def change do
+        create index(:people, [:name])
+      end
+    end
+    """
+  end
+
+  defp pets_migration do
+    """
+    defmodule Brando.Test.DatabaseTest.Pets do
+      use Ecto.Migration
+
+      def change do
+        create table(:pets)
       end
     end
     """
