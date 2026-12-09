@@ -2340,8 +2340,8 @@ defmodule Brando.Content.Proposals do
   @doc "The module set the site configures for `schema`'s block field `field`, or `nil`."
   @spec configured_module_set(module(), String.t() | atom()) :: String.t() | nil
   def configured_module_set(schema, field) do
-    :brando
-    |> Application.get_env(schema, [])
+    schema
+    |> Brando.RuntimeConfig.get_or([])
     |> Keyword.get(:module_sets, [])
     |> Enum.find_value(fn {name, set} -> if to_string(name) == to_string(field), do: set end)
   end
