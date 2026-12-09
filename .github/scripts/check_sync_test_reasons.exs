@@ -9,7 +9,9 @@
 # Such a module needs a comment directly above one of those `use` lines
 # saying what it shares with the rest of the node; the check does not read
 # what the comment says. A module comment that ends right above the `use`
-# line counts.
+# line counts; a comment at the end of a line of code does not. A template
+# named through an `alias` in the module is followed. `Credo.Test.Case`, the
+# one case from a dependency in use here, is async unless given `async: false`.
 #
 #   elixir .github/scripts/check_sync_test_reasons.exs [root…]
 #                                   default: test e2e/test
@@ -21,6 +23,11 @@
 
 defmodule CheckSyncTestReasons do
   @moduledoc false
+
+  # Cases that are not defined under the roots, with the `async:` each has
+  # when its `use` gives none.
+  @async_by_default %{"ExUnit.Case" => false, "Credo.Test.Case" => true}
+  @cases Map.keys(@async_by_default)
 
   def main(args) do
     roots = if args == [], do: ["test", "e2e/test"], else: args
@@ -38,7 +45,7 @@ defmodule CheckSyncTestReasons do
       for {file, modules, comments} <- parsed,
           String.ends_with?(file, "_test.exs"),
           {name, uses} <- modules,
-          case_uses = Enum.filter(uses, &(&1.module == "ExUnit.Case" or &1.module in templates)),
+          case_uses = Enum.filter(uses, &(&1.module in @cases or &1.module in templates)),
           case_uses != [],
           not async?(case_uses),
           not Enum.any?(case_uses, &MapSet.member?(comments, &1.line - 1)),
@@ -65,23 +72,40 @@ defmodule CheckSyncTestReasons do
   # The last `async:` among the module's case uses decides; none, or one that
   # is not the literal `true`, counts as synchronous.
   defp async?(uses) do
-    Enum.reduce(uses, false, fn use, async -> Keyword.get(use.opts, :async, async) end) == true
+    Enum.reduce(uses, false, fn use, async ->
+      Keyword.get(use.opts, :async, Map.get(@async_by_default, use.module, false) || async)
+    end) == true
   end
 
   # {file, [{module name, [%{module, line, opts}]}], lines that hold a comment}
+  # A file that does not parse holds no module this check can read (a fixture
+  # with a syntax error; a broken test file fails the suite by itself).
   defp parse(file) do
-    {:ok, ast, comments} =
-      file
-      |> File.read!()
-      |> Code.string_to_quoted_with_comments(file: file, columns: false, emit_warnings: false)
+    source = File.read!(file)
 
-    {file, modules(ast, nil), MapSet.new(comments, & &1.line)}
+    case Code.string_to_quoted_with_comments(source, file: file, columns: false, emit_warnings: false) do
+      {:ok, ast, comments} -> {file, modules(ast, nil), comment_lines(source, comments)}
+      {:error, _reason} -> {file, [], MapSet.new()}
+    end
+  end
+
+  # Only a line that is nothing but a comment: one that ends a line of code
+  # says nothing about the `use` under it.
+  defp comment_lines(source, comments) do
+    lines = source |> String.split("\n") |> List.to_tuple()
+
+    for %{line: line} <- comments,
+        line <= tuple_size(lines),
+        lines |> elem(line - 1) |> String.trim_leading() |> String.starts_with?("#"),
+        into: MapSet.new(),
+        do: line
   end
 
   defp modules({:defmodule, _, [alias, [do: body]]}, parent) do
     name = qualify(alias, parent)
     statements = statements(body)
-    [{name, Enum.flat_map(statements, &use_of/1)} | Enum.flat_map(statements, &modules(&1, name))]
+    aliases = aliases(statements)
+    [{name, Enum.flat_map(statements, &use_of(&1, aliases))} | Enum.flat_map(statements, &modules(&1, name))]
   end
 
   defp modules({:__block__, _, statements}, parent), do: Enum.flat_map(statements, &modules(&1, parent))
@@ -90,22 +114,51 @@ defmodule CheckSyncTestReasons do
   defp statements({:__block__, _, statements}), do: statements
   defp statements(statement), do: [statement]
 
-  defp use_of({:use, meta, [alias | rest]}) do
+  # The names the module's own `alias` lines give: `alias A.B` and
+  # `alias A.B, as: C`. `alias A.{B, C}` is not read.
+  defp aliases(statements) do
+    for {:alias, _, [{:__aliases__, _, parts} = target | rest]} <- statements,
+        Enum.all?(parts, &is_atom/1),
+        into: %{} do
+      short =
+        case rest do
+          [[as: {:__aliases__, _, [as]}]] when is_atom(as) -> Atom.to_string(as)
+          _ -> parts |> List.last() |> Atom.to_string()
+        end
+
+      {short, name(target)}
+    end
+  end
+
+  defp use_of({:use, meta, [alias | rest]}, aliases) do
     opts =
       case rest do
         [opts] when is_list(opts) -> Enum.filter(opts, &match?({key, _} when is_atom(key), &1))
         _ -> []
       end
 
-    [%{module: name(alias), line: meta[:line], opts: opts}]
+    [%{module: resolve(name(alias), aliases), line: meta[:line], opts: opts}]
   end
 
-  defp use_of(_statement), do: []
+  defp use_of(_statement, _aliases), do: []
+
+  defp resolve(name, aliases) do
+    case String.split(name, ".", parts: 2) do
+      [first | rest] when is_map_key(aliases, first) -> Enum.join([aliases[first] | rest], ".")
+      _ -> name
+    end
+  end
 
   defp qualify(alias, nil), do: name(alias)
   defp qualify(alias, parent), do: parent <> "." <> name(alias)
 
-  defp name({:__aliases__, _, parts}), do: Enum.map_join(parts, ".", &to_string/1)
+  defp name({:__aliases__, _, parts}) do
+    Enum.map_join(parts, ".", fn
+      part when is_atom(part) -> Atom.to_string(part)
+      part -> Macro.to_string(part)
+    end)
+  end
+
   defp name(atom) when is_atom(atom), do: inspect(atom)
   defp name(other), do: Macro.to_string(other)
 end
