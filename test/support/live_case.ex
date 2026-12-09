@@ -93,7 +93,9 @@ defmodule Brando.LiveCase do
   supervisor, which `live/2` starts them under, before the `on_exit`
   callbacks.
   """
-  def await_presence_idle(deadline \\ System.monotonic_time(:millisecond) + 1_000) do
+  def await_presence_idle(
+        deadline \\ System.monotonic_time(:millisecond) + ExUnit.configuration()[:assert_receive_timeout]
+      ) do
     await_tracker(deadline)
   catch
     # The tracker stopped or restarted under the wait (a test that crashes it
