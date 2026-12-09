@@ -3,6 +3,8 @@ defmodule Brando.Migrations.Brando244AddFragmentAlternatesTest do
   # fragments had language links has no table for them, and one that runs
   # brando_93 with this version of Brando gets the table from it. Both end
   # with the table the test schema has, constraints included.
+  # Not async: creates the schemas tenant_acme_staging and tenant_acme_production, fixed names
+  # that a test beside it creating the same schema would wait on
   use Brando.ConnCase
 
   import Brando.MigrationTemplates

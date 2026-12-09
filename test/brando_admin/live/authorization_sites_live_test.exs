@@ -6,7 +6,8 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
   # e2e/playwright/tests/users/authorization-sites.spec.js, which CI runs once
   # with each tenancy mode. The private preview test needs a browser and stays
   # there. Synchronous: two editors' Presence lookups outlive an async test's
-  # sandbox.
+  # sandbox, and it registers the sites auth-alpha and auth-beta, fixed keys, and
+  # clears the tenant cache.
   use Brando.LiveCase
 
   import Ecto.Query, only: [from: 2]

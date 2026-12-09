@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando215AddListingViewsTest do
   # Runs the upgrade template inside the sandbox transaction, with the tables
   # dropped first; Postgres DDL is transactional, so everything is undone.
+  # Not async: its DDL locks public.listing_views and public.listing_view_defaults until the test
+  # ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

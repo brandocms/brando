@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidEntryPictureTest do
   # A module whose code shows the entry's own picture, `{% picture
   # entry.cover {…} %}`, is previewed in the block editor with the entry's
   # image in place, or none: the entry may have no cover, or none loaded.
+  # Not async: one test sets Brando.Images in the application env
   use ExUnit.Case, async: false
 
   alias BrandoAdmin.Components.Form.Block

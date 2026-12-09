@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTest do
   # restore) reaches the UI; cached with `assign_new` it would not. Previously
   # loaded `:image` / `:video` carry across by id so the thumbnails survive the
   # round trip.
+  # Not async: one test lowers the node's Logger level to :warning
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

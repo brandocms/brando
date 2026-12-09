@@ -4,7 +4,7 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerCopyTest do
   # export uploaded through the form's `image_editor_upload`. The copy goes
   # to the field the editor was opened for, as that field was when the copy
   # started.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Images.Focal

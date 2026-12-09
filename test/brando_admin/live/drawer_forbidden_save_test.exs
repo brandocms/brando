@@ -5,8 +5,13 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   # and keeps what was typed in the entry. A drawer its close button saved
   # closes, as for a refused event: the browser has hidden it, and the entry's
   # save waits for it.
-  # Not async: made async, its setup timed out at 60 s in two seeded runs of
-  # the whole suite, under a loaded async phase. The cause was not found.
+  # Not async: in groups mode its setup and every form event read the
+  # permission catalogue (`Catalog.all/0`, `Catalog.get/2`: some 1,300 calls
+  # in this module), and each call asks the code server for the contexts of
+  # the test Blueprints, about 70 of which do not exist. While the async tests
+  # run, the code server is busy compiling the rest of the test files, so each
+  # of those lookups waits: made async, its setup timed out at 60 s in
+  # `:code.ensure_loaded/1` in two seeded runs of the whole suite.
   use Brando.LiveCase, async: false
 
   import Brando.Test.Users

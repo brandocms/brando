@@ -3,7 +3,7 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerTargetsTest do
   # goes to the field it was started for, and the editor works on the image
   # it was opened for, never on a field, block or gallery that did not open
   # it.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Images.Focal
   alias Brando.SyncTest

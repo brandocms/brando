@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.VideoUploadTargetTest do
   # Each case is observable without touching a provider: intake validation runs
   # before any HTTP call, and the two schemas below fail it with distinct,
   # deterministic messages.
+  # Not async: sets the Mux and Bunny uploaders in the application env
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
