@@ -4,23 +4,32 @@ defmodule Brando.Test.DatabaseTest do
   alias Brando.Test.Database
   alias BrandoIntegration.Repo
 
-  # The tests' databases are dropped together when the module is done. A
-  # drop waits for a PostgreSQL checkpoint, seconds each on a busy server,
-  # and drops that run at once share theirs: one in each test's `on_exit`
-  # made these tests take 220 s. Each gets 50 s, within the 60 s an exit
-  # callback has; one that gives up is reported.
+  # The drops not finished yet (`drop_later/1`)
+  @drops __MODULE__.Drops
+
+  # A test's database is dropped in the background once the test is done, and
+  # the run ends when every drop has finished. A drop waits for a PostgreSQL
+  # checkpoint, seconds each on a busy server: one in each test's `on_exit`
+  # made these tests take 220 s, the others of their partition waiting behind
+  # them. As `Brando.UpgradeFromVillainCase` drops its databases.
   setup_all do
-    # Left running when a round of --repeat-until-failure was cut short
-    _started = Agent.start(fn -> [] end, name: __MODULE__.Dropped)
+    case Task.Supervisor.start_link(name: @drops) do
+      {:ok, drops} ->
+        Process.unlink(drops)
+        ExUnit.after_suite(fn _result -> finish_drops() end)
 
-    on_exit(fn ->
-      __MODULE__.Dropped
-      |> Agent.get(& &1)
-      |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 50)
-      |> Stream.run()
+      {:error, {:already_started, _}} ->
+        :ok
+    end
 
-      Agent.stop(__MODULE__.Dropped)
-    end)
+    :ok
+  end
+
+  defp finish_drops do
+    for pid <- Task.Supervisor.children(@drops) do
+      ref = Process.monitor(pid)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end
   end
 
   # Migrates an isolated database, as the suite's repo migrates its own
@@ -287,10 +296,14 @@ defmodule Brando.Test.DatabaseTest do
     end
   end
 
-  defp drop_later(config), do: Agent.update(__MODULE__.Dropped, &[config | &1])
+  # Registered before the database is made: a test that fails halfway leaves
+  # none behind, and no later run would find these names
+  defp drop_later(config) do
+    on_exit(fn -> {:ok, _} = Task.Supervisor.start_child(@drops, fn -> drop(config) end) end)
+  end
 
   defp drop(config) do
-    case Ecto.Adapters.Postgres.storage_down(Keyword.merge(config, timeout: :timer.seconds(50), force_drop: true)) do
+    case Ecto.Adapters.Postgres.storage_down(Keyword.merge(config, timeout: :timer.minutes(2), force_drop: true)) do
       :ok -> :ok
       # Dropped by its test, or never made
       {:error, :already_down} -> :ok
