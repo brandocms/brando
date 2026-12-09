@@ -4,20 +4,14 @@ defmodule Brando.Plug.FrontendEditTest do
   use Brando.ConnCase
 
   import Brando.FrontendEditFixtures
-
   alias Brando.Factory
   alias Brando.FrontendEdit
   alias Brando.Plug.FrontendEdit, as: FrontendEditPlug
 
   setup do
-    previous = Application.get_env(:brando, FrontendEdit)
-    Application.put_env(:brando, FrontendEdit, enabled: true)
+    put_test_env(FrontendEdit, enabled: true)
 
     on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, FrontendEdit, previous),
-        else: Application.delete_env(:brando, FrontendEdit)
-
       FrontendEdit.deactivate()
     end)
 
@@ -76,7 +70,7 @@ defmodule Brando.Plug.FrontendEditTest do
   end
 
   test "nothing is added when frontend edit is switched off", %{user: user} do
-    Application.put_env(:brando, FrontendEdit, enabled: false)
+    put_test_env(FrontendEdit, enabled: false)
     %{page: page} = page_with_blocks(user)
 
     conn = request(build_conn(:get, "/about") |> signed_in(user) |> edit_mode(), fn -> page_body(page) end)

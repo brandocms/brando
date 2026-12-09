@@ -331,14 +331,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
     end
 
     defp enable_frontend_edit do
-      previous = Application.get_env(:brando, Brando.FrontendEdit)
-      Application.put_env(:brando, Brando.FrontendEdit, enabled: true)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:brando, Brando.FrontendEdit, previous),
-          else: Application.delete_env(:brando, Brando.FrontendEdit)
-      end)
+      put_test_env(Brando.FrontendEdit, enabled: true)
     end
 
     test "an entry handed to the editor is named after a save in place", %{conn: conn} = c do

@@ -1,6 +1,7 @@
 defmodule Brando.FrontendEditTest do
   # Not async: changes the application environment
   use ExUnit.Case, async: false
+
   use Brando.ConnCase
 
   import Brando.FrontendEditFixtures
@@ -21,16 +22,13 @@ defmodule Brando.FrontendEditTest do
 
   describe "enabled?/0" do
     test "is off unless switched on in config" do
-      previous = Application.get_env(:brando, FrontendEdit)
-      on_exit(fn -> restore_env(previous) end)
-
-      Application.delete_env(:brando, FrontendEdit)
+      put_test_env(FrontendEdit, nil)
       refute FrontendEdit.enabled?()
 
-      Application.put_env(:brando, FrontendEdit, enabled: false)
+      put_test_env(FrontendEdit, enabled: false)
       refute FrontendEdit.enabled?()
 
-      Application.put_env(:brando, FrontendEdit, enabled: true)
+      put_test_env(FrontendEdit, enabled: true)
       assert FrontendEdit.enabled?()
     end
   end
@@ -232,7 +230,4 @@ defmodule Brando.FrontendEditTest do
   test "scheduled_revision?/2 is false without a scheduled revision", %{page: page} do
     refute FrontendEdit.scheduled_revision?(Page, page.id)
   end
-
-  defp restore_env(nil), do: Application.delete_env(:brando, FrontendEdit)
-  defp restore_env(value), do: Application.put_env(:brando, FrontendEdit, value)
 end
