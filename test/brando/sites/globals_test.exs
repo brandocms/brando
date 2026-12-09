@@ -1,6 +1,5 @@
 defmodule Brando.Sites.GlobalsTest do
-  # Not async: writes the shared cache
-  use ExUnit.Case
+  use ExUnit.Case, async: true
   use Brando.ConnCase
   use BrandoIntegration.TestCase
 

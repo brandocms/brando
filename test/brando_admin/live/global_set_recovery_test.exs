@@ -3,8 +3,7 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
   # mounts the Globals screen again and replays the form's `phx-change` with
   # what the browser holds. The form shows those values, and a save writes
   # them.
-  # Not async: saving the set refreshes the globals cache, which is the node's
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.Sites.GlobalSet
 

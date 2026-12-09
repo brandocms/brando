@@ -4,16 +4,7 @@ defmodule BrandoAdmin.GlobalsLiveTest do
   # (e2e/playwright/tests/configuration/globals.spec.js and
   # e2e/playwright/tests/pages/globals.spec.js). The global set form, its
   # option pickers and the Globals screen are all server-rendered.
-  # Not async: saving a set refreshes the globals cache, which is the node's
-  use Brando.LiveCase, async: false
-
-  setup do
-    # Saving a set refreshes the global globals cache. Put back what it held,
-    # since the database rows behind the new value are rolled back.
-    cached = Brando.Cache.get(:globals)
-    on_exit(fn -> Brando.Cache.put(:globals, cached, :infinite) end)
-    :ok
-  end
+  use Brando.LiveCase, async: true
 
   defp new_set(conn, label, key) do
     {:ok, list, _html} = live(conn, "/admin/config/global_sets")

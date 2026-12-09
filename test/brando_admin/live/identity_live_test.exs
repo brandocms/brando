@@ -3,7 +3,8 @@ defmodule BrandoAdmin.IdentityLiveTest do
   # and drops rows with plain server events. How the identity's title prefix
   # and links render in a page's head: utils_test.exs ("render_title") and
   # meta/render_test.exs.
-  # Not async: saving refreshes the identity cache, which is the node's
+  # Not async: it updates the seeded identity or SEO rows, which every test's
+  # sandbox shares: two tests that update one at once wait on its lock, or deadlock
   use Brando.LiveCase, async: false
 
   alias Brando.Sites.Identity
