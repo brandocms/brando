@@ -102,12 +102,9 @@ defmodule Brando.IconsTest do
 
     test "every literal name is a current Lucide icon" do
       unknown =
-        for root <- @roots,
-            file <- Path.wildcard(Path.join(root, "**/*")),
-            Path.extname(file) in @extensions,
+        for {file, source} <- Brando.Test.SourceFiles.files(@roots, @extensions),
             # The legacy map is all old names by design.
             file != "lib/brando/icons/legacy.ex",
-            source = File.read!(file),
             pattern <- @patterns,
             [_, name] <- Regex.scan(pattern, source),
             not Icons.exists?(name),
