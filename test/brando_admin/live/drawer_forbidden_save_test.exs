@@ -92,6 +92,8 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   end
 
   # The save runs once the blocks arrive, after the submit returns
+  # The same poll as in the other save test's file; each test file keeps its own helpers
+  # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
   defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title

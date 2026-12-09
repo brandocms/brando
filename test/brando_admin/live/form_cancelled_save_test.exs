@@ -70,6 +70,8 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
     view |> element("#page_form_form") |> render_submit(params)
   end
 
+  # The same poll as in the other save test's file; each test file keeps its own helpers
+  # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
   defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title
