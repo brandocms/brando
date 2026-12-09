@@ -163,6 +163,9 @@ defmodule Brando.Test.DatabaseTest do
       assert Database.schema_change(conn, directory) == nil
       assert columns(conn, "people") == ["id", "name"]
 
+      # A database provisioned before the record, as Postgres made its public schema
+      Postgrex.query!(conn, "COMMENT ON SCHEMA public IS 'standard public schema'", [])
+      assert Database.schema_change(conn, directory) =~ "not recorded"
       Postgrex.query!(conn, "COMMENT ON SCHEMA public IS NULL", [])
       assert Database.schema_change(conn, directory) =~ "not recorded"
     end)

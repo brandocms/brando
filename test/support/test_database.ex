@@ -218,8 +218,9 @@ defmodule Brando.Test.Database do
 
     case query!(conn, "SELECT pg_catalog.obj_description(to_regnamespace('public'), 'pg_namespace')", []) do
       [[^current]] -> nil
-      [[nil]] -> "the migrations it was built from are not recorded"
-      [[_other]] -> "its test migrations changed since it was built"
+      [["Brando test schema " <> _other]] -> "its test migrations changed since it was built"
+      # Postgres's own comment, "standard public schema", or none
+      _unrecorded -> "the migrations it was built from are not recorded"
     end
   end
 
