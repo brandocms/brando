@@ -3,6 +3,11 @@ defmodule Brando.TenantCacheKeyTest do
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
+  # The cache writes here go to the test's own copy of the site caches
+  # (`Brando.Test.ScopedEnv`) or under this module's own prefixes, which
+  # `on_exit` removes: there is no node value to put back.
+  # credo:disable-for-this-file Brando.Credo.Check.TestCacheRestore
+
   alias Brando.Cache.Query
   alias Brando.Tenant
   alias Brando.Test.ScopedEnv

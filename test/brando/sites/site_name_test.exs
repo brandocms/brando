@@ -46,19 +46,15 @@ defmodule Brando.Sites.SiteNameTest do
     Tenant.Cache.warm()
     Tenant.put_prefix(@prefix)
 
-    Brando.Cache.put(:identity, identities, :infinite)
+    put_site_cache(:identity, identities)
 
-    Brando.Cache.put(
-      :seo,
-      %{
-        "en" => %Brando.Sites.SEO{
-          fallback_meta_title: "Fallback",
-          fallback_meta_description: "Description",
-          fallback_meta_image: nil
-        }
-      },
-      :infinite
-    )
+    put_site_cache(:seo, %{
+      "en" => %Brando.Sites.SEO{
+        fallback_meta_title: "Fallback",
+        fallback_meta_description: "Description",
+        fallback_meta_image: nil
+      }
+    })
   end
 
   defp og_site_name(conn) do
@@ -175,7 +171,7 @@ defmodule Brando.Sites.SiteNameTest do
     defp renamed_site(mode) do
       on_site(mode, %{})
       identity = Brando.Sites.create_default_identity("en")
-      Brando.Cache.put(:identity, Brando.Cache.Identity.load()[:identity], :infinite)
+      put_site_cache(:identity, Brando.Cache.Identity.load()[:identity])
 
       root = Brando.Repo.insert!(%Page{title: "About", uri: "about", language: :en, template: "default.html"})
 
@@ -251,7 +247,7 @@ defmodule Brando.Sites.SiteNameTest do
     test "leaves the trails alone when the name stays and the identity cache is cold" do
       c = renamed_site(:multi)
       Brando.Repo.update_all(Page, set: [breadcrumbs: [%{"title" => "Stored", "uri" => "/"}]])
-      Brando.Cache.put(:identity, nil, :infinite)
+      put_site_cache(:identity, nil)
 
       {:ok, _} = Brando.Sites.update_identity(c.identity, %{email: "post@acme.test"}, :system)
 
