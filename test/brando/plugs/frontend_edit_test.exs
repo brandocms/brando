@@ -1,7 +1,5 @@
 defmodule Brando.Plug.FrontendEditTest do
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   import Brando.FrontendEditFixtures
   alias Brando.Factory

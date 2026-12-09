@@ -1,6 +1,5 @@
 defmodule Brando.CryptoTest do
-  # Not async: sets Brando.Crypto for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 

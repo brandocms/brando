@@ -1,7 +1,5 @@
 defmodule Brando.ContentEventsTest do
-  # Not async: sets Brando.ContentEvents, Brando.Webhooks for the node
-  use ExUnit.Case
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   import Ecto.Query, only: [from: 2]
 

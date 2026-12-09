@@ -1,8 +1,7 @@
 defmodule Brando.Content.ConfiguredModuleSetTest do
   # A site can give a block field of a schema it doesn't own (Brando's Page)
   # a module set in config; the form's own `module_set:` still wins.
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 

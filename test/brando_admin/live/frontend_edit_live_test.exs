@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.FrontendEditLiveTest do
-  # Not async: it sets Brando.FrontendEdit in the application environment,
-  # which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Brando.FrontendEditFixtures
 
