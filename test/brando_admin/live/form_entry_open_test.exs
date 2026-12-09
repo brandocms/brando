@@ -4,8 +4,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
   # it; with more, the fields come first, read-only beside block outlines,
   # and the blocks follow. Save, the recovery copies and the edit session
   # wait for them.
-  # Not async: most of its tests hold block loads back through `:form_load_gate` in
-  # the application environment, which every form's load reads
+  # Not async: its setup creates a module, which broadcasts on "brando:modules"
   use Brando.LiveCase, async: false
 
   alias Brando.Content.Blocks

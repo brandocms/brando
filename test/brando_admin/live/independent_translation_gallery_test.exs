@@ -485,8 +485,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
 end
 
 defmodule BrandoAdmin.IndependentTranslationGalleryTest.PageTest do
-  # Not async: pages are made synchronized through the application env
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import BrandoAdmin.IndependentTranslationGalleryTest, only: [media: 1, save: 2, make_independent: 1]
   import Ecto.Query, only: [from: 2]
@@ -501,7 +500,14 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest.PageTest do
       put_test_env(Brando.Pages.Page, translatable: [mode: :synchronized])
       [first, second, third] = for _ <- 1..3, do: Factory.insert(:image, creator: user, status: :processed)
       gallery = TranslationFixtures.alt_gallery([first, second])
-      source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+
+      source =
+        Factory.insert(:page,
+          title: "Om oss",
+          uri: "om-oss-#{System.unique_integer([:positive])}",
+          language: :no,
+          creator: user
+        )
 
       Repo.insert!(%Brando.Content.Var{
         type: :gallery,

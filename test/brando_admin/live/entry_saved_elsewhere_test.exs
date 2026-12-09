@@ -1346,8 +1346,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 end
 
 defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
-  # Not async: it holds block loads back through `:form_load_gate` in the
-  # application environment, which every form's load reads
+  # Not async: it creates a module, which broadcasts on "brando:modules"
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]

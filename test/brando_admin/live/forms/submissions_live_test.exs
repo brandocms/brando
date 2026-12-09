@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.Forms.SubmissionsLiveTest do
-  # Not async: it sets :mailer in the application environment, which every
-  # test reads
+  # Not async: resets the node's form rate limits (`Brando.Forms.RateLimit.reset/0`)
   use Brando.LiveCase, async: false
 
   alias Brando.Forms
