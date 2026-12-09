@@ -114,20 +114,20 @@ defmodule Brando.LiveCase do
          {:ok, gone} <- gone(tracked),
          left = deadline - System.monotonic_time(:millisecond),
          true <- left > 0 and Enum.all?(gone, &await_exit(&1, left)) do
-      case :sys.get_state(shard) do
-        %{tracker_state: %{current_task: {_ref, %Task{pid: task}}}} ->
-          if await_exit(task, left), do: await_tracker(deadline), else: :ok
-
-        %{tracker_state: %{current_task: nil}} when gone != [] ->
-          await_tracker(deadline)
-
-        _idle ->
-          :ok
-      end
+      await_lookup(:sys.get_state(shard), gone, left, deadline)
     else
       _stopped_or_out_of_time -> :ok
     end
   end
+
+  # A lookup running: once its task is done, look again
+  defp await_lookup(%{tracker_state: %{current_task: {_ref, %Task{pid: task}}}}, _gone, left, deadline) do
+    if await_exit(task, left), do: await_tracker(deadline), else: :ok
+  end
+
+  # None running, but leaves were on their way: look again
+  defp await_lookup(%{tracker_state: %{current_task: nil}}, [_ | _], _left, deadline), do: await_tracker(deadline)
+  defp await_lookup(_idle, _gone, _left, _deadline), do: :ok
 
   # The tracked processes that are no longer alive; :error when the table
   # went with its tracker
