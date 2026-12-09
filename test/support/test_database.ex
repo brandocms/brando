@@ -61,11 +61,11 @@ defmodule Brando.Test.Database do
   # few thousand. Vacuuming a few hundred thousand takes about a second.
   @dead_rows 200_000
 
-  # Between two runs the database's own catalog holds about 300 bytes for
-  # each of its rows, live or left dead by the last run, after any number of
-  # whole-suite runs; a new one 10 MB, 500 bytes a row. One that ran for weeks
-  # before its first vacuum keeps gigabytes that no run fills again, and slows
-  # every catalog query.
+  # Between two runs pg_attribute, the largest table of the database's own
+  # catalog, holds 200 to 250 bytes for each of its rows, live or left dead
+  # by the last run, however many whole-suite runs it had. One that ran for
+  # weeks before its first vacuum keeps gigabytes that no run fills again, and
+  # slows every catalog query.
   @catalog_floor 32 * 1_048_576
   @row_bytes 512
 
@@ -400,41 +400,49 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
-  Rewrites the tables of the database's own catalog (`VACUUM FULL`) when
-  together they take more than `floor` and `row_bytes` for each of their
-  rows, live or dead (the statistics' count, which a vacuum resets). Returns
-  their size in bytes before and after, or nil when they take less or the
+  Rewrites the tables of the database's own catalog (`VACUUM FULL`) when its
+  pg_attribute takes more than `floor` and `row_bytes` for each of its rows,
+  live or dead (the statistics' count, which a vacuum resets). Returns the
+  catalog's size in bytes before and after, or nil when it takes less or the
   role may not (it owns neither the database nor the cluster).
   """
   def shrink_catalog!(conn, floor \\ @catalog_floor, row_bytes \\ @row_bytes) do
-    {size, rows, tables, allowed?} = catalog(conn)
-
-    if allowed? and size > floor + row_bytes * rows do
-      query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
-      {size, elem(catalog(conn), 0)}
-    end
-  end
-
-  defp catalog(conn) do
-    [[size, rows, tables, allowed?]] =
+    # By name, through the relation cache: a scan of a bloated pg_class alone
+    # takes 10 ms
+    [[size, rows, allowed?]] =
       query!(
         conn,
         """
-        SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(c.oid))::bigint,
-               pg_catalog.sum(coalesce(s.n_live_tup + s.n_dead_tup, 0))::bigint,
-               pg_catalog.string_agg(pg_catalog.format('pg_catalog.%I', c.relname), ', '),
+        SELECT pg_catalog.pg_total_relation_size(a),
+               pg_catalog.pg_stat_get_live_tuples(a) + pg_catalog.pg_stat_get_dead_tuples(a),
                pg_catalog.pg_has_role(d.datdba, 'MEMBER')
-        FROM pg_catalog.pg_class c
-        LEFT JOIN pg_catalog.pg_stat_sys_tables s ON s.relid = c.oid
-        CROSS JOIN pg_catalog.pg_database d
-        WHERE c.relnamespace = 'pg_catalog'::pg_catalog.regnamespace AND c.relkind = 'r' AND NOT c.relisshared
-          AND d.datname = pg_catalog.current_database()
-        GROUP BY d.datdba
+        FROM pg_catalog.pg_database d, CAST('pg_catalog.pg_attribute' AS pg_catalog.regclass) a
+        WHERE d.datname = pg_catalog.current_database()
         """,
         []
       )
 
-    {size, rows, tables, allowed?}
+    if allowed? and size > floor + row_bytes * rows do
+      {before, tables} = catalog(conn)
+      query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
+      {before, elem(catalog(conn), 0)}
+    end
+  end
+
+  defp catalog(conn) do
+    [[size, tables]] =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(oid))::bigint,
+               pg_catalog.string_agg(pg_catalog.format('pg_catalog.%I', relname), ', ')
+        FROM pg_catalog.pg_class
+        WHERE relnamespace = 'pg_catalog'::pg_catalog.regnamespace AND relkind = 'r' AND NOT relisshared
+        """,
+        []
+      )
+
+    {size, tables}
   end
 
   @doc """
