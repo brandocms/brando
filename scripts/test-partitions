@@ -63,8 +63,8 @@
 #
 # Compiles once, then creates and migrates each partition's database, which
 # its run empties and seeds (test/support/test_database.ex); a database whose
-# test migrations changed since it was built is left to that run, which
-# rebuilds it. Prints one line
+# test migrations changed since it was built, other than by new ones, is
+# left to that run, which rebuilds it. Prints one line
 # per partition, and the output of those that failed; on GitHub Actions, the
 # others' output folded in a group each. Fails if any partition fails.
 #

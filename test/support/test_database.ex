@@ -46,6 +46,10 @@ defmodule Brando.Test.Database do
   # An advisory lock is the database's own: other databases' runs take theirs
   @lock 3_885_001
 
+  # Held while one session checks and migrates the database: Brando's
+  # migrations run without Ecto's migration lock
+  @migrate_lock 3_885_002
+
   # Dropping the schemas or the databases a killed run left can take long on
   # a busy server
   @ddl [timeout: :infinity]
@@ -175,14 +179,43 @@ defmodule Brando.Test.Database do
 
   @doc """
   Migrates the database with `repo` from `directory` and returns nil, unless
-  its schema is stale (`schema_change/2`): then returns why and leaves it to
-  `start_repo!/0` to rebuild. A new migration can need an edit to an older
-  one that a stale database has not run.
+  its schema is stale (`schema_change/2`) for another reason than migrations
+  added since it was built: then returns why and leaves it to `start_repo!/0`
+  to rebuild. A new migration can need an edit to an older one that a stale
+  database has not run.
   """
   def migrate!(conn, repo, directory \\ migrations()) do
-    with nil <- schema_change(conn, directory) do
-      Brando.MigrationTemplates.migrate(directory, :up, repo)
-      nil
+    query!(conn, "SELECT pg_catalog.pg_advisory_lock($1)", [@migrate_lock], @ddl)
+
+    try do
+      case schema_change(conn, directory) do
+        nil ->
+          Brando.MigrationTemplates.migrate(directory, :up, repo)
+          nil
+
+        change ->
+          if only_added?(conn, directory) do
+            Brando.MigrationTemplates.migrate(directory, :up, repo)
+            record_schema!(conn, directory)
+            nil
+          else
+            change
+          end
+      end
+    after
+      query!(conn, "SELECT pg_catalog.pg_advisory_unlock($1)", [@migrate_lock])
+    end
+  end
+
+  # The record is the digest of the migrations that have run: the others
+  # were added since
+  defp only_added?(conn, directory) do
+    with [["Brando test schema " <> recorded]] <-
+           query!(conn, "SELECT pg_catalog.obj_description(to_regnamespace('public'), 'pg_namespace')", []),
+         %MapSet{} = ran <- ran_versions(conn) do
+      recorded == schema_digest(directory, &(&1 in ran))
+    else
+      _other -> false
     end
   end
 
@@ -259,20 +292,28 @@ defmodule Brando.Test.Database do
   # database with no migration run at all is not this case: test_helper.exs
   # says how to build it.
   defp unfinished_migration(conn, directory) do
+    with %MapSet{} = ran <- ran_versions(conn) do
+      versions = for path <- migration_files(directory), version <- [version(path)], version, do: version
+
+      case Enum.count(versions, &(&1 not in ran)) do
+        0 -> nil
+        missing -> "#{missing} of its test migrations have not run"
+      end
+    end
+  end
+
+  # nil when no migration has run
+  defp ran_versions(conn) do
     case query!(conn, "SELECT to_regclass('public.schema_migrations') IS NOT NULL", []) do
-      [[true]] ->
-        ran = conn |> query!("SELECT version FROM public.schema_migrations", []) |> List.flatten() |> MapSet.new()
+      [[true]] -> conn |> query!("SELECT version FROM public.schema_migrations", []) |> List.flatten() |> MapSet.new()
+      _not_migrated -> nil
+    end
+  end
 
-        versions =
-          for path <- migration_files(directory), {version, _name} <- [Integer.parse(Path.basename(path))], do: version
-
-        case Enum.count(versions, &(&1 not in ran)) do
-          0 -> nil
-          missing -> "#{missing} of its test migrations have not run"
-        end
-
-      _not_migrated ->
-        nil
+  defp version(path) do
+    case Integer.parse(Path.basename(path)) do
+      {version, _name} -> version
+      :error -> nil
     end
   end
 
@@ -369,10 +410,14 @@ defmodule Brando.Test.Database do
     query!(conn, "COMMENT ON SCHEMA public IS 'Brando test schema #{schema_digest(directory)}'", [])
   end
 
-  # What the test schema is built from: the migrations, and the version of
-  # Oban, whose `Oban.Migrations.up/0` the test migration runs
-  defp schema_digest(directory) do
-    files = for path <- migration_files(directory), do: {Path.relative_to(path, directory), File.read!(path)}
+  # What the test schema is built from: the migrations (those whose version
+  # `keep?`), and the version of Oban, whose `Oban.Migrations.up/0` the test
+  # migration runs
+  defp schema_digest(directory, keep? \\ fn _version -> true end) do
+    files =
+      for path <- migration_files(directory),
+          keep?.(version(path)),
+          do: {Path.relative_to(path, directory), File.read!(path)}
 
     source = :erlang.term_to_binary({Application.spec(:oban, :vsn), files})
     :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower)
