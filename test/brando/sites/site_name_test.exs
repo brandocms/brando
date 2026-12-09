@@ -31,8 +31,6 @@ defmodule Brando.Sites.SiteNameTest do
     Repo.query!(~s(CREATE SCHEMA "#{@prefix}"))
     Repo.query!(~s|CREATE TABLE "#{@prefix}".pages (LIKE public.pages INCLUDING ALL)|)
 
-    preserve_tenant_cache([:identity, :seo])
-
     on_exit(fn ->
       Tenant.put_prefix(nil)
       Tenant.Cache.clear()
@@ -40,17 +38,6 @@ defmodule Brando.Sites.SiteNameTest do
 
     %{site: site}
   end
-
-  # The test writes the site's cache keys, `{:tenant, prefix, key}`. They are
-  # named here rather than through the process's prefix, which namespaces
-  # nothing while tenancy is `:none`, as it is in setup and on_exit.
-  defp preserve_tenant_cache(keys) do
-    snapshot = Map.new(keys, &{{:tenant, @prefix, &1}, Cachex.get!(:cache, {:tenant, @prefix, &1})})
-    on_exit(fn -> Enum.each(snapshot, &restore_tenant_cache/1) end)
-  end
-
-  defp restore_tenant_cache({key, nil}), do: Cachex.del!(:cache, key)
-  defp restore_tenant_cache({key, cached}), do: Cachex.put!(:cache, key, cached)
 
   defp on_site(mode, identities) do
     put_test_env(:tenancy_mode, mode)

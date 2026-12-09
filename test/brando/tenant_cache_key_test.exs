@@ -10,14 +10,12 @@ defmodule Brando.TenantCacheKeyTest do
   @prefixes ~w(tenant_cache-a_production tenant_cache-a_preview tenant_cache-b_production)
 
   setup do
-    previous_identity = Cachex.get(:cache, :identity)
     put_test_env(:tenancy_mode, :multi)
     cleanup_tenant_entries()
 
     on_exit(fn ->
       Tenant.put_prefix(nil)
       cleanup_tenant_entries()
-      restore_cache_entry(:cache, :identity, previous_identity)
     end)
 
     :ok
@@ -95,7 +93,4 @@ defmodule Brando.TenantCacheKeyTest do
 
   defp tenant_test_key?({:tenant, prefix, _key}), do: prefix in @prefixes
   defp tenant_test_key?(_key), do: false
-
-  defp restore_cache_entry(cache, key, {:ok, nil}), do: Cachex.del(cache, key)
-  defp restore_cache_entry(cache, key, {:ok, value}), do: Cachex.put(cache, key, value)
 end
