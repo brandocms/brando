@@ -176,13 +176,12 @@ defmodule Brando.Test.Support do
   """
   def preserve_cache(keys) do
     test = self()
+    Enum.each(List.wrap(keys), &preserve_cache_key(test, &1))
+  end
 
-    for key <- List.wrap(keys) do
-      cached = Cache.get(key)
-      ExUnit.Callbacks.on_exit(fn -> as_caller_of(test, fn -> restore_cache(key, cached) end) end)
-    end
-
-    :ok
+  defp preserve_cache_key(test, key) do
+    cached = Cache.get(key)
+    ExUnit.Callbacks.on_exit(fn -> as_caller_of(test, fn -> restore_cache(key, cached) end) end)
   end
 
   # `on_exit` runs outside the test's `$callers`. A test that owns a copy of
@@ -201,6 +200,21 @@ defmodule Brando.Test.Support do
 
   defp restore_cache(key, nil), do: Cache.del(key)
   defp restore_cache(key, cached), do: Cache.put(key, cached, :infinite)
+
+  @doc """
+  Puts `value` in the test's own copy of the site cache `key` (`:identity`,
+  `:seo`, `:globals`, `:navigation`, `:palettes` or `:palettes_css`), under
+  the current tenant prefix, as a fixture a request or render reads instead
+  of the database. The copy goes when the test ends
+  (`Brando.Test.ScopedEnv.own_cache/0`); a test without one raises.
+  """
+  def put_site_cache(key, value) do
+    if Brando.Test.ScopedEnv.cache_owner() == nil,
+      do: raise(ArgumentError, "put_site_cache/2 needs a test that owns its caches (Brando.ConnCase)")
+
+    {:ok, true} = Cache.put(key, value, :infinite)
+    :ok
+  end
 
   @doc """
   Puts the query cache entries of `schemas` (lists and single entries, under

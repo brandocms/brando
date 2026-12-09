@@ -861,15 +861,8 @@ defmodule Brando.SSGTest do
             ~s(</head><body><p>Every word stays as it was.</p></body></html>)
 
     setup context do
-      cached = Cachex.get!(:cache, :seo)
-
-      on_exit(fn ->
-        if cached, do: Cachex.put(:cache, :seo, cached), else: Cachex.del(:cache, :seo)
-      end)
-
       put_seo = fn redirects_by_language ->
-        Cachex.put(
-          :cache,
+        put_site_cache(
           :seo,
           Map.new(redirects_by_language, fn {language, redirects} ->
             {language, %Brando.Sites.SEO{redirects: redirects}}

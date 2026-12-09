@@ -42,4 +42,21 @@ defmodule Brando.Test.CommittedTest do
     Brando.Repo.insert!(%{revision | revision: 2})
     assert Task.async(fn -> Brando.Repo.get_by!(Revision, entry_type: type).revision end) |> Task.await() == 2
   end
+
+  test "the site caches every process fills are the test's, and go when it ends", %{template: template} do
+    test = self()
+    {:ok, node_copy} = Cachex.get(:cache, :globals)
+
+    # Registered first, so it runs after the test's caches are released
+    on_exit(fn ->
+      {:ok, keys} = Cachex.keys(:cache)
+      assert for({Brando.Test.ScopedEnv, ^test, key} <- keys, do: key) == []
+      assert Cachex.get(:cache, :globals) == {:ok, node_copy}
+    end)
+
+    :ok = Committed.start(template)
+    spawn(fn -> send(test, {:globals, Brando.Cache.Globals.set()}) end)
+    assert_receive {:globals, %{}}
+    assert {:ok, %{}} = Cachex.get(:cache, {Brando.Test.ScopedEnv, test, :globals})
+  end
 end

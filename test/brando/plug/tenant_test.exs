@@ -140,13 +140,7 @@ defmodule Brando.Plug.TenantTest do
         )
 
       prefix = "tenant_acme_staging"
-      key = {:tenant, prefix, :seo}
-      cached = Cachex.get!(:cache, key)
-      Cachex.put(:cache, key, %{"en" => %Brando.Sites.SEO{robots: nil}})
-
-      on_exit(fn ->
-        if cached, do: Cachex.put(:cache, key, cached), else: Cachex.del(:cache, key)
-      end)
+      Brando.Tenant.with_prefix(prefix, fn -> put_site_cache(:seo, %{"en" => %Brando.Sites.SEO{robots: nil}}) end)
 
       %{staging: staging}
     end

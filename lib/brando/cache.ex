@@ -466,11 +466,12 @@ defmodule Brando.Cache do
     @cache_module.get(:cache, cache_key(key))
   end
 
-  # A site cache's values and generations are the site's (`SiteKey`), as are
-  # the other keys read from rows of the site that change: the counts of
-  # starting modules and the structured data check
+  # A site cache's values, generations and freshness records are the site's
+  # (`SiteKey`), as are the other keys read from rows of the site that change:
+  # the counts of starting modules and the structured data check
   defp cache_key(key) when key in @site_keys, do: SiteKey.of(key)
   defp cache_key({__MODULE__, :generation, _cache} = key), do: SiteKey.of(key)
+  defp cache_key({Freshness, :tokens} = key), do: SiteKey.of(key)
   defp cache_key({tag, _, _} = key) when tag in [:starting_modules, :seo_structured_data], do: SiteKey.of(key)
   defp cache_key(key), do: Tenant.cache_key(key)
 end

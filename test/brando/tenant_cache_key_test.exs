@@ -5,6 +5,7 @@ defmodule Brando.TenantCacheKeyTest do
 
   alias Brando.Cache.Query
   alias Brando.Tenant
+  alias Brando.Test.ScopedEnv
 
   @prefixes ~w(tenant_cache-a_production tenant_cache-a_preview tenant_cache-b_production)
 
@@ -33,9 +34,10 @@ defmodule Brando.TenantCacheKeyTest do
     Tenant.put_prefix("tenant_cache-a_production")
     assert Brando.Cache.get(:navigation) == %{site: "a"}
 
+    # The test's own copy (Brando.Test.ScopedEnv) of each site's
     assert {:ok, keys} = Cachex.keys(:cache)
-    assert {:tenant, "tenant_cache-a_production", :navigation} in keys
-    assert {:tenant, "tenant_cache-b_production", :navigation} in keys
+    assert {ScopedEnv, self(), {:tenant, "tenant_cache-a_production", :navigation}} in keys
+    assert {ScopedEnv, self(), {:tenant, "tenant_cache-b_production", :navigation}} in keys
   end
 
   test "query cache misses and hits independently for each environment" do
@@ -60,7 +62,7 @@ defmodule Brando.TenantCacheKeyTest do
     Tenant.put_prefix(nil)
 
     assert {:ok, true} = Brando.Cache.put(:identity, %{name: "Legacy"}, :infinite)
-    assert {:ok, %{name: "Legacy"}} = Cachex.get(:cache, :identity)
+    assert {:ok, %{name: "Legacy"}} = Cachex.get(:cache, {ScopedEnv, self(), :identity})
     assert {:list, "pages", _hash} = Query.hash_query({:list, "pages", %{}})
   end
 
