@@ -58,10 +58,13 @@ defmodule Brando.Test.ScopedEnv do
 
   @doc """
   Makes the calling process own a namespace of the query cache
-  (`Brando.Cache.Query`), for itself and the processes that carry it in
-  their `$callers`, until `delete/2` with `:cache_owner`: an async test then
-  never reads a list another test cached from its own sandbox. Every test
-  with a sandbox calls it (`Brando.ConnCase.setup_sandbox/1`).
+  (`Brando.Cache.Query`) and its own copy of the site caches
+  (`Brando.Cache`: identity, SEO, globals, navigation, palettes), for itself
+  and the processes that carry it in their `$callers`, until
+  `release_cache/1`: an async test then never reads a list or a global set
+  another test cached from its own sandbox. Every test with a sandbox calls
+  it (`Brando.ConnCase.setup_sandbox/1`). Its first read of a site cache
+  loads from its sandbox.
   """
   @spec own_cache() :: :ok
   def own_cache do
@@ -70,9 +73,27 @@ defmodule Brando.Test.ScopedEnv do
   end
 
   @doc """
-  The test that owns the calling process's query cache namespace
-  (`own_cache/0`). A committed test owns the whole VM's repo, including
-  workers outside its `$callers`, and sets the fallback owner for them.
+  Ends what `own_cache/0` began for `owner`: removes its copy of the site
+  caches, their generations and freshness records included, under every
+  tenant prefix. Its query cache entries expire with their TTL; no test
+  reads them again, since `owner` is hashed into their keys.
+  """
+  @spec release_cache(pid()) :: :ok
+  def release_cache(owner) do
+    true = :ets.delete(@table, {owner, :cache_owner})
+    {:ok, keys} = Cachex.keys(:cache)
+    for {__MODULE__, ^owner, _key} = key <- keys, do: Cachex.del(:cache, key)
+    :ok
+  end
+
+  @doc """
+  The test that owns the calling process's caches (`own_cache/0`). A
+  process outside every test's `$callers` (a GenServer, an `on_exit`
+  callback) has the fallback owner, `:test_cache_owner` in the application
+  environment, or none: a committed test owns the whole VM's repo, and a
+  synchronous test shares its sandbox with every process, so both set
+  themselves as the fallback (`Brando.Test.Committed`,
+  `Brando.ConnCase.setup_sandbox/1`).
   """
   @spec cache_owner() :: pid() | nil
   def cache_owner do
@@ -81,8 +102,21 @@ defmodule Brando.Test.ScopedEnv do
     else
       case lookup([self() | Process.get(:"$callers", [])], :cache_owner) do
         {:ok, owner} -> owner
-        :error -> Application.get_env(:brando, :test_query_cache_owner)
+        :error -> Application.get_env(:brando, :test_cache_owner)
       end
+    end
+  end
+
+  @doc """
+  `key` as the calling process's cache owner keeps it (`cache_owner/0`), or
+  as it is when no test owns the process: the node-wide copy. For
+  `Brando.Cache.SiteKey`.
+  """
+  @spec owned_key(term()) :: term()
+  def owned_key(key) do
+    case cache_owner() do
+      nil -> key
+      owner -> {__MODULE__, owner, key}
     end
   end
 

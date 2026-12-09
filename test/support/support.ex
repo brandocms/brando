@@ -168,14 +168,35 @@ defmodule Brando.Test.Support do
   is read by whichever test runs next. Call it in `setup`, before the test
   writes: `preserve_cache([:identity, :seo])`. The `TestCacheRestore` Credo
   check accepts it as the restore.
+
+  A test with a sandbox has its own copy of the site caches (identity, SEO,
+  globals, navigation, palettes; `Brando.Test.ScopedEnv.own_cache/0`), which
+  goes when it ends: their keys are restored in that copy, never in the
+  node's.
   """
   def preserve_cache(keys) do
+    test = self()
+
     for key <- List.wrap(keys) do
       cached = Cache.get(key)
-      ExUnit.Callbacks.on_exit(fn -> restore_cache(key, cached) end)
+      ExUnit.Callbacks.on_exit(fn -> as_caller_of(test, fn -> restore_cache(key, cached) end) end)
     end
 
     :ok
+  end
+
+  # `on_exit` runs outside the test's `$callers`. A test that owns a copy of
+  # the site caches (`Brando.Test.ScopedEnv.own_cache/0`) restores that copy,
+  # which goes when it ends, and never the node's from it.
+  defp as_caller_of(test, fun) do
+    callers = Process.get(:"$callers")
+    Process.put(:"$callers", [test | callers || []])
+
+    try do
+      fun.()
+    after
+      if callers, do: Process.put(:"$callers", callers), else: Process.delete(:"$callers")
+    end
   end
 
   defp restore_cache(key, nil), do: Cache.del(key)
