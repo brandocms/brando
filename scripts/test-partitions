@@ -360,7 +360,7 @@ assign() {
           for (dir = directory($0); dir != ""; dir = directory(dir))
             if (dir in dir_known) { weight = dir_sum[dir] / dir_known[dir]; break }
         }
-        chain = ($0 in grouped) ? weight : 0
+        chain = ($0 in grouped) ? weight + 0.2 : 0
         if ($0 in async) weight = weight / 3
         printf "%.3f\t%s\t%.3f\n", weight + 0.2, $0, chain
       }' "$logs/test-files" |

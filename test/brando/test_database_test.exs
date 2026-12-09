@@ -4,6 +4,25 @@ defmodule Brando.Test.DatabaseTest do
   alias Brando.Test.Database
   alias BrandoIntegration.Repo
 
+  # The tests' databases are dropped together when the module is done. A
+  # drop waits for a PostgreSQL checkpoint, seconds each on a busy server,
+  # and drops that run at once share theirs: one in each test's `on_exit`
+  # made these tests take 220 s. Each gets 50 s, within the 60 s an exit
+  # callback has; one that gives up is reported.
+  setup_all do
+    # Left running when a round of --repeat-until-failure was cut short
+    _started = Agent.start(fn -> [] end, name: __MODULE__.Dropped)
+
+    on_exit(fn ->
+      __MODULE__.Dropped
+      |> Agent.get(& &1)
+      |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 50)
+      |> Stream.run()
+
+      Agent.stop(__MODULE__.Dropped)
+    end)
+  end
+
   # Migrates an isolated database, as the suite's repo migrates its own
   defmodule MigrationRepo do
     use Ecto.Repo, otp_app: :brando, adapter: Ecto.Adapters.Postgres
@@ -12,7 +31,7 @@ defmodule Brando.Test.DatabaseTest do
   test "setup and startup refuse a populated, unmarked database and keep its contents" do
     config = isolated_database()
     :ok = Ecto.Adapters.Postgres.storage_up(config)
-    Database.drop_after_run(config)
+    drop_later(config)
 
     with_connection(config, fn conn ->
       Postgrex.query!(conn, "CREATE TABLE sentinel AS SELECT 25 AS value", [])
@@ -34,7 +53,7 @@ defmodule Brando.Test.DatabaseTest do
     for kind <- [:unit, :upgrade] do
       config = isolated_database()
       :ok = Database.provision!(config, kind)
-      Database.drop_after_run(config)
+      drop_later(config)
 
       assert synchronous_commit_setting(config) == "off"
       assert synchronous_commit(config) == "off"
@@ -44,7 +63,7 @@ defmodule Brando.Test.DatabaseTest do
   test "an existing provisioned database gets synchronous_commit off when a run checks it" do
     config = isolated_database()
     :ok = Database.provision!(config)
-    Database.drop_after_run(config)
+    drop_later(config)
 
     with_connection(config, fn conn ->
       Postgrex.query!(conn, ~s(ALTER DATABASE "#{config[:database]}" RESET synchronous_commit), [])
@@ -68,7 +87,7 @@ defmodule Brando.Test.DatabaseTest do
     first = Task.async(fn -> Database.provision!(config) end)
     second = Task.async(fn -> Database.provision!(config) end)
     assert :ok = Task.await(first, :timer.seconds(30))
-    Database.drop_after_run(config)
+    drop_later(config)
     assert :ok = Task.await(second, :timer.seconds(30))
     assert :ok = Database.provision!(config)
 
@@ -81,7 +100,7 @@ defmodule Brando.Test.DatabaseTest do
     # Restoring its comment as well still cannot authorize resetting the copy.
     copy = isolated_database()
     :ok = Ecto.Adapters.Postgres.storage_up(Keyword.put(copy, :template, config[:database]))
-    Database.drop_after_run(copy)
+    drop_later(copy)
 
     with_connection(copy, fn conn ->
       %{rows: [[restore_comment]]} =
@@ -102,7 +121,7 @@ defmodule Brando.Test.DatabaseTest do
   test "an upgrade test never reuses an existing database" do
     config = isolated_database()
     :ok = Database.provision!(config, :upgrade)
-    Database.drop_after_run(config)
+    drop_later(config)
 
     with_connection(config, fn conn ->
       assert :ok = Database.require_fixture!(conn, :upgrade)
@@ -120,7 +139,7 @@ defmodule Brando.Test.DatabaseTest do
 
     # Each drop is registered before its database is made: a failure halfway
     # leaves none behind, and no later run would find these names
-    for config <- [left, unmarked, other_checkout], do: Database.drop_after_run(config)
+    for config <- [left, unmarked, other_checkout], do: drop_later(config)
     :ok = Database.provision!(left, :upgrade)
     :ok = Ecto.Adapters.Postgres.storage_up(unmarked)
     :ok = Database.provision!(other_checkout, :upgrade)
@@ -134,7 +153,7 @@ defmodule Brando.Test.DatabaseTest do
 
   test "a new database records the test migrations it is migrated from, and an older one is rebuilt from them" do
     config = isolated_database()
-    Database.drop_after_run(config)
+    drop_later(config)
     :ok = Database.provision!(config)
     with_connection(config, fn conn -> assert Database.schema_change(conn) == nil end)
 
@@ -183,7 +202,7 @@ defmodule Brando.Test.DatabaseTest do
 
   test "the catalog tables with dead rows past the limit are vacuumed, and only those" do
     config = isolated_database()
-    Database.drop_after_run(config)
+    drop_later(config)
     :ok = Database.provision!(config)
 
     with_connection(config, fn conn ->
@@ -265,6 +284,17 @@ defmodule Brando.Test.DatabaseTest do
       fun.(conn)
     after
       GenServer.stop(conn)
+    end
+  end
+
+  defp drop_later(config), do: Agent.update(__MODULE__.Dropped, &[config | &1])
+
+  defp drop(config) do
+    case Ecto.Adapters.Postgres.storage_down(Keyword.merge(config, timeout: :timer.seconds(50), force_drop: true)) do
+      :ok -> :ok
+      # Dropped by its test, or never made
+      {:error, :already_down} -> :ok
+      error -> IO.puts(:stderr, "Not dropped: #{config[:database]} (#{inspect(error)})")
     end
   end
 
