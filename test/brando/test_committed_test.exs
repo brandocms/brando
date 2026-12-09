@@ -55,7 +55,7 @@ defmodule Brando.Test.CommittedTest do
     end)
 
     :ok = Committed.start(template)
-    spawn(fn -> send(test, {:globals, Brando.Cache.Globals.set()}) end)
+    spawn(fn -> send(test, {:globals, Brando.Cache.Globals.get("en")}) end)
     assert_receive {:globals, %{}}
     assert {:ok, %{}} = Cachex.get(:cache, {Brando.Test.ScopedEnv, test, :globals})
   end

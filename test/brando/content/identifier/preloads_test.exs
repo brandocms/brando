@@ -228,9 +228,9 @@ defmodule Brando.Content.Identifier.PreloadsTest do
   # The identifier renders with the site's identity, globals and menus: the
   # test's own copies (Brando.Test.ScopedEnv), which its first read loads
   defp warm_site_caches do
-    Brando.Cache.Identity.set()
-    Brando.Cache.Globals.set()
-    Brando.Cache.Navigation.set()
+    Brando.Cache.Identity.get("en")
+    Brando.Cache.Globals.get("en")
+    Brando.Cache.Navigation.get()
   end
 
   defp counting_queries(fun) do
