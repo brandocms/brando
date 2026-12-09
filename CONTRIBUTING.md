@@ -77,7 +77,7 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
 
 A test module is `async: true` unless it shares something with the tests
 running beside it: application environment other than the per-test keys of
-`put_test_env/2` (`:tenancy_mode` and `:authorization_mode`), a cache or
+`put_test_env/2` (`Brando.Test.ScopedEnv.keys/0`), a cache or
 PubSub topic of the whole node, a tenant schema, rows it commits, a table it
 locks (DDL in the sandbox does), the node's log or atom table, or
 `Mix.shell/1`. The case templates (`Brando.ConnCase`, `Brando.LiveCase`) are

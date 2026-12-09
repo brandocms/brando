@@ -62,10 +62,10 @@ A synchronous module runs alone, after every async one, so the unit suite
 takes as long as its longest chain of synchronous modules. A new module is
 `async: true`, `Brando.LiveCase` included, unless it touches one of these:
 
-- **Application env other than `:tenancy_mode` and `:authorization_mode`.**
-  `put_test_env/2` sets those two for the test and the Tasks, LiveViews and
-  channels it starts (`Brando.Test.ScopedEnv`); every other key, and either
-  of the two with `global: true` for a GenServer to see, is global. So are
+- **Application env other than the keys in `Brando.Test.ScopedEnv.keys/0`.**
+  `put_test_env/2` sets those for the test and the Tasks, LiveViews and
+  channels it starts (`Brando.Test.ScopedEnv`); every other key, and any of
+  them with `global: true` for a GenServer to see, is global. So are
   helpers that save and restore it (`AIStub.configure/0`,
   `AnalyticsStub.configure/1`, `MCPHelpers.setup_fetcher/0`): two at once
   restore each other's values.
