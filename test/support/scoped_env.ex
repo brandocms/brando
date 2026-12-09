@@ -13,18 +13,19 @@ defmodule Brando.Test.ScopedEnv do
   callback: they read the application environment, as a process in the
   application's supervision tree does in a site.
 
-  Only `Brando.RuntimeConfig.get/1` reads this, and only when Brando is
-  compiled with `config :brando, scoped_test_env: true` (config/test.exs): a
-  site's build has no lookup at all.
+  Only `Brando.RuntimeConfig.get_or/2` (behind `get/1`) reads this, and only
+  when Brando is compiled with `config :brando, scoped_test_env: true`
+  (config/test.exs): a site's build has no lookup at all.
   """
 
   @table __MODULE__
 
-  # Keys whose every read goes through `Brando.config/1`. Another key
-  # set with `put_test_env/2` still changes the application environment, for
-  # every test at once, so a module that sets one stays synchronous. The
-  # module names are atoms, not aliases: an alias here would make this module
-  # depend on Brando.AI at compile time, and Brando.RuntimeConfig on this one.
+  # Keys whose every read goes through `Brando.RuntimeConfig` (`Brando.config/1`,
+  # `get_or/2`). Another key set with `put_test_env/2` still changes the
+  # application environment, for every test at once, so a module that sets one
+  # stays synchronous. The module names are atoms, not aliases: an alias here
+  # would make this module depend on Brando.AI at compile time, and
+  # Brando.RuntimeConfig on this one.
   @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"] ++
           [
             # Video providers, images and files
