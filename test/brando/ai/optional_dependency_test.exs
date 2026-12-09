@@ -15,8 +15,8 @@ defmodule Brando.AI.OptionalDependencyTest do
 
   test "the files that call ReqLLM name every one of its modules they use" do
     named =
-      for file <- Path.wildcard("lib/**/*.{ex,exs}"),
-          File.read!(file) =~ ~r/\b(ReqLLM|LLMDB)\./,
+      for {file, source} <- Brando.Test.SourceFiles.files(["lib"], ~w(.ex .exs)),
+          source =~ ~r/\b(ReqLLM|LLMDB)\./,
           do: file
 
     assert Enum.sort(named) == Enum.sort(@files)
