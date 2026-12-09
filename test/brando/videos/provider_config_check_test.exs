@@ -9,7 +9,7 @@ defmodule Brando.Videos.ProviderConfigCheckTest do
   Most tests assert `problems/0` directly. The `run/0` error-path test also
   captures its expected report so it does not add noise to the unit-test output.
   """
-  # Not async: sets Bunny, Cloudflare, Mux, Vimeo and 3 more for the node
+  # Not async: sets :env and :strict_video_provider_config for the node
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]

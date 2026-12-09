@@ -4,8 +4,8 @@ defmodule BrandoAdmin.VideoPickerLibrarySitesTest do
   a real entry form on site Beta by an editor who may enter Beta alone. Site
   Alpha uploaded video 42 to the shared Vimeo account.
   """
-  # Not async: it sets the video providers and registers sites in the tenant
-  # cache, which are the node's
+  # Not async: it sets Brando.Videos.ProviderHoldings and registers sites in
+  # the tenant cache, which are the node's; puts Req.Test in shared mode
   use Brando.LiveCase, async: false
 
   alias Brando.Repo

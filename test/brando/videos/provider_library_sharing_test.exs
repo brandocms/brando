@@ -2,7 +2,7 @@ defmodule Brando.Videos.ProviderLibrarySharingTest do
   # Audit NV6: the provider accounts are the installation's, so in a multi-site
   # installation what one site may list, add and delete at the provider follows
   # the sites' provider library groups.
-  # Not async: sets Brando.Videos.ProviderHoldings, Mux, Vimeo, :repo_module for the node; changes
+  # Not async: sets Brando.Videos.ProviderHoldings, :repo_module for the node; changes
   # the Logger configuration
   use Brando.ConnCase, async: false
 

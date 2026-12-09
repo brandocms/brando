@@ -17,7 +17,7 @@ defmodule Brando.Content.Proposals.ImageReplacementConfigTest do
 
   describe "refused when the proposal is prepared" do
     test "an SVG for a raster image, and a raster image for an SVG", c do
-      images_env = Application.get_env(:brando, Brando.Images, [])
+      images_env = Brando.config(Brando.Images)
 
       put_test_env(
         Brando.Images,
@@ -40,7 +40,7 @@ defmodule Brando.Content.Proposals.ImageReplacementConfigTest do
     end
 
     test "a file OLD's field does not take, by type or size, or the same file", c do
-      images_env = Application.get_env(:brando, Brando.Images, [])
+      images_env = Brando.config(Brando.Images)
       old = image!("a", {800, 600})
       png = image!("b", {800, 600}, ext: "png")
 
@@ -85,7 +85,7 @@ defmodule Brando.Content.Proposals.ImageReplacementConfigTest do
     setup :verify_on_exit!
 
     test "is read once, when the proposal is prepared, not at approval or apply", c do
-      images_env = Application.get_env(:brando, Brando.Images, [])
+      images_env = Brando.config(Brando.Images)
 
       cdn = %{
         enabled: true,

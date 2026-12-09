@@ -1,6 +1,7 @@
 defmodule BrandoAdmin.Media.SweepTest do
   # "Sort by use" for videos and files: the same sweep as images
   # (test/brando_admin/images/sweep_test.exs), by asset type.
+  # Not async: creates a tenant schema with a fixed name
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -108,11 +109,11 @@ defmodule BrandoAdmin.Media.SweepTest do
       # The page uses more of the folder's videos.
       assert owner.() == Brando.Blueprint.get_singular(Page)
 
-      images = Application.get_env(:brando, Brando.Images, [])
+      images = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(images, :sweep_priority, [GlobalSet]))
       assert owner.() == Brando.Blueprint.get_singular(GlobalSet)
 
-      videos = Application.get_env(:brando, Brando.Videos, [])
+      videos = Brando.RuntimeConfig.get_or(Brando.Videos, [])
       put_test_env(Brando.Videos, Keyword.put(videos, :sweep_priority, [Page]))
       assert owner.() == Brando.Blueprint.get_singular(Page)
     end

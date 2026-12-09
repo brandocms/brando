@@ -62,7 +62,7 @@ defmodule Brando.Worker.ImageUploaderTest do
     start_supervised!(%{id: FakeS3, start: {Agent, :start_link, [fn -> [] end, [name: FakeS3]]}})
 
     ex_aws = Application.get_all_env(:ex_aws)
-    images = Application.get_env(:brando, Brando.Images)
+    images = Brando.config(Brando.Images)
 
     cdn = %Brando.CDN.Config{
       enabled: true,
@@ -73,12 +73,11 @@ defmodule Brando.Worker.ImageUploaderTest do
 
     Application.put_env(:ex_aws, :http_client, FakeS3)
     Application.put_env(:ex_aws, :retries, max_attempts: 1)
-    Application.put_env(:brando, Brando.Images, Keyword.put(images, :cdn, cdn))
+    put_test_env(Brando.Images, Keyword.put(images, :cdn, cdn))
 
     on_exit(fn ->
       :persistent_term.erase({FakeS3, :flaky})
       :persistent_term.erase({FakeS3, :on_complete})
-      Application.put_env(:brando, Brando.Images, images)
       for {key, _} <- Application.get_all_env(:ex_aws), do: Application.delete_env(:ex_aws, key)
       for {key, value} <- ex_aws, do: Application.put_env(:ex_aws, key, value)
     end)
@@ -405,8 +404,8 @@ defmodule Brando.Worker.ImageUploaderTest do
     # Processed for real, so each size has its file to deliver. Off the CDN,
     # as an image is whose delivery failed before one job per image.
     setup %{dir: dir} do
-      images = Application.get_env(:brando, Brando.Images)
-      Application.put_env(:brando, Brando.Images, Keyword.put(images, :processor_module, Brando.Images.Processor.Vix))
+      images = Brando.config(Brando.Images)
+      put_test_env(Brando.Images, Keyword.put(images, :processor_module, Brando.Images.Processor.Vix))
 
       bytes = File.read!(Path.expand("../../fixtures/sample.jpg", __DIR__))
 
@@ -468,8 +467,8 @@ defmodule Brando.Worker.ImageUploaderTest do
 
     # Processing fails, and never hands the image over for delivery
     test "an original fetched for a run that fails is removed again", %{image: image, bytes: bytes} do
-      images = Application.get_env(:brando, Brando.Images)
-      Application.put_env(:brando, Brando.Images, Keyword.put(images, :processor_module, FailingProcessor))
+      images = Brando.config(Brando.Images)
+      put_test_env(Brando.Images, Keyword.put(images, :processor_module, FailingProcessor))
       expect(Brando.CDN.Client.Mock, :get_object, fn _, _, _ -> {:ok, %{status_code: 200, body: bytes}} end)
 
       assert_raise Brando.Exception.ImageProcessingError, fn ->
@@ -482,10 +481,10 @@ defmodule Brando.Worker.ImageUploaderTest do
 
     # Processed, but its config's callback fails the job before delivery
     test "an original fetched for a run whose callback raises is removed again", %{image: image, bytes: bytes} do
-      images = Application.get_env(:brando, Brando.Images)
+      images = Brando.config(Brando.Images)
       callback = fn _image, _user -> raise "callback failed" end
       default_config = images |> Keyword.get(:default_config, %{}) |> Map.new() |> Map.put(:completed_callback, callback)
-      Application.put_env(:brando, Brando.Images, Keyword.put(images, :default_config, default_config))
+      put_test_env(Brando.Images, Keyword.put(images, :default_config, default_config))
       expect(Brando.CDN.Client.Mock, :get_object, fn _, _, _ -> {:ok, %{status_code: 200, body: bytes}} end)
 
       assert_raise RuntimeError, "callback failed", fn ->
@@ -499,8 +498,8 @@ defmodule Brando.Worker.ImageUploaderTest do
     # Missing where local copies are kept: the media folder is more likely
     # empty or not mounted than the original gone
     test "an original is not fetched where the CDN keeps local copies", %{image: image} do
-      images = Application.get_env(:brando, Brando.Images)
-      Application.put_env(:brando, Brando.Images, Keyword.update!(images, :cdn, &%{&1 | keep_local_copy: true}))
+      images = Brando.config(Brando.Images)
+      put_test_env(Brando.Images, Keyword.update!(images, :cdn, &%{&1 | keep_local_copy: true}))
 
       assert {:ok, :unchanged} = Brando.Images.restore_original(image)
       refute local?(image.path)

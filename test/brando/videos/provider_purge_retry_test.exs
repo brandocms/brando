@@ -2,8 +2,8 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
   # A provider error while a deleted video is purged, or deleted with
   # `delete_remote_on: :on_delete`: a transient one (a timeout, a connection
   # error, a 5xx or a 429) is tried again, and any other is not.
-  # Not async: sets Brando.SoftDelete.Query, Bunny, Cloudflare, Mux and 1 more for the node; changes
-  # the application environment; changes the Logger configuration
+  # Not async: sets Brando.SoftDelete.Query for the node; changes Req's default options in the
+  # application environment; changes the Logger configuration
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -141,7 +141,7 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
     describe "a purge with a #{provider} provider that never answers" do
       test "gives up at the delete's receive timeout, and keeps the row" do
         configure(@module, :on_purge)
-        put_test_env(@module, Keyword.merge(Application.get_env(:brando, @module), hanging(delete_receive_timeout: 200)))
+        put_test_env(@module, Keyword.merge(Brando.config(@module), hanging(delete_receive_timeout: 200)))
         HangingProvider.route(HangingProvider.silent())
         video = @module |> insert_video(@type_, @meta) |> expire()
 
@@ -360,7 +360,7 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
       videos =
         for id <- ["asset-1", "asset-2"], do: Mux |> insert_video(:mux, %{"mux" => %{"asset_id" => id}}) |> expire()
 
-      put_test_env(Mux, Keyword.put(Application.get_env(:brando, Mux), :req_options, adapter: RawMintError, retry: false))
+      put_test_env(Mux, Keyword.put(Brando.config(Mux), :req_options, adapter: RawMintError, retry: false))
       Process.put(RawMintError, self())
 
       log = capture_log([level: :info], fn -> assert purge_videos() == 0 end)

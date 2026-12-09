@@ -4,7 +4,8 @@ defmodule Brando.Images.RerenderTest do
   # entries that show it render again: held until a size run's images are
   # done, so a page renders once per run, and in the bulk lane for one image
   # (#3735).
-  # Not async: sets Brando.Images for the node
+  # Not async: creates modules (ProposalFixtures), broadcast on
+  # "brando:modules"; processes the fixtures' avatar in the shared media folder
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -36,7 +37,7 @@ defmodule Brando.Images.RerenderTest do
   @with_2xlarge [{"small", "700w"}, {"medium", "1100w"}, {"large", "1700w"}, {"xlarge", "2100w"}, {"2xlarge", "2400w"}]
 
   setup do
-    images_config = Application.get_env(:brando, Brando.Images, [])
+    images_config = Brando.config(Brando.Images)
     put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, VixProcessor))
     user = Factory.insert(:random_user)
     # Only this test's images: the fixtures' (the user's avatar) are not configured
@@ -47,7 +48,7 @@ defmodule Brando.Images.RerenderTest do
 
   # The site's image settings gain a size, and its srcset with it
   defp add_2xlarge do
-    config = Application.get_env(:brando, Brando.Images, [])
+    config = Brando.config(Brando.Images)
     default = Keyword.fetch!(config, :default_config)
 
     default = %{
@@ -61,7 +62,7 @@ defmodule Brando.Images.RerenderTest do
 
   # The site's "large" size, at another width under the same key
   defp resize_large(size) do
-    config = Application.get_env(:brando, Brando.Images, [])
+    config = Brando.config(Brando.Images)
     default = Keyword.fetch!(config, :default_config)
     sizes = {:standard, %{"large" => %{"size" => size, "quality" => 75}}}
     put_test_env(Brando.Images, Keyword.put(config, :default_config, %{default | sizes: sizes}))
@@ -198,6 +199,16 @@ defmodule Brando.Images.RerenderTest do
   defp work(user) do
     BrandoAdmin.Work.Registry.sync()
     Work.get(user, SizeRun.work_key())
+  end
+
+  # The setup's processor is this test's own setting, not the node's: a size
+  # added after it reads it back and keeps it
+  test "a size added to the settings keeps the setup's processor" do
+    add_2xlarge()
+
+    assert Brando.config(Brando.Images)[:processor_module] == VixProcessor
+    assert Brando.config(Brando.Images)[:default_srcset] == %{default: @with_2xlarge}
+    refute Application.get_env(:brando, Brando.Images)[:processor_module] == VixProcessor
   end
 
   describe "a recreate with a size added" do
@@ -655,7 +666,7 @@ defmodule Brando.Images.RerenderTest do
     test "renders its entries when its job fails after the sizes were stored", %{user: user} do
       image = image()
       page = page_with(user, [image])
-      config = Application.get_env(:brando, Brando.Images, [])
+      config = Brando.config(Brando.Images)
       default = Keyword.fetch!(config, :default_config)
       callback = fn _image, _user -> raise "the callback failed" end
       put_test_env(Brando.Images, Keyword.put(config, :default_config, Map.put(default, :completed_callback, callback)))

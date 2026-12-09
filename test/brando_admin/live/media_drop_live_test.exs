@@ -5,8 +5,8 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # browser to hand the file to. A failed upload takes its child away again.
   # The browser side (MediaDrop, UploadTrigger) is covered by
   # e2e/playwright/tests/blocks/block-multi-media-drop.spec.js.
-  # Not async: it sets Brando.Images, Brando.Videos and Page's settings in the
-  # application environment, which every test reads
+  # Not async: it sets Page's settings in the application environment, which
+  # every test reads
   use Brando.LiveCase, async: false
 
   alias Brando.Content
@@ -323,7 +323,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # The browser refuses a file before a child is made exactly when the upload
   # would: "*" takes any type there, as `Brando.Uploads` takes it
   test "a ref whose config takes any type advertises no type list" do
-    images = Application.get_env(:brando, Brando.Images, [])
+    images = Brando.config(Brando.Images)
     any = %Brando.Type.ImageConfig{Brando.Type.ImageConfig.default_config() | allowed_mimetypes: ["*"]}
     put_test_env(Brando.Images, Keyword.put(images, :default_config, any), global: true)
 
