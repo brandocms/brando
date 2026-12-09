@@ -191,6 +191,8 @@ jobs:
           name: unit-timings-${{ matrix.shard }}
           path: ${{ runner.temp }}/unit-timings
           if-no-files-found: ignore
+          # A shard that failed uploads its timings too, and its rerun again
+          overwrite: true
           retention-days: 14
 
   # The installer and generator tests (test/mix) and the upgrade-replay tests
@@ -292,6 +294,8 @@ jobs:
           name: unit-timings-gated-${{ matrix.shard }}
           path: ${{ runner.temp }}/unit-timings
           if-no-files-found: ignore
+          # A shard that failed uploads its timings too, and its rerun again
+          overwrite: true
           retention-days: 14
 
   # Required by the main ruleset under this name (changing it means changing
