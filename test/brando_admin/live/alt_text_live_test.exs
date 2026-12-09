@@ -98,7 +98,7 @@ defmodule BrandoAdmin.Images.AltTextLiveTest do
 
     url = Brando.Pages.Page.__admin_route__(:update, [page.id])
     assert has_element?(view, ~s(#suggestion-#{with_context.id} .usage-inline a[href="#{url}"]), "Acme rebrand")
-    assert has_element?(view, "#suggestion-#{with_context.id} .alt-text-folder", "cases › acme-rebrand")
+    assert has_element?(view, "#suggestion-#{with_context.id} .alt-text-folder", "cases › #{name}")
     refute has_element?(view, "#suggestion-#{without.id} .usage-inline")
     refute has_element?(view, "#suggestion-#{without.id} .alt-text-folder")
   end
