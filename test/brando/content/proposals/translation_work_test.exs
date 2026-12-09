@@ -1,8 +1,8 @@
 defmodule Brando.Content.Proposals.TranslationWorkTest do
   # `translation_work` (#3744): a synchronized translation's open work as
   # units, a source's language versions and the units a new translation would
-  # have, for the Assistant and over MCP. Not async: the MCP calls set the
-  # endpoint's fetcher (`MCPHelpers.setup_fetcher/0`).
+  # have, for the Assistant and over MCP. Not async: it
+  # creates a module, which broadcasts on "brando:modules"; a test runs the groups migration, which broadcasts on "brando:authorization".
   use Brando.ConnCase, async: false
 
   import Brando.MCPHelpers

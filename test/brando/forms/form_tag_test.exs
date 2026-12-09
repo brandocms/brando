@@ -60,6 +60,14 @@ defmodule Brando.Forms.FormTagTest do
     assert html =~ ~s(class="site-form wide")
   end
 
+  test "the configured component renders the form" do
+    put_test_env(Brando.Forms, component: {__MODULE__, :custom_form})
+
+    assert render("{% form 'contact' %}", %{"language" => "en"}) =~ ~s(<div class="custom-form">contact</div>)
+  end
+
+  def custom_form(assigns), do: {:safe, ~s(<div class="custom-form">#{assigns.form.key}</div>)}
+
   test "the admin renders a preview that cannot be submitted" do
     html = render("{% form 'contact' %}", %{"language" => "en", "brando_render_for_admin" => true})
 

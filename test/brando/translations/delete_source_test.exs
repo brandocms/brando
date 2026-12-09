@@ -3,7 +3,7 @@ defmodule Brando.Translations.DeleteSourceTest do
   # translations, which go to the trash with it and come back with it, or
   # keeping them, with one of them the source or all independent. Each in
   # one transaction, against the group as the editor confirmed it. Not async:
-  # pages are made synchronized through the application env.
+  # a test runs the groups migration, which broadcasts on "brando:authorization".
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -54,6 +54,7 @@ defmodule Brando.RuntimeConfigTest do
     test "returns the default for a key absent on the node" do
       assert Application.fetch_env(:brando, Brando.Videos) == :error
       assert RuntimeConfig.get_or(Brando.Videos, :default) == :default
+      assert outside(fn -> RuntimeConfig.get_or(Brando.Videos, :default) end) == :default
     end
 
     test "returns a test's nil or false over the default, as Application.get_env/3 does" do
@@ -70,6 +71,7 @@ defmodule Brando.RuntimeConfigTest do
 
       assert RuntimeConfig.get_or(Brando.Images, []) == nil
       assert RuntimeConfig.get(Brando.Images) == nil
+      assert outside(fn -> RuntimeConfig.get_or(Brando.Images, []) end) == Application.get_env(:brando, Brando.Images)
     end
 
     test "with the test's value removed, the node's value is read again" do

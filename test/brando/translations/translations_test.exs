@@ -1,5 +1,7 @@
 defmodule Brando.TranslationsTest do
-  # Not async: sets Article, Brando.Pages.Fragment, Brando.Pages.Page, Page for the node
+  # Not async: sets a test Blueprint's translation config (Article) for the node, which
+  # `Brando.Trait.Translatable.check_runtime_config!/0` reads by enumerating the
+  # application environment; tests create modules, which broadcast on "brando:modules"
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -5,8 +5,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # browser to hand the file to. A failed upload takes its child away again.
   # The browser side (MediaDrop, UploadTrigger) is covered by
   # e2e/playwright/tests/blocks/block-multi-media-drop.spec.js.
-  # Not async: it sets Page's settings in the application environment, which
-  # every test reads; creates modules, broadcast on "brando:modules"
+  # Not async: it creates modules, which broadcasts on "brando:modules"
   use Brando.LiveCase, async: false
 
   alias Brando.Content

@@ -63,7 +63,7 @@ defmodule Brando.Mailer do
   """
   @spec sender() :: [from: {String.t(), String.t()} | nil, reply_to: String.t() | nil]
   def sender do
-    config = Application.get_env(:brando, __MODULE__, [])
+    config = Brando.RuntimeConfig.get_or(__MODULE__, [])
     site = site_config(config)
 
     [
@@ -94,7 +94,7 @@ defmodule Brando.Mailer do
 
   @doc "The application's Swoosh mailer, or nil when none is configured."
   @spec mailer() :: module() | nil
-  def mailer, do: Application.get_env(:brando, :mailer)
+  def mailer, do: Brando.config(:mailer)
 
   @doc "Whether a mailer is configured, so email can be sent."
   @spec configured?() :: boolean()

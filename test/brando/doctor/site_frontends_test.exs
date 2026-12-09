@@ -1,5 +1,5 @@
 defmodule Brando.Doctor.SiteFrontendsTest do
-  # Not async: it sets the tenancy configuration and :site_frontends.
+  # Not async: it registers sites and clears the tenant cache, which is the node's.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

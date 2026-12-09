@@ -89,6 +89,10 @@ defmodule Brando.Test.Support do
   environment, `Application.put_env(:brando, key, value)`, which every test
   running at the time reads: a module that sets one stays synchronous.
 
+  `nil` stands for an absent key only where the read has no default: a read
+  with a default (`Brando.RuntimeConfig.get_or/2`) returns the test's `nil`,
+  as `Application.get_env/3` returns a stored one.
+
   `global: true` sets one of them in the application environment as well,
   for a test of a GenServer or a process in the application's supervision
   tree (cluster cache sync, the assistant's runs), which does not carry the

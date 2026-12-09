@@ -1,7 +1,7 @@
 defmodule Brando.MCP.ClientMetadataTest do
   # Client ID Metadata Documents: what a client's document must say, and
   # where a client may send the person back to.
-  # Not async: changes the application environment
+  # Not async: inserts a site with the fixed key "acme"
   use Brando.ConnCase, async: false
 
   alias Brando.MCP.ClientMetadata
@@ -41,9 +41,7 @@ defmodule Brando.MCP.ClientMetadataTest do
     refute ClientMetadata.valid_client_id?("https://#{own}/media/client.json")
     assert ClientMetadata.valid_client_id?("https://client.example:443/oauth/client.json")
 
-    original = Application.get_env(:brando, :media_url)
-    Application.put_env(:brando, :media_url, "https://media.example.com/media")
-    on_exit(fn -> Application.put_env(:brando, :media_url, original) end)
+    put_test_env(:media_url, "https://media.example.com/media")
     refute ClientMetadata.valid_client_id?("https://media.example.com/media/client.json")
   end
 

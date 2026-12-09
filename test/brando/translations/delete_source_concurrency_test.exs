@@ -4,7 +4,7 @@ defmodule Brando.Translations.DeleteSourceConcurrencyTest do
   # sandbox, so the locks are real. The enrolment holds its transaction open
   # until the test lets it commit; the delete waits for it, then finds the
   # group changed and deletes nothing.
-  # Not async: sets Fragment for the node; commits outside the sandbox
+  # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -1,5 +1,5 @@
 defmodule Brando.Content.TransferTest do
-  # Not async: sets Page for the node
+  # Not async: its setup creates a module, which broadcasts on "brando:modules"; a test runs the groups migration, which broadcasts on "brando:authorization"
   use Brando.ConnCase, async: false
   alias Brando.Content.{Block, Transfer}
   alias Brando.Content.Transfer.{Catalog, Receipt}

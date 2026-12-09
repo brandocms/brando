@@ -2,10 +2,10 @@ defmodule Brando.Content.ContainerPaletteChangesRenderTest do
   # Deleting a container or saving a palette renders again the entries whose
   # blocks use it (#3861). With Villain's production query caching on, so a
   # render reads the cached containers and palettes.
-  # Not async: writes the shared cache; changes the application environment
+  # Not async: writes the shared cache
   use Brando.ConnCase, async: false
 
-  import Brando.Test.Support, only: [preserve_cache: 1]
+  import Brando.Test.Support, only: [preserve_cache: 1, put_test_env: 2]
 
   alias Brando.Content.Palette
   alias Brando.Factory
@@ -13,11 +13,10 @@ defmodule Brando.Content.ContainerPaletteChangesRenderTest do
   alias Brando.Villain.RenderSourceQuery
 
   setup do
-    Application.put_env(:brando, :villain_query_cache, true)
+    put_test_env(:villain_query_cache, true)
     Cachex.clear(:query)
 
     on_exit(fn ->
-      Application.delete_env(:brando, :villain_query_cache)
       Cachex.clear(:query)
     end)
 

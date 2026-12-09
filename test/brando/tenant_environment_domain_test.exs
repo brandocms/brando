@@ -142,9 +142,7 @@ defmodule Brando.TenantEnvironmentDomainTest do
     end
 
     test "the media host and the CDN hosts are refused", %{environment: environment} do
-      original = Application.get_env(:brando, :media_url)
-      Application.put_env(:brando, :media_url, "https://Media.Example.com/media")
-      on_exit(fn -> Application.put_env(:brando, :media_url, original) end)
+      put_test_env(:media_url, "https://Media.Example.com/media")
 
       put_test_env(Brando.Files,
         cdn: %Brando.CDN.Config{enabled: true, media_url: "https://cdn.example.com", s3: :default}
@@ -159,9 +157,7 @@ defmodule Brando.TenantEnvironmentDomainTest do
     end
 
     test "a media host written without a scheme is refused", %{environment: environment} do
-      original = Application.get_env(:brando, :media_url)
-      Application.put_env(:brando, :media_url, "media.example.com")
-      on_exit(fn -> Application.put_env(:brando, :media_url, original) end)
+      put_test_env(:media_url, "media.example.com")
 
       assert {:error, changeset} = put_domain(environment, "media.example.com")
       assert changeset.errors[:domain]

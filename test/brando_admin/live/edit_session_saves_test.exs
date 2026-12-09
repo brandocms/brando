@@ -1318,6 +1318,9 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       test "activating it keeps the working copy, not the edits it replaced (grace #{grace} ms)", c do
         Application.put_env(:brando, EditSession, grace_period: unquote(grace))
         a = open(c.conn, c.identity)
+        # The session's server, which no test owns, took the grace period set here
+        session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+        assert :sys.get_state(session).grace_ms == unquote(grace)
         {drawer, revision} = load_working_copy(a, c)
 
         a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => revision})

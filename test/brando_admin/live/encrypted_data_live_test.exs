@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.EncryptedDataLiveTest do
-  # Not async: it sets Brando.Crypto in the application environment, which
-  # every test reads
+  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

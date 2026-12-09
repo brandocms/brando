@@ -1,5 +1,5 @@
 defmodule Brando.Forms.SubmissionControllerTest do
-  # Not async: changes the application environment
+  # Not async: resets the node's form rate limits (`Brando.Forms.RateLimit.reset/0`)
   use Brando.ConnCase, async: false
 
   alias Brando.Factory
@@ -123,8 +123,7 @@ defmodule Brando.Forms.SubmissionControllerTest do
 
   # Audit F22: behind a same-server proxy every post came from 127.0.0.1
   test "visitors are told apart behind a trusted proxy", %{conn: conn} do
-    Application.put_env(:brando, Brando.Forms, rate_limit: [per_visitor: 1])
-    on_exit(fn -> Application.delete_env(:brando, Brando.Forms) end)
+    put_test_env(Brando.Forms, rate_limit: [per_visitor: 1])
 
     proxied = fn ip ->
       %{build_conn() | remote_ip: {127, 0, 0, 1}}

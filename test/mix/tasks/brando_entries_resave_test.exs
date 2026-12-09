@@ -1,6 +1,6 @@
 defmodule Mix.Tasks.Brando.Entries.ResaveTest do
-  # Not async: sets Mix.shell/1, the node's :media_path, :sites_path, tenant migrator and cloners
-  # and :villain_query_cache, and :elixir's :ansi_enabled; clears the query cache
+  # Not async: sets Mix.shell/1, the node's :media_path, :sites_path, tenant migrator and cloners,
+  # and :elixir's :ansi_enabled; clears the query cache
   use Brando.ConnCase
 
   alias Mix.Tasks.Brando.Entries.Resave
@@ -209,11 +209,10 @@ defmodule Mix.Tasks.Brando.Entries.ResaveTest do
     end
 
     test "with Villain's query cache on, each environment's pages render its fragments as stored, not as cached" do
-      Application.put_env(:brando, :villain_query_cache, true)
+      put_test_env(:villain_query_cache, true)
       Cachex.clear(:query)
 
       on_exit(fn ->
-        Application.delete_env(:brando, :villain_query_cache)
         Cachex.clear(:query)
       end)
 

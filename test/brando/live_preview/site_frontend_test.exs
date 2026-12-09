@@ -1,5 +1,6 @@
 defmodule Brando.LivePreview.SiteFrontendTest do
-  # Not async: it sets :site_frontends.
+  # Not async: it registers a site with a fixed key and clears the tenant
+  # cache, which is the node's.
   use Brando.ConnCase, async: false
 
   alias Brando.LivePreview

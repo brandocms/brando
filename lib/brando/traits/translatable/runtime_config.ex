@@ -30,7 +30,7 @@ defmodule Brando.Trait.Translatable.RuntimeConfig do
   end
 
   defp runtime_opts(module, site_key) do
-    env = Application.get_env(:brando, module, [])
+    env = Brando.RuntimeConfig.get_or(module, [])
     sites = Keyword.get(env, :translatable_sites, %{})
 
     cond do

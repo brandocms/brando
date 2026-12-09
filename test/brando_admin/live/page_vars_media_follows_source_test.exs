@@ -6,9 +6,8 @@ defmodule BrandoAdmin.PageVarsMediaFollowsSourceTest do
   # source" note. These tests drop what the stylesheet hides to see what a
   # translator gets. Text variables stay editable, and the source keeps
   # every control. (`MediaFollowsSourceTest` covers block refs and
-  # variables.) Not async: `put_test_env(Page, …)` sets the application's
-  # Page configuration, which tests beside it would see.
-  use Brando.LiveCase
+  # variables.)
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 
@@ -29,7 +28,13 @@ defmodule BrandoAdmin.PageVarsMediaFollowsSourceTest do
     gallery =
       Repo.insert!(%Gallery{config_target: "default", gallery_objects: [%GalleryObject{image_id: image.id, sequence: 0}]})
 
-    source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+    source =
+      Factory.insert(:page,
+        title: "Om oss",
+        uri: "om-oss-#{System.unique_integer([:positive])}",
+        language: :no,
+        creator: user
+      )
 
     for {attrs, sequence} <-
           Enum.with_index([

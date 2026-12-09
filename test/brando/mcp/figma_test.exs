@@ -2,7 +2,9 @@ defmodule Brando.MCP.FigmaTest do
   # The Figma tools over the MCP endpoint: the site environment's token, a
   # frame read through Figma's API (stubbed), and its images downloaded
   # through the URL guard (from a local server) into the media library.
-  # Not async: sets Brando.Figma, Brando.Webhooks for the node
+  # Not async: resets the node's MCP rate limits and client metadata cache
+  # (setup_fetcher/0); a test runs the groups migration, which broadcasts on
+  # "brando:authorization"
   use Brando.LiveCase
 
   import Brando.MCPHelpers
@@ -227,7 +229,7 @@ defmodule Brando.MCP.FigmaTest do
     do:
       put_test_env(
         Brando.Figma,
-        Keyword.put(Application.get_env(:brando, Brando.Figma, []), :downloader, {__MODULE__, function})
+        Keyword.put(Brando.config(Brando.Figma) || [], :downloader, {__MODULE__, function})
       )
 
   defp download(url, path, limit), do: Brando.Images.Intake.download(url, path, limit, too_large: :size)
@@ -1416,7 +1418,8 @@ defmodule Brando.MCP.FigmaTest do
          %{tenant: tenant, token: token} do
       big = png(noise(200, 100))
       put_size_limit(20_000)
-      put_test_env(Brando.Figma, Keyword.put(Application.get_env(:brando, Brando.Figma, []), :fit_download_limit, 30_000))
+      put_test_env(Brando.Figma, Keyword.put(Brando.config(Brando.Figma) || [], :fit_download_limit, 30_000))
+      assert Brando.config(Brando.Figma)[:req_options] == [plug: {Req.Test, Brando.Figma}]
       stub_layers(serve(%{"big" => big}), [layer("39:1", [fill("big")])])
 
       assert %{"images" => [%{"error" => error}]} = import!(tenant, token, %{"fit" => true})

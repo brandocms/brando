@@ -1,8 +1,8 @@
 defmodule Brando.Translations.DeletedTranslationTest do
   # A synchronized translation deleted for good gives its language back; one in
   # the trash keeps it, and its place in the group, until it is restored or
-  # purged (#3752). Not async: pages are made synchronized through the
-  # application env.
+  # purged (#3752). Not async: it
+  # creates a module, which broadcasts on "brando:modules".
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

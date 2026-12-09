@@ -1,6 +1,5 @@
 defmodule Brando.Site.FrontendTest do
-  # Not async: it sets :site_frontends and :default_site_frontend.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 

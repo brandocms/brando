@@ -3,9 +3,8 @@ defmodule BrandoAdmin.LockedPageGalleryVarTest do
   # translation's gallery variable holds the source's gallery, and writes it
   # as it is edited. The translation's form refuses those writes; the
   # source's form still makes them. (`LockedGalleryVarTest` covers block
-  # variables.) Not async: `put_test_env(Page, …)` sets the application's
-  # Page configuration, which tests beside it would see.
-  use Brando.LiveCase
+  # variables.)
+  use Brando.LiveCase, async: true
 
   import Ecto.Query, only: [from: 2]
 
@@ -29,7 +28,13 @@ defmodule BrandoAdmin.LockedPageGalleryVarTest do
         ]
       })
 
-    source = Factory.insert(:page, title: "Om oss", uri: "om-oss", language: :no, creator: user)
+    source =
+      Factory.insert(:page,
+        title: "Om oss",
+        uri: "om-oss-#{System.unique_integer([:positive])}",
+        language: :no,
+        creator: user
+      )
 
     Repo.insert!(%Var{
       type: :gallery,

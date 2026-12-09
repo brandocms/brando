@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.FrontendEditLiveTest do
-  # Not async: it sets Brando.FrontendEdit in the application environment,
-  # which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   import Brando.FrontendEditFixtures
 
@@ -11,14 +9,7 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
   @form "page_form"
 
   setup %{current_user: user} do
-    previous = Application.get_env(:brando, FrontendEdit)
-    Application.put_env(:brando, FrontendEdit, enabled: true)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:brando, FrontendEdit, previous),
-        else: Application.delete_env(:brando, FrontendEdit)
-    end)
+    put_test_env(FrontendEdit, enabled: true)
 
     page_with_blocks(user)
   end
@@ -85,7 +76,7 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
   end
 
   test "nothing opens while frontend edit is switched off", %{conn: conn, intro: intro} do
-    Application.put_env(:brando, FrontendEdit, enabled: false)
+    put_test_env(FrontendEdit, enabled: false)
     {:ok, view, _html} = live(conn, "/admin/frontend-edit?uid=#{intro.uid}")
     assert has_element?(view, ".frontend-editor.is-unavailable")
   end

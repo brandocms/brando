@@ -1,5 +1,5 @@
 defmodule Brando.Forms.NotificationTest do
-  # Not async: changes the application environment
+  # Not async: resets the node's form rate limits (`Brando.Forms.RateLimit.reset/0`)
   use Brando.ConnCase, async: false
 
   import Swoosh.TestAssertions
@@ -13,8 +13,6 @@ defmodule Brando.Forms.NotificationTest do
 
   setup do
     Brando.Forms.RateLimit.reset()
-    previous = Application.get_env(:brando, :mailer)
-    on_exit(fn -> Application.put_env(:brando, :mailer, previous) end)
 
     %{user: Factory.insert(:random_user)}
   end
@@ -120,14 +118,14 @@ defmodule Brando.Forms.NotificationTest do
 
     test "records why the provider refused it, and is sent again", %{user: user} do
       {:ok, _} = create_form(user)
-      Application.put_env(:brando, :mailer, BrandoIntegration.FailingMailer)
+      put_test_env(:mailer, BrandoIntegration.FailingMailer)
 
       submission = submit()
       assert Submission.email_status(submission) == :failed
       assert submission.send_error =~ "503"
       assert submission.sent_at == nil
 
-      Application.put_env(:brando, :mailer, BrandoIntegration.Mailer)
+      put_test_env(:mailer, BrandoIntegration.Mailer)
       assert {:ok, resent} = Forms.resend_submission("contact", submission.id)
       assert Submission.email_status(resent) == :sent
       assert resent.send_error == nil
@@ -136,7 +134,7 @@ defmodule Brando.Forms.NotificationTest do
 
     test "records that no mailer is configured, and the submission is still stored", %{user: user} do
       {:ok, _} = create_form(user)
-      Application.delete_env(:brando, :mailer)
+      put_test_env(:mailer, nil)
 
       submission = submit()
       assert submission.send_error == "no_mailer"

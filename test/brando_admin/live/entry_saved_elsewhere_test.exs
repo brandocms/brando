@@ -1346,8 +1346,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 end
 
 defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
-  # Not async: it holds block loads back through `:form_load_gate` in the
-  # application environment, which every form's load reads
+  # Not async: it creates a module, which broadcasts on "brando:modules"
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
@@ -1380,7 +1379,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
 
       test = self()
 
-      Application.put_env(:brando, :form_load_gate, fn key ->
+      put_test_env(:form_load_gate, fn key ->
         send(test, {:load_held, key, self()})
 
         receive do
@@ -1389,8 +1388,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
           5_000 -> :ok
         end
       end)
-
-      on_exit(fn -> Application.delete_env(:brando, :form_load_gate) end)
 
       {:ok, b, _html} = live(other_conn, path)
       assert_receive {:load_held, :blocks_load, task}

@@ -326,7 +326,7 @@ defmodule Brando.Villain do
   def module_preloads, do: @module_preloads
 
   defp cached(opts) do
-    if Application.get_env(:brando, :villain_query_cache, @query_cache_default),
+    if RuntimeConfig.get_or(:villain_query_cache, @query_cache_default),
       do: Map.put(opts, :cache, {:ttl, :infinite}),
       else: opts
   end

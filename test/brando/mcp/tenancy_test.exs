@@ -2,7 +2,7 @@ defmodule Brando.MCP.TenancyTest do
   # A connection belongs to one site environment: its token works only at
   # that environment's endpoint, whatever ids or paths a client tries. And
   # with group authorization, the Connected AI tools permission decides.
-  # Not async: sets Brando.MCP for the node; writes the shared and tenant caches
+  # Not async: writes the shared and tenant caches
   use Brando.ConnCase, async: false
 
   import Brando.MCPHelpers

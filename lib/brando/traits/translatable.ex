@@ -126,13 +126,23 @@ defmodule Brando.Trait.Translatable do
 
   def with_always_controlled(config, _fields), do: config
 
+  # Brando's own Blueprints with `runtime_config: true`, read through
+  # `Brando.RuntimeConfig` like every other configured module, whether the
+  # application environment lists them or not. Names, not aliases: an alias
+  # would make this trait, which every Blueprint compiles against, depend on
+  # the two Blueprints at compile time.
+  @runtime_config_blueprints [:"Elixir.Brando.Pages.Page", :"Elixir.Brando.Pages.Fragment"]
+
   @doc """
   Validates every runtime translation config in the application's
   environment, as a Blueprint's own options are validated when it compiles.
   Raises `Brando.Exception.BlueprintError` for an invalid one.
   """
   def check_runtime_config! do
-    for {module, env} <- Application.get_all_env(:brando),
+    modules = Enum.uniq(Keyword.keys(Application.get_all_env(:brando)) ++ @runtime_config_blueprints)
+
+    for module <- modules,
+        env = Brando.RuntimeConfig.get_or(module, []),
         is_atom(module) and Keyword.keyword?(env),
         opts <- runtime_opts_list(env) do
       unless Code.ensure_loaded?(module) and function_exported?(module, :__translatable_runtime__?, 0) and
