@@ -140,17 +140,23 @@ defmodule Brando.AgentDocsTest do
   end
 
   # The modules of every loaded application, Elixir's and the dependencies'.
-  # Listed once per test: each check walks them, and every listing asks the
-  # code server about each module, which a compiling test keeps busy
+  # Listed once per test: each check walks them. Loaded in one call to the
+  # code server, which a compiling test keeps busy: a call per module that
+  # cannot load (an optional dependency's) took this test past its 60 s
   defp all_modules do
     case Process.get({__MODULE__, :all_modules}) do
       nil ->
-        modules =
+        listed =
           for {app, _, _} <- Application.loaded_applications(),
               {:ok, modules} = :application.get_key(app, :modules),
               module <- modules,
-              Code.ensure_loaded?(module),
               do: module
+
+        modules =
+          case :code.ensure_modules_loaded(listed) do
+            :ok -> listed
+            {:error, failed} -> listed -- Enum.map(failed, &elem(&1, 0))
+          end
 
         Process.put({__MODULE__, :all_modules}, modules)
         modules
@@ -225,7 +231,7 @@ defmodule Brando.AgentDocsTest do
     with source when is_list(source) <- module.module_info(:compile)[:source],
          path = List.to_string(source),
          true <- String.starts_with?(path, @root),
-         {:ok, text} <- File.read(path),
+         {:ok, text} <- read_source(path),
          {:ok, ast} <- Code.string_to_quoted(text) do
       name = String.to_atom(fun)
 
@@ -241,6 +247,14 @@ defmodule Brando.AgentDocsTest do
       arities
     else
       _ -> []
+    end
+  end
+
+  # lib/ from the read the source scans share; test/support from the disk
+  defp read_source(path) do
+    case List.keyfind(Brando.Test.SourceFiles.files(["lib"], [".ex"]), Path.relative_to(path, @root), 0) do
+      {_path, text} -> {:ok, text}
+      nil -> File.read(path)
     end
   end
 
