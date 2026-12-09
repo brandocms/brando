@@ -59,7 +59,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -92,7 +92,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   end
 
   # The save runs once the blocks arrive, after the submit returns
-  defp saved_title(page, title, tries \\ 100) do
+  defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title
       other when tries == 0 -> other

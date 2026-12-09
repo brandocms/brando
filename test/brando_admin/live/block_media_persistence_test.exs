@@ -359,7 +359,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
 
   defp ref_media(page, uid, key), do: page |> saved_block(uid) |> Map.fetch!(:refs) |> hd() |> Map.fetch!(key)
 
-  defp await(fun, tries \\ 50) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("condition never held")

@@ -366,7 +366,7 @@ defmodule Brando.MCP.FigmaOAuthConcurrencyTest do
   end
 
   # Until another connection waits on a row lock on mcp_settings
-  defp await_lock_wait(tries \\ 100) do
+  defp await_lock_wait(tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     waiting =
       Sandbox.unboxed_run(Repo, fn ->
         Repo.query!("""

@@ -516,7 +516,7 @@ defmodule Brando.MarkdownSources.WebhookTest do
 
     defp sleep(ms), do: fn -> Process.sleep(ms) end
 
-    defp wait_until(check, tries \\ 400) do
+    defp wait_until(check, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 5)) do
       cond do
         check.() ->
           :ok

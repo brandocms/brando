@@ -15,7 +15,7 @@ defmodule BrandoAdmin.VideoFormPlaybackTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -34,7 +34,7 @@ defmodule BrandoAdmin.VideoFormPlaybackTest do
     view |> element("#video_form_form") |> render_submit(params)
   end
 
-  defp saved(video, field, expected, tries \\ 100) do
+  defp saved(video, field, expected, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Map.fetch!(Repo.reload!(video), field) do
       ^expected -> expected
       other when tries == 0 -> other

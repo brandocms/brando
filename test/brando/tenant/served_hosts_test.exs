@@ -210,7 +210,7 @@ defmodule Brando.Tenant.ServedHostsTest do
   end
 
   # The process's state once `fun` holds for it, polled for up to two seconds
-  defp await_state(fun, tries \\ 200) do
+  defp await_state(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     state = :sys.get_state(ServedHosts)
 
     cond do
@@ -221,7 +221,7 @@ defmodule Brando.Tenant.ServedHostsTest do
   end
 
   # Polls until the process has `count` messages waiting, for up to two seconds
-  defp await_mailbox(pid, count, tries \\ 200) do
+  defp await_mailbox(pid, count, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     {:message_queue_len, waiting} = Process.info(pid, :message_queue_len)
 
     cond do

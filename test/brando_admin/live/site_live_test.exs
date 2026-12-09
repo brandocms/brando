@@ -1213,7 +1213,7 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
   end
 
   # The navigation shows registry warms a moment later, in one refresh
-  defp assert_nav(fun, tries \\ 40) do
+  defp assert_nav(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 25)) do
     cond do
       fun.() -> true
       tries == 0 -> flunk("the navigation did not change")

@@ -957,7 +957,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
     end
   end
 
-  defp await(fun, tries \\ 40) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("timed out")

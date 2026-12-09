@@ -65,7 +65,11 @@ defmodule BrandoAdmin.UsersLiveTest do
     assert_redirect(view, "/admin/users")
   end
 
-  defp await_gone(view, selector, deadline \\ System.monotonic_time(:millisecond) + 2_000) do
+  defp await_gone(
+         view,
+         selector,
+         deadline \\ System.monotonic_time(:millisecond) + ExUnit.configuration()[:assert_receive_timeout]
+       ) do
     cond do
       not has_element?(view, selector) -> :ok
       System.monotonic_time(:millisecond) > deadline -> flunk("#{selector} is still listed")

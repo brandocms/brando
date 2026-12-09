@@ -341,7 +341,7 @@ defmodule BrandoAdmin.Sites.NotificationsLiveTest do
     end
   end
 
-  defp eventually(fun, tries \\ 50) do
+  defp eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> true
       tries == 0 -> false

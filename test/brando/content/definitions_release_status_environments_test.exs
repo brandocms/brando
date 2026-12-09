@@ -140,7 +140,7 @@ defmodule Brando.Content.DefinitionsReleaseStatusEnvironmentsTest do
     end
   end
 
-  defp eventually(fun, tries \\ 100) do
+  defp eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     if fun.() || tries == 0 do
       assert fun.()
     else

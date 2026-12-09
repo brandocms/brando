@@ -67,7 +67,7 @@ defmodule BrandoAdmin.LockedRowsTest do
     Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
   end
 
-  defp await(fun, tries \\ 100) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("never came true")

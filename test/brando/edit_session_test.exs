@@ -1667,7 +1667,7 @@ defmodule Brando.EditSessionTest do
     Process.exit(pid, :kill)
   end
 
-  defp wait_until(fun, tries \\ 100) do
+  defp wait_until(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("condition never held")

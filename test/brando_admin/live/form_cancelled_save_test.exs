@@ -46,7 +46,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -70,7 +70,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
     view |> element("#page_form_form") |> render_submit(params)
   end
 
-  defp saved_title(page, title, tries \\ 100) do
+  defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title
       other when tries == 0 -> other
@@ -128,7 +128,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
 
   defp fresh_pages, do: Repo.aggregate(from(p in Brando.Pages.Page, where: p.uri == "fresh"), :count)
 
-  defp await_fresh_pages(tries \\ 100) do
+  defp await_fresh_pages(tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case fresh_pages() do
       0 when tries > 0 -> Process.sleep(20) && await_fresh_pages(tries - 1)
       count -> count

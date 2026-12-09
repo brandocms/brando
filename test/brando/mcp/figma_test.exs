@@ -261,7 +261,7 @@ defmodule Brando.MCP.FigmaTest do
     end
   end
 
-  defp eventually?(check, tries \\ 200) do
+  defp eventually?(check, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     cond do
       check.() ->
         true

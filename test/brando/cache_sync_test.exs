@@ -536,7 +536,7 @@ defmodule Brando.CacheSyncTest do
   def handle_query(_event, _measurements, %{source: source}, {source, fun}), do: fun.()
   def handle_query(_event, _measurements, _metadata, _config), do: :ok
 
-  defp eventually(fun, attempts \\ 50) do
+  defp eventually(fun, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case fun.() do
       nil when attempts > 0 ->
         Process.sleep(20)

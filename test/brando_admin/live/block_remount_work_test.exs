@@ -82,7 +82,7 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
     )
   end
 
-  defp assert_eventually(fun, tries \\ 50) do
+  defp assert_eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     cond do
       fun.() ->
         :ok

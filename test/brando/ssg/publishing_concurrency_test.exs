@@ -82,7 +82,7 @@ defmodule Brando.SSG.PublishingConcurrencyTest do
     assert [_one] = Builds.list_builds(c.site)
   end
 
-  defp await_waiters(count, attempts \\ 200) do
+  defp await_waiters(count, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     waiting =
       from(lock in "pg_locks", where: lock.locktype == "advisory" and not lock.granted, select: count())
       |> Brando.Repo.repo().one(prefix: "pg_catalog")

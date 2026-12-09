@@ -60,7 +60,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
   # The save runs once the blocks arrive; it ends with `processing` off,
   # unless it crashed the form first.
-  defp await_saved_or_refused(view, tries \\ 100) do
+  defp await_saved_or_refused(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       not Process.alive?(view.pid) -> :ok
       not form_assigns(view).processing -> :ok
@@ -69,7 +69,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     end
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -736,7 +736,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
     defp shown(view, field), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", field])
 
-    defp await_shown(view, field, value, tries \\ 50) do
+    defp await_shown(view, field, value, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
       cond do
         shown(view, field) == value -> true
         tries == 0 -> false

@@ -587,7 +587,7 @@ defmodule Brando.SSG.ContentChangesTest do
   end
 
   # A session of this database waits for an advisory lock
-  defp waiter_waiting?(session, tries \\ 40) do
+  defp waiter_waiting?(session, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     %{rows: [[waiting]]} =
       session
       |> in_session(fn ->
