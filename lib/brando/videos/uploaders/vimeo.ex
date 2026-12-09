@@ -682,8 +682,7 @@ defmodule Brando.Videos.Uploaders.Vimeo do
   end
 
   defp get_config(key) do
-    :brando
-    |> Application.get_env(__MODULE__, [])
+    Brando.RuntimeConfig.get_or(__MODULE__, [])
     |> Keyword.get(key)
   end
 
