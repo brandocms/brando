@@ -39,8 +39,8 @@ defmodule Brando.Test.Database do
   database's own catalog. Autovacuum does not reach them on a server with
   hundreds of databases, and a catalog query (`information_schema`) slows to
   seconds, so a reset vacuums the catalog tables past `@dead_rows`. A vacuum
-  does not make a table smaller, so a reset also rewrites a catalog that grew
-  far past what one run leaves (`@catalog_bytes`).
+  does not make a table smaller, so a reset also rewrites a catalog far larger
+  than its rows need (`@row_bytes`).
   """
 
   alias BrandoIntegration.Repo
@@ -61,10 +61,13 @@ defmodule Brando.Test.Database do
   # few thousand. Vacuuming a few hundred thousand takes about a second.
   @dead_rows 200_000
 
-  # The database's own catalog takes 11 MB new, and grows to hold the dead
-  # rows of one run between two vacuums: CATALOG_MB_AFTER_RUNS. One that ran
-  # for weeks before it was vacuumed keeps gigabytes a vacuum does not give back.
-  @catalog_bytes 1_073_741_824
+  # Between two runs the database's own catalog holds about 300 bytes for
+  # each of its rows, live or left dead by the last run, after any number of
+  # whole-suite runs; a new one 10 MB, 500 bytes a row. One that ran for weeks
+  # before its first vacuum keeps gigabytes that no run fills again, and slows
+  # every catalog query.
+  @catalog_floor 32 * 1_048_576
+  @row_bytes 512
 
   @doc """
   Creates a disposable unit-test database, or verifies a previously provisioned
@@ -214,6 +217,7 @@ defmodule Brando.Test.Database do
     Code.eval_file("priv/repo/seeds.exs")
     drop_upgrade_databases!(conn, database())
 
+    # Before the vacuum, which zeroes the dead rows the shrink counts
     with {before, now} <- shrink_catalog!(conn) do
       IO.puts(:stderr, "Test database #{database()}: catalog shrunk from #{megabytes(before)} to #{megabytes(now)}")
     end
@@ -397,28 +401,32 @@ defmodule Brando.Test.Database do
 
   @doc """
   Rewrites the tables of the database's own catalog (`VACUUM FULL`) when
-  together they take more than `bytes`, and returns their size in bytes
-  before and after, or nil when they take less or the role may not (it owns
-  neither the database nor the cluster).
+  together they take more than `floor` and `row_bytes` for each of their
+  rows, live or dead (the statistics' count, which a vacuum resets). Returns
+  their size in bytes before and after, or nil when they take less or the
+  role may not (it owns neither the database nor the cluster).
   """
-  def shrink_catalog!(conn, bytes \\ @catalog_bytes) do
-    {size, tables, allowed?} = catalog(conn)
+  def shrink_catalog!(conn, floor \\ @catalog_floor, row_bytes \\ @row_bytes) do
+    {size, rows, tables, allowed?} = catalog(conn)
 
-    if allowed? and size > bytes do
+    if allowed? and size > floor + row_bytes * rows do
       query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
       {size, elem(catalog(conn), 0)}
     end
   end
 
   defp catalog(conn) do
-    [[size, tables, allowed?]] =
+    [[size, rows, tables, allowed?]] =
       query!(
         conn,
         """
         SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(c.oid))::bigint,
+               pg_catalog.sum(coalesce(s.n_live_tup + s.n_dead_tup, 0))::bigint,
                pg_catalog.string_agg(pg_catalog.format('pg_catalog.%I', c.relname), ', '),
                pg_catalog.pg_has_role(d.datdba, 'MEMBER')
-        FROM pg_catalog.pg_class c, pg_catalog.pg_database d
+        FROM pg_catalog.pg_class c
+        LEFT JOIN pg_catalog.pg_stat_sys_tables s ON s.relid = c.oid
+        CROSS JOIN pg_catalog.pg_database d
         WHERE c.relnamespace = 'pg_catalog'::pg_catalog.regnamespace AND c.relkind = 'r' AND NOT c.relisshared
           AND d.datname = pg_catalog.current_database()
         GROUP BY d.datdba
@@ -426,7 +434,7 @@ defmodule Brando.Test.Database do
         []
       )
 
-    {size, tables, allowed?}
+    {size, rows, tables, allowed?}
   end
 
   @doc """

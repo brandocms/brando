@@ -240,7 +240,7 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
-  test "a catalog past the limit is rewritten smaller, shared catalogs and the cluster untouched" do
+  test "a catalog larger than its rows need is rewritten smaller, shared catalogs and the cluster untouched" do
     config = isolated_database()
     drop_later(config)
     :ok = Database.provision!(config)
@@ -248,16 +248,18 @@ defmodule Brando.Test.DatabaseTest do
     with_connection(config, fn conn ->
       for n <- 1..100, do: Postgrex.query!(conn, "CREATE TABLE dropped_#{n} (a integer, b text, c date)", [])
       for n <- 1..100, do: Postgrex.query!(conn, "DROP TABLE dropped_#{n}", [])
-      Postgrex.query!(conn, "VACUUM pg_catalog.pg_attribute, pg_catalog.pg_class, pg_catalog.pg_type", [])
+      Postgrex.query!(conn, "SELECT pg_stat_force_next_flush()", [])
 
       own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
       shared = filenodes(conn, "pg_database", "pg_authid", "pg_db_role_setting")
       settings = Postgrex.query!(conn, "SELECT name, setting FROM pg_settings ORDER BY name", []).rows
 
-      assert Database.shrink_catalog!(conn, 1_000_000_000_000) == nil
+      # Within the floor, or within the bytes its rows, live and dead, may take
+      assert Database.shrink_catalog!(conn, 1_000_000_000_000, 0) == nil
+      assert Database.shrink_catalog!(conn, 0, 1_000_000) == nil
       assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
 
-      assert {before, now} = Database.shrink_catalog!(conn, 0)
+      assert {before, now} = Database.shrink_catalog!(conn, 0, 0)
       assert now < before
 
       rewritten = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
@@ -277,7 +279,7 @@ defmodule Brando.Test.DatabaseTest do
       # A role that owns neither the database nor the cluster, and exists on every server
       Postgrex.query!(conn, "SET ROLE pg_monitor", [])
 
-      assert Database.shrink_catalog!(conn, 0) == nil
+      assert Database.shrink_catalog!(conn, 0, 0) == nil
 
       Postgrex.query!(conn, "RESET ROLE", [])
       assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
