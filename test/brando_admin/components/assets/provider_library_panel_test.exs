@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Assets.ProviderLibraryPanelTest do
   # "Add from <provider>", shared by the video picker and the Videos library:
   # the library's state on its owner's socket and the panel. Vimeo's API is
   # stubbed.
+  # Not async: sets Brando.Videos.Uploaders.Vimeo in the application env
   use Brando.ConnCase
 
   import Phoenix.LiveViewTest, only: [render_component: 2]

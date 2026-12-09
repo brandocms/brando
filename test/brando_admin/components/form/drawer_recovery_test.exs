@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.DrawerRecoveryTest do
   # pending values — caption, credits, alt text — which are replayed onto the
   # freshly loaded resource. These tests drive the real `recover_drawer_state`
   # handler.
+  # Not async: one describe lowers the node's Logger level to :warning
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

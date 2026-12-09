@@ -1,6 +1,5 @@
 defmodule E2eProjectWeb.JSONLDTest do
-  # Synchronous, though reading it found nothing it shares with the node: not yet tried as async
-  use E2eProjectWeb.ConnCase, async: false
+  use E2eProjectWeb.ConnCase, async: true
 
   alias E2eProject.Projects.{Client, Project}
   alias E2eProject.Repo

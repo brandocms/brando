@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerSaveTest do
   # The image drawer's save (`save_image`) when the image's context refuses
   # the changes as invalid: the form says so and the drawer closes, as for a
   # refused save, since the browser has hidden it already.
-  use Brando.LiveCase
+  use Brando.LiveCase, async: true
 
   alias Brando.Images.Focal
   alias Brando.Images.Image

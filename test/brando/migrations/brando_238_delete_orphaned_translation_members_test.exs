@@ -1,6 +1,8 @@
 defmodule Brando.Migrations.Brando238DeleteOrphanedTranslationMembersTest do
   # Runs the upgrade template inside the sandbox transaction, over members
   # left behind by entries deleted before Brando removed them (#3752).
+  # Not async: creates the schemas tenant_acme_staging and tenant_acme_preview, fixed names
+  # that a test beside it creating the same schema would wait on
   use Brando.ConnCase
 
   import Brando.MigrationTemplates

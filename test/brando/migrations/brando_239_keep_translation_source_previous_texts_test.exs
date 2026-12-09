@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando239KeepTranslationSourcePreviousTextsTest do
   # Runs the upgrade template inside the sandbox transaction, with the columns
   # dropped first, over groups, members and open work items from before it;
   # Postgres DDL is transactional, so everything is undone.
+  # Not async: its DDL locks public.translation_group_members and public.translation_work_items
+  # until the test ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

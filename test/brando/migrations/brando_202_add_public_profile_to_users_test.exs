@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando202AddPublicProfileToUsersTest do
   # Runs the upgrade template inside the sandbox transaction against a users
   # table rolled back to before it; Postgres DDL is transactional, so
   # everything is undone afterwards.
+  # Not async: its DDL locks public.users until the test ends, so tests beside it that use the table
+  # would wait
   use ExUnit.Case
   use Brando.ConnCase
 

@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando216AddProposalsToActivityEventsTest do
   # Runs the upgrade template inside the sandbox transaction against tables
   # rolled back to before it; Postgres DDL is transactional, so everything
   # is undone afterwards.
+  # Not async: its DDL locks public.activity_events until the test ends, so tests beside it that use
+  # the table would wait
   use ExUnit.Case
   use Brando.ConnCase
 

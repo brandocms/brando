@@ -8,6 +8,9 @@ defmodule Brando.Migrations.UpgradeWithEnvironmentsTest do
   # Runs inside the sandbox transaction; Postgres DDL is transactional, so the
   # tables dropped to get the "before" state, the environment schemas and the
   # migrations are all undone afterwards.
+  # Not async: its DDL drops and alters the public tables the brando_2xx migrations
+  # change (roll_back_2xx/0), locked until the test ends, so tests beside it that use
+  # them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

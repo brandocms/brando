@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando207AddOriginToContentProposalsTest do
   # Runs the upgrade template inside the sandbox transaction against a
   # content_proposals table rolled back to before it; Postgres DDL is
   # transactional, so everything is undone afterwards.
+  # Not async: its DDL locks public.content_proposals until the test ends, so tests beside it that
+  # use the table would wait
   use ExUnit.Case
   use Brando.ConnCase
 

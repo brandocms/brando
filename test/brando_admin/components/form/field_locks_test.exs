@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Components.Form.FieldLocksTest do
   # The field locks other editors see: the fields that take and release them
   # outside the text inputs (media drawers, multi-selects), and what a lock
   # costs. The two-editor flows are in `test/brando_admin/live/entry_field_sync_test.exs`.
-  use Brando.ConnCase, async: false
+  use Brando.ConnCase, async: true
 
   import Phoenix.LiveViewTest
 

@@ -2,6 +2,8 @@ defmodule Brando.Migrations.UpgradeFrom051Test do
   # Each test rebuilds the 0.51 tables a template expects inside the sandbox
   # transaction and runs the template. Postgres DDL is transactional, so
   # everything is rolled back afterwards.
+  # Not async: its DDL rebuilds public tables (images, videos and others) as 0.51 had them,
+  # locked until the test ends, so tests beside it that use them would wait
   use ExUnit.Case
   use Brando.ConnCase
 

@@ -2,6 +2,8 @@ defmodule Brando.Migrations.Brando247AddAutoApplyToMCPGrantsTest do
   # Runs the upgrade template inside the sandbox transaction against tables
   # rolled back to before it; Postgres DDL is transactional, so everything
   # is undone afterwards.
+  # Not async: its DDL locks public.mcp_grants and public.content_proposals until the test ends, so
+  # tests beside it that use them would wait
   use Brando.ConnCase
 
   import Brando.MigrationTemplates, only: [down: 2, query!: 1, rows: 2, up: 1]

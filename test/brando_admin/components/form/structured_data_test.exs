@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.StructuredDataTest do
   # The meta drawer's Structured data tab for an entry the site's JSON-LD
   # mapping can't describe: it says why in the tab, instead of taking the
   # drawer (and the entry's form with it) down.
+  # Not async: sets Brando.JSONLDTest in the application env
   use Brando.ConnCase, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]
