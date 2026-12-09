@@ -305,5 +305,30 @@ defmodule Brando.Test.FormsTest do
       {view, _html} = open_form(conn, insert_entry(Article, %{title: "Kept"}, user: user))
       assert {:error, %{title: [_ | _]}} = save_form(view, Article, %{title: ""}, timeout: 600_000)
     end
+
+    # The test's own refused submits leave their answers unread: the next
+    # save is not taken for refused by them.
+    @tag :capture_log
+    test "saves after a refused submit the test made itself", %{conn: conn, current_user: user} do
+      {view, _html} = open_form(conn, Event)
+      params = Brando.Test.Forms.form_params(Event, status: :published, title: "Opening", edited_at: "")
+      view |> form("#event_form_form") |> render_submit(params)
+
+      assert {:ok, "/admin/events"} = save_form(view, Event, edited_at: "2026-03-19T17:00:00Z")
+      assert Brando.Repo.get_by!(Event, title: "Opening").edited_at == ~U[2026-03-19 17:00:00Z]
+
+      article = insert_entry(Article, %{title: "Kept"}, user: user)
+      {view, _html} = open_form(conn, article)
+      params = Brando.Test.Forms.form_params(Article, title: "")
+      {ref, _topic, _} = view.proxy
+      view |> form("#article_form_form") |> render_submit(params)
+      # The blocks are collected: the second submit writes
+      assert_receive {^ref, {:push_event, "b:submit", _}}, Brando.Test.Forms.wait_limit()
+      view |> form("#article_form_form") |> render_submit(params)
+      assert %{title: [_ | _]} = form_errors(view, Article)
+
+      assert {:ok, "/admin/articles" <> _} = save_form(view, Article, title: "Corrected")
+      assert Brando.Repo.get!(Article, article.id).title == "Corrected"
+    end
   end
 end

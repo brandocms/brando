@@ -195,7 +195,10 @@ defmodule Brando.Test.Forms do
   its block fields and transformers, a redirect when it saved, or
   `b:scroll_to_first_error` when it refused the save and marked the fields.
   `timeout:` (by default `wait_limit/1`) is how long a submit waits for a
-  form that gives none of these.
+  form that gives none of these. A refusal the view sent before this save
+  (a submit the test made itself) is discarded first, but a live preview
+  refused while the save waits sends the same event, after a delay, and is
+  taken for the save's refusal.
   """
   @spec save_form(struct(), module(), map() | keyword(), keyword()) ::
           {:ok, String.t()} | {:error, %{atom() => [String.t()]}}
@@ -205,6 +208,7 @@ defmodule Brando.Test.Forms do
     timeout = Keyword.get_lazy(opts, :timeout, &wait_limit/0)
     submit = fn -> view |> LiveViewTest.form(selector) |> LiveViewTest.render_submit(params) end
 
+    discard_refusals(view)
     submit.()
 
     result =
@@ -230,6 +234,14 @@ defmodule Brando.Test.Forms do
 
       errors ->
         {:error, errors}
+    end
+  end
+
+  defp discard_refusals(%{proxy: {ref, _topic, _}} = view) do
+    receive do
+      {^ref, {:push_event, "b:scroll_to_first_error", _}} -> discard_refusals(view)
+    after
+      0 -> :ok
     end
   end
 
