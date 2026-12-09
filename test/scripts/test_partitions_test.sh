@@ -15,14 +15,14 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/test-partitions-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 # The stub mix answers connection_room with STUB_ROOM ("free each", or
-# nothing), and its `mix test` notes its arguments in STUB_LOG/test<partition>,
+# nothing) when its query leaves out its own session, and its `mix test` notes its arguments in STUB_LOG/test<partition>,
 # writes a timings file when asked for one, and fails in the partitions
 # STUB_FAIL lists.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/mix" << 'EOF'
 #!/usr/bin/env bash
 case "$1" in
-  run) case "$*" in *max_connections*) [ -z "${STUB_ROOM:-}" ] || echo "$STUB_ROOM" ;; esac ;;
+  run) case "$*" in *max_connections*'pid <> pg_backend_pid()'*) [ -z "${STUB_ROOM:-}" ] || echo "$STUB_ROOM" ;; esac ;;
   test)
     shift
     echo "$*" > "$STUB_LOG/test$MIX_TEST_PARTITION"
@@ -111,12 +111,33 @@ else
   fail "a number given wins, and nothing is said about it" "$out"$'\n'"$err"
 fi
 
+# Named test files: no more partitions than the files they name
+rm -f "$work"/log/test*
+STUB_CORES=4 STUB_ROOM="272 24" run test/A_test.exs test/B_test.exs:3
+started="$(cd "$work/log" && ls test* 2> /dev/null | wc -l | tr -d ' ')"
+if [ "$status" -eq 0 ] && [ "$started" -eq 2 ] && grep -qF "(4 cores; PostgreSQL's 272 free connections hold 11 at 24 each; 2 test files)" <<< "$err"; then
+  echo "ok   no more partitions than the test files named"
+else
+  fail "no more partitions than the test files named ($started started)" "$out"$'\n'"$err"
+fi
+rm -f "$work"/log/test*
+
+# A shard is cut from all N×M partitions: every machine must count the same N
+STUB_CORES=4 STUB_ROOM="272 24" run --shard 1/2
+if [ "$status" -eq 2 ] && [ "$(wc -l <<< "$err" | tr -d ' ')" -eq 1 ] && grep -qF -- "--shard" <<< "$err" &&
+  ! ls "$work"/log/test* > /dev/null 2>&1; then
+  echo "ok   --shard needs a number"
+else
+  fail "--shard needs a number" "$out"$'\n'"$err"
+fi
+
 # --- --record refuses an option that runs only some of a file's tests
 
 checkout record
 file A 1 "  use ExUnit.Case"
 for option in "--only slow" "--only=slow" "--exclude slow" "--exclude=slow" --failed --stale "-n x" \
-  "--name-pattern x" "--name-pattern=x" "--partitions 2" "--partitions=2" --dry-run; do
+  "--name-pattern x" "--name-pattern=x" "--partitions 2" "--partitions=2" --dry-run \
+  --dry-run=true --failed=true --stale=true "-n=x"; do
   rm -f "$work"/log/test*
   # shellcheck disable=SC2086 # the option and its value
   run 1 --record $option

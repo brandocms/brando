@@ -28,8 +28,9 @@
 # Without a number, it runs one partition per core the process may use
 # (nproc, which honours taskset), at most 8, and no more than PostgreSQL's
 # free connections hold: each partition opens its repo's pool twice over
-# and a few connections besides (connection_room below). It says on stderr
-# which number it chose and why.
+# and a few connections besides (connection_room below), nor more than the
+# test files it runs. It says on stderr which number it chose and why.
+# --shard takes a number too: every shard must cut the same N×M partitions.
 #
 # --record times every test file, the gated suites too (--gated --record
 # only those), and, when every partition passed, writes the times into
@@ -120,6 +121,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$record" = false ] || [ "$suites_chosen" = true ] || suites=all
+
+# Each shard is cut from N×M partitions, so every shard's machine must use
+# the same N
+if [ "$shards" -gt 1 ] && [ -z "$partitions" ]; then
+  echo "test-partitions: --shard needs the number of partitions, the same on every shard: scripts/test-partitions N --shard I/M" >&2
+  exit 2
+fi
 
 timings=test/timings.tsv
 
@@ -289,12 +297,12 @@ fi
 narrowing=""
 filtered=false
 for arg in ${1+"$@"}; do
-  case "$arg" in
-    --only|--only=*|--exclude|--exclude=*|--failed|--stale|-n|--name-pattern|--name-pattern=*|--partitions|--partitions=*|--dry-run)
+  case "${arg%%=*}" in
+    --only|--exclude|--failed|--stale|-n|--name-pattern|--partitions|--dry-run)
       [ -n "$narrowing" ] || narrowing="${arg%%=*}"
       filtered=true
       ;;
-    --include|--include=*) filtered=true ;;
+    --include) filtered=true ;;
   esac
 done
 if [ "$record" = true ] && [ -n "$narrowing" ]; then
@@ -447,7 +455,8 @@ connection_room() {
         - current_setting($$superuser_reserved_connections$$)::int
         - coalesce(current_setting($$reserved_connections$$, true)::int, 0)
         - (SELECT count(*) FROM pg_stat_activity
-           WHERE coalesce(backend_type, $$client backend$$) = $$client backend$$)
+           WHERE coalesce(backend_type, $$client backend$$) = $$client backend$$
+             AND pid <> pg_backend_pid())
       """, [])
 
     IO.puts("#{free} #{2 * Keyword.get(config, :pool_size, 10) + 4}")' 2> /dev/null | tail -n 1
@@ -471,6 +480,20 @@ if [ -z "$partitions" ]; then
     reason="$reason; PostgreSQL's $free free connections hold $fits at $each each"
   else
     reason="$reason; PostgreSQL's free connections not read"
+  fi
+  if [ "$by_paths" = true ]; then
+    for arg in ${1+"$@"}; do
+      case "$arg" in
+        *.exs|*.exs:*|test/*) [ ! -e "${arg%%:*}" ] || find "${arg%%:*}" -name '*_test.exs' -not -path '*/.*' ;;
+      esac
+    done | sort -u > "$logs/named-files"
+    files="$(wc -l < "$logs/named-files" | tr -d ' ')"
+  else
+    files="$(chosen_test_files | wc -l | tr -d ' ')"
+  fi
+  if [ "$files" -ge 1 ] && [ "$files" -lt "$partitions" ]; then
+    partitions="$files"
+    reason="$reason; $files test files"
   fi
   echo "test-partitions: $partitions partitions ($reason); give a number to choose" >&2
 fi
