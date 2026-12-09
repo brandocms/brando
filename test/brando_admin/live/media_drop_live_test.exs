@@ -6,7 +6,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # The browser side (MediaDrop, UploadTrigger) is covered by
   # e2e/playwright/tests/blocks/block-multi-media-drop.spec.js.
   # Not async: it sets Page's settings in the application environment, which
-  # every test reads
+  # every test reads; creates modules, broadcast on "brando:modules"
   use Brando.LiveCase, async: false
 
   alias Brando.Content
@@ -325,13 +325,13 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   test "a ref whose config takes any type advertises no type list" do
     images = Brando.config(Brando.Images)
     any = %Brando.Type.ImageConfig{Brando.Type.ImageConfig.default_config() | allowed_mimetypes: ["*"]}
-    put_test_env(Brando.Images, Keyword.put(images, :default_config, any), global: true)
+    put_test_env(Brando.Images, Keyword.put(images, :default_config, any))
 
     assert %{mimetypes: nil, extensions: extensions} = MediaField.upload_policy(:image, "default")
     assert ".jpg" in extensions
 
     jpeg = %{any | allowed_mimetypes: ["image/jpeg"]}
-    put_test_env(Brando.Images, Keyword.put(images, :default_config, jpeg), global: true)
+    put_test_env(Brando.Images, Keyword.put(images, :default_config, jpeg))
     assert %{mimetypes: ["image/jpeg"]} = MediaField.upload_policy(:image, "default")
   end
 
