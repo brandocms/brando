@@ -1,5 +1,6 @@
 defmodule Brando.Images.ImageMaintenanceTest do
-  # Not async: sets Brando.Images for the node
+  # Not async: processes the fixtures' avatar, images/avatars/27i97a.jpeg, in
+  # the media folder every test shares
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -19,7 +20,7 @@ defmodule Brando.Images.ImageMaintenanceTest do
   end
 
   setup do
-    images_config = Application.get_env(:brando, Brando.Images, [])
+    images_config = Brando.config(Brando.Images)
     put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, ColorProcessor))
 
     {:ok, user: Factory.insert(:random_user)}

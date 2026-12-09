@@ -2,7 +2,9 @@ defmodule Brando.MCP.FigmaTest do
   # The Figma tools over the MCP endpoint: the site environment's token, a
   # frame read through Figma's API (stubbed), and its images downloaded
   # through the URL guard (from a local server) into the media library.
-  # Not async: sets Brando.Images for the node; a test runs the groups migration, which broadcasts on "brando:authorization"
+  # Not async: resets the node's MCP rate limits and client metadata cache
+  # (setup_fetcher/0); a test runs the groups migration, which broadcasts on
+  # "brando:authorization"
   use Brando.LiveCase
 
   import Brando.MCPHelpers
@@ -201,7 +203,7 @@ defmodule Brando.MCP.FigmaTest do
 
   # The default image config's size limit, and the types it takes
   defp put_size_limit(limit, types \\ nil) do
-    config = Application.get_env(:brando, Brando.Images, [])
+    config = Brando.config(Brando.Images)
 
     default =
       config[:default_config]
@@ -406,7 +408,7 @@ defmodule Brando.MCP.FigmaTest do
 
     test "a changed image is stored next to the first, even when the config overwrites",
          %{tenant: tenant, token: token, receiver: receiver} do
-      config = Application.get_env(:brando, Brando.Images)
+      config = Brando.config(Brando.Images)
 
       put_test_env(
         Brando.Images,
@@ -895,7 +897,7 @@ defmodule Brando.MCP.FigmaTest do
       stub_layers(receiver, [layer("13:3", [fill("anim", %{"rotation" => 90})])])
 
       # One frame is within the limit, both together are not.
-      original = Application.get_env(:brando, Brando.Images, [])
+      original = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(original, :max_pixels, 400))
 
       assert %{"images" => [%{"error" => _} = entry]} = import!(tenant, token)
@@ -1431,9 +1433,19 @@ defmodule Brando.MCP.FigmaTest do
       refute error =~ "fit: true"
     end
 
+    # Both are this test's own settings of Brando.Images: the second reads
+    # the first back and keeps it
+    test "the size limit and the pixel limit set one after the other both hold" do
+      put_size_limit(1_000)
+      put_test_env(Brando.Images, Keyword.put(Brando.config(Brando.Images), :max_pixels, 10_000))
+
+      assert Brando.config(Brando.Images)[:default_config].size_limit == 1_000
+      assert Brando.Images.PixelLimit.max_pixels() == 10_000
+    end
+
     test "with fit, an image over the pixel limit is refused before it is decoded", %{tenant: tenant, token: token} do
       put_size_limit(1_000)
-      put_test_env(Brando.Images, Keyword.put(Application.get_env(:brando, Brando.Images, []), :max_pixels, 10_000))
+      put_test_env(Brando.Images, Keyword.put(Brando.config(Brando.Images), :max_pixels, 10_000))
       stub_layers(serve(%{"p" => png(noise(400, 200))}), [layer("40:1", [fill("p")])])
 
       assert %{"images" => [%{"error" => error}]} = import!(tenant, token, %{"fit" => true})

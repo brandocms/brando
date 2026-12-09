@@ -7,8 +7,7 @@ defmodule BrandoAdmin.VideoFieldProviderUploadTest do
   provider. Before, the field offered no Upload and refused a drop with "Use
   Select video to upload a video with this provider".
   """
-  # Not async: it sets Bunny's configuration and the video upload strategy,
-  # which every test reads
+  # Not async: puts Req.Test in shared mode, where every test's stubs are one
   use Brando.LiveCase, async: false
 
   alias Brando.Repo

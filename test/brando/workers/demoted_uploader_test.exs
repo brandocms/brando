@@ -2,7 +2,7 @@ defmodule Brando.Worker.DemotedUploaderTest do
   # Sizes, the CDN copy and a provider's status report are the system's work
   # on an asset someone uploaded. They finish when the uploader has been
   # demoted to User (or lost their access) after queueing them.
-  # Not async: sets Brando.Files, Brando.Images for the node; changes the application environment
+  # Not async: sets ExAws's HTTP client in the application environment
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -109,7 +109,7 @@ defmodule Brando.Worker.DemotedUploaderTest do
   end
 
   test "an image's CDN copy is marked done after its uploader is demoted", %{uploader: uploader} do
-    original = Application.get_env(:brando, Brando.Images, [])
+    original = Brando.config(Brando.Images)
     default_config = original |> Keyword.get(:default_config, %{}) |> Map.new() |> Map.put(:cdn, @cdn)
     put_test_env(Brando.Images, Keyword.put(original, :default_config, default_config))
     stub_s3()

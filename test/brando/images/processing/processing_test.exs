@@ -1,5 +1,6 @@
 defmodule Brando.Images.ProcessingTest do
-  # Not async: sets Brando.Images for the node
+  # Not async: stores uploads under fixed names in images/avatars, the
+  # fixtures' folder in the media folder every test shares
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -42,7 +43,7 @@ defmodule Brando.Images.ProcessingTest do
   describe "a photo stored on its side" do
     # 1200×900 as stored, with EXIF orientation 6: shown as 900×1200.
     setup do
-      images_config = Application.get_env(:brando, Brando.Images, [])
+      images_config = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(images_config, :processor_module, Brando.Images.Processor.Vix))
 
       path = "images/sideways/#{System.unique_integer([:positive])}.jpg"

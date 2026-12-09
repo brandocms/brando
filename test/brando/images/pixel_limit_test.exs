@@ -5,8 +5,7 @@ defmodule Brando.Images.PixelLimitTest do
   83-byte PNG whose header declares 100,000 × 100,000 pixels; decoding it
   would take about 90 GB.
   """
-  # Not async: sets Brando.Images for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -20,7 +19,7 @@ defmodule Brando.Images.PixelLimitTest do
   @sample Path.join(@fixtures, "sample.jpg")
 
   defp put_max_pixels(max_pixels) do
-    original = Application.get_env(:brando, Brando.Images, [])
+    original = Brando.config(Brando.Images)
     put_test_env(Brando.Images, Keyword.put(original, :max_pixels, max_pixels))
   end
 

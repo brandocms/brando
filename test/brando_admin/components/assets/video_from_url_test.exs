@@ -2,8 +2,7 @@ defmodule BrandoAdmin.Components.Assets.VideoFromURLTest do
   # "Add from URL", shared by the video picker and the Videos library: what
   # the URL hook's event becomes, and what the lookup finds. The oEmbed
   # endpoint is stubbed.
-  # Not async: sets Brando.OEmbed in the application env
-  use Brando.ConnCase
+  use Brando.ConnCase, async: true
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 

@@ -1,7 +1,7 @@
 defmodule Brando.Content.VideoRerenderTest do
   # Saved entries serve their blocks' stored HTML. A change to a video they
   # show (its quality, what Bunny has of it, its title) renders them again.
-  # Not async: sets Brando.Videos.Uploaders.Bunny for the node
+  # Not async: creates modules (ProposalFixtures), broadcast on "brando:modules"
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

@@ -5,8 +5,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # browser to hand the file to. A failed upload takes its child away again.
   # The browser side (MediaDrop, UploadTrigger) is covered by
   # e2e/playwright/tests/blocks/block-multi-media-drop.spec.js.
-  # Not async: it sets Brando.Images and Brando.Videos in the application
-  # environment, which every test reads; it creates a module, which broadcasts on "brando:modules"
+  # Not async: it creates modules, which broadcasts on "brando:modules"
   use Brando.LiveCase, async: false
 
   alias Brando.Content
@@ -323,15 +322,15 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # The browser refuses a file before a child is made exactly when the upload
   # would: "*" takes any type there, as `Brando.Uploads` takes it
   test "a ref whose config takes any type advertises no type list" do
-    images = Application.get_env(:brando, Brando.Images, [])
+    images = Brando.config(Brando.Images)
     any = %Brando.Type.ImageConfig{Brando.Type.ImageConfig.default_config() | allowed_mimetypes: ["*"]}
-    put_test_env(Brando.Images, Keyword.put(images, :default_config, any), global: true)
+    put_test_env(Brando.Images, Keyword.put(images, :default_config, any))
 
     assert %{mimetypes: nil, extensions: extensions} = MediaField.upload_policy(:image, "default")
     assert ".jpg" in extensions
 
     jpeg = %{any | allowed_mimetypes: ["image/jpeg"]}
-    put_test_env(Brando.Images, Keyword.put(images, :default_config, jpeg), global: true)
+    put_test_env(Brando.Images, Keyword.put(images, :default_config, jpeg))
     assert %{mimetypes: ["image/jpeg"]} = MediaField.upload_policy(:image, "default")
   end
 

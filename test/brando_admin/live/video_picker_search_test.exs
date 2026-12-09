@@ -4,9 +4,7 @@ defmodule BrandoAdmin.VideoPickerSearchTest do
   source URL, provider id or an uploaded file's name, as the image picker's
   does. It is not the search of a provider's library, which has its own.
   """
-  # Not async: a test sets the video upload strategy in the application
-  # environment, which every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias BrandoAdmin.Components.VideoPicker
 

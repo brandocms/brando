@@ -2,7 +2,7 @@ defmodule Brando.SoftDelete.PurgeEntryTest do
   # Delete permanently from the trash (#3927), as `Query.purge_entry/4`
   # deletes one row: in its environment only, and a provider video as the
   # scheduled purge deletes it.
-  # Not async: provider configuration is application env.
+  # Not async: adds a column to `projects` (DDL); creates tenant schemas
   use Brando.ConnCase, async: false
 
   import ExUnit.CaptureLog

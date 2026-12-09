@@ -1,7 +1,7 @@
 defmodule Brando.Doctor.ChecksTest do
-  # Not async: sets Brando.CDN.S3Config, Brando.Images and 10 more for the node; creates tenant
-  # schemas; writes the shared cache; changes the application environment; sets OS environment
-  # variables; changes the Logger configuration
+  # Not async: sets Brando.CDN.S3Config, Brando.Mailer, Oban and other keys for the node; creates
+  # tenant schemas; writes the shared cache; changes the application environment; sets OS
+  # environment variables; changes the Logger configuration
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
@@ -413,7 +413,7 @@ defmodule Brando.Doctor.ChecksTest do
     end
 
     test "an enabled CDN without a bucket or credentials is an error" do
-      images = Application.get_env(:brando, Brando.Images, [])
+      images = Brando.config(Brando.Images)
       put_test_env(Brando.Images, Keyword.put(images, :cdn, %Brando.CDN.Config{enabled: true, s3: :default}))
       put_test_env(Brando.CDN.S3Config, nil)
 

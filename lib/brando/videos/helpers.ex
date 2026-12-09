@@ -321,8 +321,7 @@ defmodule Brando.Videos.Helpers do
   end
 
   defp get_bunny_cdn_hostname do
-    :brando
-    |> Application.get_env(Brando.Videos.Uploaders.Bunny, [])
+    Brando.RuntimeConfig.get_or(Brando.Videos.Uploaders.Bunny, [])
     |> Keyword.get(:cdn_hostname, "")
   end
 end

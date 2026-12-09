@@ -7,7 +7,7 @@ defmodule Brando.Sites.GlobalsTest do
 
   setup do
     preserve_cache(:globals)
-    user = Factory.insert(:user)
+    user = Factory.insert(:random_user)
     {:ok, %{user: user}}
   end
 

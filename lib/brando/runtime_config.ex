@@ -13,25 +13,16 @@ defmodule Brando.RuntimeConfig do
   Gets the configuration for `key` under the `:brando` application.
   """
   @spec get(term()) :: term()
-  # Brando's own tests set some keys for one test at a time
-  # (`Brando.Test.ScopedEnv`, in test/support); nothing else compiles this in.
-  if Application.compile_env(:brando, :scoped_test_env, false) do
-    def get(key) do
-      case Brando.Test.ScopedEnv.fetch(key) do
-        {:ok, value} -> value
-        :error -> Application.get_env(:brando, key)
-      end
-    end
-  else
-    def get(key), do: Application.get_env(:brando, key)
-  end
+  def get(key), do: get_or(key, nil)
 
   @doc """
   Gets the configuration for `key` under the `:brando` application, or
-  `default` when the key is absent, as `Application.get_env/3`: a key set to
+  `default` when the key is absent: as `Application.get_env/3`, a key set to
   `nil` or `false` returns that value.
   """
   @spec get_or(term(), term()) :: term()
+  # Brando's own tests set some keys for one test at a time
+  # (`Brando.Test.ScopedEnv`, in test/support); nothing else compiles this in.
   if Application.compile_env(:brando, :scoped_test_env, false) do
     def get_or(key, default) do
       case Brando.Test.ScopedEnv.fetch(key) do
@@ -53,14 +44,14 @@ defmodule Brando.RuntimeConfig do
   Gets `key` from a module's keyword configuration.
   """
   @spec get(module(), term()) :: term()
-  def get(module, key), do: Keyword.get(Application.get_env(:brando, module), key, nil)
+  def get(module, key), do: Keyword.get(get(module), key, nil)
 
   @doc """
   Gets `key` from the `Brando.Images` application configuration without adding
   a code dependency on the database-backed Images context.
   """
   @spec images(term()) :: term()
-  def images(key), do: Keyword.get(Application.get_env(:brando, @images_config_key), key, nil)
+  def images(key), do: Keyword.get(get(@images_config_key), key, nil)
 
   @doc """
   Resolves a module under the configured parent application module.

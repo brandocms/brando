@@ -3,9 +3,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   The manager judges the entry that arrived, not the event that announced it:
   a crafted client can declare one file at intake and send another.
   """
-  # Not async: it sets Brando.Images in the application environment, which
-  # every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.Tenant.Storage
 
@@ -14,7 +12,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   @upload_path "upload_manager_received"
 
   setup %{current_user: user} do
-    original = Application.get_env(:brando, Brando.Images, [])
+    original = Brando.config(Brando.Images)
 
     put_test_env(
       Brando.Images,
@@ -148,7 +146,7 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
 
     @tag :capture_log
     test "a direct transfer's progress reaches its item, until it fails", %{conn: conn, page: page} do
-      original = Application.get_env(:brando, Brando.Images, [])
+      original = Brando.config(Brando.Images)
 
       put_test_env(
         Brando.Images,

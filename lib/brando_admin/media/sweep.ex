@@ -343,8 +343,8 @@ defmodule BrandoAdmin.Media.Sweep do
   # The site's `sweep_priority` for the type; videos and files fall back to
   # the images' list.
   defp priority(asset_type) do
-    own = Keyword.get(Application.get_env(:brando, Map.fetch!(@contexts, asset_type), []), :sweep_priority)
-    own || Keyword.get(Application.get_env(:brando, Brando.Images, []), :sweep_priority, [])
+    own = Keyword.get(Brando.RuntimeConfig.get_or(Map.fetch!(@contexts, asset_type), []), :sweep_priority)
+    own || Keyword.get(Brando.RuntimeConfig.get_or(Brando.Images, []), :sweep_priority, [])
   end
 
   # A type's place in the priority; unlisted types come after.

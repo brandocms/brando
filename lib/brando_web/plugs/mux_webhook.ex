@@ -153,7 +153,7 @@ defmodule BrandoWeb.Plugs.MuxWebhook do
   end
 
   defp get_webhook_secret do
-    Application.get_env(:brando, Brando.Videos.Uploaders.Mux, [])
+    Brando.RuntimeConfig.get_or(Brando.Videos.Uploaders.Mux, [])
     |> Keyword.get(:webhook_secret)
   end
 end

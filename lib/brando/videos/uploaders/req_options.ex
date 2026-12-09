@@ -132,7 +132,7 @@ defmodule Brando.Videos.Uploaders.ReqOptions do
   """
   @spec merge(module(), keyword()) :: keyword()
   def merge(provider, built_opts) do
-    config = Application.get_env(:brando, provider, [])
+    config = Brando.RuntimeConfig.get_or(provider, [])
     configured = Keyword.get(config, :req_options) || []
 
     configured

@@ -20,8 +20,7 @@ defmodule Brando.Videos.ProviderClientTest do
   unsaved change in it. That rescue is covered here from the client side, so it
   stays true if the client is refactored.
   """
-  # Not async: changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import ExUnit.CaptureLog
@@ -31,22 +30,7 @@ defmodule Brando.Videos.ProviderClientTest do
   alias Brando.Videos.Uploaders.Cloudflare
   alias Brando.Videos.Uploaders.Mux
 
-  defp with_config(module, config) do
-    original = Application.fetch_env(:brando, module)
-    Application.put_env(:brando, module, config)
-
-    # Restoring "there was no config" means *deleting* the key, not storing
-    # `nil` — the clients read `Application.get_env(:brando, __MODULE__, [])`,
-    # and a stored `nil` beats that default, so `Keyword.get(nil, …)` raises a
-    # FunctionClauseError instead of the credentials error the next test
-    # expects. Cost one cross-file flake to find.
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:brando, module, value)
-        :error -> Application.delete_env(:brando, module)
-      end
-    end)
-  end
+  defp with_config(module, config), do: put_test_env(module, config)
 
   # `Req.Test.stub/2` is bound to the test process, and `plug:` routes the
   # request to it instead of over the network.
@@ -165,7 +149,7 @@ defmodule Brando.Videos.ProviderClientTest do
 
       assert {:ok, %{upload_url: "https://video.bunnycdn.com/tusupload"}} = Bunny.initiate_upload("clip.mp4", user)
 
-      with_config(Bunny, Keyword.put(Application.get_env(:brando, Bunny), :tus_endpoint, "/e2e/bunny/tus"))
+      with_config(Bunny, Keyword.put(Brando.config(Bunny), :tus_endpoint, "/e2e/bunny/tus"))
 
       assert {:ok, %{upload_url: "/e2e/bunny/tus"}} = Bunny.initiate_upload("clip.mp4", user)
     end

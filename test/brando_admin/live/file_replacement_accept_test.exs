@@ -2,9 +2,7 @@ defmodule BrandoAdmin.FileReplacementAcceptTest do
   # The Replace file dialog's picker offers the files the replacement check
   # takes: the stored extension and the others of its type that the check
   # also takes, or every file when no list can name them.
-  # Not async: a test sets Brando.Files in the application environment, which
-  # every test reads
-  use Brando.LiveCase, async: false
+  use Brando.LiveCase, async: true
 
   alias Brando.Files
   alias Brando.Files.Replacement

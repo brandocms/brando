@@ -2,8 +2,7 @@ defmodule Brando.Videos.UploadStrategyDefaultTest do
   # Video uploads are opt-in. A field that doesn't choose a strategy follows
   # `default_video_upload_strategy`, and a site that hasn't chosen one gets
   # `:none`, which can pick from the library or add by URL but not upload.
-  # Not async: sets :default_video_upload_strategy for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
