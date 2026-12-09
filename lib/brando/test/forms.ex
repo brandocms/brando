@@ -46,14 +46,21 @@ defmodule Brando.Test.Forms do
 
   @doc """
   Re-render `view` until `selector` matches, and return the HTML. Fails the
-  test after `timeout` milliseconds, by default as long as an `assert_receive`
-  waits.
+  test after `timeout` milliseconds, by default `wait_limit/1`.
   """
   @spec await_selector(struct(), String.t(), non_neg_integer()) :: String.t()
-  def await_selector(view, selector, timeout \\ ExUnit.configuration()[:assert_receive_timeout]) do
+  def await_selector(view, selector, timeout \\ wait_limit()) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_await_selector(view, selector, deadline)
   end
+
+  @doc """
+  How long the form helpers wait by default: as long as an `assert_receive`
+  waits (ExUnit's `:assert_receive_timeout`), but never less than 2 seconds,
+  since ExUnit's own default of 100 ms is too short for a form to render.
+  """
+  @spec wait_limit(non_neg_integer()) :: non_neg_integer()
+  def wait_limit(configured \\ ExUnit.configuration()[:assert_receive_timeout]), do: max(configured, 2_000)
 
   defp do_await_selector(view, selector, deadline) do
     html = LiveViewTest.render(view)

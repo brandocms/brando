@@ -285,4 +285,11 @@ defmodule Brando.Test.FormsTest do
       assert image.focal == %Brando.Images.Focal{x: 50, y: 50, mode: :center}
     end
   end
+
+  describe "the helpers' wait limit" do
+    test "is ExUnit's assert_receive_timeout, but never below 2 seconds" do
+      assert Brando.Test.Forms.wait_limit(100) == 2_000
+      assert Brando.Test.Forms.wait_limit(5_000) == 5_000
+    end
+  end
 end
