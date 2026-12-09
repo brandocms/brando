@@ -158,7 +158,8 @@ defmodule Brando.Cache.SiteCacheOwnerTest do
   end
 
   test "put_site_cache/2 refuses a key no test has a copy of" do
-    assert_raise ArgumentError, fn -> Brando.Test.Support.put_site_cache(:palette_css, "") end
+    # Through `apply/3`: the compiler warns on a literal key it does not take
+    assert_raise ArgumentError, fn -> apply(Brando.Test.Support, :put_site_cache, [:palette_css, ""]) end
   end
 
   describe "freshness tokens" do
