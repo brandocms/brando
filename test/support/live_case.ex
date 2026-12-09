@@ -80,8 +80,9 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
-  Waits, up to a second, until the presence tracker has handled the exit of
-  every process it tracked that is gone, and has no lookup running.
+  Waits, up to the configured assert limit, until the presence tracker has
+  handled the exit of every process it tracked that is gone, and has no
+  lookup running.
 
   A LiveView that closes with the test leaves presence, and presence looks
   the user up in the database in a task. Should that task still run when the
