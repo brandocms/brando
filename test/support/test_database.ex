@@ -39,8 +39,8 @@ defmodule Brando.Test.Database do
   database's own catalog. Autovacuum does not reach them on a server with
   hundreds of databases, and a catalog query (`information_schema`) slows to
   seconds, so a reset vacuums the catalog tables past `@dead_rows`. A vacuum
-  does not make a table smaller, so a reset also rewrites a catalog far larger
-  than its rows need (`@row_bytes`).
+  does not make a table smaller, so a reset rewrites the catalog instead when
+  its pg_attribute is past `@catalog_floor`.
   """
 
   alias BrandoIntegration.Repo
@@ -65,13 +65,14 @@ defmodule Brando.Test.Database do
   # few thousand. Vacuuming a few hundred thousand takes about a second.
   @dead_rows 200_000
 
-  # Between two runs pg_attribute, the largest table of the database's own
-  # catalog, holds 200 to 250 bytes for each of its rows, live or left dead
-  # by the last run, however many whole-suite runs it had. One that ran for
-  # weeks before its first vacuum keeps gigabytes that no run fills again, and
-  # slows every catalog query.
-  @catalog_floor 32 * 1_048_576
-  @row_bytes 512
+  # pg_attribute, the largest table of the database's own catalog, keeps the
+  # space every run's dead rows took: about 2 MB after one test file, 22 MB
+  # after test/brando/environments, 90 to 350 MB after a whole-suite
+  # partition, gigabytes after weeks without a vacuum, and every catalog query
+  # slows with it. Past the floor a reset rewrites the catalog, in about 2 s
+  # whatever its size up to a gigabyte, so after a small run it does not
+  # rewrite again.
+  @catalog_floor 64 * 1_048_576
 
   @doc """
   Creates a disposable unit-test database, or verifies a previously provisioned
@@ -284,12 +285,14 @@ defmodule Brando.Test.Database do
     Code.eval_file("priv/repo/seeds.exs")
     drop_upgrade_databases!(conn, database())
 
-    # Before the vacuum, which zeroes the dead rows the shrink counts
-    with {before, now} <- shrink_catalog!(conn) do
-      IO.puts(:stderr, "Test database #{database()}: catalog shrunk from #{megabytes(before)} to #{megabytes(now)}")
-    end
+    # A rewrite leaves the dead rows' count as it was, with nothing left to vacuum
+    case shrink_catalog!(conn) do
+      {before, now} ->
+        IO.puts(:stderr, "Test database #{database()}: catalog shrunk from #{megabytes(before)} to #{megabytes(now)}")
 
-    vacuum_catalog!(conn)
+      nil ->
+        vacuum_catalog!(conn)
+    end
   end
 
   @doc """
@@ -480,31 +483,30 @@ defmodule Brando.Test.Database do
 
   @doc """
   Rewrites the tables of the database's own catalog (`VACUUM FULL`) when its
-  pg_attribute takes more than `floor` and `row_bytes` for each of its rows,
-  live or dead (the statistics' count, which a vacuum resets). Returns the
-  catalog's size in bytes before and after, or nil when it takes less or the
-  role may not (it owns neither the database nor the cluster).
+  pg_attribute takes more than `floor` bytes on disk. Returns the catalog's
+  size in bytes before and after, or nil when it takes less, when the role
+  may not (it cannot use the privileges of the database's owner, as a
+  superuser can), or when the rewrite gave nothing back.
   """
-  def shrink_catalog!(conn, floor \\ @catalog_floor, row_bytes \\ @row_bytes) do
+  def shrink_catalog!(conn, floor \\ @catalog_floor) do
     # By name, through the relation cache: a scan of a bloated pg_class alone
     # takes 10 ms
-    [[size, rows, allowed?]] =
+    [[size, allowed?]] =
       query!(
         conn,
         """
-        SELECT pg_catalog.pg_total_relation_size(a),
-               pg_catalog.pg_stat_get_live_tuples(a) + pg_catalog.pg_stat_get_dead_tuples(a),
-               pg_catalog.pg_has_role(d.datdba, 'MEMBER')
+        SELECT pg_catalog.pg_total_relation_size(a), pg_catalog.pg_has_role(d.datdba, 'USAGE')
         FROM pg_catalog.pg_database d, CAST('pg_catalog.pg_attribute' AS pg_catalog.regclass) a
         WHERE d.datname = pg_catalog.current_database()
         """,
         []
       )
 
-    if allowed? and size > floor + row_bytes * rows do
+    if allowed? and size > floor do
       {before, tables} = catalog(conn)
       query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
-      {before, elem(catalog(conn), 0)}
+      {now, _tables} = catalog(conn)
+      if now < before, do: {before, now}
     end
   end
 

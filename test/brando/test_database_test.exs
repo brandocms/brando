@@ -329,32 +329,53 @@ defmodule Brando.Test.DatabaseTest do
     end)
   end
 
-  test "a catalog larger than its rows need is rewritten smaller, shared catalogs and the cluster untouched" do
+  test "a catalog past the floor is rewritten whatever its statistics say, shared catalogs and the cluster untouched" do
     config = isolated_database()
     drop_later(config)
     :ok = Database.provision!(config)
 
     with_connection(config, fn conn ->
-      for n <- 1..100, do: Postgrex.query!(conn, "CREATE TABLE dropped_#{n} (a integer, b text, c date)", [])
-      for n <- 1..100, do: Postgrex.query!(conn, "DROP TABLE dropped_#{n}", [])
+      leave_dead_rows(conn)
       Postgrex.query!(conn, "SELECT pg_stat_force_next_flush()", [])
+      # As after a vacuum, a crash or pg_stat_reset: the space stays, the count is gone
+      Postgrex.query!(conn, "VACUUM pg_catalog.pg_attribute", [])
+      Postgrex.query!(conn, "SELECT pg_stat_force_next_flush()", [])
+      assert dead_rows(conn) == 0
 
       own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
       shared = filenodes(conn, "pg_database", "pg_authid", "pg_db_role_setting")
       settings = Postgrex.query!(conn, "SELECT name, setting FROM pg_settings ORDER BY name", []).rows
 
-      # Within the floor, or within the bytes its rows, live and dead, may take
-      assert Database.shrink_catalog!(conn, 1_000_000_000_000, 0) == nil
-      assert Database.shrink_catalog!(conn, 0, 1_000_000) == nil
-      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
-
-      assert {before, now} = Database.shrink_catalog!(conn, 0, 0)
+      assert {before, now} = Database.shrink_catalog!(conn, 0)
       assert now < before
 
       rewritten = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
       assert Enum.zip_with(rewritten, own, &(&1 != &2)) == [true, true, true]
       assert filenodes(conn, "pg_database", "pg_authid", "pg_db_role_setting") == shared
       assert Postgrex.query!(conn, "SELECT name, setting FROM pg_settings ORDER BY name", []).rows == settings
+
+      # The next reset: under the floor, nothing to do
+      assert Database.shrink_catalog!(conn) == nil
+      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == rewritten
+
+      # A rewrite that gives nothing back is not reported
+      assert Database.shrink_catalog!(conn, 0) == nil
+    end)
+  end
+
+  test "a catalog under the floor is left as it is, however many dead rows it counts" do
+    config = isolated_database()
+    drop_later(config)
+    :ok = Database.provision!(config)
+
+    with_connection(config, fn conn ->
+      leave_dead_rows(conn)
+      Postgrex.query!(conn, "SELECT pg_stat_force_next_flush()", [])
+      assert dead_rows(conn) > 1_000
+
+      own = filenodes(conn, "pg_attribute", "pg_class", "pg_type")
+      assert Database.shrink_catalog!(conn, 1_000_000_000_000) == nil
+      assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
     end)
   end
 
@@ -368,11 +389,22 @@ defmodule Brando.Test.DatabaseTest do
       # A role that owns neither the database nor the cluster, and exists on every server
       Postgrex.query!(conn, "SET ROLE pg_monitor", [])
 
-      assert Database.shrink_catalog!(conn, 0, 0) == nil
+      assert Database.shrink_catalog!(conn, 0) == nil
 
       Postgrex.query!(conn, "RESET ROLE", [])
       assert filenodes(conn, "pg_attribute", "pg_class", "pg_type") == own
     end)
+  end
+
+  # Dead rows in pg_attribute, pg_class and pg_type
+  defp leave_dead_rows(conn) do
+    for n <- 1..100, do: Postgrex.query!(conn, "CREATE TABLE dropped_#{n} (a integer, b text, c date)", [])
+    for n <- 1..100, do: Postgrex.query!(conn, "DROP TABLE dropped_#{n}", [])
+  end
+
+  defp dead_rows(conn) do
+    %{rows: [[dead]]} = Postgrex.query!(conn, "SELECT pg_stat_get_dead_tuples('pg_attribute'::regclass)", [])
+    dead
   end
 
   # A rewrite gives a table a new file
