@@ -191,8 +191,11 @@ defmodule Brando.Test.Forms do
   after saving, or `{:error, errors}` with the validation errors the form
   shows, by field (see `form_errors/2`).
 
-  Each submit waits `timeout:` milliseconds for the form's answer, by
-  default `wait_limit/1`.
+  Each submit waits for the form's answer: `b:submit` when it has collected
+  its block fields and transformers, a redirect when it saved, or
+  `b:scroll_to_first_error` when it refused the save and marked the fields.
+  `timeout:` (by default `wait_limit/1`) is how long a submit waits for a
+  form that gives none of these.
   """
   @spec save_form(struct(), module(), map() | keyword(), keyword()) ::
           {:ok, String.t()} | {:error, %{atom() => [String.t()]}}
@@ -231,11 +234,13 @@ defmodule Brando.Test.Forms do
   end
 
   # The form answers a submit with `b:submit` when it has collected its block
-  # fields and transformers, and with a redirect when it saved.
+  # fields and transformers, with a redirect when it saved, and with
+  # `b:scroll_to_first_error` when it refused the save.
   defp await_save(%{proxy: {ref, topic, _}}, timeout) do
     receive do
       {^ref, {:push_event, "b:submit", _}} -> :collected
       {^ref, {kind, ^topic, %{to: to}}} when kind in [:redirect, :live_redirect] -> {:ok, to}
+      {^ref, {:push_event, "b:scroll_to_first_error", _}} -> :refused
     after
       timeout -> :not_saved
     end

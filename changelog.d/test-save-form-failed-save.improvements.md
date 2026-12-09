@@ -1,0 +1,1 @@
+- `Brando.Test.save_form/4` returns a refused save as soon as the form marks its errors, instead of waiting out its `timeout:` (2 seconds by default) first.

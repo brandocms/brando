@@ -291,5 +291,19 @@ defmodule Brando.Test.FormsTest do
       assert Brando.Test.Forms.wait_limit(100) == 2_000
       assert Brando.Test.Forms.wait_limit(5_000) == 5_000
     end
+
+    # Waiting out a limit this long would fail the test on its own timeout:
+    # a refused save returns on the form's answer, on the first submit and on
+    # the second (a form with block fields).
+    @tag :capture_log
+    test "does not hold up a refused save", %{conn: conn, current_user: user} do
+      {view, _html} = open_form(conn, Event)
+
+      assert {:error, %{edited_at: [_]}} =
+               save_form(view, Event, %{status: :published, title: "Opening", edited_at: ""}, timeout: 600_000)
+
+      {view, _html} = open_form(conn, insert_entry(Article, %{title: "Kept"}, user: user))
+      assert {:error, %{title: [_ | _]}} = save_form(view, Article, %{title: ""}, timeout: 600_000)
+    end
   end
 end
