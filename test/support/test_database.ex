@@ -86,9 +86,10 @@ defmodule Brando.Test.Database do
     end
   end
 
-  # Raises unless the database is a provisioned fixture of `kind`, then turns
-  # its synchronous_commit off, for a database provisioned before that was
-  @doc false
+  @doc """
+  Raises unless the database is a provisioned fixture of `kind`, then turns
+  its synchronous_commit off, for a database provisioned before that was.
+  """
   def require_fixture!(conn, kind, name \\ nil) when kind in [:unit, :upgrade] do
     [[database, marked?]] =
       query!(
@@ -258,9 +259,11 @@ defmodule Brando.Test.Database do
     )
   end
 
-  # Only `database`'s, and only those provisioned as an upgrade test's: no run
-  # uses them while none uses `database`, but a console may
-  @doc false
+  @doc """
+  Drops the databases `upgrade_database/1` named for `database` that carry the
+  upgrade fixture's mark: what a killed run of that database left. No run uses
+  them while none uses `database`, but a console may: one in use is left.
+  """
   def drop_upgrade_databases!(conn, database) do
     candidates =
       query!(
