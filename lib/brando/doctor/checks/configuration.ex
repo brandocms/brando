@@ -275,7 +275,7 @@ defmodule Brando.Doctor.Checks.Configuration do
 
   @doc "The Assistant's model and key as a finding (see `evaluate/1`)."
   def assistant do
-    agent = Application.get_env(:brando, Brando.AI.Agent, [])
+    agent = Brando.config(Brando.AI.Agent) || []
 
     cond do
       not Brando.AI.available?() ->

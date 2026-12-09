@@ -2,8 +2,8 @@ defmodule BrandoAdmin.Components.Form.AltTextSuggestionTest do
   # The form describes an image in a `start_async` task, which starts
   # without the LiveView's process context. `describe_task/2` carries it, so
   # an image in a named environment (a tenant prefix) is found there.
-  # Not async: sets Brando.AI in the application env (Brando.AIStub.configure/0), and creates
-  # the schema tenant_alt-suggestion_preview, a fixed name
+  # Not async: creates the tenant schema "tenant_alt-suggestion_preview", a
+  # fixed name
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

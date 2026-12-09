@@ -1,6 +1,9 @@
 defmodule Brando.AITest do
-  # Not async: changes the application environment
+  # Not async: a test sets :req_llm's openai_api_key for the node, where
+  # Brando.AI looks a provider key up last
   use ExUnit.Case, async: false
+
+  import Brando.Test.Support, only: [put_test_env: 2]
 
   defmodule TraitConfiguredMetaSchema do
     def __traits__ do
@@ -31,19 +34,12 @@ defmodule Brando.AITest do
   end
 
   setup do
-    original_brando_ai_cfg = Application.get_env(:brando, Brando.AI)
     original_req_llm_openai_key = Application.get_env(:req_llm, :openai_api_key)
-
-    on_exit(fn ->
-      restore_env(:brando, Brando.AI, original_brando_ai_cfg)
-      restore_env(:req_llm, :openai_api_key, original_req_llm_openai_key)
-    end)
-
-    :ok
+    on_exit(fn -> restore_env(:req_llm, :openai_api_key, original_req_llm_openai_key) end)
   end
 
   test "configured?/1 uses configured default model when field opts omit model" do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       default_model: "openai:gpt-4o-mini",
       providers: [openai: [api_key: "test-openai-key"]]
     )
@@ -52,14 +48,14 @@ defmodule Brando.AITest do
   end
 
   test "configured?/1 falls back to req_llm provider key lookup" do
-    Application.put_env(:brando, Brando.AI, default_model: "openai:gpt-4o-mini")
+    put_test_env(Brando.AI, default_model: "openai:gpt-4o-mini")
     Application.put_env(:req_llm, :openai_api_key, "test-openai-key-from-req-llm")
 
     assert Brando.AI.configured?(prompt: "Generate a short summary")
   end
 
   test "configured?/1 returns false when neither field opts nor config provides a model" do
-    Application.put_env(:brando, Brando.AI, providers: [openai: [api_key: "test-openai-key"]])
+    put_test_env(Brando.AI, providers: [openai: [api_key: "test-openai-key"]])
 
     refute Brando.AI.configured?(prompt: "Generate a short summary")
   end
@@ -78,7 +74,7 @@ defmodule Brando.AITest do
   end
 
   test "field_ai_opts/2 uses trait-declared ai config before app config fallbacks" do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       prompts: [
         meta_description: [prompt: "General field prompt"]
       ]
@@ -91,7 +87,7 @@ defmodule Brando.AITest do
   end
 
   test "field_ai_opts/2 uses the site's prompts when the trait has none" do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       prompts: [
         meta_description: [prompt: "General field prompt"]
       ]
@@ -103,7 +99,7 @@ defmodule Brando.AITest do
   end
 
   test "field_ai_opts/1 uses the site's prompts when no schema is provided" do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       prompts: [
         meta_description: [prompt: "General field prompt"]
       ]
@@ -114,7 +110,7 @@ defmodule Brando.AITest do
 
   describe "the site prompt names before 0.55" do
     test "fields: still works, warns at boot with prompts:, and keeps its options out of the warning" do
-      Application.put_env(:brando, Brando.AI,
+      put_test_env(Brando.AI,
         fields: [meta_description: [prompt: "Old site prompt", api_key: "sk-secret"], alt: [model: :image]]
       )
 
@@ -127,7 +123,7 @@ defmodule Brando.AITest do
     end
 
     test "prompts: wins over fields:, which the warning says to remove" do
-      Application.put_env(:brando, Brando.AI,
+      put_test_env(Brando.AI,
         prompts: [meta_description: [prompt: "New"]],
         fields: [meta_description: [prompt: "Old"]]
       )
@@ -138,7 +134,7 @@ defmodule Brando.AITest do
     end
 
     test "prompts: alone warns about nothing" do
-      Application.put_env(:brando, Brando.AI, prompts: [alt: [model: :image]])
+      put_test_env(Brando.AI, prompts: [alt: [model: :image]])
       assert Brando.AI.deprecations() == []
     end
 
@@ -151,7 +147,7 @@ defmodule Brando.AITest do
 
   describe "named models" do
     test "a job's name picks its model, and an unnamed or unknown one the default" do
-      Application.put_env(:brando, Brando.AI,
+      put_test_env(Brando.AI,
         models: [default: "anthropic:claude-opus-5-5", image: "anthropic:claude-haiku-4-5"]
       )
 
@@ -162,14 +158,14 @@ defmodule Brando.AITest do
     end
 
     test "default_model still sets the default, and an image job falls back to it" do
-      Application.put_env(:brando, Brando.AI, default_model: "anthropic:claude-opus-5-5")
+      put_test_env(Brando.AI, default_model: "anthropic:claude-opus-5-5")
 
       assert Brando.AI.model_spec([]) == "anthropic:claude-opus-5-5"
       assert Brando.AI.model_spec(model: :image) == "anthropic:claude-opus-5-5"
     end
 
     test "alt text asks for the image model" do
-      Application.put_env(:brando, Brando.AI,
+      put_test_env(Brando.AI,
         models: [default: "anthropic:claude-opus-5-5", image: "anthropic:claude-haiku-4-5"]
       )
 
@@ -178,7 +174,7 @@ defmodule Brando.AITest do
   end
 
   test "field_ai_opts/2 lets app config fill in what the trait leaves out" do
-    Application.put_env(:brando, Brando.AI,
+    put_test_env(Brando.AI,
       prompts: [meta_description: [model: :default, prompt: "General field prompt"]]
     )
 
@@ -190,10 +186,10 @@ defmodule Brando.AITest do
 
   # A model newer than the catalogue has unknown abilities, not none.
   test "model_info/1 reports image input as unknown for a model outside the catalogue" do
-    Application.put_env(:brando, Brando.AI, default_model: "anthropic:claude-imaginary-9")
+    put_test_env(Brando.AI, default_model: "anthropic:claude-imaginary-9")
     assert {:ok, %{image_input?: nil, input_price: nil}} = Brando.AI.model_info()
 
-    Application.put_env(:brando, Brando.AI, default_model: "anthropic:claude-opus-5-5")
+    put_test_env(Brando.AI, default_model: "anthropic:claude-opus-5-5")
     assert {:ok, %{image_input?: true}} = Brando.AI.model_info()
   end
 

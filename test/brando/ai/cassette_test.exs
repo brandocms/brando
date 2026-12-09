@@ -348,9 +348,7 @@ defmodule Brando.AI.CassetteTest do
 end
 
 defmodule Brando.AI.CassetteConfigTest do
-  # Changes Brando.AI's application config.
-  # Not async: sets Brando.AI for the node
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.Test
 
   import Brando.Test.Support, only: [put_test_env: 2]

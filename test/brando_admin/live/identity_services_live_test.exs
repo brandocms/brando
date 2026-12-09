@@ -1,7 +1,8 @@
 defmodule BrandoAdmin.IdentityServicesLiveTest do
   # The services on Configuration → Identity: a listing subform, one row per
   # service, whose fields open under the row.
-  # Not async: saving refreshes the identity cache, which is the node's
+  # Not async: it updates the seeded identity or SEO rows, which every test's
+  # sandbox shares: two tests that update one at once wait on its lock, or deadlock
   use Brando.LiveCase, async: false
 
   import Ecto.Query, only: [from: 2]

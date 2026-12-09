@@ -63,14 +63,14 @@ defmodule Brando.AI.Cassette.Redact do
   @doc "The API keys in the app's configuration and environment."
   @spec known_secrets() :: [String.t()]
   def known_secrets do
-    config = Application.get_env(:brando, Brando.AI, [])
+    config = Brando.config(Brando.AI) || []
 
     provider_keys =
       config
       |> Keyword.get(:providers, [])
       |> Enum.map(fn {_provider, opts} -> provider_key(opts) end)
 
-    agent_key = Keyword.get(Application.get_env(:brando, Brando.AI.Agent, []), :api_key)
+    agent_key = Keyword.get(Brando.config(Brando.AI.Agent) || [], :api_key)
     app_keys = for {key, value} <- config, key |> to_string() |> String.ends_with?("_api_key"), do: value
 
     [agent_key | provider_keys ++ app_keys ++ Enum.map(@env_keys, &System.get_env/1)]

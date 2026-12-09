@@ -1,6 +1,6 @@
 defmodule Brando.AI.Agent.GuidanceTest do
   # Not async: sets Brando.Figma for the node; creates tenant schemas; writes the shared and tenant
-  # caches; changes the application environment
+  # caches
   use Brando.ConnCase, async: false
 
   alias Brando.AI.Agent
@@ -11,12 +11,7 @@ defmodule Brando.AI.Agent.GuidanceTest do
   alias Brando.{Factory, Repo, Tenant}
 
   setup do
-    previous = Application.get_env(:brando, Agent)
-    Application.put_env(:brando, Agent, [])
-
-    on_exit(fn ->
-      if previous, do: Application.put_env(:brando, Agent, previous), else: Application.delete_env(:brando, Agent)
-    end)
+    put_test_env(Agent, [])
 
     %{superuser: Factory.insert(:random_user, role: :superuser), admin: Factory.insert(:random_user, role: :admin)}
   end
@@ -82,7 +77,7 @@ defmodule Brando.AI.Agent.GuidanceTest do
   end
 
   test "the prompt holds the developers' guidance, then this site's, and says which applies", c do
-    Application.put_env(:brando, Agent, guidance: "Developers: use the Text module for text.")
+    put_test_env(Agent, guidance: "Developers: use the Text module for text.")
     {:ok, _} = Guidance.save("Administrators: use the Lede module for introductions.", c.superuser)
     other_scope!(%{text: "Another site's convention."})
 

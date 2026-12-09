@@ -4,8 +4,8 @@ defmodule BrandoAdmin.AssistantReviewCardTest do
   card hide nothing: the assistant's images do not load by themselves, and a
   change's whole text, its addresses and its markup are on the card.
   """
-  # Not async: it configures Brando.AI in the application environment
-  # (`Brando.AIStub.configure/0`), which every test reads
+  # Not async: ProposalFixtures and a test create modules, which broadcast on
+  # "brando:modules"
   use Brando.LiveCase, async: false
   use Brando.Test
 
