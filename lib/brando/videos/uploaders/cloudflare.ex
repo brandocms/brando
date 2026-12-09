@@ -407,8 +407,7 @@ defmodule Brando.Videos.Uploaders.Cloudflare do
   defp maybe_put_json(opts, body), do: Keyword.put(opts, :json, body)
 
   defp get_config(key) do
-    :brando
-    |> Application.get_env(__MODULE__, [])
+    Brando.RuntimeConfig.get_or(__MODULE__, [])
     |> Keyword.get(key)
   end
 

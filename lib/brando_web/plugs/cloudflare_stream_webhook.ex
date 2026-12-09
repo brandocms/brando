@@ -133,8 +133,7 @@ defmodule BrandoWeb.Plugs.CloudflareStreamWebhook do
   end
 
   defp webhook_secret do
-    :brando
-    |> Application.get_env(Brando.Videos.Uploaders.Cloudflare, [])
+    Brando.RuntimeConfig.get_or(Brando.Videos.Uploaders.Cloudflare, [])
     |> Keyword.get(:webhook_secret)
   end
 end
