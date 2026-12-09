@@ -216,7 +216,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
 
       undo(a)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}
       assert children(a, c) == [gamma, alpha, beta]
       refute notice?(a)
 
@@ -235,7 +235,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       await(fn -> roots(a, c) == [c.multi_uid, c.intro_uid] end)
 
       redo(a)
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}
       assert roots(a, c) == [c.multi_uid, c.intro_uid]
     end
 
@@ -254,7 +254,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       redo(a)
       :sys.resume(session)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}
       await(fn -> children(a, c) == [beta, alpha, gamma] end)
       assert children(b, c) == [beta, alpha, gamma]
 
@@ -275,7 +275,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       redo(a)
       :sys.resume(session)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}
       await(fn -> roots(a, c) == [c.multi_uid, c.intro_uid] end)
       assert roots(b, c) == [c.multi_uid, c.intro_uid]
     end
@@ -314,10 +314,9 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       undo(a)
 
       assert_receive %Phoenix.Socket.Broadcast{
-                       event: "toast",
-                       payload: %{payload: "Another editor has changed the blocks here" <> _}
-                     },
-                     2_000
+        event: "toast",
+        payload: %{payload: "Another editor has changed the blocks here" <> _}
+      }
 
       assert roots(a, c) == [x, c.multi_uid, c.intro_uid]
     end
@@ -341,12 +340,11 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       undo(a)
 
       assert_receive %Phoenix.Socket.Broadcast{
-                       event: "toast",
-                       payload: %{
-                         payload: "Another editor removed the block it was in, so the deleted block was not put back."
-                       }
-                     },
-                     2_000
+        event: "toast",
+        payload: %{
+          payload: "Another editor removed the block it was in, so the deleted block was not put back."
+        }
+      }
 
       assert has_element?(a, "[data-testid=block-bin]")
 
@@ -361,12 +359,11 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       a |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
 
       assert_receive %Phoenix.Socket.Broadcast{
-                       event: "toast",
-                       payload: %{
-                         payload: "Another editor removed the block it was in, so the deleted block was not put back."
-                       }
-                     },
-                     2_000
+        event: "toast",
+        payload: %{
+          payload: "Another editor removed the block it was in, so the deleted block was not put back."
+        }
+      }
 
       assert has_element?(a, "[data-testid=block-bin]")
     end
@@ -388,12 +385,11 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       :sys.resume(session)
 
       assert_receive %Phoenix.Socket.Broadcast{
-                       event: "toast",
-                       payload: %{
-                         payload: "Another editor removed the block it was in, so the deleted block was not put back."
-                       }
-                     },
-                     2_000
+        event: "toast",
+        payload: %{
+          payload: "Another editor removed the block it was in, so the deleted block was not put back."
+        }
+      }
 
       await(fn -> roots(a, c) == [c.intro_uid] end)
       assert has_element?(a, "[data-testid=block-bin]")
@@ -416,7 +412,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       undo(a)
       :sys.resume(session)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor" <> _}}
       await(fn -> children(a, c) == [gamma, alpha, beta] end)
       assert roots(a, c) == [c.multi_uid, c.intro_uid]
       assert roots(b, c) == [c.multi_uid, c.intro_uid]
@@ -439,8 +435,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       a |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
       :sys.resume(session)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor has changed" <> _}},
-                     2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor has changed" <> _}}
 
       await(fn -> children(a, c) == [alpha, beta] end)
       assert has_element?(a, "[data-testid=block-bin]")
@@ -483,10 +478,9 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
       :sys.resume(session)
 
       assert_receive %Phoenix.Socket.Broadcast{
-                       event: "toast",
-                       payload: %{payload: "Another editor removed the block you were changing." <> _}
-                     },
-                     2_000
+        event: "toast",
+        payload: %{payload: "Another editor removed the block you were changing." <> _}
+      }
 
       refute_received %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another editor has changed" <> _}}
     end

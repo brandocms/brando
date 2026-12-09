@@ -709,7 +709,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       x2 = %{"value" => "x", "label" => "2"}
       y = %{"value" => "y"}
       task = Task.async(fn -> Ops.merge_list([], [y], [x1, x2], "options") end)
-      assert Task.await(task, 1_000) == [x1, x2, y]
+      assert Task.await(task) == [x1, x2, y]
     end
 
     test "a rejoin merges a 200-row table quickly" do

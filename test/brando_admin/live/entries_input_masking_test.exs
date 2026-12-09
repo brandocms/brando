@@ -114,7 +114,7 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
   defp save(view) do
     params = params(view)
     view |> element(@form) |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element(@form) |> render_submit(params)
   end
 

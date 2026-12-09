@@ -22,7 +22,7 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
 
   defp save(view, params) do
     view |> form(@form) |> render_submit(%{"image" => params})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   test "an editor's save keeps the image's path, size and target", %{image: image} do

@@ -226,7 +226,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       refute_receive %Phoenix.Socket.Broadcast{event: "rerender"}, 50
 
       release(view, task)
-      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
       assert html =~ "Recovered title"
     end
 

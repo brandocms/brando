@@ -19,9 +19,9 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
   # The first submit asks the browser for the form (`b:submit`), the second saves
   defp save(view, params) do
     view |> form(@form) |> render_submit(%{"article" => params})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit(%{"article" => params})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   test "a save keeps a locked field's value, whatever the params say", %{conn: conn, current_user: user} do
@@ -222,7 +222,7 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
 
     render(view)
     view |> form("#image_form_form") |> render_submit(%{"image" => %{"credits" => %{"en" => "Edited"}}})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     saved = Repo.get!(Brando.Images.Image, image.id)
     assert {saved.width, saved.credits["en"]} == {1200, "Edited"}

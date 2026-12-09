@@ -11,7 +11,7 @@ defmodule BrandoAdmin.UtilsLiveTest do
     Brando.endpoint().subscribe("user:#{user.id}")
   end
 
-  defp assert_toast(message), do: assert_receive(%Broadcast{event: "toast", payload: %{payload: ^message}}, 2_000)
+  defp assert_toast(message), do: assert_receive(%Broadcast{event: "toast", payload: %{payload: ^message}})
 
   test "shows Brando's version and the system information, and maintenance says what it did", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/admin/config/utils")

@@ -152,8 +152,8 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
       Phoenix.PubSub.subscribe(Brando.pubsub(), Verify.topic())
 
       {:ok, %{id: id}} = Verify.start(report, entries)
-      assert_receive {:release_verify, nil, %{id: ^id, done: 1}}, 2_000
-      assert_receive {:release_verify, nil, %{id: ^id, status: :done, done: 2}}, 2_000
+      assert_receive {:release_verify, nil, %{id: ^id, done: 1}}
+      assert_receive {:release_verify, nil, %{id: ^id, status: :done, done: 2}}
     end
   end
 

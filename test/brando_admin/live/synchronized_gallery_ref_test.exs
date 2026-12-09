@@ -110,9 +110,9 @@ defmodule BrandoAdmin.SynchronizedGalleryRefTest do
 
   defp save(view, form_id \\ "#article_form_form") do
     view |> form(form_id) |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(form_id) |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   # Opened with the pending version and saved, as an editor does

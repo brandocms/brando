@@ -82,7 +82,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     Process.flag(:trap_exit, true)
     ref = Process.monitor(view.pid)
     catch_exit(fun.())
-    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}, 1000
+    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}
   end
 
   # Counts what the view's process reads of account roles from here on.
@@ -440,9 +440,9 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       assert :sys.get_state(session).clients[demoted.pid].read_only
 
       other |> form("#page_form_form") |> render_submit()
-      assert_push_event(other, "b:submit", %{}, 2_000)
+      assert_push_event(other, "b:submit", %{})
       other |> form("#page_form_form") |> render_submit()
-      assert_redirect(other, 3_000)
+      assert_redirect(other)
 
       refute inspect(Editors.rows(c.identity)) =~ "Injected"
     end
@@ -791,11 +791,11 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("active_field", Page, c.page.id))
 
       view |> form() |> render_hook("focus", %{"field" => "page[title]"})
-      assert_receive {:active_field, "page[title]", _, _}, 1_000
+      assert_receive {:active_field, "page[title]", _, _}
 
       demote(c.editor)
       view |> form() |> render_hook("blur", %{"field" => "page[title]"})
-      assert_receive {:active_field, nil, _, _}, 1_000
+      assert_receive {:active_field, nil, _, _}
     end
 
     test "a form drops a message claiming to come from a :user", c do
@@ -928,7 +928,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       # Saving is two submits: the first collects the block fields, the
       # second reaches the context.
       view |> element("#page_form_form") |> render_submit()
-      assert_receive {^ref, {:push_event, "b:submit", _}}, 2_000
+      assert_receive {^ref, {:push_event, "b:submit", _}}
       view |> element("#page_form_form") |> render_submit()
 
       await_saved_or_refused(view)

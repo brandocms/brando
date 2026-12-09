@@ -577,7 +577,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
       focus(c.a, "title")
       path = "/admin/pages/update/#{c.page.id}"
 
-      assert_receive {:trace, _, :receive, {:brando_active_field_write, _token, ^path, "page[title]"}}, 1_000
+      assert_receive {:trace, _, :receive, {:brando_active_field_write, _token, ^path, "page[title]"}}
     after
       if Process.alive?(c.a.pid), do: :erlang.trace(c.a.pid, false, [:receive])
     end
@@ -589,7 +589,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
       kill_live(c.a)
       user_id = c.me.id
-      assert_push_event(c.b, "b:clear_user_presence", %{user_id: ^user_id}, 2_000)
+      assert_push_event(c.b, "b:clear_user_presence", %{user_id: ^user_id})
     end
 
     test "an image field is locked while its drawer is open, and every way of closing it releases it", c do
@@ -641,7 +641,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
       refute_push_event(c.b, "b:set_active_field", %{field: "page[uri]"}, 300)
 
       kill_live(c.a)
-      assert_push_event(c.b, "b:set_active_field", %{field: nil, tab: ^first}, 2_000)
+      assert_push_event(c.b, "b:set_active_field", %{field: nil, tab: ^first})
       refute_push_event(c.b, "b:clear_user_presence", %{}, 300)
     end
 

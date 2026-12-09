@@ -111,7 +111,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     save_read(a)
     save_write(a)
-    assert_redirect(a, 3_000)
+    assert_redirect(a)
 
     await(fn -> shows_saved?(b, new) end)
     assert session_state(c.identity).statuses[new] == :persisted
@@ -196,7 +196,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     cid = form_cid(a)
 
     a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
-    assert_push_event(a, "b:submit", %{}, 2_000)
+    assert_push_event(a, "b:submit", %{})
     a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
 
     await(fn -> Repo.get!(Page, c.identity.id).title == "Pushed" end)
@@ -242,7 +242,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     a |> with_target(cid) |> render_hook("save_form", %{"form" => form})
 
     # the b:submit is answered, as the browser does, with its token
-    assert_receive {ref, {:push_event, "b:submit", %{token: token}}} when is_reference(ref), 1_000
+    assert_receive {ref, {:push_event, "b:submit", %{token: token}}} when is_reference(ref)
     a |> with_target(cid) |> render_hook("save_form", %{"form" => form, "token" => token})
     await(fn -> revisions.() - before == 1 end)
 
@@ -737,7 +737,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     type(b, second, "<p>Too late</p>")
     :sys.resume(session)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
     await(fn -> not (render(b) =~ ~s(data-block-uid="#{second}")) end)
   end
 
@@ -807,7 +807,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     kept = new <> "-kept"
     await(fn -> session_state(c.identity).statuses[kept] == :inserted end, 300)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
   end
 
   # Two editors' work in two children of one removed container. Were each to
@@ -835,8 +835,8 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     assert kept_text(state, y <> "-kept") == "<p>B's child work</p>"
 
     # each of them is told their work is back
-    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> a_id, event: "toast"}, 2_000
-    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> b_id, event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> a_id, event: "toast"}
+    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> b_id, event: "toast"}
     assert Enum.sort([a_id, b_id]) == Enum.sort([to_string(c.me.id), to_string(c.other.id)])
   end
 
@@ -858,7 +858,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     kept = second <> "-kept"
     await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
     await(fn -> shown_text(a, kept) == "<p>B's work, B gone</p>" end)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
   end
 
   # Two editors in one block that another write removes: one of them brings
@@ -1006,7 +1006,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
         :committed
       end)
 
-    assert_receive {:edit_session, _, %{kind: :rebase}}, 2_000
+    assert_receive {:edit_session, _, %{kind: :rebase}}
   end
 
   # Field ops: A backspaces in one field while B types in another field of

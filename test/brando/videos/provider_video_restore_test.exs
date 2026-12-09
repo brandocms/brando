@@ -81,7 +81,7 @@ defmodule Brando.Videos.ProviderVideoRestoreTest do
     purge_after_read(view.pid, deleted)
     render_hook(view, "undelete_entry", %{"id" => to_string(deleted.id)})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
     assert message =~ "Error undeleting"
     assert Process.alive?(view.pid)
   end
@@ -183,7 +183,7 @@ defmodule Brando.Videos.ProviderVideoRestoreTest do
     Brando.endpoint().subscribe("user:#{user.id}")
     render_hook(view, "undelete_entry", %{"id" => to_string(deleted.id)})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
     assert message =~ "Added again"
     assert Repo.get!(Video, deleted.id).deleted_at
   end

@@ -83,7 +83,7 @@ defmodule Brando.Users.AccountLifecycleTest do
 
       render_hook(view, "undelete_entry", %{"id" => to_string(deleted.id)})
 
-      assert_receive %Broadcast{event: "toast", payload: %{payload: "Error undeleting" <> _}}, 2_000
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "Error undeleting" <> _}}
       refute_received %Broadcast{event: "toast", payload: %{payload: "User undeleted"}}
     end
 
@@ -211,7 +211,7 @@ defmodule Brando.Users.AccountLifecycleTest do
         render_hook(view, event, %{"id" => to_string(admin.id)})
 
         refute has_element?(view, ".transfer-content-modal")
-        assert_receive %Broadcast{event: "toast", payload: %{payload: "You do not have permission" <> _}}, 2_000
+        assert_receive %Broadcast{event: "toast", payload: %{payload: "You do not have permission" <> _}}
       end
 
       # A confirm sent without an open dialog deletes nothing.
@@ -241,7 +241,7 @@ defmodule Brando.Users.AccountLifecycleTest do
       Repo.update_all(from(u in User, where: u.id == ^target.id), set: [role: :superuser])
       render_hook(view, "confirm_transfer_delete", %{})
 
-      assert_receive %Broadcast{event: "toast", payload: %{payload: "You do not have permission" <> _}}, 2_000
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "You do not have permission" <> _}}
       refute_received %Broadcast{event: "toast", payload: %{payload: "Error deleting user" <> _}}
       refute Repo.get!(User, target.id).deleted_at
       refute has_element?(view, ".transfer-content-modal")
@@ -257,7 +257,7 @@ defmodule Brando.Users.AccountLifecycleTest do
       Process.flag(:trap_exit, true)
       ref = Process.monitor(view.pid)
       catch_exit(render_hook(view, "disable_user", %{"id" => to_string(target.id)}))
-      assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}, 1000
+      assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}
       assert Repo.get!(User, target.id).active
     end
   end

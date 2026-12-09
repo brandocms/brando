@@ -155,7 +155,7 @@ defmodule Brando.SSG.ContentChangesTest do
           DateTime.utc_now()
         end)
 
-      assert_receive {:ssg_content_changed, _}, 2_000
+      assert_receive {:ssg_content_changed, _}
       assert DateTime.compare(ContentChanges.changed_at(c.production), ended) == :gt
       assert title(c.site, c.production, page) == "Saved"
     end
@@ -184,7 +184,7 @@ defmodule Brando.SSG.ContentChangesTest do
 
       send(saver.pid, :commit)
       assert {:ok, :ok} = Task.await(saver)
-      assert_receive {:ssg_content_changed, production_id}, 2_000
+      assert_receive {:ssg_content_changed, production_id}
       assert production_id == c.production.id
     end
 
@@ -280,7 +280,7 @@ defmodule Brando.SSG.ContentChangesTest do
                end)
 
       # The mark errs towards changed: its waiter cannot tell a rollback
-      assert_receive {:ssg_content_changed, _}, 2_000
+      assert_receive {:ssg_content_changed, _}
       assert title(c.site, c.production, page) == "Page"
     end
 
@@ -329,6 +329,8 @@ defmodule Brando.SSG.ContentChangesTest do
     ContentChanges.touch_environment(c.production)
     ContentChanges.touch_environment(c.production)
     refute_receive {:ssg_content_changed, _}, 500
+    # At the second's end, at most a second away: a longer limit would take a
+    # tell held past the end of the second
     assert_receive {:ssg_content_changed, _}, 1_000
     refute_receive {:ssg_content_changed, _}, 1_200
   end

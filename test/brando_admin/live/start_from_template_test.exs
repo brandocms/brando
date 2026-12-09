@@ -92,9 +92,9 @@ defmodule BrandoAdmin.StartFromTemplateTest do
     refute has_element?(view, "[data-testid=blocks-welcome]")
 
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     {:ok, saved} =
       SyncTest.get_article(%{matches: %{id: c.article.id}, preload: Brando.Blueprint.preloads_for(Article)})

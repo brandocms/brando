@@ -23,7 +23,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
     view |> element("#page_form_form") |> render_change(params)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "update", payload: %{html: html}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "update", payload: %{html: html}}
     assert html =~ "Unsaved title"
     # Only `<main>` travels; the cache keeps the document it came from.
     assert html =~ ~r/\A<main[\s>]/
@@ -52,7 +52,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
     view |> element("#page_form_form") |> render_change(params)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<header>greeting:no</header>"
     assert html =~ "<footer>farewell:no</footer>"
     refute_receive %Phoenix.Socket.Broadcast{event: "update"}, 75
@@ -67,7 +67,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     view |> element("#page_vars-add-entry") |> render_click()
     settle(view)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<footer>farewell:en key</footer>"
 
     params =
@@ -79,7 +79,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
     view |> element("#page_form_form") |> render_change(params)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<footer>farewell:en renamed</footer>"
   end
 
@@ -103,7 +103,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       asset: image
     )
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}
   end
 
   # An upload the UploadManager delivers commits the image's key without the
@@ -124,7 +124,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       asset: image
     )
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}
   end
 
   # The relations the preview merges over the entry (`updated_entry_assocs`)
@@ -266,7 +266,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       updated_relation: nil
     )
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}, 1_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}
   end
 
   # A change another editor makes reaches this editor's form without a
@@ -290,7 +290,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     coeditor |> element("#page_form_form") |> render_change(params)
     render_hook(coeditor_form, "blur", %{"field" => "page[language]"})
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<header>greeting:no</header>"
     assert html =~ "<footer>farewell:no</footer>"
   end
@@ -323,7 +323,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     test "a field in rerender_on_change renders the whole page once", %{view: view, html: html} do
       change_field(view, html, ["actions_article", "title"], "Retitled")
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: document}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: document}}
       assert document =~ "<header>heading:Retitled</header>"
       refute_receive %Phoenix.Socket.Broadcast{}, 200
     end
@@ -354,7 +354,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
         replace: true
       )
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "rerender"}
       refute_receive %Phoenix.Socket.Broadcast{}, 200
 
       assert view
@@ -392,7 +392,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
         main.()
       end
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
       assert html =~ "Recovered title"
       assert LivePreview.get_cache(key) == {:ok, html}
     end
@@ -433,7 +433,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
     view |> element("#page_form_form") |> render_change(captured)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "Recovered title"
   end
 
@@ -463,7 +463,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     assert listeners.() == [view.pid]
 
     LivePreview.report_lost_patches(key)
-    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<head"
     assert_push_event(view, "b:live_preview_notice", %{})
 

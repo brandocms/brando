@@ -62,7 +62,7 @@ defmodule BrandoAdmin.UsersLiveTest do
 
   defp save_user(view, params) do
     view |> form("#user_form_form", %{"user" => params}) |> render_submit()
-    assert_redirect(view, "/admin/users", 3_000)
+    assert_redirect(view, "/admin/users")
   end
 
   defp await_gone(view, selector, deadline \\ System.monotonic_time(:millisecond) + 2_000) do

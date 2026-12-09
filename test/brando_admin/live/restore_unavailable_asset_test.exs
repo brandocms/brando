@@ -80,9 +80,9 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
 
   defp save(view) do
     view |> form(@form) |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   for field <- [:cover, :pdf, :clip], state <- [:trashed, :deleted] do

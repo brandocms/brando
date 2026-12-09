@@ -346,7 +346,7 @@ defmodule Brando.LiveCase do
   seen in the preview's cache instead: `fun` runs with a placeholder there,
   which the render replaces.
   """
-  def assert_preview_renders(key, fun, attempts \\ 40) do
+  def assert_preview_renders(key, fun, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     stale = "<html><body><main>stale</main></body></html>"
     Brando.LivePreview.store_cache(key, stale)
     fun.()

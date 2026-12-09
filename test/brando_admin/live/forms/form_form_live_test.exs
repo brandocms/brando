@@ -46,7 +46,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
 
   defp save(view) do
     view |> form("#form_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   test "fields are laid out in rows and shown as visitors will see them", %{conn: conn, form: form} do
@@ -155,7 +155,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
 
     view |> element("#form_form_form") |> render_change(params)
     view |> form("#form_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     service = target.id |> load() |> Map.fetch!(:fields) |> Enum.find(&(&1.key == "service"))
     assert service.label == "Tjeneste"

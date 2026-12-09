@@ -37,11 +37,11 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
 
     # Save and continue editing
     a |> element(~s(button[phx-click*='"push_submit"'])) |> render_click()
-    assert_push_event(a, "b:submit", %{}, 2_000)
+    assert_push_event(a, "b:submit", %{})
     a |> element("#page_form_form") |> render_submit()
     assert_push_event(a, "b:submit", %{}, 5_000)
     a |> element("#page_form_form") |> render_submit()
-    "/admin/pages/update/" <> id = assert_patch(a, 3_000)
+    "/admin/pages/update/" <> id = assert_patch(a)
     page = Repo.get!(Brando.Pages.Page, id)
 
     {b, _html} = live_form(c.other_conn, "/admin/pages/update/#{id}")
@@ -124,6 +124,6 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     view |> element("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 end

@@ -38,7 +38,7 @@ defmodule Brando.Content.Proposals.ImageReplacementSizeRunTest do
       Oban.drain_queue(queue: :default, with_scheduled: true, with_recursion: true)
     end)
 
-    assert_receive {:work, "image-sizes", :finished, %Work{total: 2, done: 2, failed: 0}}, 1000
+    assert_receive {:work, "image-sizes", :finished, %Work{total: 2, done: 2, failed: 0}}
     refute SizeRun.running?()
   end
 end

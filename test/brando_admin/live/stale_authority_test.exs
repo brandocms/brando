@@ -77,7 +77,7 @@ defmodule BrandoAdmin.StaleAuthorityTest do
   end
 
   defp assert_remounted(ref) do
-    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}, 1000
+    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}
   end
 
   # A write no broadcast tells of, as from another node or the database

@@ -292,6 +292,8 @@ defmodule Brando.MCP.FigmaOAuthConcurrencyTest do
         Sandbox.unboxed_run(Repo, fn -> OAuth.finish(%{"state" => state, "code" => "code-1"}, user, 7) end)
       end)
 
+    # The callback gives up at its 300 ms lock wait, well before the holder's
+    # 5 s: a limit of 5 s or more would pass a callback that waited it out
     assert Task.yield(finishing, 3_000) == {:ok, {:error, :save_failed, nil}}
     assert System.monotonic_time(:millisecond) - started < 3_000
     refute_received {:figma, _, _, _, _}

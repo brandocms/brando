@@ -378,7 +378,7 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerTargetsTest do
     view |> with_target(cid_of(view, "#image_form-el")) |> render_hook("open_own_image_editor", %{})
     view |> form("#image_form_form") |> render_submit(%{"image" => %{"credits" => %{"en" => "Edited"}}})
 
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
     assert Repo.get!(Brando.Images.Image, image.id).credits["en"] == "Edited"
   end
 end

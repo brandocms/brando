@@ -61,7 +61,7 @@ defmodule BrandoAdmin.Sites.DeliverySetupLiveTest do
       %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: message}} ->
         if message =~ text, do: :ok, else: assert_toast_said(text)
     after
-      1_000 -> flunk("No toast said #{inspect(text)}")
+      ExUnit.configuration()[:assert_receive_timeout] -> flunk("No toast said #{inspect(text)}")
     end
   end
 

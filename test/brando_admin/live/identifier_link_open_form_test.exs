@@ -340,8 +340,7 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
     assert_receive {:trace, _, :receive,
                     {:phoenix, :send_update,
-                     {^block, %{event: "update_entry_field", path: [_], change: [_ | _] = change}}}},
-                   2_000
+                     {^block, %{event: "update_entry_field", path: [_], change: [_ | _] = change}}}}
 
     :erlang.trace(view.pid, false, [:receive])
     assert Enum.map(change, & &1.text) == [linked(c.identifier, @new_url), "<p>Changed</p>"]

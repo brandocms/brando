@@ -46,10 +46,11 @@ defmodule Brando.Test.Forms do
 
   @doc """
   Re-render `view` until `selector` matches, and return the HTML. Fails the
-  test after `timeout` milliseconds.
+  test after `timeout` milliseconds, by default as long as an `assert_receive`
+  waits.
   """
   @spec await_selector(struct(), String.t(), non_neg_integer()) :: String.t()
-  def await_selector(view, selector, timeout \\ 2_000) do
+  def await_selector(view, selector, timeout \\ ExUnit.configuration()[:assert_receive_timeout]) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_await_selector(view, selector, deadline)
   end

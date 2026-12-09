@@ -52,7 +52,7 @@ defmodule BrandoAdmin.WorkTest do
 
     Work.finish(user_id, "fetch", "Fetched")
     assert_receive {:work, "fetch", :finished, %Work{message: "Fetched", percent: nil}}
-    assert_receive %Broadcast{event: "work", payload: %{status: :finished, message: "Fetched"}}, 500
+    assert_receive %Broadcast{event: "work", payload: %{status: :finished, message: "Fetched"}}
     assert Work.get(user_id, "fetch") == nil
     assert Work.list(user_id) == []
   end
@@ -199,7 +199,7 @@ defmodule BrandoAdmin.WorkTest do
   test "work without news is given up", %{user_id: user_id} do
     Work.start(user_id, "slow", "Working", timeout: 50)
     assert_receive {:work, "slow", :running, _}
-    assert_receive {:work, "slow", :failed, %Work{timed_out: true} = work}, 1000
+    assert_receive {:work, "slow", :failed, %Work{timed_out: true} = work}
     assert Work.to_payload(work).message == nil
     assert Work.fallback_message(work) == "Stopped reporting progress"
     assert Work.get(user_id, "slow") == nil

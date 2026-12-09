@@ -98,7 +98,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     {:ok, view, _html} = live(c.conn, "/admin/pages")
     render_hook(view, "duplicate_entry", %{"id" => to_string(c.page.id)})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
 
     assert message ==
              Brando.Content.module_in_trash_message(%{module: %{"en" => "Teaser"}, block: {:root, 1}}, :duplicate)
@@ -117,7 +117,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     [cid] = view |> render() |> Floki.parse_document!() |> Floki.attribute("#article_title", "phx-target")
     view |> with_target("[data-phx-component='#{cid}']") |> render_click("create_translation", %{"language" => "en"})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
 
     assert message ==
              Brando.Content.module_in_trash_message(%{module: %{"en" => "Teaser"}, block: {:root, 1}}, :duplicate)
@@ -133,7 +133,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     {:ok, view, _html} = live(c.conn, "/admin/pages")
     render_click(view, "duplicate_selected_to_language", %{"ids" => Jason.encode!([c.page.id]), "language" => "no"})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
     assert message =~ "Om oss"
 
     assert message =~
@@ -172,7 +172,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     {:ok, view, _html} = live(c.conn, "/admin/pages")
     render_hook(view, "duplicate_entry", %{"id" => to_string(c.page.id)})
 
-    assert_receive %Broadcast{event: "toast"}, 2_000
+    assert_receive %Broadcast{event: "toast"}
     assert Repo.aggregate(Page, :count) == pages + 1
     assert Repo.aggregate(from(b in Block, where: b.module_id == ^c.module.id and b.id != ^inner.id), :count) == 1
     assert Repo.get!(Block, inner.id).parent_id == root.id
@@ -182,7 +182,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     {:ok, view, _html} = live(c.conn, "/admin/pages?status=deleted")
     render_hook(view, "undelete_entry", %{"id" => to_string(c.page.id)})
 
-    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Broadcast{event: "toast", payload: %{payload: message}}
     assert message == Brando.Content.module_in_trash_message(%{module: %{"en" => "Teaser"}})
     assert message =~ "Teaser"
     assert Repo.get!(Page, c.page.id).deleted_at

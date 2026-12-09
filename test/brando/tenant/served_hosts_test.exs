@@ -509,7 +509,7 @@ defmodule Brando.Tenant.ServedHostsTest do
 
       DNS.answer("new.acme.test", {:error, :nxdomain})
 
-      assert_receive {:served_hosts, %{hosts: %{"new.acme.test" => :unresolved}}}, 1_000
+      assert_receive {:served_hosts, %{hosts: %{"new.acme.test" => :unresolved}}}
     end
 
     test "the quick retry after a timeout runs once, and not for another failure", %{path: file, site: site} do
@@ -524,7 +524,7 @@ defmodule Brando.Tenant.ServedHostsTest do
 
       # The quick retry looks up the timed-out host alone, which times out
       # again and so waits for the minute
-      assert_receive {:looked_up, "slow.acme.test"}, 1_000
+      assert_receive {:looked_up, "slow.acme.test"}
       ServedHosts.settled()
       refute_receive {:looked_up, _host}, 600
       assert %{hosts: %{"slow.acme.test" => {:lookup_failed, %{inet: :timeout}}}} = ServedHosts.status()
@@ -542,9 +542,9 @@ defmodule Brando.Tenant.ServedHostsTest do
 
       # The first host's retry, armed before the second timed out, retries it
       # alone; the second waits its own interval
-      assert_receive {:looked_up, "first.acme.test"}, 1_000
+      assert_receive {:looked_up, "first.acme.test"}
       refute_receive {:looked_up, "second.acme.test"}, 150
-      assert_receive {:looked_up, "second.acme.test"}, 1_000
+      assert_receive {:looked_up, "second.acme.test"}
       ServedHosts.settled()
       refute_receive {:looked_up, _host}, 600
     end
@@ -1221,8 +1221,7 @@ defmodule Brando.Tenant.ServedHostsTest do
       assert_receive {:looking_up, "slow.acme.test", _lookup}
 
       assert_receive {:served_hosts,
-                      %{hosts: %{"slow.acme.test" => {:lookup_failed, %{inet: :timeout, inet6: :timeout}}}}},
-                     2_000
+                      %{hosts: %{"slow.acme.test" => {:lookup_failed, %{inet: :timeout, inet6: :timeout}}}}}
     end
 
     test "the process does no file work itself: a task reads and writes the file", %{path: file, site: site} do

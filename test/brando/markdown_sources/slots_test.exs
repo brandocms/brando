@@ -62,12 +62,12 @@ defmodule Brando.MarkdownSources.SlotsTest do
     # In whatever order they queued; measured while the last one holds, since
     # its release goes on to the backlog
     for _ <- 1..4 do
-      assert_receive {:holding, first}, 1_000
+      assert_receive {:holding, first}
       assert first in firsts
       send(first, :release)
     end
 
-    assert_receive {:holding, last}, 1_000
+    assert_receive {:holding, last}
     assert last in firsts
     {:reductions, after_handovers} = Process.info(pid, :reductions)
 

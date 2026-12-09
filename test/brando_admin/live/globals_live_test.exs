@@ -52,7 +52,7 @@ defmodule BrandoAdmin.GlobalsLiveTest do
 
   defp save(view) do
     view |> form("#global_set_form_form") |> render_submit()
-    assert_redirect(view, "/admin/config/global_sets", 3_000)
+    assert_redirect(view, "/admin/config/global_sets")
   end
 
   defp attribute(html, name), do: html |> Floki.parse_fragment!() |> Floki.attribute(name)

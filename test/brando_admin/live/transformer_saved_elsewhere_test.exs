@@ -510,7 +510,7 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
         write(b, token)
 
         assert {"From B", nil} in shown(b)
-        assert_push_event(b.view, "b:draft-dirty", %{}, 1_000)
+        assert_push_event(b.view, "b:draft-dirty", %{})
       end
 
       # A changes a row B holds and doesn't change: B's write leaves A's

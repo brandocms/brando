@@ -33,7 +33,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
 
   # The toast that asks to save again; a refusal is an error
   defp assert_try_again_toast do
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error, type: :notification}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error, type: :notification}}
   end
 
   defp open(conn, page) do
@@ -66,7 +66,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
   defp save(view) do
     params = view |> render() |> form_params("#page_form_form")
     view |> element("#page_form_form") |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element("#page_form_form") |> render_submit(params)
   end
 
@@ -122,7 +122,7 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
 
   defp save_new(view, params) do
     view |> form("#page_form_form", params) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form", params) |> render_submit()
   end
 

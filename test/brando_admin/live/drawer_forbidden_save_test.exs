@@ -78,7 +78,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
 
   defp assert_refused(view) do
     assert Process.alive?(view.pid)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: @refused}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: @refused}}
     assert shown_title(view) == "Typed"
   end
 
@@ -87,7 +87,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   defp save(view) do
     params = view |> render() |> form_params("#page_form_form")
     view |> element("#page_form_form") |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element("#page_form_form") |> render_submit(params)
   end
 

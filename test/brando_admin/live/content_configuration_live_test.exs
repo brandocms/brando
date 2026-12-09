@@ -18,7 +18,7 @@ defmodule BrandoAdmin.ContentConfigurationLiveTest do
     view |> form("##{form_id}_form", params) |> render_submit()
 
     if opts[:blocks?] do
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("##{form_id}_form", params) |> render_submit()
     end
 
@@ -26,7 +26,7 @@ defmodule BrandoAdmin.ContentConfigurationLiveTest do
   end
 
   defp listing(view, conn, kind) do
-    assert_redirect(view, "#{@base}/#{kind}", 3_000)
+    assert_redirect(view, "#{@base}/#{kind}")
     {:ok, list, _html} = live(conn, "#{@base}/#{kind}")
     render_async(list)
     list

@@ -92,8 +92,7 @@ defmodule BrandoAdmin.LockedBlockMoveTest do
 
     view |> element("#block-#{second}-dropdown [data-block-move=up]") |> render_click()
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Blocks in this translation" <> _}},
-                   2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Blocks in this translation" <> _}}
 
     assert shown(view, uids) == [first, second]
   end
@@ -109,7 +108,7 @@ defmodule BrandoAdmin.LockedBlockMoveTest do
     |> with_target("#base-#{container} > div")
     |> render_hook("reposition", %{"uid" => second, "old" => 1, "new" => 0, "parent_uid" => container})
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
     assert shown(view, uids) == [first, second]
   end
 
@@ -120,14 +119,13 @@ defmodule BrandoAdmin.LockedBlockMoveTest do
     Brando.endpoint().subscribe("user:#{user.id}")
 
     view |> element("#block-#{second}-dropdown [data-block-move=up]") |> render_click()
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
     refute has_element?(view, "[data-testid=block-moved]")
 
     for event <- ~w(undo_structure redo_structure) do
       view |> with_target(cid_of(view, "[data-undo]")) |> render_hook(event, %{})
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Blocks in this translation" <> _}},
-                     2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Blocks in this translation" <> _}}
     end
 
     assert shown(view, uids) == [first, second]

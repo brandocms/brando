@@ -153,7 +153,7 @@ defmodule Brando.Cache.ClusterRefreshTest do
       # ...when another write commits and its rebuild runs to the end
       menu |> Ecto.Changeset.change(title: "New") |> Repo.update!()
       later = Task.async(fn -> Cache.refresh_node_cache({:navigation, nil}) end)
-      assert {:ok, :ok} = Task.yield(later, 2_000)
+      assert {:ok, :ok} = Task.yield(later)
 
       resume(earlier)
       Task.await(earlier)
@@ -168,8 +168,8 @@ defmodule Brando.Cache.ClusterRefreshTest do
       Cache.del(:navigation)
       earlier = start_held(Menu.__schema__(:source), &Cache.Navigation.set/0)
 
-      assert {:ok, {:ok, true}} = Task.yield(Task.async(&Cache.Navigation.set/0), 2_000)
-      assert {:ok, :ok} = Task.yield(Task.async(fn -> Cache.refresh_node_cache({:navigation, nil}) end), 2_000)
+      assert {:ok, {:ok, true}} = Task.yield(Task.async(&Cache.Navigation.set/0))
+      assert {:ok, :ok} = Task.yield(Task.async(fn -> Cache.refresh_node_cache({:navigation, nil}) end))
 
       resume(earlier)
       Task.await(earlier)
@@ -257,7 +257,7 @@ defmodule Brando.Cache.ClusterRefreshTest do
 
       menu |> Ecto.Changeset.change(title: "New") |> Repo.update!()
       later = Task.async(fn -> Cache.refresh_node_cache({:navigation, nil}) end)
-      assert {:ok, :ok} = Task.yield(later, 2_000)
+      assert {:ok, :ok} = Task.yield(later)
 
       resume(earlier)
       Task.await(earlier)

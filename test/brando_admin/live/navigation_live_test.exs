@@ -90,7 +90,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
 
   defp save(view, params \\ %{}) do
     view |> form("#menu_form_form", params) |> render_submit()
-    assert_redirect(view, "/admin/config/navigation/menus", 3_000)
+    assert_redirect(view, "/admin/config/navigation/menus")
   end
 
   test "a deactivated menu item leaves the site's navigation", %{conn: conn, menu: menu} do
@@ -196,7 +196,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
     view |> element("#menu_form_form button", "Add entry") |> render_click()
     settle(view)
 
-    assert_receive {:dirty_fields, fields, _user_id}, 1_000
+    assert_receive {:dirty_fields, fields, _user_id}
     assert "menu[items]" in fields
   end
 
@@ -223,8 +223,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
 
     assert_receive {:trace, _, :send,
                     {:phoenix, :send_update,
-                     {^consumer, %{event: "update_entry_field", path: [_key], change: [_, _, _, %Item{}] = items}}}, _},
-                   1_000
+                     {^consumer, %{event: "update_entry_field", path: [_key], change: [_, _, _, %Item{}] = items}}}, _}
 
     assert Enum.map(items, & &1.key) == ["brando", "documentation", "guides", nil]
   after

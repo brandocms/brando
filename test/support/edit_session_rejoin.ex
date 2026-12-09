@@ -33,7 +33,7 @@ defmodule Brando.EditSessionRejoin do
     `"vars"`) a LiveView's form shows.
   """
 
-  import ExUnit.Assertions, only: [flunk: 1]
+  import ExUnit.Assertions, only: [assert_receive: 1, flunk: 1]
   import Phoenix.LiveViewTest, only: [render: 1]
 
   alias Brando.Content.Block
@@ -129,18 +129,15 @@ defmodule Brando.EditSessionRejoin do
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
 
-    receive do
-      {:DOWN, ^ref, :process, ^pid, _reason} -> pid
-    after
-      2_000 -> flunk("the edit session did not go")
-    end
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    pid
   end
 
   @doc """
   Wait until `view`'s block field has joined the entry's current session,
   which only `BlockField.rejoin_session/1` (or a fresh mount) does.
   """
-  def await_joined(view, entry, tries \\ 150) do
+  def await_joined(view, entry, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     pid = session(entry)
 
     cond do

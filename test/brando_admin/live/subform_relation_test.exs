@@ -878,7 +878,7 @@ defmodule BrandoAdmin.SubformRelationTest do
 
   defp save_and_stay(view) do
     view |> form(@form) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit()
     settle(view)
   end
@@ -887,8 +887,8 @@ defmodule BrandoAdmin.SubformRelationTest do
   # again (`b:submit`), which saves and returns to the listing.
   defp save(view) do
     view |> form(@form) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 end
