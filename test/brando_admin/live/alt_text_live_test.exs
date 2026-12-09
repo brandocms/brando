@@ -79,7 +79,8 @@ defmodule BrandoAdmin.Images.AltTextLiveTest do
   end
 
   test "each suggestion shows the image's folder and links the entries showing it", %{conn: conn} do
-    folder = Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: "acme-rebrand", path: "cases/acme-rebrand"})
+    name = "acme-rebrand-#{System.unique_integer([:positive])}"
+    folder = Brando.Repo.insert!(%Brando.Media.Folder{scope: "images", name: name, path: "cases/#{name}"})
     used = Factory.insert(:image, folder_id: folder.id)
     unused = Factory.insert(:image)
 

@@ -130,18 +130,19 @@ defmodule Brando.Images.AltTextTest do
   end
 
   test "the prompt names the image's folder by its path in the library, but not the library's root" do
-    folder = Brando.Repo.insert!(%Folder{scope: "images", name: "acme-rebrand", path: "cases/acme-rebrand"})
+    path = "cases/acme-rebrand-#{System.unique_integer([:positive])}"
+    folder = Brando.Repo.insert!(%Folder{scope: "images", name: Path.basename(path), path: path})
     root = Brando.Repo.insert!(%Folder{scope: "images", name: "images", path: "images"})
     filed = Factory.insert(:image, folder_id: folder.id)
     at_root = Factory.insert(:image, folder_id: root.id)
 
     prompt = AltText.prompt(filed, ["en"])
-    assert prompt =~ "\n\nThe media folder it is filed in: cases/acme-rebrand\n\n"
+    assert prompt =~ "\n\nThe media folder it is filed in: #{path}\n\n"
     assert prompt =~ "never guess"
     assert prompt =~ "may name the project, client or product"
 
     # A site's own prompt is given the folder too.
-    assert AltText.prompt(filed, ["en"], prompt: "Describe the boats only.") =~ "cases/acme-rebrand"
+    assert AltText.prompt(filed, ["en"], prompt: "Describe the boats only.") =~ path
     refute AltText.prompt(at_root, ["en"]) =~ "media folder"
   end
 
