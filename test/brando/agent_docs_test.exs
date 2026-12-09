@@ -230,23 +230,28 @@ defmodule Brando.AgentDocsTest do
     # what the docs mean
     with source when is_list(source) <- module.module_info(:compile)[:source],
          path = List.to_string(source),
-         true <- String.starts_with?(path, @root),
-         {:ok, text} <- read_source(path),
-         {:ok, ast} <- Code.string_to_quoted(text) do
-      name = String.to_atom(fun)
-
-      {_ast, arities} =
-        Macro.prewalk(ast, [], fn
-          {kind, _, [head | _]} = node, acc when kind in [:def, :defp, :defmacro, :defmacrop] ->
-            {node, clause_arities(head, name) ++ acc}
-
-          node, acc ->
-            {node, acc}
-        end)
-
-      arities
+         true <- String.starts_with?(path, @root) do
+      path |> source_index() |> Map.get(String.to_atom(fun), [])
     else
       _ -> []
+    end
+  end
+
+  # Each file's index once per test: the docs name many functions of one module
+  defp source_index(path) do
+    case Process.get({__MODULE__, :source_index, path}) do
+      nil ->
+        index =
+          with {:ok, text} <- read_source(path),
+               {:ok, ast} <- Code.string_to_quoted(text),
+               do: index_ast(ast, %{}),
+               else: (_ -> %{})
+
+        Process.put({__MODULE__, :source_index, path}, index)
+        index
+
+      index ->
+        index
     end
   end
 
