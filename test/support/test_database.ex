@@ -38,7 +38,9 @@ defmodule Brando.Test.Database do
   Tests create and drop schemas and tables, which leaves dead rows in the
   database's own catalog. Autovacuum does not reach them on a server with
   hundreds of databases, and a catalog query (`information_schema`) slows to
-  seconds, so a reset vacuums the catalog tables past `@dead_rows`.
+  seconds, so a reset vacuums the catalog tables past `@dead_rows`. A vacuum
+  does not make a table smaller, so a reset rewrites the catalog instead when
+  its pg_attribute is past `@catalog_floor`.
   """
 
   alias BrandoIntegration.Repo
@@ -62,6 +64,15 @@ defmodule Brando.Test.Database do
   # A whole-suite run leaves about a million in pg_attribute; one test file a
   # few thousand. Vacuuming a few hundred thousand takes about a second.
   @dead_rows 200_000
+
+  # pg_attribute, the largest table of the database's own catalog, keeps the
+  # space every run's dead rows took: about 2 MB after one test file, 22 MB
+  # after test/brando/environments, 90 to 350 MB after a whole-suite
+  # partition, gigabytes after weeks without a vacuum, and every catalog query
+  # slows with it. Past the floor a reset rewrites the catalog, in about 2 s
+  # whatever its size up to a gigabyte, so after a small run it does not
+  # rewrite again.
+  @catalog_floor 64 * 1_048_576
 
   @doc """
   Creates a disposable unit-test database, or verifies a previously provisioned
@@ -273,7 +284,15 @@ defmodule Brando.Test.Database do
   defp reset!(conn) do
     Code.eval_file("priv/repo/seeds.exs")
     drop_upgrade_databases!(conn, database())
-    vacuum_catalog!(conn)
+
+    # A rewrite leaves the dead rows' count as it was, with nothing left to vacuum
+    case shrink_catalog!(conn) do
+      {before, now} ->
+        IO.puts(:stderr, "Test database #{database()}: catalog shrunk from #{megabytes(before)} to #{megabytes(now)}")
+
+      nil ->
+        vacuum_catalog!(conn)
+    end
   end
 
   @doc """
@@ -463,6 +482,51 @@ defmodule Brando.Test.Database do
   end
 
   @doc """
+  Rewrites the tables of the database's own catalog (`VACUUM FULL`) when its
+  pg_attribute takes more than `floor` bytes on disk. Returns the catalog's
+  size in bytes before and after, or nil when it takes less, when the role
+  may not (it cannot use the privileges of the database's owner, as a
+  superuser can), or when the rewrite gave nothing back.
+  """
+  def shrink_catalog!(conn, floor \\ @catalog_floor) do
+    # By name, through the relation cache: a scan of a bloated pg_class alone
+    # takes 10 ms
+    [[size, allowed?]] =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.pg_total_relation_size(a), pg_catalog.pg_has_role(d.datdba, 'USAGE')
+        FROM pg_catalog.pg_database d, CAST('pg_catalog.pg_attribute' AS pg_catalog.regclass) a
+        WHERE d.datname = pg_catalog.current_database()
+        """,
+        []
+      )
+
+    if allowed? and size > floor do
+      {before, tables} = catalog(conn)
+      query!(conn, "VACUUM (FULL) #{tables}", [], @ddl)
+      {now, _tables} = catalog(conn)
+      if now < before, do: {before, now}
+    end
+  end
+
+  defp catalog(conn) do
+    [[size, tables]] =
+      query!(
+        conn,
+        """
+        SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(oid))::bigint,
+               pg_catalog.string_agg(pg_catalog.format('pg_catalog.%I', relname), ', ')
+        FROM pg_catalog.pg_class
+        WHERE relnamespace = 'pg_catalog'::pg_catalog.regnamespace AND relkind = 'r' AND NOT relisshared
+        """,
+        []
+      )
+
+    {size, tables}
+  end
+
+  @doc """
   A new name for an upgrade test's or a committed test's database, made
   from `database` and a random suffix. The `-` marks it: a worktree's test database has only
   `[a-z0-9_]` in its name. A `database` too long to leave room within
@@ -487,6 +551,8 @@ defmodule Brando.Test.Database do
   defp clip(string, bytes), do: clip(String.slice(string, 0..-2//1), bytes)
 
   defp database, do: Repo.config()[:database]
+
+  defp megabytes(bytes), do: "#{div(bytes, 1_048_576)} MB"
 
   defp connection_options(config) do
     config
