@@ -46,6 +46,7 @@ defmodule Brando.AI.AgentTest do
     %{
       identity: c.identity.id,
       identity_entry: "Brando.Pages.Page:#{c.identity.id}",
+      identity_uri: c.identity.uri,
       case_module: "local:#{c.case_module.id}"
     }
   end

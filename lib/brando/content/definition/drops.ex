@@ -304,7 +304,8 @@ defmodule Brando.Content.Definition.Drops do
     Map.new(drops.modules, &{&1.uid, %{blocks: &1.blocks, values: length(&1.rows)}})
   end
 
-  # Each row whole, as the database has it
+  # Each row whole, as the database has it, in the order the rows were
+  # written: Revert puts them back in the record's order
   defp store!(batch_id, module) do
     now = NaiveDateTime.utc_now()
 
@@ -318,6 +319,7 @@ defmodule Brando.Content.Definition.Drops do
         """
         INSERT INTO #{table("content_definition_drops")} (batch_id, module_uid, block_id, kind, key, row, inserted_at)
         SELECT $1, $2, t.block_id, $3, t.#{key}, to_jsonb(t), $4 FROM #{table(table)} t WHERE t.id = ANY($5)
+        ORDER BY t.id
         """,
         [Ecto.UUID.dump!(batch_id), module.uid, to_string(kind), now, ids]
       )

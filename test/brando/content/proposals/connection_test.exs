@@ -3,8 +3,8 @@ defmodule Brando.Content.Proposals.ConnectionTest do
   # as `Brando.MCP.Tools` calls them, and whose proposals they are
   # (`Proposals.connection_proposal/4`): the same person, a client with the
   # same name, over MCP, in this site and environment.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

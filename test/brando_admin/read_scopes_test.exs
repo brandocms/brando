@@ -451,9 +451,11 @@ defmodule BrandoAdmin.ReadScopesTest do
 
   describe "a form's usage" do
     test "counts each entry once across the form's languages, and names none it may not read", c do
+      key = "contact-#{System.unique_integer([:positive])}"
+
       forms =
         for language <- [:en, :no] do
-          Repo.insert!(%Brando.Forms.Form{key: "contact", title: "Contact", language: language})
+          Repo.insert!(%Brando.Forms.Form{key: key, title: "Contact", language: language})
         end
 
       source = "Elixir.Brando.Pages.Page.Blocks"
@@ -465,10 +467,10 @@ defmodule BrandoAdmin.ReadScopesTest do
       end
 
       as(insert_user(permissions: ~w(brando.admin.access brando.forms.read)))
-      assert [%{hidden: 1}] = Brando.Forms.list_usage("contact")
+      assert [%{hidden: 1}] = Brando.Forms.list_usage(key)
 
       as(insert_user(permissions: ["brando.admin.access", "brando.forms.read" | @page_read]))
-      assert [%{label: @secret}] = Brando.Forms.list_usage("contact")
+      assert [%{label: @secret}] = Brando.Forms.list_usage(key)
     end
   end
 

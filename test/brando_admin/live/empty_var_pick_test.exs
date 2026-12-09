@@ -1,9 +1,7 @@
 defmodule BrandoAdmin.EmptyVarPickTest do
   # A link or image var saved empty, given an entry or an image in the
   # editor: the save renders what was picked.
-  # Grouped, one at a time: it inserts the page "cards", whose URI
-  # concurrent transactions would wait on
-  use Brando.LiveCase, async: true, group: :shared_locks
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
 
@@ -26,8 +24,8 @@ defmodule BrandoAdmin.EmptyVarPickTest do
         ]
       )
 
-    page = Factory.insert(:page, creator: user, title: "Cards", uri: "cards")
-    other = Factory.insert(:page, creator: user, title: "Linked page", uri: "linked")
+    page = Factory.insert(:page, creator: user, title: "Cards")
+    other = Factory.insert(:page, creator: user, title: "Linked page")
     {:ok, identifier} = Brando.Content.create_identifier(Page, other)
 
     block =

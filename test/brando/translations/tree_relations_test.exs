@@ -69,8 +69,8 @@ defmodule Brando.Translations.TreeRelationsTest do
     test "is copied from the source as it is, even when the entry has a version in the language", c do
       category_en = category!(:en)
       :ok = Category.Alternate.add(c.category.id, category_en.id)
-      page = Factory.insert(:page, uri: "om", title: "Om oss", language: :no, creator: c.user)
-      page_en = Factory.insert(:page, uri: "about", title: "About", language: :en, creator: c.user)
+      page = Factory.insert(:page, title: "Om oss", language: :no, creator: c.user)
+      page_en = Factory.insert(:page, title: "About", language: :en, creator: c.user)
       :ok = Page.Alternate.add(page.id, page_en.id)
       source = article!(ControlledArticle, c, category_id: c.category.id, page_id: page.id)
 

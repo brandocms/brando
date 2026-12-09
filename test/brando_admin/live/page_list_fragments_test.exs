@@ -9,9 +9,9 @@ defmodule BrandoAdmin.Pages.PageListFragmentsTest do
   alias BrandoIntegration.Repo
 
   setup do
-    parent = Factory.insert(:page, uri: "parent", title: "Parent")
-    page = Factory.insert(:page, uri: "parent/child", title: "Child", parent_id: parent.id)
-    other = Factory.insert(:page, uri: "other", title: "Other")
+    parent = Factory.insert(:page, title: "Parent")
+    page = Factory.insert(:page, title: "Child", parent_id: parent.id)
+    other = Factory.insert(:page, title: "Other")
     fragment = Factory.insert(:fragment, page_id: page.id, parent_key: "partials", key: "footer", title: "Footer")
     %{parent: parent, page: page, other: other, fragment: fragment}
   end

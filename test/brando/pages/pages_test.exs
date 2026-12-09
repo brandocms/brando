@@ -417,7 +417,14 @@ defmodule Brando.PagesTest do
 
     {:ok, homepage} =
       Pages.create_page(
-        %{title: "Home", uri: "index", language: "en", template: "default.html", is_homepage: true, status: :published},
+        %{
+          title: "Home",
+          uri: "home-#{System.unique_integer([:positive])}",
+          language: "en",
+          template: "default.html",
+          is_homepage: true,
+          status: :published
+        },
         user
       )
 
@@ -425,23 +432,24 @@ defmodule Brando.PagesTest do
     assert homepage.breadcrumbs == []
 
     app_name = Brando.config(:app_name)
+    about = "about-#{System.unique_integer([:positive])}"
 
     {:ok, parent} =
       Pages.create_page(
-        %{title: "About", uri: "about", language: "en", template: "default.html", status: :published},
+        %{title: "About", uri: about, language: "en", template: "default.html", status: :published},
         user
       )
 
     assert parent.breadcrumbs == [
              %{"title" => app_name, "uri" => "/"},
-             %{"title" => "About", "uri" => "/about"}
+             %{"title" => "About", "uri" => "/#{about}"}
            ]
 
     {:ok, child} =
       Pages.create_page(
         %{
           title: "Team",
-          uri: "about/team",
+          uri: "#{about}/team",
           language: "en",
           template: "default.html",
           parent_id: parent.id,
@@ -452,8 +460,8 @@ defmodule Brando.PagesTest do
 
     assert child.breadcrumbs == [
              %{"title" => app_name, "uri" => "/"},
-             %{"title" => "About", "uri" => "/about"},
-             %{"title" => "Team", "uri" => "/about/team"}
+             %{"title" => "About", "uri" => "/#{about}"},
+             %{"title" => "Team", "uri" => "/#{about}/team"}
            ]
 
     # Update parent title — child breadcrumbs should cascade
@@ -461,15 +469,15 @@ defmodule Brando.PagesTest do
 
     assert updated_parent.breadcrumbs == [
              %{"title" => app_name, "uri" => "/"},
-             %{"title" => "About Us", "uri" => "/about"}
+             %{"title" => "About Us", "uri" => "/#{about}"}
            ]
 
     {:ok, updated_child} = Pages.get_page(%{matches: %{id: child.id}})
 
     assert updated_child.breadcrumbs == [
              %{"title" => app_name, "uri" => "/"},
-             %{"title" => "About Us", "uri" => "/about"},
-             %{"title" => "Team", "uri" => "/about/team"}
+             %{"title" => "About Us", "uri" => "/#{about}"},
+             %{"title" => "Team", "uri" => "/#{about}/team"}
            ]
   end
 

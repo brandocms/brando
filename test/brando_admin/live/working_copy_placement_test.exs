@@ -4,8 +4,9 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
   # them. A child that moved to another container since stayed where it is
   # now, written over in place with the revision's content but the module
   # version it has now, so it never showed as needing an upgrade.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]

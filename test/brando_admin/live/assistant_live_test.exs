@@ -25,6 +25,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
     Brando.AI.Cassette.bind(
       identity: c.identity.id,
       identity_entry: "Brando.Pages.Page:#{c.identity.id}",
+      identity_uri: c.identity.uri,
       text_module: "local:#{c.text_module.id}"
     )
   end
@@ -686,7 +687,7 @@ defmodule BrandoAdmin.AssistantLiveTest do
       html = view |> element("button.assistant-apply") |> render_click()
       assert html =~ "already in use"
       assert identity_blocks(c) == 3
-      assert Brando.Repo.get!(Page, c.naming.id).uri == "naming"
+      assert Brando.Repo.get!(Page, c.naming.id).uri == c.naming.uri
 
       Brando.Repo.delete!(taken)
       view |> element("button.assistant-apply") |> render_click()

@@ -2,8 +2,8 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # Saves, outside writes and recovery copies with two editors in one entry's
   # edit session, through real LiveViews. Each test is a way work could be lost
   # or corrupted (#2992).
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors

@@ -1,0 +1,1 @@
+- Reverting a module release puts a key's values back in the order they were written, where a block held more than one; before, they could come back reversed.

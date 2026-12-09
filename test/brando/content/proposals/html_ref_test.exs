@@ -1,8 +1,8 @@
 defmodule Brando.Content.Proposals.HtmlRefTest do
   # A proposal fills in an HTML ref's parameter values, checked against
   # their types, and never writes its markup.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
 
   alias Brando.Content.Proposals

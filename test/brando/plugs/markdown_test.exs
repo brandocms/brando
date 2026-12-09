@@ -88,7 +88,7 @@ defmodule Brando.Plug.MarkdownTest do
       Map.merge(
         %{
           title: "About",
-          uri: "about",
+          uri: "about-#{System.unique_integer([:positive])}",
           status: :published,
           creator: user,
           entry_blocks: [%Brando.Pages.Page.Blocks{sequence: 0, block: block}]
@@ -107,7 +107,7 @@ defmodule Brando.Plug.MarkdownTest do
   test "an entry's URL with .md gives its Markdown", %{module: module, user: user} do
     page = page!(%{}, module, user)
 
-    conn = request("/about.md")
+    conn = request("/#{page.uri}.md")
 
     assert conn.status == 200
     assert conn.resp_body == "# About\n\nWe restore **bathhouses**.\n"
@@ -119,19 +119,19 @@ defmodule Brando.Plug.MarkdownTest do
            ]
 
     [etag] = Plug.Conn.get_resp_header(conn, "etag")
-    again = request("/about.md", [{"if-none-match", etag}])
+    again = request("/#{page.uri}.md", [{"if-none-match", etag}])
     assert again.status == 304
     assert again.resp_body == ""
   end
 
   test "Accept: text/markdown on the normal URL gives Markdown, HTML says it varies", %{module: module, user: user} do
-    page!(%{}, module, user)
+    page = page!(%{}, module, user)
 
-    markdown = request("/about", [{"accept", "text/markdown"}])
+    markdown = request("/#{page.uri}", [{"accept", "text/markdown"}])
     assert markdown.resp_body =~ "# About"
     assert ["text/markdown" <> _] = Plug.Conn.get_resp_header(markdown, "content-type")
 
-    html = request("/about", [{"accept", "text/html,application/xhtml+xml,*/*;q=0.8"}])
+    html = request("/#{page.uri}", [{"accept", "text/html,application/xhtml+xml,*/*;q=0.8"}])
     assert html.resp_body == "<h1>About</h1>"
     assert Plug.Conn.get_resp_header(html, "vary") == ["Accept"]
   end
@@ -202,7 +202,7 @@ defmodule Brando.Plug.MarkdownTest do
     html = rendered_to_string(~H"<Brando.HTML.render_hreflangs conn={@conn} />")
 
     assert html =~ ~s(<link rel="alternate" type="text/markdown" href="#{Brando.SEO.Markdown.url(page)}">)
-    assert Brando.SEO.Markdown.url(page) =~ ~r/\/about\.md$/
+    assert String.ends_with?(Brando.SEO.Markdown.url(page), "/#{page.uri}.md")
   end
 
   test "a blueprint can turn its Markdown version off" do

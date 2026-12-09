@@ -4,9 +4,9 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # change, and a value the save set itself (`publish_at`). The fields B
   # edited keep B's values and stay B's edits. Before, B kept the values it
   # opened with, and B's save (or recovery copy) reverted A's.
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages
-  # "identity" and "naming", and a test inserts the page "om-oss", whose
-  # URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
@@ -627,8 +627,22 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       |> List.first()
     end
 
+    # A's publishing save and B's URI, both in the saved page
+    defp saved_with_b_uri?(c, publish_at) do
+      saved = Repo.get!(Page, c.page.id)
+      saved.uri == "#{c.page.uri}-b" and saved.publish_at == publish_at and saved.status == :published
+    end
+
     setup %{current_user: me, a_conn: a_conn, other_conn: other_conn} do
-      page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss", status: :draft, publish_at: nil)
+      page =
+        Factory.insert(:page,
+          creator: me,
+          title: "Om oss",
+          uri: "om-oss-#{System.unique_integer([:positive])}",
+          status: :draft,
+          publish_at: nil
+        )
+
       path = "/admin/pages/update/#{page.id}"
       {a, _} = live_form(a_conn, path)
       {b, _} = live_form(other_conn, path)
@@ -637,7 +651,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
     test "B's form takes the publish_at A's publishing save set, and keeps B's own edit", c do
       focus(c.b, "page", "uri")
-      type(c.b, "page", "uri", "om-oss-b")
+      type(c.b, "page", "uri", "#{c.page.uri}-b")
 
       type(c.a, "page", "status", "published")
       save_and_stay(c.a, "page", true)
@@ -648,15 +662,12 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       # value the wrapper carries.
       await(fn -> shown_publish_at(c.b) not in [nil, ""] end)
       assert {:ok, ^publish_at, _} = DateTime.from_iso8601(shown_publish_at(c.b))
-      assert params(c.b, "page")["uri"] == "om-oss-b"
+      assert params(c.b, "page")["uri"] == "#{c.page.uri}-b"
 
       blur(c.b, "page", "uri")
       save_and_stay(c.b, "page", true)
 
-      await(fn ->
-        saved = Repo.get!(Page, c.page.id)
-        saved.uri == "om-oss-b" and saved.publish_at == publish_at and saved.status == :published
-      end)
+      await(fn -> saved_with_b_uri?(c, publish_at) end)
     end
 
     test "B's browser sending the form it showed before A's save keeps the publish_at", c do
@@ -669,22 +680,19 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> shown_publish_at(c.b) not in [nil, ""] end)
 
       focus(c.b, "page", "uri")
-      type_in(c.b, "page", before, "uri", "om-oss-b")
+      type_in(c.b, "page", before, "uri", "#{c.page.uri}-b")
       assert {:ok, ^publish_at, _} = DateTime.from_iso8601(shown_publish_at(c.b))
 
       blur(c.b, "page", "uri")
       save_and_stay(c.b, "page", true)
 
-      await(fn ->
-        saved = Repo.get!(Page, c.page.id)
-        saved.uri == "om-oss-b" and saved.publish_at == publish_at and saved.status == :published
-      end)
+      await(fn -> saved_with_b_uri?(c, publish_at) end)
     end
 
     # While B's own save collects its blocks, B's save is what B's form
     # becomes; A's doesn't rebuild it in between.
     test "B's form isn't rebuilt while B's own save runs", c do
-      type(c.b, "page", "uri", "om-oss-b")
+      type(c.b, "page", "uri", "#{c.page.uri}-b")
       c.b |> form_of("page") |> render_hook("save_redirect_target", %{})
       c.b |> element("#page_form_form") |> render_submit()
       assert form_assigns(c.b).processing
@@ -714,7 +722,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     # and keeps B's edit.
     @tag :capture_log
     test "B's form takes A's save once B's own save fails", c do
-      type(c.b, "page", "uri", "om-oss-b")
+      type(c.b, "page", "uri", "#{c.page.uri}-b")
       type(c.b, "page", "title", "")
       c.b |> form_of("page") |> render_hook("save_redirect_target", %{})
       c.b |> element("#page_form_form") |> render_submit()
@@ -730,7 +738,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       assert Repo.get!(Page, c.page.id).title == "Om oss"
 
       assert shown_publish_at(c.b) not in [nil, ""]
-      assert params(c.b, "page")["uri"] == "om-oss-b"
+      assert params(c.b, "page")["uri"] == "#{c.page.uri}-b"
     end
 
     # A revision loaded as a working copy is the form B saves; the saved
@@ -750,9 +758,9 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       c.b |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
       await(fn -> params(c.b, "page")["title"] == "Revision title" end)
 
-      type(c.a, "page", "uri", "om-oss-a")
+      type(c.a, "page", "uri", "#{c.page.uri}-a")
       save_and_stay(c.a, "page", true)
-      await(fn -> Repo.get!(Page, c.page.id).uri == "om-oss-a" end)
+      await(fn -> Repo.get!(Page, c.page.id).uri == "#{c.page.uri}-a" end)
       settle(c.b)
 
       assert form_assigns(c.b).working_copy

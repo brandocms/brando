@@ -577,8 +577,8 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
       |> Component.assign(schema: UriLink, entry: link, singular: "uri_link")
       |> Component.assign(:form, to_form(Changeset.change(link)))
 
-    target = Factory.insert(:page, creator: user, title: "Example Hotel", uri: "example-hotel")
-    changes = [%{field: :page_uri, value: "example-hotel", assoc?: false, clock: {1, "remote"}}]
+    target = Factory.insert(:page, creator: user, title: "Example Hotel")
+    changes = [%{field: :page_uri, value: target.uri, assoc?: false, clock: {1, "remote"}}]
 
     {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
 

@@ -4,8 +4,9 @@ defmodule BrandoAdmin.ModuleSyncOpenFormTest do
   # ref's settings); the open form still holds them as it loaded them. Its
   # next save syncs the blocks it writes too, so it keeps what the module
   # save did and the editor's edits (#3901).
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors

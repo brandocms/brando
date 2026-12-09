@@ -170,7 +170,7 @@
                 "meta_nosnippet": false,
                 "template": "default.html",
                 "title": "Identity",
-                "uri": "identity"
+                "uri": "{{identity_uri}}"
               },
               "id": "<id>",
               "lists": {},

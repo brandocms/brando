@@ -3,8 +3,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
   # last arrival wins per field. Two editors in different fields of one
   # block both keep their changes, in a root (whose diff is cumulative) and
   # in a child (whose diff merges).
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time, with the other modules that call
+  # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
+  # what else these modules share has not been audited
   use ExUnit.Case, async: true, group: :shared_locks
   use Brando.ConnCase
 

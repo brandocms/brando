@@ -6,7 +6,8 @@ defmodule Brando.ProposalFixtures do
 
   # A user, an image, a video, a Text module (text ref `body`), a Case module
   # (picture `cover`, video `clip`, media `slot`, vars `heading` and `wide`),
-  # and two published pages with three Text blocks each.
+  # and two published pages with three Text blocks each. The pages' URIs are
+  # their titles with a number no other test's page has.
   def context do
     user = Factory.insert(:random_user)
     image = Factory.insert(:image, creator_id: user.id)
@@ -53,6 +54,8 @@ defmodule Brando.ProposalFixtures do
       naming: naming
     }
   end
+
+  defp unique_uri(title), do: "#{String.downcase(title)}-#{System.unique_integer([:positive])}"
 
   def ref(name, data), do: %{name: name, uid: Brando.Utils.generate_uid(), data: data}
 
@@ -106,7 +109,7 @@ defmodule Brando.ProposalFixtures do
         ]
       )
 
-    page = Factory.insert(:page, creator: c.user, title: "Work", uri: "work")
+    page = Factory.insert(:page, creator: c.user, title: "Work", uri: unique_uri("Work"))
     text = insert_block!(c.user, c.text_module, :module, nil, [body_ref("<p>Work intro</p>")], [])
     multi = insert_block!(c.user, projects, :module, nil, [], [])
 
@@ -189,7 +192,7 @@ defmodule Brando.ProposalFixtures do
   defp in_sequence(rows), do: Enum.with_index(rows, fn row, n -> Map.put_new(row, "sequence", n) end)
 
   def page!(user, title, module) do
-    page = Factory.insert(:page, creator: user, title: title, uri: String.downcase(title))
+    page = Factory.insert(:page, creator: user, title: title, uri: unique_uri(title))
 
     for n <- 0..2 do
       block =

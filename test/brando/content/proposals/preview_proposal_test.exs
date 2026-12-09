@@ -4,8 +4,8 @@ defmodule Brando.Content.Proposals.PreviewProposalTest do
   # calls it, and the link opened through a site's router
   # (`Brando.Test.SiteRouter`, without tenancy here; the hosts of each
   # tenancy mode are in `BrandoWeb.ProposalPreviewHostsTest`).
-  # Grouped, one at a time: ProposalFixtures.context/0 inserts the pages "identity" and
-  # "naming", whose URIs concurrent transactions would wait on
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]

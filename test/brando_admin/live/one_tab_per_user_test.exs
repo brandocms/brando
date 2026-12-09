@@ -1,17 +1,14 @@
 defmodule BrandoAdmin.OneTabPerUserTest do
   # One editor, two tabs on one entry, through real LiveViews: one tab edits
   # at a time (`BrandoAdmin.LiveView.Form.Tabs`).
-  #
-  # In the group: its setup inserts the page "om-oss", as other async
-  # modules' do, and two tests that insert it at once wait on each other.
-  use Brando.LiveCase, async: true, group: :shared_locks
+  use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, await: 2]
 
   alias Brando.Pages.Page
 
   setup %{current_user: me, conn: conn} do
-    page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss")
+    page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss-#{System.unique_integer([:positive])}")
     path = "/admin/pages/update/#{page.id}"
     a = open(conn, path, "tab-a")
     %{page: page, path: path, a: a}

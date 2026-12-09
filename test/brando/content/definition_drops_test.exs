@@ -692,6 +692,25 @@ defmodule Brando.Content.DefinitionDropsTest do
     end
   end
 
+  # The record keeps a key's rows in the order they were written, and Revert
+  # writes them back in that order. Read in the table's physical order, as
+  # a sequential scan reads it, a row rewritten since (or written into space
+  # an earlier test freed) came back behind its sibling.
+  test "Revert puts a key's rows back in the order they were written, whatever their order on disk", c do
+    block = first_block(c.identity)
+    hold!(block, "First")
+    hold!(block, "Second")
+    Repo.update_all(from(v in Var, where: v.block_id == ^block.id and v.value == "First"), set: [value: "First"])
+    Ecto.Adapters.SQL.query!(Repo.repo(), "SET LOCAL enable_indexscan = off")
+    Ecto.Adapters.SQL.query!(Repo.repo(), "SET LOCAL enable_bitmapscan = off")
+    remove_tagline!(c)
+
+    %{batch: batch} = apply!(c, drops(c))
+    revert!(c, batch)
+
+    assert Enum.map(vars(block, "tagline"), & &1.value) == ["First", "Second"]
+  end
+
   describe "a restored row" do
     test "points at nothing that is gone, and takes a new uid when its own is taken", c do
       {:ok, form} =
