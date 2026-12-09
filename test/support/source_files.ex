@@ -8,6 +8,10 @@ defmodule Brando.Test.SourceFiles do
   scheduler, and while the partitions keep every core busy each round trip
   waits for a time slice: one module's few thousand of them took a test past
   its 60 s (#4221). They share this one read instead.
+
+  The read lasts as long as the VM. A later round of `--repeat-until-failure`
+  scans what the first round read, as it runs the code the first round
+  compiled.
   """
 
   @root Path.expand("../..", __DIR__)
