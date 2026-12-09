@@ -57,13 +57,16 @@ A synchronous module runs alone, after every async one, so the unit suite
 takes as long as its longest chain of synchronous modules. A new module is
 `async: true`, `Brando.LiveCase` included, unless it touches one of these:
 
-- **Application env other than `:tenancy_mode` and `:authorization_mode`.**
-  `put_test_env/2` sets those two for the test and the Tasks, LiveViews and
-  channels it starts (`Brando.Test.ScopedEnv`); every other key, and either
-  of the two with `global: true` for a GenServer to see, is global. So are
-  helpers that save and restore it (`AIStub.configure/0`,
-  `AnalyticsStub.configure/1`, `MCPHelpers.setup_fetcher/0`): two at once
-  restore each other's values.
+- **Application env other than the keys of `Brando.Test.ScopedEnv.keys/0`.**
+  `put_test_env/2` sets those for the test and the Tasks, LiveViews and
+  channels it starts; every other key, and one of those with `global: true`
+  for a GenServer to see, is global. A key joins the list only when every
+  read of it in `lib/` goes through `Brando.config/1` or
+  `Brando.RuntimeConfig.get_or/2`, at runtime, and no process outside the
+  test's `$callers` keeps or reads it on the paths the tests run. So are
+  helpers that save and restore it (`AnalyticsStub.configure/1`): two at
+  once restore each other's values. `MCPHelpers.setup_fetcher/0` sets
+  `Brando.MCP` per test, but resets the node's MCP rate limits.
 - **A singleton cache refreshed from the sandbox**: identity, SEO, global
   sets, palettes, navigation (`Sites.update_identity/2`,
   `create_global_set/2`, and the admin forms that save them). The query

@@ -6,9 +6,9 @@ defmodule Brando.Test.ScopedEnvTest do
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
+  alias Brando.Exception.BlueprintError
   alias Brando.Test.ScopedEnv
   alias Brando.Trait.Translatable
-  alias Brando.Exception.BlueprintError
 
   # {key, a value, another value, the read in lib/ that the key reaches}
   @cases [

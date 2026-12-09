@@ -20,9 +20,13 @@ defmodule Brando.Test.ScopedEnv do
 
   @table __MODULE__
 
-  # Keys whose every read goes through `Brando.config/1`. Another key
-  # set with `put_test_env/2` still changes the application environment, for
-  # every test at once, so a module that sets one stays synchronous. The
+  # Keys whose every read goes through `Brando.config/1` or
+  # `Brando.RuntimeConfig.get_or/2`. Another key set with `put_test_env/2`
+  # still changes the application environment, for every test at once, so a
+  # module that sets one stays synchronous. Some cannot join: `:languages` and
+  # `:admin_languages` are compiled into Blueprints, `:default_language` is
+  # read by the migration templates, and `Brando.EditSession` keeps its grace
+  # period in the state of a server no test owns. The
   # module names are atoms, not aliases: an alias here would make this module
   # depend on Brando.AI at compile time, and Brando.RuntimeConfig on this one.
   @keys [:tenancy_mode, :authorization_mode, :"Elixir.Brando.AI", :"Elixir.Brando.AI.Agent"] ++

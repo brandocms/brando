@@ -82,14 +82,21 @@ defmodule Brando.Test.Support do
   @doc """
   Sets `key` for one test and restores it properly afterwards.
 
-  `:tenancy_mode` and `:authorization_mode` are set for this test and the
-  Tasks, LiveViews and channels it starts (`Brando.Test.ScopedEnv`), so a
-  module that sets only those can be `async: true`. A GenServer it starts
-  does not see them. Every other key goes into the application
-  environment, `Application.put_env(:brando, key, value)`, which every test
-  running at the time reads: a module that sets one stays synchronous.
+  The keys of `Brando.Test.ScopedEnv.keys/0` (the tenancy and authorization
+  modes, Brando.AI, the translation config of Page and Fragment, webhooks,
+  content events, notifications, MCP, Figma, Crypto, the mailer, the site
+  frontends, `:media_url` and a few more) are set for this test and the
+  Tasks, LiveViews and channels it starts, so a module that sets only those
+  can be `async: true`. A GenServer it starts does not see them. Every other
+  key goes into the application environment, `Application.put_env(:brando,
+  key, value)`, which every test running at the time reads: a module that
+  sets one stays synchronous.
 
-  `global: true` sets one of the two in the application environment as well,
+  `nil` stands for an absent key only where the read has no default: a read
+  with a default (`Brando.RuntimeConfig.get_or/2`) returns the test's `nil`,
+  as `Application.get_env/3` returns a stored one.
+
+  `global: true` sets one of these in the application environment as well,
   for a test of a GenServer or a process in the application's supervision
   tree (cluster cache sync, the assistant's runs), which does not carry the
   test in its `$callers`. Such a module stays synchronous too.
