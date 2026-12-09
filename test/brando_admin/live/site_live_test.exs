@@ -1121,7 +1121,7 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
       for _warm <- 1..5, do: send(nav.pid, :tenant_registry_changed)
       :ok = :sys.resume(nav.pid)
 
-      assert_receive {:trace, _pid, :receive, :refresh_tenant_registry}, 1_000
+      assert_receive {:trace, _pid, :receive, :refresh_tenant_registry}
       # A second refresh would come one refresh delay (150 ms) after the first
       refute_receive {:trace, _pid, :receive, :refresh_tenant_registry}, 300
       assert has_element?(nav, ".tenant-switcher__current", "Acme Group")
@@ -1197,7 +1197,7 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
   defp refreshed(nav, fun) do
     :erlang.trace(nav.pid, true, [:receive])
     result = fun.()
-    assert_receive {:trace, _pid, :receive, :refresh_tenant_registry}, 1_000
+    assert_receive {:trace, _pid, :receive, :refresh_tenant_registry}
     :erlang.trace(nav.pid, false, [:receive])
     flush_traces()
     _ = render(nav)
@@ -1213,7 +1213,7 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
   end
 
   # The navigation shows registry warms a moment later, in one refresh
-  defp assert_nav(fun, tries \\ 40) do
+  defp assert_nav(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 25)) do
     cond do
       fun.() -> true
       tries == 0 -> flunk("the navigation did not change")

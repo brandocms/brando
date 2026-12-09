@@ -64,9 +64,9 @@ defmodule BrandoAdmin.DraftMediaRecoveryTest do
   # The first submit asks the browser for the form (`b:submit`), the second saves
   defp save(view) do
     view |> form(@form) |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   defp unsettled_copies(article),

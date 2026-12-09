@@ -87,7 +87,7 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
   # cancel_upload marks a live upload cancelled immediately, but removes its
   # entry only after the upload channel's :DOWN. render_async does not wait
   # for that monitor message, so observe removal before testing the empty UI.
-  defp wait_for_upload_removal(view, attempts \\ 100) do
+  defp wait_for_upload_removal(view, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     cond do
       not has_element?(view, "#transfer-upload-form button[aria-label='Remove file']") ->
         :ok

@@ -107,9 +107,9 @@ defmodule BrandoAdmin.LockedGalleryVarTest do
   # The first submit asks the browser for the form (`b:submit`), the second saves
   defp save(view) do
     view |> form("#article_form_form") |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   defp stored_gallery_id(%{id: id}) do
@@ -164,7 +164,7 @@ defmodule BrandoAdmin.LockedGalleryVarTest do
   # which says so with another notice (`RenderVar.persist_gallery/3`)
   defp assert_refused do
     notice = Gettext.dgettext(Brando.Gettext, "default", "Media follows the source; choose it there.")
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}
   end
 
   for placement <- @placements do

@@ -40,7 +40,7 @@ defmodule BrandoAdmin.VarGuardLiveTest do
     %{editor: editor, editor_conn: log_in_user(build_conn(), editor), set: set}
   end
 
-  defp await(condition, attempts \\ 100) do
+  defp await(condition, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       condition.() -> :ok
       attempts == 0 -> flunk("the condition was not met")

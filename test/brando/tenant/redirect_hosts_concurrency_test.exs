@@ -75,7 +75,7 @@ defmodule Brando.Tenant.RedirectHostsConcurrencyTest do
     end)
   end
 
-  defp wait_for_lock_waiter(waiters \\ 1, attempts \\ 200)
+  defp wait_for_lock_waiter(waiters \\ 1, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10))
   defp wait_for_lock_waiter(_waiters, 0), do: flunk("the writes did not wait for the lock")
 
   defp wait_for_lock_waiter(waiters, attempts) do
@@ -272,7 +272,7 @@ defmodule Brando.Tenant.RedirectHostsConcurrencyTest do
     Repo.delete_all(from(s in Site, where: s.id == ^id), prefix: "public")
   end
 
-  defp wait_for_row_lock_waiter(attempts \\ 200)
+  defp wait_for_row_lock_waiter(attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10))
   defp wait_for_row_lock_waiter(0), do: flunk("the live switch did not wait for the locked row")
 
   defp wait_for_row_lock_waiter(attempts) do

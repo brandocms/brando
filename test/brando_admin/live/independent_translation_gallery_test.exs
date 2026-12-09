@@ -53,9 +53,9 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
 
   def save(view, form_id \\ "#article_form_form") do
     view |> form(form_id) |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(form_id) |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   def make_independent(view) do
@@ -476,7 +476,7 @@ defmodule BrandoAdmin.IndependentTranslationGalleryTest do
           "Open the translation again before you change the media in its gallery blocks."
         )
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}
 
       [%{block: block}] = load(c.target.id).entry_blocks
       refute hd(block.refs).gallery_id == slides.id

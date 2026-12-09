@@ -375,7 +375,7 @@ defmodule BrandoAdmin.FieldActionsLiveTest do
       click(view, cid, "shorten", 1_000_002)
       :sys.resume(view.pid)
 
-      assert_receive {:prompt, prompt}, 2_000
+      assert_receive {:prompt, prompt}
       assert prompt =~ "Shorten the subtitle."
       refute_receive {:prompt, _}, 500
     end

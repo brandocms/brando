@@ -58,7 +58,7 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -92,11 +92,11 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
   defp save(view) do
     params = params(view)
     view |> element(@form) |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element(@form) |> render_submit(params)
   end
 
-  defp saved(item, join, expected, tries \\ 100) do
+  defp saved(item, join, expected, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case saved_links(item, join) do
       ^expected -> expected
       other when tries == 0 -> other
@@ -336,7 +336,7 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       assert saved(author, c.author_join, [c.picked.id]) == [c.picked.id]
     end
 
-    defp await_author(article, tries \\ 100) do
+    defp await_author(article, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
       case Repo.get_by(Brando.SyncTest.ArticleAuthor, article_id: article.id) do
         nil when tries > 0 -> Process.sleep(20) && await_author(article, tries - 1)
         author -> author

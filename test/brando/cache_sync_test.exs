@@ -107,6 +107,8 @@ defmodule Brando.CacheSyncTest do
       # ...when a write here commits and warms
       environment |> Environment.changeset(%{domain: "new.acme.test"}) |> Repo.update!()
       later = Task.async(&Cache.warm/0)
+      # A look while the earlier warm holds, not a wait: a warm still running
+      # is awaited below
       finished = Task.yield(later, 200)
 
       resume(earlier)
@@ -534,7 +536,7 @@ defmodule Brando.CacheSyncTest do
   def handle_query(_event, _measurements, %{source: source}, {source, fun}), do: fun.()
   def handle_query(_event, _measurements, _metadata, _config), do: :ok
 
-  defp eventually(fun, attempts \\ 50) do
+  defp eventually(fun, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case fun.() do
       nil when attempts > 0 ->
         Process.sleep(20)

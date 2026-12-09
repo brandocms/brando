@@ -44,7 +44,7 @@ defmodule Brando.Pages.FragmentKeyTest do
     {:ok, view, _} = live(conn, "/admin/pages/fragments/update/#{fragment.id}")
     render_async(view, 5_000)
     view |> element("#fragment_form_form") |> render_submit(%{"fragment" => params})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     html = view |> element("#fragment_form_form") |> render_submit(%{"fragment" => params})
     {view, html}
   end

@@ -60,7 +60,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
   # The save runs once the blocks arrive; it ends with `processing` off,
   # unless it crashed the form first.
-  defp await_saved_or_refused(view, tries \\ 100) do
+  defp await_saved_or_refused(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       not Process.alive?(view.pid) -> :ok
       not form_assigns(view).processing -> :ok
@@ -69,7 +69,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     end
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -82,7 +82,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     Process.flag(:trap_exit, true)
     ref = Process.monitor(view.pid)
     catch_exit(fun.())
-    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}, 1000
+    assert_receive {:DOWN, ^ref, :process, _, {:shutdown, :authority_changed}}
   end
 
   # Counts what the view's process reads of account roles from here on.
@@ -440,9 +440,9 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       assert :sys.get_state(session).clients[demoted.pid].read_only
 
       other |> form("#page_form_form") |> render_submit()
-      assert_push_event(other, "b:submit", %{}, 2_000)
+      assert_push_event(other, "b:submit", %{})
       other |> form("#page_form_form") |> render_submit()
-      assert_redirect(other, 3_000)
+      assert_redirect(other)
 
       refute inspect(Editors.rows(c.identity)) =~ "Injected"
     end
@@ -736,7 +736,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
     defp shown(view, field), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", field])
 
-    defp await_shown(view, field, value, tries \\ 50) do
+    defp await_shown(view, field, value, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
       cond do
         shown(view, field) == value -> true
         tries == 0 -> false
@@ -791,11 +791,11 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("active_field", Page, c.page.id))
 
       view |> form() |> render_hook("focus", %{"field" => "page[title]"})
-      assert_receive {:active_field, "page[title]", _, _}, 1_000
+      assert_receive {:active_field, "page[title]", _, _}
 
       demote(c.editor)
       view |> form() |> render_hook("blur", %{"field" => "page[title]"})
-      assert_receive {:active_field, nil, _, _}, 1_000
+      assert_receive {:active_field, nil, _, _}
     end
 
     test "a form drops a message claiming to come from a :user", c do
@@ -928,7 +928,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       # Saving is two submits: the first collects the block fields, the
       # second reaches the context.
       view |> element("#page_form_form") |> render_submit()
-      assert_receive {^ref, {:push_event, "b:submit", _}}, 2_000
+      assert_receive {^ref, {:push_event, "b:submit", _}}
       view |> element("#page_form_form") |> render_submit()
 
       await_saved_or_refused(view)

@@ -22,9 +22,9 @@ defmodule BrandoAdmin.FragmentWrapperAuthorityTest do
     html = render_async(view, 5_000)
     # The first submit has the browser collect the form; the second saves
     view |> element("#fragment_form_form") |> render_submit(%{"fragment" => params})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element("#fragment_form_form") |> render_submit(%{"fragment" => params})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
     html
   end
 

@@ -59,7 +59,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ 100) do
+  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     cond do
       form_assigns(view).tab_editing? -> :ok
       tries == 0 -> flunk("the tab never came to edit")
@@ -78,7 +78,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
 
   defp assert_refused(view) do
     assert Process.alive?(view.pid)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: @refused}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: @refused}}
     assert shown_title(view) == "Typed"
   end
 
@@ -87,12 +87,14 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   defp save(view) do
     params = view |> render() |> form_params("#page_form_form")
     view |> element("#page_form_form") |> render_submit(params)
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> element("#page_form_form") |> render_submit(params)
   end
 
   # The save runs once the blocks arrive, after the submit returns
-  defp saved_title(page, title, tries \\ 100) do
+  # The same poll as in the other save test's file; each test file keeps its own helpers
+  # credo:disable-for-next-line Credo.Check.Design.DuplicatedCode
+  defp saved_title(page, title, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     case Repo.get!(Brando.Pages.Page, page.id).title do
       ^title -> title
       other when tries == 0 -> other

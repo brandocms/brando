@@ -637,7 +637,12 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     do:
       await_preview(key, fn event, payload, html -> event == "update_block" and payload.uid == uid and accept?.(html) end)
 
-  defp await_preview(key, match?, deadline \\ System.monotonic_time(:millisecond) + 3_000, seen \\ []) do
+  defp await_preview(
+         key,
+         match?,
+         deadline \\ System.monotonic_time(:millisecond) + ExUnit.configuration()[:assert_receive_timeout],
+         seen \\ []
+       ) do
     receive do
       %Broadcast{event: event, payload: payload} ->
         html = sent_html(key, event, payload)

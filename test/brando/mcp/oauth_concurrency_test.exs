@@ -210,7 +210,7 @@ defmodule Brando.MCP.OAuthConcurrencyTest do
   defp pause_point(_metadata), do: nil
 
   # Until another connection waits on a row lock on `table`
-  defp await_lock_wait(table \\ "mcp_tokens", tries \\ 100) do
+  defp await_lock_wait(table \\ "mcp_tokens", tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     waiting =
       Sandbox.unboxed_run(Repo, fn ->
         Repo.query!(

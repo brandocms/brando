@@ -123,7 +123,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
   end
 
   defp sent_sources do
-    assert_receive {:prompt, prompt}, 2_000
+    assert_receive {:prompt, prompt}
     prompt |> items() |> Enum.map(& &1["source"]) |> Enum.sort()
   end
 
@@ -176,9 +176,9 @@ defmodule BrandoAdmin.TranslationAIFillTest do
 
   defp save(view) do
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   describe "with AI configured" do
@@ -197,7 +197,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       uid = block_uid(target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
       other |> element("[data-testid='tab-notice'] button[phx-click='brando_tab_claim']") |> render_click()
       assert_push_event(view, "b:draft-release", %{}, 5_000)
       send(model, :answer)
@@ -213,7 +213,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       key = block_key(target.id)
       uid = block_uid(target.id)
       translate_one(view, key)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
       edit_title(view, "Hide the blocks")
       send(model, :answer)
       render_async(view, 5_000)
@@ -242,7 +242,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       await_selector(view, "#{item("subtitle")} [data-testid=translation-ai-item]")
       answer_when_told(&("EN " <> &1["source"]))
       translate_one(view, "subtitle")
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       change_main(view, fn params ->
         params |> put_in(["article", "featured"], "false") |> Map.put("_target", ["article", "featured"])
@@ -368,7 +368,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       view = open(conn, c.target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The source changes while the model works: the translation gets a new
       # pending version.
@@ -385,7 +385,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       view = open(conn, c.target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
       {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
       send(model, :answer)
       render_async(view, 5_000)
@@ -407,7 +407,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       uid = block_uid(target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       params =
         view
@@ -432,7 +432,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       view = open(conn, target.id)
 
       translate_one(view, "title")
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The browser's form as it is before the fill, with a keystroke in
       # another field: it reaches the server after the fill.
@@ -490,9 +490,9 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert has_element?(view, "#{item("title")}[data-ai='filled']")
 
       view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
       await(fn -> held_version(view) not in [nil, held] end)
 
@@ -713,7 +713,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       key = block_key(target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
       edit_block_text(view, uid, "My paragraph")
 
       send(model, :answer)
@@ -775,7 +775,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       view = open(conn, target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       selector = "#child_block_form-#{first.uid}"
 
@@ -813,7 +813,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert has_element?(view, item(key))
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       change_main(view, fn params ->
         params
@@ -850,7 +850,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
 
       translate_one(view, key)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The browser's form before the fill, with a keystroke in the title:
       # it reaches the server after the fill.
@@ -895,7 +895,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
 
       translate_one(view, key)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The browser's form before the fill, with a keystroke in the other
       # quote: it reaches the server after the fill.
@@ -941,7 +941,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       key = block_key(target.id)
 
       translate_all(view)
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The other editor changes the title and the block's text
       other_form = with_target(other_view, cid_of(other_view, "#article_form-el"))
@@ -976,7 +976,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       # until they leave it
       render_hook(form, "focus", %{"field" => "article[title]"})
       translate_one(view, "title")
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       other_form = with_target(other_view, cid_of(other_view, "#article_form-el"))
       render_hook(other_form, "focus", %{"field" => "article[title]"})
@@ -1114,7 +1114,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
 
       # The run starts before any `validate`, with the stored \r\n text
       translate_one(view, "subtitle")
-      assert_receive {:ai_waiting, model}, 2_000
+      assert_receive {:ai_waiting, model}
 
       # The editor types in another field; the browser sends the textarea's
       # text back with \n
@@ -1176,12 +1176,12 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       edit_block_text(view, block_uid(target.id), "Old text, edited")
       translate_one(view, "title")
       render_async(view, 5_000)
-      assert_receive {:prompt, prompt}, 2_000
+      assert_receive {:prompt, prompt}
       assert [%{"source" => "Ny", "translation" => "Old, edited"}] = items(prompt)
 
       translate_one(view, key)
       render_async(view, 5_000)
-      assert_receive {:prompt, prompt}, 2_000
+      assert_receive {:prompt, prompt}
       assert [%{"source" => "Ny tekst", "translation" => "Old text, edited"}] = items(prompt)
     end
 
@@ -1272,7 +1272,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       view = open(log_in_user(build_conn(), editor), target.id, "?translate=ai")
 
       assert sent_sources() == ["Første avsnitt", "Tittel"]
-      await(fn -> render_async(view, 1_000) && title(view) == "EN Tittel" end)
+      await(fn -> render_async(view) && title(view) == "EN Tittel" end)
     end
 
     test "the listing creates the translation and starts translating in its form",
@@ -1290,7 +1290,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert_redirect(view, "/admin/articles/update/#{target_id}?translate=ai")
 
       form = open(conn, target_id, "?translate=ai")
-      await(fn -> render_async(form, 1_000) && title(form) == "EN Alone" end)
+      await(fn -> render_async(form) && title(form) == "EN Alone" end)
       assert has_element?(form, "#{item("title")}[data-ai='filled']")
       assert load(target_id).title == "Alone"
       _ = user

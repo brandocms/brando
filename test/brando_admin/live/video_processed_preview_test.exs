@@ -85,7 +85,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
 
     view |> element("#page_form_form") |> render_change(params)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "update", payload: %{html: html}}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "update", payload: %{html: html}}
     assert html =~ player(c.ref_video)
     assert html =~ player(c.var_video)
   end
@@ -142,7 +142,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   end
 
   defp assert_preview_shows(key, fragment) do
-    assert_receive %Phoenix.Socket.Broadcast{event: "reload"}, 3_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "reload"}
     await(fn -> match?({:ok, document} when is_binary(document), LivePreview.get_cache(key)) end)
     await(fn -> elem(LivePreview.get_cache(key), 1) =~ fragment end)
   end

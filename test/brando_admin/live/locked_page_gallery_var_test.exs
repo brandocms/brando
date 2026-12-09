@@ -69,9 +69,9 @@ defmodule BrandoAdmin.LockedPageGalleryVarTest do
 
   defp save(view) do
     view |> form("#page_form_form") |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form") |> render_submit(%{})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   describe "in a synchronized translation" do
@@ -98,10 +98,10 @@ defmodule BrandoAdmin.LockedPageGalleryVarTest do
       [object | _] = Repo.preload(c.gallery, :gallery_objects, force: true).gallery_objects
 
       c.view |> var_component() |> render_click("select_image", %{"id" => to_string(c.third.id)})
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}
 
       c.view |> var_component() |> render_click("remove_gallery_object", %{"id" => to_string(object.id)})
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^notice}}
 
       assert media(c.gallery) == before
     end

@@ -38,7 +38,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
 
   defp manual(fun), do: Oban.Testing.with_testing_mode(:manual, fun)
 
-  defp eventually(view, fun, tries \\ 100) do
+  defp eventually(view, fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
     html = render(view)
 
     cond do

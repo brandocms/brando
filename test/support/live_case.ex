@@ -80,8 +80,9 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
-  Waits, up to a second, until the presence tracker has handled the exit of
-  every process it tracked that is gone, and has no lookup running.
+  Waits, up to the configured assert limit, until the presence tracker has
+  handled the exit of every process it tracked that is gone, and has no
+  lookup running.
 
   A LiveView that closes with the test leaves presence, and presence looks
   the user up in the database in a task. Should that task still run when the
@@ -93,7 +94,9 @@ defmodule Brando.LiveCase do
   supervisor, which `live/2` starts them under, before the `on_exit`
   callbacks.
   """
-  def await_presence_idle(deadline \\ System.monotonic_time(:millisecond) + 1_000) do
+  def await_presence_idle(
+        deadline \\ System.monotonic_time(:millisecond) + ExUnit.configuration()[:assert_receive_timeout]
+      ) do
     await_tracker(deadline)
   catch
     # The tracker stopped or restarted under the wait (a test that crashes it
@@ -346,7 +349,7 @@ defmodule Brando.LiveCase do
   seen in the preview's cache instead: `fun` runs with a placeholder there,
   which the render replaces.
   """
-  def assert_preview_renders(key, fun, attempts \\ 40) do
+  def assert_preview_renders(key, fun, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     stale = "<html><body><main>stale</main></body></html>"
     Brando.LivePreview.store_cache(key, stale)
     fun.()

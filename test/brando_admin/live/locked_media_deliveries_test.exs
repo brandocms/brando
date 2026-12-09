@@ -37,9 +37,9 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
   # The first submit asks the browser for the form (`b:submit`), the second saves
   defp save(view) do
     view |> form(@form) |> render_submit(%{"article" => %{"title" => "Saved"}})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit(%{"article" => %{"title" => "Saved"}})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   defp open(conn, article, form), do: live_form(conn, "/admin/articles/update/#{article.id}/#{form}", "article_form")
@@ -236,7 +236,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
         assert Repo.aggregate(Brando.Images.Image, :count) == if(ctx.locked, do: images, else: images + 1)
 
         if ctx.locked do
-          assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "This field is locked"}}, 2_000
+          assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "This field is locked"}}
         else
           refute_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "This field is locked"}}, 300
         end
@@ -396,9 +396,9 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
         assert :cover_id in shipped == not ctx.locked
 
         view |> form(@form) |> render_submit(%{})
-        assert_push_event(view, "b:submit", %{}, 2_000)
+        assert_push_event(view, "b:submit", %{})
         view |> form(@form) |> render_submit(%{})
-        assert_redirect(view, 3_000)
+        assert_redirect(view)
 
         expected = if ctx.locked, do: stored.id, else: other.id
         assert {saved(article).title, saved(article).cover_id} == {"Restored", expected}
@@ -525,7 +525,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       send_form(view, action: :update_entries, field: :items, op: {:delete, "id-#{hd(ctx.rows).id}"})
       complete_drawer_upload(view, "drawer-3", token)
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast"}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
       assert Repo.get(Brando.Videos.Video, video_id)
       assert form_row_clips(view) == [nil]
     end
@@ -622,7 +622,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
 
       copy_after_switch(view, cover_drawer(stored), portrait_drawer(portrait))
 
-      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "This field is locked"}}, 2_000
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "This field is locked"}}
       assert Repo.aggregate(Brando.Images.Image, :count) == images
       assert Ecto.Changeset.get_field(form_assigns(view).form.source, :cover_id) == stored.id
     end
@@ -957,7 +957,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
     end
   end
 
-  defp await(fun, tries \\ 40) do
+  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     cond do
       fun.() -> :ok
       tries == 0 -> flunk("timed out")

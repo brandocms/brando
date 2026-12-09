@@ -27,7 +27,7 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
 
   defp save(view) do
     view |> form("##{@form}_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("##{@form}_form") |> render_submit()
   end
 
@@ -102,7 +102,7 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
     assert has_element?(view, ".frontend-edit-status-dot.is-dirty")
 
     save(view)
-    assert_push_event(view, "b:frontend-edit", %{type: "saved"}, 3_000)
+    assert_push_event(view, "b:frontend-edit", %{type: "saved"})
     assert has_element?(view, ~s(.frontend-edit-status .lucide-circle-check))
     refute has_element?(view, "[data-testid=frontend-edit-stale]")
 
@@ -235,9 +235,9 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
       assert printed == %{"E" => "Fish &amp; chips"}
 
       view |> form("##{@form}_form", %{"page" => %{"title" => "Fish & chips"}}) |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("##{@form}_form", %{"page" => %{"title" => "Fish & chips"}}) |> render_submit()
-      assert_push_event(view, "b:frontend-edit", %{type: "saved"}, 3_000)
+      assert_push_event(view, "b:frontend-edit", %{type: "saved"})
 
       saved = Repo.get!(Page, page.id)
       assert saved.title == "Fish & chips"
@@ -262,9 +262,9 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
       {view, _html} = field_editor(conn, page)
 
       view |> form("##{@form}_form", %{"page" => %{"title" => "Valid"}}) |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("##{@form}_form", %{"page" => %{"title" => "Valid"}}) |> render_submit()
-      assert_push_event(view, "b:frontend-edit", %{type: "save_failed"}, 3_000)
+      assert_push_event(view, "b:frontend-edit", %{type: "save_failed"})
       assert has_element?(view, "[data-testid=frontend-edit-invalid] a[href='/admin/pages/update/#{page.id}']")
     end
 

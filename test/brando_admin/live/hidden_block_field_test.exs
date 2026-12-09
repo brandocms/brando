@@ -72,9 +72,9 @@ defmodule BrandoAdmin.HiddenBlockFieldTest do
     await_selector(view, "#{@wrapper}[hidden]")
 
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     {:ok, saved} = SyncTest.get_article(%{matches: %{id: article.id}, preload: Brando.Blueprint.preloads_for(Article)})
     assert [%{block: %{refs: [%{data: %{data: %{text: "Kept"}}}]}}] = saved.entry_blocks

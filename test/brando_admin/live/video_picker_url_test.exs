@@ -130,7 +130,7 @@ defmodule BrandoAdmin.VideoPickerURLTest do
     view = paste_url(conn, user)
 
     # The provider has not answered, yet the editor renders.
-    assert_receive {:oembed_waiting, provider}, 1000
+    assert_receive {:oembed_waiting, provider}
     assert render(view) =~ "Creating..."
     assert has_element?(view, ".video-picker-analyzing:not(.hidden)")
     assert Brando.Repo.aggregate(Video, :count) == 0
@@ -155,7 +155,7 @@ defmodule BrandoAdmin.VideoPickerURLTest do
     end)
 
     view = paste_url(conn, user)
-    assert_receive {:oembed_waiting, provider}, 1000
+    assert_receive {:oembed_waiting, provider}
 
     open_picker(view, "#other-video-field")
     refute render(view) =~ "Creating..."

@@ -124,6 +124,6 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     view |> element("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 end

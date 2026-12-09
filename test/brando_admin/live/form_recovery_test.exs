@@ -132,14 +132,14 @@ defmodule BrandoAdmin.FormRecoveryTest do
         # window also reports `:killed`, so the assertion below would pass with
         # the child entirely uninvolved.
         Process.exit(child.pid, :child_died)
-        assert_receive {:DOWN, ^child_ref, :process, _, :child_died}, 1_000
+        assert_receive {:DOWN, ^child_ref, :process, _, :child_died}
 
-        # The same window `await_proxy_exit/1` allows.
+        # As long as an `assert_receive` waits.
         outcome =
           receive do
             {:DOWN, ^proxy_ref, :process, ^proxy_pid, reason} -> {:proxy_stopped, reason}
           after
-            500 -> :proxy_survived
+            ExUnit.configuration()[:assert_receive_timeout] -> :proxy_survived
           end
 
         # RED, measured both ways: killing the root instead of the child yields

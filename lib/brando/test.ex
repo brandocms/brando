@@ -73,7 +73,8 @@ defmodule Brando.Test do
   defdelegate add_block(view, schema, module, opts \\ []), to: Forms
   defdelegate save_form(view, schema, attrs \\ %{}, opts \\ []), to: Forms
   defdelegate form_errors(view_or_html, schema), to: Forms
-  defdelegate await_selector(view, selector, timeout \\ 2_000), to: Forms
+
+  defdelegate await_selector(view, selector, timeout \\ Forms.wait_limit()), to: Forms
 
   @doc """
   Mount the admin form for an entry (its update form) or a schema (its

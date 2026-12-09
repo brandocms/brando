@@ -109,9 +109,9 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
 
   defp save(view, params) do
     view |> form(@form) |> render_submit(%{"article" => params})
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit(%{"article" => params})
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   # A revision whose snapshot holds other values than the entry, as one

@@ -357,7 +357,7 @@ defmodule Brando.Images.ImageMaintenanceTest do
         watch()
       end)
 
-      assert_receive {:work, "image-sizes", :failed, %Work{} = work}, 1000
+      assert_receive {:work, "image-sizes", :failed, %Work{} = work}
       assert %Work{total: 2, done: 2, failed: 1, failed_items: [broken_id]} = work
       assert broken_id == broken.id
       assert Repo.get!(Image, ok.id).status == :processed

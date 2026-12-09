@@ -351,7 +351,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
     send(c.a.pid, {:asset_ready, %{"kind" => "entry_field", "field" => "meta_image"}, image})
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: message}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: message}}
     assert message =~ "library"
     settle(c.a)
     refute Ecto.Changeset.get_field(form_assigns(c.a).form.source, :meta_image_id) == image.id

@@ -189,7 +189,7 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
     assert group =~ module_group
   end
 
-  defp assert_eventually(fun, tries \\ 50) do
+  defp assert_eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
     cond do
       fun.() ->
         :ok

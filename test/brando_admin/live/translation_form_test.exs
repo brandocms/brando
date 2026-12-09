@@ -113,9 +113,9 @@ defmodule BrandoAdmin.TranslationFormTest do
     # The first submit collects the block fields; the Submit hook then submits
     # again (`b:submit`), which saves and returns to the listing.
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
   end
 
   test "a translation opens with its pending version in the form and lists the work", %{conn: conn} = c do
@@ -294,15 +294,15 @@ defmodule BrandoAdmin.TranslationFormTest do
     {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
 
     view |> element("button", "Save and continue editing") |> render_click()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#article_form_form") |> render_submit()
 
-    await_selector(view, ".translation-notice", 3_000)
+    await_selector(view, ".translation-notice")
     assert load(c.target.id).year == 2024
     # The newer version is back in the form, unsaved.
-    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    await_selector(view, "input[name='article[year]'][value='2030']")
   end
 
   test "a structural change without text work is shown too", %{conn: conn} = c do
@@ -338,7 +338,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, ".translation-panel.is-target")
 
       view |> form("#article_form_form", %{"article" => %{"year" => "1999"}}) |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form", %{"article" => %{"year" => "1999"}}) |> render_submit()
       render(view)
 
@@ -350,9 +350,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, ".translation-panel.is-target")
 
       view |> form("#article_form_form", %{"article" => %{"title" => "Title"}}) |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form", %{"article" => %{"title" => "Title"}}) |> render_submit()
-      assert_redirect(view, 3_000)
+      assert_redirect(view)
 
       assert load(c.target.id).title == "Title"
     end
@@ -363,9 +363,9 @@ defmodule BrandoAdmin.TranslationFormTest do
   describe "a form without block fields" do
     defp save_without_blocks(view, params) do
       view |> form("#article_form_form", params) |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form", params) |> render_submit()
-      assert_redirect(view, 3_000)
+      assert_redirect(view)
     end
 
     test "a translation saves", %{conn: conn} = c do
@@ -481,9 +481,9 @@ defmodule BrandoAdmin.TranslationFormTest do
   describe "synchronization controls" do
     defp minor_save(view) do
       view |> element("button", "Save minor text corrections") |> render_click()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
       render(view)
     end
@@ -786,17 +786,17 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       # The save writes the version the form opened with, then takes the new one.
       view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       second = Translations.get_pending_version(Article, c.target.id)
 
       view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
 
       Brando.EditSessionEditors.await(fn -> Repo.get!(PendingVersion, second.id).status == :applied end)
@@ -1289,9 +1289,9 @@ defmodule BrandoAdmin.TranslationFormTest do
     # leaves pending.
     def save_and_stay(view) do
       view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#article_form_form") |> render_submit()
     end
 
@@ -1338,7 +1338,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       Brando.EditSessionEditors.await(fn -> Brando.EditSessionEditors.shows_saved?(view, uid) end)
 
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       saved = load(c.target.id)
       assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
     end
@@ -1402,7 +1402,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       assert held_version(view) == to_string(third.id)
 
@@ -1431,7 +1431,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       saved_at = load(c.target.id).updated_at
 
@@ -1440,9 +1440,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert held_version(other) == to_string(first.id)
 
       other |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(other, "b:submit", %{}, 2_000)
+      assert_push_event(other, "b:submit", %{})
       other |> form("#article_form_form") |> render_submit()
-      assert_push_event(other, "b:alert", %{type: "error"}, 2_000)
+      assert_push_event(other, "b:alert", %{type: "error"})
       refute_push_event(other, "b:submit", %{}, 200)
       assert load(c.target.id).updated_at == saved_at
 
@@ -1508,7 +1508,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       type_quote(view, 1, "Two by view")
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
       assert shown_quotes(other) == ["One by other", "To"]
@@ -1544,12 +1544,12 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       await_selector(other, "#translation-panel [data-translation-behind]")
 
       change_year(c, 2031)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2031']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2031']")
       fifth = Translations.get_pending_version(Article, c.target.id)
       render(other)
       assert behind?(other)
@@ -1572,12 +1572,12 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
-      await_selector(other, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
+      await_selector(other, "input[name='article[year]'][value='2030']")
 
       change_year(c, 2031)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2031']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2031']")
       fifth = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "input[name='translation_review[version_id]'][value='#{fifth.id}']")
       assert shown_year(other) == "2031"
@@ -1602,7 +1602,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
 
@@ -1656,7 +1656,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
 
@@ -1712,7 +1712,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
       assert held_version(other) == to_string(first.id)
@@ -1735,7 +1735,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       await_selector(other, "#translation-panel [data-translation-behind]")
 
       type_field(other, "subtitle", "Typed before the pause")
@@ -1778,7 +1778,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       set_text(join.block, "Endret avsnitt")
       change_year(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       assert Enum.any?(third.work_items, &(&1.path == item.path and &1.source_digest != item.source_digest))
 
@@ -1797,7 +1797,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       assert Enum.any?(third.work_items, &(&1.path == item.path and &1.source_digest == item.source_digest))
 
@@ -1830,7 +1830,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       await_selector(other, "#translation-panel [data-translation-behind]")
       refute has_element?(other, "#translation-panel [data-testid=translation-load-version]")
 
@@ -1851,21 +1851,21 @@ defmodule BrandoAdmin.TranslationFormTest do
       type_title(other, "Typed title")
 
       other |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(other, "b:submit", %{}, 2_000)
+      assert_push_event(other, "b:submit", %{})
       other |> form("#article_form_form") |> render_submit()
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       await_selector(other, "#translation-panel [data-translation-behind]")
       refute has_element?(other, "#translation-panel [data-testid=translation-load-version]")
       other |> with_target(cid_of(other, "#article_form-el")) |> render_click("load_session_version", %{})
       assert held_version(other) == to_string(first.id)
       assert shown_title(other) == "Typed title"
 
-      assert_push_event(other, "b:submit", %{}, 2_000)
+      assert_push_event(other, "b:submit", %{})
       other |> form("#article_form_form") |> render_submit()
-      assert_push_event(other, "b:alert", %{type: "error"}, 2_000)
+      assert_push_event(other, "b:alert", %{type: "error"})
       assert has_element?(other, "#translation-panel [data-testid=translation-load-version]")
     end
 
@@ -1882,7 +1882,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
 
@@ -1911,7 +1911,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       render(other)
 
       refute behind?(other) or caught_up?(other)
@@ -1948,7 +1948,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       change_year(c, 2024)
       save_and_stay(view)
 
-      await_selector(view, "input[name='article[year]'][value='2024']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2024']")
       structure = Translations.get_pending_version(Article, target.id)
       # the version's new block, in the block field
       await(fn -> length(Regex.scan(~r/<form[^>]*id="entry_block_form-/, render(view))) == 2 end)
@@ -2042,7 +2042,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       change_source_again(c, 2030)
       save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
       target = load(c.target.id)
@@ -2114,7 +2114,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       save_and_stay(view)
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "article_form")
 
-      await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+      await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       refute third.id == first.id
       assert second.id && held_version(view) == to_string(third.id)
@@ -2152,7 +2152,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       view |> element("button", "Save and continue editing") |> render_click()
       view |> form("#form_form_form") |> render_submit()
 
-      await_selector(view, "input[name='form[retention_days]'][value='90']", 3_000)
+      await_selector(view, "input[name='form[retention_days]'][value='90']")
       second = Translations.get_pending_version(Brando.Forms.Form, target.id)
       await_selector(view, "input[name='translation_review[version_id]'][value='#{second.id}']")
       refute waiting?(view)
@@ -2227,7 +2227,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     log =
       ExUnit.CaptureLog.capture_log([level: :warning], fn ->
         view |> form("#article_form_form") |> render_submit(params)
-        assert_push_event(view, "b:submit", %{}, 2_000)
+        assert_push_event(view, "b:submit", %{})
         view |> form("#article_form_form") |> render_submit(params)
         render(view)
       end)
@@ -2252,9 +2252,9 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     {view, _html} = live_form(conn, "/admin/pages/update/#{target.id}")
     await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
     view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 2_000)
+    assert_push_event(view, "b:submit", %{})
     view |> form("#page_form_form", %{"page" => %{"title" => "About us"}}) |> render_submit()
-    assert_redirect(view, 3_000)
+    assert_redirect(view)
 
     {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: target.id}, with_deleted: true})
     assert {saved.title, saved.deleted_at != nil} == {"About us", true}
@@ -2281,9 +2281,9 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
       {view, _html} = live_form(conn, "/admin/pages/update/#{id}")
       await_selector(view, "input[name='translation_review[version_id]']")
       view |> form("#page_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 2_000)
+      assert_push_event(view, "b:submit", %{})
       view |> form("#page_form_form") |> render_submit()
-      assert_redirect(view, 3_000)
+      assert_redirect(view)
 
       {:ok, saved} = Brando.Pages.get_page(%{matches: %{id: id}, with_deleted: true})
       saved
@@ -2340,7 +2340,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     assert waiting?(view)
 
     save_and_stay(view)
-    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    await_selector(view, "input[name='article[year]'][value='2030']")
     saved = load(c.target.id)
     assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
     stop_session(c)
@@ -2365,16 +2365,16 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
 
     change_source_again(c, 2030)
     save_and_stay(view)
-    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    await_selector(view, "input[name='article[year]'][value='2030']")
     await_selector(other, "#translation-panel [data-translation-behind]")
 
     Brando.endpoint().subscribe("user:#{other_user.id}")
     other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
-    render_async(other, 1_000)
+    render_async(other)
     refute has_element?(other, "#translation-panel [data-ai-status]")
     refute has_element?(other, "#translation-panel [data-ai='filled']")
     # it says to load the newer changes, not to save first: the save is refused
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: told}}, 2_000
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: told}}
     refute told == Gettext.gettext(Brando.Gettext, "The source changed. Save the translation, then translate with AI.")
 
     load_session_version(other)
@@ -2383,7 +2383,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
 
     other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()
     render_async(other, 5_000)
-    await_selector(other, "#translation-panel [data-ai='filled']", 3_000)
+    await_selector(other, "#translation-panel [data-ai='filled']")
     save(other)
   end
 
@@ -2442,7 +2442,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     save_and_stay(view)
 
     # the save wrote the version the form held, then the form loads the newer one
-    await_selector(view, "input[name='article[year]'][value='2030']", 3_000)
+    await_selector(view, "input[name='article[year]'][value='2030']")
     saved = load(c.target.id)
     assert {saved.year, saved.title, hd(texts(saved))} == {2024, "Typed title", "Typed paragraph"}
     refute waiting?(view)
@@ -2492,7 +2492,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
     monitor = Process.monitor(session)
     kill_live(view)
-    assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
+    assert_receive {:DOWN, ^monitor, :process, _, _}
 
     view = open(conn, c.target.id)
 
