@@ -88,7 +88,17 @@ defmodule Brando.ConnCase do
   def start_sandbox(tags) do
     owner = Sandbox.start_owner!(BrandoIntegration.Repo, shared: not tags[:async])
     key = rem(System.unique_integer([:positive]), 2_147_483_647)
-    BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
+
+    # Until the caller registers `on_exit`, nothing else stops the owner: an
+    # unlinked process that, when shared, serves every process
+    try do
+      BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
+    catch
+      kind, reason ->
+        release_owner(owner, tags)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    end
+
     {owner, key}
   end
 
@@ -103,10 +113,7 @@ defmodule Brando.ConnCase do
   """
   @spec stop_sandbox({pid(), pos_integer()}, map() | keyword()) :: :ok
   def stop_sandbox({owner, key}, tags) do
-    Sandbox.stop_owner(owner)
-    # Until the manager leaves shared mode it can route the next test's tasks
-    # to the stopped owner
-    unless tags[:async], do: Sandbox.mode(BrandoIntegration.Repo, :manual)
+    release_owner(owner, tags)
 
     {:ok, _} =
       Sandbox.unboxed_run(BrandoIntegration.Repo, fn ->
@@ -116,6 +123,19 @@ defmodule Brando.ConnCase do
       end)
 
     :ok
+  end
+
+  # The owner may be gone already: it crashed, or the test stopped it
+  defp release_owner(owner, tags) do
+    try do
+      Sandbox.stop_owner(owner)
+    catch
+      :exit, {:noproc, _call} -> :ok
+    end
+
+    # Until the manager leaves shared mode it can route the next test's tasks
+    # to the stopped owner
+    unless tags[:async], do: Sandbox.mode(BrandoIntegration.Repo, :manual)
   end
 
   defp await_presence_since(clock) do
