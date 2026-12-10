@@ -23,6 +23,15 @@ use (`BRANDO_TEST_DATABASE_URL`, and whether to prefix commands with
    connections besides (24 with the default pool of 10), nor more than the
    test files it runs. It says on stderr which number it chose and why. A number chooses another:
    `scripts/test-partitions 2`.
+
+   Partitions share one PostgreSQL server, and its lock table. A test that
+   drops tenant schemas takes some 2,600 locks per schema, and a sandbox
+   transaction holds its locks until the test ends, so two partitions doing
+   that at once can fail with `out of shared memory` and the hint to
+   increase `max_locks_per_transaction`. CI runs with 256 (the default is
+   64). On your own server, set `max_locks_per_transaction = 256` in
+   `postgresql.conf` (or `ALTER SYSTEM SET max_locks_per_transaction = 256`)
+   and restart it, or run fewer partitions.
 2. **The gated suites, when your change needs them.** The installer and
    generator tests (`test/mix`) and the upgrade-replay tests
    (`test/brando/migrations`) take about two fifths of the suite's time and
