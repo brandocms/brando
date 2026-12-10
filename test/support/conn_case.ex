@@ -50,14 +50,8 @@ defmodule Brando.ConnCase do
     unless tags[:async], do: Brando.Test.Support.preserve_tenant_query_cache()
     unless tags[:async], do: Brando.Test.PresenceSandbox.release()
     own_cache(tags)
-    pid = Sandbox.start_owner!(BrandoIntegration.Repo, shared: not tags[:async])
-
-    on_exit(fn ->
-      Sandbox.stop_owner(pid)
-      # The owner exits before its proxy finishes rolling back. Until the
-      # manager leaves shared mode it can route the next test's tasks there.
-      unless tags[:async], do: Sandbox.mode(BrandoIntegration.Repo, :manual)
-    end)
+    sandbox = start_sandbox(tags)
+    on_exit(fn -> stop_sandbox(sandbox, tags) end)
 
     # A synchronous test shares its sandbox with the presence tracker. When the
     # test joined presence, its leave is recorded (`last_seen`) after the test
@@ -81,6 +75,65 @@ defmodule Brando.ConnCase do
     :ok = Brando.Test.ScopedEnv.own_cache()
     on_exit(fn -> Brando.Test.ScopedEnv.release_cache(owner) end)
     unless tags[:async], do: Brando.Test.Support.put_test_env(:test_cache_owner, owner)
+  end
+
+  # The advisory lock class of the sandboxes' rollback locks
+  @rollback_lock 1_970_000_001
+
+  @doc """
+  Starts the test's sandbox owner and takes, in its transaction, a lock of
+  its own that `stop_sandbox/2` waits for.
+  """
+  @spec start_sandbox(map() | keyword()) :: {pid(), pos_integer()}
+  def start_sandbox(tags) do
+    owner = Sandbox.start_owner!(BrandoIntegration.Repo, shared: not tags[:async])
+    key = rem(System.unique_integer([:positive]), 2_147_483_647)
+
+    # Until the caller registers `on_exit`, nothing else stops the owner: an
+    # unlinked process that, when shared, serves every process
+    try do
+      BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
+    catch
+      kind, reason ->
+        release_owner(owner, tags)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    end
+
+    {owner, key}
+  end
+
+  @doc """
+  Stops the sandbox owner and returns once its transaction is rolled back.
+
+  The owner exits before its proxy rolls back, and the rollback of a large
+  sandbox (a site's tenant schemas) outlasts the test: the locks it took, the
+  host lock of a test that bound a domain included, were still held when
+  the next synchronous module started. The rollback releases them all at
+  once, the sandbox's own lock with them.
+  """
+  @spec stop_sandbox({pid(), pos_integer()}, map() | keyword()) :: :ok
+  def stop_sandbox({owner, key}, tags) do
+    release_owner(owner, tags)
+
+    # The statement's own transaction takes the lock and releases it
+    Sandbox.unboxed_run(BrandoIntegration.Repo, fn ->
+      BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
+    end)
+
+    :ok
+  end
+
+  # The owner may be gone already: it crashed, or the test stopped it
+  defp release_owner(owner, tags) do
+    try do
+      Sandbox.stop_owner(owner)
+    catch
+      :exit, {:noproc, _call} -> :ok
+    end
+
+    # Until the manager leaves shared mode it can route the next test's tasks
+    # to the stopped owner
+    unless tags[:async], do: Sandbox.mode(BrandoIntegration.Repo, :manual)
   end
 
   defp await_presence_since(clock) do

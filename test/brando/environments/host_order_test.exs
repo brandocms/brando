@@ -319,7 +319,8 @@ defmodule Brando.Environments.HostOrderTest do
     end)
   end
 
-  # Until a connection waits for a row another holds
+  # Until a connection to this database waits for a row another holds: pg_locks
+  # lists the waits of every database, and a transaction id names none
   defp wait_for_row_waiter(attempts \\ 500)
   defp wait_for_row_waiter(0), do: flunk("nothing waited for the row")
 
@@ -327,7 +328,12 @@ defmodule Brando.Environments.HostOrderTest do
     waiting =
       Sandbox.unboxed_run(Repo, fn ->
         Repo.one(
-          from(l in "pg_locks", where: l.locktype in ["transactionid", "tuple"] and not l.granted, select: count())
+          from(l in "pg_locks",
+            where:
+              l.locktype in ["transactionid", "tuple"] and not l.granted and
+                fragment("? IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())", l.pid),
+            select: count()
+          )
         )
       end)
 
