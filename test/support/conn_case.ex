@@ -115,12 +115,10 @@ defmodule Brando.ConnCase do
   def stop_sandbox({owner, key}, tags) do
     release_owner(owner, tags)
 
-    {:ok, _} =
-      Sandbox.unboxed_run(BrandoIntegration.Repo, fn ->
-        BrandoIntegration.Repo.transaction(fn ->
-          BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
-        end)
-      end)
+    # The statement's own transaction takes the lock and releases it
+    Sandbox.unboxed_run(BrandoIntegration.Repo, fn ->
+      BrandoIntegration.Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@rollback_lock, key])
+    end)
 
     :ok
   end

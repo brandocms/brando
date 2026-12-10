@@ -113,10 +113,10 @@ defmodule Brando.ConnCaseTest do
   defp session do
     test = self()
 
-    spawn_link(fn ->
-      Sandbox.unboxed_run(Repo, fn -> Repo.transaction(fn -> serve(test) end) end)
-    end)
+    spawn_link(fn -> Sandbox.unboxed_run(Repo, fn -> serve_in_transaction(test) end) end)
   end
+
+  defp serve_in_transaction(test), do: Repo.transaction(fn -> serve(test) end)
 
   defp serve(test) do
     receive do
