@@ -67,7 +67,7 @@ defmodule Brando.SSG.PublishingConcurrencyTest do
         tasks =
           Brando.Tenant.Lock.with(lock, fn ->
             tasks = [publish.(), publish.()]
-            await_waiters(2)
+            await_waiters(lock, 2)
             send(test, :released)
             tasks
           end)
@@ -82,9 +82,18 @@ defmodule Brando.SSG.PublishingConcurrencyTest do
     assert [_one] = Builds.list_builds(c.site)
   end
 
-  defp await_waiters(count, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
+  # Until `count` connections to this database wait for the advisory lock
+  # `key`: other tests' locks, on this server, wait too
+  defp await_waiters(key, count, attempts \\ div(ExUnit.configuration()[:assert_receive_timeout], 10)) do
     waiting =
-      from(lock in "pg_locks", where: lock.locktype == "advisory" and not lock.granted, select: count())
+      from(lock in "pg_locks",
+        where:
+          lock.locktype == "advisory" and not lock.granted and lock.objsubid == 1 and
+            lock.database == fragment("(SELECT oid FROM pg_database WHERE datname = current_database())") and
+            fragment("(?::bigint << 32) | ?::bigint", lock.classid, lock.objid) ==
+              fragment("hashtextextended(?, 0)", ^key),
+        select: count()
+      )
       |> Brando.Repo.repo().one(prefix: "pg_catalog")
 
     cond do
@@ -96,7 +105,7 @@ defmodule Brando.SSG.PublishingConcurrencyTest do
 
       true ->
         Process.sleep(10)
-        await_waiters(count, attempts - 1)
+        await_waiters(key, count, attempts - 1)
     end
   end
 end
