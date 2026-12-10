@@ -130,7 +130,7 @@ defmodule Brando.Videos.ProviderLibraryTest do
       put_test_env(Mux, access_token_id: "id", access_token_secret: "secret", req_options: [plug: {Req.Test, Mux}])
 
       asset = %{
-        "id" => "asset-1",
+        "id" => "asset-library-1",
         "status" => "ready",
         "duration" => 12.5,
         "aspect_ratio" => "16:9",
@@ -147,14 +147,14 @@ defmodule Brando.Videos.ProviderLibraryTest do
       end)
 
       assert {:ok, %{items: [item], next: nil}} = ProviderLibrary.list(:mux)
-      assert %{remote_id: "asset-1", title: "Launch film", width: 1920, playable?: true} = item
+      assert %{remote_id: "asset-library-1", title: "Launch film", width: 1920, playable?: true} = item
       assert item.created_at == "2026-01-01T00:00:00Z"
 
       # Asked once for the upload the asset came from, which may be the
       # library's already, and once to add it.
       Req.Test.expect(Mux, 2, &Req.Test.json(&1, %{"data" => asset}))
 
-      assert {:ok, video} = ProviderLibrary.import(:mux, "asset-1", user)
+      assert {:ok, video} = ProviderLibrary.import(:mux, "asset-library-1", user)
       assert {video.type, video.status, video.title} == {:mux, :ready, "Launch film"}
       assert get_in(video.meta, ["mux", "playback_id"]) == "pb-1"
     end
