@@ -10,8 +10,9 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   The report is not an edit: the block's state in the edit session stays as
   it was, so nothing is marked changed, shipped or saved.
   """
-  # Not async: creates modules (ProposalFixtures), broadcast on "brando:modules"
-  use Brando.LiveCase, async: false
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
 
@@ -201,7 +202,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
         ]
       )
 
-    page = Factory.insert(:page, creator: user, title: "Films", uri: "films")
+    page = Factory.insert(:page, creator: user, title: "Films", uri: "films-#{System.unique_integer([:positive])}")
     ref_uid = Brando.Utils.generate_uid()
     block_uid = Brando.Utils.generate_uid()
 

@@ -1,9 +1,10 @@
 defmodule BrandoAdmin.AssistantAppliedLiveTest do
   # An applied or undone proposal shows what was applied: its changes against
   # the entries as they were before, not once more on top of the result.
-  # Not async: ProposalFixtures creates modules, which broadcast on
-  # "brando:modules"
-  use Brando.LiveCase, async: false
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
   alias Brando.AI.Agent
   alias Brando.Content.Proposals
   alias Brando.Content.Transfer.Catalog
@@ -235,7 +236,14 @@ defmodule BrandoAdmin.AssistantAppliedLiveTest do
 
   describe "the card's address" do
     setup c do
-      draft = Brando.Factory.insert(:page, creator: c.user, title: "Draft", uri: "draft", status: :draft)
+      draft =
+        Brando.Factory.insert(:page,
+          creator: c.user,
+          title: "Draft",
+          uri: "draft-#{System.unique_integer([:positive])}",
+          status: :draft
+        )
+
       norsk = Brando.Factory.insert(:page, creator: c.user, title: "Norsk", uri: "norsk", language: :no)
 
       ops =
@@ -280,7 +288,11 @@ defmodule BrandoAdmin.AssistantAppliedLiveTest do
 
       apply!(view)
 
-      assert has_element?(view, card(c.draft) <> ~s( a.assistant-address[href="#{Brando.Utils.hostname()}/en/draft"]))
+      assert has_element?(
+               view,
+               card(c.draft) <> ~s( a.assistant-address[href="#{Brando.Utils.hostname()}/en/#{c.draft.uri}"])
+             )
+
       refute has_element?(view, card(c.draft) <> " .assistant-draft")
     end
   end

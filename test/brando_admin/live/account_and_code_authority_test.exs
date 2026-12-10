@@ -3,7 +3,10 @@ defmodule BrandoAdmin.AccountAndCodeAuthorityTest do
   # non-superuser may not take over, disable or delete a superuser, an admin
   # may not grant :superuser, and only superusers write module and container
   # code, which the server compiles and evaluates.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: a test runs the groups migration, which takes the
+  # authorization lock (`Brando.Authorization.Groups.lock!/0`), held until the
+  # test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
   import Swoosh.TestAssertions

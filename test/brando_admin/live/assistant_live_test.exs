@@ -1,7 +1,5 @@
 defmodule BrandoAdmin.AssistantLiveTest do
-  # Not async: sets :release_static_path for the node; ProposalFixtures
-  # creates modules, which broadcast on "brando:modules"; tests run the groups
-  # migration, which broadcasts on "brando:authorization"
+  # Not async: sets :release_static_path for the node.
   use Brando.LiveCase, async: false
   use Brando.Test
   import Ecto.Query, only: [from: 2]

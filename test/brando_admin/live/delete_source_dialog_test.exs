@@ -1,9 +1,14 @@
 defmodule BrandoAdmin.DeleteSourceDialogTest do
-  # Delete on the source of synchronized translations (#3926): the dialog
-  # lists them and asks whether they go with it or stay, and the listing
-  # deletes as it was told, against the group as the dialog showed it. A
-  # refusal shows the error toast. Not async: tests run the groups migration, which broadcasts on "brando:authorization".
-  use Brando.LiveCase, async: false
+  # Delete on the source of synchronized translations (#3926): the dialog lists
+  # them and asks whether they go with it or stay, and the listing deletes as it
+  # was told, against the group as the dialog showed it. A refusal shows the
+  # error toast.
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, unique rows
+  # another test inserting the same one waits on, and a test runs the groups
+  # migration, which takes the authorization lock
+  # (`Brando.Authorization.Groups.lock!/0`); both are held until the test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

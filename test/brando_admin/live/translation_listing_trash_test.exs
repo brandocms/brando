@@ -5,8 +5,12 @@ defmodule BrandoAdmin.TranslationListingTrashTest do
   # form's translation panel ask first, and the confirmed event deletes the
   # version in the trash for good and creates the new one (#3762). Cancelling
   # the dialog sends nothing; the E2E spec covers it.
-  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization".
-  use Brando.LiveCase, async: false
+  #
+  # Grouped, one at a time: it inserts pages with fixed URIs, unique rows
+  # another test inserting the same one waits on, and a test runs the groups
+  # migration, which takes the authorization lock
+  # (`Brando.Authorization.Groups.lock!/0`); both are held until the test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import ExUnit.CaptureLog
 

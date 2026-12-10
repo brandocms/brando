@@ -1,8 +1,9 @@
 defmodule Brando.FrontendEditTest do
-  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
-  use ExUnit.Case, async: false
-
-  use Brando.ConnCase
+  # Grouped, one at a time: it inserts pages with fixed URIs, unique rows
+  # another test inserting the same one waits on, and a test runs the groups
+  # migration, which takes the authorization lock
+  # (`Brando.Authorization.Groups.lock!/0`); both are held until the test ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Brando.FrontendEditFixtures
   import Phoenix.LiveViewTest, only: [render_component: 2]

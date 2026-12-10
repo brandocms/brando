@@ -1,6 +1,5 @@
 defmodule BrandoAdmin.CommandPaletteTest do
-  # Not async: runs the groups migration and writes groups, which broadcast on
-  # "brando:authorization"
+  # Not async: tests create a schema and tables with fixed names (DDL).
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -1346,8 +1346,9 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 end
 
 defmodule BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest do
-  # Not async: it creates a module, which broadcasts on "brando:modules"
-  use Brando.LiveCase, async: false
+  # Grouped, one at a time: it inserts pages with fixed URIs, a unique row
+  # another test inserting the same one waits on until this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
   import BrandoAdmin.EntrySavedElsewhereTest, only: [params: 2, save_and_stay: 3, type: 4]

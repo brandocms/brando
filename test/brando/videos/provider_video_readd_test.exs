@@ -1,10 +1,12 @@
 defmodule Brando.Videos.ProviderVideoReaddTest do
   # #3436: a video deleted in Brando and added again from the provider's
-  # library, in the same environment, before the deleted record is purged.
-  # The purge must not delete at the provider the video the added record plays.
-  # Not async: runs the authorization groups migration and creates groups,
-  # broadcast on "brando:authorization"
-  use Brando.ConnCase, async: false
+  # library, in the same environment, before the deleted record is purged. The
+  # purge must not delete at the provider the video the added record plays.
+  #
+  # Grouped, one at a time: a test runs the groups migration, which takes the
+  # authorization lock (`Brando.Authorization.Groups.lock!/0`), held until the
+  # test ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
