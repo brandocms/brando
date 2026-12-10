@@ -9,6 +9,9 @@ defmodule Brando.Test.SourceFiles do
   waits for a time slice: one module's few thousand of them took a test past
   its 60 s (#4221). They share this one read instead.
 
+  The read runs in a module's `setup_all` (`load/1`), which ExUnit's 60 s per
+  test does not cover: the tests then scan what is in memory.
+
   The read lasts as long as the VM. A later round of `--repeat-until-failure`
   scans what the first round read, as it runs the code the first round
   compiled.
@@ -36,14 +39,26 @@ defmodule Brando.Test.SourceFiles do
         do: {path, contents}
   end
 
+  @doc """
+  Reads the files unless an earlier module of this run has, and waits for a
+  read in progress, for a scanning module's
+  `setup_all {Brando.Test.SourceFiles, :load}`. If the reading module dies, the
+  lock goes with it and the next one waiting reads.
+  """
+  @spec load(map()) :: :ok
+  def load(_context) do
+    snapshot()
+    :ok
+  end
+
   defp snapshot do
     with nil <- :persistent_term.get(__MODULE__, nil) do
       # One module reads, those that ask meanwhile wait for its read
-      :global.trans({__MODULE__, self()}, fn -> :persistent_term.get(__MODULE__, nil) || read() end, [node()])
+      :global.trans({__MODULE__, self()}, fn -> :persistent_term.get(__MODULE__, nil) || read_files() end, [node()])
     end
   end
 
-  defp read do
+  defp read_files do
     files =
       for root <- @roots,
           path <-

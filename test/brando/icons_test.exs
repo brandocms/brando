@@ -5,6 +5,8 @@ defmodule Brando.IconsTest do
 
   alias Brando.Icons
 
+  setup_all {Brando.Test.SourceFiles, :load}
+
   doctest Brando.Icons
 
   describe "resolve/1" do

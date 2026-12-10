@@ -25,6 +25,8 @@ defmodule Brando.AgentDocsTest do
   # if the code moved.
   use ExUnit.Case, async: true
 
+  setup_all {Brando.Test.SourceFiles, :load}
+
   @root Path.expand("../..", __DIR__)
 
   @docs ["AGENTS.md", "CODING_STANDARDS.md", "TRANSLATIONS.md", "RELEASE.md", "changelog.d/README.md"]

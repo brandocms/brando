@@ -9,6 +9,8 @@ defmodule Brando.TenantSharedTablesTest do
 
   alias Brando.Tenant.SharedTables
 
+  setup_all {Brando.Test.SourceFiles, :load}
+
   # `create table(:name, ..., prefix: "public")`, over several lines too
   @create_public ~r/create(?:_if_not_exists)?\s+table\(\s*:?"?(\w+)"?\s*,[^)]*?prefix:\s*"public"/s
 
