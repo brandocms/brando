@@ -56,6 +56,11 @@ defmodule BrandoAdmin.SuperuserChecksTest do
   defp locked?(view, field),
     do: has_element?(view, "#{@form} [data-locked='true'] [name='article[#{field}]']")
 
+  defp view_check? do
+    {:current_stacktrace, stacktrace} = Process.info(self(), :current_stacktrace)
+    Enum.any?(stacktrace, &match?({BrandoAdmin.Authorization, :check, 1, _}, &1))
+  end
+
   defp field_action?(view), do: has_element?(view, "button[phx-click='run_field_action'][phx-value-field='subtitle']")
 
   defp subtitle(view), do: view |> render() |> form_params(@form) |> get_in(["article", "subtitle"])
@@ -176,14 +181,18 @@ defmodule BrandoAdmin.SuperuserChecksTest do
       test = self()
       id = {__MODULE__, :membership_reads, test}
 
-      # The handler runs in every process that queries; another test's
-      # reads are not this view's
+      # The snapshot reads memberships from `authorization_groups`
+      # (`Brando.Authorization.Engine`), once per message the view handles
+      # (`BrandoAdmin.Authorization.check/1`); any other read is the edit's.
+      # The handler runs in every process that queries; another test's reads
+      # are not this view's
       :telemetry.attach(
         id,
         [:brando_integration, :repo, :query],
         fn _event, _measurements, meta, _config ->
-          if meta.source == "authorization_user_groups" and test in [self() | Process.get(:"$callers", [])],
-            do: send(test, :membership_read)
+          if meta.source in ~w(authorization_groups authorization_user_groups) and
+               test in [self() | Process.get(:"$callers", [])] and not view_check?(),
+             do: send(test, :membership_read)
         end,
         nil
       )
