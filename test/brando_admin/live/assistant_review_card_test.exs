@@ -4,7 +4,9 @@ defmodule BrandoAdmin.AssistantReviewCardTest do
   card hide nothing: the assistant's images do not load by themselves, and a
   change's whole text, its addresses and its markup are on the card.
   """
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: Proposals.apply takes the content proposal
+  # advisory lock, which a test's sandbox transaction holds until the test ends
+  use Brando.LiveCase, async: true, group: :shared_locks
   use Brando.Test
 
   require Ecto.Query
