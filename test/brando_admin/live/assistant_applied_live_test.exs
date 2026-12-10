@@ -236,7 +236,14 @@ defmodule BrandoAdmin.AssistantAppliedLiveTest do
 
   describe "the card's address" do
     setup c do
-      draft = Brando.Factory.insert(:page, creator: c.user, title: "Draft", uri: "draft", status: :draft)
+      draft =
+        Brando.Factory.insert(:page,
+          creator: c.user,
+          title: "Draft",
+          uri: "draft-#{System.unique_integer([:positive])}",
+          status: :draft
+        )
+
       norsk = Brando.Factory.insert(:page, creator: c.user, title: "Norsk", uri: "norsk", language: :no)
 
       ops =
@@ -281,7 +288,11 @@ defmodule BrandoAdmin.AssistantAppliedLiveTest do
 
       apply!(view)
 
-      assert has_element?(view, card(c.draft) <> ~s( a.assistant-address[href="#{Brando.Utils.hostname()}/en/draft"]))
+      assert has_element?(
+               view,
+               card(c.draft) <> ~s( a.assistant-address[href="#{Brando.Utils.hostname()}/en/#{c.draft.uri}"])
+             )
+
       refute has_element?(view, card(c.draft) <> " .assistant-draft")
     end
   end

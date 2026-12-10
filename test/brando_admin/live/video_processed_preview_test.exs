@@ -202,7 +202,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
         ]
       )
 
-    page = Factory.insert(:page, creator: user, title: "Films", uri: "films")
+    page = Factory.insert(:page, creator: user, title: "Films", uri: "films-#{System.unique_integer([:positive])}")
     ref_uid = Brando.Utils.generate_uid()
     block_uid = Brando.Utils.generate_uid()
 
