@@ -116,15 +116,19 @@ jobs:
       # SCHEMA … CASCADE takes some 2,600 locks per tenant schema, one per
       # object in it, and a sandbox transaction keeps its locks until the
       # test or module ends (ArchiveUpgradeTest holds up to 13,000). The
-      # setting is read only when the server starts.
+      # setting is read only when the server starts, hence the restart.
       - name: Start PostgreSQL
         run: |
-          echo "max_locks_per_transaction = 256" | sudo tee /etc/postgresql/*/main/conf.d/brando-tests.conf
           sudo systemctl start postgresql.service
+          timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
+          sudo -u postgres psql -q -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          sudo systemctl restart postgresql.service
           timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
           sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'postgres'"
           sudo -u postgres createdb brando_test
-          echo "max_locks_per_transaction: $(sudo -u postgres psql -Atc 'SHOW max_locks_per_transaction')"
+          locks=$(sudo -u postgres psql -Atc 'SHOW max_locks_per_transaction')
+          echo "max_locks_per_transaction: $locks"
+          [ "$locks" = 256 ] || { echo "max_locks_per_transaction is $locks, not 256" >&2; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -263,12 +267,16 @@ jobs:
       - name: Start PostgreSQL
         if: steps.changes.outputs.needed != 'false'
         run: |
-          echo "max_locks_per_transaction = 256" | sudo tee /etc/postgresql/*/main/conf.d/brando-tests.conf
           sudo systemctl start postgresql.service
+          timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
+          sudo -u postgres psql -q -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          sudo systemctl restart postgresql.service
           timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
           sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'postgres'"
           sudo -u postgres createdb brando_test
-          echo "max_locks_per_transaction: $(sudo -u postgres psql -Atc 'SHOW max_locks_per_transaction')"
+          locks=$(sudo -u postgres psql -Atc 'SHOW max_locks_per_transaction')
+          echo "max_locks_per_transaction: $locks"
+          [ "$locks" = 256 ] || { echo "max_locks_per_transaction is $locks, not 256" >&2; exit 1; }
 
       - name: Set up Elixir
         if: steps.changes.outputs.needed != 'false'
