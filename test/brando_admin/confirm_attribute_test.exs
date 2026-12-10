@@ -5,6 +5,8 @@ defmodule BrandoAdmin.ConfirmAttributeTest do
   # confirmations reference.
   use ExUnit.Case, async: true
 
+  setup_all {Brando.Test.SourceFiles, :load}
+
   # Brando's own templates, the generators' templates that end up in apps, and
   # the E2E app's.
   @sources [

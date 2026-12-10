@@ -1,6 +1,8 @@
 defmodule Brando.AI.OptionalDependencyTest do
   use ExUnit.Case, async: true
 
+  setup_all {Brando.Test.SourceFiles, :load}
+
   # Every file that names ReqLLM or LLMDB. Code calling into them compiles
   # without the optional dependency, and is unreachable then.
   @files ~w(

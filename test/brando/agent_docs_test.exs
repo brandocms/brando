@@ -25,6 +25,13 @@ defmodule Brando.AgentDocsTest do
   # if the code moved.
   use ExUnit.Case, async: true
 
+  # Reads and parses lib/ outside the test's 60 s: under load the parse alone
+  # took the test past it
+  setup_all do
+    lib_index()
+    :ok
+  end
+
   @root Path.expand("../..", __DIR__)
 
   @docs ["AGENTS.md", "CODING_STANDARDS.md", "TRANSLATIONS.md", "RELEASE.md", "changelog.d/README.md"]
