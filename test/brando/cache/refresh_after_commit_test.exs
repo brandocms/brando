@@ -3,7 +3,8 @@ defmodule Brando.Cache.RefreshAfterCommitTest do
   # the database when a mutation saves one of their rows. Inside a caller's
   # transaction that read sees rows that are not committed yet, so the rebuild
   # waits for the commit, and a rollback leaves the cache as it was.
-  # Not async: writes the shared cache
+  # Not async: writes the shared cache; a test refutes receiving a module
+  # create on "brando:modules", which any other test's module create sends.
   use Brando.ConnCase, async: false
 
   alias Brando.Authorization.{Boundary, Migration}

@@ -1,6 +1,7 @@
 defmodule Brando.Doctor.EncryptedDataTest do
-  use ExUnit.Case, async: true
-  use Brando.ConnCase
+  # Not async: a test drops public.crypto_marker (DDL), which locks the table
+  # for every test that reads or writes it until this one ends.
+  use Brando.ConnCase, async: false
 
   alias Brando.Crypto.Marker
   alias Brando.Doctor.Checks.EncryptedData

@@ -1,11 +1,12 @@
 defmodule BrandoAdmin.TranslationAIFillTest do
   # Translate with AI on a synchronized translation's work list (#3749): the
-  # model's texts fill the form as unsaved changes, for the editor to check
-  # and save. The model is a stub.
-  # Not async: creates modules,
-  # which broadcast on "brando:modules"; tests run the groups migration, which
-  # broadcasts on "brando:authorization"
-  use Brando.LiveCase, async: false
+  # model's texts fill the form as unsaved changes, for the editor to check and
+  # save. The model is a stub.
+  #
+  # Grouped, one at a time: a test runs the groups migration, which takes the
+  # authorization lock (`Brando.Authorization.Groups.lock!/0`), held until the
+  # test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]

@@ -174,13 +174,19 @@ jobs:
           retention-days: 7
 
       # The script creates and migrates each partition's database; its run
-      # empties and seeds it (test/support/test_database.ex)
+      # empties and seeds it (test/support/test_database.ex). --max-cases 4:
+      # with ExUnit's default of eight per BEAM, the two BEAMs ran sixteen
+      # async tests on four cores, and file and code server calls waited for
+      # a time slice (#4221). Nine or ten runs of each shard a side, on one
+      # commit, had the slowest shard's test step at 258 s (240–278) against
+      # 264 s (231–286) at eight, and no failure against one.
       - name: Run Tests
         if: ${{ !inputs.coverage }}
         run: >-
           scripts/test-partitions 2
           --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           --timings "$RUNNER_TEMP/unit-timings" --warnings-as-errors
+          --max-cases 4
 
       # Each file's time, for `scripts/test-partitions --record-from` to
       # refresh test/timings.tsv when the shards drift apart

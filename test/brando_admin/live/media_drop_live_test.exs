@@ -2,11 +2,14 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # Files dropped on a multi block whose module has a `media_drop` (#3491),
   # through the page editor: the block makes one child per file, in order,
   # through the op "add child" emits, and names each child's ref field for the
-  # browser to hand the file to. A failed upload takes its child away again.
-  # The browser side (MediaDrop, UploadTrigger) is covered by
+  # browser to hand the file to. A failed upload takes its child away again. The
+  # browser side (MediaDrop, UploadTrigger) is covered by
   # e2e/playwright/tests/blocks/block-multi-media-drop.spec.js.
-  # Not async: it creates modules, which broadcasts on "brando:modules"
-  use Brando.LiveCase, async: false
+  #
+  # Grouped, one at a time: it inserts modules with fixed uids and a page with
+  # a fixed URI, unique rows another test inserting the same one waits on until
+  # this test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Content
   alias BrandoAdmin.Components.Assets.MediaField

@@ -1,6 +1,5 @@
 defmodule Brando.Villain.RefRenderingTest do
-  # Not async: creates modules, broadcast on "brando:modules"
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use Brando.ConnCase
   alias Brando.Content
   alias Brando.Factory

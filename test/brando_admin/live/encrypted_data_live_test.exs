@@ -1,6 +1,9 @@
 defmodule BrandoAdmin.EncryptedDataLiveTest do
-  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
-  use Brando.LiveCase, async: false
+  # Grouped, one at a time: it inserts the encryption marker's one row, which
+  # another test inserting it waits on, and a test runs the groups migration,
+  # which takes the authorization lock (`Brando.Authorization.Groups.lock!/0`);
+  # both are held until the test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 
@@ -122,7 +125,8 @@ defmodule BrandoAdmin.EncryptedDataLiveTest do
         handler,
         Brando.repo().config()[:telemetry_prefix] ++ [:query],
         fn _event, _measurements, %{source: source}, _config ->
-          if source == "users_security", do: send(parent, :audit_read)
+          if source == "users_security" and parent in [self() | Process.get(:"$callers", [])],
+            do: send(parent, :audit_read)
         end,
         nil
       )

@@ -1,10 +1,9 @@
 defmodule Brando.Villain.ProviderVideoRenderingTest do
   # A video block or ref holding a provider's video (Bunny, Mux, Cloudflare, a
-  # Vimeo account) renders as `Brando.HTML.video/1` renders the record, with
-  # the block's settings. The parser had clauses for YouTube, Vimeo, external
-  # files and uploads only, and rendered every provider video as "".
-  # Not async: creates modules, broadcast on "brando:modules"
-  use ExUnit.Case, async: false
+  # Vimeo account) renders as `Brando.HTML.video/1` renders the record, with the
+  # block's settings. The parser had clauses for YouTube, Vimeo, external files
+  # and uploads only, and rendered every provider video as "".
+  use ExUnit.Case, async: true
   use Brando.ConnCase
 
   import Phoenix.LiveViewTest, only: [render_component: 2]

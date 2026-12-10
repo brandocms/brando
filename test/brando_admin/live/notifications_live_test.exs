@@ -1,6 +1,8 @@
 defmodule BrandoAdmin.Sites.NotificationsLiveTest do
-  # Not async: a test runs the groups migration, which broadcasts on "brando:authorization"
-  use Brando.LiveCase, async: false
+  # Grouped, one at a time: a test runs the groups migration, which takes the
+  # authorization lock (`Brando.Authorization.Groups.lock!/0`), held until the
+  # test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

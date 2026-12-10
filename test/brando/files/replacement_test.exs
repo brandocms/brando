@@ -1,5 +1,5 @@
 defmodule Brando.Files.ReplacementTest do
-  # Not async: sets :media_path for the node; creates a module, broadcast on "brando:modules"
+  # Not async: sets :media_path for the node.
   use ExUnit.Case, async: false
   use Brando.ConnCase
 

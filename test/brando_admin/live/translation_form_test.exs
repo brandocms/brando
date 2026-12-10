@@ -2,7 +2,10 @@ defmodule BrandoAdmin.TranslationFormTest do
   # The editor side of synchronized translations: a translation opens with its
   # pending version in the form, lists its work, and the save resolves only
   # what the editor reviewed.
-  use Brando.LiveCase, async: true
+  # Grouped, one at a time: a test runs the groups migration, which takes the
+  # authorization lock (`Brando.Authorization.Groups.lock!/0`), held until the
+  # test ends.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Content.Block
   alias Brando.Pages.Page

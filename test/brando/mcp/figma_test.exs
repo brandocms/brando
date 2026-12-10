@@ -1,10 +1,10 @@
 defmodule Brando.MCP.FigmaTest do
-  # The Figma tools over the MCP endpoint: the site environment's token, a
-  # frame read through Figma's API (stubbed), and its images downloaded
-  # through the URL guard (from a local server) into the media library.
+  # The Figma tools over the MCP endpoint: the site environment's token, a frame
+  # read through Figma's API (stubbed), and its images downloaded through the
+  # URL guard (from a local server) into the media library.
+  #
   # Not async: resets the node's MCP rate limits and client metadata cache
-  # (setup_fetcher/0); a test runs the groups migration, which broadcasts on
-  # "brando:authorization"
+  # (`MCPHelpers.setup_fetcher/0`).
   use Brando.LiveCase
 
   import Brando.MCPHelpers
