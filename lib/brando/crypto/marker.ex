@@ -190,7 +190,7 @@ defmodule Brando.Crypto.Marker do
   @doc false
   # Runs the check and starts nothing: the supervisor moves on to the next child
   def start_link(yield \\ &Task.yield/2) do
-    task = Task.async(fn -> safely(&check_at_start/0) end)
+    task = Task.async(&check_safely/0)
 
     case yield.(task, @start_timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, :ok} ->
@@ -208,8 +208,10 @@ defmodule Brando.Crypto.Marker do
     :ignore
   end
 
-  defp safely(fun) do
-    fun.()
+  defp check_safely do
+    # The task owns the deadline. Keep its reads and the move transaction
+    # on one connection so Ecto's default 15-second checkout cannot cut it short.
+    Repo.repo().checkout(&check_at_start/0, timeout: :infinity)
   rescue
     error -> {:error, Exception.message(error)}
   catch
