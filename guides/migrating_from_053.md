@@ -504,6 +504,18 @@ sender first, before the first compile.
   own reads its argument with `Brando.Villain.TemplateView.eval/2`. Passwords and other credentials no longer
   reach templates, through `{% inspect %}` either.
 
+  **Check for escaped markup.** `mix brando.migrate55` checks the literal
+  Blueprint forms and definitions in `priv/modules` it can read from source.
+  After compiling and migrating the database, run `mix brando.doctor --verbose`
+  to check compiled forms and stored templates too.
+
+  - Under **Rich text in subforms**, draw each listed field as `:rich_text`
+    in the owner's subform, even if only the row's own form draws it today.
+  - Under **Filters on rendered blocks**, print the field with `raw` alone
+    (`{{ entry.rendered_blocks | raw }}`) and move changes to the markup into
+    the module's template. Check values passed through `assign` and computed
+    field names by hand.
+
   Stored pages keep what they rendered until they are rendered again:
   `mix brando.entries.resave`, which replaces any markup Liquid in editor text
   made.

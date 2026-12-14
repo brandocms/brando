@@ -216,7 +216,7 @@ defmodule Brando.RichText do
       inputs = for form <- module.__forms__(), input <- top_level_inputs(form), do: input
 
       default = if function_exported?(module, :__rich_text_fields__, 0), do: module.__rich_text_fields__(), else: []
-      Enum.uniq(default ++ rich_everywhere(inputs))
+      printable_fields(default, inputs)
     else
       []
     end
@@ -247,7 +247,7 @@ defmodule Brando.RichText do
 
       default = if function_exported?(module, :__form__, 0), do: module.__form__(), else: nil
       default_rich = for {name, :rich_text} <- subform_inputs(default, relation), do: name
-      Enum.uniq(default_rich ++ rich_everywhere(inputs))
+      printable_fields(default_rich, inputs)
     end
   end
 
@@ -270,6 +270,10 @@ defmodule Brando.RichText do
         %Brando.Blueprint.Forms.Input{type: type, name: field} <- sub_fields,
         do: {field, type}
   end
+
+  @doc false
+  # Also used by migrate55 with the literal inputs it can read before compilation.
+  def printable_fields(default_rich, inputs), do: Enum.uniq(default_rich ++ rich_everywhere(inputs))
 
   # The names among `{name, type}` inputs drawn only as `:rich_text`, sorted
   defp rich_everywhere(inputs) do

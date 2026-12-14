@@ -147,6 +147,51 @@ defmodule Brando.Doctor.SiteFrontendsTest do
     end
   end
 
+  @tag :tmp_dir
+  test "rendered blocks are checked in each environment, with definition files once per site", %{tmp_dir: root} do
+    put_test_env(Brando.Content.Definitions, release_path: "priv/modules/{site_key}")
+    template = "{{ entry.rendered_blocks | strip | raw }}"
+
+    for {site, environment} <- [{"acme-check", "production"}, {"acme-check", "staging"}, {"globex-check", "production"}] do
+      prefix = Tenant.prefix(site, environment)
+
+      for table <- ~w(content_modules content_containers navigation_menus content_refs),
+          # A partially migrated site still has a readable menu.
+          site != "globex-check" or table == "navigation_menus" do
+        Repo.query!(~s|CREATE TABLE "#{prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)|)
+      end
+
+      Tenant.with_prefix(prefix, fn ->
+        Brando.Repo.insert!(%Brando.Navigation.Menu{key: "#{site}-#{environment}", template: template})
+      end)
+
+      directory = Path.join([root, "priv/modules", site])
+      File.mkdir_p!(directory)
+      File.write!(Path.join(directory, "hero.liquid"), template)
+    end
+
+    # An environment still awaiting its migrations, and an unreadable file.
+    File.write!(Path.join(root, "priv/modules/globex-check/bad.exs"), "not a definition")
+    context = Context.new(root: root)
+    context = %{context | environments: [{"missing/live", "tenant_missing_live"} | context.environments]}
+    result = Brando.Doctor.run_check(Checks.RenderedBlockFilters, context)
+    assert result.status == :warning
+    assert Enum.count(result.items, &String.contains?(&1, "hero.liquid")) == 2
+    assert Enum.any?(result.items, &String.contains?(&1, "bad.exs"))
+    assert Enum.any?(result.items, &String.contains?(&1, "[missing/live]"))
+    assert Enum.any?(result.items, &(&1 =~ "[acme-check/production]" and &1 =~ "acme-check-production"))
+    assert Enum.any?(result.items, &(&1 =~ "[acme-check/staging]" and &1 =~ "acme-check-staging"))
+    assert Enum.any?(result.items, &(&1 =~ "[globex-check/production]" and &1 =~ "globex-check-production"))
+
+    admin = Context.new(root: root, mode: :admin, prefix: "tenant_acme-check_staging")
+    result = Brando.Doctor.run_check(Checks.RenderedBlockFilters, admin)
+    assert result.status == :warning
+    assert length(result.items) == 2
+    assert Enum.any?(result.items, &String.contains?(&1, "acme-check-staging"))
+    assert Enum.any?(result.items, &String.contains?(&1, "acme-check/hero.liquid"))
+    assert Tenant.current_prefix() == nil
+  end
+
   describe "Pages without their template" do
     test "is skipped outside :multi or with an empty registry" do
       assert %Result{status: :skipped} = Checks.PageTemplates.run(context())

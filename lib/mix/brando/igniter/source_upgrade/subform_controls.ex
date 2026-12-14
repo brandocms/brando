@@ -31,7 +31,6 @@ if Code.ensure_loaded?(Igniter) do
     alias Rewrite.Source
     alias Sourceror.Zipper
 
-    @scopes [:def, :defp, :defmacro, :defmacrop, :fn]
     @subform_options [:cardinality, :style, :component]
 
     @doc "Adds the missing options, and lists what it cannot add."
@@ -124,7 +123,7 @@ if Code.ensure_loaded?(Igniter) do
     # `%Relation{}` when its options are a literal keyword list (or absent),
     # and nil otherwise.
     defp relations(zipper) do
-      for call <- declarations(zipper, :relation, [2, 3]),
+      for call <- ModuleScope.declarations(zipper, :relation, [2, 3]),
           {:relation, meta, [name, type | rest]} = call_node(call),
           is_atom(literal(name)),
           do: declaration(call, meta, literal(name), literal(type), options(rest))
@@ -178,7 +177,7 @@ if Code.ensure_loaded?(Igniter) do
     # options are not literals, its line and the strictest subform it can be.
     defp subforms(zipper) do
       subforms =
-        for call <- declarations(zipper, :inputs_for, [1, 2, 3]),
+        for call <- ModuleScope.declarations(zipper, :inputs_for, [1, 2, 3]),
             {:inputs_for, meta, [name | rest]} <- [call_node(call)],
             is_atom(literal(name)),
             do: subform(literal(name), meta, rest)
@@ -215,19 +214,6 @@ if Code.ensure_loaded?(Igniter) do
 
     defp block_statements({:__block__, _meta, statements}) when is_list(statements), do: statements
     defp block_statements(statement), do: [statement]
-
-    defp declarations(zipper, name, arities) do
-      zipper
-      |> ModuleScope.find_all(&(CodeFunction.function_call?(&1, name, arities) and declaration?(&1)))
-    end
-
-    # A Blueprint declaration, not a call inside a function.
-    defp declaration?(zipper) do
-      case Zipper.up(zipper) do
-        nil -> true
-        parent -> not match?({scope, _, _} when scope in @scopes, Zipper.node(parent)) and declaration?(parent)
-      end
-    end
 
     defp call_node(zipper), do: zipper |> Common.maybe_move_to_single_child_block() |> Zipper.node()
 
@@ -384,7 +370,7 @@ if Code.ensure_loaded?(Igniter) do
 
     defp sequenced?(zipper) do
       zipper
-      |> declarations(:trait, [1, 2])
+      |> ModuleScope.declarations(:trait, [1, 2])
       |> Enum.any?(
         &(CodeFunction.argument_equals?(&1, 0, :sequenced) or CodeFunction.argument_equals?(&1, 0, Brando.Trait.Sequenced))
       )
