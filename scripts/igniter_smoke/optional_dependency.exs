@@ -1,5 +1,5 @@
 [mode] = System.argv()
-line = "      {:igniter, \"~> 0.8.0\", only: [:dev, :test]},\n"
+line = "      {:igniter, \"~> 0.9.0\", only: [:dev, :test]},\n"
 mix = File.read!("mix.exs")
 
 case mode do

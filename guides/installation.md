@@ -463,7 +463,7 @@ source as in [Where Brando comes from](#where-brando-comes-from):
 
 ```elixir
 {:brando, github: "brandocms/brando"},
-{:igniter, "~> 0.8.0", only: [:dev, :test]}
+{:igniter, "~> 0.9.0", only: [:dev, :test]}
 ```
 
 Then run:
