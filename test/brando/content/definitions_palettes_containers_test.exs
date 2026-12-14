@@ -919,6 +919,22 @@ defmodule Brando.Content.DefinitionsPalettesContainersTest do
       assert Repo.get!(Container, c.container.id).code == c.container.code
     end
 
+    test "a proposed keep settles a selected dependency without applying its file", c do
+      edit_release!(c, "palettes/paper.exs", "#fff9f4", "#f0f0f0")
+      File.write!(Path.join(c.release, "containers/tinted-section.liquid"), "<div>{{ content }}</div>")
+      assert {:ok, _} = Brando.Content.update_palette(c.palette.id, %{name: "Edited here"}, c.user)
+      {:ok, report} = Release.plan(release_opts(c, []))
+      palette = Enum.find(report.items, &(&1.uid == c.palette.uid))
+      keep = %{palette.uid => Plan.keep_version(palette)}
+
+      assert {:ok, %{result: %{changes: [%{kind: "container"}], kept: [kept]}}} =
+               Release.apply([c.container.uid], release_opts(c, keep: keep, wait: false))
+
+      assert kept.uid == c.palette.uid
+      assert Repo.get!(Palette, c.palette.id).name == "Edited here"
+      assert {:ok, %{pending: 0}} = Release.plan(release_opts(c, []))
+    end
+
     test "the review lists a container with its palette in one row, and a palette's colours", c do
       night_release!(c)
       assert {:ok, report} = Release.plan(release_opts(c, []))

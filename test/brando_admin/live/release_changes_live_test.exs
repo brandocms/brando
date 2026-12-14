@@ -1040,5 +1040,11 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
     assert {:ok, %{batch_id: batch_id}} = Release.apply([c.text_module.uid], user: editor.id, wait: false)
     assert text(c).code =~ "v2"
     assert Batches.get(batch_id).applied_by_id == editor.id
+
+    text(c) |> Changeset.change(code: "<p>Here</p>") |> Repo.update!()
+    release_template!(c, "text", "<p>Next release</p>")
+    assert {:ok, kept} = Release.keep_here(c.text_module.uid, user: editor.id)
+    assert kept.applied_by_id == editor.id
+    assert Batches.pending().batch_id == batch_id
   end
 end

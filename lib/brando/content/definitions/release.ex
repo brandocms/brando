@@ -46,13 +46,13 @@ defmodule Brando.Content.Definitions.Release do
 
   use Gettext, backend: Brando.Gettext
 
-  import Ecto.Query, only: [from: 2]
   import Kernel, except: [apply: 2]
 
   alias Brando.Authorization.{Boundary, Engine}
   alias Brando.Content.Definition.{Baselines, Error, Model, Plan, Renames, Value}
-  alias Brando.Content.{DefinitionApply, Definitions}
+  alias Brando.Content.Definitions
   alias Brando.Content.Definitions.Release.Batches
+  alias Brando.Repo
   alias Brando.Tenant
   alias Brando.Tenant.Registry
 
@@ -184,7 +184,7 @@ defmodule Brando.Content.Definitions.Release do
   defp user(%Brando.Users.User{id: id}), do: user(id)
 
   defp user(id) when is_integer(id) do
-    case Brando.Repo.get(Brando.Users.User, id) do
+    case Repo.get(Brando.Users.User, id) do
       %{active: true, deleted_at: nil} = user -> {:ok, user}
       _ -> {:error, "user #{id} is not an active account"}
     end
@@ -197,6 +197,7 @@ defmodule Brando.Content.Definitions.Release do
     |> put_option(:references, opts[:references])
     |> put_option(:replace, opts[:replace])
     |> put_option(:discard, opts[:discard])
+    |> put_option(:keep, opts[:keep])
     |> put_option(:select, opts[:select])
   end
 
@@ -261,6 +262,33 @@ defmodule Brando.Content.Definitions.Release do
   """
   @spec apply(:all | [String.t()], keyword()) :: {:ok, map()} | {:error, String.t()}
   def apply(selection, opts) do
+    with {:ok, applied} <- apply_changes(selection, opts) do
+      wait? = Keyword.get(opts, :wait, true)
+      if on_applied = opts[:on_applied], do: on_applied.(Map.take(applied, [:report, :result]))
+
+      renders =
+        if wait?,
+          do: Definitions.await_refresh(applied.run, Keyword.take(opts, [:timeout, :on_progress, :interval])),
+          else: Definitions.refresh_status(applied.run)
+
+      {:ok, Map.merge(applied, %{renders: renders, waited?: wait?})}
+    end
+  end
+
+  @doc """
+  Applies a selection from Release changes. `:keep` maps each conflict UID to
+  the `Plan.keep_version/1` the operator reviewed. With only keeps, records
+  them together and leaves the previous batch open. The screen follows the
+  renders itself, so the committed result precedes that first read.
+  """
+  def apply_review([], opts) do
+    with {:ok, _} <- keep_versions(opts[:keep], Keyword.put(opts, :report_rollback, true)), do: {:ok, nil}
+  end
+
+  def apply_review(selection, opts),
+    do: apply_changes(selection, Keyword.merge(opts, report_rollback: true, adopt: false))
+
+  defp apply_changes(selection, opts) do
     with {:ok, uids} <- selection(selection),
          :ok <- require_user(opts),
          {:ok, %{} = report} <- plan(Keyword.put(opts, :select, uids)) |> on(:off),
@@ -268,17 +296,10 @@ defmodule Brando.Content.Definitions.Release do
          :ok <- reviewed(report, opts[:renames]),
          {:ok, actor, _plan_opts} <- actor(opts),
          {:ok, user} <- user(opts[:user]),
-         {{:ok, result}, run} <- track(report, actor, user, opts[:drop]) do
-      wait? = Keyword.get(opts, :wait, true)
-      if on_applied = opts[:on_applied], do: on_applied.(%{report: report, result: result})
-
-      renders =
-        if wait?,
-          do: Definitions.await_refresh(run, Keyword.take(opts, [:timeout, :on_progress, :interval])),
-          else: Definitions.refresh_status(run)
-
-      {:ok, %{report: report, result: result, renders: renders, waited?: wait?, run: run, batch_id: result.batch_id}}
+         {{:ok, result}, run} <- track(report, actor, user, opts) do
+      {:ok, %{report: report, result: result, run: run, batch_id: result.batch_id}}
     else
+      {{:error, :database_rollback} = error, _run} -> error
       # A definition's save that failed in the transaction names the definition
       {{:error, reason}, _run} -> {:error, Error.describe(reason)}
       error -> error
@@ -321,26 +342,18 @@ defmodule Brando.Content.Definitions.Release do
 
   # The apply, its rows and its batch in one transaction; the batch confirms
   # the apply before it, and Activity records it as the person's
-  defp track(report, actor, user, drop) do
+  defp track(report, actor, user, opts) do
     batch_id = Ecto.UUID.generate()
 
     Definitions.track_refresh(fn ->
-      result =
-        Definitions.apply(report.plan, actor,
-          source: :release,
-          release: report.version,
-          batch_id: batch_id,
-          drop: drop,
-          in_transaction: fn plan, changes -> record_batch!(report, plan, changes, batch_id, user) end
-        )
-
-      with {:ok, _} <- result, %{} = batch <- Batches.get(batch_id) do
-        Brando.Activity.setting_changed(:created, batch, Batches.title(batch), user,
-          details: %{"release" => report.version, "definitions" => length(batch.definitions["items"] || [])}
-        )
-      end
-
-      result
+      Definitions.apply(report.plan, actor,
+        source: :release,
+        release: report.version,
+        batch_id: batch_id,
+        drop: opts[:drop],
+        report_rollback: opts[:report_rollback],
+        in_transaction: fn plan, changes -> record_batch!(report, plan, changes, batch_id, user) end
+      )
     end)
   end
 
@@ -371,16 +384,23 @@ defmodule Brando.Content.Definitions.Release do
         end
       end)
 
-    Batches.insert!(
-      %{
-        batch_id: batch_id,
-        source: :release,
-        release: report.version,
-        run_id: newest_run(),
-        definitions: %{"items" => items}
-      },
-      user.id
-    )
+    batch =
+      Batches.insert!(
+        %{
+          batch_id: batch_id,
+          source: :release,
+          release: report.version,
+          run_id: newest_run(),
+          definitions: %{"items" => items}
+        },
+        user.id
+      )
+
+    Repo.after_commit(fn ->
+      Brando.Activity.setting_changed(:created, batch, Batches.title(batch), user,
+        details: %{"release" => report.version, "definitions" => length(items)}
+      )
+    end)
   end
 
   # The run `track/3` started is the newest of the process's runs
@@ -399,61 +419,29 @@ defmodule Brando.Content.Definitions.Release do
   definition that isn't in conflict. Returns `{:ok, row}` or `{:error, reason}`.
   """
   def keep_here(uid, opts) do
+    with {:ok, [row]} <- keep_versions(%{uid => :current}, opts), do: {:ok, row}
+  end
+
+  defp keep_versions(keep, opts) when map_size(keep) > 0 do
+    plan_opts = opts |> Keyword.drop([:replace, :discard]) |> Keyword.merge(select: [], adopt: false, keep: keep)
+
     with :ok <- require_user(opts),
          {:ok, user} <- user(opts[:user]),
          :ok <- authorize(user),
-         {:ok, %{} = report} <- plan(Keyword.put(opts, :adopt, false)) |> on(:off),
-         {:ok, item} <- conflict_item(report, uid) do
-      definition = Enum.find(Model.definitions(report.plan.bundle), &(&1["uid"] == uid))
-
-      references =
-        Map.take(
-          report.plan.references,
-          Map.keys(Brando.Content.Definition.References.declared(%{Model.bundle_key(item.kind) => [definition]}))
-        )
-
-      row =
-        Brando.Repo.insert!(%DefinitionApply{
-          kind: item.kind,
-          uid: uid,
-          digest: item.after,
-          previous_digest: item.before,
-          action: :kept,
-          source: :release,
-          release: report.version,
-          references: references,
-          batch_id: Ecto.UUID.generate(),
-          applied_by_id: user.id,
-          applied_at: DateTime.utc_now()
-        })
-
-      # The status planned again, and open screens told
-      Definitions.changed()
-      {:ok, row}
+         {:ok, %{} = report} <- plan(plan_opts) |> on(:off),
+         {:ok, actor, _plan_opts} <- actor(opts),
+         {:ok, result} <-
+           Definitions.apply(report.plan, actor,
+             source: :release,
+             release: report.version,
+             adopt: false,
+             report_rollback: opts[:report_rollback]
+           ) do
+      {:ok, result.kept}
     end
   end
 
-  @doc """
-  Undoes `keep_here/2` for the rows it returned, for a caller whose next step
-  was refused: the rows are deleted, so their definitions are in conflict
-  again, and open screens plan again.
-  """
-  def unkeep([]), do: :ok
-
-  def unkeep(rows) do
-    ids = Enum.map(rows, & &1.id)
-    Brando.Repo.delete_all(from(a in DefinitionApply, where: a.id in ^ids and a.action == :kept))
-    Definitions.changed()
-    :ok
-  end
-
-  defp conflict_item(report, uid) do
-    case Enum.find(report.items, &(&1.uid == uid)) do
-      %{action: :conflict, state: state} = item when state in [:changed_in_both, :never_applied] -> {:ok, item}
-      nil -> {:error, "#{uid} is not among the release's definitions"}
-      _ -> {:error, "#{uid} is not in conflict"}
-    end
-  end
+  defp keep_versions(_keep, _opts), do: selection([])
 
   defp selection(:all), do: {:ok, nil}
   defp selection([_ | _] = uids), do: if(Enum.all?(uids, &is_binary/1), do: {:ok, uids}, else: selection(nil))

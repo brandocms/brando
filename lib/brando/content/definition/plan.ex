@@ -8,7 +8,8 @@ defmodule Brando.Content.Definition.Plan do
   `selection` is nil for every definition, or the UIDs an apply writes (whole
   module trees); `replace` the never-applied definitions it may replace;
   `discard` the definitions edited here since they were applied, whose edit
-  it may replace with the files' version. `catch_up` compares a definition
+  it may replace with the files' version. `keep` names conflicts the operator
+  chose to keep here, with the versions they saw. `catch_up` compares a definition
   whose lockfile baseline is behind the last apply recorded here with that
   apply (`Brando.Content.Definition.Watcher`, whose lockfile write can fail).
 
@@ -54,12 +55,16 @@ defmodule Brando.Content.Definition.Plan do
     selection: nil,
     replace: MapSet.new(),
     discard: MapSet.new(),
+    keep: %{},
     snapshot_bindings: %{},
     items: [],
     references: %{}
   ]
 
   @type t :: %__MODULE__{}
+
+  @doc "The versions of a reviewed conflict, including its last recorded decision here."
+  def keep_version(item), do: {item.kind, item.before, item.after, item.applied && item.applied.id}
 
   @doc "Whether every selected item is a create, update or no-op."
   def applicable?(%__MODULE__{items: items} = plan),

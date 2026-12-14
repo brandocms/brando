@@ -1,0 +1,1 @@
+- **Release changes** saves **Keep the version edited here** choices together with the selected changes, so a timeout that rolls back the apply leaves the conflicts waiting.

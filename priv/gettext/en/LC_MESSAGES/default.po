@@ -6217,6 +6217,11 @@ msgstr ""
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr ""
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not confirm whether the changes were applied. Reload and check the current plan before trying again."
+msgstr ""
+
 #: lib/brando_admin/live/sites/notifications_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
@@ -6292,6 +6297,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not read this folder. Check the repository connection, branch and folder path, then try again."
+msgstr ""
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not refresh the plan. Reload to try again."
 msgstr ""
 
 #: lib/brando_admin/live/videos/video_list_live.ex
@@ -21629,6 +21639,11 @@ msgstr ""
 msgid "The changes stay, and this apply can no longer be reverted."
 msgstr ""
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The changes were applied, but the refresh failed. Reload to check the current plan."
+msgstr ""
+
 #: lib/brando/ai.ex
 #, elixir-autogen, elixir-format
 msgid "The configured AI model cannot read images"
@@ -21707,6 +21722,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "The current secret stops working at once. Deliveries fail to verify until the receiver has the new one."
+msgstr ""
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database interrupted the change and nothing was applied. Review the changes and try again."
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -23175,6 +23195,11 @@ msgstr[1] ""
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #, elixir-autogen, elixir-format
 msgid "This collection is no longer in %{provider}. Choose another one."
+msgstr ""
+
+#: lib/brando/content/definition/importer.ex
+#, elixir-autogen, elixir-format
+msgid "This conflict has changed. Review it again."
 msgstr ""
 
 #: lib/brando_admin/live/sites/mcp_live.ex
