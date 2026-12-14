@@ -1555,9 +1555,22 @@ defmodule BrandoAdmin.Components.Form do
   # Applied once the block fields exist, as a recovery copy is.
   defp schedule_translation_apply(socket) do
     if connected?(socket) and Translation.apply?(socket.assigns),
-      do: send_update_after(__MODULE__, [id: socket.assigns.id, action: :apply_translation], 100)
+      do: queue_translation_apply(id: socket.assigns.id, action: :apply_translation)
 
     socket
+  end
+
+  # A reconnect test can deliver this update after replaying the forms,
+  # without racing the timer or blocking the LiveView that handles the replay.
+  if Application.compile_env(:brando, :form_load_gate?, false) do
+    defp queue_translation_apply(assigns) do
+      case Brando.config(:translation_apply_gate) do
+        nil -> send_update_after(__MODULE__, assigns, 100)
+        test -> send(test, {:translation_apply, self(), assigns})
+      end
+    end
+  else
+    defp queue_translation_apply(assigns), do: send_update_after(__MODULE__, assigns, 100)
   end
 
   # After a save the form reloads the entry; its translation state and any

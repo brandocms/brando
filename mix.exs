@@ -351,8 +351,8 @@ defmodule Brando.Mixfile do
       # AI: optional; a site that uses it adds it to its own deps (Brando.AI)
       {:req_llm, "~> 1.29", optional: true},
       {:req, "~> 0.5 or ~> 1.0"},
-      {:gettext, "~> 1.0.0"},
-      {:mdex, "~> 0.15.1"},
+      {:gettext, "~> 1.0"},
+      {:mdex, "~> 0.15.2"},
       {:mint, "~> 1.7"},
       {:jason, "~> 1.0"},
       {:slugify, "~> 1.3.1"},
@@ -370,7 +370,7 @@ defmodule Brando.Mixfile do
       {:ex_slop, "~> 0.1", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.0", only: :dev, runtime: false},
       {:mix_test_watch, "~> 1.0", only: :dev, runtime: false},
-      {:igniter, "~> 0.8.0", optional: true, runtime: false},
+      {:igniter, "~> 0.8.0 or ~> 0.9.0", optional: true, runtime: false},
 
       # Runtime HTML parsing (footnotes, Markdown export, relinking, search
       # text) — see `Brando.HTML.Tree`. Optional, as in Phoenix LiveView, so it

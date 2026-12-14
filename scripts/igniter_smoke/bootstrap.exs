@@ -5,7 +5,7 @@ true = String.starts_with?(database, "brando_igniter_smoke_")
 mix = File.read!("mix.exs")
 marker = "defp deps do\n    ["
 true = String.contains?(mix, marker)
-deps = "#{marker}\n      {:brando, path: #{inspect(framework)}},\n      {:igniter, \"~> 0.8.0\", only: [:dev, :test]},"
+deps = "#{marker}\n      {:brando, path: #{inspect(framework)}},\n      {:igniter, \"~> 0.9.0\", only: [:dev, :test]},"
 File.write!("mix.exs", String.replace(mix, marker, deps, global: false))
 
 # igniter_smoke.sh names a new database for every run (the run folder and the
