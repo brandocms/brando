@@ -262,11 +262,11 @@ importers:
         specifier: ^2.7.8
         version: 2.7.8
       phoenix:
-        specifier: 1.8.17
-        version: 1.8.17
+        specifier: 1.8.18
+        version: 1.8.18
       phoenix_live_view:
-        specifier: 1.2.15
-        version: 1.2.15
+        specifier: 1.2.16
+        version: 1.2.16
       slugify:
         specifier: 1.6.9
         version: 1.6.9
@@ -962,11 +962,11 @@ packages:
   parse-headers@2.0.6:
     resolution: {integrity: sha512-Tz11t3uKztEW5FEVZnj1ox8GKblWn+PvHY9TmJV5Mll2uHEwRdR/5Li1OlXoECjLYkApdhWy44ocONwXLiKO5A==}
 
-  phoenix@1.8.17:
-    resolution: {integrity: sha512-lu+Cnz+o6QGG3rmTg4rAJbnBLSEjKDTtkD3PeTC3DLBP0zjBfEmQ7yOZniMTRpmMowlrUVRfoC693xxv+Yqa4Q==}
+  phoenix@1.8.18:
+    resolution: {integrity: sha512-/6ytANQFgtKGlJk4xPPNd4f8vk8Er8lCyXi3HGCNARn8gi59oSNY+VjKBX0urmPUxPuImPX2b0ShkAcM+DK90A==}
 
-  phoenix_live_view@1.2.15:
-    resolution: {integrity: sha512-TMZWjlAeN9dgLFOpKe0spY1vUV8hINkG5b4BX1gdcEtt0nd0HBX3N7ZTCMAYksLkosPP1rAkqEO9R5Y24FDSUA==}
+  phoenix_live_view@1.2.16:
+    resolution: {integrity: sha512-EwHFvUpQ9c2Q8XfuvTBdQFST86DCXlZvV4wtOkRyIO86zrSZmj58mFZDyLZCG9G+hSeVU19FloyKG7cicpYA3w==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -1781,9 +1781,9 @@ snapshots:
 
   parse-headers@2.0.6: {}
 
-  phoenix@1.8.17: {}
+  phoenix@1.8.18: {}
 
-  phoenix_live_view@1.2.15: {}
+  phoenix_live_view@1.2.16: {}
 
   picocolors@1.1.1: {}
 

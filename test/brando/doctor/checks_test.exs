@@ -29,8 +29,8 @@ defmodule Brando.Doctor.ChecksTest do
   end
 
   describe "Versions" do
-    @requirements %{elixir: "~> 1.18", otp: 27, phoenix: "1.8.17", live_view: "1.2.15"}
-    @versions %{brando: "0.55.0", elixir: "1.20.3", otp: "28", phoenix: "1.8.17", live_view: "1.2.15"}
+    @requirements %{elixir: "~> 1.18", otp: 27, phoenix: "1.8.18", live_view: "1.2.16"}
+    @versions %{brando: "0.55.0", elixir: "1.20.3", otp: "28", phoenix: "1.8.18", live_view: "1.2.16"}
 
     @git %{
       type: :git,
@@ -72,7 +72,7 @@ defmodule Brando.Doctor.ChecksTest do
       result = Checks.Versions.evaluate(%{@versions | otp: "26", phoenix: "1.8.10"}, @requirements)
       assert result.status == :error
       assert result.summary =~ "OTP 26, needs >= 27"
-      assert result.summary =~ "Phoenix 1.8.10, needs 1.8.17"
+      assert result.summary =~ "Phoenix 1.8.10, needs 1.8.18"
     end
 
     test "the requirements come from Brando's mix.exs" do
