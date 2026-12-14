@@ -1797,11 +1797,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # block would otherwise take its untouched children as raw param maps
   # (`block[:children].value`) instead of the rows.
   defp materialized_form(socket, %Ops{} = ops, root_uid) do
-    {:ok, params} = Ops.materialize_root(ops, root_uid)
-
+    # A moved child mounts with the same row identities a save would
+    # write. Later edits name the rows by those uids in the session.
     socket
-    |> materialize_base_struct(root_uid)
-    |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
+    |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
     |> without_params()
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
@@ -2192,10 +2191,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # current content once its own component has been destroyed by a move.
   defp build_child_changeset(socket, uid) do
     with {:ok, params} <- Ops.materialize_child(socket.assigns.block_ops, uid) do
+      base = child_base_struct(socket, uid)
+
       {:ok,
-       socket
-       |> child_base_struct(uid)
-       |> Brando.Content.Block.recursive_block_changeset(params, socket.assigns.current_user.id)}
+       base
+       |> Brando.Content.Block.recursive_block_changeset(params, socket.assigns.current_user.id)
+       |> BlockIdentity.keep(BlockIdentity.index([base]))}
     end
   end
 

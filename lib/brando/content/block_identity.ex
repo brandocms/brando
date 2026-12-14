@@ -109,12 +109,17 @@ defmodule Brando.Content.BlockIdentity do
 
   def keep(%Changeset{} = changeset, loaded, restored) do
     revision = restored[Changeset.get_field(changeset, :uid)]
-    # a table row the revision has and the block no longer does
-    syncs = MapSet.difference(row_syncs(revision), row_syncs(changeset.data))
 
     changeset
     |> restored_version(revision)
-    |> map_change(:table_rows, &keep_row_syncs(&1, syncs))
+    |> map_change(:table_rows, fn rows ->
+      # A child moved again can be cast over its saved block with no
+      # row ids. The rows it replaces can give up their sync uids, as can
+      # rows brought back from a revision. Rows it keeps still own theirs.
+      known = MapSet.union(row_syncs(loaded[changeset.data.uid]), row_syncs(revision))
+      kept = for %{action: action, data: %{sync_uid: uid}} <- rows, action != :replace, into: MapSet.new(), do: uid
+      keep_row_syncs(rows, MapSet.difference(known, kept))
+    end)
     |> keep_children(loaded, restored)
   end
 
