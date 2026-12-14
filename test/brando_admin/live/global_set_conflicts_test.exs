@@ -21,7 +21,8 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
             %{key: "hours", label: "Hours", type: :string, value: "Nine", creator_id: user.id},
             %{key: "phone", label: "Phone", type: :string, value: "123", creator_id: user.id},
             %{key: "open", label: "Open", type: :boolean, value_boolean: false, creator_id: user.id},
-            %{key: "link", label: "Link", type: :link, value: "/old", link_text: "Old", creator_id: user.id}
+            %{key: "link", label: "Link", type: :link, value: "/old", link_text: "Old", creator_id: user.id},
+            %{key: "starts", label: "Starts", type: :datetime, value: "2026-12-01T10:00:00Z", creator_id: user.id}
           ]
         },
         user
@@ -51,6 +52,26 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
       Phoenix.PubSub.unsubscribe(Brando.pubsub(), Tenant.Topic.scoped(@topic))
       state
     end)
+  end
+
+  # Flatpickr writes the submitted value into a hidden input.
+  defp save_datetime(view, value, vars) do
+    view |> values(vars) |> render_submit(%{"global_set" => %{"vars" => %{"4" => %{"value" => value}}}})
+  end
+
+  test "Flatpickr's milliseconds do not rewrite an untouched datetime", %{a: a, set: set} do
+    save_datetime(a, "2026-12-01T10:00:00.000Z", %{"1" => %{"value" => "456"}})
+    assert saved(set)["phone"].value == "456"
+    assert saved(set)["starts"].value == "2026-12-01T10:00:00Z"
+  end
+
+  test "an untouched datetime follows another save even when Flatpickr added milliseconds", %{a: a, b: b, set: set} do
+    miss_notifications(b)
+    save_datetime(a, "2026-12-01T11:00:00Z", %{})
+    save_datetime(b, "2026-12-01T10:00:00.000Z", %{"1" => %{"value" => "456"}})
+    refute has_element?(b, ".global-conflict")
+    assert saved(set)["starts"].value == "2026-12-01T11:00:00Z"
+    assert saved(set)["phone"].value == "456"
   end
 
   test "a save ahead of delivery keeps the other editor's untouched values", %{a: a, b: b, set: set} do

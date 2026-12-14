@@ -148,3 +148,86 @@ test('a save during the input debounce still asks which value to keep', async ({
   await syncLV(page)
   await expect(mine).toHaveValue('Early hours')
 })
+
+// Hold the local widget's timer until the other editor's save has patched
+// the form. The title, saved alongside it, tells us the patch has landed.
+async function openBanner(page, other) {
+  expect((await page.request.post('/e2e/setup_fixtures/global-controls')).ok()).toBe(true)
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  await page.clock.install()
+  for (const editor of [page, other]) {
+    await editor.goto('/admin/globals?set=banner')
+    await syncLV(editor)
+  }
+  await other.getByLabel('Title', { exact: true }).fill('Published')
+}
+
+async function saveDuringDebounce(page, other, input, value) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+  await input.fill(value)
+  await other.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Published')
+  await page.clock.resume()
+}
+
+test('a colour picked before another save keeps its starting value during the picker debounce', async ({
+  page,
+  secondUserPage: other,
+}) => {
+  await openBanner(page, other)
+  for (const editor of [other, page]) await editor.locator('.color-hex').click()
+  const picker = editor => editor.getByLabel('Type a color name or hex value')
+  await picker(other).fill('#0000ff')
+  await expect(other.locator('.color-hex')).toHaveText('#0000ff')
+  await other.locator('.picker_done button').click()
+  await syncLV(other)
+  await saveDuringDebounce(page, other, picker(page), '#00ff00')
+
+  const conflict = page.getByRole('group', { name: /Color/ })
+  await expect(conflict).toContainText('#00ff00')
+  await expect(conflict).toContainText('#0000ff')
+  await expect(page.getByRole('button', { name: 'Lagre', exact: true })).toBeDisabled()
+  await conflict.getByRole('button', { name: 'Bruk lagret verdi' }).click()
+  await expect(page.locator('.color-hex')).toHaveText('#0000ff')
+})
+
+for (const changeType of [false, true]) {
+  test(`a pending link keeps its whole value when another editor changes the ${changeType ? 'type' : 'URL and target'}`, async ({
+    page,
+    secondUserPage: other,
+  }) => {
+    await openBanner(page, other)
+    for (const editor of [other, page]) await editor.locator('.link-preview').click()
+    const mine = page.getByRole('dialog')
+    const theirs = other.getByRole('dialog')
+    if (changeType) {
+      await theirs.getByLabel('Content', { exact: true }).check()
+      await expect(theirs.locator('.link-picker-url')).toHaveCount(0)
+    } else {
+      await theirs.locator('.link-picker-url').getByLabel('URL', { exact: true }).fill('/new')
+      await theirs.locator('.link-picker-url .switch').click()
+    }
+    await theirs.getByRole('button', { name: 'Done' }).click()
+    await syncLV(other)
+
+    const url = mine.locator('.link-picker-url').getByLabel('URL', { exact: true })
+    const text = mine.getByLabel('Lenketekst', { exact: true })
+    const target = mine.locator('.link-picker-url input[type="checkbox"]')
+    await saveDuringDebounce(page, other, changeType ? url : text, changeType ? '/local' : 'Local')
+    await expect(url).toHaveValue(changeType ? '/local' : '/old')
+    await expect(text).toHaveValue(changeType ? 'Old' : 'Local')
+    await expect(target).not.toBeChecked()
+    await expect(page.locator('.global-conflict')).toContainText(changeType ? '/local' : 'Local')
+    await mine.getByRole('button', { name: 'Ferdig' }).click()
+    await expect(page.locator('.link-preview')).toContainText(changeType ? '/local' : 'Local')
+    await page.getByRole('button', { name: 'Behold min verdi' }).click()
+    await page.getByRole('button', { name: 'Lagre', exact: true }).click()
+    await syncLV(page)
+    await page.reload()
+    await syncLV(page)
+    await page.locator('.link-preview').click()
+    await expect(url).toHaveValue(changeType ? '/local' : '/old')
+    await expect(text).toHaveValue(changeType ? 'Old' : 'Local')
+    await expect(target).not.toBeChecked()
+  })
+}

@@ -8,9 +8,10 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Catalog, Engine, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Engine, Groups, Migration, Scope}
   alias Brando.Sites
   alias Brando.Sites.GlobalSet
+  alias Brando.Sites.GlobalValues
   alias Brando.Test.Users, as: TestUsers
 
   @read "brando.sites_global_sets.read"
@@ -104,6 +105,26 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
       reader = member(owner, ["brando.admin.access", @read])
 
       %{values: values, updater: updater, reader: reader}
+    end
+
+    test "a values-only writer can update explicit values but cannot read or obtain a conflict",
+         %{owner: owner, set: set} do
+      writer = member(owner, ["brando.admin.access", @values])
+      set = saved(set)
+      id = var_id(set, "tagline")
+      params = %{"vars" => [%{"id" => id, "value" => "New"}]}
+      draft = GlobalValues.new(set)
+      draft = GlobalValues.change(draft, %{"vars" => [%{"id" => id, "value" => "Mine"}]}, draft.base)
+
+      Boundary.with_scope(Scope.standalone(writer), fn ->
+        assert {:error, {:global_set, :not_found}} = Sites.get_global_set(set.id)
+        assert {:ok, _} = Sites.update_global_values(set, params, writer)
+        assert {:error, {:global_set, :not_found}} = Sites.get_global_set(set.id)
+        assert {:ok, []} = Sites.list_global_sets()
+        assert {:error, :not_found} = Sites.update_global_values(set, draft, writer)
+      end)
+
+      assert saved_var(set, "tagline").value == "New"
     end
 
     test "a values member saves a value on the Globals screen", %{values: values, set: set} do

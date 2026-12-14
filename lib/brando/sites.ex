@@ -465,7 +465,11 @@ defmodule Brando.Sites do
 
   defp save_global_values(%GlobalSet{id: id, language: language}, params, user) do
     query = from(s in GlobalSet, where: s.id == ^id and s.language == ^language, lock: "FOR UPDATE")
-    set = Repo.one(Boundary.query(query, GlobalSet)) || Repo.rollback(:not_found)
+    # A conflict returns the saved values to the screen. An explicit
+    # values write only needs the mutation's scope for this locked lookup.
+    action = if match?(%GlobalValues{}, params), do: :read, else: :update_values
+    query = Boundary.with_query_action(action, GlobalSet, fn -> Boundary.query(query, GlobalSet) end)
+    set = Repo.one(query) || Repo.rollback(:not_found)
     set = Repo.preload(set, vars: from(v in Var, lock: "FOR UPDATE"))
     changeset = global_values_changeset(set, checked_values(set, params), user)
 

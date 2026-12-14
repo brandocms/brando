@@ -152,6 +152,27 @@ defmodule E2EFixtureController do
     user
   end
 
+  defp build_scenario("global-controls") do
+    user = get_admin_user()
+
+    {:ok, _set} =
+      Brando.Sites.create_global_set(
+        %{
+          label: "Banner",
+          key: "banner",
+          language: to_string(user.config.content_language),
+          vars: [
+            %{key: "title", label: "Title", type: :string, value: "Original", creator_id: user.id},
+            %{key: "color", label: "Color", type: :color, value: "#ff0000", creator_id: user.id},
+            %{key: "link", label: "Link", type: :link, value: "/old", link_text: "Old", creator_id: user.id}
+          ]
+        },
+        user
+      )
+
+    user
+  end
+
   defp build_scenario("media-upload") do
     create_media_upload_module()
   end

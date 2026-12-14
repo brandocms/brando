@@ -30,8 +30,8 @@ defmodule Brando.Sites.GlobalValues do
 
   def choose(draft, id, version, choice) when choice in ["mine", "saved"] do
     case draft.conflicts[id] do
-      %{version: ^version, saved: saved} ->
-        base = Map.put(draft.base, id, fingerprint(saved))
+      %{version: ^version, current: current} ->
+        base = Map.put(draft.base, id, current)
         edits = if choice == "mine", do: draft.edits, else: Map.delete(draft.edits, id)
         merge(draft.set, base, edits)
 
@@ -51,22 +51,33 @@ defmodule Brando.Sites.GlobalValues do
   defp merge_value(draft, var, start, row) do
     saved = value(var, %{})
     local = if row, do: value(var, row), else: saved
-    current = fingerprint(saved)
+    current = value_fingerprint(var.type, saved)
 
-    if is_nil(start) or local == saved or fingerprint(local) == start do
+    if is_nil(start) or local == saved or value_fingerprint(var.type, local) in [current, start] do
       %{draft | base: Map.put(draft.base, var.id, current)}
     else
       draft = %{draft | base: Map.put(draft.base, var.id, start), edits: Map.put(draft.edits, var.id, local)}
-      if current == start, do: draft, else: conflict(draft, var.id, local, saved)
+      if current == start, do: draft, else: conflict(draft, var.id, local, saved, current)
     end
   end
 
-  defp conflict(draft, id, local, saved) do
+  defp conflict(draft, id, local, saved, current) do
     # A click sent before the next patch is a choice about the old pair.
     version = Base.url_encode64(fingerprint({local, saved}), padding: false)
-    conflict = %{local: local, saved: saved, version: version}
+    conflict = %{local: local, saved: saved, current: current, version: version}
     %{draft | conflicts: Map.put(draft.conflicts, id, conflict)}
   end
+
+  # Flatpickr writes UTC with milliseconds even when the stored text
+  # had no fraction. Compare instants, keeping the original text for saves.
+  defp value_fingerprint(:datetime, %{"value" => value} = row) do
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> fingerprint(%{row | "value" => DateTime.to_unix(datetime, :microsecond)})
+      _ -> fingerprint(row)
+    end
+  end
+
+  defp value_fingerprint(_type, row), do: fingerprint(row)
 
   defp fingerprint(value), do: :crypto.hash(:sha256, :erlang.term_to_binary(value, [:deterministic]))
 
