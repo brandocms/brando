@@ -287,8 +287,9 @@ Some need something first:
 - **Conflict** (changed here and in the release): a three-way view of the
   version last applied, the one edited here (who and when) and the
   release's. **Keep the version edited here** leaves the module out and
-  records the release's file as applied, before the other rows are applied;
-  an apply that is refused undoes these choices, so the rows wait again.
+  records the release's file as applied. Brando saves all these choices
+  together with the selected changes. If the apply is refused or rolls back,
+  the conflicts still wait. **Revert** leaves the choices in place.
   Block modules marks the file out of date until a developer exports the
   module (**Block modules → Export**, or `mix brando.modules export`) and
   commits it to `priv/modules`. **Use the release's version** replaces the
@@ -296,10 +297,19 @@ Some need something first:
 - **Never applied** from files: **Replace with the release's version**.
 - **Needs a migration**: shown, locked, with what blocks it.
 
+Each choice applies to the versions you reviewed. If the files, the local
+edit or another operator’s decision changes the conflict, review it again.
+If you only keep local edits or there are no changes left to apply,
+the previous apply keeps its **Revert** options.
+
 A row that removes a ref or var is ready, and says how many blocks hold a
 value for it: they keep the values after the apply, and the applied module's
 row links to **Resolve blocks**
 ([Removing a ref or var](#removing-a-ref-or-var)).
+
+If Brando cannot confirm whether the database saved the changes, reload
+**Release changes** and check what still waits before trying again. A failed
+refresh after the database saved the changes leaves them in place.
 
 The confirmation repeats what the apply covers, the entries it re-renders,
 what it leaves out, and the entries that failed in Verify. When the apply
@@ -339,8 +349,10 @@ never drops just part of the selection.
 
 The apply checks again under lock. If you ticked the box and the refs or
 vars to drop changed, or the selection now exceeds the limit, nothing is
-applied. Review the updated dialog. The box is unticked so you can still
-apply the renames on their own.
+applied. After a refusal or rollback, review the new block count before
+ticking the box again. If Brando cannot refresh the count, reopen the
+dialog when the database is available. If someone else already applied
+the changes and kept the values, use **Resolve blocks** to remove them.
 
 After the apply, a banner follows the renders until every entry has
 rendered, and names those that failed. It then counts the blocks in the

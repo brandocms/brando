@@ -98,6 +98,33 @@ defmodule Brando.Content.Definition.Baselines do
     length(rows)
   end
 
+  # Each conflict choice has its own history. Reverting the release batch
+  # must leave these rows, and their reference bindings, in place.
+  def keep!(%{keep: keep} = plan, user, release) do
+    definitions = Map.new(Model.definitions(plan.bundle), &{&1["uid"], &1})
+    now = DateTime.utc_now()
+
+    rows =
+      for item <- plan.items, is_map_key(keep, item.uid) do
+        %{
+          kind: item.kind,
+          uid: item.uid,
+          digest: digest(definitions[item.uid], plan.references),
+          previous_digest: item.before,
+          action: :kept,
+          source: :release,
+          release: release,
+          references: references(definitions[item.uid], plan),
+          batch_id: Ecto.UUID.generate(),
+          applied_by_id: user.id,
+          applied_at: now
+        }
+      end
+
+    {_count, kept} = Repo.insert_all(DefinitionApply, rows, returning: true)
+    kept
+  end
+
   @doc """
   Records the definitions of `plan` that equal the files, with no row saying
   so yet, as applied (`:adopted`), outside any apply. Returns how many rows it

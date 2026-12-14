@@ -97,10 +97,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
 
     case Release.plan(user: user.id) do
       {:ok, :off} ->
-        assign(socket, state: :off, report: nil, rows: [])
+        assign(reset_review(socket), state: :off, report: nil, rows: [])
 
       {:error, message} ->
-        assign(socket, state: :error, error: message, report: nil, rows: [])
+        assign(reset_review(socket), state: :error, error: message, report: nil, rows: [])
 
       {:ok, report} ->
         socket |> assign(state: :ready, error: nil, report: report) |> derive(report) |> load_batch()
@@ -115,6 +115,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
     by_row =
       Map.new(rows, fn row -> {row.uid, Enum.filter(entries, &Enum.any?(&1.modules, fn uid -> uid in row.uids end))} end)
 
+    socket = clear_stale_choices(socket, rows)
     selected = selected(socket.assigns.selected, rows)
     current = current(socket.assigns.current, rows)
 
@@ -133,6 +134,40 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
       verify: Verify.get()
     )
     |> load_detail()
+  end
+
+  # A notification can replace a conflict under the same row UID. A pending
+  # confirmation must not transfer an old choice or apply just the other rows.
+  defp clear_stale_choices(socket, rows) do
+    assigns = socket.assigns
+    versions = Map.new(rows, &{&1.uid, &1.choice_version})
+
+    stale =
+      for row <- assigns[:rows] || [],
+          assigns.choices[row.uid] || MapSet.member?(assigns.replace, row.uid),
+          row.choice_version != versions[row.uid],
+          do: row
+
+    case stale do
+      [] ->
+        socket
+
+      [first | _] ->
+        uids = MapSet.new(stale, & &1.uid)
+        message = gettext("The conflict in %{name} has changed. Review it again.", name: first.title)
+
+        socket
+        |> assign(
+          choices: Map.drop(assigns.choices, MapSet.to_list(uids)),
+          replace: MapSet.difference(assigns.replace, uids),
+          selected: MapSet.difference(assigns.selected, uids),
+          confirm?: false,
+          confirm_error: message,
+          drop?: false,
+          drop: nil
+        )
+        |> put_flash(:error, message)
+    end
   end
 
   # Only the entries this person may read are named, verified or diffed
@@ -274,6 +309,9 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
 
   ## Events
 
+  # After an uncertain COMMIT, even a queued click must wait for a fresh plan.
+  def handle_event(_event, _, %{assigns: %{state: state}} = socket) when state != :ready, do: {:noreply, socket}
+
   def handle_event("select_row", %{"uid" => uid}, socket) do
     socket = socket |> assign(current: uid, filters: @filters) |> discard_preview() |> load_detail()
 
@@ -316,19 +354,30 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
      if(tab == "preview" and is_nil(socket.assigns.preview.keys), do: render_preview(socket, nil), else: socket)}
   end
 
-  def handle_event("choose", %{"uid" => uid, "choice" => choice}, socket) when choice in ~w(here release) do
-    {:noreply, socket |> update(:choices, &Map.put(&1, uid, choice)) |> update(:selected, &MapSet.put(&1, uid))}
+  def handle_event("choose", %{"uid" => uid, "choice" => choice} = params, socket) when choice in ~w(here release) do
+    if current_choice?(socket, uid, :conflict, params["version"]) do
+      {:noreply,
+       socket
+       |> update(:choices, &Map.put(&1, uid, choice))
+       |> update(:selected, &MapSet.put(&1, uid))}
+    else
+      {:noreply, put_flash(socket, :error, gettext("This conflict has changed. Review it again."))}
+    end
   end
 
-  def handle_event("toggle_replace", %{"uid" => uid}, socket) do
-    replace = toggle(socket.assigns.replace, uid)
+  def handle_event("toggle_replace", %{"uid" => uid} = params, socket) do
+    if current_choice?(socket, uid, :never_applied, params["version"]) do
+      replace = toggle(socket.assigns.replace, uid)
 
-    selected =
-      if MapSet.member?(replace, uid),
-        do: MapSet.put(socket.assigns.selected, uid),
-        else: MapSet.delete(socket.assigns.selected, uid)
+      selected =
+        if MapSet.member?(replace, uid),
+          do: MapSet.put(socket.assigns.selected, uid),
+          else: MapSet.delete(socket.assigns.selected, uid)
 
-    {:noreply, assign(socket, replace: replace, selected: selected)}
+      {:noreply, assign(socket, replace: replace, selected: selected)}
+    else
+      {:noreply, put_flash(socket, :error, gettext("This conflict has changed. Review it again."))}
+    end
   end
 
   def handle_event("verify_all", _, socket), do: {:noreply, start_verify(socket, socket.assigns.entries)}
@@ -445,20 +494,28 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
     end
   end
 
+  def handle_event("apply", _, %{assigns: %{confirm?: false}} = socket), do: {:noreply, socket}
+
   def handle_event("apply", _, socket) do
     user = socket.assigns.current_user
     {rows, keep_here, _excluded} = scope(socket.assigns)
 
-    with :ok <- Release.authorize(user),
-         {:ok, applied} <- keep_and_apply(keep_here, rows, socket.assigns, user) do
-      {:noreply,
-       socket
-       |> assign(confirm?: false, selected: nil, choices: %{}, replace: MapSet.new(), drop: nil, drop?: false)
-       |> put_flash(:notice, applied_text(applied, keep_here))
-       |> load()}
-    else
-      {:error, reason} -> {:noreply, socket |> assign(:confirm_error, error_text(reason)) |> replan_drop()}
+    case keep_and_apply(keep_here, rows, socket.assigns, user) do
+      {:ok, applied} ->
+        {:noreply, applied(socket, applied, keep_here)}
+
+      {:error, reason} ->
+        {:noreply, socket |> assign(confirm_error: error_text(reason), drop?: false) |> replan_drop()}
     end
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      # COMMIT may have reached the database. Never compensate for a lost reply.
+      message =
+        gettext(
+          "Could not confirm whether the changes were applied. Reload and check the current plan before trying again."
+        )
+
+      {:noreply, assign(reset_review(socket), state: :uncertain, confirm_error: message)}
   end
 
   def handle_event("keep_batch", _, socket) do
@@ -487,7 +544,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
   def handle_info({event, prefix}, socket)
       when event in [:definitions_applied, :definitions_changed, :definitions_batch_changed] do
     if prefix == Brando.Tenant.current_prefix() and socket.assigns[:socket_connected],
-      do: {:noreply, load(socket)},
+      do: {:noreply, reload(socket)},
       else: {:noreply, socket}
   end
 
@@ -503,6 +560,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
       _ ->
         {:noreply, socket}
     end
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      message = gettext("Could not refresh the render status. Reload to try again.")
+      {:noreply, socket |> assign(:tick, nil) |> put_flash(:error, message)}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -517,6 +578,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
   defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
     current_user.language |> to_string() |> Gettext.put_locale()
     socket
+  end
+
+  defp current_choice?(socket, uid, status, version) do
+    Enum.any?(socket.assigns.rows, &(&1.uid == uid and &1.status == status and &1.choice_version == version))
   end
 
   defp toggle(set, uid), do: if(MapSet.member?(set, uid), do: MapSet.delete(set, uid), else: MapSet.put(set, uid))
@@ -586,74 +651,71 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
     {apply_rows, keep_here, excluded}
   end
 
-  # The versions kept here are recorded before the apply plans, so a
-  # definition they settle can be part of it; a refusal undoes the ones this
-  # click recorded
   defp keep_and_apply(keep_here, rows, assigns, user) do
-    with {:ok, kept} <- keep_versions_here(keep_here, user) do
-      case apply_rows(rows, assigns, user) do
-        {:ok, applied} -> {:ok, applied}
-        {:error, _} = error -> unkeep(kept, error)
-      end
+    drop = if assigns.drop? and assigns.drop, do: assigns.drop.digest
+
+    Release.apply_review(
+      Enum.map(rows, & &1.uid),
+      [user: user.id, renames: Release.renames_digest(assigns.report), drop: drop] ++
+        apply_options(rows, keep_here, assigns)
+    )
+  end
+
+  defp reset_review(socket) do
+    assign(socket, confirm?: false, selected: nil, choices: %{}, replace: MapSet.new(), drop: nil, drop?: false)
+  end
+
+  defp applied(socket, applied, keep_here) do
+    socket = socket |> reset_review() |> reload()
+
+    if socket.assigns.state == :error or (applied != nil and Enum.any?(applied.result.refresh, &(&1.status == :failed))) do
+      put_flash(
+        socket,
+        :error,
+        gettext("The changes were applied, but the refresh failed. Reload to check the current plan.")
+      )
+    else
+      put_flash(socket, :notice, applied_text(applied, keep_here))
     end
   end
 
-  defp keep_versions_here(rows, user) do
-    rows
-    |> Enum.flat_map(fn row -> for item <- row.items, item.action == :conflict, do: item.uid end)
-    |> Enum.reduce_while({:ok, []}, fn uid, {:ok, kept} ->
-      case Release.keep_here(uid, user: user.id) do
-        {:ok, row} -> {:cont, {:ok, [row | kept]}}
-        {:error, _} = error -> {:halt, unkeep(kept, error)}
-      end
-    end)
-  end
-
-  defp unkeep(kept, error) do
-    :ok = Release.unkeep(kept)
-    error
-  end
-
-  defp apply_rows([], _assigns, _user), do: {:ok, nil}
-
-  defp apply_rows(rows, assigns, user) do
-    drop = if assigns.drop? and assigns.drop, do: assigns.drop.digest
-
-    Release.apply(
-      Enum.map(rows, & &1.uid),
-      [user: user.id, renames: Release.renames_digest(assigns.report), wait: false, drop: drop] ++
-        apply_options(rows, assigns)
-    )
+  # An apply also sends this screen its own notification. If the database
+  # is still unavailable that second read must not take the screen down.
+  defp reload(socket) do
+    load(socket)
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      assign(socket, state: :error, error: gettext("Could not refresh the plan. Reload to try again."))
   end
 
   # What the dialog's apply could drop, when its rows remove refs or vars
   # blocks hold
   defp drop_plan(assigns) do
-    {rows, _keep_here, _excluded} = scope(assigns)
+    {rows, keep_here, _excluded} = scope(assigns)
 
     if Enum.any?(rows, fn row -> Enum.any?(row.items, &match?(%{removes: %{blocks: blocks}} when blocks > 0, &1)) end) do
-      case Release.drops(Enum.map(rows, & &1.uid), [user: assigns.current_user.id] ++ apply_options(rows, assigns)) do
+      case Release.drops(
+             Enum.map(rows, & &1.uid),
+             [user: assigns.current_user.id] ++ apply_options(rows, keep_here, assigns)
+           ) do
         {:ok, drops} -> drops
         {:error, _reason} -> nil
       end
     end
+  rescue
+    # After a rollback the database may still be unavailable. Hide the
+    # option until the dialog can show a fresh count.
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> nil
   end
 
-  # After a refused apply, the drop as it would be planned now. The box is
-  # unticked when what it covers changed since the dialog opened, or when it
-  # is over the limit now.
-  defp replan_drop(%{assigns: %{drop: %{digest: digest}}} = socket) do
-    case drop_plan(socket.assigns) do
-      %{digest: ^digest, over_limit: nil} = drop -> assign(socket, drop: drop)
-      drop -> assign(socket, drop: drop, drop?: false)
-    end
-  end
-
-  defp replan_drop(socket), do: socket
+  # Even when the same keys would be dropped, a concurrent save may have
+  # added values to more blocks. Ask for consent again after a refusal.
+  defp replan_drop(%{assigns: %{drop: nil}} = socket), do: socket
+  defp replan_drop(socket), do: assign(socket, drop: drop_plan(socket.assigns))
 
   # The versions the operator chose for the rows' conflicts and never
   # applied definitions
-  defp apply_options(rows, assigns) do
+  defp apply_options(rows, keep_here, assigns) do
     replace =
       for row <- rows,
           assigns.choices[row.uid] == "release" or MapSet.member?(assigns.replace, row.uid),
@@ -668,8 +730,12 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
           item.state == :changed_in_both,
           do: item.uid
 
-    [replace: replace, discard: discard]
+    keep = for row <- keep_here, {uid, version} <- row.versions, into: %{}, do: {uid, version}
+    reviewed = for row <- rows, {uid, version} <- row.versions, into: %{}, do: {uid, version}
+    [replace: replace, discard: discard, keep: keep, reviewed: reviewed]
   end
+
+  defp applied_text(nil, []), do: gettext("The selected changes are already applied.")
 
   defp applied_text(nil, keep_here),
     do: ngettext("Kept 1 version here.", "Kept %{count} versions here.", length(keep_here))
@@ -766,6 +832,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
   defp skipped_text(_reason, count), do: ngettext("1 could not be written", "%{count} could not be written", count)
 
   defp error_text(:forbidden), do: gettext("You do not have permission for this action.")
+
+  defp error_text(:database_rollback),
+    do: gettext("The database interrupted the change and nothing was applied. Review the changes and try again.")
+
   defp error_text(:kept), do: gettext("This apply is already kept.")
   defp error_text(:reverted), do: gettext("This apply is already reverted.")
 
@@ -910,6 +980,8 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
             title={gettext("No module definitions in this release")}
             description={gettext("The release has no priv/modules, or release_path isn't configured.")}
           />
+        <% :uncertain -> %>
+          <RC.notice tone="error" icon="circle-x" headline={@confirm_error} />
         <% :error -> %>
           <RC.notice tone="error" icon="circle-x" headline={gettext("The release’s definitions can’t be planned")}>
             <p :for={line <- String.split(@error, "\n")}>{line}</p>
@@ -1236,6 +1308,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
           name={"choice-#{@row.uid}"}
           checked={@choices[@row.uid] == "here"}
           phx-click="choose"
+          phx-value-version={@row.choice_version}
           phx-value-uid={@row.uid}
           phx-value-choice="here"
           data-testid="release-choice-here"
@@ -1254,6 +1327,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
           name={"choice-#{@row.uid}"}
           checked={@choices[@row.uid] == "release"}
           phx-click="choose"
+          phx-value-version={@row.choice_version}
           phx-value-uid={@row.uid}
           phx-value-choice="release"
           data-testid="release-choice-release"
@@ -1304,6 +1378,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
           type="checkbox"
           checked={MapSet.member?(@replace, @row.uid)}
           phx-click="toggle_replace"
+          phx-value-version={@row.choice_version}
           phx-value-uid={@row.uid}
           data-testid="release-replace"
         />

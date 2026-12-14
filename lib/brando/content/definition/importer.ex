@@ -66,8 +66,9 @@ defmodule Brando.Content.Definition.Importer do
     uids = Enum.map(Model.definitions(bundle), & &1["uid"])
     replace = Keyword.get(opts, :replace, [])
     discard = Keyword.get(opts, :discard, [])
-    Enum.each(replace ++ discard, &(&1 in uids || Error.raise!(&1, "is not among the definitions")))
-    if discard != [] and mode != :database, do: Error.raise!("discard", "needs the database's baseline")
+    keep = Keyword.get(opts, :keep, %{})
+    Enum.each(replace ++ discard ++ Map.keys(keep), &(&1 in uids || Error.raise!(&1, "is not among the definitions")))
+    check_baseline!(mode, discard, keep)
 
     selection =
       case Keyword.get(opts, :select) do
@@ -85,9 +86,18 @@ defmodule Brando.Content.Definition.Importer do
       mode: mode,
       replace: MapSet.new(replace),
       discard: MapSet.new(discard),
+      keep: keep,
+      reviewed: Keyword.get(opts, :reviewed, %{}),
       selection: selection,
       catch_up: Keyword.get(opts, :catch_up, false)
     }
+  end
+
+  defp check_baseline!(:database, _discard, _keep), do: :ok
+
+  defp check_baseline!(:lockfile, discard, keep) do
+    if discard != [], do: Error.raise!("discard", "needs the database's baseline")
+    if map_size(keep) > 0, do: Error.raise!("keep", "needs the database's baseline")
   end
 
   # A selected module brings its whole tree (root, siblings and descendants),
@@ -160,7 +170,7 @@ defmodule Brando.Content.Definition.Importer do
     # An editor's save took a block the apply moves values in, and Postgres
     # aborted the apply to break the wait
     error in Postgrex.Error ->
-      if error.postgres[:code] in [:deadlock_detected, :serialization_failure],
+      if concurrent_save?(error),
         do: {:error, gettext("An editor saved the same blocks at the same moment, and nothing was applied. Try again.")},
         else: reraise(error, __STACKTRACE__)
   end
@@ -168,47 +178,12 @@ defmodule Brando.Content.Definition.Importer do
   defp apply!(plan, actor, opts) do
     if plan.scope != References.scope(), do: Error.raise!("scope", "plan belongs to another installation or environment")
     unless Plan.applicable?(plan), do: Error.raise!("plan", "resolve conflicts and migrations before applying")
-    creator = creator!(actor, creator: plan.creator_id)
-
-    settings = %{
-      mode: plan.mode,
-      replace: plan.replace,
-      discard: plan.discard,
-      selection: plan.selection,
-      catch_up: plan.catch_up
-    }
 
     opts = Keyword.put_new_lazy(opts, :batch_id, &Ecto.UUID.generate/0)
-
-    result =
-      Repo.transaction(fn ->
-        lock!()
-        References.bind!(Map.merge(plan.bundle, %{"source" => plan.scope, "references" => plan.references}), %{}, actor)
-        {current, records} = plan!(plan.bundle, actor, creator, plan.references, settings)
-
-        check_moves!(plan, current)
-
-        unless current.fingerprint == plan.fingerprint and Plan.applicable?(current),
-          do: Repo.rollback("target changed after planning; create a new plan")
-
-        # Planned with the definitions as they are here, before they change
-        drops = if digest = opts[:drop], do: Drops.planned!(current, digest)
-
-        {changes, current, dropped} =
-          Brando.Activity.with_batch(opts[:batch_id], fn ->
-            changes = persist!(current, records, actor, creator)
-            current = move!(current, records, changes, creator, release: opts[:release], drops: drops)
-            {changes, current, Drops.drop!(drops, changes, creator, opts)}
-          end)
-
-        Baselines.record!(current, changes, records.snapshots, actor, opts)
-        # The caller's own records of the apply, in its transaction
-        if in_transaction = opts[:in_transaction], do: in_transaction.(current, changes)
-        {changes, renamed(current, creator), dropped}
-      end)
+    result = Repo.transaction(fn -> write!(plan, actor, opts) end)
 
     case result do
-      {:ok, {changes, renamed, dropped}} ->
+      {:ok, {changes, renamed, dropped, kept}} ->
         bundle =
           plan.bundle
           |> Map.merge(%{
@@ -217,13 +192,12 @@ defmodule Brando.Content.Definition.Importer do
             "baseline" => Snapshot.baselines(plan.bundle)
           })
 
-        prefix = Brando.Tenant.current_prefix()
-        Phoenix.PubSub.broadcast(Brando.pubsub(), Definitions.topic(), {:definitions_applied, prefix})
-        Brando.Repo.after_commit(fn -> Brando.Content.Definitions.ReleaseStatus.changed(prefix) end)
+        notify(changes, kept)
 
         {:ok,
          %{
            changes: changes,
+           kept: kept,
            refresh: refresh(changes),
            bundle: bundle,
            batch_id: opts[:batch_id],
@@ -234,6 +208,69 @@ defmodule Brando.Content.Definition.Importer do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  defp write!(plan, actor, opts) do
+    creator = creator!(actor, creator: plan.creator_id)
+    settings = Map.take(plan, [:mode, :replace, :discard, :keep, :reviewed, :selection, :catch_up])
+    lock!()
+    References.bind!(Map.merge(plan.bundle, %{"source" => plan.scope, "references" => plan.references}), %{}, actor)
+    {current, records} = plan!(plan.bundle, actor, creator, plan.references, settings)
+
+    check_moves!(plan, current)
+
+    unless current.fingerprint == plan.fingerprint and Plan.applicable?(current),
+      do: Repo.rollback("target changed after planning; create a new plan")
+
+    # Planned with the definitions as they are here, before they change
+    drops = if digest = opts[:drop], do: Drops.planned!(current, digest)
+
+    {changes, current, dropped} =
+      Brando.Activity.with_batch(opts[:batch_id], fn ->
+        changes = persist!(current, records, actor, creator)
+        current = move!(current, records, changes, creator, release: opts[:release], drops: drops)
+        {changes, current, Drops.drop!(drops, changes, creator, opts)}
+      end)
+
+    # A kept file may name a palette this apply creates. Digest its resolved
+    # reference after the writes, as the next plan will.
+    kept = keep_versions!(current, creator, opts)
+    Baselines.record!(current, changes, records.snapshots, actor, opts)
+    # The caller's own records of the apply, in its transaction
+    if in_transaction = opts[:in_transaction], do: in_transaction.(current, changes)
+    {changes, renamed(current, creator), dropped, kept}
+  rescue
+    # Only errors inside the callback are known to precede COMMIT. A lost
+    # reply from Repo.transaction/1 has an unknown outcome.
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      if opts[:report_rollback] && not concurrent_save?(error),
+        do: Repo.rollback(:database_rollback),
+        else: reraise(error, __STACKTRACE__)
+  end
+
+  defp concurrent_save?(%Postgrex.Error{postgres: %{code: code}}),
+    do: code in [:deadlock_detected, :serialization_failure]
+
+  defp concurrent_save?(_error), do: false
+
+  defp notify([], [_ | _]), do: Definitions.changed()
+
+  defp notify(_changes, _kept) do
+    prefix = Brando.Tenant.current_prefix()
+
+    Repo.after_commit(fn ->
+      Phoenix.PubSub.broadcast(Brando.pubsub(), Definitions.topic(), {:definitions_applied, prefix})
+      Definitions.ReleaseStatus.changed(prefix)
+    end)
+  end
+
+  defp keep_versions!(%{keep: keep}, _user, _opts) when map_size(keep) == 0, do: []
+
+  defp keep_versions!(plan, user, opts) do
+    unless opts[:source] == :release and Definitions.Release.authorize(user) == :ok,
+      do: Error.raise!("authorization", "forbidden")
+
+    Baselines.keep!(plan, user, opts[:release])
   end
 
   defp plan!(bundle, actor, creator, bindings, settings) do
@@ -275,7 +312,7 @@ defmodule Brando.Content.Definition.Importer do
     items =
       bundle
       |> Model.definitions()
-      |> Enum.map(&plan_item!(&1, ctx))
+      |> Enum.map(&reviewed_item!(plan_item!(&1, ctx), &1, settings))
       |> limit_moves(settings.selection)
       |> Enum.map(&refuse_moves/1)
 
@@ -302,11 +339,34 @@ defmodule Brando.Content.Definition.Importer do
        mode: settings.mode,
        replace: settings.replace,
        discard: settings.discard,
+       keep: for(item <- items, is_map_key(settings.keep, item.uid), into: %{}, do: {item.uid, Plan.keep_version(item)}),
+       reviewed: settings.reviewed,
        selection: settings.selection,
        catch_up: settings.catch_up,
        # How the target's records were written as tokens, generated ones too
        snapshot_bindings: snapshot["references"]
      }, Map.put(records, :snapshots, ctx.snapshots)}
+  end
+
+  # A kept dependency satisfies the selection without writing the release's
+  # version or moving any of its values. Check the original conflict on both
+  # passes, including the last decision here, even if it is still a conflict.
+  defp reviewed_item!(%{uid: uid} = item, definition, %{keep: keep}) when is_map_key(keep, uid) do
+    unless item.action == :conflict and item.state in [:changed_in_both, :never_applied] and
+             (keep[uid] == :current or keep[uid] == Plan.keep_version(item)),
+           do: stale_conflict!(definition)
+
+    %{item | action: :noop, reason: nil, moves: nil}
+  end
+
+  defp reviewed_item!(%{uid: uid} = item, definition, %{reviewed: reviewed}) do
+    if is_map_key(reviewed, uid) and reviewed[uid] != Plan.keep_version(item), do: stale_conflict!(definition)
+    item
+  end
+
+  defp stale_conflict!(definition) do
+    name = Brando.Type.I18nString.localized(definition["name"]) || definition["uid"]
+    Error.raise!(name, gettext("This conflict has changed. Review it again."))
   end
 
   defp plan_item!(definition, ctx) do
@@ -567,6 +627,7 @@ defmodule Brando.Content.Definition.Importer do
 
   defp applied(row),
     do: %{
+      id: row.id,
       at: row.applied_at,
       by: row.applied_by,
       action: row.action,

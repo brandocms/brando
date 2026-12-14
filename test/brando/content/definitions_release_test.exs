@@ -202,6 +202,17 @@ defmodule Brando.Content.DefinitionsReleaseTest do
       assert hero()
     end
 
+    test "keeping a never-applied definition records the release's reference bindings", c do
+      existing!(c)
+      image = Factory.insert(:image)
+      write!(c, ~s(description "Headline"), ~s(description "Headline"\n      assets image: "cover"))
+
+      assert {:ok, row} = Release.keep_here("hero-test", opts(c, user: c.user.id, references: %{"cover" => image.id}))
+      assert row.references == %{"cover" => %{"id" => image.id, "kind" => "image"}}
+      assert row.applied_by_id == c.user.id
+      assert {:ok, %{items: [%{action: :noop, state: :changed_in_admin}]}} = Release.plan(opts(c))
+    end
+
     test "a token the next release drops or renames is no conflict", c do
       image = Factory.insert(:image)
       write!(c, ~s(description "Headline"), ~s(description "Headline"\n      assets image: "cover"))

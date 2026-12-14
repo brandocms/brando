@@ -919,6 +919,22 @@ defmodule Brando.Content.DefinitionsPalettesContainersTest do
       assert Repo.get!(Container, c.container.id).code == c.container.code
     end
 
+    test "a proposed keep settles a selected dependency without applying its file", c do
+      edit_release!(c, "palettes/paper.exs", "#fff9f4", "#f0f0f0")
+      File.write!(Path.join(c.release, "containers/tinted-section.liquid"), "<div>{{ content }}</div>")
+      assert {:ok, _} = Brando.Content.update_palette(c.palette.id, %{name: "Edited here"}, c.user)
+      {:ok, report} = Release.plan(release_opts(c, []))
+      palette = Enum.find(report.items, &(&1.uid == c.palette.uid))
+      keep = %{palette.uid => Plan.keep_version(palette)}
+
+      assert {:ok, %{result: %{changes: [%{kind: "container"}], kept: [kept]}}} =
+               Release.apply([c.container.uid], release_opts(c, keep: keep, wait: false))
+
+      assert kept.uid == c.palette.uid
+      assert Repo.get!(Palette, c.palette.id).name == "Edited here"
+      assert {:ok, %{pending: 0}} = Release.plan(release_opts(c, []))
+    end
+
     test "the review lists a container with its palette in one row, and a palette's colours", c do
       night_release!(c)
       assert {:ok, report} = Release.plan(release_opts(c, []))
@@ -1045,6 +1061,25 @@ defmodule Brando.Content.DefinitionsPalettesContainersTest do
 
     defp stored_digests,
       do: Repo.all(from(a in Brando.Content.DefinitionApply, order_by: a.id, select: {a.id, a.digest}))
+
+    test "keeping a module while applying its new palette resolves the kept digest", c do
+      old = palette!(c.user, %{"name" => "Old", "key" => "old"})
+      write_module!(c.path, old.uid)
+      import!(read!(c.path), c.user)
+      Repo.get_by!(Module, uid: "swatch") |> Ecto.Changeset.change(class: "local") |> Repo.update!()
+
+      fixtures!(c.path, ~w(paper))
+      write_module!(c.path, "acme-palette-paper")
+      opts = [path: c.path, user: c.user.id]
+      assert {:ok, report} = Release.plan(opts)
+      assert %{action: :conflict} = item = swatch_item(report.items)
+      keep = %{item.uid => Plan.keep_version(item)}
+      assert {:ok, _} = Release.apply_review(["acme-palette-paper"], [keep: keep] ++ opts)
+      assert paper()
+      assert {:ok, next} = Release.plan(opts)
+      assert %{state: :changed_in_admin, action: :noop} = swatch_item(next.items)
+      assert Repo.get_by!(Module, uid: "swatch").class == "local"
+    end
 
     test "a release whose files map the palette's token to its id is in sync when planned again", c do
       palette = palette!(c.user)

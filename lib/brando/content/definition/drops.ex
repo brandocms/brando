@@ -270,9 +270,7 @@ defmodule Brando.Content.Definition.Drops do
 
     cond do
       drops.digest != digest ->
-        Repo.rollback(
-          gettext("the refs and vars the apply drops values of changed since you reviewed it; review it again")
-        )
+        Repo.rollback(changed_text())
 
       match?(%{combined?: true}, drops.over_limit) ->
         Repo.rollback(combined_limit_text())
@@ -283,6 +281,11 @@ defmodule Brando.Content.Definition.Drops do
       true ->
         drops
     end
+  end
+
+  @doc "Why an apply refuses a drop that no longer matches the review."
+  def changed_text do
+    gettext("the refs and vars the apply drops values of changed since you reviewed it; review it again")
   end
 
   @doc "Checks the combined limit once the rename blocks too are locked, before any values move."

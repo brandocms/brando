@@ -80,7 +80,14 @@ test('reviews, verifies, applies and reverts a release’s module definitions', 
   await page.keyboard.press('Escape')
   await expect(page.locator('#release-preview.release-preview-full')).toHaveCount(0)
 
-  // Apply the one ready change. `toBeVisible()` passes for a dialog left at
+  // Keep the local edit in the same click as the ready change.
+  const conflict = page.getByTestId('release-row').filter({ hasText: 'Konflikt' })
+  await conflict.click()
+  await page.getByTestId('release-tab-template').click()
+  await page.getByRole('radio', { name: /Behold versjonen som er endret her/ }).check()
+  await expect(conflict.getByTestId('release-row-check')).toBeChecked()
+
+  // `toBeVisible()` passes for a dialog left at
   // opacity 0, which takes every click on the screen, so the check is its
   // computed opacity. Escape and the backdrop close it, and it opens again. A
   // click in the dialog's own padding is not the backdrop.
@@ -104,11 +111,13 @@ test('reviews, verifies, applies and reverts a release’s module definitions', 
   await expect(banner).toBeVisible()
   await expect(page.getByTestId('release-applied-row')).toHaveCount(1)
   await expect(example).toHaveCount(0)
+  await expect(conflict).toHaveCount(0)
 
   // Revert brings the release's change back to waiting
   await banner.getByRole('button', { name: 'Tilbakestill …' }).click()
   await page.locator('dialog.admin-dialog').getByRole('button', { name: 'Tilbakestill', exact: true }).click()
   await expect(banner).toHaveCount(0)
+  await expect(conflict).toHaveCount(0)
   await expect(page.getByTestId('release-row').filter({ hasText: 'Example module' })).toHaveCount(1)
 })
 

@@ -6222,6 +6222,11 @@ msgstr "Kunne ikke sjekke om mottakeren kan lese oppføringen"
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr "Kunne ikke sjekke hvilke nettsteder som bruker disse videoene. Prøv igjen om litt."
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not confirm whether the changes were applied. Reload and check the current plan before trying again."
+msgstr "Kunne ikke bekrefte om endringene ble tatt i bruk. Last siden på nytt og sjekk den gjeldende planen før du prøver igjen."
+
 #: lib/brando_admin/live/sites/notifications_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
@@ -6298,6 +6303,16 @@ msgstr "Klarte ikke hente søkene"
 #, elixir-autogen, elixir-format
 msgid "Could not read this folder. Check the repository connection, branch and folder path, then try again."
 msgstr "Kunne ikke lese mappen. Sjekk GitHub-tilkoblingen, grenen og mappestien, og prøv igjen."
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not refresh the plan. Reload to try again."
+msgstr "Kunne ikke oppdatere planen. Last siden på nytt for å prøve igjen."
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not refresh the render status. Reload to try again."
+msgstr "Kunne ikke oppdatere statusen for gjengivelsen. Last siden på nytt for å prøve igjen."
 
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
@@ -21663,6 +21678,11 @@ msgstr "Endringene fra kilden kunne ikke lastes inn i skjemaet."
 msgid "The changes stay, and this apply can no longer be reverted."
 msgstr "Endringene blir stående og kan ikke lenger tilbakestilles."
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The changes were applied, but the refresh failed. Reload to check the current plan."
+msgstr "Endringene ble tatt i bruk, men oppdateringen mislyktes. Last siden på nytt for å sjekke den gjeldende planen."
+
 #: lib/brando/ai.ex
 #, elixir-autogen, elixir-format
 msgid "The configured AI model cannot read images"
@@ -21677,6 +21697,11 @@ msgstr "Den konfigurerte KI-modellen står ikke i modellkatalogen, så prisen og
 #, elixir-autogen, elixir-format
 msgid "The configured site was not found. Check the site configuration before preparing groups."
 msgstr "Det konfigurerte nettstedet ble ikke funnet. Kontroller nettstedskonfigurasjonen før du klargjør grupper."
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The conflict in %{name} has changed. Review it again."
+msgstr "Konflikten i %{name} har endret seg. Se gjennom den på nytt."
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -21737,6 +21762,11 @@ msgstr "Kopien hentes inn i redigeringen. Ingenting endres her før du lagrer de
 #, elixir-autogen, elixir-format
 msgid "The current secret stops working at once. Deliveries fail to verify until the receiver has the new one."
 msgstr "Den nåværende hemmeligheten slutter å virke med én gang. Leveringer kan ikke verifiseres før mottakeren har den nye."
+
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The database interrupted the change and nothing was applied. Review the changes and try again."
+msgstr "Databasen avbrøt operasjonen, og ingen endringer ble tatt i bruk. Se gjennom endringene og prøv igjen."
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -22498,6 +22528,11 @@ msgstr "Søkeindeksen mangler migreringen sin. Be en administrator om å kjøre 
 msgid "The secret could not be read; rotate it"
 msgstr "Hemmeligheten kunne ikke leses; bytt den"
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected changes are already applied."
+msgstr "De valgte endringene er allerede tatt i bruk."
+
 #: lib/brando_admin/components/content/select_identifier.ex
 #, elixir-autogen, elixir-format
 msgid "The selected entry is unavailable."
@@ -23207,6 +23242,12 @@ msgstr[1] "Dette endrer %{count} oppføringer. En revisjon av hver lagres først
 #, elixir-autogen, elixir-format
 msgid "This collection is no longer in %{provider}. Choose another one."
 msgstr "Denne samlingen finnes ikke lenger i %{provider}. Velg en annen."
+
+#: lib/brando/content/definition/importer.ex
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "This conflict has changed. Review it again."
+msgstr "Denne konflikten har endret seg. Se gjennom den på nytt."
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
