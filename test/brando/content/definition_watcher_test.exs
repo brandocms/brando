@@ -4,7 +4,7 @@ defmodule Brando.Content.DefinitionWatcherTest do
   use Brando.ConnCase
 
   alias Brando.Content.{Container, Module, Palette}
-  alias Brando.Content.Definition.Watcher
+  alias Brando.Content.Definition.{Renames, Watcher}
   alias Brando.{Factory, Repo}
   alias Ecto.Changeset
 
@@ -186,7 +186,7 @@ defmodule Brando.Content.DefinitionWatcherTest do
 
   test "a rename over the apply's limit logs what the apply left, with the command that moves it", c do
     assert {:ok, _} = Watcher.sync(c.path, c.user.id)
-    themed_blocks!(c, hero(), 1501)
+    themed_blocks!(c, hero(), Renames.limit()[:blocks] + 1)
     write!(c, rename_theme(c.source))
 
     log = capture_sync(c)
@@ -203,8 +203,10 @@ defmodule Brando.Content.DefinitionWatcherTest do
     )
 
     assert {:ok, _} = Watcher.sync(c.path, c.user.id)
-    themed_blocks!(c, hero(), 800)
-    themed_blocks!(c, Repo.get_by!(Module, uid: "other-test"), 800)
+    limit = Renames.limit()[:blocks]
+    half = div(limit, 2)
+    themed_blocks!(c, hero(), half)
+    themed_blocks!(c, Repo.get_by!(Module, uid: "other-test"), limit - half + 1)
     write!(c, rename_theme(c.source))
     File.write!(other, rename_theme(File.read!(other)))
 

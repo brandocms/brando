@@ -8,6 +8,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Definition.Renames
   alias Brando.Content.{DefinitionApply, Definitions, Module}
   alias Brando.Content.Definitions.Release
   alias Brando.Content.Definitions.Release.{Batches, Verify}
@@ -555,7 +556,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
       {:ok, view, _html} = live(conn, @path)
       view |> element("[data-testid=release-apply]") |> render_click()
       assert has_element?(view, "[data-testid=release-drop][disabled]")
-      assert has_element?(view, "[data-testid=release-drop-limit]", "1500 blocks")
+      assert has_element?(view, "[data-testid=release-drop-limit]", "#{Renames.limit()[:blocks]} blocks")
     end
 
     test "refused because editors pushed the drop over the limit, the box is unticked and disabled", %{conn: conn} = c do
@@ -581,7 +582,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
       now = NaiveDateTime.utc_now(:second)
 
       blocks =
-        for _ <- 1..1501,
+        for _ <- 1..(Renames.limit()[:blocks] + 1),
             do: %{
               uid: Brando.Utils.generate_uid(),
               type: :module,
@@ -693,7 +694,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
         Repo.insert_all(
           Brando.Content.Block,
           for(
-            _ <- 1..1500,
+            _ <- 1..Renames.limit()[:blocks],
             do: %{
               uid: Brando.Utils.generate_uid(),
               type: :module,

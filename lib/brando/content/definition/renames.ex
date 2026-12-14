@@ -1,7 +1,7 @@
 defmodule Brando.Content.Definition.Renames do
   # How many entries and blocks one apply moves values in, for all the
   # modules it selects: see the moduledoc
-  @limit [entries: 500, blocks: 1500]
+  @limit [entries: 1000, blocks: 3000]
 
   @moduledoc """
   The renames a module's definition file declares (`renamed_from:` on a ref
@@ -37,8 +37,9 @@ defmodule Brando.Content.Definition.Renames do
   command can't move either is refused then: a rename that changes type,
   and a ref whose slot holds blocks.
 
-  Measured on the development machine the limit was set on (pages with
-  three blocks each; from the apply's call to the end of its transaction):
+  The last row is the current limit. These measurements on a development
+  machine cover the time from the apply's call to the end of its
+  transaction, with three blocks per page.
 
   | Entries | Blocks | Lock held | With fresh table statistics |
   |---|---|---|---|

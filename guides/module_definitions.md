@@ -323,8 +323,11 @@ says what it leaves for **Resolve blocks** instead:
   a migration (the apply adds a child, for one), or a module of the tree
   moves values under renamed keys;
 - a ref whose slot holds blocks or footnotes;
-- everything, with the box disabled, when the values are in more than 500
-  entries or 1500 blocks: the drop runs while editors' saves wait.
+- everything, with the box disabled, when the values are in more than 1,000
+  entries or 3,000 blocks. Editors' saves wait while the apply drops values.
+
+The apply counts drops separately from renames, even when it does both
+in the same transaction.
 
 The apply drops what the dialog showed, read again when it runs: when the
 refs and vars it would drop values of changed in between, it applies nothing
@@ -1082,11 +1085,13 @@ they typed, and they save again. An editor activating a revision of an entry
 with those blocks is told the same way to activate it again.
 
 Every editor's save in the environment waits while values move, so one
-apply moves values in at most 500 entries or 1,500 blocks, counted across
-all the modules it applies (a 500-entry move takes under two seconds). An
-apply over that moves none of them: it adds the new keys, each block keeps
-its value under the old key as a leftover, nothing is deleted, and until
-the values move the template shows the new keys' defaults. The plan says
+apply moves values in at most 1,000 entries and 3,000 blocks, counted across
+all the modules it applies. Moving values in 1,000 pages with three blocks
+each took about five to six seconds on a development machine.
+
+Above either limit, the apply adds the new keys and moves no values.
+Each block keeps its value under the old key as a leftover. Until the
+values move, the template shows the new keys' defaults. The plan says
 so for a module over the limit on its own, and for modules selected
 together (on the Release changes screen, or with
 `mix brando.modules apply --release --uid`) that are over it together;
@@ -1098,7 +1103,7 @@ definition watcher's log) says what it moved and what it left, with the
 command that moves the rest:
 
 ```
-update module kulturslider: moves no values over the apply's limit; blocks keep var title (renamed to heading) in 1600 blocks for the resolve command
+update module kulturslider: moves no values over the apply's limit; blocks keep var title (renamed to heading) in 3001 blocks for the resolve command
   resolve: mix brando.modules resolve --uid kulturslider --user 1 --map var:title=heading --apply
 ```
 
