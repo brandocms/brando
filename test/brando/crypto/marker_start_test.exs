@@ -3,7 +3,8 @@ defmodule Brando.Crypto.MarkerStartTest do
   # each process on a connection of its own, so two nodes meet at the row
   # lock and a hung check waits on Postgres. What a test commits is removed
   # after it.
-  # Not async: sets BrandoIntegration.Repo, BrandoIntegrationWeb.Endpoint for the node; commits outside the sandbox; changes the Logger configuration
+  # Not async: sets :repo_module, BrandoIntegration.Repo and BrandoIntegrationWeb.Endpoint
+  # for the node, commits outside the sandbox and changes the Logger configuration
   use ExUnit.Case, async: false
 
   import Brando.Test.Support
@@ -11,12 +12,17 @@ defmodule Brando.Crypto.MarkerStartTest do
 
   alias Brando.Activity.Event
   alias Brando.Crypto.Marker
+  alias Brando.Notifications.Route
   alias Brando.Test.ForeignSecret
   alias Brando.Webhooks.Webhook
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
   @context "brando.crypto_marker"
+
+  defmodule MarkerRepo do
+    use Ecto.Repo, otp_app: :brando, adapter: Ecto.Adapters.Postgres
+  end
 
   setup do
     Sandbox.mode(Repo, :auto)
@@ -27,6 +33,14 @@ defmodule Brando.Crypto.MarkerStartTest do
       Repo.delete_all(Webhook)
       Sandbox.mode(Repo, :manual)
     end)
+  end
+
+  # Only the check uses this connection. Its checkout timeout cannot
+  # affect the separate transaction holding the marker lock.
+  defp use_marker_repo(opts \\ []) do
+    config = Keyword.drop(Repo.config(), [:pool, :ownership_pool, :name])
+    start_supervised!({MarkerRepo, Keyword.merge(config, [pool_size: 1] ++ opts)})
+    put_test_env(:repo_module, MarkerRepo)
   end
 
   defp moved_marker!,
@@ -55,6 +69,25 @@ defmodule Brando.Crypto.MarkerStartTest do
   defp release(holder) do
     send(holder.pid, :release)
     Task.await(holder)
+  end
+
+  # Deduct the simulated wait from the task timeout. Keep the real row
+  # locked for hold_ms after the check blocks, so the repo's clock runs too.
+  defp start_after(delay, hold_ms \\ 0) do
+    holder = hold(from(m in Marker, lock: "FOR UPDATE"))
+
+    yield = fn task, timeout ->
+      await_lock_waiters(1)
+      send(self(), {:check, task.pid, timeout})
+      if delay < timeout, do: Process.send_after(holder.pid, :release, hold_ms)
+      Task.yield(task, max(timeout - delay, 0))
+    end
+
+    try do
+      capture(fn -> Marker.start_link(yield) end)
+    after
+      release(holder)
+    end
   end
 
   # Until `count` backends of this database wait for a lock
@@ -120,23 +153,37 @@ defmodule Brando.Crypto.MarkerStartTest do
       assert log =~ "Could not check the encryption marker at start"
     end
 
-    @tag timeout: 30_000
-    test "a check that hangs is given up after the timeout, and the node starts" do
+    test "a lock wait past the repo timeout still pauses a copied database's webhook and route before boot continues" do
       moved_marker!()
-      holder = hold(from(m in Marker, lock: "FOR UPDATE"))
+      hook = ForeignSecret.webhook!(nil, true)
+      slack = ForeignSecret.route!(nil, :slack, true)
 
-      try do
-        {{microseconds, result}, log} = capture(fn -> :timer.tc(&Marker.start_link/0) end)
+      on_exit(fn ->
+        Repo.delete_all(from(e in Event, where: e.schema == ^to_string(Route) and e.entry_id == ^slack.id))
+        Repo.delete!(slack)
+      end)
 
-        assert result == :ignore
-        assert log =~ "did not finish in time"
-        assert microseconds in 5_000_000..8_000_000
-      after
-        release(holder)
-      end
+      # Scale down the repo's usual 15-second limit.
+      checkout_ms = 250
+      use_marker_repo(timeout: checkout_ms)
 
-      # Given up before it changed anything
-      assert %Marker{host: "prod.example.com", moved_at: nil} = Repo.one(Marker)
+      assert {:ignore, log} = start_after(20_000, 2 * checkout_ms)
+      assert %Route{active: false, paused_reason: :manual} = Repo.reload!(slack)
+      assert %Webhook{active: false, paused_reason: :manual} = Repo.reload!(hook)
+      refute log =~ "did not finish in time"
+    end
+
+    test "after 30 seconds the node kills the check, logs the timeout and continues" do
+      moved_marker!()
+      use_marker_repo()
+
+      assert {:ignore, log} = start_after(31_000)
+      assert log =~ "did not finish in time"
+      assert_received {:check, pid, 30_000}
+      refute Process.alive?(pid)
+
+      # The pool's only connection is available again and nothing changed.
+      assert %Marker{host: "prod.example.com", moved_at: nil} = MarkerRepo.one(Marker)
     end
   end
 
