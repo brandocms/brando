@@ -75,7 +75,7 @@ if Code.ensure_loaded?(Igniter) do
     defp relations(zipper, module) do
       for call <- ModuleScope.declarations(zipper, :relation, [3]),
           {:relation, _, [name, type, _]} <- [quoted(call)],
-          is_atom(name) and type in [:has_one, :has_many, :embeds_one, :embeds_many],
+          is_atom(name) and type in [:belongs_to, :has_one, :has_many, :many_to_many, :embeds_one, :embeds_many],
           {:ok, options} <- [CodeFunction.move_to_nth_argument(call, 2)],
           {:ok, value} <- [Igniter.Code.Keyword.get_key(options, :module)],
           related = related_module(value, module),

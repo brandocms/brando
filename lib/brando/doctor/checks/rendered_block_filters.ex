@@ -11,11 +11,12 @@ defmodule Brando.Doctor.Checks.RenderedBlockFilters do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Blueprint
-  alias Brando.Content.{BlockReferences, Container, Definitions, Module, Ref}
+  alias Brando.Content.{BlockReferences, Container, Definitions, Module, Ref, SharedLibrary}
   alias Brando.Doctor.Context
   alias Brando.Doctor.TemplateFiles
   alias Brando.Navigation.Menu
   alias Brando.Repo
+  alias Brando.Sites.Site
   alias Brando.Tenant
   alias Brando.Type.I18nString
   alias Brando.Villain.LiquexParser
@@ -115,7 +116,7 @@ defmodule Brando.Doctor.Checks.RenderedBlockFilters do
   # During an upgrade one environment or table may still be awaiting its
   # migrations. Keep the results from every source we could read.
   defp stored do
-    [&modules/0, &containers/0, &menus/0, &refs/0]
+    [fn -> library(:module, Module) end, fn -> library(:container, Container) end, &menus/0, &block_refs/0]
     |> Enum.flat_map(&read/1)
     |> Enum.uniq()
   end
@@ -123,30 +124,58 @@ defmodule Brando.Doctor.Checks.RenderedBlockFilters do
   defp read(source) do
     source.()
   rescue
-    _ -> [{dgettext("doctor", "stored templates"), :unreadable}]
+    _ -> unreadable()
   end
 
-  defp modules do
-    for {id, name, type, code} <- templates(Module) do
-      label = dgettext("doctor", "module %{name} #%{id}", name: I18nString.localized(name) || "-", id: id)
-      {label, TemplateFiles.liquid(type, code)}
+  defp unreadable, do: [{dgettext("doctor", "stored templates"), :unreadable}]
+
+  defp library(kind, schema) do
+    with key when is_binary(key) <- Tenant.current_site_key(),
+         [site_id] <- rows(from s in Site, where: s.key == ^key, select: s.id) do
+      sources = SharedLibrary.rendering_sources(kind, site_id, Tenant.current_prefix(), savepoint())
+
+      # Local and shared templates can have identical ids and names.
+      for {prefix, ids} <- sources,
+          active = from(t in schema, where: t.id in ^ids),
+          {name, code} <- library_templates(kind, active, prefix: prefix) do
+        {Context.label_item(if(prefix == "public", do: prefix), name), code}
+      end
+    else
+      _ -> library_templates(kind, schema, [])
+    end
+  rescue
+    # Before the shared library migration, the site's own templates are
+    # still readable even when its origin columns or block table are not.
+    Postgrex.Error -> unreadable() ++ library_templates(kind, schema, [])
+  end
+
+  defp library_templates(kind, schema, opts) do
+    active = from t in schema, where: is_nil(t.deleted_at)
+    templates = read(fn -> templates(kind, active, opts) end)
+
+    if kind == :module do
+      templates ++ read(fn -> module_refs(active, opts) end)
+    else
+      templates
     end
   end
 
-  defp containers do
-    for {id, name, type, code} <- templates(Container) do
-      {dgettext("doctor", "container %{name} #%{id}", name: name, id: id), TemplateFiles.liquid(type, code)}
-    end
-  end
-
-  defp templates(schema) do
-    rows(
-      from t in schema,
-        where: is_nil(t.deleted_at) and like(t.code, "%rendered_%raw%"),
+  defp templates(kind, active, opts) do
+    query =
+      from t in active,
+        where: like(t.code, "%rendered_%raw%"),
         order_by: t.id,
         select: {t.id, t.name, t.type, t.code}
-    )
+
+    for {id, name, type, code} <- rows(query, opts) do
+      {label(kind, name, id), TemplateFiles.liquid(type, code)}
+    end
   end
+
+  defp label(:module, name, id),
+    do: dgettext("doctor", "module %{name} #%{id}", name: I18nString.localized(name) || "-", id: id)
+
+  defp label(:container, name, id), do: dgettext("doctor", "container %{name} #%{id}", name: name, id: id)
 
   defp menus do
     query =
@@ -158,41 +187,45 @@ defmodule Brando.Doctor.Checks.RenderedBlockFilters do
     for {id, key, code} <- rows(query), do: {dgettext("doctor", "menu %{key} #%{id}", key: key, id: id), code}
   end
 
-  defp rows(query) do
-    opts = if Repo.repo().in_transaction?(), do: [mode: :savepoint], else: []
-    Repo.all(query, opts)
-  end
+  defp savepoint, do: if(Repo.repo().in_transaction?(), do: [mode: :savepoint], else: [])
+  defp rows(query, opts \\ []), do: Repo.all(query, opts ++ savepoint())
 
   defp refs do
-    query =
-      from r in Ref,
-        left_join: m in assoc(r, :module),
-        where: is_nil(m.deleted_at),
-        where: fragment("?->>'type' in ('html', 'svg')", r.data),
-        where: fragment("?::text LIKE '%rendered_%'", r.data),
-        order_by: r.id,
-        select:
-          {r.name, r.module_id, r.block_id,
-           fragment(
-             "CASE ?->>'type' WHEN 'html' THEN ?#>>'{data,text}' ELSE ?#>>'{data,code}' END",
-             r.data,
-             r.data,
-             r.data
-           )}
+    from r in Ref,
+      where: fragment("?->>'type' in ('html', 'svg', 'media')", r.data),
+      where: fragment("?::text LIKE '%rendered_%'", r.data),
+      order_by: r.id,
+      select: {r.name, r.module_id, r.block_id, fragment("?->>'type'", r.data), fragment("?->'data'", r.data)}
+  end
 
-    refs = rows(query)
-    # Follow nested blocks to the entries that own them, including
-    # fragments, leaving out loose blocks and entries in the trash.
-    entries = BlockReferences.list_entries_for_block_ids(for {_, _, id, _} <- refs, id != nil, do: id)
+  defp module_refs(active, opts) do
+    modules = from m in active, select: m.id
+    query = from r in refs(), where: r.module_id in subquery(modules)
 
-    for {name, module_id, block_id, code} <- refs,
-        module_id != nil or Map.has_key?(entries, block_id) do
-      label =
-        if block_id,
-          do: dgettext("doctor", "%{name} on block #%{id}", name: name, id: block_id),
-          else: dgettext("doctor", "%{name} on module #%{id}", name: name, id: module_id)
+    for {name, id, _, type, data} <- rows(query, opts) do
+      {dgettext("doctor", "%{name} on module #%{id}", name: name, id: id), TemplateFiles.ref_code(type, data)}
+    end
+  end
 
-      {label, code}
+  # Each root source has its own join table. One missing table must not
+  # hide other entries or the module templates that supplied their refs.
+  defp block_refs do
+    refs =
+      from(r in refs(), where: not is_nil(r.block_id))
+      |> rows()
+      |> Enum.group_by(&elem(&1, 2))
+
+    refs
+    |> Map.keys()
+    |> BlockReferences.list_roots_for_block_ids(savepoint())
+    |> Enum.group_by(&elem(&1, 2))
+    |> Enum.flat_map(fn {_source, roots} -> read(fn -> owned_refs(roots, refs) end) end)
+  end
+
+  defp owned_refs(roots, refs) do
+    for {block_id, _} <- BlockReferences.list_entries_for_roots(roots, repo_opts: savepoint()),
+        {name, _, _, type, data} <- refs[block_id] do
+      {dgettext("doctor", "%{name} on block #%{id}", name: name, id: block_id), TemplateFiles.ref_code(type, data)}
     end
   end
 

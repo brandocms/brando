@@ -164,8 +164,11 @@ defmodule Brando.Content.BlockReferences do
   def list_entries_for_block_ids([], _opts), do: %{}
 
   def list_entries_for_block_ids(block_ids, opts) when is_list(block_ids) do
-    roots = list_roots_for_block_ids(block_ids)
+    block_ids |> list_roots_for_block_ids() |> list_entries_for_roots(opts)
+  end
 
+  @doc "Resolves the roots from `list_roots_for_block_ids/2`, or one source's subset of them, to owning entries."
+  def list_entries_for_roots(roots, opts) do
     entries_by_root =
       roots
       |> Enum.group_by(fn {_block_id, _root_id, source} -> source end, fn {_block_id, root_id, _} -> root_id end)
@@ -183,8 +186,11 @@ defmodule Brando.Content.BlockReferences do
     |> Map.new(fn {block_id, entries} -> {block_id, Enum.uniq(entries)} end)
   end
 
-  # Walks up from each block to its root, carrying the block it started from.
-  defp list_roots_for_block_ids(block_ids) do
+  @doc "Walks each block to its root, returning `{block_id, root_id, source}` for each."
+  def list_roots_for_block_ids(block_ids, repo_opts \\ [])
+  def list_roots_for_block_ids([], _repo_opts), do: []
+
+  def list_roots_for_block_ids(block_ids, repo_opts) do
     base_case =
       from block in "content_blocks",
         select: %{origin: block.id, id: block.id, parent_id: block.parent_id, source: block.source},
@@ -202,7 +208,7 @@ defmodule Brando.Content.BlockReferences do
     |> where([chain], is_nil(chain.parent_id))
     |> select([chain], {chain.origin, chain.id, chain.source})
     |> distinct(true)
-    |> repo().all()
+    |> repo().all(repo_opts)
   end
 
   defp list_entries_by_root(join_source, schema, root_ids, opts) do
@@ -217,7 +223,7 @@ defmodule Brando.Content.BlockReferences do
     query = if opts[:include_deleted], do: query, else: maybe_reject_deleted(query, schema)
 
     query
-    |> repo().all()
+    |> repo().all(Keyword.get(opts, :repo_opts, []))
     |> Enum.map(fn {root_id, entry_id} -> {root_id, {schema, entry_id}} end)
   end
 

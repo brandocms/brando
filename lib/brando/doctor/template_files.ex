@@ -44,14 +44,20 @@ defmodule Brando.Doctor.TemplateFiles do
     end)
   end
 
-  # The HEEx adapter runs Liquid written by the template itself. Values
-  # printed by an expression are inert. Tokenize without evaluating code.
-  @doc false
+  @doc """
+  Extracts the template's own Liquid without evaluating code. The HEEx
+  adapter runs Liquid in literal markup. Values printed by an expression
+  are inert.
+  """
   def liquid(:heex, code) when is_binary(code) do
-    case EEx.tokenize(code) do
-      {:ok, tokens} -> Enum.join(for({:text, text, _} <- tokens, do: text), " ")
-      _ -> :unreadable
-    end
+    code
+    |> Phoenix.LiveView.TagEngine.Parser.tokenize(tag_handler: Phoenix.LiveView.HTMLEngine)
+    |> Enum.flat_map(fn
+      {:text, text, _} -> [text]
+      {_, _, attrs, _} when is_list(attrs) -> for {_, {:string, value, _}, _} <- attrs, do: value
+      _ -> []
+    end)
+    |> Enum.join(" ")
   rescue
     _ -> :unreadable
   end
@@ -81,21 +87,28 @@ defmodule Brando.Doctor.TemplateFiles do
 
     refs =
       for ref <- spec.refs,
-          field = ref_field(to_string(ref.type)),
-          do: {"#{path} (#{ref.name})", ref_value(ref, field)}
+          code = ref_value(ref),
+          do: {"#{path} (#{ref.name})", code}
 
     templates ++ refs
   rescue
     _ -> [{path, :unreadable}]
   end
 
-  defp ref_field("html"), do: "text"
-  defp ref_field("svg"), do: "code"
-  defp ref_field(_), do: nil
-
-  defp ref_value(ref, field) do
-    Value.object(ref.config)[field] || Value.object(ref.default)[field]
+  defp ref_value(ref) do
+    data = Map.merge(Value.object(ref.config), Value.object(ref.default))
+    ref_code(to_string(ref.type), data)
   rescue
     _ -> :unreadable
   end
+
+  @doc "The Liquid source of a stored or file-defined ref, including an SVG a media ref lets the editor choose."
+  def ref_code("html", %{"text" => text}), do: text
+  def ref_code("svg", %{"code" => code}), do: code
+
+  def ref_code("media", %{"available_blocks" => types, "template_svg" => %{"code" => code}}) when is_list(types) do
+    if "svg" in types, do: code
+  end
+
+  def ref_code(_, _), do: nil
 end

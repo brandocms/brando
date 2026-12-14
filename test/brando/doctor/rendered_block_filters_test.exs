@@ -6,7 +6,7 @@ defmodule Brando.Doctor.RenderedBlockFiltersTest do
   alias Brando.Doctor.Context
   alias Brando.Factory
   alias Brando.Navigation.Menu
-  alias Brando.Villain.Blocks.{HtmlBlock, SvgBlock, TextBlock}
+  alias Brando.Villain.Blocks.{HtmlBlock, MediaBlock, SvgBlock, TextBlock}
 
   @direct "{{ entry.rendered_blocks | raw }}"
   @filtered "{{ entry.rendered_blocks | strip | raw }}"
@@ -26,6 +26,27 @@ defmodule Brando.Doctor.RenderedBlockFiltersTest do
     )
 
     assert RenderedBlockFilters.run(Context.new()).status == :ok
+  end
+
+  test "HEEx expressions produce inert text but literal attributes still run Liquid" do
+    Factory.insert(:module, type: :heex, code: ~s(<pre>{@example || "#{@filtered}"}</pre>))
+    Factory.insert(:module, type: :heex, code: ~s(<pre title={@example || "#{@filtered}"} />))
+    literal = Factory.insert(:module, type: :heex, code: ~s(<pre title="#{@filtered}" />))
+    assert [item] = RenderedBlockFilters.run(Context.new()).items
+    assert item =~ "##{literal.id} (rendered_blocks)"
+  end
+
+  test "checks a media ref's SVG template only if SVG is a choice" do
+    module = Factory.insert(:module)
+    svg = %SvgBlock.Data{code: @filtered}
+
+    for {name, types} <- [{"artwork", ["picture", "svg"]}, {"photo", ["picture"]}] do
+      data = %MediaBlock{data: %MediaBlock.Data{available_blocks: types, template_svg: svg}}
+      Factory.insert(:ref, module_id: module.id, name: name, data: data)
+    end
+
+    assert [item] = RenderedBlockFilters.run(Context.new()).items
+    assert item =~ "artwork on module ##{module.id}"
   end
 
   @tag :tmp_dir

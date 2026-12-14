@@ -45,6 +45,8 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
     relations do
       relation :lead, :has_one, module: Row
       relation :rows, :has_many, module: LegacyApp.Projects.Row
+      relation :featured, :belongs_to, module: Row
+      relation :related, :many_to_many, module: Row, join_through: "owner_related"
       relation :custom, :has_many, module: Row
       relation :notes, :has_many, module: :blocks
     end
@@ -62,6 +64,18 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
             inputs_for :rows, cardinality: :many do
               input :text, :rich_text
               input :aside, :rich_text
+              input :intro, :rich_text
+            end
+
+            inputs_for :featured do
+              cardinality :one
+              input :text, :rich_text
+              input :intro, :rich_text
+            end
+
+            inputs_for :related do
+              cardinality :many
+              input :text, :rich_text
               input :intro, :rich_text
             end
 
@@ -93,6 +107,8 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
     assert warning
     assert warning =~ Migrate55Project.blueprint_path()
     assert warning =~ "Project.lead.aside"
+    assert warning =~ "Project.featured.aside"
+    assert warning =~ "Project.related.aside"
     assert warning =~ ":rich_text"
     refute warning =~ "Project.lead.intro"
     refute warning =~ "Project.lead.caption"
@@ -119,6 +135,12 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
         refs do
           ref :markup, :html do
             default text: "{{ entry.rendered_blocks | strip | raw }}"
+          end
+          ref :artwork, :media do
+            config available_blocks: ["picture", "svg"], template_svg: %{code: "{{ entry.rendered_blocks | strip | raw }}"}
+          end
+          ref :photo, :media do
+            config available_blocks: ["picture"], template_svg: %{code: "{{ entry.rendered_blocks | strip | raw }}"}
           end
           ref :text, :text do
             default text: "{{ ignored.rendered_blocks | strip | raw }}"
@@ -155,6 +177,8 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
     assert warning =~ "raw alone"
     refute warning =~ "direct.liquid"
     refute warning =~ "page_html"
+    assert warning =~ "(artwork)"
+    refute warning =~ "(photo)"
     refute warning =~ "(text)"
     for path <- Map.keys(files), do: assert_unchanged(igniter, path)
   end

@@ -29,7 +29,7 @@ defmodule Brando.Doctor.Checks.SubformRichText do
     items =
       for owner <- blueprints,
           %{type: type, name: name, opts: %{module: row}} <- Relations.__relations__(owner),
-          type in [:has_one, :has_many, :embeds_one, :embeds_many],
+          type in [:belongs_to, :has_one, :has_many, :many_to_many, :embeds_one, :embeds_many],
           fields = RichText.row_fields_for_printing(owner, name),
           Code.ensure_loaded?(row),
           field <- RichText.fields_for_printing(row) -- fields,

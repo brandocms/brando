@@ -63,6 +63,8 @@ defmodule Brando.Doctor.SubformRichTextTest do
     relations do
       relation :lead, :has_one, module: Row
       relation :rows, :has_many, module: Row
+      relation :featured, :belongs_to, module: Row
+      relation :related, :many_to_many, module: Row, join_through: "owner_related"
       relation :custom, :has_many, module: Row
     end
 
@@ -82,6 +84,18 @@ defmodule Brando.Doctor.SubformRichTextTest do
               input :text, :textarea
               input :intro, :rich_text
               input :aside, :rich_text
+            end
+
+            inputs_for :featured do
+              cardinality :one
+              input :text, :rich_text
+              input :intro, :rich_text
+            end
+
+            inputs_for :related do
+              cardinality :many
+              input :text, :rich_text
+              input :intro, :rich_text
             end
 
             inputs_for :custom do
@@ -112,8 +126,10 @@ defmodule Brando.Doctor.SubformRichTextTest do
     assert result.fix =~ ":rich_text"
 
     assert Enum.sort(result.items) == [
+             "#{inspect(Owner)}.featured.aside",
              "#{inspect(Owner)}.lead.aside",
              "#{inspect(Owner)}.lead.text",
+             "#{inspect(Owner)}.related.aside",
              "#{inspect(Owner)}.rows.text"
            ]
   end
