@@ -9939,6 +9939,7 @@ msgid "Galleries"
 msgstr ""
 
 #: lib/brando/galleries/gallery.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/input/blocks/gallery_block.ex
 #: lib/brando_admin/components/form/input/blocks/media_block.ex
 #: lib/brando_admin/components/form/input/gallery_objects.ex
@@ -10734,6 +10735,11 @@ msgstr ""
 msgid "Images without alt text"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Images, files or videos in these locations were trashed or deleted. Saved selections were kept. New fields were left empty and empty gallery items were skipped. Numbers refer to positions in the copy."
+msgstr ""
+
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #, elixir-autogen, elixir-format
 msgid "Img class(es)"
@@ -11274,6 +11280,7 @@ msgstr ""
 msgid "Italic"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/draft_preview_structure.ex
 #, elixir-autogen
 msgid "Item %{number}"
@@ -20977,6 +20984,11 @@ msgstr ""
 msgid "Table Templates"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "Table row %{number}"
+msgstr ""
+
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
@@ -21687,11 +21699,6 @@ msgstr ""
 #: lib/brando_admin/live/ai/guidance_live.ex
 #, elixir-autogen, elixir-format
 msgid "The copy is loaded into the editor. Nothing changes here until you save it."
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex

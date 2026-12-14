@@ -145,7 +145,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               <h3>{gettext("Some media is no longer available")}</h3>
               <p>
                 {gettext(
-                  "The copy points these fields at an image, file or video that is in the trash or deleted. They keep the saved entry’s media; the rest of the copy was restored."
+                  "Images, files or videos in these locations were trashed or deleted. Saved selections were kept. New fields were left empty and empty gallery items were skipped. Numbers refer to positions in the copy."
                 )}
               </p>
               <ul>

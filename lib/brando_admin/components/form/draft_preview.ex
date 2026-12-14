@@ -118,6 +118,53 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   defp block_title(field, index),
     do: gettext("%{field} · Block %{number}", field: label(field), number: index)
 
+  # The position in the copy distinguishes repeated blocks, rows and
+  # gallery items, including objects that did not survive the restore.
+  def media_location([{root, _, _} | _] = path, field, labels) do
+    parts = Enum.map(path, &location_part(&1, labels))
+
+    leaf =
+      case List.last(path) do
+        {:refs, _, _} when field == :cover_image -> References.kind_label(:image)
+        {kind, _, _} when kind in [:gallery_objects, :refs, :vars] -> nil
+        _ -> labels["#{root}/#{field}"] || label(to_string(field))
+      end
+
+    {root, Enum.join(Enum.reject(parts ++ [leaf], &is_nil/1), " › ")}
+  end
+
+  defp location_part({:gallery_objects, index, _}, _labels), do: gettext("Item %{number}", number: index)
+  defp location_part({:gallery, nil, _}, _labels), do: gettext("Gallery")
+  defp location_part({:refs, _, %{"name" => name}}, _labels) when is_binary(name), do: label(name)
+  defp location_part({:vars, _, %{"key" => key} = var}, _labels) when is_binary(key), do: var_name(var, key)
+  defp location_part({:table_rows, index, _}, _labels), do: gettext("Table row %{number}", number: index)
+  defp location_part({:block, _, block}, _labels), do: module_name(block)
+
+  defp location_part({:children, index, %{"type" => _} = block}, _labels),
+    do: Enum.join(Enum.reject([block_title("blocks", index), module_name(block)], &is_nil/1), " › ")
+
+  defp location_part({field, index, row}, labels) do
+    name = to_string(field)
+
+    case {name, row} do
+      {"entry_" <> key, %{"block" => _}} -> block_title(key, index)
+      _ -> Enum.join(Enum.reject([labels[name] || label(name), index], &is_nil/1), " ")
+    end
+  end
+
+  defp module_name(%{"module_id" => id} = block) when not is_nil(id) do
+    origin = if block["module_origin"] == "shared", do: :shared, else: :local
+
+    case Brando.Content.fetch_module(id, origin) do
+      %{name: name} -> Brando.Type.I18nString.localized(name)
+      _ -> nil
+    end
+  end
+
+  defp module_name(_), do: nil
+
+  defp var_name(var, key), do: Brando.Type.I18nString.localized(var["label"]) || label(key)
+
   defp groups(payload, key) do
     case payload[key] do
       values when is_map(values) -> Enum.sort(values)
@@ -137,7 +184,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   defp rows(%References{} = reference, path), do: [%{field: Enum.join(path, " › "), value: reference}]
 
   defp rows(%{"key" => key, "type" => type} = var, path) when is_binary(key) do
-    name = Brando.Type.I18nString.localized(var["label"]) || label(key)
+    name = var_name(var, key)
     path = path ++ [name]
 
     case type do

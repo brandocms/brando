@@ -1,9 +1,19 @@
 defmodule Brando.Drafts.Restore do
   @moduledoc "Preflights recovery copies and builds editor changesets without writing content."
+  alias Brando.Drafts.Media
   alias Brando.Drafts.Modules
   alias Ecto.Changeset
 
   def prepare(draft, entry, schema, user, opts \\ []) do
+    with {:ok, changeset, issues, _} <- preflight(draft, entry, schema, user, opts, :version),
+         do: {:ok, changeset, issues}
+  end
+
+  @doc "Also checks the media in a recovery copy, returning the affected locations."
+  def prepare_copy(draft, entry, schema, user, opts),
+    do: preflight(draft, entry, schema, user, opts, :recovery_copy)
+
+  defp preflight(draft, entry, schema, user, opts, source) do
     with :ok <- format(draft),
          :ok <- schema_version(draft, schema) do
       {blocks, issues} =
@@ -19,16 +29,25 @@ defmodule Brando.Drafts.Restore do
           {:review, :modules_changed, issues}
 
         true ->
-          {:ok, build_changeset(draft, entry, schema, user, blocks, opts), issues}
+          params = Map.merge(draft.payload["main"], draft.payload["transformers"] || %{})
+          {params, blocks, unavailable} = check_media(source, entry, params, blocks)
+          {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues, unavailable}
       end
     end
   rescue
     _ -> {:error, "This recovery copy could not be applied. Its contents are still available below."}
   end
 
-  defp build_changeset(draft, entry, schema, user, blocks, opts) do
-    params = draft.payload["main"] || %{}
-    params = Map.merge(params, draft.payload["transformers"] || %{})
+  defp check_media(:version, _entry, params, blocks), do: {params, blocks, []}
+
+  defp check_media(:recovery_copy, entry, params, blocks) do
+    fields = Map.new(blocks, fn {field, rows} -> {"entry_#{field}", rows} end)
+    {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields))
+    blocks = Map.new(blocks, fn {field, _rows} -> {field, filtered["entry_#{field}"]} end)
+    {Map.drop(filtered, Map.keys(fields)), blocks, unavailable}
+  end
+
+  defp build_changeset(params, entry, schema, user, blocks, opts) do
     params = reconcile(params, entry) |> Map.drop(["id", "creator_id", "deleted_at"])
     changeset = schema.changeset(entry, params, user)
 

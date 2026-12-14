@@ -186,6 +186,62 @@ defmodule Brando.Drafts.MediaTest do
     assert asset_counts() == counts
   end
 
+  test "a copy filters files and videos even when block inputs have moved, retaining saved associations and params",
+       ctx do
+    ctx |> recover(ctx.page, %{"block" => ctx.block}) |> Repo.update!()
+    {:ok, page} = Brando.Blueprint.EntryQuery.get(Page, ctx.page.id)
+    picked = Factory.insert(:video, remote_id: "replacement")
+    file = Repo.insert!(%Brando.Files.File{filename: "gone.pdf", filesize: 1, config_target: "default"})
+
+    row =
+      page.entry_blocks
+      |> hd()
+      |> Params.snapshot()
+      |> update_in(["block", "refs"], fn refs ->
+        refs
+        |> Enum.reverse()
+        |> Enum.map(fn
+          %{"name" => "clip"} = ref -> Map.put(ref, "video_id", picked.id)
+          ref -> ref
+        end)
+      end)
+      |> update_in(["block", "vars"], fn vars ->
+        vars
+        |> Enum.reverse()
+        |> Enum.map(fn
+          %{"key" => "download"} = var -> Map.put(var, "file_id", to_string(file.id))
+          %{"key" => "clip_var"} = var -> Map.put(var, "video_id", picked.id)
+          var -> var
+        end)
+      end)
+
+    fields = %{"blocks" => [row]}
+
+    draft = %{
+      format_version: 1,
+      base_fingerprint: Drafts.fingerprint(page),
+      schema_version: Brando.Blueprint.Snapshot.get_current_version(Page),
+      payload: %{"main" => %{}, "blocks" => fields, "modules" => Modules.manifest(fields)}
+    }
+
+    Repo.delete!(file)
+    picked |> Changeset.change(deleted_at: DateTime.utc_now(:second)) |> Repo.update!()
+    assert {:ok, cs, [], missing} = Restore.prepare_copy(draft, page, Page, ctx.user, [])
+    assert length(missing) == 3
+    [join] = Changeset.get_assoc(cs, :entry_blocks)
+    block = Changeset.get_assoc(join, :block)
+    assert Enum.find(block.params["vars"], &(&1["key"] == "download"))["file_id"] == ctx.asset_file.id
+    restored = Changeset.apply_changes(cs)
+    assert ref(restored, "clip").video.id == ctx.video.id
+    vars = Map.new(block(restored).vars, &{&1.key, &1})
+    assert vars["download"].file.id == ctx.asset_file.id
+    assert vars["clip_var"].video.id == ctx.video.id
+
+    # Pending translations use the same changeset builder and keep their selections.
+    assert {:ok, version, []} = Restore.prepare(draft, page, Page, ctx.user, keep_saved: true)
+    assert ref(Changeset.apply_changes(version), "clip").video.id == picked.id
+  end
+
   test "put_assoc captures selection and removal as library FKs for every media type", ctx do
     for {field, asset} <- [image: hd(ctx.images), video: ctx.video, file: ctx.asset_file] do
       fk = :"#{field}_id"
