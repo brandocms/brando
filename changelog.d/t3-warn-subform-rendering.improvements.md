@@ -1,0 +1,1 @@
+- `mix brando.migrate55`, `mix brando.doctor` and the admin's System check warn when a subform escapes a row's rich text or a Liquid filter before `raw` makes rendered blocks print as text.

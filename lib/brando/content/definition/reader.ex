@@ -26,9 +26,12 @@ defmodule Brando.Content.Definition.Reader do
   (`Brando.Content.Definition.Error.file_label/2`), the path by default.
   """
   def read!(path, label \\ nil) do
-    source = regular_file!(path, label)
-    real = path
-    path = label || path
+    parse!(regular_file!(path, label), path, label)
+  end
+
+  @doc "Reads a literal definition from source, including a pending source upgrade."
+  def parse!(source, real, label \\ nil) do
+    path = label || real
 
     case Code.string_to_quoted(source, file: path) do
       {:ok, {:defmodule, _, [name, [do: body]]}} ->

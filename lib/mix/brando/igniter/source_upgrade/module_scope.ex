@@ -9,7 +9,10 @@ if Code.ensure_loaded?(Igniter) do
     # and a module's subtree holds the modules nested in it.
 
     alias Igniter.Code.Common
+    alias Igniter.Code.Function, as: CodeFunction
     alias Sourceror.Zipper
+
+    @scopes [:def, :defp, :defmacro, :defmacrop, :fn]
 
     @doc """
     The zippers matching `predicate` in the subtree at `zipper`, the focused
@@ -20,6 +23,19 @@ if Code.ensure_loaded?(Igniter) do
       |> Zipper.subtree()
       |> Common.find_all(predicate)
       |> Enum.reject(&nested?/1)
+    end
+
+    @doc "Calls to a Blueprint declaration outside function and macro bodies."
+    def declarations(zipper, name, arities) do
+      find_all(zipper, &(CodeFunction.function_call?(&1, name, arities) and declaration?(&1)))
+    end
+
+    # A Blueprint declaration, not a call inside a function.
+    defp declaration?(zipper) do
+      case Zipper.up(zipper) do
+        nil -> true
+        parent -> not match?({scope, _, _} when scope in @scopes, Zipper.node(parent)) and declaration?(parent)
+      end
     end
 
     # Under a `defmodule` other than the subtree's root.

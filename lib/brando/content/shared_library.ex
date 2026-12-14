@@ -545,19 +545,44 @@ defmodule Brando.Content.SharedLibrary do
   def encode_reference(origin, id), do: "#{normalize_origin(origin)}:#{normalize_id!(id)}"
 
   defp list_rendered(kind, prefix, enabled),
-    do: list_effective(kind, prefix, MapSet.union(enabled, referenced_shared_ids(kind, prefix)))
+    do: list_effective(kind, prefix, rendered_ids(kind, prefix, enabled, []))
+
+  defp rendered_ids(kind, prefix, enabled, opts),
+    do: MapSet.union(enabled, referenced_shared_ids(kind, prefix, opts))
+
+  @doc """
+  The physical rows behind this site's effective templates, by prefix.
+  The doctor reads the templates and refs separately, without preloading
+  unrelated associations that may still be awaiting their migrations.
+  """
+  def rendering_sources(kind, site_id, prefix, opts) when kind in [:module, :container] do
+    definition = definition(kind)
+    enabled = MapSet.new(load_enabled_ids(site_id, kind, opts))
+    ids = rendered_ids(kind, prefix, enabled, opts) |> MapSet.to_list()
+
+    query = active_query(definition.schema)
+    fields = [:id, definition.source_field]
+    locals = Repo.all(from(t in query, select: struct(t, ^fields)), [prefix: prefix] ++ opts)
+    shared = Repo.all(from(t in query, where: t.id in ^ids, select: struct(t, [:id])), @public_opts ++ opts)
+
+    kind
+    |> effective_entries(locals, shared)
+    |> Enum.group_by(& &1.__meta__.prefix, &(&1.override_id || &1.id))
+  end
 
   defp list_effective(kind, prefix, shared_ids) do
-    definition = definition(kind)
     locals = list_local(kind, prefix)
+    shared = kind |> list_shared() |> maybe_filter_ids(shared_ids)
+    effective_entries(kind, locals, shared)
+  end
+
+  defp effective_entries(kind, locals, shared) do
+    definition = definition(kind)
     {site_specific, overrides} = Enum.split_with(locals, &is_nil(Map.get(&1, definition.source_field)))
     overrides_by_source = Map.new(overrides, &{Map.fetch!(&1, definition.source_field), &1})
 
     shared =
-      kind
-      |> list_shared()
-      |> maybe_filter_ids(shared_ids)
-      |> Enum.map(fn entry ->
+      Enum.map(shared, fn entry ->
         case overrides_by_source[entry.id] do
           nil -> mark_entry(entry, :shared, false)
           override -> effective_override(override, entry)
@@ -654,7 +679,7 @@ defmodule Brando.Content.SharedLibrary do
     not is_nil(Repo.one(query, prefix: prefix))
   end
 
-  defp referenced_shared_ids(kind, prefix) do
+  defp referenced_shared_ids(kind, prefix, opts) do
     definition = definition(kind)
 
     from(block in Block,
@@ -664,7 +689,7 @@ defmodule Brando.Content.SharedLibrary do
       select: field(block, ^definition.block_field),
       distinct: true
     )
-    |> Repo.all(prefix: prefix)
+    |> Repo.all([prefix: prefix] ++ opts)
     |> MapSet.new()
   end
 
@@ -856,14 +881,14 @@ defmodule Brando.Content.SharedLibrary do
     end)
   end
 
-  defp load_enabled_ids(site_id, kind) do
+  defp load_enabled_ids(site_id, kind, opts \\ []) do
     definition = definition(kind)
 
     from(access in definition.access_schema,
       where: access.site_id == ^site_id,
       select: field(access, ^definition.access_field)
     )
-    |> Repo.all(@public_opts)
+    |> Repo.all(@public_opts ++ opts)
   end
 
   defp preload_one(nil, _preloads, _opts), do: nil

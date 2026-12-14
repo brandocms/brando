@@ -22,6 +22,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.SourceUpgrade.RedundantComponentUse
     alias Mix.Brando.Igniter.SourceUpgrade.ReloadableApps
     alias Mix.Brando.Igniter.SourceUpgrade.SubformControls
+    alias Mix.Brando.Igniter.SourceUpgrade.TemplateOutput
     alias Mix.Brando.Igniter.SourceUpgrade.TestEnvironment
     alias Mix.Brando.Igniter.SourceUpgrade.VideoMarkup
     alias Mix.Brando.Igniter.UpgradeOrder
@@ -97,6 +98,10 @@ if Code.ensure_loaded?(Igniter) do
 
     It also lists, without changing them:
 
+      * row fields that a subform prints as escaped text and Liquid
+        definitions in `priv/modules` that filter rendered blocks before
+        `raw`. After compilation and database migrations, run
+        `mix brando.doctor --verbose` for compiled forms and stored templates.
       * front-end scripts under `assets/` that read a video's `data-src`,
         which 0.55 moved from the `<video>` to its `[data-smart-video]`
         wrapper;
@@ -149,6 +154,7 @@ if Code.ensure_loaded?(Igniter) do
       |> EntriesReads.warn()
       |> PersistIdentifiers.update()
       |> SubformControls.add()
+      |> TemplateOutput.warn()
       |> VideoMarkup.warn_video_data_src_reads()
       |> ListOrder.order_list_queries()
       |> TestEnvironment.warn_test_hazards()
@@ -246,6 +252,9 @@ if Code.ensure_loaded?(Igniter) do
       Igniter.add_warning(igniter, """
       Manual 0.55 decisions remain:
 
+        * After compiling and migrating the database, run `mix brando.doctor
+          --verbose` for stored templates and form rules that need the
+          compiled application. This task only checks source.
         * Add `persist_identifier false` to every other Blueprint that must not
           create persisted identifiers. Persistence defaults to true. The task
           sets it on Blueprints with no admin editor (no
