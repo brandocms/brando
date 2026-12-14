@@ -595,6 +595,14 @@ mode filling in values takes the Edit values permission on global sets, and
 setting them up takes Edit, which includes it (see
 [Groups and authorization](authorization.md)).
 
+When another editor saves a global set, fields you have left alone update
+automatically. If you both changed a field to different values, Globals
+keeps your edit in the field and shows both values. Choose **Keep mine** or
+**Use saved value** for each conflict, then **Save** the set. A link counts
+as one field, including its text and destination. If the saved value changes
+again before you save, you get to compare it again. Saving one set leaves
+your edits in the other tabs in place.
+
 ## Named block regions
 
 A **Blocks** ref (`:blocks` in [module definitions](module_definitions.md))

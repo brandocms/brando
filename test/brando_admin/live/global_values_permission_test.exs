@@ -8,9 +8,10 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Authorization.{Catalog, Engine, Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Engine, Groups, Migration, Scope}
   alias Brando.Sites
   alias Brando.Sites.GlobalSet
+  alias Brando.Sites.GlobalValues
   alias Brando.Test.Users, as: TestUsers
 
   @read "brando.sites_global_sets.read"
@@ -54,10 +55,13 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
     view
   end
 
+  defp browser_params(set, params) do
+    vars = Map.new(params["vars"], fn {index, row} -> {to_string(row["id"] || "new-#{index}"), row} end)
+    %{"global_set" => Map.merge(params, %{"id" => set.id, "vars" => vars})}
+  end
+
   defp submit_globals(view, set, params) do
-    view
-    |> element("[id^='set-'] form")
-    |> render_submit(%{"global_set" => Map.put(params, "id", set.id)})
+    view |> element("[id^='set-'] form") |> render_submit(browser_params(set, params))
   end
 
   # The set as `params` would change it, as a save built elsewhere would send
@@ -106,12 +110,48 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
       %{values: values, updater: updater, reader: reader}
     end
 
+    test "a values-only writer can update explicit values but cannot read or obtain a conflict",
+         %{owner: owner, set: set} do
+      writer = member(owner, ["brando.admin.access", @values])
+      set = saved(set)
+      id = var_id(set, "tagline")
+      params = %{"vars" => [%{"id" => id, "value" => "New"}]}
+      draft = GlobalValues.new(set)
+      draft = GlobalValues.change(draft, %{"vars" => [%{"id" => id, "value" => "Mine"}]}, draft.base)
+
+      Boundary.with_scope(Scope.standalone(writer), fn ->
+        assert {:error, {:global_set, :not_found}} = Sites.get_global_set(set.id)
+        assert {:ok, _} = Sites.update_global_values(set, params, writer)
+        assert {:error, {:global_set, :not_found}} = Sites.get_global_set(set.id)
+        assert {:ok, []} = Sites.list_global_sets()
+        assert {:error, :not_found} = Sites.update_global_values(set, draft, writer)
+      end)
+
+      assert saved_var(set, "tagline").value == "New"
+    end
+
     test "a values member saves a value on the Globals screen", %{values: values, set: set} do
       view = open_globals(log_in_user(build_conn(), values))
       assert has_element?(view, ".global-save-actions button")
 
       submit_globals(view, set, %{"vars" => %{"0" => %{"id" => var_id(set, "tagline"), "value" => "By values"}}})
       assert saved_var(set, "tagline").value == "By values"
+    end
+
+    test "the narrower permission still checks conflicts and guards the definition after a choice",
+         %{values: values, updater: updater, set: set} do
+      view = open_globals(log_in_user(build_conn(), values))
+      other = open_globals(log_in_user(build_conn(), updater))
+      field = %{"id" => var_id(set, "tagline"), "value" => "Mine"}
+      params = %{"vars" => %{"0" => field}}
+      view |> form("form[phx-change=validate]") |> render_change(browser_params(set, params))
+      submit_globals(other, set, put_in(params, ["vars", "0", "value"], "Theirs"))
+      await_selector(view, ".global-conflict")
+      submit_globals(view, set, params)
+      assert saved_var(set, "tagline").value == "Theirs"
+      view |> element("button", "Keep mine") |> render_click()
+      submit_globals(view, set, put_in(params, ["vars", "0", "type"], "html"))
+      assert %{type: :string, value: "Mine"} = saved_var(set, "tagline")
     end
 
     test "a values member's crafted definition beside a value changes only the value",

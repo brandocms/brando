@@ -91,6 +91,73 @@ const nextSeq = () => {
 // a tab a script opened; otherwise the button's navigation goes on.
 window.addEventListener('brando:close-tab', () => window.close())
 
+// Accept the server's reply as soon as it has the entire link, even if
+// the editor is still typing in the dialog. Its preview can then update too.
+function sameLink(from, to) {
+  const fields = from.querySelectorAll('input[name]')
+  const next = to.querySelectorAll('input[name]')
+  return fields.length === next.length && Array.from(fields).every((field, index) => {
+    const other = next[index]
+    return field.name === other.name && field.value === other.value && field.checked === other.checked
+  })
+}
+
+// LiveView skips the focused input. On Globals, let an untouched one take
+// the saved value too. Typing still waiting for its debounce must go with
+// the base it was typed against, even if another save beats it to the server.
+function patchGlobalSet(from, to) {
+  const keepBase = () => {
+    const base = 'global_set[base]'
+    to.elements.namedItem(base).value = from.elements.namedItem(base).value
+  }
+
+  // A colour pick changes its hidden input right away, but the picker
+  // holds its input event back while the editor drags.
+  const colorPicker = '[phx-hook="Brando.ColorPicker"]'
+  for (const picker of from.querySelectorAll(colorPicker)) {
+    const input = picker.querySelector('input[type="hidden"]')
+    if (input.value === (picker.dataset.color || '')) continue
+    const variable = picker.closest('.variable')
+    const next = to.querySelector(`#${variable.id} ${colorPicker}`)
+    if (!next || (next.dataset.color || '') === input.value) continue
+    next.querySelector('input[type="hidden"]').value = input.value
+    next.dataset.color = picker.dataset.color || ''
+    keepBase()
+  }
+
+  const active = document.activeElement
+  const richText = active?.closest('[phx-hook="Brando.TipTap"]')?.querySelector('.tiptap-text')
+  const input = richText || active
+  if (input?.form !== from || !input.name) return
+
+  // The link is one value. Patching its other controls would splice a
+  // saved destination into local text, or even remove the URL being typed.
+  const link = input.closest('.input-link')
+  if (link && input.type === 'text' && input.value !== input.defaultValue) {
+    const variable = link.closest('.variable')
+    const incoming = to.querySelector(`#${variable.id} .input-link`)
+    if (!incoming) return
+    if (!sameLink(link, incoming)) {
+      incoming.replaceWith(link.cloneNode(true))
+      keepBase()
+      return
+    }
+  }
+
+  const next = to.elements.namedItem(input.name)
+  if (!next) return
+  if (richText) {
+    if (!pending.keepsRichText(input, next)) return
+  } else {
+    if (!['text', 'textarea'].includes(input.type)) return
+    if (input.value === input.defaultValue || input.value === next.value) {
+      input.value = input.defaultValue = next.value
+      return
+    }
+  }
+  keepBase()
+}
+
 export default (hooks) => {
   let csrfToken = document
     .querySelector("meta[name='csrf-token']")
@@ -113,6 +180,7 @@ export default (hooks) => {
           if (from.classList.contains(className)) to.classList.add(className)
         }
         if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
+        if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)
       },
     },
     metadata: {

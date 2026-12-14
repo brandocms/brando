@@ -153,6 +153,39 @@ defmodule E2EFixtureController do
     user
   end
 
+  defp build_scenario("global-controls") do
+    user = get_admin_user()
+
+    {:ok, _set} =
+      Brando.Sites.create_global_set(
+        %{
+          label: "Banner",
+          key: "banner",
+          language: to_string(user.config.content_language),
+          vars: [
+            %{key: "link", label: "Link", type: :link, value: "/old", link_text: "Old", creator_id: user.id},
+            %{key: "title", label: "Title", type: :string, value: "Original", creator_id: user.id},
+            %{key: "color", label: "Color", type: :color, value: "#ff0000", creator_id: user.id},
+            %{key: "start", label: "Start", type: :datetime, value: "2026-12-01T10:30:45.250", creator_id: user.id}
+          ]
+        },
+        user
+      )
+
+    user
+  end
+
+  # A change in Global sets setup while an editor is filling in the values.
+  defp build_scenario("reorder-global-controls") do
+    user = get_admin_user()
+    {:ok, set} = Brando.Sites.get_global_set(%{matches: %{key: "banner"}})
+    vars = Map.new(Enum.with_index(set.vars), fn {var, index} -> {to_string(index), %{"id" => var.id}} end)
+    params = %{"vars" => vars, "sort_var_ids" => ~w(1 0 2 3)}
+    changeset = Brando.Sites.GlobalSet.changeset(set, params, user)
+    {:ok, _} = Brando.Sites.update_global_set(changeset, user)
+    user
+  end
+
   defp build_scenario("media-upload") do
     create_media_upload_module()
   end

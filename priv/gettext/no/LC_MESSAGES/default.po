@@ -3287,6 +3287,11 @@ msgstr "En annen endring av det samme innholdet ble lagret i samme øyeblikk, og
 msgid "Another client ID than the one saved removes the connection, and Figma has to be connected again. The same client ID with a new secret keeps it."
 msgstr "En annen klient-ID enn den som er lagret fjerner tilkoblingen, og Figma må kobles til på nytt. Samme klient-ID med en ny hemmelighet beholder den."
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor changed %{field}. Choose a value before saving."
+msgstr "En annen redaktør har endret %{field}. Velg en verdi før du lagrer."
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Another editor has changed the blocks here since, so the move was not redone."
@@ -8585,6 +8590,7 @@ msgstr[1] "Tømte %{count} mellomlagrede oppføringer"
 
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/form/structured_data.ex
+#: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Empty"
@@ -11428,6 +11434,11 @@ msgstr "Beholdliste"
 msgid "Keep me logged in for 60 days"
 msgstr "Forbli innlogget i 60 dager"
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Keep mine"
+msgstr "Behold min verdi"
+
 #: lib/brando_admin/components/form/saved_elsewhere.ex
 #, elixir-autogen, elixir-format
 msgid "Keep my version"
@@ -13419,6 +13430,11 @@ msgstr "Nye opplastinger uten alt-tekst vises her."
 msgid "New webhook"
 msgstr "Ny webhook"
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "New window"
+msgstr "Nytt vindu"
+
 #: lib/brando_admin/live/mcp/watch_live.ex
 #, elixir-autogen, elixir-format
 msgid "Newest first, from the last hour. Each call appears as it starts."
@@ -13484,6 +13500,7 @@ msgstr "Neste: test tilkoblingen"
 #: lib/brando/forms/display.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/global_tabs.ex
 #, elixir-autogen, elixir-format
 msgid "No"
 msgstr "Nei"
@@ -18715,6 +18732,11 @@ msgstr "Samme beskrivelse"
 msgid "Same title"
 msgstr "Samme tittel"
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Same window"
+msgstr "Samme vindu"
+
 #: lib/brando/frontend_edit/text.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
@@ -23346,6 +23368,11 @@ msgstr "Denne fotnoten ble ikke funnet. Markøren kan ha blitt limt inn uten inn
 msgid "This form does not show these fields:"
 msgstr "Dette skjemaet viser ikke disse feltene:"
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "This global set is no longer available."
+msgstr "Dette globalsettet er ikke lenger tilgjengelig."
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "This group changed while you were editing. Load the latest version before saving. Your draft has been kept."
@@ -24891,6 +24918,11 @@ msgstr "Bruk referanser for redigerbart innhold og variabler for gjenbrukbare ve
 msgid "Use release assets"
 msgstr "Bruk filer fra release"
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Use saved value"
+msgstr "Bruk lagret verdi"
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use the %{count} I attached"
@@ -25882,6 +25914,7 @@ msgstr "X"
 #: lib/brando/forms/display.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/global_tabs.ex
 #, elixir-autogen, elixir-format
 msgid "Yes"
 msgstr "Ja"

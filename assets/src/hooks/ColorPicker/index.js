@@ -44,11 +44,13 @@ export default app => ({
     if (this.picker) {
       this.change?.flush()
       this.picker.destroy()
+      this.picker = null
     }
 
     const initialColor = this.el.dataset.color || this.el.dataset.default
     const opacity = this.el.hasAttribute('data-opacity')
     const inputTarget = Dom.find(this.el.dataset.input)
+    const isGlobal = inputTarget.form?.id.startsWith('global-set-form-')
     const paletteColors = this.el.hasAttribute('data-palette')
       ? this.el.dataset.palette.split(',')
       : []
@@ -62,6 +64,7 @@ export default app => ({
     this.clearColorBtn.addEventListener('click', e => {
       e.preventDefault()
       e.stopPropagation()
+      if (isGlobal) this.change.cancel()
       this.setColor(null)
       inputTarget.value = null
       inputTarget.dispatchEvent(new Event('input', { bubbles: true }))
@@ -70,31 +73,35 @@ export default app => ({
     this.setColor(initialColor)
 
     const parent = this.el.querySelector('.picker-target')
-    const that = this
+    const notify = () => inputTarget.dispatchEvent(new Event('input', { bubbles: true }))
+    const pick = color => {
+      let processedColor = color.printHex(opacity)
+      if (processedColor.length === 9 && processedColor.slice(-2) === 'ff') {
+        processedColor = processedColor.slice(0, -2)
+      }
+
+      // Ignore the constructor's echo and repeats of the current pick.
+      if (isGlobal && (!this.picker || inputTarget.value.toLowerCase() === processedColor)) return
+
+      this.setColor(processedColor)
+      inputTarget.value = processedColor
+
+      if (isGlobal) this.change()
+      else if (this.lastColor && this.lastColor.toLowerCase() !== processedColor) notify()
+
+      this.lastColor = processedColor
+    }
+
+    // On Globals, expose the pick against data-color immediately so a
+    // remote patch can keep its starting value. Only delay the event.
+    this.change = pendingChange(isGlobal ? notify : pick, 100)
 
     this.picker = new Picker({
       parent: parent,
       popup: 'bottom',
       color: initialColor,
       alpha: opacity,
-
-      onChange: (this.change = pendingChange(color => {
-        let processedColor = color.printHex(opacity)
-        if (processedColor.length === 9 && processedColor.slice(-2) === 'ff') {
-          processedColor = processedColor.slice(0, -2)
-        }
-
-        this.circle.style.background = processedColor
-        this.colorHex.textContent = processedColor
-        inputTarget.value = processedColor
-
-        // has the color actually changed?
-        if (this.lastColor && this.lastColor.toLowerCase() !== processedColor) {
-          inputTarget.dispatchEvent(new Event('input', { bubbles: true }))
-        }
-
-        this.lastColor = processedColor
-      }, 100)),
+      onChange: isGlobal ? pick : this.change,
 
       onOpen: function () {
         this._colorToSplotch = {}

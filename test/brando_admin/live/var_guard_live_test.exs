@@ -59,6 +59,7 @@ defmodule BrandoAdmin.VarGuardLiveTest do
 
   defp submit_globals(conn, set, vars) do
     view = open_globals(conn)
+    vars = Map.new(vars, fn {index, row} -> {to_string(row["id"] || "new-#{index}"), row} end)
     view |> element("form[phx-submit=submit]") |> render_submit(%{"global_set" => %{"id" => set.id, "vars" => vars}})
   end
 

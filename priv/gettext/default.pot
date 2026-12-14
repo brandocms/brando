@@ -3285,6 +3285,11 @@ msgstr ""
 msgid "Another client ID than the one saved removes the connection, and Figma has to be connected again. The same client ID with a new secret keeps it."
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Another editor changed %{field}. Choose a value before saving."
+msgstr ""
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Another editor has changed the blocks here since, so the move was not redone."
@@ -8583,6 +8588,7 @@ msgstr[1] ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/form/structured_data.ex
+#: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Empty"
@@ -11426,6 +11432,11 @@ msgstr ""
 msgid "Keep me logged in for 60 days"
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Keep mine"
+msgstr ""
+
 #: lib/brando_admin/components/form/saved_elsewhere.ex
 #, elixir-autogen, elixir-format
 msgid "Keep my version"
@@ -13417,6 +13428,11 @@ msgstr ""
 msgid "New webhook"
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "New window"
+msgstr ""
+
 #: lib/brando_admin/live/mcp/watch_live.ex
 #, elixir-autogen, elixir-format
 msgid "Newest first, from the last hour. Each call appears as it starts."
@@ -13482,6 +13498,7 @@ msgstr ""
 #: lib/brando/forms/display.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/global_tabs.ex
 #, elixir-autogen, elixir-format
 msgid "No"
 msgstr ""
@@ -18713,6 +18730,11 @@ msgstr ""
 msgid "Same title"
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Same window"
+msgstr ""
+
 #: lib/brando/frontend_edit/text.ex
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
@@ -23342,6 +23364,11 @@ msgstr ""
 msgid "This form does not show these fields:"
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "This global set is no longer available."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "This group changed while you were editing. Load the latest version before saving. Your draft has been kept."
@@ -24887,6 +24914,11 @@ msgstr ""
 msgid "Use release assets"
 msgstr ""
 
+#: lib/brando_admin/components/global_tabs.ex
+#, elixir-autogen, elixir-format
+msgid "Use saved value"
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use the %{count} I attached"
@@ -25878,6 +25910,7 @@ msgstr ""
 #: lib/brando/forms/display.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
+#: lib/brando_admin/components/global_tabs.ex
 #, elixir-autogen, elixir-format
 msgid "Yes"
 msgstr ""
