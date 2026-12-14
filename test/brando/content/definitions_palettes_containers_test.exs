@@ -1062,6 +1062,25 @@ defmodule Brando.Content.DefinitionsPalettesContainersTest do
     defp stored_digests,
       do: Repo.all(from(a in Brando.Content.DefinitionApply, order_by: a.id, select: {a.id, a.digest}))
 
+    test "keeping a module while applying its new palette resolves the kept digest", c do
+      old = palette!(c.user, %{"name" => "Old", "key" => "old"})
+      write_module!(c.path, old.uid)
+      import!(read!(c.path), c.user)
+      Repo.get_by!(Module, uid: "swatch") |> Ecto.Changeset.change(class: "local") |> Repo.update!()
+
+      fixtures!(c.path, ~w(paper))
+      write_module!(c.path, "acme-palette-paper")
+      opts = [path: c.path, user: c.user.id]
+      assert {:ok, report} = Release.plan(opts)
+      assert %{action: :conflict} = item = swatch_item(report.items)
+      keep = %{item.uid => Plan.keep_version(item)}
+      assert {:ok, _} = Release.apply_review(["acme-palette-paper"], [keep: keep] ++ opts)
+      assert paper()
+      assert {:ok, next} = Release.plan(opts)
+      assert %{state: :changed_in_admin, action: :noop} = swatch_item(next.items)
+      assert Repo.get_by!(Module, uid: "swatch").class == "local"
+    end
+
     test "a release whose files map the palette's token to its id is in sync when planned again", c do
       palette = palette!(c.user)
       release = Path.join(c.path, "release")

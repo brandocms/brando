@@ -87,6 +87,7 @@ defmodule Brando.Content.Definition.Importer do
       replace: MapSet.new(replace),
       discard: MapSet.new(discard),
       keep: keep,
+      reviewed: Keyword.get(opts, :reviewed, %{}),
       selection: selection,
       catch_up: Keyword.get(opts, :catch_up, false)
     }
@@ -177,10 +178,9 @@ defmodule Brando.Content.Definition.Importer do
   defp apply!(plan, actor, opts) do
     if plan.scope != References.scope(), do: Error.raise!("scope", "plan belongs to another installation or environment")
     unless Plan.applicable?(plan), do: Error.raise!("plan", "resolve conflicts and migrations before applying")
-    creator = creator!(actor, creator: plan.creator_id)
 
     opts = Keyword.put_new_lazy(opts, :batch_id, &Ecto.UUID.generate/0)
-    result = Repo.transaction(fn -> write!(plan, actor, creator, opts) end)
+    result = Repo.transaction(fn -> write!(plan, actor, opts) end)
 
     case result do
       {:ok, {changes, renamed, dropped, kept}} ->
@@ -210,8 +210,9 @@ defmodule Brando.Content.Definition.Importer do
     end
   end
 
-  defp write!(plan, actor, creator, opts) do
-    settings = Map.take(plan, [:mode, :replace, :discard, :keep, :selection, :catch_up])
+  defp write!(plan, actor, opts) do
+    creator = creator!(actor, creator: plan.creator_id)
+    settings = Map.take(plan, [:mode, :replace, :discard, :keep, :reviewed, :selection, :catch_up])
     lock!()
     References.bind!(Map.merge(plan.bundle, %{"source" => plan.scope, "references" => plan.references}), %{}, actor)
     {current, records} = plan!(plan.bundle, actor, creator, plan.references, settings)
@@ -220,8 +221,6 @@ defmodule Brando.Content.Definition.Importer do
 
     unless current.fingerprint == plan.fingerprint and Plan.applicable?(current),
       do: Repo.rollback("target changed after planning; create a new plan")
-
-    kept = keep_versions!(current, creator, opts)
 
     # Planned with the definitions as they are here, before they change
     drops = if digest = opts[:drop], do: Drops.planned!(current, digest)
@@ -233,6 +232,9 @@ defmodule Brando.Content.Definition.Importer do
         {changes, current, Drops.drop!(drops, changes, creator, opts)}
       end)
 
+    # A kept file may name a palette this apply creates. Digest its resolved
+    # reference after the writes, as the next plan will.
+    kept = keep_versions!(current, creator, opts)
     Baselines.record!(current, changes, records.snapshots, actor, opts)
     # The caller's own records of the apply, in its transaction
     if in_transaction = opts[:in_transaction], do: in_transaction.(current, changes)
@@ -310,7 +312,7 @@ defmodule Brando.Content.Definition.Importer do
     items =
       bundle
       |> Model.definitions()
-      |> Enum.map(&keep_here!(plan_item!(&1, ctx), settings.keep))
+      |> Enum.map(&reviewed_item!(plan_item!(&1, ctx), &1, settings))
       |> limit_moves(settings.selection)
       |> Enum.map(&refuse_moves/1)
 
@@ -338,6 +340,7 @@ defmodule Brando.Content.Definition.Importer do
        replace: settings.replace,
        discard: settings.discard,
        keep: for(item <- items, is_map_key(settings.keep, item.uid), into: %{}, do: {item.uid, Plan.keep_version(item)}),
+       reviewed: settings.reviewed,
        selection: settings.selection,
        catch_up: settings.catch_up,
        # How the target's records were written as tokens, generated ones too
@@ -348,15 +351,23 @@ defmodule Brando.Content.Definition.Importer do
   # A kept dependency satisfies the selection without writing the release's
   # version or moving any of its values. Check the original conflict on both
   # passes, including the last decision here, even if it is still a conflict.
-  defp keep_here!(%{uid: uid} = item, keep) when is_map_key(keep, uid) do
+  defp reviewed_item!(%{uid: uid} = item, definition, %{keep: keep}) when is_map_key(keep, uid) do
     unless item.action == :conflict and item.state in [:changed_in_both, :never_applied] and
              (keep[uid] == :current or keep[uid] == Plan.keep_version(item)),
-           do: Error.raise!(uid, gettext("This conflict has changed. Review it again."))
+           do: stale_conflict!(definition)
 
     %{item | action: :noop, reason: nil, moves: nil}
   end
 
-  defp keep_here!(item, _keep), do: item
+  defp reviewed_item!(%{uid: uid} = item, definition, %{reviewed: reviewed}) do
+    if is_map_key(reviewed, uid) and reviewed[uid] != Plan.keep_version(item), do: stale_conflict!(definition)
+    item
+  end
+
+  defp stale_conflict!(definition) do
+    name = Brando.Type.I18nString.localized(definition["name"]) || definition["uid"]
+    Error.raise!(name, gettext("This conflict has changed. Review it again."))
+  end
 
   defp plan_item!(definition, ctx) do
     uid = definition["uid"]

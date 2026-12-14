@@ -6302,6 +6302,11 @@ msgstr ""
 msgid "Could not refresh the plan. Reload to try again."
 msgstr ""
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not refresh the render status. Reload to try again."
+msgstr ""
+
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not rename the video"
@@ -21657,6 +21662,11 @@ msgstr ""
 msgid "The configured site was not found. Check the site configuration before preparing groups."
 msgstr ""
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The conflict in %{name} has changed. Review it again."
+msgstr ""
+
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "The connection attempt took longer than ten minutes, so nothing was saved. Connect again."
@@ -22485,6 +22495,11 @@ msgstr ""
 msgid "The secret could not be read; rotate it"
 msgstr ""
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected changes are already applied."
+msgstr ""
+
 #: lib/brando_admin/components/content/select_identifier.ex
 #, elixir-autogen, elixir-format
 msgid "The selected entry is unavailable."
@@ -23196,6 +23211,7 @@ msgid "This collection is no longer in %{provider}. Choose another one."
 msgstr ""
 
 #: lib/brando/content/definition/importer.ex
+#: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "This conflict has changed. Review it again."
 msgstr ""

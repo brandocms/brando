@@ -1,1 +1,1 @@
-- **Release changes** saves **Keep the version edited here** choices together with the selected changes, so a timeout that rolls back the apply leaves the conflicts waiting.
+- **Release changes** saves **Keep the version edited here** choices together with the selected changes, so a timeout that rolls back the apply leaves the conflicts waiting. A stale choice cannot overwrite a newer decision, and retrying a completed apply preserves **Revert**.

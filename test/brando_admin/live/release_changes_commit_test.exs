@@ -9,6 +9,7 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.{Block, DefinitionApply, Definitions, Module, Var}
+  alias Brando.Content.Definition.{Drops, Plan}
   alias Brando.Content.Definitions.Release
   alias Brando.Content.Definitions.Release.Batches
   alias Brando.{Factory, ProposalFixtures, Repo}
@@ -81,6 +82,83 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
     assert [_] = kept_ids(c.local.uid)
   end
 
+  test "retrying a committed drop without its acknowledgement preserves Revert, even with a keep left", c do
+    socket = confirm(c)
+    opts = [user: c.user.id]
+    selection = [c.rename.uid, c.drop.uid]
+    assert {:ok, %{batch_id: batch_id}} = Release.apply_review(selection, [drop: socket.assigns.drop.digest] ++ opts)
+    assert Drops.blocks(batch_id) == 1
+
+    # The same selection after a lost reply, or after another operator applied it.
+    assert {:ok, nil} = Release.apply_review(selection, opts)
+    assert Batches.pending().batch_id == batch_id
+    assert Drops.blocks(batch_id) == 1
+
+    item = Enum.find(socket.assigns.report.items, &(&1.uid == c.local.uid))
+    assert {:ok, nil} = Release.apply_review(selection, [keep: %{item.uid => Plan.keep_version(item)}] ++ opts)
+    assert [_] = kept_ids(c.local.uid)
+    assert Batches.pending().batch_id == batch_id
+    assert {:ok, _} = Batches.revert(Batches.pending(), c.user)
+    assert var(c.dropped, "wide").value_boolean
+  end
+
+  test "Use release refuses a decision another operator kept before the notification arrives", c do
+    c.rename |> Changeset.change(code: "<p>here</p>") |> Repo.update!()
+    socket = c |> mount() |> click("choose", %{"uid" => c.rename.uid, "choice" => "release"}) |> click("open_confirm")
+    assert socket.assigns.choices[c.rename.uid] == "release"
+    other = Factory.insert(:random_user)
+    {:ok, kept} = Release.keep_here(c.rename.uid, user: other.id)
+    assert_receive {:definitions_changed, nil}
+
+    failed = click(socket, "apply")
+    assert Repo.get!(Module, c.rename.id).code == "<p>here</p>"
+    assert kept_ids(c.rename.uid) == [kept.id]
+    assert kept_ids(c.local.uid) == []
+    assert failed.assigns.confirm_error =~ "Rename"
+    refute failed.assigns.confirm_error =~ c.rename.uid
+    refute Batches.pending()
+  end
+
+  for code <- ~w(40P01 40001) do
+    test "a concurrent save (#{code}) clears consent even for the same keys", c do
+      socket = confirm(c)
+      block(c.user, c.drop)
+      trigger("content_definition_drops", "RAISE SQLSTATE '#{unquote(code)}';")
+      failed = click(socket, "apply")
+      assert failed.assigns.confirm_error =~ "An editor saved"
+      assert failed.assigns.drop.blocks == 2
+      refute failed.assigns.drop?
+      refute Batches.pending()
+    end
+  end
+
+  test "a planning failure before the write can be retried", c do
+    socket = confirm(c)
+    Committed.Repo.query!("ALTER TABLE content_definition_applies RENAME TO unavailable_applies")
+    failed = click(socket, "apply")
+    Committed.Repo.query!("ALTER TABLE unavailable_applies RENAME TO content_definition_applies")
+    assert failed.assigns.confirm_error =~ "nothing was applied"
+    refute failed.assigns.drop?
+    refute Batches.pending()
+    refute click(failed, "apply").assigns.confirm?
+    assert Batches.pending()
+  end
+
+  test "a later render status read can fail without crashing or settling the batch", c do
+    applied = c |> confirm() |> click("apply")
+    batch = Batches.pending()
+    Repo.insert!(%Oban.Job{worker: "Brando.Worker.EntryRenderer", args: %{}, meta: %{"brando_runs" => [batch.run_id]}})
+    {:noreply, waiting} = Live.handle_info({:definitions_applied, nil}, applied)
+    assert waiting.assigns.renders.pending > 0
+    Committed.Repo.query!("ALTER TABLE oban_jobs RENAME TO unavailable_jobs")
+    assert {:noreply, failed} = Live.handle_info(:tick, waiting)
+    Committed.Repo.query!("ALTER TABLE unavailable_jobs RENAME TO oban_jobs")
+    assert failed.assigns.flash["error"] =~ "Reload"
+    refute failed.assigns.tick
+    assert Batches.pending().batch_id == batch.batch_id
+    assert_committed(c)
+  end
+
   test "a checkout timeout in the drop rolls back the whole click and a retry keeps exactly once", c do
     socket = confirm(c)
     before = history()
@@ -121,7 +199,8 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
     {:noreply, updated} = Live.handle_info(changed, socket)
     assert conflicts(c) == [c.local.uid]
     failed = click(updated, "apply")
-    assert failed.assigns.confirm_error
+    assert failed.assigns.confirm_error =~ "Local"
+    refute failed.assigns.confirm_error =~ c.local.uid
     assert kept_ids(c.local.uid) == [kept.id]
     refute Batches.pending()
   end
@@ -148,6 +227,17 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
     refute failed.assigns.drop
     assert kept_ids(c.earlier.uid) == [c.earlier.id]
     refute_received {:definitions_applied, _}
+
+    Committed.Repo.query!("DROP TRIGGER fail_commit ON content_definition_batches")
+    assert failed.assigns.state == :uncertain
+    failed |> click("open_confirm") |> click("apply")
+    refute Batches.pending()
+    assert kept_ids(c.local.uid) == []
+
+    {:noreply, refreshed} = Live.handle_info({:definitions_changed, nil}, failed)
+    assert refreshed.assigns.state == :ready
+    refute refreshed.assigns.confirm?
+    assert refreshed.assigns.choices == %{}
   end
 
   test "a database failure reading render status after commit leaves the choices and reports success", c do
@@ -237,6 +327,14 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
   defp choose(socket, uid), do: click(socket, "choose", %{"uid" => uid, "choice" => "here"})
 
   defp click(socket, event, params \\ %{}) do
+    params =
+      if event == "choose" do
+        row = Enum.find(socket.assigns.rows, &(&1.uid == params["uid"]))
+        Map.put(params, "version", row.choice_version)
+      else
+        params
+      end
+
     {:noreply, socket} = Oban.Testing.with_testing_mode(:manual, fn -> Live.handle_event(event, params, socket) end)
     socket
   end

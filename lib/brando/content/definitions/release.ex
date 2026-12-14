@@ -198,6 +198,7 @@ defmodule Brando.Content.Definitions.Release do
     |> put_option(:replace, opts[:replace])
     |> put_option(:discard, opts[:discard])
     |> put_option(:keep, opts[:keep])
+    |> put_option(:reviewed, opts[:reviewed])
     |> put_option(:select, opts[:select])
   end
 
@@ -262,7 +263,9 @@ defmodule Brando.Content.Definitions.Release do
   """
   @spec apply(:all | [String.t()], keyword()) :: {:ok, map()} | {:error, String.t()}
   def apply(selection, opts) do
-    with {:ok, applied} <- apply_changes(selection, opts) do
+    with {:ok, uids} <- selection(selection),
+         {:ok, report, actor, user} <- prepare(uids, opts),
+         {:ok, applied} <- apply_batch(report, actor, user, opts) do
       wait? = Keyword.get(opts, :wait, true)
       if on_applied = opts[:on_applied], do: on_applied.(Map.take(applied, [:report, :result]))
 
@@ -276,33 +279,59 @@ defmodule Brando.Content.Definitions.Release do
   end
 
   @doc """
-  Applies a selection from Release changes. `:keep` maps each conflict UID to
-  the `Plan.keep_version/1` the operator reviewed. With only keeps, records
-  them together and leaves the previous batch open. The screen follows the
-  renders itself, so the committed result precedes that first read.
+  Applies a selection from Release changes. `:keep` and `:reviewed` map
+  conflicts kept here and those replaced to the `Plan.keep_version/1` the
+  operator reviewed. If only keeps remain, records them together and leaves
+  the previous batch open. The screen follows the renders itself.
   """
-  def apply_review([], opts) do
-    with {:ok, _} <- keep_versions(opts[:keep], Keyword.put(opts, :report_rollback, true)), do: {:ok, nil}
+  def apply_review(selection, opts) do
+    opts = Keyword.merge(opts, report_rollback: true, adopt: false)
+
+    with {:ok, report, actor, user} <- prepare_review(selection, opts) do
+      # Only an apply that writes definitions may confirm the previous batch.
+      if Enum.any?(report.items, &(&1.action != :noop and Plan.selected?(report.plan, &1))),
+        do: apply_batch(report, actor, user, opts),
+        else: keep_review(report, actor, opts)
+    end
   end
 
-  def apply_review(selection, opts),
-    do: apply_changes(selection, Keyword.merge(opts, report_rollback: true, adopt: false))
+  # Someone else may already have applied every selected change.
+  defp keep_review(%{plan: %{keep: keep}}, _actor, _opts) when map_size(keep) == 0, do: {:ok, nil}
 
-  defp apply_changes(selection, opts) do
-    with {:ok, uids} <- selection(selection),
-         :ok <- require_user(opts),
+  defp keep_review(report, actor, opts) do
+    with {:ok, _} <- keep_versions(report, actor, opts), do: {:ok, nil}
+  end
+
+  # A planning failure precedes the write. Leave errors from COMMIT to the
+  # caller, which cannot tell whether the database applied the changes.
+  defp prepare_review(selection, opts) do
+    if selection == [] and is_map(opts[:keep]) and map_size(opts[:keep]) > 0 do
+      prepare([], Keyword.drop(opts, [:replace, :discard]), :review)
+    else
+      with {:ok, uids} <- selection(selection), do: prepare(uids, opts, :review)
+    end
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :database_rollback}
+  end
+
+  defp prepare(uids, opts, mode \\ :apply) do
+    with :ok <- require_user(opts),
+         {:ok, user} <- user(opts[:user]),
+         :ok <- if(mode == :review, do: authorize(user), else: :ok),
          {:ok, %{} = report} <- plan(Keyword.put(opts, :select, uids)) |> on(:off),
          :ok <- applicable(report),
          :ok <- reviewed(report, opts[:renames]),
-         {:ok, actor, _plan_opts} <- actor(opts),
-         {:ok, user} <- user(opts[:user]),
-         {{:ok, result}, run} <- track(report, actor, user, opts) do
-      {:ok, %{report: report, result: result, run: run, batch_id: result.batch_id}}
-    else
+         {:ok, actor, _plan_opts} <- actor(opts) do
+      {:ok, report, actor, user}
+    end
+  end
+
+  defp apply_batch(report, actor, user, opts) do
+    case track(report, actor, user, opts) do
+      {{:ok, result}, run} -> {:ok, %{report: report, result: result, run: run, batch_id: result.batch_id}}
       {{:error, :database_rollback} = error, _run} -> error
       # A definition's save that failed in the transaction names the definition
       {{:error, reason}, _run} -> {:error, Error.describe(reason)}
-      error -> error
     end
   end
 
@@ -419,29 +448,26 @@ defmodule Brando.Content.Definitions.Release do
   definition that isn't in conflict. Returns `{:ok, row}` or `{:error, reason}`.
   """
   def keep_here(uid, opts) do
-    with {:ok, [row]} <- keep_versions(%{uid => :current}, opts), do: {:ok, row}
-  end
+    opts =
+      opts
+      |> Keyword.drop([:replace, :discard, :renames, :drop])
+      |> Keyword.merge(adopt: false, keep: %{uid => :current})
 
-  defp keep_versions(keep, opts) when map_size(keep) > 0 do
-    plan_opts = opts |> Keyword.drop([:replace, :discard]) |> Keyword.merge(select: [], adopt: false, keep: keep)
-
-    with :ok <- require_user(opts),
-         {:ok, user} <- user(opts[:user]),
-         :ok <- authorize(user),
-         {:ok, %{} = report} <- plan(plan_opts) |> on(:off),
-         {:ok, actor, _plan_opts} <- actor(opts),
-         {:ok, result} <-
-           Definitions.apply(report.plan, actor,
-             source: :release,
-             release: report.version,
-             adopt: false,
-             report_rollback: opts[:report_rollback]
-           ) do
-      {:ok, result.kept}
+    with {:ok, report, actor, _user} <- prepare([], opts, :review),
+         {:ok, %{kept: [row]}} <- keep_versions(report, actor, opts) do
+      {:ok, row}
     end
   end
 
-  defp keep_versions(_keep, _opts), do: selection([])
+  defp keep_versions(report, actor, opts) do
+    Definitions.apply(report.plan, actor,
+      source: :release,
+      release: report.version,
+      adopt: false,
+      drop: opts[:drop],
+      report_rollback: opts[:report_rollback]
+    )
+  end
 
   defp selection(:all), do: {:ok, nil}
   defp selection([_ | _] = uids), do: if(Enum.all?(uids, &is_binary/1), do: {:ok, uids}, else: selection(nil))

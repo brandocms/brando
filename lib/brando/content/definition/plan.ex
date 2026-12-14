@@ -9,7 +9,8 @@ defmodule Brando.Content.Definition.Plan do
   module trees); `replace` the never-applied definitions it may replace;
   `discard` the definitions edited here since they were applied, whose edit
   it may replace with the files' version. `keep` names conflicts the operator
-  chose to keep here, with the versions they saw. `catch_up` compares a definition
+  chose to keep here. `reviewed` holds the versions they agreed to replace
+  on the review screen. `catch_up` compares a definition
   whose lockfile baseline is behind the last apply recorded here with that
   apply (`Brando.Content.Definition.Watcher`, whose lockfile write can fail).
 
@@ -56,6 +57,7 @@ defmodule Brando.Content.Definition.Plan do
     replace: MapSet.new(),
     discard: MapSet.new(),
     keep: %{},
+    reviewed: %{},
     snapshot_bindings: %{},
     items: [],
     references: %{}

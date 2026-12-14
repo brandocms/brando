@@ -810,6 +810,22 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
       assert has_element?(view, "[data-testid=release-row][data-uid=#{c.text_module.uid}] input[disabled]")
     end
 
+    test "a click from the old conflict cannot choose the new version", %{conn: conn} = c do
+      {:ok, view, html} = live(conn, @path)
+      choice = "[data-testid=release-choice-here]"
+      version = choice_version(html, choice)
+
+      text(c) |> Changeset.change(code: "<p>New edit</p>") |> Repo.update!()
+      send(view.pid, {:definitions_changed, nil})
+      assert render(view) =~ "New edit"
+      render_click(view, "choose", %{"uid" => c.text_module.uid, "choice" => "here", "version" => version})
+
+      refute has_element?(view, choice <> "[checked]")
+      assert has_element?(view, "[data-testid=release-row-check][disabled]")
+      view |> element(choice) |> render_click()
+      assert has_element?(view, choice <> "[checked]")
+    end
+
     test "using the release's version replaces the edit", %{conn: conn} = c do
       {:ok, view, _html} = live(conn, @path)
       view |> element("[data-testid=release-row][data-uid=#{c.text_module.uid}]") |> render_click()
@@ -957,6 +973,43 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
     for item <- report.items, item.action == :conflict, do: item.uid
   end
 
+  defp choice_version(html, selector) do
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(selector)
+    |> LazyHTML.attribute("phx-value-version")
+    |> List.first()
+  end
+
+  test "Replace checks the version on the checkbox", %{conn: conn} = c do
+    text(c) |> Changeset.change(class: "made-here") |> Repo.update!()
+    Repo.delete_all(from(a in DefinitionApply, where: a.uid == ^c.text_module.uid))
+    {:ok, view, html} = live(conn, @path)
+    selector = "[data-testid=release-replace]"
+    version = choice_version(html, selector)
+
+    text(c) |> Changeset.change(class: "new-edit") |> Repo.update!()
+    send(view.pid, {:definitions_changed, nil})
+    assert render(view) =~ "new-edit"
+    render_click(view, "toggle_replace", %{"uid" => c.text_module.uid, "version" => version})
+    refute has_element?(view, selector <> "[checked]")
+    view |> element(selector) |> render_click()
+    assert has_element?(view, selector <> "[checked]")
+  end
+
+  test "Replace refuses an edit after review", %{conn: conn} = c do
+    text(c) |> Changeset.change(class: "made-here") |> Repo.update!()
+    Repo.delete_all(from(a in DefinitionApply, where: a.uid == ^c.text_module.uid))
+    {:ok, view, _html} = live(conn, @path)
+    view |> element("[data-testid=release-replace]") |> render_click()
+    view |> element("[data-testid=release-apply]") |> render_click()
+    text(c) |> Changeset.change(class: "later-edit") |> Repo.update!()
+    view |> element("[data-testid=release-confirm-apply]") |> render_click()
+    assert text(c).class == "later-edit"
+    assert has_element?(view, "#release-confirm .release-confirm-warning", "Text")
+    refute Batches.pending()
+  end
+
   test "a definition never applied from files needs Replace", %{conn: conn} = c do
     text(c) |> Changeset.change(class: "made-here") |> Repo.update!()
     Repo.delete_all(from(a in DefinitionApply, where: a.uid == ^c.text_module.uid))
@@ -1018,6 +1071,35 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
     view |> element("[data-testid=release-row][data-uid=#{c.text_module.uid}]") |> render_click()
     view |> element("[data-testid=release-tab-entries]") |> render_click()
     refute has_element?(view, "[data-testid=release-entry]")
+  end
+
+  test "revoking group membership after review refuses both the keep and the apply", c do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    scope = Brando.Authorization.Scope.standalone(c.user)
+    editor = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
+
+    {:ok, group} =
+      Brando.Authorization.Groups.create(scope, %{name: "Reviewers"}, [
+        "brando.admin.access",
+        "brando.module_definitions.apply"
+      ])
+
+    {:ok, :ok} = Brando.Authorization.Groups.add_member(scope, group.id, editor.id)
+    text(c) |> Changeset.change(code: "<p>local</p>") |> Repo.update!()
+    release_template!(c, "text", "<p>release</p>")
+    release_template!(c, "case", "<div>release</div>")
+
+    {:ok, report} = Release.plan(user: editor.id)
+    assert %{action: :conflict} = item = Enum.find(report.items, &(&1.uid == c.text_module.uid))
+    keep = %{item.uid => Brando.Content.Definition.Plan.keep_version(item)}
+    before = apply_rows()
+    {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, group.id, editor.id)
+
+    assert {:error, :forbidden} = Release.apply_review([c.case_module.uid], user: editor.id, keep: keep)
+    assert apply_rows() == before
+    refute Batches.pending()
+    refute case_module(c).code =~ "release"
   end
 
   test "with groups, a member granted brando.module_definitions.apply may apply release code", c do

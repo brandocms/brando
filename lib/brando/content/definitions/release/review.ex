@@ -9,7 +9,7 @@ defmodule Brando.Content.Definitions.Release.Review do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Content.Definition.{Baselines, Model, References}
+  alias Brando.Content.Definition.{Baselines, Model, Plan, References, Value}
   alias Brando.Content.DefinitionApply
   alias Brando.Repo
 
@@ -22,6 +22,8 @@ defmodule Brando.Content.Definitions.Release.Review do
           namespace: String.t() | nil,
           title: String.t(),
           items: [map()],
+          versions: map(),
+          choice_version: String.t(),
           children: [String.t()],
           group: :choice | :ready | :blocked,
           status: :update | :create | :conflict | :never_applied | :blocked | :deleted,
@@ -77,6 +79,7 @@ defmodule Brando.Content.Definitions.Release.Review do
     others = Enum.reject(items, &(&1.uid == root))
 
     {group, status, note} = status(items)
+    versions = for item <- items, item.action == :conflict, into: %{}, do: {item.uid, Plan.keep_version(item)}
 
     %{
       uid: root,
@@ -84,6 +87,8 @@ defmodule Brando.Content.Definitions.Release.Review do
       namespace: text(definition["namespace"], language),
       title: text(definition["name"], language) || root,
       items: Enum.sort_by(items, &(&1.uid != root)),
+      versions: versions,
+      choice_version: Value.digest(versions),
       root_item: root_item,
       children: Enum.map(others, &text(definitions[&1.uid]["name"], language)),
       group: group,

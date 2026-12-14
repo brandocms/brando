@@ -6304,6 +6304,11 @@ msgstr "Kunne ikke lese mappen. Sjekk GitHub-tilkoblingen, grenen og mappestien,
 msgid "Could not refresh the plan. Reload to try again."
 msgstr "Kunne ikke oppdatere planen. Last siden på nytt for å prøve igjen."
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not refresh the render status. Reload to try again."
+msgstr "Kunne ikke oppdatere statusen for gjengivelsen. Last siden på nytt for å prøve igjen."
+
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not rename the video"
@@ -21659,6 +21664,11 @@ msgstr "Den konfigurerte KI-modellen står ikke i modellkatalogen, så prisen og
 msgid "The configured site was not found. Check the site configuration before preparing groups."
 msgstr "Det konfigurerte nettstedet ble ikke funnet. Kontroller nettstedskonfigurasjonen før du klargjør grupper."
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The conflict in %{name} has changed. Review it again."
+msgstr "Konflikten i %{name} har endret seg. Se gjennom den på nytt."
+
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "The connection attempt took longer than ten minutes, so nothing was saved. Connect again."
@@ -22489,6 +22499,11 @@ msgstr "Søkeindeksen mangler migreringen sin. Be en administrator om å kjøre 
 msgid "The secret could not be read; rotate it"
 msgstr "Hemmeligheten kunne ikke leses; bytt den"
 
+#: lib/brando_admin/live/content/release_changes_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected changes are already applied."
+msgstr "De valgte endringene er allerede tatt i bruk."
+
 #: lib/brando_admin/components/content/select_identifier.ex
 #, elixir-autogen, elixir-format
 msgid "The selected entry is unavailable."
@@ -23200,6 +23215,7 @@ msgid "This collection is no longer in %{provider}. Choose another one."
 msgstr "Denne samlingen finnes ikke lenger i %{provider}. Velg en annen."
 
 #: lib/brando/content/definition/importer.ex
+#: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "This conflict has changed. Review it again."
 msgstr "Denne konflikten har endret seg. Se gjennom den på nytt."

@@ -297,6 +297,13 @@ Some need something first:
 - **Never applied** from files: **Replace with the release's version**.
 - **Needs a migration**: shown, locked, with what blocks it.
 
+Each choice applies to the versions you reviewed. If the files, the local
+edit or another operator’s decision changes the conflict, review it again.
+If the database connection fails and Brando cannot confirm the outcome,
+reload the screen and check the current plan before trying again. A review
+that only keeps local edits or has no changes left to apply leaves the
+previous apply available to revert.
+
 A row that removes a ref or var is ready, and says how many blocks hold a
 value for it: they keep the values after the apply, and the applied module's
 row links to **Resolve blocks**

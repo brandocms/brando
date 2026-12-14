@@ -388,6 +388,33 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
       assert Batches.pending().batch_id == pending.batch_id
     end
 
+    test "the locked plan refuses Use release after another operator keeps the same edit", c do
+      [item] = report!(c).items
+      reviewed = %{item.uid => Plan.keep_version(item)}
+      plan = report!(c, discard: [item.uid], reviewed: reviewed).plan
+      assert [%{action: :update}] = plan.items
+
+      other = Factory.insert(:random_user)
+      assert {:ok, kept} = Release.keep_here(item.uid, opts(c, user: other.id))
+      assert {:error, message} = Definitions.apply(plan, c.user, source: :release)
+      assert message =~ "conflict has changed"
+      assert text(c).code =~ "here"
+      assert Repo.all(from(a in DefinitionApply, where: a.action == :kept, select: a.id)) == [kept.id]
+    end
+
+    test "the locked plan refuses Replace after another operator keeps the same edit", c do
+      Repo.delete_all(from(a in DefinitionApply, where: a.uid == ^c.text_module.uid))
+      [%{state: :never_applied} = item] = report!(c).items
+      reviewed = %{item.uid => Plan.keep_version(item)}
+      plan = report!(c, replace: [item.uid], reviewed: reviewed).plan
+      assert [%{action: :update}] = plan.items
+
+      assert {:ok, _} = Release.keep_here(item.uid, opts(c, user: c.user.id))
+      assert {:error, message} = Definitions.apply(plan, c.user, source: :release)
+      assert message =~ "conflict has changed"
+      assert text(c).code =~ "here"
+    end
+
     test "keeping a conflict requires release permission", c do
       admin = Factory.insert(:random_user, role: :admin)
       assert {:error, :forbidden} = Release.keep_here(c.text_module.uid, opts(c, user: admin.id))
@@ -439,7 +466,7 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
         for table <-
               ~w(content_modules content_table_templates content_refs content_vars content_blocks
                  content_definition_applies content_definition_batches activity_events content_palettes
-                 content_containers) do
+                 content_containers content_definition_drops) do
           Ecto.Adapters.SQL.query!(
             Repo.repo(),
             ~s|CREATE TABLE "#{prefix}"."#{table}" (LIKE public."#{table}" INCLUDING ALL)|
@@ -474,6 +501,46 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
         assert Verify.get() == nil
         assert Repo.aggregate(Module, :count) == 0
         assert Repo.aggregate(DefinitionApply, :count) == 0
+      end)
+
+      # Production applies the file staging just kept. A later review keeps
+      # another version and creates a second module in staging alone.
+      opts = [path: hero, user: c.user.id, wait: false]
+
+      production =
+        Brando.Tenant.with_prefix("tenant_review_production", fn ->
+          {:ok, applied} = Release.apply(:all, opts)
+          applied.batch_id
+        end)
+
+      file = Path.join(hero, "hero.exs")
+      File.write!(file, String.replace(File.read!(file), ~s(class "latest"), ~s(class "next")))
+
+      File.write!(Path.join(hero, "banner.exs"), """
+      defmodule Example.Banner do
+        use Brando.Content.Definition
+        uid "banner-test"
+        name en: "Banner"
+        class "banner"
+        namespace en: "Sections"
+        template :liquid, "<p>New</p>"
+      end
+      """)
+
+      Brando.Tenant.with_prefix("tenant_review_staging", fn ->
+        {:ok, report} = Release.plan(opts)
+        assert %{action: :conflict} = item = Enum.find(report.items, &(&1.uid == "hero-test"))
+        keep = %{item.uid => Plan.keep_version(item)}
+        assert {:ok, %{result: %{kept: [kept]}}} = Release.apply_review(["banner-test"], [keep: keep] ++ opts)
+        assert kept.uid == item.uid
+        assert [%{"uid" => "banner-test"}] = Batches.pending().definitions["items"]
+        assert {:ok, %{pending: 0}} = Release.plan(opts)
+      end)
+
+      Brando.Tenant.with_prefix("tenant_review_production", fn ->
+        assert Batches.pending().batch_id == production
+        assert Repo.aggregate(DefinitionApply, :count) == 1
+        assert {:ok, %{counts: %{update: 1, create: 1}}} = Release.plan(opts)
       end)
 
       Verify.clear("tenant_review_staging")

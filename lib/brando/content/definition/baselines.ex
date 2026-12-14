@@ -109,7 +109,7 @@ defmodule Brando.Content.Definition.Baselines do
         %{
           kind: item.kind,
           uid: item.uid,
-          digest: item.after,
+          digest: digest(definitions[item.uid], plan.references),
           previous_digest: item.before,
           action: :kept,
           source: :release,
