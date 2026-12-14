@@ -2,6 +2,7 @@ defmodule E2EFixtureController do
   use E2eProjectWeb, :controller
 
   alias Brando.Content.Blocks
+  alias Brando.Content.Definition.Renames
   alias Brando.Content.Definitions
   alias Brando.Drafts
   alias Brando.Images.Utils, as: ImageUtils
@@ -301,7 +302,30 @@ defmodule E2EFixtureController do
   defp build_scenario("release-rename-over-limit") do
     user = create_release_rename()
     module = Repo.get_by!(Brando.Content.Module, class: "single-image-caption")
-    bare_blocks!(module, "show_border", 1500, user)
+    bare_blocks!(module, "show_border", Renames.limit()[:blocks], user)
+    user
+  end
+
+  # The gallery drops fit on their own. With the image rename selected,
+  # they would put the apply over the block limit.
+  defp build_scenario("release-rename-and-drop") do
+    user = create_release_rename()
+    gallery = Repo.get_by!(Brando.Content.Module, class: "gallery-controls")
+    bare_blocks!(gallery, "stagger", Renames.limit()[:blocks], user)
+
+    dir = Definitions.Release.path()
+    file = release_file!(dir, gallery)
+
+    File.write!(
+      file,
+      String.replace(
+        File.read!(file),
+        ~r/\n    var "stagger", "boolean" do\n.*?\n    end\n/s,
+        "\n"
+      )
+    )
+
+    edit_release_template!(dir, gallery, ~s( {% if stagger %}data-stagger="true"{% endif %}), "")
     user
   end
 

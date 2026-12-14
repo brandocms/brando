@@ -21,8 +21,8 @@ defmodule Brando.Content.Definition.Drops do
       renamed keys, as `Brando.Content.Definitions.Release.Batches` decides;
     * not a ref whose slot holds blocks or footnotes: dropping the row alone
       would orphan them;
-    * nothing at all when the blocks or their entries are more than one
-      apply may change while editors' saves wait (`Renames.limit/0`).
+    * nothing at all when the drops and the selected rename moves together
+      would exceed `Renames.limit/0`. Renames take priority.
 
   The apply plans this again under its lock, refuses when it differs from
   what the operator reviewed (`digest`), and writes as Resolve blocks does
@@ -53,7 +53,9 @@ defmodule Brando.Content.Definition.Drops do
   its tree). `slotted` counts the blocks that keep a ref because its slot
   holds blocks or footnotes. `entries` are those of the blocks
   (`BlockMoves.entries/1`), unless the blocks are over the limit already.
-  `over_limit` is `Renames.over_limit/1`'s: the apply then drops nothing.
+  `over_limit` is `Renames.over_limit/1`'s, with `combined?: true` when only
+  the combination with rename moves exceeds the limit. The apply then
+  drops nothing.
   `digest` is what a review of it saw, for `planned!/2`.
 
   `lock: true` locks the blocks for the apply's transaction.
@@ -61,10 +63,10 @@ defmodule Brando.Content.Definition.Drops do
   def plan(%Plan{} = plan, opts \\ []) do
     items = Map.new(plan.items, &{&1.uid, &1})
     expand = Importer.selection_expander(plan.bundle)
+    updates = Enum.filter(plan.items, &(&1.kind == "module" and &1.action == :update and Plan.selected?(plan, &1)))
 
     {droppable, left} =
-      plan.items
-      |> Enum.filter(&(&1.kind == "module" and &1.action == :update and Plan.selected?(plan, &1)))
+      updates
       |> Enum.map(&{&1, Plan.dropped(&1)})
       |> Enum.reject(&(elem(&1, 1) == []))
       |> Enum.split_with(fn {item, _keys} -> is_nil(blocker(expand.(item.uid), items)) end)
@@ -83,15 +85,32 @@ defmodule Brando.Content.Definition.Drops do
         do: [],
         else: block_ids |> BlockMoves.entries() |> Map.values() |> List.flatten() |> Enum.uniq_by(&{&1.schema, &1.id})
 
+    drops = %{blocks: length(block_ids), entries: entries}
+
     %{
       modules: Enum.map(held, &Map.drop(&1, [:block_ids, :slotted])),
       left: for({item, _keys} <- left, do: Map.put(blocker(expand.(item.uid), items), :uid, item.uid)),
       slotted: modules |> Enum.map(& &1.slotted) |> Enum.sum(),
-      blocks: length(block_ids),
+      blocks: drops.blocks,
       entries: entries,
-      over_limit: over_blocks || Renames.over_limit([%{blocks: length(block_ids), entries: entries}]),
+      over_limit: over_blocks || Renames.over_limit([drops]) || combined_limit(drops, moving(updates)),
       digest: digest(held)
     }
+  end
+
+  # With :all, the importer reviews each module separately. When their
+  # renames together exceed the limit, Renames.move!/3 leaves them all.
+  defp moving(updates) do
+    moves = for %{moves: %{} = move} <- updates, do: move
+    if Renames.over_limit(moves), do: [], else: moves
+  end
+
+  # Drop and rename blocks are disjoint (blocker/2), but their entries can
+  # overlap. Renames.over_limit/1 counts each {schema, id} only once.
+  defp combined_limit(_drops, []), do: nil
+
+  defp combined_limit(drops, moves) do
+    if over = Renames.over_limit([drops | moves]), do: Map.put(over, :combined?, true)
   end
 
   defp digest(modules),
@@ -255,12 +274,24 @@ defmodule Brando.Content.Definition.Drops do
           gettext("the refs and vars the apply drops values of changed since you reviewed it; review it again")
         )
 
+      match?(%{combined?: true}, drops.over_limit) ->
+        Repo.rollback(combined_limit_text())
+
       drops.over_limit ->
         Repo.rollback(over_limit_text())
 
       true ->
         drops
     end
+  end
+
+  @doc "Checks the combined limit once the rename blocks too are locked, before any values move."
+  def check_combined!(drops, moves) do
+    if combined_limit(drops, moves), do: Repo.rollback(combined_limit_text())
+  end
+
+  defp combined_limit_text do
+    gettext("Renames and drops together exceed the limit. Nothing was applied. Please review the changes again.")
   end
 
   @doc "Why an apply over the limit drops nothing."

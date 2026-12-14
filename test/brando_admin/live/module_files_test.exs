@@ -2,7 +2,7 @@ defmodule BrandoAdmin.ModuleFilesTest do
   # Not async: applying definitions locks the block tables (`LOCK TABLE`) until the
   # test ends, which every test writing blocks would wait on
   use Brando.LiveCase, async: false
-  alias Brando.Content.Definition.Archive
+  alias Brando.Content.Definition.{Archive, Renames}
   alias Brando.Content.{Definitions, Module}
   alias Ecto.Changeset
 
@@ -121,7 +121,7 @@ defmodule BrandoAdmin.ModuleFilesTest do
     now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
 
     blocks =
-      for _ <- 1..1501,
+      for _ <- 1..(Renames.limit()[:blocks] + 1),
           do: %{
             uid: Brando.Utils.generate_uid(),
             type: :module,

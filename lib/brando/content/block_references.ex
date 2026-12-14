@@ -247,6 +247,9 @@ defmodule Brando.Content.BlockReferences do
     |> repo().all()
   end
 
+  # Plan with the actual block IDs on each call. With a generic plan,
+  # Postgres can scan the links and test the whole ID list again for every
+  # page when a release follows several smaller lookups.
   defp list_entry_ids(join_source, schema, block_ids) do
     query =
       from join_entry in join_source,
@@ -257,7 +260,7 @@ defmodule Brando.Content.BlockReferences do
         distinct: true
 
     query = maybe_reject_deleted(query, schema)
-    repo().all(query)
+    repo().all(query, prepare: :unnamed)
   end
 
   defp maybe_reject_deleted(query, schema) do

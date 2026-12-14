@@ -19,6 +19,11 @@ defmodule Brando.Content.DefinitionRenamesTest do
   alias Brando.ProposalFixtures
   alias Brando.Repo
 
+  @block_limit Renames.limit()[:blocks]
+  @entry_limit Renames.limit()[:entries]
+  # Identity and Naming already hold the renamed keys.
+  @extra_entries @entry_limit - 2
+
   setup do
     user = Brando.Factory.insert(:random_user)
 
@@ -31,7 +36,8 @@ defmodule Brando.Content.DefinitionRenamesTest do
     identity = ProposalFixtures.page!(user, "Identity", module)
     naming = ProposalFixtures.page!(user, "Naming", module)
     # Every block holds the module's refs and vars, as the editor saves them
-    module.id |> Blocks.list_block_ids_using_module() |> Blocks.sync_blocks(module.id)
+    block_ids = Blocks.list_block_ids_using_module(module.id)
+    Blocks.sync_blocks(block_ids, module.id)
 
     path = Path.join(System.tmp_dir!(), "brando-renames-#{System.unique_integer([:positive])}")
     {:ok, _} = Definitions.export(path, user, uids: [module.uid])
@@ -42,6 +48,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
       module: module,
       identity: identity,
       naming: naming,
+      initial_blocks: length(block_ids),
       path: path,
       exs: Path.join(path, "content/teaser.exs")
     }
@@ -535,7 +542,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
 
     test "over the limit, previews no move, records none and can revert, before and after the resolve moves them", c do
       held = c.identity |> first_block() |> set!("tagline", "Kept words")
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c)
       opts = [path: c.path, version: "2.0.0", user: c.user.id]
       map = "mix brando.modules resolve --uid #{c.module.uid} --user #{c.user.id} --map var:tagline=heading --apply"
@@ -667,31 +674,36 @@ defmodule Brando.Content.DefinitionRenamesTest do
       assert [%{key: "title"}] = Repo.preload(Repo.get!(Module, card.id), :vars).vars
     end
 
-    test "counts overlapping ref and var holders once at the block limit", c do
-      bare_blocks!(c, c.module, "tagline", 1494)
+    test "counts overlapping holders once, and a ref alone can put the plan over the block limit", c do
+      tagline_blocks!(c, @block_limit)
       rename_tagline!(c)
       rename_body!(c)
-      assert [%{moves: %{blocks: 1500, renames: renames, left?: false}}] = plan!(c).items
-      assert Map.new(renames, &{&1.kind, &1.blocks}) == %{var: 1500, ref: 6}
+      assert [%{moves: %{blocks: @block_limit, renames: renames, left?: false}}] = plan!(c).items
+      assert Map.new(renames, &{&1.kind, &1.blocks}) == %{var: @block_limit, ref: c.initial_blocks}
 
+      # Move one tagline to a new block, leaving its original block with only the ref.
+      block = first_block(c.identity)
+      Repo.delete!(var(block, "tagline"))
       bare_blocks!(c, c.module, "tagline", 1)
-      assert [%{moves: %{blocks: 1501, renames: renames, left?: true}}] = plan!(c).items
-      assert Map.new(renames, &{&1.kind, &1.blocks}) == %{var: 1501, ref: 6}
+      over = @block_limit + 1
+      assert [%{moves: %{blocks: ^over, renames: renames, left?: true}}] = plan!(c).items
+      assert Map.new(renames, &{&1.kind, &1.blocks}) == %{var: @block_limit, ref: c.initial_blocks}
     end
 
     test "to as many blocks as an apply moves while editors' saves wait, counted before they are loaded", c do
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c)
 
-      assert [%{action: :update, moves: %{left?: true, refused: [], entries: [], blocks: 1506}} = item] = plan!(c).items
+      over = @block_limit + 1
+      assert [%{action: :update, moves: %{left?: true, refused: [], entries: [], blocks: ^over}} = item] = plan!(c).items
 
       assert Brando.Content.Definition.Plan.move_text(item) ==
-               "moves no values over the apply's limit; blocks keep var tagline (renamed to heading) in 1506 blocks for the resolve command"
+               "moves no values over the apply's limit; blocks keep var tagline (renamed to heading) in #{over} blocks for the resolve command"
     end
 
     test "over the limit, an apply leaves the values for the plan's --map line, which moves them", c do
       held = c.identity |> first_block() |> set!("tagline", "Kept words")
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c)
       # The file also drops the body ref, which no rename accounts for
       File.write!(c.exs, Regex.replace(~r/    ref "body", "text" do\n.*?\n    end\n/s, File.read!(c.exs), ""))
@@ -737,7 +749,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
 
     test "over the limit, leaves out of the command the renames no block holds a value of", c do
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       Repo.delete_all(from(r in Ref, join: b in Block, on: b.id == r.block_id, where: b.module_id == ^c.module.id))
       rename_tagline!(c)
       rename_body!(c)
@@ -750,7 +762,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
 
     test "over the limit, says which --map to run when the plan has no user to name", c do
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c)
 
       {:ok, bundle} = Definitions.read(c.path)
@@ -760,7 +772,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
 
     test "over the limit, a rename that changes type is still refused, with a valid rename beside it", c do
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c, "text")
       rename_body!(c)
 
@@ -770,19 +782,26 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
 
     test "over the limit of entries, a rename that changes type is still refused", c do
-      entry_blocks!(c, c.module, "tagline", 501)
+      entry_blocks!(c, c.module, "tagline", @extra_entries + 1)
       rename_tagline!(c, "text")
       rename_body!(c)
 
       assert [%{action: :migration_required, moves: %{left?: true, blocks: blocks}, reason: reason}] = plan!(c).items
-      assert blocks < 1500
+      assert blocks < @block_limit
       assert reason =~ "changes type (string → text)"
       refute reason =~ "body"
     end
 
     test "over the limit of entries, a plan after the apply offers the --map line without loading the blocks", c do
-      entry_blocks!(c, c.module, "tagline", 501)
+      entry_blocks!(c, c.module, "tagline", @extra_entries)
       rename_tagline!(c)
+      assert [%{moves: %{left?: false, entries: entries}}] = plan!(c).items
+      assert length(entries) == @entry_limit
+
+      entry_blocks!(c, c.module, "tagline", 1)
+      assert [%{moves: %{left?: true, entries: entries, blocks: blocks}}] = plan!(c).items
+      assert length(entries) == @entry_limit + 1
+      assert blocks < @block_limit
       import!(c)
 
       {items, queries} = queries_of(fn -> plan!(c).items end)
@@ -791,7 +810,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
       # No query loads the holders, their vars or their refs
       loads =
         for {query, params} <- queries,
-            Enum.any?(params, &(is_list(&1) and length(&1) > 500)),
+            Enum.any?(params, &(is_list(&1) and length(&1) > @entry_limit)),
             query =~ ~r/FROM "content_(blocks|vars|refs)" AS c0 WHERE \(c0\."(id|block_id)" = ANY/,
             do: query
 
@@ -801,7 +820,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
     # The admin removed the new key after the apply left the values: the
     # command would be refused, so the plan sends the operator to Resolve blocks
     test "a rename an apply left is not offered the --map line once the module lacks the new key", c do
-      entry_blocks!(c, c.module, "tagline", 501)
+      entry_blocks!(c, c.module, "tagline", @extra_entries + 1)
       rename_tagline!(c)
       import!(c)
 
@@ -816,7 +835,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
 
     test "over the limit, a ref whose slot holds blocks is refused, as resolve doesn't move them", c do
       footnote!(c, first_block(c.identity), "body")
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       rename_tagline!(c)
       rename_body!(c)
 
@@ -833,8 +852,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
         )
 
       footnote!(c, first_block(c.identity), "body")
-      bare_blocks!(c, c.module, "tagline", 800)
-      bare_blocks!(c, card, "title", 800)
+      over_limit_together!(c, card)
       path = c.path <> "-slot-together"
       {:ok, _} = Definitions.export(path, c.user, uids: [c.module.uid, card.uid])
       on_exit(fn -> File.rm_rf!(path) end)
@@ -868,7 +886,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
           vars: [%{type: "string", key: "title", label: "Title", value: "Default title"}]
         )
 
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       bare_blocks!(c, card, "title", 10)
       path = c.path <> "-one-over"
       {:ok, _} = Definitions.export(path, c.user, uids: [c.module.uid, card.uid])
@@ -901,8 +919,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
 
       held = c.identity |> first_block() |> set!("tagline", "Kept words")
       leftover!(held, "heading", "Typed later")
-      bare_blocks!(c, c.module, "tagline", 800)
-      bare_blocks!(c, card, "title", 800)
+      over_limit_together!(c, card)
       path = c.path <> "-refused-one"
       {:ok, _} = Definitions.export(path, c.user, uids: [c.module.uid, card.uid])
       on_exit(fn -> File.rm_rf!(path) end)
@@ -938,8 +955,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
           vars: [%{type: "string", key: "title", label: "Title", value: "Default title"}]
         )
 
-      bare_blocks!(c, c.module, "tagline", 750)
-      bare_blocks!(c, card, "title", 750)
+      {teaser_count, card_count} = over_limit_together!(c, card)
       held = c.identity |> first_block() |> set!("tagline", "Kept words")
 
       path = c.path <> "-limit"
@@ -961,7 +977,9 @@ defmodule Brando.Content.DefinitionRenamesTest do
       # Each module alone is within the limit and moves; selected together
       # neither does, each with its own command
       {:ok, bundle} = Definitions.read(path)
-      assert [%{moves: %{left?: false}}, %{moves: %{left?: false}}] = plan!(c).items
+      items = plan!(c).items
+      assert [%{moves: %{left?: false}}, %{moves: %{left?: false}}] = items
+      assert Enum.sum_by(items, & &1.moves.blocks) == @block_limit + 1
       assert {:ok, plan} = Definitions.plan(bundle, c.user, select: [c.module.uid, card.uid])
       assert [%{action: :update, moves: %{left?: true}}, %{action: :update, moves: %{left?: true}}] = plan.items
 
@@ -974,14 +992,14 @@ defmodule Brando.Content.DefinitionRenamesTest do
       # Reviewed alone, but more blocks since: the apply leaves the values
       assert {:ok, alone} = Definitions.plan(bundle, c.user, select: [c.module.uid])
       assert %{moves: %{left?: false}} = Enum.find(alone.items, &(&1.uid == c.module.uid))
-      bare_blocks!(c, c.module, "tagline", 800)
+      bare_blocks!(c, c.module, "tagline", card_count)
       assert {:ok, %{renamed: [%{uid: uid, left?: true, text: text}]}} = Definitions.apply(alone, c.user)
       assert uid == c.module.uid
       assert text =~ "--map var:tagline=heading --apply"
       assert var(held, "tagline").value == "Kept words"
 
       # Reviewed over the limit, fewer blocks since: the apply moves them
-      added = bare_blocks!(c, card, "title", 800)
+      added = bare_blocks!(c, card, "title", teaser_count)
       assert {:ok, over} = Definitions.plan(bundle, c.user, select: [card.uid])
       assert %{moves: %{left?: true}} = Enum.find(over.items, &(&1.uid == card.uid))
       Repo.delete_all(from(b in Block, where: b.id in ^added))
@@ -991,11 +1009,128 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
   end
 
+  describe "a release that renames values and offers to drop others" do
+    setup c do
+      card =
+        ProposalFixtures.module!(c.user, "Card", "<p>Card</p>",
+          vars: [%{type: "string", key: "title", label: "Title", value: "Default title"}]
+        )
+
+      File.rm_rf!(c.path)
+      {:ok, _} = Definitions.export(c.path, c.user, uids: [c.module.uid, card.uid])
+      File.rm!(Path.join(c.path, "modules.lock.json"))
+      assert {:ok, %{adopted: 2}} = Release.plan(path: c.path, version: "1.0.0")
+      rename_tagline!(c)
+      edit!(%{c | exs: Path.join(c.path, "content/card.exs")}, ~r/\n  vars do\n.*?\n  end\n/s, "\n")
+      %{card: card, opts: [path: c.path, version: "2.0.0", user: c.user.id, wait: false]}
+    end
+
+    test "renames on 800 pages and leaves all 400 other pages for Resolve blocks", c do
+      renamed = div(@entry_limit * 4, 5)
+      dropped = div(@entry_limit * 2, 5)
+      entry_blocks!(c, c.module, "tagline", renamed - 2)
+      entry_blocks!(c, c.card, "title", dropped)
+
+      assert {:ok, %{over_limit: %{entries: total}} = drops} = Release.drops(:all, c.opts)
+      assert total == renamed + dropped
+      assert {:ok, %{over_limit: nil, blocks: ^dropped}} = Release.drops([c.card.uid], c.opts)
+
+      assert {:error, reason} = Release.apply(:all, [drop: drops.digest] ++ c.opts)
+      assert reason =~ "review"
+      refute Batches.pending()
+
+      # Queue the events as in production. Inline jobs would index all 800
+      # pages inside the apply's 15-second database checkout.
+      assert {:ok, %{result: %{renamed: [move], dropped: none}}} =
+               Oban.Testing.with_testing_mode(:manual, fn -> Release.apply(:all, c.opts) end)
+
+      assert none == %{}
+      assert %{left?: false, renames: [%{entries: ^renamed}]} = move
+      assert held_count(c.module, "heading") == renamed - 2 + c.initial_blocks
+      assert held_count(c.module, "tagline") == 0
+      assert held_count(c.card, "title") == dropped
+    end
+
+    test "counts one entry once across different blocks, then refuses one more entry", c do
+      entry_blocks!(c, c.card, "title", @extra_entries)
+      [id] = bare_blocks!(c, c.card, "title", 1)
+      Repo.update_all(from(b in Block, where: b.id == ^id), set: [source: Page.Blocks])
+      Repo.insert!(%Page.Blocks{block_id: id, entry_id: c.identity.id, sequence: 3})
+
+      selection = [c.module.uid, c.card.uid]
+      assert {:ok, %{over_limit: nil, entries: entries}} = Release.drops(selection, c.opts)
+      assert length(entries) == @entry_limit - 1
+      entry_blocks!(c, c.card, "title", 1)
+      assert {:ok, %{over_limit: %{entries: count}}} = Release.drops(selection, c.opts)
+      assert count == @entry_limit + 1
+    end
+
+    test "rechecks a reviewed plan under lock when only rename holders grow past the combined block limit", c do
+      bare_blocks!(c, c.card, "title", @block_limit - c.initial_blocks)
+      assert {:ok, %{over_limit: nil, digest: digest}} = Release.drops(:all, c.opts)
+      {:ok, report} = Release.plan(c.opts)
+
+      bare_blocks!(c, c.module, "tagline", 1)
+      assert {:error, reason} = Definitions.apply(report.plan, c.user, drop: digest)
+      assert reason =~ "review"
+      assert {:ok, %{over_limit: %{blocks: count}, digest: ^digest}} = Release.drops(:all, c.opts)
+      assert count == @block_limit + 1
+      assert held_count(c.module, "tagline") == c.initial_blocks + 1
+      assert held_count(c.card, "title") == @block_limit - c.initial_blocks
+    end
+
+    test "checks the final row-locked move plan, counting the same ID in different schemas twice", c do
+      record = Repo.preload(module(c), [:refs, :vars])
+      updated = %{record | vars: [%{hd(record.vars) | key: "heading"}]}
+      move = %{record: record, module: updated, renames: [%{kind: :var, from: "tagline", to: "heading"}]}
+
+      # The drops already use all but one entry. Both pages count, even
+      # when a fragment to be cleaned up has the same ID as one of them.
+      entries = for i <- 0..(@entry_limit - 2), do: %{schema: Brando.Pages.Fragment, id: c.identity.id + i}
+      drops = %{entries: entries, blocks: length(entries)}
+
+      assert {:error, reason} = Repo.transaction(fn -> Renames.move!([move], c.user, drops: drops) end)
+      assert reason =~ "review"
+      assert held_count(c.module, "tagline") == c.initial_blocks
+    end
+
+    test "a rename left for resolve --map uses none of the drop allowance", c do
+      tagline_blocks!(c)
+      bare_blocks!(c, c.card, "title", 1)
+      assert {:ok, %{over_limit: nil, digest: digest}} = Release.drops(:all, c.opts)
+      assert {:ok, %{result: result}} = Release.apply(:all, [drop: digest] ++ c.opts)
+      assert [%{left?: true}] = result.renamed
+      assert result.dropped[c.card.uid].values == 1
+      assert held_count(c.module, "tagline") == @block_limit + 1
+    end
+
+    defp held_count(module, key) do
+      Repo.aggregate(
+        from(v in Var, join: b in Block, on: b.id == v.block_id, where: b.module_id == ^module.id and v.key == ^key),
+        :count
+      )
+    end
+  end
+
+  test "the release entry count plans its lookup for the current block IDs", c do
+    ids = Enum.map(blocks(c.identity), & &1.id)
+    lookup = fn -> Blocks.list_entry_ids_for_root_blocks_by_source(%{Page.Blocks => ids}) end
+
+    # After five calls a named statement can switch to a generic plan that
+    # scans the block links again for each page in a large release.
+    for _ <- 1..5, do: lookup.()
+    {entries, [{sql, _}]} = queries_of(lookup)
+    assert entries == %{Page => [c.identity.id]}
+
+    assert %{rows: []} =
+             Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT name FROM pg_prepared_statements WHERE statement = $1", [sql])
+  end
+
   describe "the resolve command after an apply that left the values" do
     setup c do
       held = c.identity |> first_block() |> set!("tagline", "Kept words")
       other = c.naming |> first_block() |> set!("tagline", "Other words")
-      bare_blocks!(c, c.module, "tagline", 1500)
+      tagline_blocks!(c)
       %{held: held, other: other}
     end
 
@@ -1112,10 +1247,12 @@ defmodule Brando.Content.DefinitionRenamesTest do
   describe "what an apply leaves over the limit" do
     test "names no command for a module no block holds a value of" do
       empty = [%{kind: :var, from: "caption", to: "text", blocks: 0}]
-      held = [%{kind: :var, from: "tagline", to: "heading", blocks: 1_600}]
+      held = [%{kind: :var, from: "tagline", to: "heading", blocks: @block_limit + 1}]
 
       assert Renames.left_text("empty-module", empty, nil) == nil
-      assert Renames.left_text("held-module", held, nil) =~ "mix brando.modules resolve --uid held-module --user USER_ID"
+      text = Renames.left_text("held-module", held, nil)
+      assert text =~ "over its limit (#{@entry_limit} entries, #{@block_limit} blocks)"
+      assert text =~ "mix brando.modules resolve --uid held-module --user USER_ID"
     end
   end
 
@@ -1166,6 +1303,19 @@ defmodule Brando.Content.DefinitionRenamesTest do
   end
 
   ## Fixtures
+
+  # Bring the setup's Teaser blocks to the requested number of tagline holders.
+  defp tagline_blocks!(c, total \\ @block_limit + 1) do
+    bare_blocks!(c, c.module, "tagline", total - c.initial_blocks)
+  end
+
+  defp over_limit_together!(c, card) do
+    teaser_count = div(@block_limit, 2)
+    card_count = @block_limit - teaser_count + 1
+    tagline_blocks!(c, teaser_count)
+    bare_blocks!(c, card, "title", card_count)
+    {teaser_count, card_count}
+  end
 
   # `count` blocks of `module` in no entry, each holding `key`
   defp bare_blocks!(c, module, key, count) do
@@ -1234,7 +1384,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
     pages =
       for i <- 1..count do
         %{
-          uri: "limit-#{i}",
+          uri: "limit-#{System.unique_integer([:positive])}",
           language: :en,
           status: :published,
           title: "Limit #{i}",

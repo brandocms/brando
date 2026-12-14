@@ -10,6 +10,7 @@ defmodule Brando.Content.DefinitionRemovalsEnvironmentsTest do
   @moduletag :capture_log
 
   alias Brando.Content.{Block, Definitions, Module, Var}
+  alias Brando.Content.Definition.Renames
   alias Brando.Content.Definitions.{Release, ReleaseStatus}
   alias Brando.Repo
   alias Brando.Tenant
@@ -158,7 +159,7 @@ defmodule Brando.Content.DefinitionRemovalsEnvironmentsTest do
       |> String.replace("@theme", "@tone")
     )
 
-    Tenant.with_prefix(@production, fn -> themed_blocks!(c.user, 1500) end)
+    Tenant.with_prefix(@production, fn -> themed_blocks!(c.user, Renames.limit()[:blocks]) end)
     Tenant.with_prefix(@production, fn -> {:ok, _} = Release.apply(:all, user: c.user.id, wait: false) end)
     assert theme(@production, c.holders[@production]).value == "dark"
 

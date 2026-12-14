@@ -111,3 +111,24 @@ test('reviews, verifies, applies and reverts a release’s module definitions', 
   await expect(banner).toHaveCount(0)
   await expect(page.getByTestId('release-row').filter({ hasText: 'Example module' })).toHaveCount(1)
 })
+
+test('reserves the combined limit for renames until their module is deselected', async ({ page }) => {
+  expect((await page.request.post('/e2e/setup_fixtures/release-rename-and-drop')).ok()).toBe(true)
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  await page.goto('/admin/config/content/modules/release')
+  await syncLV(page)
+
+  await page.getByRole('button', { name: 'Ta i bruk 2 endringer …' }).click()
+  const confirm = page.locator('#release-confirm')
+  const drop = confirm.getByRole('checkbox', { name: /Fjern også verdiene/ })
+  await expect(drop).toBeDisabled()
+  await expect(confirm.getByTestId('release-drop-limit')).toBeVisible()
+  await expect(confirm.getByTestId('release-confirm-apply')).toBeEnabled()
+
+  await confirm.getByRole('button', { name: 'Avbryt' }).click()
+  await page.getByTestId('release-row').filter({ hasText: 'Enkelt bilde med bildetekst' }).getByTestId('release-row-check').uncheck()
+  await page.getByRole('button', { name: 'Ta i bruk 1 endring …' }).click()
+  await expect(drop).toBeEnabled()
+  await expect(drop).not.toBeChecked()
+  await expect(confirm.getByTestId('release-drop-limit')).toHaveCount(0)
+})

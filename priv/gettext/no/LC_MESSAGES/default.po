@@ -17568,6 +17568,11 @@ msgstr "Gi nytt navn til, oppdatere og slette listevisninger som andre deler. Eg
 msgid "Renamed refs and vars keep their values under the old names: the module’s row has the command that moves them."
 msgstr "Refs og vars med nye navn beholder verdiene under de gamle navnene: modulens rad har kommandoen som flytter dem."
 
+#: lib/brando/content/definition/drops.ex
+#, elixir-autogen, elixir-format
+msgid "Renames and drops together exceed the limit. Nothing was applied. Please review the changes again."
+msgstr "Navneendringer og fjerning av verdier overskrider grensen til sammen. Ingen endringer ble tatt i bruk. Gå gjennom endringene på nytt."
+
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "Renames refs or vars. Blocks keep their values under the old names until the resolve command moves them."
@@ -17582,6 +17587,11 @@ msgstr "Gir refs eller vars nye navn. Blokkenes verdier kan ikke flyttes til de 
 #, elixir-autogen, elixir-format
 msgid "Renames refs or vars. Blocks’ values move to the new names in the apply."
 msgstr "Gir refs eller variabler nye navn. Blokkenes verdier flyttes til de nye navnene når endringen tas i bruk."
+
+#: lib/brando_admin/components/release_changes.ex
+#, elixir-autogen, elixir-format
+msgid "Renames take priority. Dropping these values too would exceed the limit of %{max_entries} entries or %{max_blocks} blocks. Apply the renames, then use Resolve blocks to drop the values."
+msgstr "Navneendringer har prioritet. Hvis du også fjerner disse verdiene, overskrider du grensen på %{max_entries} oppføringer eller %{max_blocks} blokker. Ta i bruk navneendringene først. Fjern deretter verdiene under Løs blokker."
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format

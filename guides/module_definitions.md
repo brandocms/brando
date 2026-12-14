@@ -323,16 +323,28 @@ says what it leaves for **Resolve blocks** instead:
   a migration (the apply adds a child, for one), or a module of the tree
   moves values under renamed keys;
 - a ref whose slot holds blocks or footnotes;
-- everything, with the box disabled, when the values are in more than 500
-  entries or 1500 blocks: the drop runs while editors' saves wait.
+- all the values, with the box disabled, if dropping them alongside the
+  selected renames would affect more than 1,000 entries or 3,000 blocks.
 
-The apply drops what the dialog showed, read again when it runs: when the
-refs and vars it would drop values of changed in between, it applies nothing
-and asks you to review again, and the dialog lists what it would drop now,
-with the box unticked. After the apply, a
-banner follows the renders until every entry has rendered, and names those
-that failed. Once they have rendered, it counts the blocks in the applied
-modules that still hold values the module no longer defines, with
+Editors' saves wait for both operations, so they share one limit. Renames
+take priority. The limit counts each affected block and each entry once,
+even when one block on a page has a value to move and another has a value
+to drop. Only renames that move values in this apply count. At exactly
+1,000 entries and 3,000 blocks you can do both.
+
+For example, if 800 pages need renames and 400 other pages have values to
+drop, the dialog disables the box. Apply the renames on all 800 pages,
+then use **Resolve blocks** to drop the values on the other 400. The apply
+never drops just part of the selection.
+
+The apply checks again under lock. If you ticked the box and the refs or
+vars to drop changed, or the selection now exceeds the limit, nothing is
+applied. Review the updated dialog. The box is unticked so you can still
+apply the renames on their own.
+
+After the apply, a banner follows the renders until every entry has
+rendered, and names those that failed. It then counts the blocks in the
+applied modules that still hold values the module no longer defines, with
 **Resolve blocks** beside Keep and Revert: to the module's blocks, or to the
 list of modules when several have them. Activity records the apply with the
 release version.
@@ -1082,12 +1094,16 @@ they typed, and they save again. An editor activating a revision of an entry
 with those blocks is told the same way to activate it again.
 
 Every editor's save in the environment waits while values move, so one
-apply moves values in at most 500 entries or 1,500 blocks, counted across
-all the modules it applies (a 500-entry move takes under two seconds). An
-apply over that moves none of them: it adds the new keys, each block keeps
-its value under the old key as a leftover, nothing is deleted, and until
-the values move the template shows the new keys' defaults. The plan says
-so for a module over the limit on its own, and for modules selected
+apply moves values in at most 1,000 entries and 3,000 blocks, counted across
+all the modules it applies. Moving values in 1,000 pages with three blocks
+each took about five to six seconds on a development machine. Renames get
+the full allowance. If optional drops would put the apply over the limit,
+the dialog leaves all those drops for **Resolve blocks**.
+
+If the renames alone exceed either limit, the apply adds the new keys
+and moves no values. Each block keeps its value under the old key as a
+leftover. Until the values move, the template shows the new keys' defaults.
+The plan flags a module over the limit on its own, and modules selected
 together (on the Release changes screen, or with
 `mix brando.modules apply --release --uid`) that are over it together;
 each module within it on its own is planned as moving, and the apply
@@ -1098,7 +1114,7 @@ definition watcher's log) says what it moved and what it left, with the
 command that moves the rest:
 
 ```
-update module kulturslider: moves no values over the apply's limit; blocks keep var title (renamed to heading) in 1600 blocks for the resolve command
+update module kulturslider: moves no values over the apply's limit; blocks keep var title (renamed to heading) in 3001 blocks for the resolve command
   resolve: mix brando.modules resolve --uid kulturslider --user 1 --map var:title=heading --apply
 ```
 

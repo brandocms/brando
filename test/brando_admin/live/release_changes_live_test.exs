@@ -8,6 +8,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Definition.Renames
   alias Brando.Content.{DefinitionApply, Definitions, Module}
   alias Brando.Content.Definitions.Release
   alias Brando.Content.Definitions.Release.{Batches, Verify}
@@ -555,7 +556,8 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
       {:ok, view, _html} = live(conn, @path)
       view |> element("[data-testid=release-apply]") |> render_click()
       assert has_element?(view, "[data-testid=release-drop][disabled]")
-      assert has_element?(view, "[data-testid=release-drop-limit]", "1500 blocks")
+      assert has_element?(view, "[data-testid=release-drop-limit]", "#{Renames.limit()[:blocks]} blocks")
+      refute has_element?(view, "[data-testid=release-drop-limit]", "Renames")
     end
 
     test "refused because editors pushed the drop over the limit, the box is unticked and disabled", %{conn: conn} = c do
@@ -576,12 +578,54 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
       assert has_element?(view, "[data-testid=release-drop-limit]")
     end
 
-    # More blocks holding the removed var than one apply drops
-    defp hold_wide_over_the_limit!(c) do
+    test "more blocks to rename after review disable drops and let the operator retry the renames alone",
+         %{conn: conn} = c do
+      remove_wide!(c)
+      exs = Path.join(c.path, "content/text.exs")
+
+      renamed =
+        String.replace(
+          File.read!(exs),
+          ~s(ref "body", "text" do\n),
+          ~s(ref "copy", "text" do\n      renamed_from "body"\n)
+        )
+
+      File.write!(exs, renamed)
+      release_template!(c, "text", "<p>{{ heading }}</p>{% ref refs.copy %}")
+      held = Renames.limit()[:blocks] - length(Brando.Content.Blocks.list_block_ids_using_module(c.text_module.id))
+      hold_wide!(c, held)
+
+      manual(fn ->
+        {:ok, view, _html} = live(conn, @path)
+        view |> element("[data-testid=release-apply]") |> render_click()
+        view |> drop_box() |> render_click()
+        assert has_element?(view, "[data-testid=release-drop][checked]")
+        Brando.ProposalFixtures.page!(c.user, "Added after review", c.text_module)
+
+        view |> element("[data-testid=release-confirm-apply]") |> render_click()
+        assert has_element?(view, "#release-confirm[data-open=true] .release-confirm-warning", "review")
+        refute Batches.pending()
+        assert has_element?(view, "[data-testid=release-drop][disabled]")
+        refute has_element?(view, "[data-testid=release-drop][checked]")
+        assert has_element?(view, "[data-testid=release-drop-limit]", "Renames")
+        assert has_element?(view, "[data-testid=release-drop-limit]", "Resolve blocks")
+
+        render_click(view, "toggle_drop")
+        refute has_element?(view, "[data-testid=release-drop][checked]")
+        view |> element("[data-testid=release-confirm-apply]") |> render_click()
+        assert Batches.pending()
+        assert text(c).code =~ "refs.copy"
+        assert Brando.Content.StaleBlocks.count_with_leftovers(case_module(c)) == held
+      end)
+    end
+
+    defp hold_wide_over_the_limit!(c), do: hold_wide!(c, Renames.limit()[:blocks] + 1)
+
+    defp hold_wide!(c, count) do
       now = NaiveDateTime.utc_now(:second)
 
       blocks =
-        for _ <- 1..1501,
+        for _ <- 1..count,
             do: %{
               uid: Brando.Utils.generate_uid(),
               type: :module,
@@ -693,7 +737,7 @@ defmodule BrandoAdmin.ReleaseChangesLiveTest do
         Repo.insert_all(
           Brando.Content.Block,
           for(
-            _ <- 1..1500,
+            _ <- 1..Renames.limit()[:blocks],
             do: %{
               uid: Brando.Utils.generate_uid(),
               type: :module,

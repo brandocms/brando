@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.ReleaseChanges do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.Content.Definition.Renames
   alias Brando.Content.Definitions.Release.Review
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.TextDiff
@@ -1510,11 +1511,7 @@ defmodule BrandoAdmin.Components.ReleaseChanges do
       </ul>
       <ul :if={@drop.over_limit || @drop.left != [] || @drop.slotted > 0} class="release-confirm-drop-notes">
         <li :if={@drop.over_limit} data-testid="release-drop-limit">
-          {gettext(
-            "More than %{max_entries} entries or %{max_blocks} blocks: the apply drops none of them. Resolve the blocks after the apply.",
-            max_entries: Brando.Content.Definition.Renames.limit()[:entries],
-            max_blocks: Brando.Content.Definition.Renames.limit()[:blocks]
-          )}
+          {drop_limit_text(@drop.over_limit)}
         </li>
         <li :for={left <- @drop.left} data-testid="release-drop-left">
           {gettext("%{module} keeps its values for Resolve blocks: Revert couldn’t undo this apply (%{reason}).",
@@ -1536,6 +1533,22 @@ defmodule BrandoAdmin.Components.ReleaseChanges do
       </ul>
     </div>
     """
+  end
+
+  defp drop_limit_text(%{combined?: true}) do
+    gettext(
+      "Renames take priority. Dropping these values too would exceed the limit of %{max_entries} entries or %{max_blocks} blocks. Apply the renames, then use Resolve blocks to drop the values.",
+      max_entries: Renames.limit()[:entries],
+      max_blocks: Renames.limit()[:blocks]
+    )
+  end
+
+  defp drop_limit_text(_over_limit) do
+    gettext(
+      "More than %{max_entries} entries or %{max_blocks} blocks: the apply drops none of them. Resolve the blocks after the apply.",
+      max_entries: Renames.limit()[:entries],
+      max_blocks: Renames.limit()[:blocks]
+    )
   end
 
   defp scope_line(updates, new, renders, live) do

@@ -197,7 +197,7 @@ defmodule Brando.Content.Definition.Importer do
         {changes, current, dropped} =
           Brando.Activity.with_batch(opts[:batch_id], fn ->
             changes = persist!(current, records, actor, creator)
-            current = move!(current, records, changes, creator, opts)
+            current = move!(current, records, changes, creator, release: opts[:release], drops: drops)
             {changes, current, Drops.drop!(drops, changes, creator, opts)}
           end)
 
@@ -503,7 +503,7 @@ defmodule Brando.Content.Definition.Importer do
         }
       end
 
-    made = Renames.move!(moves, person, release: opts[:release])
+    made = Renames.move!(moves, person, opts)
     %{plan | items: Enum.map(plan.items, &if(moves = made[&1.uid], do: %{&1 | moves: moves}, else: &1))}
   end
 

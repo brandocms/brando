@@ -12,7 +12,7 @@ defmodule Brando.Content.DefinitionDropsTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.{Block, Blocks, DefinitionDrop, Definitions, Module, Ref, StaleBlocks, Var}
-  alias Brando.Content.Definition.Drops
+  alias Brando.Content.Definition.{Drops, Renames}
   alias Brando.Content.Definitions.Release
   alias Brando.Content.Definitions.Release.Batches
   alias Brando.Pages.Page
@@ -487,11 +487,13 @@ defmodule Brando.Content.DefinitionDropsTest do
   end
 
   describe "over the limit" do
-    test "drops nothing: the plan says so, and an apply asked to is refused", c do
+    test "allows the block limit but refuses to drop one more", c do
+      limit = Renames.limit()
+      over = limit[:blocks] + 1
       now = NaiveDateTime.utc_now(:second)
 
       blocks =
-        for _ <- 1..1501 do
+        for _ <- 1..limit[:blocks] do
           %{uid: Brando.Utils.generate_uid(), type: :module, module_id: c.module.id, inserted_at: now, updated_at: now}
         end
 
@@ -514,13 +516,18 @@ defmodule Brando.Content.DefinitionDropsTest do
 
       remove_tagline!(c)
 
+      at_limit = drops(c)
+      assert at_limit.blocks == limit[:blocks]
+      assert at_limit.over_limit == nil
+
+      c.identity |> first_block() |> hold!("One more")
       drops = drops(c)
-      assert [%{blocks: 1501}] = drops.modules
-      assert %{blocks: 1501} = drops.over_limit
+      assert [%{blocks: ^over}] = drops.modules
+      assert %{blocks: ^over} = drops.over_limit
       assert drops.entries == []
 
       assert {:error, reason} = Release.apply(:all, opts(c) ++ [wait: false, drop: drops.digest])
-      assert reason =~ "1500 blocks"
+      assert reason =~ "#{limit[:entries]} entries or #{limit[:blocks]} blocks"
       assert Repo.aggregate(DefinitionDrop, :count) == 0
     end
   end
