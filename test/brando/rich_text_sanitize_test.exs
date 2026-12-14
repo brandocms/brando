@@ -116,6 +116,7 @@ defmodule Brando.RichTextSanitizeTest do
   test "ordinary editor content is kept as it is" do
     for html <- @editor_html do
       assert RichText.sanitize_html(html) == {:ok, html}
+      assert RichText.render_html(html) == html
       assert RichText.safe_html?(html), html
       assert Data.changeset(%Data{}, %{text: html}).changes.text == html
     end
