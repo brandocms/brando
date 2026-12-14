@@ -558,6 +558,9 @@ defmodule Brando.RichText do
       sanitize: [
         tags: tags,
         clean_content_tags: removed || [],
+        # Keep the full style for safe_attribute?/1. MDEx would otherwise
+        # strip individual properties before we can reject the whole attribute.
+        filter_style_properties: nil,
         generic_attribute_prefixes: [""],
         generic_attributes: [],
         tag_attributes: %{},
