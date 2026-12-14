@@ -2,6 +2,7 @@ defmodule Brando.Blueprint.ConstraintsTest do
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
+  alias Brando.Blueprint.Attributes.Attribute
   alias Brando.Blueprint.Constraints
   alias Brando.Blueprint.Relations.Relation
   alias Brando.Factory
@@ -442,31 +443,39 @@ defmodule Brando.Blueprint.ConstraintsTest do
     end
   end
 
+  defp validated_title(title, constraints) do
+    attribute = %Attribute{name: :title, type: :string, opts: %{constraints: constraints}}
+
+    %Brando.Pages.Page{}
+    |> Ecto.Changeset.change(%{title: title})
+    |> Constraints.run_validations(Brando.Pages.Page, [attribute])
+  end
+
+  test "string length counts a letter with a combining mark as one character" do
+    title = "a\u030A"
+
+    assert validated_title(title, length: 1).valid?
+    assert validated_title(title, max_length: 1).valid?
+    assert validated_title(title, min_length: 2).errors[:title]
+    assert validated_title(title <> "b", max_length: 1).errors[:title]
+    assert validated_title(title <> "b", length: 1).errors[:title]
+  end
+
   describe "format" do
-    alias Brando.Blueprint.Attributes.Attribute
-
-    defp formatted(title, constraints) do
-      attribute = %Attribute{name: :title, type: :string, opts: %{constraints: constraints}}
-
-      %Brando.Pages.Page{}
-      |> Ecto.Changeset.change(%{title: title})
-      |> Constraints.run_validations(Brando.Pages.Page, [attribute])
-    end
-
     test "without a message, the error is Ecto's" do
-      assert {"has invalid format", opts} = formatted("Tagline", format: ~r/\.\z/).errors[:title]
+      assert {"has invalid format", opts} = validated_title("Tagline", format: ~r/\.\z/).errors[:title]
       assert opts[:validation] == :format
     end
 
     test "format_message replaces the error under the field" do
-      changeset = formatted("Tagline", format: ~r/\.\z/, format_message: "ends with a full stop")
+      changeset = validated_title("Tagline", format: ~r/\.\z/, format_message: "ends with a full stop")
 
       assert {"ends with a full stop", opts} = changeset.errors[:title]
       assert opts[:validation] == :format
     end
 
     test "a value matching the format has no error" do
-      refute formatted("Tagline.", format: ~r/\.\z/, format_message: "ends with a full stop").errors[:title]
+      refute validated_title("Tagline.", format: ~r/\.\z/, format_message: "ends with a full stop").errors[:title]
     end
   end
 end

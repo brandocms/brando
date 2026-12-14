@@ -23,7 +23,7 @@ defmodule Brando.MarkdownSources.Source do
     source
     |> cast(attrs, [:name, :connection, :ref, :path, :enabled])
     |> validate_required([:name, :connection, :ref, :path])
-    |> validate_length(:name, max: 160)
+    |> validate_length(:name, max: 160, count: :graphemes)
     |> validate_length(:path, max: 512)
     |> validate_length(:ref, max: 256)
     |> validate_format(:ref, ~r/\Arefs\/heads\/[A-Za-z0-9][A-Za-z0-9._\/-]*\z/)

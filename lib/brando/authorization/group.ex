@@ -25,8 +25,8 @@ defmodule Brando.Authorization.Group do
     |> cast(attrs, [:name, :description])
     |> update_change(:name, &String.trim/1)
     |> validate_required([:name])
-    |> validate_length(:name, max: 100)
-    |> validate_length(:description, max: 500)
+    |> validate_length(:name, max: 100, count: :graphemes)
+    |> validate_length(:description, max: 500, count: :graphemes)
     |> unique_constraint(:key, name: :authorization_groups_scoped_key_index)
   end
 end

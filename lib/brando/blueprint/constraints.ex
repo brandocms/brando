@@ -142,26 +142,28 @@ defmodule Brando.Blueprint.Constraints do
 
   defp foreign_key_constraint_opts(_relation, _changeset, _field), do: []
 
+  # Ecto 3.15 defaults to code points. A Blueprint counts user-perceived characters
+  # as String.length/1 does. Ecto still counts items in arrays and relations.
   defp run_validation({:min_length, length}, validated_changeset, %{name: name, type: :entries}) do
     validate_length(validated_changeset, name, min: length)
   end
 
   defp run_validation({:min_length, min_length}, validated_changeset, %{name: name}),
-    do: validate_length(validated_changeset, name, min: min_length)
+    do: validate_length(validated_changeset, name, min: min_length, count: :graphemes)
 
   defp run_validation({:max_length, length}, validated_changeset, %{name: name, type: :entries}) do
     validate_length(validated_changeset, name, max: length)
   end
 
   defp run_validation({:max_length, max_length}, validated_changeset, %{name: name}),
-    do: validate_length(validated_changeset, name, max: max_length)
+    do: validate_length(validated_changeset, name, max: max_length, count: :graphemes)
 
   defp run_validation({:length, length}, validated_changeset, %{name: name, type: :entries}) do
     validate_length(validated_changeset, name, is: length)
   end
 
   defp run_validation({:length, length}, validated_changeset, %{name: name}),
-    do: validate_length(validated_changeset, name, is: length)
+    do: validate_length(validated_changeset, name, is: length, count: :graphemes)
 
   defp run_validation({:format, format}, validated_changeset, %{name: name} = attr) do
     message = constraint_message(attr, :format_message, "has invalid format")

@@ -38,7 +38,7 @@ defmodule Brando.ListingViews.View do
     # An emptied field casts to nil
     |> update_change(:name, &(&1 && String.trim(&1)))
     |> validate_required([:name])
-    |> validate_length(:name, max: @name_max)
+    |> validate_length(:name, max: @name_max, count: :graphemes)
     |> validate_params()
     |> unique_constraint(:name, name: :listing_views_creator_name_index)
   end

@@ -297,7 +297,8 @@ another field (`source: :title`) is derived again from the translated text:
 `constraints:` adds validations. Attributes take:
 
 * `length:`, `min_length:`, `max_length:`: non-negative integers, checked
-  with `validate_length/3` on strings and arrays.
+  with `validate_length/3`. Strings count graphemes, as `String.length/1` does,
+  so a letter and its combining accent count as one character. Arrays count items.
 * `format:`: a regex, checked with `validate_format/3`. The error reads
   `"has invalid format"`, or `format_message:`, which says what the field
   needs. `format_message:` without `format:` fails the compilation.
