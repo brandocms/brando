@@ -2170,9 +2170,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
   # they set the edit session's grace period in the application environment,
   # a module's log level, write
   # groups, which takes the authorization lock, or wait for another editor's
-  # presence, whose lookups outlive an async test's sandbox. One asserts what
-  # the form shows before its 100 ms translation apply (`send_update_after`),
-  # which a busy async run overshoots.
+  # presence, whose lookups outlive an async test's sandbox.
   use Brando.LiveCase, async: false
 
   import BrandoAdmin.TranslationFormTest,
@@ -2497,7 +2495,10 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     kill_live(view)
     assert_receive {:DOWN, ^monitor, :process, _, _}
 
+    put_test_env(:translation_apply_gate, self())
     view = open(conn, c.target.id)
+    pid = view.pid
+    assert_receive {:translation_apply, ^pid, update}
 
     # As it mounts, the BlockField hook sends the roots the new render
     # lacks (the version's new block), before the form loads the version
@@ -2520,6 +2521,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     view |> element("#article_form_form") |> render_change(main)
     view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
 
+    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, update)
     await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
     await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
     save(view)
