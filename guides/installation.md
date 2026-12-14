@@ -495,8 +495,8 @@ compiled and before any of its tasks can run. Widen the constraints your
 application declares, then fetch again:
 
 ```elixir
-{:phoenix, "~> 1.8.13"},
-{:phoenix_live_view, "~> 1.2.0"},
+{:phoenix, "~> 1.8.18"},
+{:phoenix_live_view, "~> 1.2.16"},
 {:ecto_sql, "~> 3.14"},
 ```
 
