@@ -1039,7 +1039,11 @@ defmodule Brando.Content.DefinitionRenamesTest do
       assert reason =~ "review"
       refute Batches.pending()
 
-      assert {:ok, %{result: %{renamed: [move], dropped: none}}} = Release.apply(:all, c.opts)
+      # Queue the events as in production. Inline jobs would index all 800
+      # pages inside the apply's 15-second database checkout.
+      assert {:ok, %{result: %{renamed: [move], dropped: none}}} =
+               Oban.Testing.with_testing_mode(:manual, fn -> Release.apply(:all, c.opts) end)
+
       assert none == %{}
       assert %{left?: false, renames: [%{entries: ^renamed}]} = move
       assert held_count(c.module, "heading") == renamed - 2 + c.initial_blocks
