@@ -37,6 +37,10 @@ defmodule Brando.Content.Definition.Renames do
   command can't move either is refused then: a rename that changes type,
   and a ref whose slot holds blocks.
 
+  Renames have first claim on this limit. When dropping values too would
+  exceed it, `Brando.Content.Definition.Drops` leaves all drops for Resolve
+  blocks. Entries affected by both operations count once.
+
   The last row is the current limit. These measurements on a development
   machine cover the time from the apply's call to the end of its
   transaction, with three blocks per page.
@@ -57,7 +61,7 @@ defmodule Brando.Content.Definition.Renames do
 
   alias Brando.Authorization.Boundary
   alias Brando.Content.{Block, BlockMoves, Ref, StaleBlocks, Var}
-  alias Brando.Content.Definition.Plan
+  alias Brando.Content.Definition.{Drops, Plan}
   alias Brando.Repo
   alias Brando.Villain.Blocks, as: RefTypes
 
@@ -481,6 +485,8 @@ defmodule Brando.Content.Definition.Renames do
   locked and planned again, and anything refused now rolls the apply back.
   When they move more together than the apply may (`over_limit/1`), none
   moves: the blocks keep the values for the resolve command (`leave/1`).
+  If moving them together with `opts[:drops]` now exceeds the limit,
+  the apply rolls back for review.
   One revision of each entry before and one after, however many modules
   move; each entry and module records the renames in Activity with
   `opts[:release]`.
@@ -519,6 +525,8 @@ defmodule Brando.Content.Definition.Renames do
   end
 
   defp write!(planned, person, opts) do
+    if drops = opts[:drops], do: Drops.check_combined!(drops, Enum.map(planned, & &1.plan))
+
     entries = planned |> Enum.flat_map(& &1.plan.entries) |> Enum.uniq_by(&{&1.schema, &1.id})
     details = details(planned, opts[:release])
 

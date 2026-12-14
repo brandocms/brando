@@ -1009,6 +1009,105 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
   end
 
+  describe "a release that renames values and offers to drop others" do
+    setup c do
+      card =
+        ProposalFixtures.module!(c.user, "Card", "<p>Card</p>",
+          vars: [%{type: "string", key: "title", label: "Title", value: "Default title"}]
+        )
+
+      File.rm_rf!(c.path)
+      {:ok, _} = Definitions.export(c.path, c.user, uids: [c.module.uid, card.uid])
+      File.rm!(Path.join(c.path, "modules.lock.json"))
+      assert {:ok, %{adopted: 2}} = Release.plan(path: c.path, version: "1.0.0")
+      rename_tagline!(c)
+      edit!(%{c | exs: Path.join(c.path, "content/card.exs")}, ~r/\n  vars do\n.*?\n  end\n/s, "\n")
+      %{card: card, opts: [path: c.path, version: "2.0.0", user: c.user.id, wait: false]}
+    end
+
+    test "renames on 800 pages and leaves all 400 other pages for Resolve blocks", c do
+      renamed = div(@entry_limit * 4, 5)
+      dropped = div(@entry_limit * 2, 5)
+      entry_blocks!(c, c.module, "tagline", renamed - 2)
+      entry_blocks!(c, c.card, "title", dropped)
+
+      assert {:ok, %{over_limit: %{entries: total}} = drops} = Release.drops(:all, c.opts)
+      assert total == renamed + dropped
+      assert {:ok, %{over_limit: nil, blocks: ^dropped}} = Release.drops([c.card.uid], c.opts)
+
+      assert {:error, reason} = Release.apply(:all, [drop: drops.digest] ++ c.opts)
+      assert reason =~ "review"
+      refute Batches.pending()
+
+      assert {:ok, %{result: %{renamed: [move], dropped: none}}} = Release.apply(:all, c.opts)
+      assert none == %{}
+      assert %{left?: false, renames: [%{entries: ^renamed}]} = move
+      assert held_count(c.module, "heading") == renamed - 2 + c.initial_blocks
+      assert held_count(c.module, "tagline") == 0
+      assert held_count(c.card, "title") == dropped
+    end
+
+    test "counts one entry once across different blocks, then refuses one more entry", c do
+      entry_blocks!(c, c.card, "title", @extra_entries)
+      [id] = bare_blocks!(c, c.card, "title", 1)
+      Repo.update_all(from(b in Block, where: b.id == ^id), set: [source: Page.Blocks])
+      Repo.insert!(%Page.Blocks{block_id: id, entry_id: c.identity.id, sequence: 3})
+
+      selection = [c.module.uid, c.card.uid]
+      assert {:ok, %{over_limit: nil, entries: entries}} = Release.drops(selection, c.opts)
+      assert length(entries) == @entry_limit - 1
+      entry_blocks!(c, c.card, "title", 1)
+      assert {:ok, %{over_limit: %{entries: count}}} = Release.drops(selection, c.opts)
+      assert count == @entry_limit + 1
+    end
+
+    test "rechecks a reviewed plan under lock when only rename holders grow past the combined block limit", c do
+      bare_blocks!(c, c.card, "title", @block_limit - c.initial_blocks)
+      assert {:ok, %{over_limit: nil, digest: digest}} = Release.drops(:all, c.opts)
+      {:ok, report} = Release.plan(c.opts)
+
+      bare_blocks!(c, c.module, "tagline", 1)
+      assert {:error, reason} = Definitions.apply(report.plan, c.user, drop: digest)
+      assert reason =~ "review"
+      assert {:ok, %{over_limit: %{blocks: count}, digest: ^digest}} = Release.drops(:all, c.opts)
+      assert count == @block_limit + 1
+      assert held_count(c.module, "tagline") == c.initial_blocks + 1
+      assert held_count(c.card, "title") == @block_limit - c.initial_blocks
+    end
+
+    test "checks the final row-locked move plan, counting the same ID in different schemas twice", c do
+      record = Repo.preload(module(c), [:refs, :vars])
+      updated = %{record | vars: [%{hd(record.vars) | key: "heading"}]}
+      move = %{record: record, module: updated, renames: [%{kind: :var, from: "tagline", to: "heading"}]}
+
+      # The drops already use all but one entry. Both pages count, even
+      # when a fragment to be cleaned up has the same ID as one of them.
+      entries = for i <- 0..(@entry_limit - 2), do: %{schema: Brando.Pages.Fragment, id: c.identity.id + i}
+      drops = %{entries: entries, blocks: length(entries)}
+
+      assert {:error, reason} = Repo.transaction(fn -> Renames.move!([move], c.user, drops: drops) end)
+      assert reason =~ "review"
+      assert held_count(c.module, "tagline") == c.initial_blocks
+    end
+
+    test "a rename left for resolve --map uses none of the drop allowance", c do
+      tagline_blocks!(c)
+      bare_blocks!(c, c.card, "title", 1)
+      assert {:ok, %{over_limit: nil, digest: digest}} = Release.drops(:all, c.opts)
+      assert {:ok, %{result: result}} = Release.apply(:all, [drop: digest] ++ c.opts)
+      assert [%{left?: true}] = result.renamed
+      assert result.dropped[c.card.uid].values == 1
+      assert held_count(c.module, "tagline") == @block_limit + 1
+    end
+
+    defp held_count(module, key) do
+      Repo.aggregate(
+        from(v in Var, join: b in Block, on: b.id == v.block_id, where: b.module_id == ^module.id and v.key == ^key),
+        :count
+      )
+    end
+  end
+
   describe "the resolve command after an apply that left the values" do
     setup c do
       held = c.identity |> first_block() |> set!("tagline", "Kept words")

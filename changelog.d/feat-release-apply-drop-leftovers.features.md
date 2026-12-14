@@ -1,3 +1,3 @@
-- The Release changes dialog can drop values for removed refs and vars in up to 1,000 entries and 3,000 blocks, and Revert restores the dropped values and reports any it could not restore.
+- Release changes can drop values for removed refs and vars. If the drops and automatic renames together would exceed 1,000 distinct entries or 3,000 blocks, the dialog disables all drops. Apply the renames, then use **Resolve blocks** to drop the leftovers. Revert restores dropped values and reports any it could not restore.
   Run `mix brando.gen.migrations` for `brando_253`, then `mix brando.migrate` and `mix brando.migrate --tenants` before the new release starts.
   In a release, run `bin/my_app eval "MyApp.ReleaseTasks.migrate()"` and `bin/my_app eval "MyApp.ReleaseTasks.migrate_tenants()"` from the new release.
