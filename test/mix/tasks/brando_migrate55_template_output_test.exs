@@ -159,6 +159,15 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
       end
       """,
       "priv/modules/direct.liquid" => "{{ entry.rendered_blocks | raw }}",
+      "priv/modules/heading.exs" => """
+      defmodule Heading do
+        use Brando.Content.Definition
+        uid "heading"
+        name "Heading"
+        template_file :heex, "heading.heex"
+      end
+      """,
+      "priv/modules/heading.heex" => ~S(<pre title={"{{ entry.rendered_blocks | strip | raw }}"} />),
       "lib/legacy_app_web/page_html.ex" => """
       defmodule LegacyAppWeb.PageHTML do
         def show(_assigns), do: "{{ entry.rendered_blocks | strip | raw }}"
@@ -172,6 +181,7 @@ defmodule Mix.Tasks.Brando.Migrate55TemplateOutputTest do
     assert warning
     assert warning =~ "rendered_notes"
     assert warning =~ "priv/modules/frame.exs"
+    assert warning =~ "priv/modules/heading.heex"
     assert warning =~ "hero.exs"
     assert warning =~ "markup"
     assert warning =~ "raw alone"

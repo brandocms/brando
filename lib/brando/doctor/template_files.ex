@@ -3,6 +3,7 @@ defmodule Brando.Doctor.TemplateFiles do
   # Only literal definitions. Reading a whole bundle would lose every
   # template when just one definition, asset or cross-reference is invalid.
   alias Brando.Content.Definition.{Reader, Value}
+  alias Phoenix.LiveView.HTMLEngine
 
   @doc "Templates in a definition directory, labelled relative to the application."
   def read(root, directory) do
@@ -51,10 +52,10 @@ defmodule Brando.Doctor.TemplateFiles do
   """
   def liquid(:heex, code) when is_binary(code) do
     code
-    |> Phoenix.LiveView.TagEngine.Parser.tokenize(tag_handler: Phoenix.LiveView.HTMLEngine)
+    |> Phoenix.LiveView.TagEngine.Parser.tokenize(tag_handler: HTMLEngine)
     |> Enum.flat_map(fn
       {:text, text, _} -> [text]
-      {_, _, attrs, _} when is_list(attrs) -> for {_, {:string, value, _}, _} <- attrs, do: value
+      {:tag, _, attrs, _} -> Enum.flat_map(attrs, &attribute_text/1)
       _ -> []
     end)
     |> Enum.join(" ")
@@ -63,6 +64,21 @@ defmodule Brando.Doctor.TemplateFiles do
   end
 
   def liquid(_, code), do: code
+
+  # HEEx compiles the literal parts of an HTML attribute into static text.
+  # Component arguments and the dynamic parts of attributes are values.
+  defp attribute_text({_, {:string, value, _}, _}), do: [value]
+
+  defp attribute_text({name, {:expr, code, meta}, _}) when is_binary(name) do
+    with {:ok, ast} <- Code.string_to_quoted(code, existing_atoms_only: true, emit_warnings: false),
+         {:attributes, [{^name, parts}]} <- HTMLEngine.handle_attributes([{name, ast}], line: meta.line) do
+      Enum.filter(parts, &is_binary/1)
+    else
+      _ -> []
+    end
+  end
+
+  defp attribute_text(_), do: []
 
   defp read_template(path, read!) do
     read!.(path)

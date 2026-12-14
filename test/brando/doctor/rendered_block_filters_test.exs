@@ -31,9 +31,12 @@ defmodule Brando.Doctor.RenderedBlockFiltersTest do
   test "HEEx expressions produce inert text but literal attributes still run Liquid" do
     Factory.insert(:module, type: :heex, code: ~s(<pre>{@example || "#{@filtered}"}</pre>))
     Factory.insert(:module, type: :heex, code: ~s(<pre title={@example || "#{@filtered}"} />))
+    Factory.insert(:module, type: :heex, code: ~s(<.link href="/" title="#{@filtered}">x</.link>))
     literal = Factory.insert(:module, type: :heex, code: ~s(<pre title="#{@filtered}" />))
-    assert [item] = RenderedBlockFilters.run(Context.new()).items
-    assert item =~ "##{literal.id} (rendered_blocks)"
+    binary = Factory.insert(:module, type: :heex, code: ~s(<pre title={"#{@filtered}"} />))
+    items = RenderedBlockFilters.run(Context.new()).items
+    assert length(items) == 2
+    for module <- [literal, binary], do: assert(Enum.any?(items, &(&1 =~ "##{module.id} (rendered_blocks)")))
   end
 
   test "checks a media ref's SVG template only if SVG is a choice" do
