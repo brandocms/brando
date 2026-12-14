@@ -11,6 +11,7 @@ defmodule Brando.Crypto.MarkerStartTest do
 
   alias Brando.Activity.Event
   alias Brando.Crypto.Marker
+  alias Brando.Notifications.Route
   alias Brando.Test.ForeignSecret
   alias Brando.Webhooks.Webhook
   alias BrandoIntegration.Repo
@@ -55,6 +56,25 @@ defmodule Brando.Crypto.MarkerStartTest do
   defp release(holder) do
     send(holder.pid, :release)
     Task.await(holder)
+  end
+
+  # Wait for the check to block on the marker, then deduct the simulated
+  # lock wait from its real timeout. Only a check with time left gets the lock.
+  defp start_after(delay) do
+    holder = hold(from(m in Marker, lock: "FOR UPDATE"))
+
+    yield = fn task, timeout ->
+      await_lock_waiters(1)
+      send(self(), {:check, task.pid, timeout})
+      if delay < timeout, do: send(holder.pid, :release)
+      Task.yield(task, max(timeout - delay, 0))
+    end
+
+    try do
+      capture(fn -> Marker.start_link(yield) end)
+    after
+      release(holder)
+    end
   end
 
   # Until `count` backends of this database wait for a lock
@@ -120,20 +140,29 @@ defmodule Brando.Crypto.MarkerStartTest do
       assert log =~ "Could not check the encryption marker at start"
     end
 
-    @tag timeout: 30_000
-    test "a check that hangs is given up after the timeout, and the node starts" do
+    test "after a six-second lock wait a copied database's webhook and route are paused before boot continues" do
       moved_marker!()
-      holder = hold(from(m in Marker, lock: "FOR UPDATE"))
+      hook = ForeignSecret.webhook!(nil, true)
+      slack = ForeignSecret.route!(nil, :slack, true)
 
-      try do
-        {{microseconds, result}, log} = capture(fn -> :timer.tc(&Marker.start_link/0) end)
+      on_exit(fn ->
+        Repo.delete_all(from(e in Event, where: e.schema == ^to_string(Route) and e.entry_id == ^slack.id))
+        Repo.delete!(slack)
+      end)
 
-        assert result == :ignore
-        assert log =~ "did not finish in time"
-        assert microseconds in 5_000_000..8_000_000
-      after
-        release(holder)
-      end
+      assert {:ignore, log} = start_after(6_000)
+      assert %Route{active: false, paused_reason: :manual} = Repo.reload!(slack)
+      assert %Webhook{active: false, paused_reason: :manual} = Repo.reload!(hook)
+      refute log =~ "did not finish in time"
+    end
+
+    test "after 30 seconds the node kills the check, logs the timeout and continues" do
+      moved_marker!()
+
+      assert {:ignore, log} = start_after(31_000)
+      assert log =~ "did not finish in time"
+      assert_received {:check, pid, 30_000}
+      refute Process.alive?(pid)
 
       # Given up before it changed anything
       assert %Marker{host: "prod.example.com", moved_at: nil} = Repo.one(Marker)

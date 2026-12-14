@@ -518,9 +518,12 @@ notification routes keep their secrets and URLs.
 Brando keeps a marker in the database (`public.crypto_marker`, one row): a
 value encrypted with the installation's secret, and the host of the
 endpoint's URL (`url: [host: …]`) that wrote it. A node that serves the
-endpoint checks it as it starts, before Oban works a queue; `mix
-brando.doctor`, `bin/my_app eval`, other Mix tasks and the tests do not. A
-check never stops a boot, and nothing is forgotten by itself.
+endpoint checks it as it starts, before Oban works a queue. The node waits
+up to 30 seconds. If the check times out, the node stops it, logs an error
+and continues booting. Webhooks and notification routes in a copied database
+can then remain active until a later start completes the check.
+`mix brando.doctor`, `bin/my_app eval`, other Mix tasks and the tests skip
+the check. Nothing is forgotten automatically.
 
 **Another host wrote it.** The database is a copy: production's on a
 developer's machine, staging's on production, development's on production at

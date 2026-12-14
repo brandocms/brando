@@ -16,8 +16,9 @@ defmodule Brando.Crypto.Marker do
   ## At start
 
   A node that serves the endpoint checks the marker before Oban starts
-  (`children/0`, the first child of `Brando.Supervisor`), within five
-  seconds, and never stops the boot:
+  (`children/0`, the first child of `Brando.Supervisor`). It waits up to
+  30 seconds. If the check times out, the node stops it, logs an error
+  and continues booting.
 
     * another host wrote it: every active webhook and notification route, in
       `public` and every site environment, is paused by hand (`:manual`, its
@@ -47,7 +48,7 @@ defmodule Brando.Crypto.Marker do
   @primary_key {:id, :integer, autogenerate: false}
   @context "brando.crypto_marker"
   @plaintext "brando"
-  @start_timeout 5_000
+  @start_timeout 30_000
   # How many paused webhooks and routes the record names; the rest are counted
   @named_paused 20
 
@@ -188,10 +189,10 @@ defmodule Brando.Crypto.Marker do
 
   @doc false
   # Runs the check and starts nothing: the supervisor moves on to the next child
-  def start_link do
+  def start_link(yield \\ &Task.yield/2) do
     task = Task.async(fn -> safely(&check_at_start/0) end)
 
-    case Task.yield(task, @start_timeout) || Task.shutdown(task, :brutal_kill) do
+    case yield.(task, @start_timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, :ok} ->
         :ok
 
