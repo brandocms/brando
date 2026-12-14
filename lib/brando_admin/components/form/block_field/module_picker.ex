@@ -275,7 +275,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
       {:ok, set} ->
         set.module_set_modules
         |> Enum.map(& &1.module)
-        |> Enum.reject(& &1.deleted_at)
+        |> Enum.filter(&match?(%{deleted_at: nil}, &1))
         |> group_by_namespace()
 
       {:error, _} ->

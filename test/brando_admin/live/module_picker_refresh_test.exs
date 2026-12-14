@@ -36,7 +36,8 @@ defmodule BrandoAdmin.ModulePickerRefreshTest do
       %{view: view, set: set, body: body, outside: outside}
     end
 
-    test "saving a module outside the set keeps it out of the open picker", c do
+    test "refresh skips missing members and modules outside the set", c do
+      Repo.insert!(%ModuleSetModule{module_set_id: c.set.id, module_id: nil, sequence: 1})
       {:ok, _} = Content.update_module(c.outside.id, %{name: "Changed elsewhere"}, c.current_user)
       assert choices(c.view) == ["Body"]
     end
@@ -117,14 +118,14 @@ defmodule BrandoAdmin.ModulePickerRefreshTest do
     assert Enum.sort(choices(view)) == ["Gallery", "Team"]
   end
 
-  test "a named region drops trashed members on refresh and reopen", %{conn: conn, current_user: user} do
+  test "a named region skips missing and trashed members on refresh and reopen", %{conn: conn, current_user: user} do
     text = Factory.insert(:module, name: "Text")
 
     set =
       Repo.insert!(%ModuleSet{
         title: "Sidebar",
         creator_id: user.id,
-        module_set_modules: [%ModuleSetModule{module_id: text.id}]
+        module_set_modules: [%ModuleSetModule{module_id: text.id}, %ModuleSetModule{module_id: nil}]
       })
 
     region = ProposalFixtures.ref("sidebar", %{type: "blocks", data: %{module_set: set.title}})

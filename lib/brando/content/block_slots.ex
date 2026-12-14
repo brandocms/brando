@@ -68,10 +68,9 @@ defmodule Brando.Content.BlockSlots do
   end
 
   defp prepare_modules(modules) do
-    modules
-    |> Enum.reject(& &1.deleted_at)
-    |> Enum.filter(&suitable_module?/1)
-    |> Enum.map(&Map.put(&1, :library_origin, :local))
+    for %{deleted_at: nil} = module <- modules, suitable_module?(module) do
+      Map.put(module, :library_origin, :local)
+    end
   end
 
   def allowed_child?(child, allowed) do
