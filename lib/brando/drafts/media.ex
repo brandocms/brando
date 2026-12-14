@@ -50,8 +50,8 @@ defmodule Brando.Drafts.Media do
     |> MapSet.new()
   end
 
-  # A gallery variable selects a library gallery by id. Its objects belong
-  # to that gallery, so a missing asset rules out the selection as a whole.
+  # A gallery selected by id brings its own objects, so a missing asset
+  # rules out the selection as a whole.
   defp available_objects(query, Gallery, ids) do
     unavailable =
       from object in GalleryObject,
@@ -93,9 +93,14 @@ defmodule Brando.Drafts.Media do
 
   defp video_cover(_, _, _), do: []
 
+  # A ref carries its own gallery edits as nested objects. After a move
+  # an unchanged gallery travels by id alone, like a gallery variable.
+  defp selections(%{related: Gallery} = relation, %Ref{} = ref, %{"gallery" => %{} = gallery}, path, blocks),
+    do: children(gallery, ref.gallery, relation, path, blocks)
+
   # The form handles the entry's own media after applying its locked fields.
   defp selections(%Ecto.Association.BelongsTo{related: type, owner_key: key, field: field}, saved, params, path, _blocks)
-       when path != [] and (type in @media or (type == Gallery and is_struct(saved, Var))) do
+       when path != [] and (type in @media or (type == Gallery and saved.__struct__ in [Var, Ref])) do
     selection(params[to_string(key)], %{
       type: type,
       current: Map.get(saved, key),

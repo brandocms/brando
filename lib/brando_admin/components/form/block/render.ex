@@ -3142,6 +3142,14 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                       <input type="hidden" name={table_row[:id].name} value={table_row[:id].value} />
                       <input type="hidden" name={table_row[:_persistent_id].name} value={table_row.index} />
                       <input
+                        :if={
+                          @block_data.name == "child_block" && is_nil(table_row.source.data.id) && table_row[:sync_uid].value
+                        }
+                        type="hidden"
+                        name={table_row[:sync_uid].name}
+                        value={table_row[:sync_uid].value}
+                      />
+                      <input
                         :if={SubformHelpers.new_row_key(table_row)}
                         type="hidden"
                         name={table_row[:_key].name}

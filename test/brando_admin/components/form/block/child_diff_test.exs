@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Block.ChildDiffTest do
 
   import Phoenix.Component, only: [to_form: 2]
 
+  alias Brando.Content.TableRow
   alias Brando.Factory
   alias BrandoAdmin.Components.Form.Block.Events
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -93,6 +94,19 @@ defmodule BrandoAdmin.Components.Form.Block.ChildDiffTest do
     after
       0 -> flunk("no block op was emitted")
     end
+  end
+
+  test "a moved child accepts only its own table row identities, each once", ctx do
+    rows = for uid <- ~w(first second), do: %TableRow{sync_uid: uid, vars: []}
+    moved = %{ctx.child | id: nil, table_rows: rows}
+    socket = socket_for(Changeset.change(moved), ctx.entry_block.entry, ctx.user)
+
+    posted = for uid <- ~w(second second forged), do: %{"sync_uid" => uid}
+    {socket, _op} = validate(socket, "table_rows", %{"table_rows" => posted})
+    [kept, duplicate, unknown] = Changeset.get_field(socket.assigns.form.source, :table_rows)
+    assert kept.sync_uid == "second"
+    refute duplicate.sync_uid in [nil, "first", "second"]
+    refute unknown.sync_uid in [nil, "first", "second", "forged", duplicate.sync_uid]
   end
 
   test "two sequential edits on a persisted child both survive", ctx do

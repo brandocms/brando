@@ -253,8 +253,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     assert hd(saved.block.refs).image_id == nil
   end
 
-  @tag state: :trashed
-  test "a child moved between containers keeps saved ref, variable and reordered table images", c do
+  defp table_child(c) do
     template =
       Repo.insert!(%Brando.Content.TableTemplate{
         uid: Brando.Utils.generate_uid(),
@@ -274,12 +273,63 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
         %{"vars" => [%{"type" => "image", "key" => "face", "label" => "Face", "image_id" => image.id}]}
       end
 
-    child = Map.put(block(c, mod, c.first, c.second), "table_rows", rows)
+    Map.put(block(c, mod, c.first, c.second), "table_rows", rows)
+  end
+
+  defp containers(c, child) do
     save_block(c, %{"uid" => Brando.Utils.generate_uid(), "type" => "container", "children" => [child]})
     save_block(c, %{"uid" => Brando.Utils.generate_uid(), "type" => "container", "children" => []})
     roots = entry(c.article).entry_blocks
     {[source], [destination]} = Enum.split_with(roots, &(&1.block.children != []))
     [saved] = source.block.children
+    {roots, source.block.uid, destination.block.uid, saved}
+  end
+
+  defp capture_view(view, forms \\ %{}) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    %{assigns: field} = Enum.find(components, &(&1.module == BlockField))
+    capture_blocks(field, field.entry_blocks, field.block_ops, forms)
+  end
+
+  @tag state: :trashed
+  test "reordering table rows after a move keeps the saved image of each row on recovery", c do
+    {_roots, source, destination, saved} = containers(c, table_child(c))
+    {view, _} = live_form(c.conn, "/admin/articles/update/#{c.article.id}", "article_form")
+    selector = "#child_block_form-#{saved.uid}"
+    await_selector(view, selector)
+
+    path = ~w(child_block table_rows 0 vars 0 image_id)
+    posted = view |> render() |> form_params(selector) |> put_in(path, to_string(c.picked.id))
+    view |> element(selector) |> render_change(Map.put(posted, "_target", path))
+
+    view
+    |> with_target(cid_of(view, "#block-field-blocks"))
+    |> render_hook("outline_reposition", %{
+      "uid" => saved.uid,
+      "old" => 0,
+      "new" => 0,
+      "from" => %{"parentUid" => source},
+      "to" => %{"parentUid" => destination}
+    })
+
+    await_selector(view, ~s(#child-#{saved.uid}[data-parent_uid="#{destination}"]))
+    posted = view |> render() |> form_params(selector)
+    assert get_in(posted, path) == to_string(c.picked.id)
+    sort = ~w(child_block sort_table_row_ids)
+    view |> element(selector) |> render_change(posted |> put_in(sort, ["1", "0"]) |> Map.put("_target", sort))
+    edited = view |> render() |> form_params(selector)
+    copied = capture_view(view, %{saved.uid => edited["child_block"]})
+    kill_live(view)
+
+    view = restore(c, %{}, %{"blocks" => copied})
+    assert has_element?(view, @notice, "Table row 2")
+    [child] = Enum.flat_map(validate_and_save(view, c.article).entry_blocks, & &1.block.children)
+    assert Enum.map(child.table_rows, &hd(&1.vars).image_id) == [c.second.id, c.first.id]
+  end
+
+  @tag state: :trashed
+  test "a child moved between containers keeps saved ref, variable and reordered table images", c do
+    {roots, _, destination, saved} = containers(c, table_child(c))
 
     moved =
       saved
@@ -291,18 +341,64 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       |> update_in(["table_rows"], &Enum.reverse/1)
       |> put_in(["table_rows", Access.all(), "vars", Access.at(0), "image_id"], c.picked.id)
 
-    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination.block.uid, saved.uid, 0, moved})
+    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination, saved.uid, 0, moved})
     copied = capture_blocks(c, roots, ops)
     view = restore(c, %{}, %{"blocks" => copied})
     assert has_element?(view, @notice, "Table row 1")
+
+    # A later capture can come from the replayed block state alone.
+    [recaptured] = Enum.flat_map(capture_view(view), & &1["block"]["children"])
+    expected = Enum.map(Enum.reverse(saved.table_rows), & &1.sync_uid)
+    assert Enum.map(recaptured["table_rows"], & &1["sync_uid"]) == expected
+
     saved_roots = validate_and_save(view, c.article).entry_blocks
     [child] = Enum.flat_map(saved_roots, & &1.block.children)
     assert child.uid == saved.uid
+    assert Enum.map(child.table_rows, & &1.sync_uid) == expected
     assert {hd(child.refs).image_id, hd(child.vars).image_id} == {c.first.id, c.second.id}
     assert Enum.map(child.table_rows, &hd(&1.vars).image_id) == [c.second.id, c.first.id]
   end
 
-  defp capture_blocks(c, roots, ops) do
+  @tag state: :deleted
+  test "a moved gallery ref skips its deleted gallery when the copy holds just its id", c do
+    mod =
+      Fixtures.module!(c.current_user, "Album", "{% ref refs.collection %}",
+        refs: [Fixtures.ref("collection", %{type: "gallery", data: %{}})]
+      )
+
+    child =
+      BlockField.build_block(mod.id, c.current_user.id, nil, Article.Blocks, :module)
+      |> Params.snapshot()
+      |> put_in(["refs", Access.at(0), "gallery"], %{
+        "config_target" => "default",
+        "gallery_objects" => [%{"image_id" => c.first.id}]
+      })
+
+    {roots, _, destination, saved} = containers(c, child)
+    gallery = hd(saved.refs).gallery
+
+    moved =
+      saved
+      |> Ecto.Changeset.change()
+      |> BlockField.moved_child_changeset(c.current_user.id)
+      |> Ops.block_diff_params()
+
+    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination, saved.uid, 0, moved})
+    copied = capture_blocks(c, roots, ops)
+    [copy] = Enum.flat_map(copied, & &1["block"]["children"])
+    [ref] = copy["refs"]
+    assert ref["gallery_id"] == gallery.id
+    refute ref["gallery"]
+
+    view = restore(%{c | picked: gallery}, %{}, %{"blocks" => copied})
+    [recaptured] = Enum.flat_map(capture_view(view), & &1["block"]["children"])
+    assert hd(recaptured["refs"])["gallery_id"] == nil
+    assert has_element?(view, @notice, "Collection")
+    [child] = Enum.flat_map(validate_and_save(view, c.article).entry_blocks, & &1.block.children)
+    assert hd(child.refs).gallery_id == nil
+  end
+
+  defp capture_blocks(c, roots, ops, forms \\ %{}) do
     socket =
       Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, %{
         block_module: Article.Blocks,
@@ -313,7 +409,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       })
 
     target = %Phoenix.LiveComponent.CID{cid: 1}
-    BlockField.update(%{event: "capture_draft", capture_id: "copy", reply_to: target, forms: %{}}, socket)
+    BlockField.update(%{event: "capture_draft", capture_id: "copy", reply_to: target, forms: forms}, socket)
     assert_received {:phoenix, :send_update, {^target, %{event: "draft_part", data: blocks}}}
     blocks
   end

@@ -1,5 +1,6 @@
 defmodule Brando.Drafts.Restore do
   @moduledoc "Preflights recovery copies and builds editor changesets without writing content."
+  alias Brando.Content.BlockIdentity
   alias Brando.Drafts.Media
   alias Brando.Drafts.Modules
   alias Ecto.Changeset
@@ -163,11 +164,18 @@ defmodule Brando.Drafts.Restore do
 
     join_schema = schema.__schema__(:association, assoc).queryable
     existing = Map.get(entry, assoc) || []
+    identities = BlockIdentity.index(existing)
 
     rows =
       block_rows
       |> Enum.reject(&(Modules.kept?(&1) and is_nil(saved_row(existing, &1))))
-      |> Enum.map(&block_row_changeset(&1, existing, join_schema, user))
+      |> Enum.map(fn row ->
+        # The editor snapshots the cast before replaying it. A moved child
+        # needs its original row identities in that snapshot.
+        row
+        |> block_row_changeset(existing, join_schema, user)
+        |> BlockIdentity.keep_entry_block(identities)
+      end)
 
     Changeset.put_assoc(changeset, assoc, rows)
   end
