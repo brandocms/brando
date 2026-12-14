@@ -326,8 +326,12 @@ says what it leaves for **Resolve blocks** instead:
 - everything, with the box disabled, when the values are in more than 1,000
   entries or 3,000 blocks. Editors' saves wait while the apply drops values.
 
-The apply counts drops separately from renames, even when it does both
-in the same transaction.
+The apply counts drops separately from renames. When it does both, editors'
+saves wait for both operations in the same transaction. In a test with
+1,000 pages and 3,000 blocks for each operation, the lock lasted about
+11 to 13 seconds. Another run hit the default 15-second connection timeout.
+If both operations are near their limits, apply the module trees separately
+or leave the box unticked and use **Resolve blocks** afterwards.
 
 The apply drops what the dialog showed, read again when it runs: when the
 refs and vars it would drop values of changed in between, it applies nothing
