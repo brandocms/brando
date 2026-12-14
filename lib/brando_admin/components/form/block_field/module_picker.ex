@@ -216,25 +216,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
     """
   end
 
-  def update(%{event: :refresh_modules}, socket) do
-    {:ok, assign_modules(socket)}
-  end
+  def update(%{event: :refresh_modules}, %{assigns: %{show: false}} = socket), do: {:ok, socket}
+  def update(%{event: :refresh_modules}, socket), do: {:ok, assign_modules(socket)}
 
-  def update(
-        %{event: :show_module_picker, sequence: sequence, parent_ref: parent_ref, module_set: module_set, type: type} =
-          assigns,
-        socket
-      ) do
+  def update(%{event: :show_module_picker} = assigns, socket) do
     socket
     |> assign(
       show: true,
-      sequence: sequence,
-      parent_ref: parent_ref,
-      type: type,
-      module_set: module_set
+      sequence: assigns.sequence,
+      parent_ref: assigns.parent_ref,
+      type: assigns.type,
+      module_set: assigns.module_set,
+      filter: assigns.filter,
+      collection: Map.get(assigns, :collection, false)
     )
-    |> assign(:collection, Map.get(assigns, :collection, false))
-    |> maybe_update_modules_by_filter(assigns)
+    |> assign_modules()
     |> then(&{:ok, &1})
   end
 
@@ -242,31 +238,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
     {:ok, assign(socket, assigns)}
   end
 
-  def maybe_update_modules_by_filter(socket, %{collection: true, module_set: module_set}) do
+  defp assign_modules(socket) do
     groups =
-      module_set
-      |> Brando.Content.BlockSlots.modules()
-      |> group_by_namespace()
+      case socket.assigns do
+        %{collection: true, module_set: module_set} ->
+          module_set |> Brando.Content.BlockSlots.modules() |> group_by_namespace()
+
+        %{filter: %{parent_id: nil} = filter} ->
+          root_modules_by_namespace(filter)
+
+        %{filter: filter} ->
+          filter |> list_picker_modules() |> group_by_namespace()
+      end
 
     assign(socket, :modules_by_namespace, groups)
-  end
-
-  def maybe_update_modules_by_filter(socket, %{filter: %{parent_id: nil, namespace: _} = filter}) do
-    assign(socket, :modules_by_namespace, root_modules_by_namespace(filter))
-  end
-
-  def maybe_update_modules_by_filter(socket, %{filter: %{parent_id: parent_id}}) do
-    modules = list_picker_modules(%{parent_id: parent_id})
-
-    modules_by_namespace =
-      modules
-      |> group_by_namespace()
-
-    assign(socket, :modules_by_namespace, modules_by_namespace)
-  end
-
-  def maybe_update_modules_by_filter(socket, _assigns) do
-    socket
   end
 
   @doc """
@@ -281,14 +266,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
   end
 
   defp root_modules_by_namespace(%{namespace: set_title} = filter) when set_title != "all" do
+    # A module save evicts module queries, but leaves a cached set with
+    # the modules it preloaded before the save.
     case Brando.Content.get_module_set(%{
            matches: %{title: set_title, filter_modules: filter},
-           preload: [module_set_modules: [module: :refs]],
-           cache: {:ttl, :infinite}
+           preload: [module_set_modules: [module: :refs]]
          }) do
       {:ok, set} ->
         set.module_set_modules
         |> Enum.map(& &1.module)
+        |> Enum.filter(&match?(%{deleted_at: nil}, &1))
         |> group_by_namespace()
 
       {:error, _} ->
@@ -302,25 +289,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
     |> group_by_namespace()
   end
 
-  def assign_modules(socket) do
-    modules = list_picker_modules(%{})
-
-    modules_by_namespace =
-      modules
-      |> group_by_namespace()
-
-    assign(socket, :modules_by_namespace, modules_by_namespace)
-  end
-
   def handle_event("close_modal", _, socket) do
-    module_set = socket.assigns.module_set
-
-    socket
-    |> assign(:show, false)
-    |> assign(:active_namespace, nil)
-    |> assign(:query, "")
-    |> assign(:filter, %{parent_id: nil, namespace: module_set})
-    |> then(&{:noreply, &1})
+    {:noreply, assign(socket, show: false, active_namespace: nil, query: "")}
   end
 
   # "" is the "Everything" entry — clearing the filter rather than naming a group.
@@ -571,9 +541,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
   The child modules the picker offers for an entry of the multi module
   `parent_id`.
   """
-  def child_modules(parent_id), do: list_picker_modules(%{parent_id: parent_id})
+  def child_modules(parent_id), do: list_picker_modules(%{parent_id: parent_id}, %{cache: {:ttl, :infinite}})
 
-  defp list_picker_modules(filter) do
+  # A remote save can reach the picker before its batched query eviction.
+  # Only the media drop lookup above can reuse a cached child list.
+  defp list_picker_modules(filter, opts \\ %{}) do
     modules =
       case current_site_and_prefix() do
         {site, prefix} ->
@@ -582,14 +554,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
           |> filter_modules(filter)
 
         nil ->
-          {:ok, modules} =
-            Brando.Content.list_modules(%{
-              filter: filter,
-              preload: [:refs],
-              cache: {:ttl, :infinite}
-            })
-
-          modules
+          query = Map.merge(opts, %{filter: Map.delete(filter, :parent_origin), preload: [:refs]})
+          Brando.Content.list_modules!(query)
       end
 
     # Blocks that hold legacy content keep it; nothing new is written with it

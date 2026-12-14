@@ -1,0 +1,1 @@
+- When someone saves a module, the open module picker keeps your search and shows only the modules allowed where you are adding a block.
