@@ -504,12 +504,6 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
       {:ok, applied} ->
         {:noreply, applied(socket, applied, keep_here)}
 
-      {:error, :database_rollback} ->
-        message =
-          gettext("The database interrupted the change and nothing was applied. Review the changes and try again.")
-
-        {:noreply, assign(socket, confirm_error: message, drop?: false)}
-
       {:error, reason} ->
         {:noreply, socket |> assign(confirm_error: error_text(reason), drop?: false) |> replan_drop()}
     end
@@ -708,6 +702,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
         {:error, _reason} -> nil
       end
     end
+  rescue
+    # After a rollback the database may still be unavailable. Hide the
+    # option until the dialog can show a fresh count.
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> nil
   end
 
   # Even when the same keys would be dropped, a concurrent save may have
@@ -834,6 +832,10 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
   defp skipped_text(_reason, count), do: ngettext("1 could not be written", "%{count} could not be written", count)
 
   defp error_text(:forbidden), do: gettext("You do not have permission for this action.")
+
+  defp error_text(:database_rollback),
+    do: gettext("The database interrupted the change and nothing was applied. Review the changes and try again.")
+
   defp error_text(:kept), do: gettext("This apply is already kept.")
   defp error_text(:reverted), do: gettext("This apply is already reverted.")
 

@@ -299,10 +299,8 @@ Some need something first:
 
 Each choice applies to the versions you reviewed. If the files, the local
 edit or another operator’s decision changes the conflict, review it again.
-If the database connection fails and Brando cannot confirm the outcome,
-reload the screen and check the current plan before trying again. A review
-that only keeps local edits or has no changes left to apply leaves the
-previous apply available to revert.
+If you only keep local edits or there are no changes left to apply,
+the previous apply keeps its **Revert** options.
 
 A row that removes a ref or var is ready, and says how many blocks hold a
 value for it: they keep the values after the apply, and the applied module's
@@ -351,8 +349,10 @@ never drops just part of the selection.
 
 The apply checks again under lock. If you ticked the box and the refs or
 vars to drop changed, or the selection now exceeds the limit, nothing is
-applied. Review the updated dialog. The box is unticked so you can still
-apply the renames on their own.
+applied. After a refusal or rollback, review the new block count before
+ticking the box again. If Brando cannot refresh the count, reopen the
+dialog when the database is available. If someone else already applied
+the changes and kept the values, use **Resolve blocks** to remove them.
 
 After the apply, a banner follows the renders until every entry has
 rendered, and names those that failed. It then counts the blocks in the

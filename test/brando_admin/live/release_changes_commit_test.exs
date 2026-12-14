@@ -102,6 +102,33 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
     assert var(c.dropped, "wide").value_boolean
   end
 
+  test "a reviewed drop is refused when someone else applied the definitions without it", c do
+    with_keep = confirm(c)
+
+    socket =
+      with_keep
+      |> click("close_confirm")
+      |> click("toggle_row", %{"uid" => c.local.uid})
+      |> click("open_confirm")
+      |> click("toggle_drop")
+
+    assert socket.assigns.drop?
+    assert socket.assigns.selected == MapSet.new([c.rename.uid, c.drop.uid])
+    other = Factory.insert(:random_user)
+    assert {:ok, %{batch_id: batch_id}} = Release.apply_review([c.rename.uid, c.drop.uid], user: other.id)
+
+    failed = click(socket, "apply")
+    assert failed.assigns.confirm?
+    assert failed.assigns.confirm_error =~ "review it again"
+    refute failed.assigns.drop?
+
+    assert click(with_keep, "apply").assigns.confirm_error =~ "review it again"
+    assert kept_ids(c.local.uid) == []
+    assert Batches.pending().batch_id == batch_id
+    assert var(c.dropped, "wide").value_boolean
+    assert Drops.blocks(batch_id) == 0
+  end
+
   test "Use release refuses a decision another operator kept before the notification arrives", c do
     c.rename |> Changeset.change(code: "<p>here</p>") |> Repo.update!()
     socket = c |> mount() |> click("choose", %{"uid" => c.rename.uid, "choice" => "release"}) |> click("open_confirm")
@@ -134,13 +161,21 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
 
   test "a planning failure before the write can be retried", c do
     socket = confirm(c)
+    assert socket.assigns.drop.blocks == 1
+    block(c.user, c.drop)
     Committed.Repo.query!("ALTER TABLE content_definition_applies RENAME TO unavailable_applies")
     failed = click(socket, "apply")
     Committed.Repo.query!("ALTER TABLE unavailable_applies RENAME TO content_definition_applies")
     assert failed.assigns.confirm_error =~ "nothing was applied"
     refute failed.assigns.drop?
+    refute failed.assigns.drop
+    refute click(failed, "toggle_drop").assigns.drop?
     refute Batches.pending()
-    refute click(failed, "apply").assigns.confirm?
+    reopened = failed |> click("close_confirm") |> click("open_confirm")
+    assert reopened.assigns.drop.blocks == 2
+    refute reopened.assigns.drop?
+    refute click(reopened, "apply").assigns.confirm?
+    assert var(c.dropped, "wide").value_boolean
     assert Batches.pending()
   end
 
@@ -161,6 +196,8 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
 
   test "a checkout timeout in the drop rolls back the whole click and a retry keeps exactly once", c do
     socket = confirm(c)
+    assert socket.assigns.drop.blocks == 1
+    second = block(c.user, c.drop)
     before = history()
     stop_supervised!(Committed.Repo)
     start_supervised!({Committed.Repo, timeout: 750})
@@ -176,15 +213,18 @@ defmodule BrandoAdmin.ReleaseChangesCommitTest do
     assert var(c.moved, "wide")
     refute var(c.moved, "full")
     assert var(c.dropped, "wide")
+    assert var(second, "wide")
     refute_received {:definitions_applied, _}
     refute_received {:definitions_changed, _}
     assert failed.assigns.confirm_error =~ "nothing was applied"
     refute failed.assigns.drop?
+    assert failed.assigns.drop.blocks == 2
 
     Committed.Repo.query!("DROP TRIGGER fail_write ON content_definition_drops")
     retried = failed |> click("toggle_drop") |> click("apply")
     refute retried.assigns.confirm?
     assert_committed(c)
+    refute var(second, "wide")
   end
 
   test "a notification while confirming cannot transfer a choice to a new conflict", c do

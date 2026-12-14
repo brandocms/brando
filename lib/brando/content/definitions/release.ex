@@ -49,7 +49,7 @@ defmodule Brando.Content.Definitions.Release do
   import Kernel, except: [apply: 2]
 
   alias Brando.Authorization.{Boundary, Engine}
-  alias Brando.Content.Definition.{Baselines, Error, Model, Plan, Renames, Value}
+  alias Brando.Content.Definition.{Baselines, Drops, Error, Model, Plan, Renames, Value}
   alias Brando.Content.Definitions
   alias Brando.Content.Definitions.Release.Batches
   alias Brando.Repo
@@ -295,11 +295,13 @@ defmodule Brando.Content.Definitions.Release do
     end
   end
 
-  # Someone else may already have applied every selected change.
-  defp keep_review(%{plan: %{keep: keep}}, _actor, _opts) when map_size(keep) == 0, do: {:ok, nil}
-
+  # Someone else may have applied the definitions without dropping the values.
   defp keep_review(report, actor, opts) do
-    with {:ok, _} <- keep_versions(report, actor, opts), do: {:ok, nil}
+    cond do
+      opts[:drop] -> {:error, Drops.changed_text()}
+      map_size(report.plan.keep) == 0 -> {:ok, nil}
+      true -> with {:ok, _} <- keep_versions(report, actor, opts), do: {:ok, nil}
+    end
   end
 
   # A planning failure precedes the write. Leave errors from COMMIT to the
@@ -346,7 +348,7 @@ defmodule Brando.Content.Definitions.Release do
   def drops(selection, opts) do
     with {:ok, uids} <- selection(selection),
          {:ok, %{} = report} <- opts |> Keyword.merge(select: uids, adopt: false) |> plan() |> on(:off) do
-      drops = Brando.Content.Definition.Drops.plan(report.plan)
+      drops = Drops.plan(report.plan)
       names = names(report.plan.bundle)
 
       {:ok,
@@ -464,7 +466,6 @@ defmodule Brando.Content.Definitions.Release do
       source: :release,
       release: report.version,
       adopt: false,
-      drop: opts[:drop],
       report_rollback: opts[:report_rollback]
     )
   end
