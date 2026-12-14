@@ -165,7 +165,7 @@ defmodule E2EFixtureController do
             %{key: "link", label: "Link", type: :link, value: "/old", link_text: "Old", creator_id: user.id},
             %{key: "title", label: "Title", type: :string, value: "Original", creator_id: user.id},
             %{key: "color", label: "Color", type: :color, value: "#ff0000", creator_id: user.id},
-            %{key: "start", label: "Start", type: :datetime, value: "2026-12-01T10:30:00", creator_id: user.id}
+            %{key: "start", label: "Start", type: :datetime, value: "2026-12-01T10:30:45.250", creator_id: user.id}
           ]
         },
         user

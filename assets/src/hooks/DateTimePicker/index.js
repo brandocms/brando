@@ -58,14 +58,21 @@ export default app => ({
     // Globals also hold datetimes without an offset. Flatpickr reads them
     // in the editor's time zone. Keep the text until that local time changes.
     const keep = this.isGlobal || (this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value))
-    this.keptDate = keep && value ? { value, time: new Date(parseValue(value)).getTime() } : null
+    this.keptDate = keep && value ? { value, time: this.comparisonTime(parseValue(value)) } : null
+  },
+
+  // Globals show only local minutes. Flatpickr drops milliseconds on mount
+  // and seconds when it reads the displayed text on close.
+  comparisonTime(value) {
+    const date = new Date(value)
+    return this.isGlobal ? date.setSeconds(0, 0) : date.getTime()
   },
 
   // Flatpickr formats every value it writes or shows through here: the
   // named input's (`Z`), the visible input's and the calendar's labels
   formatDate(date, format, locale) {
     const kept = this.keptDate
-    if (kept && format === 'Z' && date.getTime() === kept.time) return kept.value
+    if (kept && format === 'Z' && this.comparisonTime(date) === kept.time) return kept.value
     return Flatpickr.formatDate(date, format, locale)
   },
 
