@@ -332,7 +332,7 @@ defmodule Brando.Mixfile do
       {:sitemapper, "~> 0.10.0"},
 
       # images
-      {:image, "~> 0.64"},
+      {:image, "~> 0.64 or ~> 1.2"},
 
       # AWS
       {:ex_aws, "~> 2.7"},

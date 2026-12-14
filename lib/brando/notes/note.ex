@@ -49,9 +49,9 @@ defmodule Brando.Notes.Note do
     |> update_change(:body, &String.trim/1)
     |> update_change(:anchor_label, &trim_label/1)
     |> validate_required([:entry_type, :entry_id, :body])
-    |> validate_length(:body, max: @max_body)
-    |> validate_length(:block_uid, max: 255)
-    |> validate_length(:field_path, max: 255)
+    |> validate_length(:body, max: @max_body, count: :graphemes)
+    |> validate_length(:block_uid, max: 255, count: :graphemes)
+    |> validate_length(:field_path, max: 255, count: :graphemes)
     |> validate_range()
   end
 
@@ -64,7 +64,7 @@ defmodule Brando.Notes.Note do
     |> put_change(:entry_id, thread.entry_id)
     |> put_change(:parent_id, thread.id)
     |> validate_required([:body])
-    |> validate_length(:body, max: @max_body)
+    |> validate_length(:body, max: @max_body, count: :graphemes)
   end
 
   defp trim_label(nil), do: nil

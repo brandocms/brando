@@ -47,6 +47,9 @@ defmodule Brando.ListingViewsTest do
 
       assert changeset.errors[:name]
 
+      name = String.duplicate("a\u030A", 60)
+      assert view!(editor, name).name == name
+
       view!(editor, "Mine")
       assert {:error, changeset} = ListingViews.create_view(editor, Article, :filters, %{"name" => "Mine"})
       assert changeset.errors[:name]
