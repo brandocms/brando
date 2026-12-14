@@ -41,7 +41,18 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
   defp saved(set),
     do: GlobalSet |> Repo.get!(set.id) |> Repo.preload(:vars) |> Map.fetch!(:vars) |> Map.new(&{&1.key, &1})
 
-  defp values(view, vars), do: form(view, "form[phx-submit=submit]", %{"global_set" => %{"vars" => vars}})
+  # The tests address rows in screen order. The form names them by variable id.
+  defp controls(view) do
+    rows = form_params(render(view), "form[phx-submit=submit]")["global_set"]["vars"]
+    Map.new(rows, fn {_id, row} -> {row["_persistent_id"], row} end)
+  end
+
+  defp values(view, vars) do
+    rows = controls(view)
+    params = Map.new(vars, fn {index, fields} -> {rows[index]["id"], fields} end)
+    form(view, "form[phx-submit=submit]", %{"global_set" => %{"vars" => params}})
+  end
+
   defp edit(view, vars), do: view |> values(vars) |> render_change()
   defp save(view, vars \\ %{}), do: view |> values(vars) |> render_submit()
 
@@ -56,7 +67,8 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
 
   # Flatpickr writes the submitted value into a hidden input.
   defp save_datetime(view, value, vars) do
-    view |> values(vars) |> render_submit(%{"global_set" => %{"vars" => %{"4" => %{"value" => value}}}})
+    id = controls(view)["4"]["id"]
+    view |> values(vars) |> render_submit(%{"global_set" => %{"vars" => %{id => %{"value" => value}}}})
   end
 
   test "Flatpickr's milliseconds do not rewrite an untouched datetime", %{a: a, set: set} do
@@ -78,7 +90,7 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
     miss_notifications(b)
     save(a, %{"0" => %{"value" => "Ten"}, "2" => %{"value_boolean" => true}})
     assert saved(set)["hours"].value == "Ten"
-    assert has_element?(b, ~s|[name="global_set[vars][0][value]"][value=Nine]|)
+    assert controls(b)["0"]["value"] == "Nine"
     save(b, %{"1" => %{"value" => "456"}})
 
     assert saved(set)["hours"].value == "Ten"
@@ -102,8 +114,6 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
     assert saved(set)["hours"].value == "Eleven"
     assert saved(set)["phone"].value == "456"
   end
-
-  defp controls(view), do: form_params(render(view), "form[phx-submit=submit]")["global_set"]["vars"]
 
   test "untouched controls refresh and each conflict needs its own choice", %{a: a, b: b, set: set} do
     edit(b, %{
@@ -211,10 +221,10 @@ defmodule BrandoAdmin.GlobalSetConflictsTest do
     edit(b, %{"0" => %{"value" => "Another"}, "1" => %{"value" => "456"}})
     edit(b, %{"0" => %{"value" => "Nine"}})
     save(a, %{"0" => %{"value" => "Ten"}, "1" => %{"value" => "456"}})
-    await_selector(b, ~s|[name="global_set[vars][0][value]"][value=Ten]|)
+    await_selector(b, ~s|.variable.string input[type=text][value=Ten]|)
     refute has_element?(b, ".global-conflict")
     save(a, %{"1" => %{"value" => "789"}})
-    await_selector(b, ~s|[name="global_set[vars][1][value]"][value="789"]|)
+    await_selector(b, ~s|.variable.string input[type=text][value="789"]|)
     save(b)
     assert saved(set)["hours"].value == "Ten"
     assert saved(set)["phone"].value == "789"

@@ -65,18 +65,14 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
       "hero" => %{"image_id" => to_string(image.id)}
     }
 
-    vars =
-      set.vars
-      |> Enum.sort_by(& &1.sequence)
-      |> Enum.with_index()
-      |> Map.new(fn {var, index} -> {to_string(index), Map.put(typed[var.key], "id", to_string(var.id))} end)
+    vars = Map.new(set.vars, fn var -> {to_string(var.id), Map.put(typed[var.key], "id", to_string(var.id))} end)
 
     %{"global_set" => %{"id" => to_string(set.id), "vars" => vars}}
   end
 
   defp input(view, set, key, field) do
-    index = set.vars |> Enum.sort_by(& &1.sequence) |> Enum.find_index(&(&1.key == key))
-    name = "global_set[vars][#{index}][#{field}]"
+    id = Enum.find(set.vars, &(&1.key == key)).id
+    name = "global_set[vars][#{id}][#{field}]"
 
     view
     |> element(form_id(set))
@@ -89,10 +85,10 @@ defmodule BrandoAdmin.GlobalSetRecoveryTest do
   # A date picker's input is the browser's own (`phx-update="ignore"`): its
   # hook takes the value the server renders from the wrapper's `data-value`
   defp picker_value(view, set, key, picker) do
-    index = set.vars |> Enum.sort_by(& &1.sequence) |> Enum.find_index(&(&1.key == key))
+    id = Enum.find(set.vars, &(&1.key == key)).id
 
     view
-    |> element("[id$='_vars_#{index}_value-#{picker}']")
+    |> element("[id$='_vars_#{id}_value-#{picker}']")
     |> render()
     |> Floki.parse_fragment!()
     |> Floki.attribute("data-value")

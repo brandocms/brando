@@ -55,10 +55,13 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
     view
   end
 
+  defp browser_params(set, params) do
+    vars = Map.new(params["vars"], fn {index, row} -> {to_string(row["id"] || "new-#{index}"), row} end)
+    %{"global_set" => Map.merge(params, %{"id" => set.id, "vars" => vars})}
+  end
+
   defp submit_globals(view, set, params) do
-    view
-    |> element("[id^='set-'] form")
-    |> render_submit(%{"global_set" => Map.put(params, "id", set.id)})
+    view |> element("[id^='set-'] form") |> render_submit(browser_params(set, params))
   end
 
   # The set as `params` would change it, as a save built elsewhere would send
@@ -141,7 +144,7 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
       other = open_globals(log_in_user(build_conn(), updater))
       field = %{"id" => var_id(set, "tagline"), "value" => "Mine"}
       params = %{"vars" => %{"0" => field}}
-      view |> form("form[phx-change=validate]") |> render_change(%{"global_set" => params})
+      view |> form("form[phx-change=validate]") |> render_change(browser_params(set, params))
       submit_globals(other, set, put_in(params, ["vars", "0", "value"], "Theirs"))
       await_selector(view, ".global-conflict")
       submit_globals(view, set, params)

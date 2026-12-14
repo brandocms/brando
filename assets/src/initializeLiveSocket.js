@@ -119,7 +119,7 @@ function patchGlobalSet(from, to) {
     if (input.value === (picker.dataset.color || '')) continue
     const variable = picker.closest('.variable')
     const next = to.querySelector(`#${variable.id} ${colorPicker}`)
-    if (!next || next.dataset.color === input.value) continue
+    if (!next || (next.dataset.color || '') === input.value) continue
     next.querySelector('input[type="hidden"]').value = input.value
     next.dataset.color = picker.dataset.color || ''
     keepBase()

@@ -21,6 +21,7 @@ export default app => ({
   mounted() {
     this.locale = this.el.dataset.locale
     this.serverValue = this.el.dataset.value
+    this.isGlobal = !!this.el.closest('form[id^="global-set-form-"]')
     this.initialize()
   },
 
@@ -54,8 +55,10 @@ export default app => ({
   // those wrote it; any other date and time is written in full. A typed field
   // always takes the date and time, which is what it casts.
   keepStoredValue(value) {
-    const keep = this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value)
-    this.keptDate = keep ? { value, time: parseValue(value).getTime() } : null
+    // Globals also hold datetimes without an offset. Flatpickr reads them
+    // in the editor's time zone. Keep the text until that local time changes.
+    const keep = this.isGlobal || (this.el.dataset.keepDate !== undefined && DATE_ONLY.test(value))
+    this.keptDate = keep && value ? { value, time: new Date(parseValue(value)).getTime() } : null
   },
 
   // Flatpickr formats every value it writes or shows through here: the
@@ -86,9 +89,9 @@ export default app => ({
       allowInput: true,
       formatDate: (date, format, locale) => this.formatDate(date, format, locale),
       // On a phone flatpickr hands over to the browser's own picker and
-      // formats the value without `formatDate`; a field that keeps a date
-      // alone keeps flatpickr's calendar there
-      disableMobile: this.el.dataset.keepDate !== undefined
+      // formats the value without `formatDate`. Fields that need to keep
+      // the original text use Flatpickr's calendar there too.
+      disableMobile: this.isGlobal || this.el.dataset.keepDate !== undefined
     }
 
     if (this.locale !== 'en') {

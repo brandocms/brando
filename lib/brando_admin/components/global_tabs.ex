@@ -93,11 +93,11 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       <Input.input type={:hidden} field={f[:key]} />
       <input type="hidden" name="global_set[base]" value={@token} />
 
-      <.inputs_for :let={var} field={f[:vars]}>
+      <.inputs_for :let={var} field={f[:vars]} skip_hidden skip_persistent_id>
         <.live_component
           module={RenderVar}
           id={"set-#{@draft.set.id}-var-#{var.data.id}"}
-          var={var}
+          var={value_form(f, var)}
           render={:all}
           publish
           compact={false}
@@ -115,6 +115,14 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       </div>
     </.form>
     """
+  end
+
+  # Moving the focused variable can flush its debounce in the middle of
+  # a patch. Keep names and DOM ids with the variable, even while it moves.
+  # RenderVar already includes the row's hidden id under that same name.
+  defp value_form(form, var) do
+    id = var.data.id
+    %{var | id: "#{form.id}_vars_#{id}", name: "#{form.name}[vars][#{id}]"}
   end
 
   defp changeset(%{error: %Ecto.Changeset{} = error}, _user), do: error
