@@ -1112,6 +1112,20 @@ defmodule Brando.Content.DefinitionRenamesTest do
     end
   end
 
+  test "the release entry count plans its lookup for the current block IDs", c do
+    ids = Enum.map(blocks(c.identity), & &1.id)
+    lookup = fn -> Blocks.list_entry_ids_for_root_blocks_by_source(%{Page.Blocks => ids}) end
+
+    # After five calls a named statement can switch to a generic plan that
+    # scans the block links again for each page in a large release.
+    for _ <- 1..5, do: lookup.()
+    {entries, [{sql, _}]} = queries_of(lookup)
+    assert entries == %{Page => [c.identity.id]}
+
+    assert %{rows: []} =
+             Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT name FROM pg_prepared_statements WHERE statement = $1", [sql])
+  end
+
   describe "the resolve command after an apply that left the values" do
     setup c do
       held = c.identity |> first_block() |> set!("tagline", "Kept words")

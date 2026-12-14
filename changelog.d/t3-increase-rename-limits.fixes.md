@@ -1,0 +1,1 @@
+- Planning a large module release no longer reuses a slow database plan from earlier block lookups when counting affected entries.
