@@ -10,6 +10,34 @@ defmodule Brando.Drafts.MediaTest do
   alias Brando.Repo
   alias Ecto.Changeset
 
+  defmodule TaggedEntry do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "entries" do
+      field :title, :string
+      many_to_many :tags, Brando.Pages.Page, join_through: "entry_tags", on_replace: :delete
+    end
+  end
+
+  test "a handover passes an invalid many-to-many id list and unrelated edits through to the cast" do
+    entry = %TaggedEntry{tags: []}
+    params = %{"title" => "Edited", "tags" => ["-1"]}
+    relation = %{type: :many_to_many, name: :tags, opts: %{cast: true, module: Page}}
+
+    changeset =
+      entry
+      |> Changeset.cast(params, [:title])
+      |> then(&Brando.Blueprint.Relations.run_cast_relation(relation, &1, nil))
+
+    assert changeset.errors[:tags]
+    assert :tags in BrandoAdmin.Components.Form.RelationRows.fields(TaggedEntry, [])
+    captured = Params.snapshot(changeset) |> Map.take(Map.keys(params))
+    assert captured == params
+    assert Restore.reconcile(captured, entry) == params
+    assert Brando.Drafts.Media.filter(entry, captured) == {params, []}
+  end
+
   setup do
     user = Factory.insert(:random_user)
     page = Factory.insert(:page, creator: user)

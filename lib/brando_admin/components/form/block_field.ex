@@ -666,6 +666,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # whatever the others' replicas have not shown here yet.
     ops = session_ops(socket)
     cache = socket.assigns[:draft_snapshots] || %{}
+    # A moved child's table rows are inserts under the new parent. Keep
+    # their saved sync uids through both casts, just as on save.
+    identities = BlockIdentity.index(socket.assigns.entry_blocks)
     # a revision's working copy: the copy holds the revision's sync uids for
     # what it brings back, as the field does (`load_working_copy`)
     restored = socket.assigns[:restored_blocks] || %{}
@@ -688,9 +691,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
             _ ->
               module = socket.assigns.block_module
               user_id = socket.assigns.current_user.id
-              full = base |> module.changeset(params, user_id, true) |> keep_restored(restored) |> Params.snapshot()
+
+              full =
+                base
+                |> module.changeset(params, user_id, true)
+                |> BlockIdentity.keep_entry_block(identities, restored)
+                |> Params.snapshot()
+
               full = Map.update!(full, "block", &Params.overlay_block(&1, forms))
-              base |> module.changeset(full, user_id, true) |> keep_restored(restored) |> Params.snapshot()
+
+              base
+              |> module.changeset(full, user_id, true)
+              |> BlockIdentity.keep_entry_block(identities, restored)
+              |> Params.snapshot()
           end
 
         {snapshot, Map.put(acc, uid, {key, snapshot})}
@@ -1910,9 +1923,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     missing = Enum.reject(socket.assigns.root_order, &Map.has_key?(socket.assigns.seed_forms, &1))
     update(socket, :seed_forms, &Map.merge(&1, Map.take(shown, missing)))
   end
-
-  defp keep_restored(changeset, restored) when restored == %{}, do: changeset
-  defp keep_restored(changeset, restored), do: BlockIdentity.keep_entry_block(changeset, %{}, restored)
 
   # The copy's children where the copy has them. Its params name every
   # child, but registering them leaves a child the field knows where it is

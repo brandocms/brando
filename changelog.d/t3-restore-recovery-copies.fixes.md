@@ -1,1 +1,1 @@
-- Restoring a recovery copy skips trashed or deleted media in subforms, galleries and blocks, keeps saved selections and lists the affected locations in the recovery panel.
+- Restoring a recovery copy skips trashed or deleted media in subforms, transformers, galleries and blocks, keeps saved selections and lists the affected locations in the recovery panel.

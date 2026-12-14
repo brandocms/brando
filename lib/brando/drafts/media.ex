@@ -7,14 +7,21 @@ defmodule Brando.Drafts.Media do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Block
+  alias Brando.Content.BlockIdentity
+  alias Brando.Content.Ref
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
+  alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
   alias Brando.Repo
   alias Brando.Villain.Blocks.GalleryObjectOverride
 
   @media [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video]
 
-  def filter(entry, params) do
-    selections = selections(entry, params, [])
+  def filter(entry, params, transformers \\ []) do
+    mixed = for {field, [_, _] = pair, _} <- transformers, into: %{}, do: {field, pair}
+    selections = selections(entry, params, [], %{})
     available = available(selections)
 
     # Visit later objects first, so removing one never shifts an earlier
@@ -23,7 +30,8 @@ defmodule Brando.Drafts.Media do
     |> Enum.reject(&MapSet.member?(available, {&1.type, &1.id}))
     |> Enum.reverse()
     |> Enum.reduce({params, []}, fn selection, {params, missing} ->
-      {keep_saved(params, selection), [{selection.path, selection.field} | missing]}
+      location = Enum.map(selection.path, fn {field, index, row} -> {field, row["__copy_position__"] || index, row} end)
+      {keep_saved(params, selection, mixed), [{location, selection.field} | missing]}
     end)
   end
 
@@ -32,27 +40,45 @@ defmodule Brando.Drafts.Media do
     selections
     |> Enum.group_by(& &1.type, & &1.id)
     |> Enum.flat_map(fn {schema, ids} ->
-      from(asset in schema, where: asset.id in ^Enum.uniq(ids) and is_nil(asset.deleted_at), select: asset.id)
+      ids = Enum.uniq(ids)
+
+      from(asset in schema, where: asset.id in ^ids and is_nil(asset.deleted_at), select: asset.id)
+      |> available_objects(schema, ids)
       |> Repo.all()
       |> Enum.map(&{schema, &1})
     end)
     |> MapSet.new()
   end
 
-  defp selections(%schema{} = saved, params, path) do
+  # A gallery variable selects a library gallery by id. Its objects belong
+  # to that gallery, so a missing asset rules out the selection as a whole.
+  defp available_objects(query, Gallery, ids) do
+    unavailable =
+      from object in GalleryObject,
+        left_join: image in assoc(object, :image),
+        left_join: video in assoc(object, :video),
+        where: object.gallery_id in ^ids and (not is_nil(image.deleted_at) or not is_nil(video.deleted_at)),
+        select: object.gallery_id
+
+    from gallery in query, where: gallery.id not in subquery(unavailable)
+  end
+
+  defp available_objects(query, _, _), do: query
+
+  defp selections(%schema{} = saved, params, path, blocks) do
     fields = schema.__schema__(:associations) ++ schema.__schema__(:embeds)
 
     related =
       Enum.flat_map(fields, fn field ->
         relation = schema.__schema__(:association, field) || schema.__schema__(:embed, field)
-        selections(relation, saved, params, path)
+        selections(relation, saved, params, path, blocks)
       end)
 
     video_cover(saved, params, path) ++ related
   end
 
   # A video's custom cover lives in the ref's settings, outside its media associations.
-  defp video_cover(%Brando.Content.Ref{} = saved, %{"data" => %{"type" => "video", "data" => data}}, path)
+  defp video_cover(%Ref{} = saved, %{"data" => %{"type" => "video", "data" => data}}, path)
        when is_map(data) do
     current = get_in(saved, [Access.key(:data), Access.key(:data), Access.key(:cover_image_id)])
 
@@ -68,8 +94,8 @@ defmodule Brando.Drafts.Media do
   defp video_cover(_, _, _), do: []
 
   # The form handles the entry's own media after applying its locked fields.
-  defp selections(%Ecto.Association.BelongsTo{related: type, owner_key: key, field: field}, saved, params, path)
-       when type in @media and path != [] do
+  defp selections(%Ecto.Association.BelongsTo{related: type, owner_key: key, field: field}, saved, params, path, _blocks)
+       when path != [] and (type in @media or (type == Gallery and is_struct(saved, Var))) do
     selection(params[to_string(key)], %{
       type: type,
       current: Map.get(saved, key),
@@ -80,11 +106,15 @@ defmodule Brando.Drafts.Media do
     })
   end
 
-  defp selections(%{related: related, field: field}, saved, params, path) do
-    children(params[to_string(field)], Map.get(saved, field), related, field, path)
+  # A many-to-many selection links existing entries. An invalid selection
+  # comes through as the browser's list of ids.
+  defp selections(%Ecto.Association.ManyToMany{}, _, _, _, _), do: []
+
+  defp selections(%{related: _, field: field} = relation, saved, params, path, blocks) do
+    children(params[to_string(field)], Map.get(saved, field), relation, path, blocks)
   end
 
-  defp selections(_, _, _, _), do: []
+  defp selections(_, _, _, _, _), do: []
 
   defp selection(value, selection) do
     case Ecto.Type.cast(:id, value) do
@@ -93,23 +123,65 @@ defmodule Brando.Drafts.Media do
     end
   end
 
-  defp children(rows, saved, related, field, path) when is_list(rows) do
-    by_id = for row <- List.wrap(saved), id = Map.get(row, :id), into: %{}, do: {to_string(id), row}
+  defp children(rows, saved, %{related: related, field: field}, path, blocks) when is_list(rows) do
+    saved = List.wrap(saved)
+
+    blocks =
+      if path == [] and match?(%{related: Block}, related.__schema__(:association, :block)),
+        do: BlockIdentity.index(saved),
+        else: blocks
+
+    by_id = for row <- saved, id = Map.get(row, :id), into: %{}, do: {to_string(id), row}
+    {key, index} = row_index(related, saved, blocks)
 
     rows
     |> Enum.with_index(1)
-    |> Enum.flat_map(fn {row, index} ->
-      base = by_id[to_string(row["id"])] || struct(related)
-      selections(base, row, path ++ [{field, index, row}])
+    |> Enum.flat_map(fn {row, position} ->
+      base = by_id[to_string(row["id"])] || index[row[key]] || struct(related)
+      selections(base, row, path ++ [{field, position, row}], blocks)
     end)
   end
 
-  defp children(row, saved, related, field, path) when is_map(row) do
+  defp children(row, saved, %{related: related, field: field}, path, blocks) when is_map(row) do
     base = if is_struct(saved, related), do: saved, else: struct(related)
-    selections(base, row, path ++ [{field, nil, row}])
+    selections(base, row, path ++ [{field, nil, row}], blocks)
   end
 
   defp children(_, _, _, _, _), do: []
+
+  # Reparenting a child drops the database ids of its entire subtree.
+  # Match it across this block field, then use each row's identity within
+  # that block, as the editor does (BlockField.Ops.moved_params/2).
+  defp row_index(Block, _, blocks) when map_size(blocks) > 0, do: {"uid", blocks}
+
+  defp row_index(related, saved, blocks) when map_size(blocks) > 0 and related in [Ref, Var, TableRow] do
+    key = %{Ref => :uid, Var => :key, TableRow => :sync_uid}[related]
+    index = for row <- saved, value = Map.get(row, key), into: %{}, do: {value, row}
+    {to_string(key), index}
+  end
+
+  defp row_index(_, _, _), do: {"id", %{}}
+
+  # Dropping a video on a mixed transformer's image clears the image key
+  # and vice versa. If the replacement disappeared, undo both changes.
+  defp keep_saved(params, %{path: [{field, _, _}], saved: %schema{} = saved} = selection, mixed)
+       when is_map_key(mixed, field) do
+    pair = mixed[field]
+
+    if selection.field in pair do
+      keys =
+        for name <- pair,
+            key = schema.__schema__(:association, name).owner_key,
+            into: %{},
+            do: {to_string(key), Map.get(saved, key)}
+
+      update_in(params, access(selection.path), &Map.merge(&1, keys))
+    else
+      keep_saved(params, selection)
+    end
+  end
+
+  defp keep_saved(params, selection, _mixed), do: keep_saved(params, selection)
 
   # An object can switch between an image and a video. Keep both saved
   # keys together. A deleted image may have taken its object with it.

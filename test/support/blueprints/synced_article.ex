@@ -379,6 +379,21 @@ defmodule Brando.SyncTest.Article do
       end
     end
 
+    form :mixed_items do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+
+          inputs_for :items do
+            cardinality :many
+            style {:transformer, [:cover, :clip]}
+            input :label, :text
+          end
+        end
+      end
+    end
+
     # The input in a transformer's rows and in a custom subform component's
     # (EntriesInputSubformRowsTest)
     form :transformer_item_entries do

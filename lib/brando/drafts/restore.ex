@@ -17,7 +17,10 @@ defmodule Brando.Drafts.Restore do
     with :ok <- format(draft),
          :ok <- schema_version(draft, schema) do
       {blocks, issues} =
-        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{}, keep_saved: opts[:keep_saved])
+        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{},
+          keep_saved: opts[:keep_saved],
+          copy_positions: source == :recovery_copy
+        )
 
       conflict? = draft.base_fingerprint != Brando.Drafts.fingerprint(entry)
 
@@ -30,7 +33,7 @@ defmodule Brando.Drafts.Restore do
 
         true ->
           params = Map.merge(draft.payload["main"], draft.payload["transformers"] || %{})
-          {params, blocks, unavailable} = check_media(source, entry, params, blocks)
+          {params, blocks, unavailable} = check_media(source, entry, params, blocks, draft)
           {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues, unavailable}
       end
     end
@@ -38,11 +41,14 @@ defmodule Brando.Drafts.Restore do
     _ -> {:error, "This recovery copy could not be applied. Its contents are still available below."}
   end
 
-  defp check_media(:version, _entry, params, blocks), do: {params, blocks, []}
+  defp check_media(:version, _entry, params, blocks, _draft), do: {params, blocks, []}
 
-  defp check_media(:recovery_copy, entry, params, blocks) do
+  defp check_media(:recovery_copy, %schema{} = entry, params, blocks, draft) do
+    name = Map.get(draft, :form_name, "default")
+    form = Enum.find(schema.__forms__(), &(to_string(&1.name) == name))
+    transformers = if form, do: form.transformers, else: []
     fields = Map.new(blocks, fn {field, rows} -> {"entry_#{field}", rows} end)
-    {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields))
+    {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields), transformers)
     blocks = Map.new(blocks, fn {field, _rows} -> {field, filtered["entry_#{field}"]} end)
     {Map.drop(filtered, Map.keys(fields)), blocks, unavailable}
   end
@@ -235,7 +241,7 @@ defmodule Brando.Drafts.Restore do
       value =
         cond do
           field in associations ->
-            reconcile_relation(value, Map.get(base, field), schema.__schema__(:association, field).queryable, opts)
+            reconcile_relation(value, Map.get(base, field), schema.__schema__(:association, field), opts)
 
           field in embeds ->
             value
@@ -251,7 +257,10 @@ defmodule Brando.Drafts.Restore do
     end)
   end
 
-  defp reconcile_relation(rows, current, schema, opts) when is_list(rows) do
+  # Unresolved ids retained by Params.preserve_invalid/2 are still ids.
+  defp reconcile_relation(ids, _current, %Ecto.Association.ManyToMany{}, _opts), do: ids
+
+  defp reconcile_relation(rows, current, %{queryable: schema}, opts) when is_list(rows) do
     current = if is_list(current), do: current, else: []
 
     Enum.flat_map(rows, fn params ->
@@ -264,7 +273,7 @@ defmodule Brando.Drafts.Restore do
     end)
   end
 
-  defp reconcile_relation(params, current, schema, opts) when is_map(params) do
+  defp reconcile_relation(params, current, %{queryable: schema}, opts) when is_map(params) do
     base = if is_struct(current, schema), do: current, else: struct(schema)
     reconcile(params, base, opts)
   end

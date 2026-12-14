@@ -9000,7 +9000,7 @@ defmodule BrandoAdmin.Components.Form do
       socket
     else
       handed = Map.merge(Map.take(main, uncast ++ relations), Map.take(handed_transformers, transformers))
-      {handed, unavailable} = Brando.Drafts.Media.filter(entry, handed)
+      {handed, unavailable} = Brando.Drafts.Media.filter(entry, handed, socket.assigns.form_blueprint.transformers)
       params = own |> Map.merge(handed) |> Map.drop(["id", "creator_id", "deleted_at"])
 
       form =

@@ -11,6 +11,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleItem
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   @form "#article_form_form"
   @notice "[data-testid=draft-unavailable-assets] li"
@@ -42,6 +43,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     payload = %{
       "main" => Map.put(main, "title", "Recovered"),
       "blocks" => blocks,
+      "transformers" => Map.get(c, :transformers, %{}),
       "modules" => Drafts.Modules.manifest(blocks)
     }
 
@@ -174,6 +176,146 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       assert {hd(existing.refs).image_id, hd(existing.vars).image_id} == {c.first.id, c.second.id}
       assert {hd(added.refs).image_id, hd(added.vars).image_id} == {nil, nil}
     end
+  end
+
+  @tag state: :trashed
+  test "a mixed transformer keeps the saved asset when a replacement of the other kind disappears", c do
+    video = Factory.insert(:video)
+    replacement = Factory.insert(:video, remote_id: "replacement")
+    photo = Repo.insert!(%ArticleItem{article_id: c.article.id, sequence: 0, cover_id: c.first.id})
+    film = Repo.insert!(%ArticleItem{article_id: c.article.id, sequence: 1, clip_id: video.id})
+
+    items = [
+      %{"id" => photo.id, "label" => "Photo", "clip_id" => replacement.id, "cover_id" => nil},
+      %{"id" => film.id, "label" => "Film", "clip_id" => nil, "cover_id" => c.picked.id}
+    ]
+
+    make_unavailable(replacement, :deleted)
+    view = restore(Map.put(c, :transformers, %{"items" => items}), %{}, %{}, :mixed_items)
+    assert has_element?(view, @notice, "Items 1 › Clip")
+    assert has_element?(view, @notice, "Items 2 › Cover")
+    [first, second] = validate_and_save(view, c.article).items
+    assert {first.label, first.cover_id, first.clip_id} == {"Photo", c.first.id, nil}
+    assert {second.label, second.cover_id, second.clip_id} == {"Film", nil, video.id}
+  end
+
+  @tag state: :trashed
+  test "a gallery variable selected by id keeps its saved value without editing the picked gallery", c do
+    mod =
+      Fixtures.module!(c.current_user, "Album", "{{ album }}",
+        vars: [%{type: "gallery", key: "album", label: "Pictures", placement: "content"}]
+      )
+
+    previous = Repo.insert!(%Gallery{config_target: "default"})
+    selected = Repo.insert!(%Gallery{config_target: "default"})
+
+    objects =
+      for {image, index} <- Enum.with_index([c.first, c.picked, c.second]) do
+        Repo.insert!(%GalleryObject{gallery_id: selected.id, sequence: index, image_id: image.id})
+      end
+
+    build = fn gallery ->
+      BlockField.build_block(mod.id, c.current_user.id, nil, Article.Blocks, :module)
+      |> Params.snapshot()
+      |> put_in(["vars", Access.at(0), "gallery_id"], gallery.id)
+    end
+
+    save_block(c, build.(previous))
+    [row] = entry(c.article).entry_blocks
+
+    copied =
+      Params.snapshot(row)
+      |> update_in(["block", "vars", Access.at(0)], &(&1 |> Map.delete("gallery") |> Map.put("gallery_id", selected.id)))
+
+    view = restore(c, %{}, %{"blocks" => [copied, %{"block" => build.(selected)}]})
+    assert has_element?(view, @notice, "Block 1 › Album › Pictures")
+    assert has_element?(view, @notice, "Block 2 › Album › Pictures")
+    {[saved], [added]} = Enum.split_with(validate_and_save(view, c.article).entry_blocks, &(&1.id == row.id))
+    assert hd(saved.block.vars).gallery_id == previous.id
+    assert hd(added.block.vars).gallery_id == nil
+    assert Enum.map(Repo.preload(selected, :gallery_objects).gallery_objects, & &1.id) == Enum.map(objects, & &1.id)
+  end
+
+  @tag state: :deleted
+  test "a skipped module does not renumber the following block in a missing media notice", c do
+    mod =
+      Fixtures.module!(c.current_user, "Showcase", "{% ref refs.hero %}{{ inset }}",
+        refs: [Fixtures.ref("hero", %{type: "picture", data: %{}})],
+        vars: [%{type: "image", key: "inset", label: "Inset", placement: "content"}]
+      )
+
+    incompatible = Map.put(block(c, mod, c.first, c.second), "module_id", -1)
+    later = block(c, mod, c.picked, c.second)
+    view = restore(c, %{}, %{"blocks" => [%{"block" => incompatible}, %{"block" => later}]})
+    assert has_element?(view, @notice, "Block 2 › Showcase › Hero")
+    [saved] = validate_and_save(view, c.article).entry_blocks
+    assert saved.block.uid == later["uid"]
+    assert hd(saved.block.refs).image_id == nil
+  end
+
+  @tag state: :trashed
+  test "a child moved between containers keeps saved ref, variable and reordered table images", c do
+    template =
+      Repo.insert!(%Brando.Content.TableTemplate{
+        uid: Brando.Utils.generate_uid(),
+        name: "Portraits",
+        vars: [%Brando.Content.Var{type: :image, key: "face", label: %{"en" => "Face"}, sequence: 0}]
+      })
+
+    mod =
+      Fixtures.module!(c.current_user, "Showcase", "{% ref refs.hero %}{{ inset }}",
+        refs: [Fixtures.ref("hero", %{type: "picture", data: %{}})],
+        vars: [%{type: "image", key: "inset", label: "Inset", placement: "content"}],
+        table_template_id: template.id
+      )
+
+    rows =
+      for image <- [c.first, c.second] do
+        %{"vars" => [%{"type" => "image", "key" => "face", "label" => "Face", "image_id" => image.id}]}
+      end
+
+    child = Map.put(block(c, mod, c.first, c.second), "table_rows", rows)
+    save_block(c, %{"uid" => Brando.Utils.generate_uid(), "type" => "container", "children" => [child]})
+    save_block(c, %{"uid" => Brando.Utils.generate_uid(), "type" => "container", "children" => []})
+    roots = entry(c.article).entry_blocks
+    {[source], [destination]} = Enum.split_with(roots, &(&1.block.children != []))
+    [saved] = source.block.children
+
+    moved =
+      saved
+      |> Ecto.Changeset.change()
+      |> BlockField.moved_child_changeset(c.current_user.id)
+      |> Ops.block_diff_params()
+      |> put_in(["refs", Access.at(0), "image_id"], c.picked.id)
+      |> put_in(["vars", Access.at(0), "image_id"], c.picked.id)
+      |> update_in(["table_rows"], &Enum.reverse/1)
+      |> put_in(["table_rows", Access.all(), "vars", Access.at(0), "image_id"], c.picked.id)
+
+    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination.block.uid, saved.uid, 0, moved})
+    copied = capture_blocks(c, roots, ops)
+    view = restore(c, %{}, %{"blocks" => copied})
+    assert has_element?(view, @notice, "Table row 1")
+    saved_roots = validate_and_save(view, c.article).entry_blocks
+    [child] = Enum.flat_map(saved_roots, & &1.block.children)
+    assert child.uid == saved.uid
+    assert {hd(child.refs).image_id, hd(child.vars).image_id} == {c.first.id, c.second.id}
+    assert Enum.map(child.table_rows, &hd(&1.vars).image_id) == [c.second.id, c.first.id]
+  end
+
+  defp capture_blocks(c, roots, ops) do
+    socket =
+      Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, %{
+        block_module: Article.Blocks,
+        block_field: "blocks",
+        current_user: c.current_user,
+        entry_blocks: roots,
+        block_ops: ops
+      })
+
+    target = %Phoenix.LiveComponent.CID{cid: 1}
+    BlockField.update(%{event: "capture_draft", capture_id: "copy", reply_to: target, forms: %{}}, socket)
+    assert_received {:phoenix, :send_update, {^target, %{event: "draft_part", data: blocks}}}
+    blocks
   end
 
   @tag state: :trashed

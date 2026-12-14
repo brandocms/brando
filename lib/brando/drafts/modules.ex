@@ -40,10 +40,10 @@ defmodule Brando.Drafts.Modules do
   def kept?(params), do: is_map(params) and Map.get(params, "__kept__") == true
 
   defp check_blocks(blocks, captured, opts) do
-    Enum.reduce(blocks, {[], []}, &check_block(&1, &2, captured, opts))
+    blocks |> Enum.with_index(1) |> Enum.reduce({[], []}, &check_block(&1, &2, captured, opts))
   end
 
-  defp check_block(entry_block, {safe, issues}, captured, opts) do
+  defp check_block({entry_block, index}, {safe, issues}, captured, opts) do
     block = entry_block["block"] || entry_block
     current = if block["module_id"], do: fetch(block)
     old = Map.get(captured, key(block))
@@ -52,7 +52,11 @@ defmodule Brando.Drafts.Modules do
     if reasons == [] do
       {children, child_issues} = check_blocks(block["children"] || [], captured, opts)
       adapted = block |> Map.put("children", children) |> add_defaults(current)
-      {safe ++ [put_adapted(entry_block, adapted)], issues ++ child_issues}
+      row = put_adapted(entry_block, adapted)
+      # Only notices use the original position. The changeset must see
+      # the filtered order, with incompatible siblings removed.
+      row = if opts[:copy_positions], do: Map.put(row, "__copy_position__", index), else: row
+      {safe ++ [row], issues ++ child_issues}
     else
       issue = %{uid: block["uid"], module_id: block["module_id"], reasons: reasons, content: entry_block}
       safe = if opts[:keep_saved], do: safe ++ [kept(entry_block, block)], else: safe
