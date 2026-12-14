@@ -113,12 +113,20 @@ test.describe('Media in entry recovery copies', () => {
     // meta image goes into the copy, the Meta drawer shows it after the
     // restore, and it is saved from it (the rest of the media rules are in
     // draft_media_recovery_test.exs and meta_drawer_recovery_test.exs).
+    const closeMetaDrawer = async () => {
+      const drawer = page.locator('#page_form-meta-drawer')
+      // The restored image is already in the DOM before the drawer takes focus.
+      // Escape only reaches the drawer when focus is inside it.
+      await expect(drawer.locator(':focus')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeHidden()
+    }
     await page.locator('button.form-tool-meta').click()
     const metaImage = page.locator('#page_meta_image-media')
     await metaImage.locator('input[type="file"]').setInputFiles('./fixtures/image2.jpg')
     await expect(metaImage).toHaveAttribute('data-asset-id', /\d+/, { timeout: 30000 })
     const metaImageId = Number(await metaImage.getAttribute('data-asset-id'))
-    await page.keyboard.press('Escape')
+    await closeMetaDrawer()
     await page.locator('#page_title').fill('An actual unsaved edit')
     await waitForCopy(page, 'page', id, copy => copy.main.title === 'An actual unsaved edit' && Number(copy.main.meta_image_id) === metaImageId)
     await page.reload()
@@ -131,7 +139,7 @@ test.describe('Media in entry recovery copies', () => {
     await page.locator('button.form-tool-meta').click()
     await expect(metaImage).toHaveAttribute('data-asset-id', String(metaImageId))
     await expect(metaImage.locator('input[name="page[meta_image_id]"]')).toHaveValue(String(metaImageId))
-    await page.keyboard.press('Escape')
+    await closeMetaDrawer()
     await savePage(page, 'An actual unsaved edit')
     await expect(page.getByTestId('draft-notice')).toHaveCount(0)
     expect((await mediaState(page, 'page', id)).entry.meta_image_id).toBe(metaImageId)
