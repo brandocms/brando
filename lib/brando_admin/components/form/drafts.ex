@@ -713,19 +713,21 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   @doc """
-  The fields a restored copy pointed at an image, file or video that is in
-  the trash or gone (`put_restored_assets` in the form), by their labels:
-  the recovery panel stays open and names them.
+  Keep the recovery panel open and name each skipped selection, including
+  those inside rows, galleries and blocks (`Brando.Drafts.Media`).
   """
   def unavailable_assets(socket, []), do: socket
 
   def unavailable_assets(%{assigns: %{draft: %{} = draft} = assigns} = socket, fields) do
     labels = Brando.Translations.Labels.field_labels(assigns.schema, assigns.form_blueprint)
-    unavailable = for field <- Enum.sort(fields), do: {field, asset_label(labels, field)}
+    unavailable = Enum.map(fields, &asset_location(labels, &1))
     put_draft(socket, %{draft | unavailable: unavailable, open?: true})
   end
 
   def unavailable_assets(socket, _fields), do: socket
+
+  defp asset_location(labels, {path, field}), do: DraftPreview.media_location(path, field, labels)
+  defp asset_location(labels, field), do: {field, asset_label(labels, field)}
 
   defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(field)
 
@@ -761,7 +763,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       # stay listed in the panel; only the notice goes quiet.
       Enum.each(draft.candidates, &Drafts.dismiss(draft.identity, &1.id))
 
-      result = Restore.prepare(original, entry, socket.assigns.schema, socket.assigns.current_user, opts)
+      result = Restore.prepare_copy(original, entry, socket.assigns.schema, socket.assigns.current_user, opts)
 
       state = %{
         draft
@@ -773,7 +775,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       }
 
       case result do
-        {:ok, cs, issues} ->
+        {:ok, cs, issues, unavailable} ->
           {:ok,
            socket
            |> assign(:entry, entry)
@@ -785,7 +787,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
                base_fingerprint: Drafts.fingerprint(entry),
                error: nil,
                issues: issues
-           }), cs}
+           }), cs, unavailable}
 
         {:review, reason, issues} ->
           {:error, put_draft(socket, %{state | error: review_message(reason), issues: issues, compatible?: true})}

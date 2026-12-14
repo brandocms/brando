@@ -138,6 +138,15 @@ and **Restore compatible content** loads the rest. **Continue without
 restoring** dismisses the prompt; the copies stay reachable through **Recovery
 copies** until they expire. A successful Save resolves the matching copies.
 
+If an image, file, video or gallery selected in the copy is in the trash or
+has been deleted, the recovery panel lists where it was used. Each affected
+field keeps its saved value, even if you moved its row or block, or reordered
+the table rows in a moved block. New rows and blocks stay in the form with
+that field empty. Gallery items with no media left are omitted. A variable
+that selects a library gallery keeps its saved selection if the new gallery
+contains unavailable media. The gallery itself stays unchanged. Positions in
+the notice refer to the order in the recovery copy.
+
 ### One tab per user
 
 An editor edits an entry in one of their browser tabs at a time. A second tab

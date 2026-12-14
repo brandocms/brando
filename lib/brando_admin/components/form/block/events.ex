@@ -3,6 +3,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, send_update: 2]
   import Phoenix.Component
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
+  alias Brando.Content.BlockIdentity
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
@@ -882,6 +883,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     updated_changeset =
       block_for_changeset
       |> Brando.Content.Block.block_changeset(params, current_user_id)
+      # A moved child's rows are inserts. Each may keep one sync uid from
+      # the rows this child showed before the sort.
+      |> BlockIdentity.keep(%{uid => applied_block})
       |> Map.put(:action, :validate)
 
     force_render? = Block.should_force_live_preview_update?(changeset, updated_changeset, socket.assigns.belongs_to)

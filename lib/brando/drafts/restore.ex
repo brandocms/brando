@@ -1,13 +1,27 @@
 defmodule Brando.Drafts.Restore do
   @moduledoc "Preflights recovery copies and builds editor changesets without writing content."
+  alias Brando.Content.BlockIdentity
+  alias Brando.Drafts.Media
   alias Brando.Drafts.Modules
   alias Ecto.Changeset
 
   def prepare(draft, entry, schema, user, opts \\ []) do
+    with {:ok, changeset, issues, _} <- preflight(draft, entry, schema, user, opts, :version),
+         do: {:ok, changeset, issues}
+  end
+
+  @doc "Also checks the media in a recovery copy, returning the affected locations."
+  def prepare_copy(draft, entry, schema, user, opts),
+    do: preflight(draft, entry, schema, user, opts, :recovery_copy)
+
+  defp preflight(draft, entry, schema, user, opts, source) do
     with :ok <- format(draft),
          :ok <- schema_version(draft, schema) do
       {blocks, issues} =
-        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{}, keep_saved: opts[:keep_saved])
+        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{},
+          keep_saved: opts[:keep_saved],
+          copy_positions: source == :recovery_copy
+        )
 
       conflict? = draft.base_fingerprint != Brando.Drafts.fingerprint(entry)
 
@@ -19,16 +33,28 @@ defmodule Brando.Drafts.Restore do
           {:review, :modules_changed, issues}
 
         true ->
-          {:ok, build_changeset(draft, entry, schema, user, blocks, opts), issues}
+          params = Map.merge(draft.payload["main"], draft.payload["transformers"] || %{})
+          {params, blocks, unavailable} = check_media(source, entry, params, blocks, draft)
+          {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues, unavailable}
       end
     end
   rescue
     _ -> {:error, "This recovery copy could not be applied. Its contents are still available below."}
   end
 
-  defp build_changeset(draft, entry, schema, user, blocks, opts) do
-    params = draft.payload["main"] || %{}
-    params = Map.merge(params, draft.payload["transformers"] || %{})
+  defp check_media(:version, _entry, params, blocks, _draft), do: {params, blocks, []}
+
+  defp check_media(:recovery_copy, %schema{} = entry, params, blocks, draft) do
+    name = Map.get(draft, :form_name, "default")
+    form = Enum.find(schema.__forms__(), &(to_string(&1.name) == name))
+    transformers = if form, do: form.transformers, else: []
+    fields = Map.new(blocks, fn {field, rows} -> {"entry_#{field}", rows} end)
+    {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields), transformers)
+    blocks = Map.new(blocks, fn {field, _rows} -> {field, filtered["entry_#{field}"]} end)
+    {Map.drop(filtered, Map.keys(fields)), blocks, unavailable}
+  end
+
+  defp build_changeset(params, entry, schema, user, blocks, opts) do
     params = reconcile(params, entry) |> Map.drop(["id", "creator_id", "deleted_at"])
     changeset = schema.changeset(entry, params, user)
 
@@ -138,11 +164,18 @@ defmodule Brando.Drafts.Restore do
 
     join_schema = schema.__schema__(:association, assoc).queryable
     existing = Map.get(entry, assoc) || []
+    identities = BlockIdentity.index(existing)
 
     rows =
       block_rows
       |> Enum.reject(&(Modules.kept?(&1) and is_nil(saved_row(existing, &1))))
-      |> Enum.map(&block_row_changeset(&1, existing, join_schema, user))
+      |> Enum.map(fn row ->
+        # The editor snapshots the cast before replaying it. A moved child
+        # needs its original row identities in that snapshot.
+        row
+        |> block_row_changeset(existing, join_schema, user)
+        |> BlockIdentity.keep_entry_block(identities)
+      end)
 
     Changeset.put_assoc(changeset, assoc, rows)
   end
@@ -216,7 +249,7 @@ defmodule Brando.Drafts.Restore do
       value =
         cond do
           field in associations ->
-            reconcile_relation(value, Map.get(base, field), schema.__schema__(:association, field).queryable, opts)
+            reconcile_relation(value, Map.get(base, field), schema.__schema__(:association, field), opts)
 
           field in embeds ->
             value
@@ -232,7 +265,10 @@ defmodule Brando.Drafts.Restore do
     end)
   end
 
-  defp reconcile_relation(rows, current, schema, opts) when is_list(rows) do
+  # Unresolved ids retained by Params.preserve_invalid/2 are still ids.
+  defp reconcile_relation(ids, _current, %Ecto.Association.ManyToMany{}, _opts), do: ids
+
+  defp reconcile_relation(rows, current, %{queryable: schema}, opts) when is_list(rows) do
     current = if is_list(current), do: current, else: []
 
     Enum.flat_map(rows, fn params ->
@@ -245,7 +281,7 @@ defmodule Brando.Drafts.Restore do
     end)
   end
 
-  defp reconcile_relation(params, current, schema, opts) when is_map(params) do
+  defp reconcile_relation(params, current, %{queryable: schema}, opts) when is_map(params) do
     base = if is_struct(current, schema), do: current, else: struct(schema)
     reconcile(params, base, opts)
   end

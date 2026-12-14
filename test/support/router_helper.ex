@@ -803,6 +803,8 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/update/:entry_id/item_entries", BrandoAdmin.SyncTest.ArticleMediaFormLive, :item_entries
     live "/articles/update/:entry_id/bare_item_entries", BrandoAdmin.SyncTest.ArticleMediaFormLive, :bare_item_entries
 
+    live "/articles/update/:entry_id/mixed_items", BrandoAdmin.SyncTest.ArticleMediaFormLive, :mixed_items
+
     live "/articles/update/:entry_id/transformer_item_entries",
          BrandoAdmin.SyncTest.ArticleMediaFormLive,
          :transformer_item_entries

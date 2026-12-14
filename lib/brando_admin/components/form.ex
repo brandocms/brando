@@ -935,7 +935,7 @@ defmodule BrandoAdmin.Components.Form do
   #
   # Until it is saved, its recovery copies say which revision it is
   # (`:working_copy`), so one restored after a reload is again a working
-  # copy of it (`apply_restored_changeset/4`).
+  # copy of it (`apply_restored_changeset/5`).
   def update(%{action: :load_working_copy, revision_entry: revision_entry} = message, socket) do
     %{schema: schema, entry: entry, current_user: current_user, form_blueprint: blueprint} = socket.assigns
     block_assocs = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
@@ -6524,7 +6524,7 @@ defmodule BrandoAdmin.Components.Form do
       {:error, socket} ->
         {:noreply, socket}
 
-      {:ok, socket, changeset} ->
+      {:ok, socket, changeset, unavailable} ->
         draft = %{socket.assigns.draft | open?: socket.assigns.draft.issues != [], status: :ready}
 
         # The copy is restored onto the entry `prepare_restore` read again
@@ -6532,7 +6532,9 @@ defmodule BrandoAdmin.Components.Form do
          socket
          |> assign_read_entry(socket.assigns.entry)
          |> Drafts.put_draft(draft)
-         |> apply_restored_changeset(changeset, :recovery_copy, draft.selected.payload["working_copy"])}
+         |> apply_restored_changeset(changeset, :recovery_copy, draft.selected.payload["working_copy"],
+           unavailable: unavailable
+         )}
     end
   end
 
@@ -8972,14 +8974,14 @@ defmodule BrandoAdmin.Components.Form do
     keep = for field <- synced, key = to_string(field), key not in fields, Map.has_key?(own, key), do: key
     copy = update_in(copy.payload["main"], &Map.merge(&1 || %{}, Map.take(own, keep)))
 
-    case Brando.Drafts.Restore.prepare(copy, entry, schema, user, accept_conflict: true, compatible_only: true) do
-      {:ok, changeset, _issues} ->
+    case Brando.Drafts.Restore.prepare_copy(copy, entry, schema, user, accept_conflict: true, compatible_only: true) do
+      {:ok, changeset, _issues, unavailable} ->
         changeset =
           changeset
           |> check_rich_text(socket, &Brando.RichText.validate_form/2)
           |> Map.put(:action, :validate)
 
-        apply_restored_changeset(socket, changeset, :recovery_copy, working_copy)
+        apply_restored_changeset(socket, changeset, :recovery_copy, working_copy, unavailable: unavailable)
 
       _ ->
         Drafts.refresh_candidates(socket)
@@ -8997,11 +8999,9 @@ defmodule BrandoAdmin.Components.Form do
     if taken == [] do
       socket
     else
-      params =
-        own
-        |> Map.merge(Map.take(main, uncast ++ relations))
-        |> Map.merge(Map.take(handed_transformers, transformers))
-        |> Map.drop(["id", "creator_id", "deleted_at"])
+      handed = Map.merge(Map.take(main, uncast ++ relations), Map.take(handed_transformers, transformers))
+      {handed, unavailable} = Brando.Drafts.Media.filter(entry, handed, socket.assigns.form_blueprint.transformers)
+      params = own |> Map.merge(handed) |> Map.drop(["id", "creator_id", "deleted_at"])
 
       form =
         entry
@@ -9032,6 +9032,7 @@ defmodule BrandoAdmin.Components.Form do
       |> assign(:uncast_fields, MapSet.union(uncast_fields(socket), MapSet.new(uncast)))
       |> rebuild_preview_relations()
       |> assign_entry_for_blocks()
+      |> Drafts.unavailable_assets(unavailable)
       |> Drafts.dirty()
     end
   rescue
@@ -9062,7 +9063,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # `blocks: false`: the block fields hold the blocks already (a pending
   # version the edit session holds, `load_translation/2`).
-  defp apply_restored_changeset(socket, changeset, source, working_copy, opts \\ []) do
+  defp apply_restored_changeset(socket, changeset, source, working_copy, opts) do
     revision_entry = working_copy_revision(socket, working_copy)
     revised = revised_changeset(socket, revision_entry)
     {changeset, revised_assets} = put_revision_locked_fields(socket, changeset, revised, source)
@@ -9113,7 +9114,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_locked_server_assets(revised_assets)
     |> assign_entry_for_blocks()
     |> force_svelte_remounts(:all)
-    |> Drafts.unavailable_assets(unavailable)
+    |> Drafts.unavailable_assets(Enum.sort(unavailable) ++ Keyword.get(opts, :unavailable, []))
     |> Drafts.dirty()
   end
 
