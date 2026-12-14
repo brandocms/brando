@@ -26,8 +26,8 @@ defmodule Brando.Prepare055Deps do
   # in step). A declared requirement whose lower bound is already this high
   # is left alone.
   @constraints [
-    phoenix: "~> 1.8.17",
-    phoenix_live_view: "~> 1.2.0",
+    phoenix: "~> 1.8.18",
+    phoenix_live_view: "~> 1.2.16",
     phoenix_html: "~> 4.4",
     ecto: "~> 3.14",
     ecto_sql: "~> 3.14",
@@ -163,7 +163,7 @@ defmodule Brando.Prepare055Deps do
   defp runtime_dep(line, :lazy_html), do: Regex.replace(~r/,\s*only:\s*(:\w+|\[[^\]]*\])/, line, "", global: false)
   defp runtime_dep(line, _name), do: line
 
-  # "~> 0.18" is lower than "~> 1.2.0"; ">= 0.27.0" lower than "~> 0.32".
+  # "~> 0.18" is lower than "~> 1.2.16"; ">= 0.27.0" lower than "~> 0.32".
   defp lower_than?(current, wanted) do
     case {lower_bound(current), lower_bound(wanted)} do
       {nil, _} -> true

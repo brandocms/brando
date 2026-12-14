@@ -75,7 +75,7 @@ defmodule Brando.Scripts.Prepare055DepsTest do
 
     defp deps do
       [
-        {:phoenix, "~> 1.8.17"},
+        {:phoenix, "~> 1.8.18"},
         {:ecto, "~> 3.14"},
         {:ecto_sql, "~> 3.14"},
         {:phoenix_html, "~> 4.4"},
@@ -84,7 +84,7 @@ defmodule Brando.Scripts.Prepare055DepsTest do
         # {:exsync, "~> 0.2", only: :dev},
 
         # live view
-        {:phoenix_live_view, "~> 1.2.0"},
+        {:phoenix_live_view, "~> 1.2.16"},
         {:floki, ">= 0.27.0", only: :test},
 
         # general deps
@@ -169,6 +169,17 @@ defmodule Brando.Scripts.Prepare055DepsTest do
 
     # A second run changes nothing
     assert run_script(["--brando-path", "/src/brando", dir]) =~ "nothing to change"
+    assert File.read!(Path.join(dir, "mix.exs")) == @after_state
+  end
+
+  test "updates exact Phoenix and LiveView pins from the preceding release", %{tmp_dir: tmp_dir} do
+    pinned =
+      @before_state
+      |> String.replace("~> 1.7.0", "1.8.17")
+      |> String.replace("~> 0.18", "1.2.15")
+
+    dir = app(tmp_dir, pinned)
+    run_script(["--brando-path", "/src/brando", dir])
     assert File.read!(Path.join(dir, "mix.exs")) == @after_state
   end
 
