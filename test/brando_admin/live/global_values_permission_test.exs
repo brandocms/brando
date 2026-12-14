@@ -114,6 +114,22 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
       assert saved_var(set, "tagline").value == "By values"
     end
 
+    test "the narrower permission still checks conflicts and guards the definition after a choice",
+         %{values: values, updater: updater, set: set} do
+      view = open_globals(log_in_user(build_conn(), values))
+      other = open_globals(log_in_user(build_conn(), updater))
+      field = %{"id" => var_id(set, "tagline"), "value" => "Mine"}
+      params = %{"vars" => %{"0" => field}}
+      view |> form("form[phx-change=validate]") |> render_change(%{"global_set" => params})
+      submit_globals(other, set, put_in(params, ["vars", "0", "value"], "Theirs"))
+      await_selector(view, ".global-conflict")
+      submit_globals(view, set, params)
+      assert saved_var(set, "tagline").value == "Theirs"
+      view |> element("button", "Keep mine") |> render_click()
+      submit_globals(view, set, put_in(params, ["vars", "0", "type"], "html"))
+      assert %{type: :string, value: "Mine"} = saved_var(set, "tagline")
+    end
+
     test "a values member's crafted definition beside a value changes only the value",
          %{values: values, set: set} do
       view = open_globals(log_in_user(build_conn(), values))

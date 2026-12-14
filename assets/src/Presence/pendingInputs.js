@@ -91,6 +91,14 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     typedValues.set(input, values)
   }
 
+  // A Globals form needs to keep the starting value with the typing
+  // this check protects, before LiveView patches any of its inputs.
+  const keepsRichText = (from, to, active = activeElement()) => {
+    const own = (typedValues.get(from) || []).includes(to.value)
+    const typedAt = lastInput.get(from)
+    return from.value !== to.value && editorInUse(from, active) && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))
+  }
+
   // LiveView is about to patch `from` with `to` (morphdom's onBeforeElUpdated).
   const patching = (from, to) => {
     const active = activeElement()
@@ -105,9 +113,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
         typedValues.delete(from)
         return
       }
-      const own = (typedValues.get(from) || []).includes(to.value)
-      const typedAt = lastInput.get(from)
-      if (editorInUse(from, active) && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))) {
+      if (keepsRichText(from, to, active)) {
         to.value = from.value
         to.setAttribute('value', from.value)
       }
@@ -215,5 +221,5 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     blurred = { el, at: now() }
   }
 
-  return { typed, patching, left, went, came, focused, unfocused, clear }
+  return { typed, patching, keepsRichText, left, went, came, focused, unfocused, clear }
 }

@@ -5,27 +5,33 @@ defmodule BrandoAdmin.Components.GlobalTabs do
 
   alias Brando.Content.VarGuard
   alias Brando.Sites
+  alias Brando.Sites.GlobalSet
+  alias Brando.Sites.GlobalValues
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.RenderVar
   alias BrandoAdmin.Components.ImagePicker
 
-  # Choosing a set patches the address, which updates this component: only
-  # the first update and a change of content language read the sets again,
-  # so the other sets keep their unsaved values.
+  def update(%{refresh: id}, socket) do
+    {:ok, refresh(socket, id)}
+  end
+
+  # A tab switch patches the address. Keep every set's draft.
   def update(assigns, socket) do
     socket = assign(socket, assigns)
+    language = socket.assigns.current_user.config.content_language
 
-    if socket.assigns[:language] == socket.assigns.current_user.config.content_language do
-      {:ok, assign(socket, :active_key, active_key(socket.assigns.global_sets, socket.assigns.active_set))}
+    if socket.assigns[:language] == language do
+      {:ok, put_drafts(socket, socket.assigns.drafts)}
     else
-      {:ok, load_global_sets(socket)}
+      {:ok, sets} = Sites.list_global_sets(%{filter: %{language: language}, order: "asc label"})
+      {:ok, socket |> assign(:language, language) |> put_drafts(Enum.map(sets, &GlobalValues.new/1))}
     end
   end
 
   def render(assigns) do
     ~H"""
     <div>
-      <%= if @global_sets == [] do %>
+      <%= if @drafts == [] do %>
         <.alert type={:info}>
           <:icon><.icon name="circle-alert" /></:icon>
           {gettext("The application currently has no globals configured")}
@@ -35,31 +41,26 @@ defmodule BrandoAdmin.Components.GlobalTabs do
           <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} />
           <nav class="pill-tabs global-set-tabs" aria-label={gettext("Global sets")}>
             <button
-              :for={{global_set, index} <- @indexed_global_sets}
-              :key={global_set.key}
-              id={"set-#{global_set.key}-#{global_set.language}"}
+              :for={%{set: set} <- @drafts}
+              :key={set.id}
+              id={"set-#{set.key}-#{set.language}"}
               type="button"
-              aria-pressed={to_string(@active_key == global_set.key)}
-              aria-controls={"set-#{index}"}
-              phx-click={JS.push("select_tab", value: %{key: global_set.key}, target: @myself)}
+              aria-pressed={to_string(@active_id == set.id)}
+              aria-controls={"set-#{set.id}"}
+              phx-click={JS.push("select_tab", value: %{key: set.key}, target: @myself)}
             >
-              {global_set.label}
+              {set.label}
             </button>
           </nav>
           <div
-            :for={{global_set, index} <- @indexed_global_sets}
-            :if={global_set.key == @active_key}
-            :key={global_set.key}
-            id={"set-#{index}"}
+            :for={draft <- @drafts}
+            :if={draft.set.id == @active_id}
+            :key={draft.set.id}
+            id={"set-#{draft.set.id}"}
             role="region"
-            aria-label={global_set.label}
+            aria-label={draft.set.label}
           >
-            <.set_form
-              global_set={global_set}
-              changeset={@changesets[global_set.id]}
-              index={index}
-              target={@myself}
-            />
+            <.set_form draft={draft} current_user={@current_user} target={@myself} />
           </div>
         </div>
       <% end %>
@@ -67,17 +68,21 @@ defmodule BrandoAdmin.Components.GlobalTabs do
     """
   end
 
-  # The set's form shows the values its last `validate` or failed save
-  # held, so a reconnect's replayed `phx-change` puts the editor's typing
-  # back; the stored set otherwise.
-  def set_form(assigns) do
-    assigns = assign(assigns, :changeset, assigns.changeset || Sites.GlobalSet.changeset(assigns.global_set, %{}))
+  def set_form(%{draft: draft} = assigns) do
+    token = Phoenix.Token.sign(Brando.endpoint(), salt(draft, assigns.current_user), draft.base, max_age: :infinity)
+
+    assigns =
+      assign(assigns,
+        changeset: changeset(draft, assigns.current_user),
+        token: token,
+        editable: BrandoAdmin.Authorization.allowed?(:update_values, GlobalSet)
+      )
 
     ~H"""
     <.form
       :let={f}
       for={@changeset}
-      id={"global-set-form-#{@global_set.id}"}
+      id={"global-set-form-#{@draft.set.id}"}
       phx-target={@target}
       phx-change="validate"
       phx-submit="submit"
@@ -86,24 +91,83 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       <Input.input type={:hidden} field={f[:language]} />
       <Input.input type={:hidden} field={f[:label]} />
       <Input.input type={:hidden} field={f[:key]} />
+      <input type="hidden" name="global_set[base]" value={@token} />
 
       <.inputs_for :let={var} field={f[:vars]}>
         <.live_component
           module={RenderVar}
-          id={"set-#{@global_set.id}-#{var.id}-#{@index}"}
+          id={"set-#{@draft.set.id}-var-#{var.data.id}"}
           var={var}
           render={:all}
           publish
           compact={false}
         />
+        <.conflict
+          :if={@editable && @draft.conflicts[var.data.id]}
+          conflict={@draft.conflicts[var.data.id]}
+          var={var.data}
+          target={@target}
+        />
       </.inputs_for>
 
-      <div :if={BrandoAdmin.Authorization.allowed?(:update_values, Sites.GlobalSet)} class="global-save-actions">
-        <button class="btn btn--primary">{gettext("Save")}</button>
+      <div :if={@editable} class="global-save-actions">
+        <button class="btn btn--primary" disabled={@draft.conflicts != %{}}>{gettext("Save")}</button>
       </div>
     </.form>
     """
   end
+
+  defp changeset(%{error: %Ecto.Changeset{} = error}, _user), do: error
+  defp changeset(%{edits: edits, set: set}, _user) when map_size(edits) == 0, do: GlobalSet.changeset(set, %{})
+
+  defp changeset(draft, user) do
+    values = VarGuard.global_values(draft.set, GlobalValues.params(draft))
+    %{GlobalSet.changeset(draft.set, values, user) | action: :validate}
+  end
+
+  defp conflict(assigns) do
+    ~H"""
+    <div class="global-conflict" role="group" aria-labelledby={"conflict-#{@var.id}"}>
+      <strong id={"conflict-#{@var.id}"} role="alert">
+        {gettext("Another editor changed %{field}. Choose a value before saving.",
+          field: Brando.Type.I18nString.localized(@var.label)
+        )}
+      </strong>
+      <div :for={
+        {side, value, label} <- [
+          {"mine", @conflict.local, gettext("Keep mine")},
+          {"saved", @conflict.saved, gettext("Use saved value")}
+        ]
+      }>
+        <span>{display(value)}</span>
+        <button
+          type="button"
+          class="btn"
+          phx-click="choose_value"
+          phx-target={@target}
+          phx-value-id={@var.id}
+          phx-value-version={@conflict.version}
+          phx-value-choice={side}
+        >
+          {label}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp display(%{"link_type" => type} = link) do
+    target = if type == "identifier", do: reference(link["identifier_id"]), else: display(%{"value" => link["value"]})
+    window = if link["link_target_blank"] == "true", do: gettext("New window"), else: gettext("Same window")
+    Enum.join(Enum.reject([link["link_text"], target, window], &(&1 == "")), " · ")
+  end
+
+  defp display(%{"value_boolean" => value}), do: if(value == "true", do: gettext("Yes"), else: gettext("No"))
+  defp display(%{"value" => ""}), do: gettext("Empty")
+  defp display(%{"value" => value}), do: value
+  defp display(value), do: value |> Map.delete("id") |> Map.values() |> hd() |> reference()
+  defp reference(""), do: gettext("Empty")
+  defp reference(id), do: "##{id}"
 
   def handle_event("focus", _, socket), do: {:noreply, socket}
   def handle_event("blur", _, socket), do: {:noreply, socket}
@@ -115,70 +179,83 @@ defmodule BrandoAdmin.Components.GlobalTabs do
      |> push_event("b:component:remount", %{})}
   end
 
-  def handle_event(
-        "validate",
-        %{"global_set" => params},
-        %{assigns: %{current_user: current_user, global_sets: global_sets}} = socket
-      ) do
-    # get entry from params id
-    entry = Enum.find(global_sets, &(&1.id == String.to_integer(params["id"])))
+  def handle_event("choose_value", %{"id" => id, "version" => version, "choice" => choice}, socket)
+      when choice in ["mine", "saved"] do
+    case Integer.parse(id) do
+      {id, ""} ->
+        socket = refresh(socket, socket.assigns.active_id, &GlobalValues.choose(&1, id, version, choice))
+        {:noreply, socket}
 
-    changeset =
-      entry
-      |> Sites.GlobalSet.changeset(VarGuard.global_values(entry, params), current_user)
-      |> Map.put(:action, :validate)
-
-    {:noreply, put_changeset(socket, changeset)}
-  end
-
-  def handle_event(
-        "submit",
-        %{"global_set" => params},
-        %{assigns: %{current_user: current_user, global_sets: global_sets}} = socket
-      ) do
-    # get entry from params id
-    entry = Enum.find(global_sets, &(&1.id == String.to_integer(params["id"])))
-
-    case Sites.update_global_values(entry, params, current_user) do
-      {:ok, _entry} ->
-        send(self(), {:toast, gettext("Global set updated")})
-
-        {:noreply, load_global_sets(socket)}
-
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, put_changeset(socket, changeset)}
-
-      {:error, :forbidden} ->
-        send(self(), {:toast, gettext("You do not have permission for this action.")})
+      _ ->
         {:noreply, socket}
     end
   end
 
-  defp load_global_sets(socket) do
-    language = socket.assigns.current_user.config.content_language
+  def handle_event(event, %{"global_set" => params}, socket) when event in ["validate", "submit"] do
+    user = socket.assigns.current_user
 
-    {:ok, global_sets} =
-      Sites.list_global_sets(%{filter: %{language: language}, order: "asc label"})
-
-    indexed_global_sets = Enum.with_index(global_sets)
-
-    socket
-    |> assign(:language, language)
-    |> assign(:global_sets, global_sets)
-    |> assign(:indexed_global_sets, indexed_global_sets)
-    |> assign(:changesets, %{})
-    |> assign(:active_key, active_key(global_sets, socket.assigns.active_set))
-  end
-
-  # The set the address names, or the first when it names none in this
-  # language
-  defp active_key(global_sets, key) do
-    case Enum.find(global_sets, &(&1.key == key)) || List.first(global_sets) do
-      nil -> nil
-      global_set -> global_set.key
+    with %{set: set} = draft <- active(socket),
+         true <- to_string(set.id) == params["id"],
+         token when is_binary(token) <- params["base"],
+         {:ok, base} <- Phoenix.Token.verify(Brando.endpoint(), salt(draft, user), token) do
+      draft = GlobalValues.change(draft, params, base)
+      {:noreply, apply_event(socket, event, draft)}
+    else
+      _ -> {:noreply, socket}
     end
   end
 
-  defp put_changeset(socket, changeset),
-    do: assign(socket, :changesets, Map.put(socket.assigns.changesets, changeset.data.id, changeset))
+  # The browser replays the whole old form on a new mount. Carry the
+  # starting fingerprints with it, bound to this editor, set and tenant.
+  defp salt(draft, user), do: Brando.Tenant.Topic.scoped("global-values:#{user.id}:#{draft.set.id}")
+
+  defp apply_event(socket, "validate", draft), do: refresh(put_draft(socket, draft), draft.set.id)
+
+  defp apply_event(socket, "submit", draft) do
+    case Sites.update_global_values(draft.set, draft, socket.assigns.current_user) do
+      {:ok, set} ->
+        send(self(), {:toast, gettext("Global set updated")})
+        put_draft(socket, GlobalValues.new(set))
+
+      {:error, {:conflict, fresh}} ->
+        put_draft(socket, fresh)
+
+      {:error, :not_found} ->
+        remove_set(socket, draft.set.id)
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        fresh = GlobalValues.refresh(draft, changeset.data)
+        put_draft(socket, %{fresh | error: changeset})
+
+      {:error, :forbidden} ->
+        send(self(), {:toast, gettext("You do not have permission for this action.")})
+        socket
+    end
+  end
+
+  defp refresh(socket, id, after_refresh \\ &Function.identity/1) do
+    with %{set: set} = draft <- Enum.find(socket.assigns.drafts, &(&1.set.id == id)),
+         {:ok, fresh} when fresh.language == set.language <- Sites.get_global_set(%{matches: %{id: id}}) do
+      put_draft(socket, after_refresh.(GlobalValues.refresh(draft, fresh)))
+    else
+      nil -> socket
+      _ -> remove_set(socket, id)
+    end
+  end
+
+  defp remove_set(socket, id) do
+    send(self(), {:toast, gettext("This global set is no longer available.")})
+    put_drafts(socket, Enum.reject(socket.assigns.drafts, &(&1.set.id == id)))
+  end
+
+  defp active(socket), do: Enum.find(socket.assigns.drafts, &(&1.set.id == socket.assigns.active_id))
+
+  defp put_draft(socket, draft) do
+    put_drafts(socket, Enum.map(socket.assigns.drafts, &if(&1.set.id == draft.set.id, do: draft, else: &1)))
+  end
+
+  defp put_drafts(socket, drafts) do
+    active = Enum.find(drafts, &(&1.set.key == socket.assigns.active_set)) || List.first(drafts)
+    assign(socket, drafts: drafts, active_id: active && active.set.id)
+  end
 end

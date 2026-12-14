@@ -254,7 +254,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(hide_var move_var reposition_vars select_surface set_var_width show_var)
     ],
     "BrandoAdmin.Components.GlobalTabs" => [
-      read: ~w(blur focus select_tab validate),
+      read: ~w(blur choose_value focus select_tab validate),
       write: ~w(submit)
     ],
     "BrandoAdmin.Components.ImagePicker" => [

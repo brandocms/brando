@@ -91,6 +91,29 @@ const nextSeq = () => {
 // a tab a script opened; otherwise the button's navigation goes on.
 window.addEventListener('brando:close-tab', () => window.close())
 
+// LiveView skips the focused input. On Globals, let an untouched one take
+// the saved value too. Typing still waiting for its debounce must go with
+// the base it was typed against, even if another save beats it to the server.
+function patchGlobalSet(from, to) {
+  const active = document.activeElement
+  const richText = active?.closest('[phx-hook="Brando.TipTap"]')?.querySelector('.tiptap-text')
+  const input = richText || active
+  if (input?.form !== from || !input.name) return
+  const next = to.elements.namedItem(input.name)
+  if (!next) return
+  if (richText) {
+    if (!pending.keepsRichText(input, next)) return
+  } else {
+    if (!['text', 'textarea'].includes(input.type)) return
+    if (input.value === input.defaultValue || input.value === next.value) {
+      input.value = input.defaultValue = next.value
+      return
+    }
+  }
+  const base = 'global_set[base]'
+  to.elements.namedItem(base).value = from.elements.namedItem(base).value
+}
+
 export default (hooks) => {
   let csrfToken = document
     .querySelector("meta[name='csrf-token']")
@@ -113,6 +136,7 @@ export default (hooks) => {
           if (from.classList.contains(className)) to.classList.add(className)
         }
         if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
+        if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)
       },
     },
     metadata: {

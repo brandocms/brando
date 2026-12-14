@@ -13,7 +13,9 @@ defmodule Brando.Sites do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.Var
   alias Brando.Content.VarGuard
+  alias Brando.Repo
   alias Brando.Sites.GlobalSet
+  alias Brando.Sites.GlobalValues
   alias Brando.Sites.Identity
   alias Brando.Sites.Preview
   alias Brando.Sites.SEO
@@ -447,20 +449,40 @@ defmodule Brando.Sites do
   (`Brando.Content.VarGuard.global_values/2`). It takes the `update_values`
   permission on global sets, which `update` includes.
 
-  The set is read anew in the save's run, so what is stored decides, not the
-  struct of a screen opened before another save: a creator that save stamped
-  on a set or var stored with none stays.
+  The screen passes a GlobalValues draft. Check it against the locked rows
+  and return any conflicts without writing. A caller supplying explicit
+  values (such as a seed) sets those values directly.
   """
-  @spec update_global_values(global_set, params, user) :: {:ok, global_set} | {:error, changeset | :forbidden}
-  def update_global_values(%GlobalSet{id: id}, params, user) do
+  @spec update_global_values(global_set, params | GlobalValues.t(), user) ::
+          {:ok, global_set} | {:error, changeset | :forbidden | :not_found | {:conflict, GlobalValues.t()}}
+  def update_global_values(%GlobalSet{} = set, params, user) do
     Boundary.run(user, :update_values, GlobalSet, fn user ->
-      GlobalSet
-      |> Brando.Repo.get!(id)
-      |> Brando.Repo.preload(:vars)
-      |> global_values_changeset(params, user)
-      |> update_global_set(user, action: :update_values)
+      # Legacy authorization does not enclose this read in a transaction.
+      # Lock the set first, then its values, through the nested mutation.
+      Repo.transaction(fn -> save_global_values(set, params, user) end)
     end)
   end
+
+  defp save_global_values(%GlobalSet{id: id, language: language}, params, user) do
+    query = from(s in GlobalSet, where: s.id == ^id and s.language == ^language, lock: "FOR UPDATE")
+    set = Repo.one(Boundary.query(query, GlobalSet)) || Repo.rollback(:not_found)
+    set = Repo.preload(set, vars: from(v in Var, lock: "FOR UPDATE"))
+    changeset = global_values_changeset(set, checked_values(set, params), user)
+
+    case update_global_set(changeset, user, action: :update_values) do
+      {:ok, updated} -> updated
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp checked_values(set, %GlobalValues{} = draft) do
+    case GlobalValues.refresh(draft, set) do
+      %{conflicts: conflicts} = fresh when map_size(conflicts) == 0 -> GlobalValues.params(fresh)
+      fresh -> Repo.rollback({:conflict, fresh})
+    end
+  end
+
+  defp checked_values(_set, params), do: params
 
   # The vars are cast unnumbered: a values save does not order the set, and
   # numbering them by their place would change the sequence of vars stored

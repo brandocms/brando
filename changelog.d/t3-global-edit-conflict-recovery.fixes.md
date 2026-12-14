@@ -1,0 +1,1 @@
+- Globals refreshes untouched fields when another editor saves and asks which value to keep for each conflicting edit before saving the set.
