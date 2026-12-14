@@ -41,6 +41,16 @@ defmodule BrandoAdmin.ModulePickerRefreshTest do
       assert choices(c.view) == ["Body"]
     end
 
+    test "a trashed member disappears on refresh and stays out on reopen", c do
+      {:ok, _} = Content.delete_module(c.body.id, c.current_user)
+      {:ok, _} = Content.update_module(c.outside.id, %{name: "Changed elsewhere"}, c.current_user)
+      assert choices(c.view) == []
+
+      c.view |> element(".module-picker-close") |> render_click()
+      c.view |> element("[data-testid=all-modules]") |> render_click()
+      assert choices(c.view) == []
+    end
+
     test "a refresh includes a new member and keeps the search within the set", c do
       c.view |> element(".module-picker-search input") |> render_keyup(%{"value" => "card"})
       assert choices(c.view) == []
@@ -66,10 +76,27 @@ defmodule BrandoAdmin.ModulePickerRefreshTest do
     end
   end
 
+  # A different node's module broadcast can reach the form before the batched
+  # query eviction. Write without evicting the list the picker just read.
+  defp remote_save(view, module, name) do
+    updated = module |> Ecto.Changeset.change(name: %{"en" => name}) |> Repo.update!()
+    send(view.pid, {updated, [:module, :updated]})
+  end
+
+  test "the root picker sees a save ahead of cache eviction", %{conn: conn} do
+    text = Factory.insert(:module, name: "Text")
+    {view, _} = live_form(conn, "/admin/pages/create")
+    view |> element("[data-testid=all-modules]") |> render_click()
+    assert choices(view) == ["Text"]
+
+    remote_save(view, text, "Updated text")
+    assert choices(view) == ["Updated text"]
+  end
+
   test "a multi block still offers only its own children after another module is saved",
        %{conn: conn, current_user: user} do
     team = Factory.insert(:module, name: "Team", multi: true, code: "{{ content }}")
-    Factory.insert(:module, name: "Member", parent_id: team.id)
+    member = Factory.insert(:module, name: "Member", parent_id: team.id)
     other = Factory.insert(:module, name: "Gallery", multi: true)
     photo = Factory.insert(:module, name: "Photo", parent_id: other.id)
     page = Factory.insert(:page, creator: user)
@@ -82,9 +109,42 @@ defmodule BrandoAdmin.ModulePickerRefreshTest do
     {:ok, _} = Content.update_module(photo.id, %{name: "Picture"}, user)
     assert choices(view) == ["Member"]
 
+    remote_save(view, member, "Team member")
+    assert choices(view) == ["Team member"]
+
     view |> element(".module-picker-close") |> render_click()
     view |> element(".blocks-content > .block-plus-wrapper .block-plus") |> render_click()
     assert Enum.sort(choices(view)) == ["Gallery", "Team"]
+  end
+
+  test "a named region drops trashed members on refresh and reopen", %{conn: conn, current_user: user} do
+    text = Factory.insert(:module, name: "Text")
+
+    set =
+      Repo.insert!(%ModuleSet{
+        title: "Sidebar",
+        creator_id: user.id,
+        module_set_modules: [%ModuleSetModule{module_id: text.id}]
+      })
+
+    region = ProposalFixtures.ref("sidebar", %{type: "blocks", data: %{module_set: set.title}})
+    article = ProposalFixtures.module!(user, "Article", "{% ref refs.sidebar %}", refs: [region])
+    outside = Factory.insert(:module, name: "Outside")
+    page = Factory.insert(:page, creator: user)
+    Brando.Test.insert_block(page, article, user: user)
+
+    {view, _} = live_form(conn, "/admin/pages/update/#{page.id}")
+    view |> element("[phx-click=open_block_slot]") |> render_click()
+    view |> element(".block-slot-content .block-plus") |> render_click()
+    assert choices(view) == ["Text"]
+
+    {:ok, _} = Content.delete_module(text.id, user)
+    {:ok, _} = Content.update_module(outside.id, %{name: "Changed elsewhere"}, user)
+    assert choices(view) == []
+
+    view |> element(".module-picker-close") |> render_click()
+    view |> element(".block-slot-content .block-plus") |> render_click()
+    assert choices(view) == []
   end
 
   test "a block region still excludes modules that hold collections", %{conn: conn, current_user: user} do

@@ -247,8 +247,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
         %{filter: %{parent_id: nil} = filter} ->
           root_modules_by_namespace(filter)
 
-        %{filter: %{parent_id: parent_id}} ->
-          parent_id |> child_modules() |> group_by_namespace()
+        %{filter: filter} ->
+          filter |> list_picker_modules() |> group_by_namespace()
       end
 
     assign(socket, :modules_by_namespace, groups)
@@ -275,6 +275,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
       {:ok, set} ->
         set.module_set_modules
         |> Enum.map(& &1.module)
+        |> Enum.reject(& &1.deleted_at)
         |> group_by_namespace()
 
       {:error, _} ->
@@ -540,9 +541,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
   The child modules the picker offers for an entry of the multi module
   `parent_id`.
   """
-  def child_modules(parent_id), do: list_picker_modules(%{parent_id: parent_id})
+  def child_modules(parent_id), do: list_picker_modules(%{parent_id: parent_id}, %{cache: {:ttl, :infinite}})
 
-  defp list_picker_modules(filter) do
+  # A remote save can reach the picker before its batched query eviction.
+  # Only the media drop lookup above can reuse a cached child list.
+  defp list_picker_modules(filter, opts \\ %{}) do
     modules =
       case current_site_and_prefix() do
         {site, prefix} ->
@@ -551,14 +554,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
           |> filter_modules(filter)
 
         nil ->
-          {:ok, modules} =
-            Brando.Content.list_modules(%{
-              filter: filter,
-              preload: [:refs],
-              cache: {:ttl, :infinite}
-            })
-
-          modules
+          query = Map.merge(opts, %{filter: Map.delete(filter, :parent_origin), preload: [:refs]})
+          Brando.Content.list_modules!(query)
       end
 
     # Blocks that hold legacy content keep it; nothing new is written with it

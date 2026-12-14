@@ -6,9 +6,11 @@ defmodule Brando.Content.SharedLibraryTest do
   alias Brando.Content.Block
   alias Brando.Content.Module
   alias Brando.Content.SharedLibrary
+  alias Brando.Factory
   alias Brando.Repo
   alias Brando.Tenant
   alias Brando.Tenant.Registry
+  alias BrandoAdmin.Components.Form.BlockField.ModulePicker
 
   import Ecto.Query, only: [from: 2]
 
@@ -88,6 +90,39 @@ defmodule Brando.Content.SharedLibraryTest do
              SharedLibrary.get(:module, shared.id, :shared, site, @prefix)
 
     assert rendered_id == shared.id
+  end
+
+  test "a multi picker distinguishes site and library parents with the same id", %{site: site} do
+    gallery = Factory.insert(:module, name: "Gallery", multi: true)
+    photo = Factory.insert(:module, name: "Photo", parent_id: gallery.id)
+    :ok = SharedLibrary.set_enabled(site, :module, [gallery.id, photo.id])
+    team = Repo.insert!(Factory.build(:module, id: gallery.id, name: "Team", multi: true), prefix: @prefix)
+    member = Repo.insert!(Factory.build(:module, name: "Member", parent_id: team.id), prefix: @prefix)
+
+    Tenant.with_prefix(@prefix, fn ->
+      {:ok, socket} = ModulePicker.mount(%Phoenix.LiveView.Socket{})
+
+      for {origin, child} <- [local: member, shared: photo] do
+        open = %{
+          event: :show_module_picker,
+          filter: %{parent_id: team.id, parent_origin: origin, namespace: "all"},
+          module_set: "all",
+          type: :module_entry,
+          parent_ref: nil,
+          sequence: 0
+        }
+
+        {:ok, opened} = ModulePicker.update(open, socket)
+        {:ok, refreshed} = ModulePicker.update(%{event: :refresh_modules}, opened)
+        {:noreply, closed} = ModulePicker.handle_event("close_modal", %{}, refreshed)
+        {:ok, reopened} = ModulePicker.update(open, closed)
+
+        for picker <- [opened, refreshed, reopened] do
+          assert [{_, [choice]}] = ModulePicker.visible_groups(picker.assigns)
+          assert {choice.library_origin, choice.id} == {origin, child.id}
+        end
+      end
+    end)
   end
 
   test "customize, dismiss, accept, and reset preserve the shared block identity", %{site: site, user: user} do
