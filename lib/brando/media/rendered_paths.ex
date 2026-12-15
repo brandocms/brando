@@ -11,16 +11,26 @@ defmodule Brando.Media.RenderedPaths do
   def unused([], _root, _prefixes), do: {:ok, []}
 
   def unused(paths, root, prefixes) do
-    pattern = paths |> Enum.map(&Path.relative_to(&1, root)) |> :binary.compile_pattern()
+    index = paths |> MapSet.new(&Path.relative_to(&1, root)) |> index()
 
-    with {:ok, used} <- Repo.transaction(fn -> Enum.reduce(prefixes, MapSet.new(), &scan(&1, &2, pattern)) end) do
+    with {:ok, used} <- Repo.transaction(fn -> Enum.reduce(prefixes, MapSet.new(), &scan(&1, &2, index)) end) do
       {:ok, Enum.reject(paths, &MapSet.member?(used, Path.relative_to(&1, root)))}
     end
   rescue
     error -> {:error, {:render_scan_failed, error}}
   end
 
-  defp scan(prefix, used, pattern) do
+  # Compiling entire filenames builds a large search automaton even when
+  # many paths share a prefix. Compile just the top-level directories, then
+  # check exact paths by length. This also handles filenames containing
+  # spaces, punctuation and files that are prefixes of other filenames.
+  defp index(paths) do
+    roots = for path <- paths, into: MapSet.new(), do: hd(:binary.split(path, "/")) <> "/"
+    lengths = MapSet.new(paths, &byte_size/1)
+    {:binary.compile_pattern(MapSet.to_list(roots)), MapSet.to_list(lengths), paths}
+  end
+
+  defp scan(prefix, used, index) do
     case columns(prefix) do
       [] ->
         used
@@ -31,13 +41,18 @@ defmodule Brando.Media.RenderedPaths do
         rest
         |> Enum.reduce(values(first), fn column, query -> union_all(query, ^values(column)) end)
         |> Repo.stream(prefix: prefix, max_rows: 50)
-        |> Enum.reduce(used, &matches(&1, &2, pattern))
+        |> Enum.reduce(used, &matches(&1, &2, index))
     end
   end
 
-  defp matches(html, used, pattern) do
-    for match <- :binary.matches(html, pattern), into: used do
-      :binary.copy(:binary.part(html, match))
+  defp matches(html, used, {roots, lengths, paths}) do
+    for {start, _} <- :binary.matches(html, roots),
+        length <- lengths,
+        start + length <= byte_size(html),
+        path = binary_part(html, start, length),
+        MapSet.member?(paths, path),
+        into: used do
+      :binary.copy(path)
     end
   end
 

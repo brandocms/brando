@@ -73,6 +73,19 @@ defmodule Brando.Villain.RenderFailures do
     :ok
   end
 
+  # A container that passes through its children can be empty on purpose
+  # only when each child it rendered can account for its own empty output.
+  def container_source(children, html, code) do
+    with %MapSet{} = ids <- Process.get(@empty_sources),
+         true <- MapSet.size(ids) > 0 and String.trim(html) == "",
+         true <- is_binary(code) and String.contains?(code, ["{{ content }}", "@content"]) do
+      active = for child <- children || [], child.active, !Map.get(child, :marked_as_deleted), do: child.id
+      if active != [] and Enum.all?(active, &MapSet.member?(ids, &1)), do: empty_source()
+    end
+
+    :ok
+  end
+
   @doc "Adds failures recorded elsewhere (`collect(fun, merge: false)`)."
   @spec add([RenderFailure.t()]) :: :ok
   def add(failures) do

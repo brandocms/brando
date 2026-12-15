@@ -133,6 +133,8 @@ explicitly empty field clears it on publication. Content transfers and
 recovery also respect fields that were explicitly emptied. A field can
 empty when every active top-level block has an empty source, such as a
 listing with no results or a synced Markdown document that was cleared.
+For a container that passes through its children, this check includes each
+active child.
 
 Superusers can open **Utilities → Render recovery** in the affected
 environment. Rejected renders appear first, with the entry schema and ID,

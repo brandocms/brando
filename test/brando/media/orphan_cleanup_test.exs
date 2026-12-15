@@ -63,7 +63,7 @@ defmodule Brando.Media.OrphanCleanupTest do
   test "a stored render or a preview recovery copy can outlive the corresponding image row", context do
     production = Tenant.prefix(context.site, context.production)
     preview = Tenant.prefix(context.site, context.preview)
-    live = "images/previous/small/photo.jpg"
+    live = "images/previous/small/photo (copy).jpg"
     previous = "brando-images/site/old/small/image.webp"
     unused = "brando-images/site/unused/small/image.webp"
 

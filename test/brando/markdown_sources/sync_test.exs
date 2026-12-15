@@ -200,6 +200,7 @@ defmodule Brando.MarkdownSources.SyncTest do
     end
   end
 
+  @tag :capture_log
   test "nested refs refresh fragment consumers without publishing drafts or activating disabled blocks", c do
     assert :ok = Brando.Worker.MarkdownSourceSync.sync(c.source.id, c.connection)
     first = MarkdownSources.get_source(c.source.id).latest_version_id
@@ -275,6 +276,29 @@ defmodule Brando.MarkdownSources.SyncTest do
       assert Repo.get!(Brando.Content.Block, block_id).active == active
       if active, do: assert(page.rendered_blocks =~ "Second"), else: refute(page.rendered_blocks =~ "Second")
     end
+
+    sync_markdown(c, "c", "")
+    assert String.trim(Repo.get!(Brando.Pages.Fragment, fragment.id).rendered_blocks) == ""
+
+    for {id, _, _, true} <- pages do
+      assert String.trim(Repo.get!(Brando.Pages.Page, id).rendered_blocks) == ""
+    end
+
+    sync_markdown(c, "d", "# Third")
+    blank = Brando.Factory.insert(:module, type: :liquid, code: "  ")
+
+    Repo.insert!(%Brando.Content.Block{
+      uid: Brando.Utils.generate_uid(),
+      type: :module,
+      module_id: blank.id,
+      source: fragment_join,
+      creator_id: user.id,
+      parent_id: root.id,
+      sequence: 1
+    })
+
+    sync_markdown(c, "e", "")
+    assert Repo.get!(Brando.Pages.Fragment, fragment.id).rendered_blocks =~ "Third"
   end
 
   describe "Liquid in synced Markdown" do

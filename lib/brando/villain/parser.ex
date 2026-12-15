@@ -1397,8 +1397,10 @@ defmodule Brando.Villain.Parser do
           end
 
         adapter = adapter_for(container.type)
+        content = IO.iodata_to_binary(children_html)
+        RenderFailures.container_source(children, content, container.code)
 
-        adapter.render_container(container, IO.iodata_to_binary(children_html), block, opts)
+        adapter.render_container(container, content, block, opts)
         |> maybe_annotate(block.uid, opts)
 
       # A deleted container's blocks keep their content, in a section of
