@@ -85,7 +85,8 @@ defmodule Brando.SSGTest do
     for {root, path} <- [
           {context.media_path, private},
           {context.media_path, public},
-          {Path.join(context.static_path, "media"), private}
+          {Path.join(context.static_path, "media"), private},
+          {Path.join(context.static_path, "media/snapshot"), private}
         ] do
       File.mkdir_p!(Path.dirname(Path.join(root, path)))
       File.write!(Path.join(root, path), path)
@@ -102,6 +103,7 @@ defmodule Brando.SSGTest do
 
     assert {:ok, _} = SSG.build(opts)
     refute File.exists?(Path.join(output_media, "brando-private"))
+    refute File.exists?(Path.join(output_media, "snapshot/brando-private"))
     assert File.read!(Path.join(output_media, public)) == public
     assert File.read!(Path.join(output_media, "images/logo.txt")) == "logo"
 
@@ -110,7 +112,37 @@ defmodule Brando.SSGTest do
     File.write!(Path.join(output_media, private), "stale")
     assert {:ok, _} = SSG.build(opts)
     refute File.exists?(Path.join(output_media, "brando-private"))
+    refute File.exists?(Path.join(output_media, "snapshot/brando-private"))
     assert File.read!(Path.join(context.media_path, private)) == private
+  end
+
+  test "a multi-site build with media inside static copies only the selected site's public files", context do
+    root = Path.join(context.static_path, "media")
+    put_test_env(:tenancy_mode, :multi)
+    put_test_env(:media_path, root)
+    site = %Site{id: 1, key: "one", delivery_mode: :static}
+    environment = %Environment{id: 2, site_id: site.id, key: "staging", live: false}
+
+    for key <- ~w(one two), folder <- ~w(brando-private brando-images) do
+      dir = Path.join([root, key, folder, key])
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "photo.jpg"), key)
+    end
+
+    assert {:ok, _} =
+             SSG.build(site, environment,
+               output_path: context.output_path,
+               site_files: false,
+               static_path: context.static_path,
+               ssg_module: Fixture,
+               base_url: @base_url,
+               fetcher: fn _url, _opts -> {:ok, %{status: 200, body: "ok"}} end
+             )
+
+    assert [] == Path.wildcard(Path.join(context.output_path, "**/brando-private"))
+    assert [file] = Path.wildcard(Path.join(context.output_path, "**/photo.jpg"))
+    assert file == Path.join(context.output_path, "media/brando-images/one/photo.jpg")
+    assert File.read!(file) == "one"
   end
 
   test "returns failed URLs with partial build statistics", context do

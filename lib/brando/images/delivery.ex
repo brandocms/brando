@@ -239,14 +239,29 @@ defmodule Brando.Images.Delivery do
   end
 
   def record(image, attrs, before_write \\ fn -> :ok end) do
+    with {:ok, _} <- record_if_current(image, attrs, before_write, & &1.delivery), do: :ok
+  end
+
+  # Verification or publication of an already pending generation can
+  # finish while a resize is running. Only a newer generation supersedes
+  # the resize. Preserve any metadata the other worker wrote.
+  def processing_failed(image, check_attempt) do
+    attrs = %{"state" => "failed", "error" => "processing"}
+    record_if_current(image, attrs, check_attempt, &latest_generation/1)
+  end
+
+  defp latest_generation(image) do
+    get_in(image.delivery, ["pending", "generation"]) || get_in(image.delivery, ["active", "generation"])
+  end
+
+  defp record_if_current(image, attrs, before_write, identity) do
     locked(image.id, fn current ->
-      with %{deleted_at: nil}
-           when current.path == image.path and current.focal == image.focal and
-                  current.delivery == image.delivery <- current,
+      with %{deleted_at: nil} when current.path == image.path and current.focal == image.focal <- current,
+           true <- identity.(current) == identity.(image),
            :ok <- before_write.() do
         delivery = Map.merge(current.delivery || %{}, attrs)
         Repo.update_all(from(i in Images.Image, where: i.id == ^image.id), set: [delivery: delivery])
-        :ok
+        {:ok, %{current | delivery: delivery}}
       else
         {:error, _} = error -> error
         _ -> :superseded

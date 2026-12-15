@@ -831,6 +831,72 @@ defmodule Brando.Images.DeliveryTest do
     Repo.get!(Oban.Job, job.id)
   end
 
+  test "verification during the last processing attempt does not hide its failure from editors", %{cfg: cfg, store: store} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      drain_one(:image_delivery)
+      saved = Repo.get!(Images.Image, image.id)
+      File.rm!(Images.Utils.media_path(saved.path))
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Images.image_topic(image.id))
+      Brando.Assets.ProcessingStatus.subscribe(:image, image.id)
+
+      Mox.expect(Client.Mock, :get_object, fn "bucket", _, _ ->
+        assert :ok = Maintenance.perform(%Oban.Job{args: %{"image_id" => image.id, "action" => "verify"}})
+        assert Repo.get!(Images.Image, image.id).delivery["verification"] == "ok"
+        {:error, :unavailable}
+      end)
+
+      stub_origin(store)
+      assert {:error, _} = Brando.Worker.ImageProcessor.perform(last_attempt(saved))
+      assert_received {:asset_processing, :image, %{delivery: reported}, :failed}
+      assert_received {_, [:image, :error], _}
+      latest = Repo.get!(Images.Image, image.id)
+      assert %{"state" => "failed", "error" => "processing", "verification" => "ok"} = latest.delivery
+      assert reported == latest.delivery
+      assert latest.delivery["active"] == saved.delivery["active"]
+      Mox.verify!()
+    end)
+  end
+
+  test "publishing an earlier resize keeps the current processing attempt responsible for reporting failure", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      drain_one(:image_delivery)
+      pending = generate(Repo.get!(Images.Image, image.id))
+      generation = pending.delivery["pending"]["generation"]
+      file = Images.Utils.media_path(pending.path)
+      File.rm!(file)
+      Brando.Assets.ProcessingStatus.subscribe(:image, image.id)
+
+      Mox.expect(Client.Mock, :get_object, fn "bucket", _, _ ->
+        File.cp!("test/fixtures/sample.jpg", file)
+        drain_one(:image_delivery)
+        {:error, :unavailable}
+      end)
+
+      assert {:error, _} = Brando.Worker.ImageProcessor.perform(last_attempt(pending))
+      assert_received {:asset_processing, :image, %{delivery: reported}, :failed}
+      assert reported["active"]["generation"] == generation
+      refute reported["pending"]
+      assert reported["error"] == "processing"
+      assert reported == Repo.get!(Images.Image, image.id).delivery
+      Mox.verify!()
+    end)
+  end
+
+  test "a newer generation of the same source supersedes a late processing failure", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      older = upload(cfg) |> generate()
+      drain_one(:image_delivery)
+      newer = generate(Repo.get!(Images.Image, older.id))
+      drain_one(:image_delivery)
+      assert :superseded = Delivery.processing_failed(older, fn -> :ok end)
+      published = Repo.get!(Images.Image, older.id)
+      assert published.delivery["active"]["generation"] == newer.delivery["pending"]["generation"]
+      assert published.delivery["state"] == "delivered"
+    end)
+  end
+
   test "a superseded restore failure leaves editors waiting for the new processor", %{cfg: cfg} do
     Oban.Testing.with_testing_mode(:manual, fn ->
       image = upload(cfg) |> generate()

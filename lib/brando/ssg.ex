@@ -818,13 +818,21 @@ defmodule Brando.SSG do
   # Both release assets and the media tree can populate /media. Skip the
   # private originals before descending into them, even on a failed build.
   defp copy_directory(source, output_path, subdirectory \\ "") do
+    source = Brando.Utils.real_path(source)
     destination = Path.join(output_path, subdirectory)
 
-    if List.starts_with?(Path.split(Path.expand(destination)), Path.split(Path.expand(source))) do
+    if List.starts_with?(Path.split(Brando.Utils.real_path(destination)), Path.split(source)) do
       {:error, {:copy_failed, destination, :einval}}
     else
-      copy_contents(source, destination, Path.join(output_path, "media/brando-private"))
+      # A media root inside priv/static contains every tenant. Only the
+      # separate media pass may copy from it, scoped to the site being built.
+      shared_root = if subdirectory == "", do: shared_media_root()
+      copy_contents(source, destination, {shared_root, Path.join(output_path, "media")})
     end
+  end
+
+  defp shared_media_root do
+    if root = Brando.config(:media_path), do: Brando.Utils.real_path(root)
   end
 
   defp source_entries(source) do
@@ -833,6 +841,8 @@ defmodule Brando.SSG do
       {:error, reason} -> {:error, {:source_directory_read_failed, source, reason}}
     end
   end
+
+  defp copy_contents(source, _destination, {source, _media}), do: :ok
 
   defp copy_contents(source, destination, excluded) do
     with {:ok, entries} <- source_entries(source),
@@ -850,9 +860,16 @@ defmodule Brando.SSG do
     end)
   end
 
-  defp copy_entry(_path, excluded, excluded), do: :ok
+  defp copy_entry(path, destination, {_, media} = excluded) do
+    # Uploaded asset sets can also contain a snapshot of media/<site>/.
+    if Path.basename(path) == "brando-private" and String.starts_with?(destination, media <> "/") do
+      :ok
+    else
+      copy_public_entry(path, destination, excluded)
+    end
+  end
 
-  defp copy_entry(path, destination, excluded) do
+  defp copy_public_entry(path, destination, excluded) do
     case File.lstat(path) do
       {:ok, %{type: :directory}} -> copy_contents(path, destination, excluded)
       {:ok, %{type: :regular}} -> copy_result(File.cp(path, destination), path)

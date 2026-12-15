@@ -41,7 +41,7 @@ defmodule Brando.Worker.ImageProcessor do
     end
   end
 
-  # Delivery.record compares this snapshot with the locked row. Generation
+  # Compare this snapshot with the locked row on failure. Generation
   # uses the image it loaded. The callback uses the candidate it stored.
   defp attempt(job, image, fun) do
     result = fun.()
@@ -59,16 +59,18 @@ defmodule Brando.Worker.ImageProcessor do
   end
 
   defp report_failure(job, image) do
-    if record_failure(job, image) != :superseded do
-      ProcessingStatus.broadcast(:image, image, :failed)
-      broadcast_status(image, job.args["field_full_path"], :error)
+    with {:ok, current} <- record_failure(job, image) do
+      ProcessingStatus.broadcast(:image, current, :failed)
+      broadcast_status(current, job.args["field_full_path"], :error)
     end
   end
 
   defp record_failure(job, image) do
     with {:ok, cfg} <- Images.get_config_for(image),
          true <- Images.Delivery.versioned?(cfg) do
-      Images.Delivery.record(image, %{"state" => "failed", "error" => "processing"}, fn -> current_attempt(job) end)
+      Images.Delivery.processing_failed(image, fn -> current_attempt(job) end)
+    else
+      _ -> {:ok, image}
     end
   end
 
