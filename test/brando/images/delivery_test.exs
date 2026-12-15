@@ -244,10 +244,9 @@ defmodule Brando.Images.DeliveryTest do
       assert {:ok, first} = Blocks.render_entry(Page, page.id)
       assert first.rendered_blocks =~ "/media/" <> path
       assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
-      saved = Repo.get!(Images.Image, image.id)
       stub_origin(store)
       entries = %{Page => [page.id]}
-      refute RenderState.confirmed?(entries)
+      refute RenderState.clear_for_cleanup?(entries)
       template_query = from m in Brando.Content.Module, where: m.id == ^template.id
       Repo.update_all(template_query, set: [code: " "])
       Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
@@ -257,24 +256,24 @@ defmodule Brando.Images.DeliveryTest do
                  from j in Oban.Job, where: j.worker == "Brando.Worker.EntryRenderer" and j.state == "cancelled"
                )
 
-      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      assert %{snoozed: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
       assert File.regular?(local)
+      assert [waiting] = all_enqueued(worker: Brando.Worker.ImageLocalCleanup)
+      assert :ok = Brando.Worker.ImageLocalCleanup.perform(%{waiting | meta: %{"snoozed" => 6}})
       assert Repo.get!(Page, page.id).rendered_blocks == first.rendered_blocks
-      refute RenderState.confirmed?(entries)
+      refute RenderState.clear_for_cleanup?(entries)
 
       code = ~s(<img src="#{cdn.media_url}/media/#{path}">)
       Repo.update_all(template_query, set: [code: code])
       assert %{rows: [rejected]} = RenderState.list()
       assert {:ok, _} = RenderState.act("retry", rejected.token, :system)
       assert %{success: 1} = Oban.drain_queue(queue: :default, with_safety: false)
-      assert RenderState.confirmed?(entries)
-      Brando.Worker.ImageLocalCleanup.schedule(saved)
-      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      assert RenderState.clear_for_cleanup?(entries)
+      assert %{snoozed: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
       assert File.regular?(local)
 
       Repo.update_all(template_query, set: [code: "<div>#{code}</div>"])
       assert {:ok, _} = Blocks.render_entry(Page, page.id)
-      Brando.Worker.ImageLocalCleanup.schedule(saved)
       assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
       refute File.exists?(local)
     end)
@@ -381,6 +380,133 @@ defmodule Brando.Images.DeliveryTest do
       assert %{success: 2} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
       saved = Repo.get!(Images.Image, pending.id)
       assert saved.delivery["active"]["generation"] == replacement.delivery["pending"]["generation"]
+    end)
+  end
+
+  @tag :capture_log
+  test "old local rendering survives an orphan scan after a second generation", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      path = image.sizes["large"]
+      local = Images.Utils.media_path(path)
+      user = Factory.insert(:random_user)
+      page = Factory.insert(:page, creator: user)
+      template = ProposalFixtures.module!(user, "Photo", ~s(<img src="/media/#{path}">), [])
+      ProposalFixtures.root_block!(%{work: page, user: user}, :module, template, 0)
+      Repo.insert!(%Var{page_id: page.id, type: :image, key: "hero", label: "Hero", image_id: image.id})
+      assert {:ok, first} = Blocks.render_entry(Page, page.id)
+      assert first.rendered_blocks =~ "/media/" <> path
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      Repo.update_all(from(m in Brando.Content.Module, where: m.id == ^template.id), set: [code: " "])
+      Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+      saved = Repo.get!(Images.Image, image.id)
+      generate(saved)
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+      refute Repo.get!(Images.Image, image.id).sizes["large"] == path
+      assert Repo.get!(Page, page.id).rendered_blocks == first.rendered_blocks
+      assert %{rows: [%{failure: %{"kind" => "empty"}}]} = RenderState.list()
+      File.touch!(local, System.os_time(:second) - 90_000)
+      assert {:ok, result} = Brando.Media.OrphanCleanup.run(nil, dry_run: true)
+      refute path in result.deleted
+    end)
+  end
+
+  test "keyword config renders a URL that still works after cleanup", %{cfg: cfg, cdn: cdn, store: store} do
+    opts = Map.to_list(Map.from_struct(%{cdn | keep_local_copy: false}))
+    put_test_env(Images, Keyword.put(Brando.config(Images), :cdn, opts))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      stub_origin(store)
+      saved = Repo.get!(Images.Image, image.id)
+      assert saved.cdn
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      refute File.exists?(Images.Utils.media_path(saved.sizes["large"]))
+      assert Brando.Utils.img_url(saved, :large, prefix: "/media") == cdn.media_url <> "/media/" <> saved.sizes["large"]
+    end)
+  end
+
+  test "cleanup racing a restore cannot leave a broken successful restore", %{cfg: cfg, cdn: cdn, store: store} do
+    put_test_env(Images, Keyword.put(Brando.config(Images), :cdn, %{cdn | keep_local_copy: false}))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      saved = Repo.get!(Images.Image, image.id)
+      stub_origin(store)
+      bucket = Agent.get(store, & &1)
+      first = hd(saved.delivery["active"]["keys"])
+
+      Mox.stub(Client.Mock, :get_object, fn "bucket", key, _ ->
+        if key == first do
+          assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+          refute File.exists?(Images.Utils.media_path(saved.path))
+        end
+
+        {body, _} = Map.fetch!(bucket, key)
+        {:ok, %{body: body}}
+      end)
+
+      job = %Oban.Job{args: %{"image_id" => image.id, "action" => "restore"}}
+      assert :ok = Maintenance.perform(job)
+      assert Repo.get!(Images.Image, image.id).delivery["restored"] == true
+      assert File.regular?(Images.Utils.media_path(saved.path))
+    end)
+  end
+
+  test "a failed or superseded restore installs none of its downloads", %{cfg: cfg, cdn: cdn, store: store} do
+    put_test_env(Images, Keyword.put(Brando.config(Images), :cdn, %{cdn | keep_local_copy: false}))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      saved = Repo.get!(Images.Image, image.id)
+      stub_origin(store)
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      last = List.last(saved.delivery["active"]["keys"])
+      bucket = Agent.get(store, & &1)
+
+      Mox.stub(Client.Mock, :get_object, fn "bucket", key, _ ->
+        if key == last, do: {:error, :unavailable}, else: {:ok, %{body: elem(Map.fetch!(bucket, key), 0)}}
+      end)
+
+      assert {:error, _} = Images.DeliveryCheck.restore(saved, %{cfg | cdn: cdn})
+      refute File.exists?(Images.Utils.media_path(saved.path))
+      refute File.exists?(Images.Utils.media_path(saved.sizes["large"]))
+      refute Repo.get!(Images.Image, saved.id).delivery["restored"]
+
+      stub_origin(store)
+      assert :ok = Delivery.record(saved, %{"state" => "pending"})
+      assert :superseded = Images.DeliveryCheck.restore(saved, %{cfg | cdn: cdn})
+      refute File.exists?(Images.Utils.media_path(saved.path))
+      refute Repo.get!(Images.Image, saved.id).delivery["restored"]
+      assert [] == Path.wildcard(Images.Utils.media_path("brando-private/restore-*"))
+    end)
+  end
+
+  test "a page first saved after delivery needs no publication marker for cleanup", %{cfg: cfg, cdn: cdn, store: store} do
+    put_test_env(Images, Keyword.put(Brando.config(Images), :cdn, %{cdn | keep_local_copy: false}))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
+      saved = Repo.get!(Images.Image, image.id)
+      stub_origin(store)
+      user = Factory.insert(:random_user)
+      page = Factory.insert(:page, creator: user)
+      code = ~s(<img src="#{Brando.Utils.img_url(saved, :large, prefix: "/media")}">)
+      template = ProposalFixtures.module!(user, "Photo", code, [])
+      ProposalFixtures.root_block!(%{work: page, user: user}, :module, template, 0)
+      Repo.insert!(%Var{page_id: page.id, type: :image, key: "hero", label: "Hero", image_id: image.id})
+      assert {:ok, first} = Blocks.render_entry(Page, page.id)
+      assert first.rendered_blocks =~ cdn.media_url
+      assert %{Page => [page_id]} = Images.Rerender.entries([image.id])
+      assert page_id == page.id
+      assert is_nil(RenderState.before_load(Page, page.id))
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      refute File.exists?(Images.Utils.media_path(saved.sizes["large"]))
     end)
   end
 
@@ -530,9 +656,10 @@ defmodule Brando.Images.DeliveryTest do
         generate(image)
       end
 
-      assert [] == all_enqueued(worker: Brando.Worker.EntryRenderer)
+      assert [local_render] = all_enqueued(worker: Brando.Worker.EntryRenderer)
       assert %{success: 3} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
       assert [render] = all_enqueued(worker: Brando.Worker.EntryRenderer)
+      assert render.id == local_render.id
       assert render.state == "scheduled"
       assert render.args["entry_id"] == page.id
       {:ok, _} = Brando.Content.RenderQueue.enqueue(%{schema: Page, entry_id: page.id})
@@ -696,5 +823,171 @@ defmodule Brando.Images.DeliveryTest do
              )
 
     assert Enum.sort(Agent.get(parts, & &1)) == [100, 5 * 1024 * 1024]
+  end
+
+  defp last_attempt(image) do
+    {:ok, job} = Images.Processing.queue_processing(image, :system)
+    Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [state: "executing", attempt: job.max_attempts])
+    Repo.get!(Oban.Job, job.id)
+  end
+
+  test "a superseded restore failure leaves editors waiting for the new processor", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg) |> generate()
+      drain_one(:image_delivery)
+      saved = Repo.get!(Images.Image, image.id)
+      File.rm!(Images.Utils.media_path(saved.path))
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Images.image_topic(image.id))
+      Brando.Assets.ProcessingStatus.subscribe(:image, image.id)
+
+      Mox.expect(Client.Mock, :get_object, fn "bucket", _, _ ->
+        assert {:ok, _} = Images.Processing.queue_processing(saved, :system)
+        {:error, :unavailable}
+      end)
+
+      assert {:error, _} = Brando.Worker.ImageProcessor.perform(last_attempt(saved))
+      assert Images.Processing.processing_queued?(saved)
+      assert Repo.get!(Images.Image, image.id).delivery == saved.delivery
+      refute_received {:asset_processing, :image, _, :failed}
+      refute_received {_, [:image, :error], _}
+
+      Mox.expect(Client.Mock, :get_object, fn "bucket", _, _ -> {:error, :unavailable} end)
+      assert {:error, _} = Brando.Worker.ImageProcessor.perform(last_attempt(saved))
+      assert_received {:asset_processing, :image, _, :failed}
+      assert_received {_, [:image, :error], _}
+      assert Repo.get!(Images.Image, image.id).delivery["state"] == "failed"
+      Mox.verify!()
+    end)
+  end
+
+  # Interrupt the last attempt after it has stored its candidate and before
+  # it hands off to the uploader. A replacement runs its own callback.
+  defp fail_last_callback(cfg, image, before_failure) do
+    Brando.Assets.ProcessingStatus.subscribe(:image, image.id)
+
+    callback = fn old, _user ->
+      if old.path == image.path do
+        pending_image(old)
+        before_failure.(old)
+        raise "old callback failed"
+      end
+    end
+
+    put_test_env(Images, Keyword.put(Brando.config(Images), :default_config, %{cfg | completed_callback: callback}))
+
+    assert_raise RuntimeError, "old callback failed", fn ->
+      Brando.Worker.ImageProcessor.perform(last_attempt(image))
+    end
+
+    Repo.get!(Images.Image, image.id)
+  end
+
+  test "a late processor failure cannot mark an already delivered replacement failed", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      initial = upload(cfg)
+
+      latest =
+        fail_last_callback(cfg, initial, fn old ->
+          binary = File.read!("test/fixtures/sample.jpg") <> "edit"
+          {:ok, edit} = Images.Crop.save_replace(old, binary, %{x: 55, y: 45}, :system)
+          on_exit(fn -> File.rm_rf(Images.Utils.media_path(Path.dirname(edit.path))) end)
+          drain_one(:image_processing)
+          pending_image(edit)
+          drain_one(:image_delivery)
+          assert Repo.get!(Images.Image, initial.id).delivery["active"]["path"] == edit.path
+        end)
+
+      refute latest.path == initial.path
+      refute_received {:asset_processing, :image, _, :failed}
+      assert latest.delivery["active"]["path"] == latest.path
+      assert latest.delivery["state"] == "delivered"
+    end)
+  end
+
+  test "a late processor failure skips an image refocused before the next generation", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      latest =
+        fail_last_callback(cfg, upload(cfg), fn old ->
+          assert {:ok, _} = Images.update_image(old, %{focal: %{x: 12, y: 34}}, :system)
+        end)
+
+      assert latest.focal.x == 12
+      assert latest.delivery["state"] == "pending"
+    end)
+  end
+
+  test "a late processor failure skips a requeued image even before its metadata changes", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      latest =
+        fail_last_callback(cfg, upload(cfg), fn old ->
+          assert {:ok, _} = Images.Processing.queue_processing(old, :system)
+        end)
+
+      assert Images.Processing.processing_queued?(latest)
+      assert latest.delivery["state"] == "pending"
+    end)
+  end
+
+  test "a final callback failure marks its own pending generation failed", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      latest = fail_last_callback(cfg, upload(cfg), fn _ -> :ok end)
+      assert %{"state" => "failed", "error" => "processing"} = latest.delivery
+      assert_received {:asset_processing, :image, _, :failed}
+    end)
+  end
+
+  test "a size run waits through the uploader's per-file timeout and keeps its render held", %{cfg: cfg} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      run = Ecto.UUID.generate()
+      page = Factory.insert(:page)
+      image = upload(cfg)
+      Repo.insert!(%Var{page_id: page.id, type: :image, key: "hero", label: "Hero", image_id: image.id})
+      assert 1 = Images.SizeRun.queue([image], :system, run: run)
+      drain_one(:image_processing)
+      pending_image(image)
+      assert [job] = all_enqueued(worker: Brando.Worker.ImageUploader)
+      assert job.meta["image_size_run"] == run
+      timeout = Brando.Worker.ImageUploader.timeout(job)
+      assert timeout == :timer.seconds(1260)
+      query = from j in Oban.Job, where: j.id == ^job.id
+      Repo.update_all(query, set: [state: "executing", attempted_at: DateTime.add(DateTime.utc_now(), -410)])
+
+      assert Images.SizeRun.remaining(run) == 1
+      assert {:snooze, _} = Images.SizeRun.watch(%Oban.Job{args: %{"run" => run}}, :system)
+      assert [render] = all_enqueued(worker: Brando.Worker.EntryRenderer)
+      assert render.state == "scheduled"
+      assert render.meta["brando_hold"] == [Images.SizeRun.hold_key(run)]
+      assert run in render.meta["brando_runs"]
+      Repo.update_all(query, set: [attempted_at: DateTime.add(DateTime.utc_now(), -timeout, :millisecond)])
+      assert Images.SizeRun.remaining(run) == 0
+    end)
+  end
+
+  test "a page saved before first processing gets local sizes, then the published URLs", %{cfg: cfg, cdn: cdn} do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      image = upload(cfg)
+      user = Factory.insert(:random_user)
+      page = Factory.insert(:page, creator: user)
+      code = ~s(<div>{% picture photo { prefix: '/media', srcset: 'default' } %}</div>)
+      template = ProposalFixtures.module!(user, "Photo", code, [])
+      block = ProposalFixtures.root_block!(%{work: page, user: user}, :module, template, 0)
+      Repo.insert!(%Var{block_id: block.id, type: :image, key: "photo", label: "Photo", image_id: image.id})
+      assert {:ok, _} = Blocks.render_entry(Page, page.id)
+      pending = generate(image)
+      assert [render] = all_enqueued(worker: Brando.Worker.EntryRenderer)
+      assert render.meta["brando_hold"] == ["brando_image_burst"]
+      Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+      assert Repo.get!(Page, page.id).rendered_blocks =~ ~s(src="/media/#{pending.sizes["large"]}")
+
+      drain_one(:image_delivery)
+      saved = Repo.get!(Images.Image, image.id)
+      Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+      assert Repo.get!(Page, page.id).rendered_blocks =~ ~s(src="#{cdn.media_url}/media/#{saved.sizes["large"]}")
+
+      generate(saved)
+      assert [] == all_enqueued(worker: Brando.Worker.EntryRenderer)
+      drain_one(:image_delivery)
+      assert [_] = all_enqueued(worker: Brando.Worker.EntryRenderer)
+    end)
   end
 end

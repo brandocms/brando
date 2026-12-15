@@ -18,6 +18,7 @@ defmodule Brando.Content.RenderFailureTest do
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
   alias Brando.Repo
+  alias Brando.Revisions
   alias Brando.Villain.RenderFailure
 
   @moduletag :capture_log
@@ -70,7 +71,7 @@ defmodule Brando.Content.RenderFailureTest do
       assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
       assert %{rows: [%{backup: true, failure: nil} = original]} = RenderState.list()
       refute Map.has_key?(original, :previous)
-      refute RenderState.confirmed?(%{Page => [c.identity.id]})
+      assert RenderState.clear_for_cleanup?(%{Page => [c.identity.id]})
 
       set_code(c.text_module, "  ")
 
@@ -87,7 +88,7 @@ defmodule Brando.Content.RenderFailureTest do
       assert rendered(c.identity) == c.stored
       assert length(rows(c.identity)) == 3
       assert {:error, :unavailable} = RenderState.act("restore", row.token, :system)
-      refute RenderState.confirmed?(%{Page => [c.identity.id]})
+      refute RenderState.clear_for_cleanup?(%{Page => [c.identity.id]})
     end
 
     test "an editor save retires obsolete recovery actions without confirming pending image work", c do
@@ -100,7 +101,7 @@ defmodule Brando.Content.RenderFailureTest do
       assert {:ok, _} = Brando.Pages.update_page(changeset, c.user)
       assert %{rows: []} = RenderState.list()
       assert {:error, :unavailable} = RenderState.act("restore", row.token, :system)
-      refute RenderState.confirmed?(entries)
+      refute RenderState.clear_for_cleanup?(entries)
     end
 
     test "removing an entry also removes its recovery data", c do
@@ -133,15 +134,80 @@ defmodule Brando.Content.RenderFailureTest do
       assert rendered(c.identity) in [nil, ""]
     end
 
+    test "restoring a revision that removes the last block clears the stored HTML", c do
+      page = load(c.identity)
+      {:ok, revision} = Revisions.create_revision(%{page | entry_blocks: []}, c.user, false)
+      set_code(c.text_module, "v2 {% ref refs.body %}")
+      assert {:ok, _} = Blocks.render_entry(Page, page.id)
+      assert %{rows: [%{backup: true}]} = RenderState.list()
+
+      assert {:ok, _} = Revisions.set_entry_to_revision(Page, page.id, revision.revision, c.user)
+      assert rows(page) == []
+      assert rendered(page) == ""
+      assert %{rows: []} = RenderState.list()
+    end
+
+    test "publishing a scheduled revision never leaves the old HTML on a cleared page", c do
+      page = load(c.identity)
+      {:ok, revision} = Revisions.create_revision(%{page | status: :draft, entry_blocks: []}, c.user, false)
+      {1, _} = Revisions.mark_revision_scheduled(Page, page.id, revision.revision, true)
+      job = Brando.InvalidRevisions.scheduled_job(page, revision.revision, c.user)
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: :published}} = Brando.Worker.EntryPublisher.perform(job)
+        assert rows(page) == []
+        assert rendered(page) == ""
+        Oban.drain_queue(queue: :default, with_safety: false)
+        assert %{rows: []} = RenderState.list()
+      end)
+    end
+
+    test "an empty datasource clears its own output but cannot excuse an empty template", c do
+      {:ok, identifier} = Brando.Content.create_identifier(Page, c.identity)
+
+      for {type, code} <- [
+            liquid: "{% for item in entries %}<p>{{ item.title }}</p>{% endfor %}",
+            heex: "<p :for={item <- @entries}>{item.title}</p>"
+          ] do
+        module =
+          Brando.Factory.insert(:module,
+            type: type,
+            code: code,
+            datasource: true,
+            datasource_type: :selection,
+            datasource_module: to_string(BrandoIntegration.ModuleWithDatasource),
+            datasource_query: "chosen_pages"
+          )
+
+        page = Brando.Factory.insert(:page, creator: c.user)
+        block = add_block(page, module, c.user, 0)
+
+        join =
+          Repo.insert!(%Brando.Content.BlockIdentifier{block_id: block.id, identifier_id: identifier.id, sequence: 0})
+
+        assert {:ok, _} = Blocks.render_entry(Page, page.id)
+        assert rendered(page) =~ "Identity"
+
+        Repo.delete!(join)
+        set_code(module, "  ", type)
+        assert {:error, {:render_failed, [%RenderFailure{kind: :empty}]}} = Blocks.render_entry(Page, page.id)
+        assert rendered(page) =~ "Identity"
+
+        set_code(module, code, type)
+        assert {:ok, _} = Brando.Datasource.update_datasource(BrandoIntegration.ModuleWithDatasource)
+        assert rendered(page) == ""
+      end
+    end
+
     test "a render in flight cannot confirm a newer publication, a fresh unchanged render can", c do
       entries = %{Page => [c.identity.id]}
       RenderState.require_confirmation(entries)
       earlier = RenderState.before_load(Page, c.identity.id)
       RenderState.require_confirmation(entries)
       RenderState.accepted(c.identity, c.identity, earlier)
-      refute RenderState.confirmed?(entries)
+      refute RenderState.clear_for_cleanup?(entries)
       assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
-      assert RenderState.confirmed?(entries)
+      assert RenderState.clear_for_cleanup?(entries)
       assert rendered(c.identity) == c.stored
     end
   end
@@ -371,11 +437,22 @@ defmodule Brando.Content.RenderFailureTest do
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, _} = Blocks.render_entry(Fragment, c.fragment.id)
-        assert RenderState.confirmed?(%{Fragment => [c.fragment.id]})
-        refute RenderState.confirmed?(entries)
+        assert RenderState.clear_for_cleanup?(%{Fragment => [c.fragment.id]})
+        refute RenderState.clear_for_cleanup?(entries)
         assert %{success: 1} = Oban.drain_queue(queue: :default, with_safety: false)
-        assert RenderState.confirmed?(entries)
+        assert RenderState.clear_for_cleanup?(entries)
       end)
+    end
+
+    test "an explicitly cleared fragment also clears a page containing only that fragment", c do
+      page = Brando.Factory.insert(:page, creator: c.user)
+      add_fragment_block(page, c.fragment, c.user)
+      assert {:ok, _} = Blocks.render_entry(Page, page.id)
+      assert rendered(page) == c.fragment_html
+
+      {:ok, revision} = Revisions.create_revision(%{c.fragment | entry_blocks: []}, c.user, false)
+      assert {:ok, _} = Revisions.set_entry_to_revision(Fragment, c.fragment.id, revision.revision, c.user)
+      assert rendered(page) == ""
     end
 
     test "that fails is not stored, and the entries embedding it do not render again", c do

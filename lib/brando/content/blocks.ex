@@ -178,6 +178,22 @@ defmodule Brando.Content.Blocks do
   end
 
   @doc """
+  Clear the HTML of fields emptied by a revision or transfer while the writer
+  holds the entry lock. A field omitted from an old revision or held back by
+  permissions stays untouched.
+  """
+  def clear_restored_fields(%Changeset{data: %schema{}, params: params} = changeset) do
+    cleared =
+      for %{name: name} <- schema.__blocks_fields__(),
+          assoc = :"entry_#{name}",
+          params[to_string(assoc)] == [],
+          Changeset.get_field(changeset, assoc) == [],
+          do: {name, ""}
+
+    put_rendered(changeset, cleared, :always)
+  end
+
+  @doc """
   Renders every block field of `entry` without storing anything. `entry` is
   loaded with its blocks, as `Brando.Blueprint.EntryQuery.get/2` loads it.
 
@@ -1780,8 +1796,9 @@ defmodule Brando.Content.Blocks do
     prepare = Keyword.get(opts, :prepare, & &1)
 
     with {:ok, entry} <- Brando.Blueprint.EntryQuery.get(schema, id),
-         {:ok, rendered} <- render_fields(schema, entry),
-         :ok <- RenderState.check(entry, rendered, opts) do
+         {result, empty_sources} = Villain.RenderFailures.collect_empty_sources(fn -> render_fields(schema, entry) end),
+         {:ok, rendered} <- result,
+         :ok <- RenderState.check(entry, rendered, opts, empty_sources) do
       changeset =
         entry
         |> Changeset.change()

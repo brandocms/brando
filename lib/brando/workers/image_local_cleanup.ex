@@ -39,8 +39,18 @@ defmodule Brando.Worker.ImageLocalCleanup do
     |> Oban.insert!()
   end
 
+  # Recheck once a day for a week in total. A failed render or a retained
+  # recovery copy may need an editor, and snoozes do not consume attempts.
+  @max_snoozes 6
+
   @impl true
-  def perform(job), do: TenantJob.run(job, fn -> clean(job.args) end)
+  def perform(job), do: TenantJob.run(job, fn -> maybe_defer(clean(job.args), job.meta) end)
+
+  defp maybe_defer(:defer, meta) do
+    if (meta["snoozed"] || 0) < @max_snoozes, do: {:snooze, 86_400}, else: :ok
+  end
+
+  defp maybe_defer(result, _), do: result
 
   defp clean(%{"image_id" => id, "generation" => generation}) do
     with %{cdn: true} = image <- Images.get_live_image(id),
@@ -50,12 +60,12 @@ defmodule Brando.Worker.ImageLocalCleanup do
          {:ok, cfg} <- Images.get_config_for(image),
          %{enabled: true, keep_local_copy: false} = cdn <- Images.effective_cdn(cfg),
          cfg = %{cfg | cdn: cdn},
-         :ok <- rendered(id),
+         :ok <- rendered(image, cdn),
          :ok <- verify(image, cfg) do
       Images.Delivery.locked(id, &remove(&1, image, generation, cfg))
     else
       {:error, _} = error -> error
-      {:snooze, _} = snooze -> snooze
+      :defer -> :defer
       _ -> :ok
     end
   end
@@ -77,28 +87,22 @@ defmodule Brando.Worker.ImageLocalCleanup do
 
   defp dependencies(id), do: [id] |> Images.Rerender.entries() |> Images.Rerender.with_embeddings()
 
-  defp rendered(id) do
-    entries = dependencies(id)
+  defp rendered(image, cdn) do
+    entries = dependencies(image.id)
 
-    cond do
-      RenderQueue.unfinished?(entries) -> {:snooze, 300}
-      RenderState.confirmed?(entries) -> :ok
-      # A failed/cancelled/pruned job is not evidence of a successful render.
-      true -> :keep
-    end
+    if RenderQueue.unfinished?(entries) || !RenderState.clear_for_cleanup?(entries) ||
+         local_links?(entries, local_keys(image), cdn.media_url),
+       do: :defer,
+       else: :ok
   end
 
   defp remove(current, image, generation, cfg) do
     if current && current.cdn && current.delivery == image.delivery && current?(current, generation) &&
          !Images.Processing.processing_queued?(current) do
-      keys = local_keys(image)
-      entries = dependencies(image.id)
-
-      if RenderState.confirmed?(entries) && !local_links?(entries, keys, cfg.cdn.media_url),
-        do: CDN.remove_local_copies(keys, cfg)
+      with :ok <- rendered(current, cfg.cdn), do: CDN.remove_local_copies(local_keys(current), cfg)
+    else
+      :ok
     end
-
-    :ok
   end
 
   defp local_keys(%{delivery: nil} = image), do: CDN.image_keys(image)

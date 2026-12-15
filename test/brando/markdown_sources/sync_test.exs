@@ -289,6 +289,25 @@ defmodule Brando.MarkdownSources.SyncTest do
       {:ok, pages: pages}
     end
 
+    test "publishing an empty document clears Follow pages", c do
+      sync_markdown(c, "b", "")
+      assert markdown_html(c) == ""
+
+      for page <- c.pages do
+        assert Repo.get!(Brando.Pages.Page, page.id).rendered_blocks == ""
+      end
+    end
+
+    @tag :capture_log
+    test "an empty document cannot clear an unrelated blank block beside it", c do
+      [page | _] = c.pages
+      module = Brando.Factory.insert(:module, type: :liquid, code: "  ")
+      Brando.ProposalFixtures.root_block!(%{user: page.creator, work: page}, :module, module, 1)
+
+      sync_markdown(c, "b", "")
+      assert Repo.get!(Brando.Pages.Page, page.id).rendered_blocks =~ "First"
+    end
+
     test "tags and outputs stay literal text on Follow pages", c do
       markdown =
         "MARKA {{ entry.title | upcase }} MARKB {% for a in (1..3) %}x{% endfor %} MARKC " <>

@@ -44,7 +44,6 @@ defmodule BrandoAdmin.Components.Form.Block do
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
   use Brando.Tracing.Decorator
-  alias Brando.Cache
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
@@ -3151,9 +3150,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   def update_liquex_block_var(socket, var_key, :image, data) do
-    path = get_in(data, [:image, Access.key(:path)])
-    media_path = Brando.Utils.media_url(path)
-    update_liquid_split_var(socket, var_key, media_path)
+    update_liquid_split_var(socket, var_key, preview_image_src(data[:image]))
   end
 
   def update_liquex_block_var(socket, var_key, :video, data) do
@@ -3222,70 +3219,38 @@ defmodule BrandoAdmin.Components.Form.Block do
       |> String.split(".")
       |> Enum.map(&String.to_existing_atom/1)
 
-    # The image, not only its path: one only the CDN has is served from there
-    case Utils.try_path(entry, var_path) do
-      %{path: path} = image when is_binary(path) ->
-        Utils.img_url(image, :original, prefix: Utils.media_url())
-
-      _ ->
-        ""
-    end
+    preview_image_src(Utils.try_path(entry, var_path))
   rescue
     ArgumentError -> ""
   end
 
+  # A private upload may not have a public size yet. Only the editor can
+  # show the original while it is processing.
+  defp preview_image_src(%{path: path} = image) when is_binary(path) do
+    case Utils.img_url(image, :original, prefix: Utils.media_url()) do
+      "" -> Brando.Images.URL.editor_url(image)
+      url -> url
+    end
+  end
+
+  defp preview_image_src(_), do: ""
+
   defp liquid_render_module_picture_src(var_name, vars) do
     case Enum.find(vars, &(Changeset.get_field(&1, :key) == var_name)) do
-      nil ->
-        ""
-
-      var_cs ->
-        var_image_src(var_cs)
+      nil -> ""
+      var_cs -> var_image_src(Changeset.apply_changes(var_cs))
     end
   end
 
-  defp var_image_src(var_cs) do
-    image_id = Changeset.get_field(var_cs, :image_id)
-    image = Changeset.get_field(var_cs, :image)
+  defp var_image_src(%{image_id: nil}), do: ""
+  defp var_image_src(%{image_id: id, image: %{id: id} = image}), do: preview_image_src(image)
 
-    cond do
-      image_id == nil ->
-        ""
-
-      image == %Ecto.Association.NotLoaded{} ->
-        cached_var_image_src(image_id)
-
-      is_struct(image, Brando.Images.Image) ->
-        path = image.path
-        media_path = Brando.Utils.media_url(path)
-        Cache.put("var_image_#{image_id}", media_path, :timer.minutes(3))
-        media_path
-
-      true ->
-        require Logger
-
-        Logger.error("""
-
-        other:
-        #{inspect(image_id, pretty: true)}
-        #{inspect(image, pretty: true)}
-
-        """)
-
-        ""
-    end
-  end
-
-  defp cached_var_image_src(image_id) do
-    case Cache.get("var_image_#{image_id}") do
-      nil ->
-        image = Brando.Images.get_image!(image_id)
-        media_path = Brando.Utils.media_url(image.path)
-        Cache.put("var_image_#{image_id}", media_path, :timer.minutes(3))
-        media_path
-
-      media_path ->
-        media_path
+  # The var can have only the ID, or a new ID and the old image still
+  # preloaded. Cache the query so a new generation evicts the old one.
+  defp var_image_src(%{image_id: id}) do
+    case Brando.Images.get_image(%{matches: %{id: id}, cache: {:ttl, :timer.minutes(3)}}) do
+      {:ok, image} -> preview_image_src(image)
+      {:error, _} -> ""
     end
   end
 

@@ -225,7 +225,7 @@ defmodule Brando.Query.Mutations do
       if has_changes(changeset) do
         # Enqueue async cascade (merged datasource + identifier)
         identifier_id = get_identifier_id(identifier_result)
-        retire_recovery_copy(entry, changeset)
+        RenderState.saved(entry, changeset)
         render_entry? = render_entry?(module, changeset, rendered_status)
         enqueue_entry_cascade(module, entry, identifier_id, render_entry: render_entry?)
         maybe_render_after_commit(module, entry, resynced?)
@@ -943,17 +943,10 @@ defmodule Brando.Query.Mutations do
   # `publish_at` that passed while it rendered may have moved the status since,
   # back to the stored one too.
   defp render_entry?(module, changeset, rendered_status) do
-    if rendered?(module, changeset),
+    if RenderState.rendered?(module, changeset),
       do: status(changeset) != rendered_status,
       else: Map.has_key?(changeset.changes, :status)
   end
-
-  defp retire_recovery_copy(%module{} = entry, changeset) do
-    if module.__blocks_fields__() != [] and rendered?(module, changeset), do: RenderState.saved(entry)
-  end
-
-  defp rendered?(module, changeset),
-    do: Enum.all?(module.__blocks_fields__(), &Map.has_key?(changeset.changes, :"rendered_#{&1.name}_at"))
 
   defp status(changeset), do: Map.get(changeset.changes, :status, Map.get(changeset.data, :status))
 

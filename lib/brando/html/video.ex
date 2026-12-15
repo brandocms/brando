@@ -169,7 +169,7 @@ defmodule Brando.HTML.Video do
   def video(%{video: %Video{type: :upload} = video, opts: opts} = assigns) do
     render_video(assigns, video, opts,
       src: get_upload_video_url(video),
-      poster: get_video_thumbnail(video)
+      poster: Brando.Videos.Helpers.thumbnail_url(video)
     )
   end
 
@@ -228,7 +228,7 @@ defmodule Brando.HTML.Video do
   def video(%{video: %Video{type: :external_file} = video, opts: opts} = assigns) do
     render_video(assigns, video, opts,
       src: video.source_url || "",
-      poster: get_video_thumbnail(video)
+      poster: Brando.Videos.Helpers.thumbnail_url(video)
     )
   end
 
@@ -574,12 +574,6 @@ defmodule Brando.HTML.Video do
   end
 
   defp get_upload_video_url(_), do: ""
-
-  defp get_video_thumbnail(%Video{thumbnail: %Brando.Images.Image{} = img}) do
-    Brando.Utils.media_url(img.path)
-  end
-
-  defp get_video_thumbnail(_), do: false
 
   defp figcaption_tag(assigns) do
     ~H"""

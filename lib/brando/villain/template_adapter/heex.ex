@@ -177,7 +177,7 @@ defmodule Brando.Villain.TemplateAdapter.Heex do
           |> Map.merge(%{"request" => request})
 
         {:ok, entries} = Datasource.list_results(ds_module, query, mapped_vars, language, :list)
-        Map.put(assigns, :entries, entries || [])
+        Map.put(assigns, :entries, TemplateAdapter.datasource_entries(module, entries))
 
       %{datasource: true, datasource_type: :selection, datasource_module: ds_module, datasource_query: query} ->
         identifier_ids = Enum.map(block.block_identifiers, & &1.identifier_id)
@@ -185,14 +185,12 @@ defmodule Brando.Villain.TemplateAdapter.Heex do
         entries_with_meta = Brando.Villain.Parser.add_meta_to_entries(entries, block)
 
         assigns
-        |> Map.put(:entries, entries || [])
+        |> Map.put(:entries, TemplateAdapter.datasource_entries(module, entries))
         |> Map.put(:entries_with_meta, entries_with_meta || [])
 
       # The one entry chosen for a `:single` block, as `entries`.
-      %{datasource: true, datasource_type: :single, datasource_module: ds_module, datasource_query: query} ->
-        ids = block.block_identifiers |> Enum.sort_by(&(&1.sequence || 0)) |> Enum.map(& &1.identifier_id)
-        {:ok, entries} = Datasource.get_single_entries(ds_module, query, ids)
-        Map.put(assigns, :entries, entries)
+      %{datasource: true, datasource_type: :single} ->
+        Map.put(assigns, :entries, TemplateAdapter.single_entries(module, block))
 
       _ ->
         Map.put(assigns, :entries, [])

@@ -805,7 +805,7 @@ defmodule Brando.SSG do
     source = Keyword.get(opts, :media_path, media_source(site))
 
     if File.dir?(source) do
-      copy_directory(source, Path.join(output_path, "media"))
+      copy_directory(source, output_path, "media")
     else
       :ok
     end
@@ -815,44 +815,54 @@ defmodule Brando.SSG do
     if Tenant.mode() == :multi, do: Storage.media_root(site), else: Brando.config(:media_path)
   end
 
-  defp copy_directory(source, destination) do
-    with :ok <- validate_copy_source(source),
-         :ok <- File.mkdir_p(Path.dirname(destination)),
-         {:ok, _files} <- File.cp_r(source, destination) do
-      :ok
+  # Both release assets and the media tree can populate /media. Skip the
+  # private originals before descending into them, even on a failed build.
+  defp copy_directory(source, output_path, subdirectory \\ "") do
+    destination = Path.join(output_path, subdirectory)
+
+    if List.starts_with?(Path.split(Path.expand(destination)), Path.split(Path.expand(source))) do
+      {:error, {:copy_failed, destination, :einval}}
     else
-      {:error, {:unsupported_source_file, _path}} = error -> error
-      {:error, {:source_file_stat_failed, _path, _reason}} = error -> error
-      {:error, {:source_directory_read_failed, _path, _reason}} = error -> error
-      {:error, reason, path} -> {:error, {:copy_failed, path, reason}}
-      {:error, reason} -> {:error, {:copy_failed, source, reason}}
+      copy_contents(source, destination, Path.join(output_path, "media/brando-private"))
     end
   end
 
-  defp validate_copy_source(directory) do
-    case File.ls(directory) do
-      {:ok, entries} -> validate_copy_entries(directory, entries)
-      {:error, reason} -> {:error, {:source_directory_read_failed, directory, reason}}
+  defp source_entries(source) do
+    case File.ls(source) do
+      {:ok, entries} -> {:ok, entries}
+      {:error, reason} -> {:error, {:source_directory_read_failed, source, reason}}
     end
   end
 
-  defp validate_copy_entries(directory, entries) do
+  defp copy_contents(source, destination, excluded) do
+    with {:ok, entries} <- source_entries(source),
+         :ok <- copy_result(File.mkdir_p(destination), destination) do
+      copy_entries(entries, source, destination, excluded)
+    end
+  end
+
+  defp copy_entries(entries, source, destination, excluded) do
     Enum.reduce_while(entries, :ok, fn entry, :ok ->
-      case validate_copy_entry(Path.join(directory, entry)) do
+      case copy_entry(Path.join(source, entry), Path.join(destination, entry), excluded) do
         :ok -> {:cont, :ok}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
   end
 
-  defp validate_copy_entry(path) do
+  defp copy_entry(_path, excluded, excluded), do: :ok
+
+  defp copy_entry(path, destination, excluded) do
     case File.lstat(path) do
-      {:ok, %{type: :directory}} -> validate_copy_source(path)
-      {:ok, %{type: :regular}} -> :ok
+      {:ok, %{type: :directory}} -> copy_contents(path, destination, excluded)
+      {:ok, %{type: :regular}} -> copy_result(File.cp(path, destination), path)
       {:ok, _symlink_or_special} -> {:error, {:unsupported_source_file, path}}
       {:error, reason} -> {:error, {:source_file_stat_failed, path, reason}}
     end
   end
+
+  defp copy_result(:ok, _path), do: :ok
+  defp copy_result({:error, reason}, path), do: {:error, {:copy_failed, path, reason}}
 
   defp output_stats(_output_path, true), do: {:ok, %{file_count: 0, total_size: 0}}
 

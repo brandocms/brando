@@ -62,13 +62,7 @@ defmodule Brando.CDN do
   @type changeset :: Ecto.Changeset.t()
   @type upload_error :: {:error, {:cdn, {:upload, :failed}}}
 
-  def config(module) do
-    case Brando.config(module, :cdn) do
-      nil -> %Brando.CDN.Config{}
-      opts when is_list(opts) -> struct(Brando.CDN.Config, opts)
-      config -> config
-    end
-  end
+  def config(module), do: Brando.CDN.Config.normalize(Brando.config(module, :cdn))
 
   def config(module, :s3) do
     s3_cfg =

@@ -170,8 +170,15 @@ defmodule Brando.MarkdownSources do
   # read time covers versions stored before.
   def render(data) do
     case resolved_version(data) do
-      %Version{html: html} when is_binary(html) -> Brando.Villain.InertLiquid.encode(html)
-      _ -> ""
+      %Version{html: "", markdown: markdown} when is_binary(markdown) ->
+        if String.trim(markdown) == "", do: Brando.Villain.RenderFailures.empty_source()
+        ""
+
+      %Version{html: html} when is_binary(html) ->
+        Brando.Villain.InertLiquid.encode(html)
+
+      _ ->
+        ""
     end
   end
 

@@ -123,12 +123,16 @@ makes that render run now.
 
 ### Render recovery
 
-If a module is missing, a template fails or a background render would leave
-a previously populated block field empty, Brando keeps the stored HTML of
-**all** the entry's block fields. A preview can still show the diagnostic.
+Brando keeps the stored HTML of **all** the entry's block fields if a module
+is missing, a template fails or a background render unexpectedly empties a
+populated block field. A preview can still show the diagnostic.
 To empty a field intentionally, clear it in the editor and save the entry.
 The listing’s **Re-render** action can also clear stale HTML after the
-last block has been removed.
+last block has been removed. Restoring or scheduling a revision with an
+explicitly empty field clears it on publication. Content transfers and
+recovery also respect fields that were explicitly emptied. A field can
+empty when every active top-level block has an empty source, such as a
+listing with no results or a synced Markdown document that was cleared.
 
 Superusers can open **Utilities → Render recovery** in the affected
 environment. Rejected renders appear first, with the entry schema and ID,

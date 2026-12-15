@@ -3174,6 +3174,8 @@ as the application answered it, byte for byte:
   its log.
 - `_redirects.json`: the site's redirects (below).
 - `assets/` and `media/`: the build's asset set and the site's media.
+  Static builds exclude `media/brando-private/`, where Brando keeps private
+  image originals.
 
 The build requests every one of these from the application the way it
 requests the pages, with the same signed header, which it sends in every

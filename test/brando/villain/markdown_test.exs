@@ -93,6 +93,19 @@ defmodule Brando.Villain.MarkdownTest do
       assert markdown =~ ~r/^!\[The pool\]\(http[^)]+\/media\/image\/[^)]+\.jpg\)\n\n\*The old pool\*$/
     end
 
+    test "a picture without sizes falls back only to a public original", %{image: image} do
+      module = module!("{% ref refs.cover %}")
+
+      picture = fn path ->
+        cover = %{image | path: path, sizes: %{}}
+        ref = ref("cover", "picture", %Brando.Villain.Blocks.PictureBlock.Data{}, %{image_id: cover.id, image: cover})
+        render([block(module, [ref])])
+      end
+
+      assert picture.("images/cover.jpg") =~ "/media/images/cover.jpg"
+      assert picture.("brando-private/default/source/cover.jpg") == ""
+    end
+
     test "videos are links, and what a reader cannot use is left out" do
       module = module!("{% ref refs.video %}{% ref refs.svg %}{% ref refs.map %}<form><button>Book</button></form>")
 

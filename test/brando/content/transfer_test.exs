@@ -280,11 +280,13 @@ defmodule Brando.Content.TransferTest do
     updated = Repo.get!(Page, c.target.id)
     assert updated.title == "Source"
     assert updated.status == :published
+    assert updated.rendered_blocks =~ "Saved content"
     assert {:ok, _} = Transfer.restore(receipt.id, c.user)
     restored = Repo.get!(Page, c.target.id)
     assert restored.title == "Destination"
     assert restored.meta_title == "Original SEO"
     assert restored.status == :published
+    assert restored.rendered_blocks == ""
     assert blocks(c.target, c.user) == []
   end
 
@@ -587,8 +589,10 @@ defmodule Brando.Content.TransferTest do
     assert copied.creator_id == c.user.id
     assert copied.source == Page.Blocks
     assert hd(copied.refs).data.data.text == "<p>Saved content</p>"
+    assert Repo.get!(Page, c.target.id).rendered_blocks =~ "Saved content"
     assert {:ok, _} = Transfer.restore(receipt.id, c.user)
     assert blocks(c.target, c.user) == []
+    assert Repo.get!(Page, c.target.id).rendered_blocks == ""
   end
 
   # The render keeps the entry's HTML (Blocks.render_entry/2). The identifier,

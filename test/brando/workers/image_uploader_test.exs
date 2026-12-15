@@ -149,7 +149,7 @@ defmodule Brando.Worker.ImageUploaderTest do
     Oban.Testing.with_testing_mode(:manual, fn ->
       assert %{failure: 0, cancelled: 0} = Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
       assert Repo.get!(Oban.Job, render.id).state == "completed"
-      assert Brando.Content.RenderState.confirmed?(%{Brando.Pages.Page => [page.id]})
+      assert Brando.Content.RenderState.clear_for_cleanup?(%{Brando.Pages.Page => [page.id]})
       assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
       refute local?(image.path)
       refute local?(image.sizes["large"])

@@ -50,8 +50,13 @@ library and libvips. It is the default `processor_module`:
 config :brando, Brando.Images, processor_module: Brando.Images.Processor.Vix
 ```
 
-Keep libvips/Vix supported by your runtime and build image; test processing on the deployment platform. Size and
-MIME limits apply to incoming uploads, while `formats` controls processed output.
+Test every configured format on the deployment platform. Size and MIME limits
+apply to incoming uploads, while `formats` controls processed output. If libvips
+cannot write a size or encode a format, processing fails and Brando does not
+record the incomplete set. This applies to local storage and CDN delivery.
+Vix replaces each local file only after that file has been written successfully.
+[Versioned delivery](cdn.md#versioned-images-on-digitalocean-spaces) switches
+the entire set of URLs together.
 
 A raster image is also limited in pixels, counted as width × height (times
 the frames of a GIF, which processing decodes whole):
@@ -617,10 +622,13 @@ root's own folder. Undo puts those back with no folder.
 Deleting an image or a file is a soft delete: the row is marked and the files
 stay, so it can be restored. Thirty days later the nightly purge removes the
 row. The files are removed by a separate nightly job,
-`Brando.Worker.MediaOrphanCleanup`, which deletes what no image or file row
-references any more, soft-deleted rows included. It leaves SVGs, dotfiles,
-symlinks and anything changed in the last 24 hours alone, and only looks under
-`images`, `videos` and `files`.
+`Brando.Worker.MediaOrphanCleanup`, which checks image and file rows in
+every environment, including the trash and pending uploads. It keeps retired
+sizes referenced in stored HTML or a recovery copy. If the scan fails, the
+job leaves all files in place. It skips SVGs, dotfiles, symlinks and anything
+changed in the last 24 hours. It scans only `images`, `videos`, `files`,
+`brando-images` and `brando-private`. With the job disabled, retired sizes
+remain on disk.
 
 With [tenancy](tenancy_and_environments.md) the job always runs. A site
 without tenancy switches it on:

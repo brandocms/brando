@@ -53,6 +53,17 @@ defmodule Brando.Content.RenderEntryStoreTest do
     assert html =~ ~s(class="v2")
   end
 
+  test "a render in flight cannot put back the blocks a revision cleared", c do
+    {:ok, revision} = Revisions.create_revision(%{c.identity | entry_blocks: []}, c.user, false)
+    change_module(c)
+    render = start_held_render(c.identity, fn -> :ok end)
+
+    {:ok, _} = Revisions.set_entry_to_revision(Page, c.identity.id, revision.revision, c.user)
+    resume(render)
+    assert {:ok, %{rendered_blocks: ""}} = Task.await(render)
+    assert rendered(c.identity) == ""
+  end
+
   @tag :capture_log
   test "a render that loses to a write every time gives up after five", c do
     test = self()

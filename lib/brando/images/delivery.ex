@@ -67,7 +67,6 @@ defmodule Brando.Images.Delivery do
 
   defp generate_flat(image, cfg, user, opts) do
     with {:ok, operations} <- Images.Operations.create(image, cfg, user),
-         {:ok, _} <- if(opts[:replace], do: Images.Utils.delete_sized_images(image), else: {:ok, []}),
          {:ok, results} <- Images.Operations.perform(operations, user, opts) do
       {:ok, Map.fetch!(results, image.id), nil}
     end
@@ -239,11 +238,18 @@ defmodule Brando.Images.Delivery do
     result
   end
 
-  def record(image, attrs) do
+  def record(image, attrs, before_write \\ fn -> :ok end) do
     locked(image.id, fn current ->
-      if current && current.path == image.path && current.delivery == image.delivery do
+      with %{deleted_at: nil}
+           when current.path == image.path and current.focal == image.focal and
+                  current.delivery == image.delivery <- current,
+           :ok <- before_write.() do
         delivery = Map.merge(current.delivery || %{}, attrs)
         Repo.update_all(from(i in Images.Image, where: i.id == ^image.id), set: [delivery: delivery])
+        :ok
+      else
+        {:error, _} = error -> error
+        _ -> :superseded
       end
     end)
   end

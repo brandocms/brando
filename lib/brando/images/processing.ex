@@ -439,7 +439,6 @@ defmodule Brando.Images.Processing do
   defp recreate_operations(image, cfg, user) do
     case Operations.create(image, cfg, user) do
       {:ok, operations} ->
-        Images.Utils.delete_sized_images(image)
         operations
 
       {:error, reason} ->

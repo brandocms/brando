@@ -49,6 +49,30 @@ defmodule Brando.Villain.TemplateAdapter do
   @callback render_container(container_def, String.t(), block, opts) :: String.t()
 
   @doc """
+  List for a datasource template. A successful empty list can explain a
+  blank render if the template uses the entries. A nil result still reads
+  as an empty list in the template, without authorising a clear.
+  """
+  def datasource_entries(%{code: code}, []) do
+    if is_binary(code) and Regex.match?(~r/\bentries(?:_with_meta)?\b/, code),
+      do: Brando.Villain.RenderFailures.empty_source()
+
+    []
+  end
+
+  def datasource_entries(_, entries), do: entries || []
+
+  @doc "The single chosen entry. A failed lookup displays nothing but cannot clear stored HTML."
+  def single_entries(module, block) do
+    ids = block.block_identifiers |> Enum.sort_by(&(&1.sequence || 0)) |> Enum.map(& &1.identifier_id)
+
+    case Brando.Datasource.fetch_single_entries(module.datasource_module, module.datasource_query, ids) do
+      {:ok, entries} -> datasource_entries(module, entries)
+      _error -> []
+    end
+  end
+
+  @doc """
   The `block` a module template sees: the block's own fields plus the module's class.
 
   Each table row also carries its vars by key, so `{{ row.city }}` (or `row.city`

@@ -83,8 +83,9 @@ defmodule Brando.DatasourcesTest do
           {:ok, module}
         end)
 
-        get(fn id ->
-          {:ok, id}
+        get(fn
+          %{title: "Unavailable"} -> {:error, :unavailable}
+          id -> {:ok, id}
         end)
       end
 
@@ -138,6 +139,32 @@ defmodule Brando.DatasourcesTest do
   test "get_single" do
     assert Brando.Datasource.get_single(TestDatasource, "single", %Brando.Content.Identifier{}) ==
              {:ok, %Brando.Content.Identifier{}}
+  end
+
+  @tag :capture_log
+  test "a failed single lookup cannot clear the last published result" do
+    user = Factory.insert(:random_user)
+    page = Factory.insert(:page, creator: user, title: "Unavailable", rendered_blocks: "Last result")
+    {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
+
+    module =
+      Factory.insert(:module,
+        type: :liquid,
+        code: "{% for item in entries %}{{ item.title }}{% endfor %}",
+        datasource: true,
+        datasource_module: to_string(TestDatasource),
+        datasource_query: "single",
+        datasource_type: :single
+      )
+
+    block = Brando.ProposalFixtures.root_block!(%{user: user, work: page}, :module, module, 0)
+    selection = Repo.insert!(%Brando.Content.BlockIdentifier{block_id: block.id, identifier_id: identifier.id})
+    assert {:ok, []} = Brando.Datasource.get_single_entries(TestDatasource, :single, [identifier.id])
+    assert {:error, {:render_failed, [%{kind: :empty}]}} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
+    assert Repo.get!(Brando.Pages.Page, page.id).rendered_blocks == "Last result"
+
+    Repo.delete!(selection)
+    assert {:ok, %{rendered_blocks: ""}} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
   end
 
   # A :single datasource block shows the one entry chosen for it, as

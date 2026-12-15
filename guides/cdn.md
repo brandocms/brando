@@ -35,9 +35,10 @@ config :brando, Brando.Files, cdn: media_cdn
 ```
 
 Use `%Brando.CDN.Config{}` and `%Brando.CDN.S3Config{}` for these shared settings.
-Some upload entry points normalize keyword lists, but the lower-level CDN
-helpers expect maps/structs. `s3: :default` resolves the shared connection above;
-a missing referenced default raises a configuration error.
+The shared image setting also accepts a keyword list. Image delivery and URL
+generation use the same defaults. Use the struct for field settings.
+`s3: :default` resolves the shared connection above. A missing referenced
+default raises a configuration error.
 
 Here `media_url` is the public root **before** `/media`. The renderer's media
 prefix supplies that part of the path. Pointing it at a URL that already ends in
@@ -107,8 +108,11 @@ keeps the source history, active keys and any pending generation. Use
 
 `img_url(image, :original)` shows the largest available size for a private
 source. Set `public_originals: true` to publish the actual source under a
-`public` key, including its metadata. The first upload can serve local
-renditions while delivery runs. A reprocess keeps the last published sizes
+`public` key, including its metadata. When the first local sizes are ready, Brando
+queues a refresh for entries already saved with the image. Those pages can
+show it even if the CDN is unavailable. Unsaved selections wait for the
+editor to save. Publication queues another refresh, which merges with the
+first if it is still waiting. A reprocess keeps the last published sizes
 until every file in the new generation is uploaded and the worker checks
 the public URLs. It sends an unauthenticated `HEAD` to each URL at
 `media_url`. Public images must return HTTP 200 with an `image/*` content
@@ -121,7 +125,8 @@ separately. A change in visibility does not revoke existing public URLs or
 purge cached files.
 
 New versioned sources live under `brando-private/` locally. Brando's media
-plug denies direct requests there. **Deny `/media/brando-private/` at any
+plug denies direct requests there. Static builds exclude that directory
+from the public media tree. **Deny `/media/brando-private/` at any
 web server serving the media folder directly** before enabling this option.
 Existing flat uploads keep their old paths and access permissions. A backfill
 does not make previously public originals private.
@@ -153,8 +158,10 @@ Keep the rest of the bucket outside that rule.
    This generates storage and network traffic. **Retry failed images**
    rebuilds failed or interrupted deliveries after the underlying problem
    is fixed. A source absent from both disk and storage requires a backup.
-4. **Restore local copies** downloads sources and sizes before disabling
-   delivery. Keep the CDN available until stored pages have been re-rendered
+4. **Restore local copies** downloads each source and its sizes into private
+   staging. Brando checks the image again before installing the files and
+   marking that generation as restored. Wait for restore to finish before
+   disabling delivery. Keep the CDN available until stored pages have been re-rendered
    and caches have expired. Maintain an independent backup of the database
    and originals. With `keep_local_copy: false` a new publication queues
    local cleanup after 24 hours. It checks the generation, shared paths,
@@ -177,12 +184,15 @@ removes its own keys. Ordinary test runs use a simulated bucket.
 ### Local file cleanup
 
 Keep `keep_local_copy: true` (the default) during rollout. With local cleanup
-enabled, each affected entry, including pages embedding a fragment, must
-complete a successful render after publication. This is recorded in the
-environment's database. Cleanup waits for outstanding jobs. Cancelling a
-job or pruning its history cannot count as success. A rejected render or
-a local URL in the stored HTML or its recovery copy keeps the local files.
-Files retained after a failed check can therefore remain beyond 24 hours.
+enabled, Brando marks each affected entry at publication, including pages
+embedding a fragment. Only a successful render can clear its marker.
+Cancelling a job or pruning its history leaves the marker in place. Entries
+first saved with the image after publication need no marker.
+
+Cleanup checks for outstanding jobs, pending markers, rejected renders and
+local URLs in stored HTML and recovery copies. If any of these remain, the
+worker keeps the files and checks again daily for up to a week after
+publication. After that it leaves the files in place.
 Use [Render recovery](block_editor.md#render-recovery) to resolve rejected
 renders. Keep local copies if templates outside the tracked associations
 or long-lived caches still use local paths.

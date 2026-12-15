@@ -117,7 +117,10 @@ defmodule Brando.Videos.Helpers do
       nil
   """
   def thumbnail_url(%Video{thumbnail: %Brando.Images.Image{} = img}) do
-    Brando.Utils.media_url(img.path)
+    case Brando.Utils.img_url(img, :original, prefix: Brando.Utils.media_url()) do
+      "" -> nil
+      url -> url
+    end
   end
 
   # A provider makes its thumbnail as it encodes: before the video is ready,

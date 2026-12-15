@@ -138,7 +138,8 @@ defmodule Brando.Worker.ImageDeliveryMaintenance do
 
   defp execute("restore", %{delivery: %{"active" => _}} = image, cfg) do
     case DeliveryCheck.restore(image, cfg) do
-      :ok -> Delivery.record(image, %{"restored" => true})
+      :ok -> :ok
+      :superseded -> :ok
       {:error, _} -> failed(image, "restore")
     end
 

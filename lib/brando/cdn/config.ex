@@ -36,4 +36,9 @@ defmodule Brando.CDN.Config do
             bucket: nil,
             keep_local_copy: true,
             s3: %Brando.CDN.S3Config{}
+
+  @doc false
+  def normalize(nil), do: %__MODULE__{}
+  def normalize(opts) when is_list(opts), do: struct(__MODULE__, opts)
+  def normalize(config), do: config
 end

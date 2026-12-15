@@ -27,7 +27,6 @@ defmodule Brando.Content.RenderState do
     field :version, :string
     field :failure, :map
     field :pending, Ecto.UUID
-    field :confirmed, :boolean, default: false
     field :token, Ecto.UUID
     field :updated_at, :utc_datetime_usec
   end
@@ -37,12 +36,12 @@ defmodule Brando.Content.RenderState do
 
   # An explicit form save may intentionally clear a field. A background
   # refresh should never silently erase a previously populated field.
-  def check(entry, rendered, opts) do
+  def check(entry, rendered, opts, empty_sources \\ MapSet.new()) do
     failures =
       for {field, html} <- rendered,
           blank?(html),
           !blank?(Map.get(entry, :"rendered_#{field}")),
-          !clearing_removed_blocks?(entry, field, opts) do
+          !clearing_field?(Map.get(entry, :"entry_#{field}"), opts, empty_sources) do
         %RenderFailure{kind: :empty, field: field, message: "Previously populated field rendered empty"}
       end
 
@@ -51,9 +50,16 @@ defmodule Brando.Content.RenderState do
 
   # An explicit listing action or maintenance resave can remove stale HTML
   # for an empty block list. A template returning whitespace still fails.
-  defp clearing_removed_blocks?(entry, field, opts) do
-    (opts[:force] || opts[:allow_removed_blocks]) && Map.get(entry, :"entry_#{field}") == []
+  defp clearing_field?([], opts, _), do: opts[:force] || opts[:allow_removed_blocks]
+
+  # Every active root must account for its own empty output. An empty feed
+  # beside an accidentally blank template cannot clear the whole field.
+  defp clearing_field?(blocks, _, empty_sources) when is_list(blocks) do
+    active = for %{block: %{active: true, id: id}} <- blocks, do: id
+    active != [] and Enum.all?(active, &MapSet.member?(empty_sources, &1))
   end
+
+  defp clearing_field?(_, _, _), do: false
 
   defp blank?(nil), do: true
   defp blank?(html), do: String.trim(html) == ""
@@ -85,12 +91,17 @@ defmodule Brando.Content.RenderState do
     write(schema, id, %{failure: detail})
   end
 
-  @doc "An editor who stored every field supersedes the recovery copy, but cannot acknowledge a queued render."
-  def saved(%schema{id: id}) do
-    Repo.update_all(
-      from(s in query(schema, id), where: not is_nil(s.previous) or not is_nil(s.failure)),
-      set: [previous: nil, version: nil, failure: nil, token: Ecto.UUID.generate()]
-    )
+  def rendered?(schema, changeset),
+    do: Enum.all?(schema.__blocks_fields__(), &Map.has_key?(changeset.changes, :"rendered_#{&1.name}_at"))
+
+  @doc "A save or restore that stored every field supersedes the recovery copy, but cannot acknowledge a queued render."
+  def saved(%schema{id: id}, changeset) do
+    if schema.__blocks_fields__() != [] and rendered?(schema, changeset) do
+      Repo.update_all(
+        from(s in query(schema, id), where: not is_nil(s.previous) or not is_nil(s.failure)),
+        set: [previous: nil, version: nil, failure: nil, token: Ecto.UUID.generate()]
+      )
+    end
   end
 
   @doc "An entry removed from its environment leaves no recovery copy."
@@ -124,7 +135,7 @@ defmodule Brando.Content.RenderState do
 
     if state && state.pending do
       Repo.update_all(from(s in query(schema, id), where: s.pending == ^state.pending),
-        set: [pending: nil, confirmed: true]
+        set: [pending: nil]
       )
     end
   end
@@ -153,18 +164,19 @@ defmodule Brando.Content.RenderState do
     Repo.one(from e in schema, where: e.id == ^id, select: fragment("xmin::text || md5(to_jsonb(?)::text)", e))
   end
 
-  @doc "Every affected entry has completed its pending render, with no later rejection."
-  def confirmed?(entries) do
+  @doc "No publication is waiting for a render and no render was rejected."
+  def clear_for_cleanup?(entries) do
+    # Owners saved after publication never needed a confirmation marker.
+    # They still go through the live and recovery HTML check.
     Enum.all?(entries, fn {schema, ids} ->
-      ids = Enum.map(ids, &to_string/1)
-
       query =
         from s in __MODULE__,
-          where: s.entry_schema == ^to_string(schema) and s.entry_id in ^ids,
-          where: s.confirmed and is_nil(s.pending) and is_nil(s.failure),
-          select: count(s.id)
+          where: s.entry_schema == ^to_string(schema) and s.entry_id in ^Enum.map(ids, &to_string/1),
+          where: not is_nil(s.pending) or not is_nil(s.failure),
+          select: true,
+          limit: 1
 
-      Repo.one(query) == length(ids)
+      is_nil(Repo.one(query))
     end)
   end
 

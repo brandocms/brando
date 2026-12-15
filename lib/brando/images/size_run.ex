@@ -146,16 +146,26 @@ defmodule Brando.Images.SizeRun do
   """
   @spec remaining(String.t() | nil) :: non_neg_integer()
   def remaining(run \\ nil) do
-    workers = Enum.map([Worker.ImageProcessor, Worker.ImageUploader], &Oban.Worker.to_string/1)
+    processor = Oban.Worker.to_string(Worker.ImageProcessor)
+    uploader = Oban.Worker.to_string(Worker.ImageUploader)
     args = TenantJob.attach(%{})
-    stale = DateTime.add(DateTime.utc_now(), -Worker.ImageProcessor.timeout(%Oban.Job{}), :millisecond)
+    now = DateTime.utc_now()
+    processor_cutoff = DateTime.add(now, -Worker.ImageProcessor.timeout(%Oban.Job{}), :millisecond)
+    per_file = Worker.ImageUploader.timeout(%Oban.Job{args: %{"files" => 1}})
 
     query =
       from j in Oban.Job,
         where:
-          j.worker in ^workers and j.state in ^@unfinished_states and
-            (j.state != "executing" or j.attempted_at > ^stale) and
-            fragment("? @> ?", j.args, ^args),
+          j.worker in ^[processor, uploader] and j.state in ^@unfinished_states and fragment("? @> ?", j.args, ^args),
+        where:
+          j.state != "executing" or
+            (j.worker == ^processor and j.attempted_at > ^processor_cutoff) or
+            (j.worker == ^uploader and
+               datetime_add(
+                 j.attempted_at,
+                 fragment("greatest((? ->> 'files')::integer, 1)", j.args) * type(^per_file, :integer),
+                 "millisecond"
+               ) > type(^now, :utc_datetime_usec)),
         select: count(j.id)
 
     query

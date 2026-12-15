@@ -483,6 +483,7 @@ defmodule Brando.Revisions do
           |> entry_schema.changeset(restore_params, user, nil, cast_blocks: true, restore_revision: true)
           |> keep_block_identity(entry_schema, current_entry, target_entry)
           |> Brando.Trait.run_trait_before_save_callbacks(entry_schema, user)
+          |> Content.Blocks.clear_restored_fields()
 
         with :ok <- Brando.Authorization.Boundary.change(user, :update, changeset),
              {:ok, updated_entry} <- Query.update(changeset),
@@ -490,6 +491,7 @@ defmodule Brando.Revisions do
              {:ok, updated_entry} <- recompute_derived(updated_entry),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
+          Content.RenderState.saved(updated_entry, changeset)
           replaced = active_revision_number(to_string(entry_schema), entry_id)
           deactivate_all_revisions(to_string(entry_schema), entry_id)
           activate_revision(revision)

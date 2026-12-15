@@ -789,8 +789,7 @@ defmodule Brando.Content.Transfer.Entries do
     node = held_references(item.data, item.entry.__struct__, actor)
     {cs, available} = claim_galleries(cs, node, bindings, actor, available)
     cs = if item.mode == "create", do: Changeset.put_change(cs, :id, reserved_ids[item.source["key"]]), else: cs
-    entry = if item.mode == "create", do: Repo.insert!(cs), else: Repo.update!(cs)
-    if item.mode != "create", do: Brando.EditSession.sync_saved(entry)
+    entry = if item.mode == "create", do: Repo.insert!(cs), else: Transfer.update_entry!(cs)
 
     if is_nil(Repo.get_by(Brando.Content.Identifier, schema: entry.__struct__, entry_id: entry.id)),
       do: Brando.Content.create_identifier(entry.__struct__, entry)

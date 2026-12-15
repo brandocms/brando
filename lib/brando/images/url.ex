@@ -149,7 +149,7 @@ defmodule Brando.Images.URL do
   defp cdn_prefix(image) do
     {:ok, image_config} = ConfigResolver.get(image)
     image_cdn = Map.get(image_config, :cdn)
-    global_cdn = RuntimeConfig.images(:cdn)
+    global_cdn = Brando.CDN.Config.normalize(RuntimeConfig.images(:cdn))
 
     cond do
       enabled?(image_cdn) -> Map.get(image_cdn, :media_url)

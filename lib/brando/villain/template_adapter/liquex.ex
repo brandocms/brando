@@ -123,7 +123,7 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
            datasource_type: :list,
            datasource_module: module,
            datasource_query: query
-         },
+         } = definition,
          %{vars: vars}
        ) do
     language = Context.get(context, "language")
@@ -136,7 +136,8 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
 
     {:ok, entries} = Brando.Datasource.list_results(module, query, mapped_vars, language, :list)
 
-    Context.assign(context, :entries, TemplateView.wrap_for(entries || [], context))
+    entries = TemplateAdapter.datasource_entries(definition, entries)
+    Context.assign(context, :entries, TemplateView.wrap_for(entries, context))
   end
 
   defp add_datasource_entries_to_context(
@@ -146,26 +147,22 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
            datasource_type: :selection,
            datasource_module: module,
            datasource_query: query
-         },
+         } = definition,
          block
        ) do
     identifier_ids = Enum.map(block.block_identifiers, & &1.identifier_id)
     {:ok, entries} = Brando.Datasource.get_selection(module, query, identifier_ids)
     entries_with_meta = Brando.Villain.Parser.add_meta_to_entries(entries, block)
+    entries = TemplateAdapter.datasource_entries(definition, entries)
 
     context
-    |> Context.assign(:entries, TemplateView.wrap_for(entries || [], context))
+    |> Context.assign(:entries, TemplateView.wrap_for(entries, context))
     |> Context.assign(:entries_with_meta, TemplateView.wrap_for(entries_with_meta || [], context))
   end
 
   # The one entry chosen for a `:single` block, as `entries`.
-  defp add_datasource_entries_to_context(
-         context,
-         %{datasource: true, datasource_type: :single, datasource_module: module, datasource_query: query},
-         block
-       ) do
-    ids = block.block_identifiers |> Enum.sort_by(&(&1.sequence || 0)) |> Enum.map(& &1.identifier_id)
-    {:ok, entries} = Brando.Datasource.get_single_entries(module, query, ids)
+  defp add_datasource_entries_to_context(context, %{datasource: true, datasource_type: :single} = module, block) do
+    entries = TemplateAdapter.single_entries(module, block)
     Context.assign(context, :entries, TemplateView.wrap_for(entries, context))
   end
 

@@ -1463,6 +1463,8 @@ defmodule Brando.Villain.Parser do
       # Its HTML has had its Liquid pass, so the page's must not evaluate the
       # text again (synced Markdown in it included).
       :published ->
+        if fragment.rendered_blocks == "", do: RenderFailures.empty_source()
+
         fragment
         |> Brando.FrontendEdit.rendered_html(:blocks)
         |> Brando.Villain.InertLiquid.encode()

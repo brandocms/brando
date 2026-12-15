@@ -90,39 +90,51 @@ defmodule Brando.Images.DeliveryCheck do
 
   @doc "Restore a complete generation to its local paths, without changing which URLs are served."
   def restore(%{delivery: %{"active" => active}} = image, cfg) do
-    with :ok <- destination(active, cfg),
-         true <- active["path"] == image.path,
-         {:ok, bytes} <- Delivery.read_remote(image, cfg),
-         :ok <- restore_file(image.path, bytes) do
-      restore_sizes(active["keys"], cfg)
-    else
-      false -> {:error, :source_changed}
-      error -> error
+    staging = Images.Utils.media_path("brando-private/restore-" <> Ecto.UUID.generate())
+
+    try do
+      with :ok <- destination(active, cfg),
+           true <- active["path"] == image.path,
+           :ok <- File.mkdir_p(staging),
+           {:ok, source} <- Delivery.read_remote(image, cfg),
+           :ok <- File.write(Path.join(staging, "source"), source, [:exclusive]),
+           {:ok, sizes} <- stage_sizes(active["keys"], cfg, staging) do
+        # Cleanup takes the same row lock. It either finishes before we install
+        # the files, or sees the restored flag. No network I/O under the lock.
+        files = [{Path.join(staging, "source"), image.path} | sizes]
+        Delivery.record(image, %{"restored" => true}, fn -> install(files) end)
+      else
+        false -> {:error, :source_changed}
+        error -> error
+      end
+    after
+      File.rm_rf(staging)
     end
   end
 
-  defp restore_sizes(keys, cfg) do
-    Enum.reduce_while(keys, :ok, fn "media/" <> path = key, :ok ->
+  defp stage_sizes(keys, cfg, staging) do
+    keys
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {"media/" <> path = key, index}, {:ok, files} ->
+      file = Path.join(staging, Integer.to_string(index))
+
       with {:ok, data} <- CDN.get_object(key, cfg),
-           :ok <- restore_file(path, data) do
-        {:cont, :ok}
+           :ok <- File.write(file, data, [:exclusive]) do
+        {:cont, {:ok, [{file, path} | files]}}
       else
         error -> {:halt, error}
       end
     end)
   end
 
-  defp restore_file(path, bytes) do
-    file = Images.Utils.media_path(path)
-    temp = file <> ".restore-" <> Ecto.UUID.generate()
+  defp install([]), do: :ok
 
-    try do
-      with :ok <- File.mkdir_p(Path.dirname(file)),
-           :ok <- File.write(temp, bytes, [:exclusive]) do
-        File.rename(temp, file)
-      end
-    after
-      File.rm(temp)
+  defp install([{staged, path} | rest]) do
+    file = Images.Utils.media_path(path)
+
+    with :ok <- File.mkdir_p(Path.dirname(file)),
+         :ok <- File.rename(staged, file) do
+      install(rest)
     end
   end
 end

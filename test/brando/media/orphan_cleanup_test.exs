@@ -60,6 +60,28 @@ defmodule Brando.Media.OrphanCleanupTest do
     assert result.deleted == ["brando-images/site/old/small/image.webp"]
   end
 
+  test "a stored render or a preview recovery copy can outlive the corresponding image row", context do
+    production = Tenant.prefix(context.site, context.production)
+    preview = Tenant.prefix(context.site, context.preview)
+    live = "images/previous/small/photo.jpg"
+    previous = "brando-images/site/old/small/image.webp"
+    unused = "brando-images/site/unused/small/image.webp"
+
+    sql!(~s|CREATE TABLE "#{production}".projects (rendered_body text, rendered_body_at timestamp)|)
+    sql!(~s|INSERT INTO "#{production}".projects (rendered_body) VALUES ($1)|, [~s(<img src="/media/#{live}">)])
+    sql!(~s|CREATE TABLE "#{preview}".content_render_states (previous jsonb)|)
+
+    sql!(~s|INSERT INTO "#{preview}".content_render_states VALUES ($1)|, [
+      %{"blocks" => ~s(<img src="/media/#{previous}">)}
+    ])
+
+    for path <- [live, previous, unused], do: write_media!(context.media_root, path)
+
+    assert {:ok, report} = OrphanCleanup.run(context.site, older_than_seconds: 0, media_root: context.media_root)
+    assert report.deleted == [unused]
+    for path <- [live, previous], do: assert(File.regular?(Path.join(context.media_root, path)))
+  end
+
   test "deletes only files unreferenced across every environment", context do
     production_prefix = Tenant.prefix(context.site, context.production)
     preview_prefix = Tenant.prefix(context.site, context.preview)

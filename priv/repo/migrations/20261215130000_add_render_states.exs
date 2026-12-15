@@ -9,7 +9,6 @@ defmodule BrandoIntegration.Repo.Migrations.AddRenderStates do
       add :version, :text
       add :failure, :map
       add :pending, :uuid
-      add :confirmed, :boolean, null: false, default: false
       add :token, :uuid, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
