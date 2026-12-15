@@ -70,14 +70,7 @@ defmodule Brando.Images.Processor.Vix do
         Resize values: #{inspect(resize_values)}
         """)
 
-        {:ok,
-         %Images.TransformResult{
-           image_id: image_id,
-           size_key: size_key,
-           image_path: image_dest_rel_path,
-           format: format,
-           cmd_params: debug_desc
-         }}
+        {:error, reason}
     end
   end
 
@@ -109,9 +102,8 @@ defmodule Brando.Images.Processor.Vix do
     with {:ok, img} <- open_image(image_src_path),
          :ok <- PixelLimit.check(img),
          {:ok, resized} <- Image.thumbnail(img, resize_w + 1, height: resize_h + 1, resize: :down),
-         {:ok, cropped} <- crop_image(resized, crop_values) do
-      write_image(cropped, image_dest_path, format, quality)
-
+         {:ok, cropped} <- crop_image(resized, crop_values),
+         :ok <- write_image(cropped, image_dest_path, format, quality) do
       {:ok,
        %Images.TransformResult{
          image_id: image_id,
@@ -137,14 +129,7 @@ defmodule Brando.Images.Processor.Vix do
         Crop values: #{inspect(crop_values)}
         """)
 
-        {:ok,
-         %Images.TransformResult{
-           image_id: image_id,
-           size_key: size_key,
-           image_path: image_dest_rel_path,
-           format: format,
-           cmd_params: debug_desc
-         }}
+        {:error, reason}
     end
   end
 

@@ -23,7 +23,7 @@ defmodule Brando.CDN do
       enabled: false,
       media_url:
         System.get_env("BRANDO_CDN_FILES_MEDIA_URL") ||
-          "https://mybucket.ams3.digitaloceanspaces.com",
+          "https://mybucket.ams3.cdn.digitaloceanspaces.com",
       bucket: System.get_env("BRANDO_CDN_FILES_BUCKET"),
       s3: :default
     }
@@ -33,7 +33,7 @@ defmodule Brando.CDN do
       enabled: false,
       media_url:
         System.get_env("BRANDO_CDN_FILES_MEDIA_URL") ||
-          "https://mybucket.ams3.digitaloceanspaces.com",
+          "https://mybucket.ams3.cdn.digitaloceanspaces.com",
       bucket: System.get_env("BRANDO_CDN_FILES_BUCKET"),
       s3: :default
     }
@@ -43,7 +43,7 @@ defmodule Brando.CDN do
       enabled: false,
       media_url:
         System.get_env("BRANDO_CDN_FILES_MEDIA_URL") ||
-          "https://mybucket.ams3.digitaloceanspaces.com",
+          "https://mybucket.ams3.cdn.digitaloceanspaces.com",
       bucket: System.get_env("BRANDO_CDN_FILES_BUCKET"),
       s3: :default
     }
@@ -63,7 +63,11 @@ defmodule Brando.CDN do
   @type upload_error :: {:error, {:cdn, {:upload, :failed}}}
 
   def config(module) do
-    Brando.config(module, :cdn) || %Brando.CDN.Config{}
+    case Brando.config(module, :cdn) do
+      nil -> %Brando.CDN.Config{}
+      opts when is_list(opts) -> struct(Brando.CDN.Config, opts)
+      config -> config
+    end
   end
 
   def config(module, :s3) do
@@ -96,7 +100,7 @@ defmodule Brando.CDN do
     if type == :keyword_list do
       s3_config
       |> Map.from_struct()
-      |> Map.to_list()
+      |> s3_options()
     else
       s3_config
     end
@@ -106,7 +110,7 @@ defmodule Brando.CDN do
     if type == :keyword_list do
       s3_config
       |> Map.from_struct()
-      |> Map.to_list()
+      |> s3_options()
     else
       s3_config
     end
@@ -151,10 +155,19 @@ defmodule Brando.CDN do
     if type == :keyword_list do
       s3_config
       |> Map.from_struct()
-      |> Map.to_list()
+      |> s3_options()
     else
       s3_config
     end
+  end
+
+  # ExAws otherwise defaults to Hackney, which Brando does not ship.
+  defp s3_options(map) do
+    client =
+      Application.get_env(:ex_aws, :s3, [])[:http_client] ||
+        Application.get_env(:ex_aws, :http_client, ExAws.Request.Req)
+
+    Keyword.put(Map.to_list(map), :http_client, client)
   end
 
   def get_prefix(%{cdn: %{media_url: media_url}}), do: media_url
@@ -190,23 +203,49 @@ defmodule Brando.CDN do
   # with `keep_local_copy: false`, a file missing from the media folder was
   # uploaded and removed by one of them, and is not uploaded again.
   def queue_upload(%Brando.Images.Image{} = image, user, field_full_path, opts) do
-    delete_waiting_image_uploads(image.id)
+    pending = get_in(image.delivery, ["pending"])
+    priority = opts[:priority] || 0
+    priority = if pending, do: priority, else: replace_flat_uploads(image.id, priority)
 
     %{
       image_id: image.id,
       config_target: image.config_target,
       user_id: Brando.Users.job_user_id(user),
       field_full_path: field_full_path,
-      files: length(image_keys(image))
+      generation: pending && pending["generation"],
+      files: if(pending, do: length(pending["keys"]) + 1, else: length(image_keys(image)))
     }
     |> then(&if(opts[:after_per_file], do: Map.put(&1, :after_per_file, true), else: &1))
     |> Brando.Tenant.Job.attach()
-    |> Worker.ImageUploader.new(tags: ["image_upload_#{image.id}"])
+    |> Worker.ImageUploader.new(
+      meta: opts[:meta] || %{},
+      priority: priority,
+      queue: if(pending, do: :image_delivery, else: :default),
+      tags: ["image_upload_#{image.id}"]
+    )
     |> Oban.insert()
   end
 
-  # The current site's upload jobs for the image that are waiting to run
-  defp delete_waiting_image_uploads(image_id), do: Brando.Repo.delete_all(waiting_image_uploads(image_id))
+  # A bulk resize replacing a waiting flat upload keeps the editor's priority.
+  defp replace_flat_uploads(image_id, priority) do
+    {_, priorities} = Brando.Repo.delete_all(from j in waiting_image_uploads(image_id), select: j.priority)
+    Enum.min([priority | priorities])
+  end
+
+  @doc "Highest priority of an unfinished upload for this site's pending generation, or nil."
+  def pending_upload_priority(%{id: id, delivery: %{"pending" => %{"generation" => generation}}}) do
+    args = Brando.Tenant.Job.attach(%{image_id: id, generation: generation})
+
+    Brando.Repo.one(
+      from j in Oban.Job,
+        where:
+          j.worker == ^Oban.Worker.to_string(Worker.ImageUploader) and
+            j.state in ~w(available scheduled executing retryable) and fragment("? @> ?", j.args, ^args),
+        select: min(j.priority)
+    )
+  end
+
+  def pending_upload_priority(_image), do: nil
 
   @doc """
   Whether an upload of image `image_id` of the current site was queued
@@ -230,6 +269,7 @@ defmodule Brando.CDN do
     from j in Oban.Job,
       where:
         ^"image_upload_#{image_id}" in j.tags and j.state in ["available", "scheduled", "retryable"] and
+          is_nil(fragment("?->>'generation'", j.args)) and
           fragment("? @> ?", j.args, ^Brando.Tenant.Job.context_fragment())
   end
 
@@ -238,6 +278,7 @@ defmodule Brando.CDN do
   each size in its other formats (`<picture>` has a source per format).
   """
   @spec image_keys(Brando.Images.Image.t()) :: [String.t()]
+  def image_keys(%{delivery: %{"active" => active}}), do: [active["source"] | active["keys"]]
   def image_keys(image), do: Enum.uniq(required_image_keys(image) ++ format_image_keys(image))
 
   # The original and the sizes as `sizes` lists them
@@ -246,12 +287,11 @@ defmodule Brando.CDN do
     [image.path | sizes] |> Enum.uniq() |> Enum.map(&Path.join("media", &1))
   end
 
-  # The sizes in the other formats. A processor that fails to write one logs
-  # it and goes on, and an SVG's sizes are the original, so one may be missing.
+  # Alternate encodings advertised by picture sources are required too.
   defp format_image_keys(image) do
     for {_key, path} <- Enum.sort(image.sizes || %{}),
         format <- image.formats || [],
-        format != :original,
+        format != :original and Path.extname(path) != ".svg",
         do: Path.join("media", Brando.Utils.change_extension(path, to_string(format)))
   end
 
@@ -273,7 +313,7 @@ defmodule Brando.CDN do
       Brando.Files
       |> Brando.CDN.config(:s3)
       |> Map.from_struct()
-      |> Map.to_list()
+      |> s3_options()
 
     upload_opts = build_content_disposition_opts(config, filename)
 
@@ -312,13 +352,15 @@ defmodule Brando.CDN do
     end
   end
 
-  def maybe_upload_image(image, field_full_path, user, %{cdn: %{enabled: true}}) do
-    queue_upload(image, user, field_full_path)
+  def maybe_upload_image(image, field_full_path, user, config, opts \\ [])
+
+  def maybe_upload_image(image, field_full_path, user, %{cdn: %{enabled: true}}, opts) do
+    queue_upload(image, user, field_full_path, opts)
   end
 
-  def maybe_upload_image(image, field_full_path, user, _) do
+  def maybe_upload_image(image, field_full_path, user, _, opts) do
     if Brando.CDN.enabled?(Brando.Images) do
-      queue_upload(image, user, field_full_path)
+      queue_upload(image, user, field_full_path, opts)
     else
       {:ok, :no_job}
     end
@@ -363,7 +405,9 @@ defmodule Brando.CDN do
       filename: src_key
     })
 
-    case s3_upload(s3_bucket, src_key, dest_key, s3_config, user_id, progress_key) do
+    headers = Keyword.take(opts, [:acl, :cache_control, :content_type])
+
+    case s3_upload(s3_bucket, src_key, dest_key, s3_config, user_id, progress_key, headers) do
       {:ok, s3_key} ->
         if Keyword.get(opts, :remove_local, true), do: remove_local_copies([src_key], config)
         {:ok, s3_key}
@@ -379,18 +423,23 @@ defmodule Brando.CDN do
   end
 
   @doc """
-  Uploads `image`'s files (`image_keys/1`) to the bucket of `config`, one
+  Uploads a flat image's files (`image_keys/1`) to the bucket of `config`, one
   after another, and stops at the first that fails. The local files stay:
   remove them with `remove_local_copies/2` once the image is marked as on the
   CDN.
   """
   @spec upload_image_files(Brando.Images.Image.t(), map, any, keyword) :: :ok | {:error, term}
-  def upload_image_files(image, config, user_id, opts \\ []) do
-    required = required_image_keys(image)
+  def upload_image_files(image, config, user_id, opts \\ [])
 
+  # Even an old caller supplying a record from before the first publication
+  # must never copy the private work file to a public flat key.
+  def upload_image_files(%{path: "brando-private/" <> _}, _, _, _), do: {:error, :versioned_image}
+  def upload_image_files(%{delivery: delivery}, _, _, _) when is_map(delivery), do: {:error, :versioned_image}
+
+  def upload_image_files(image, config, user_id, opts) do
     image
     |> image_keys()
-    |> Enum.reject(&(missing?(&1) and skip_missing?(&1 in required, config, opts)))
+    |> Enum.reject(&(missing?(&1) and skip_missing?(config, opts)))
     |> Enum.reduce_while(:ok, fn key, :ok ->
       case upload_image(key, key, config, user_id, remove_local: false) do
         {:ok, _s3_key} -> {:cont, :ok}
@@ -406,12 +455,8 @@ defmodule Brando.CDN do
     end
   end
 
-  # A size in another format may be missing: a processor that fails to write
-  # one logs it and goes on, and an SVG's sizes are the original. The
-  # original or a size is missing after per-file jobs uploaded and removed
-  # it (`keep_local_copy: false`); otherwise its upload fails.
-  defp skip_missing?(false = _required?, _config, _opts), do: true
-  defp skip_missing?(true, config, opts), do: opts[:after_per_file] == true and keep_local_copy?(config) == false
+  # Only the jobs queued by the old per-file uploader may have removed files.
+  defp skip_missing?(config, opts), do: opts[:after_per_file] == true and keep_local_copy?(config) == false
 
   defp keep_local_copy?(config), do: (config.cdn || config(Brando.Images)).keep_local_copy
 
@@ -432,7 +477,7 @@ defmodule Brando.CDN do
 
   # Not decorated directly: its implicit `rescue` would become a second span.
   @decorate span("brando.cdn.upload", bucket: :s3_bucket, object_key: :s3_dest_key)
-  defp s3_upload(s3_bucket, src_key, s3_dest_key, s3_config, user_id, progress_key, opts \\ []) do
+  defp s3_upload(s3_bucket, src_key, s3_dest_key, s3_config, user_id, progress_key, opts) do
     case local_source(src_key) do
       {:ok, source} -> do_s3_upload(s3_bucket, {src_key, source}, s3_dest_key, s3_config, user_id, progress_key, opts)
       :error -> {:error, :unsafe_media_path}
@@ -446,11 +491,10 @@ defmodule Brando.CDN do
   defp local_source(_src_key), do: :error
 
   defp do_s3_upload(s3_bucket, {src_key, source}, s3_dest_key, s3_config, user_id, progress_key, opts) do
-    upload_opts = Keyword.merge([acl: :public_read], opts)
+    upload_opts = Keyword.merge([acl: :public_read, content_type: MIME.from_path(s3_dest_key)], opts)
 
     source
-    |> Upload.stream_file()
-    |> S3.upload(s3_bucket, s3_dest_key, upload_opts)
+    |> upload_operation(s3_bucket, s3_dest_key, upload_opts)
     |> ExAws.request(s3_config)
     |> case do
       {:ok, %{status_code: 200}} ->
@@ -475,10 +519,21 @@ defmodule Brando.CDN do
         {:error, error}
     end
   rescue
+    e in File.Error ->
+      {:error, e.reason}
+
     e in ExAws.Error ->
       Logger.error(inspect(e))
       Logger.error(e.message)
       {:error, :invalid_bucket}
+  end
+
+  defp upload_operation(source, bucket, key, opts) do
+    if File.stat!(source).size <= 5 * 1024 * 1024 do
+      S3.put_object(bucket, key, File.read!(source), opts)
+    else
+      source |> Upload.stream_file() |> S3.upload(bucket, key, opts)
+    end
   end
 
   @spec ensure_bucket_exists(module) :: {:ok, {:bucket, :exists}}
@@ -490,7 +545,7 @@ defmodule Brando.CDN do
       |> config(:s3)
       |> Map.from_struct()
 
-    s3_config_list = Map.to_list(s3_config)
+    s3_config_list = s3_options(s3_config)
 
     bucket
     |> S3.get_bucket_location()
@@ -502,7 +557,7 @@ defmodule Brando.CDN do
       {:error, _err} ->
         bucket
         |> ExAws.S3.put_bucket(s3_config.region)
-        |> ExAws.request()
+        |> ExAws.request(s3_config_list)
         |> case do
           {:ok, _} ->
             :ok
@@ -617,7 +672,7 @@ defmodule Brando.CDN do
   """
   @spec enabled?(module) :: boolean
   def enabled?(module) when is_atom(module) do
-    cdn_config = Brando.config(module, :cdn) || %{}
+    cdn_config = config(module)
     !!Map.get(cdn_config, :enabled, false)
   rescue
     _ -> false

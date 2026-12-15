@@ -14,7 +14,29 @@ defmodule Brando.Worker.ImageProcessor do
   require Logger
 
   @impl Oban.Worker
-  def perform(%Oban.Job{} = job), do: TenantJob.run(job, fn -> perform_tenant(job) end)
+  def perform(%Oban.Job{} = job), do: TenantJob.run(job, fn -> attempt(job) end)
+
+  defp attempt(job) do
+    result = perform_tenant(job)
+
+    if match?({:cancel, _}, result) or (match?({:error, _}, result) and job.attempt >= job.max_attempts) do
+      record_failure(job)
+    end
+
+    result
+  rescue
+    error ->
+      if job.attempt >= job.max_attempts, do: record_failure(job)
+      reraise error, __STACKTRACE__
+  end
+
+  defp record_failure(job) do
+    with %Images.Image{} = image <- Images.get_live_image(job.args["image_id"]),
+         {:ok, cfg} <- Images.get_config_for(image),
+         true <- Images.Delivery.versioned?(cfg) do
+      Images.Delivery.record(image, %{"state" => "failed", "error" => "processing"})
+    end
+  end
 
   defp perform_tenant(
          %Oban.Job{
@@ -62,10 +84,8 @@ defmodule Brando.Worker.ImageProcessor do
              :ok <- Images.PixelLimit.check_image(image),
              user = job_user(user_id),
              {:ok, config} <- Images.get_config_for(config_target),
-             {:ok, operations} <- Images.Operations.create(image, config, user),
-             {:ok, _} <- Images.Utils.delete_sized_images(image),
-             {:ok, process_map} <- Images.Operations.perform(operations, user, silent: silent?) do
-          update_processed(image, Map.fetch!(process_map, image.id), config, user)
+             {:ok, result, pending} <- Images.Delivery.generate(image, config, user, silent: silent?, replace: true) do
+          update_processed(image, result, pending, config, user)
         end
       rescue
         error ->
@@ -79,8 +99,11 @@ defmodule Brando.Worker.ImageProcessor do
         # processing changed: held, within a size run, until its images are
         # done. Before the callback: a job that fails after the record is
         # stored is retried, and the retry reads the stored record as before
-        Images.Rerender.after_processing(image, processed, Images.SizeRun.render_options(job.meta))
-        finish_processing(processed, original, config, user, field_full_path)
+        unless Images.Delivery.versioned?(config) do
+          Images.Rerender.after_processing(image, processed, Images.SizeRun.render_options(job.meta))
+        end
+
+        finish_processing(processed, original, config, user, field_full_path, job)
         broadcast_status(processed, field_full_path, :updated)
 
       {:not_updated, error} ->
@@ -109,7 +132,7 @@ defmodule Brando.Worker.ImageProcessor do
     end
   end
 
-  defp update_processed(image, result, config, user) do
+  defp update_processed(image, result, pending, config, user) do
     image_params =
       Map.merge(
         %{
@@ -127,8 +150,10 @@ defmodule Brando.Worker.ImageProcessor do
     # another since (`replace_image_file`) has a job of its own for it
     {:ok, result} =
       Brando.Repo.transaction(fn ->
-        with true <- file_unchanged?(image),
-             {:ok, image} <- Images.update_image(image, image_params, :system) do
+        with %Images.Image{} = current <-
+               Brando.Repo.one(from i in Images.Image, where: i.id == ^image.id, lock: "FOR UPDATE"),
+             true <- current.path == image.path and current.focal == image.focal,
+             {:ok, image} <- Images.Delivery.store(current, image_params, pending, config) do
           {:processed, image, config, user}
         else
           false -> :file_replaced
@@ -139,11 +164,8 @@ defmodule Brando.Worker.ImageProcessor do
     result
   end
 
-  defp file_unchanged?(%{id: id, path: path}),
-    do: Brando.Repo.one(from(i in Images.Image, where: i.id == ^id, select: i.path, lock: "FOR UPDATE")) == path
-
   # A callback that raises fails the job before the image is handed over
-  defp finish_processing(image, original, config, user, field_full_path) do
+  defp finish_processing(image, original, config, user, field_full_path, job) do
     try do
       CompletedCallback.run(config, image, user)
     rescue
@@ -152,7 +174,16 @@ defmodule Brando.Worker.ImageProcessor do
         reraise error, __STACKTRACE__
     end
 
-    Brando.CDN.maybe_upload_image(image, field_full_path, user, config)
+    {:ok, _} =
+      if Images.Delivery.versioned?(config) do
+        Brando.CDN.queue_upload(image, user, field_full_path,
+          priority: job.priority,
+          meta: Map.take(job.meta || %{}, ["image_size_run"])
+        )
+      else
+        Brando.CDN.maybe_upload_image(image, field_full_path, user, config, priority: job.priority)
+      end
+
     ProcessingStatus.broadcast(:image, image, :done)
   end
 

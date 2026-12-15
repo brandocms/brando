@@ -24,6 +24,33 @@ defmodule Brando.Content.RenderQueueTest do
     assert job.tags == ["render_entry"]
   end
 
+  test "consecutive image changes share a deadline per entry, bounded from the first change" do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      [{:ok, first}] = RenderQueue.enqueue_images(%{Page => [91]})
+      assert first.state == "scheduled"
+      assert RenderQueue.unfinished?(%{Page => [91]})
+      refute RenderQueue.unfinished?(%{Page => [92]})
+      now = DateTime.utc_now()
+      assert DateTime.diff(first.scheduled_at, now) in 4..5
+
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^first.id),
+        set: [scheduled_at: DateTime.add(now, 1), inserted_at: DateTime.add(now, -28)]
+      )
+
+      RenderQueue.enqueue_images(%{Page => [91, 92]})
+
+      assert [same, other] =
+               Repo.all(from(j in Oban.Job, where: j.worker == "Brando.Worker.EntryRenderer", order_by: j.id))
+
+      assert same.id == first.id
+      assert DateTime.diff(same.scheduled_at, now) == 2
+      assert DateTime.diff(other.scheduled_at, now) >= 5
+      {:ok, _} = RenderQueue.enqueue(%{schema: Page, entry_id: 91})
+      assert Repo.get!(Oban.Job, first.id).state == "available"
+      assert Repo.get!(Oban.Job, other.id).state == "scheduled"
+    end)
+  end
+
   describe "an entry queued again" do
     setup do
       user = Factory.insert(:random_user, role: :superuser)

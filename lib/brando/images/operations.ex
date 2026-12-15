@@ -55,7 +55,13 @@ defmodule Brando.Images.Operations do
     {_, filename} = Utils.split_path(path)
 
     sizes = Map.get(cfg, :sizes)
-    formats = Map.get(cfg, :formats)
+
+    formats =
+      if original_type == :svg do
+        [:svg]
+      else
+        Enum.uniq_by(cfg.formats, &Images.get_processed_formats(path, [&1]))
+      end
 
     total_operations = Enum.count(Map.keys(sizes)) * Enum.count(formats)
     processed_formats = Images.get_processed_formats(path, formats)

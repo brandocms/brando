@@ -141,7 +141,8 @@ processed image records a fingerprint of the sizes and formats it was made
 with, and **Utilities → Image sizes** counts the images whose config has changed
 since; **Recreate changed images** reprocesses only those. The row counts the
 images as each one is recreated, and names any that could not be, with a link
-to it.
+to it. New uploads and edits go ahead of waiting bulk resizes. An edit that
+replaces a queued resize keeps its priority and still counts towards the run.
 
 The pages that show a recreated image then render again, so the site serves
 its new sizes: this is the run's second step, "Updating pages", with a count
@@ -162,10 +163,12 @@ same name keeps its path, but its `srcset` width and its crop do not). An
 image that Recreate changed images adopts counts as changed too, and so does
 a focal point saved, in the image editor or drawer or with
 `Brando.Images.update_image/3`, and an image
-whose CDN upload marks it as on the CDN: its pages were rendered with the
-media folder's addresses, and with `keep_local_copy: false` those files go.
-The
-entries are those with it in a block's ref or variable, a page variable, a gallery they
+whose CDN upload changes its URLs. [Background renders](block_editor.md#background-renders)
+use saved references, so an unsaved selection does not trigger a refresh of
+the entry being edited. [Local file cleanup](cdn.md#local-file-cleanup)
+checks those renders before removing the fallback files.
+
+The entries are those with it in a block's ref or variable, a page variable, a gallery they
 show, or an asset field, and the entries that show such an entry through its
 identifier or a datasource (a listing of projects showing each cover). A
 global set's image is not followed: the pages that print it render again
@@ -498,7 +501,7 @@ asset :image, :image,
     sizes: %{"thumb" => %{"size" => "350x350>", "quality" => 85}},
     hidden_folder: "submissions",
     cdn: %Brando.CDN.Config{enabled: true, direct: true, bucket: "my-bucket",
-      media_url: "https://my-bucket.ams3.digitaloceanspaces.com", s3: :default}
+      media_url: "https://my-bucket.ams3.cdn.digitaloceanspaces.com", s3: :default}
   }
 ```
 

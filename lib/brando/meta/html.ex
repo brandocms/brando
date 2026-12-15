@@ -285,12 +285,12 @@ defmodule Brando.Meta.HTML do
   defp put_meta_image(conn, meta_image) when is_map(meta_image) do
     # grab xlarge from img
     img_src = Utils.img_url(meta_image, :largest, prefix: Utils.media_url())
-    img = Utils.hostname(img_src)
+    img = image_url(img_src)
 
     conn
     |> put_meta_if_missing("image", img)
     |> put_meta("og:image", img, replace: true)
-    |> put_present_meta_if_missing("og:image:type", image_type(meta_image.path))
+    |> put_present_meta_if_missing("og:image:type", image_type(img_src))
     |> put_meta_if_missing("og:image:width", meta_image.width)
     |> put_meta_if_missing("og:image:height", meta_image.height)
   end
@@ -341,30 +341,11 @@ defmodule Brando.Meta.HTML do
     title_field = Keyword.get(opts, :title_field, :title)
     description_field = Keyword.get(opts, :description_field, :meta_description)
 
+    image = Map.get(record, :meta_image) || Map.get(record, img_field)
+
     meta_image =
-      cond do
-        Map.get(record, :meta_image) ->
-          Enum.join(
-            [
-              Utils.host_and_media_url(),
-              record.meta_image.sizes[img_field_size]
-            ],
-            "/"
-          )
-
-        Map.get(record, img_field) ->
-          img = Map.get(record, img_field)
-
-          Enum.join(
-            [
-              Utils.host_and_media_url(),
-              img.sizes[img_field_size]
-            ],
-            "/"
-          )
-
-        true ->
-          nil
+      if image do
+        image |> Utils.img_url(img_field_size, prefix: Utils.media_url()) |> image_url()
       end
 
     title =

@@ -47,6 +47,15 @@ defmodule Brando.Worker.DemotedUploaderTest do
 
   defp stub_s3 do
     previous = Application.get_env(:ex_aws, :http_client)
+
+    put_test_env(:image_cdn_probe_opts,
+      plug: fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", MIME.from_path(conn.request_path))
+        |> Plug.Conn.send_resp(200, "")
+      end
+    )
+
     Application.put_env(:ex_aws, :http_client, Brando.Test.S3MultipartStub)
 
     on_exit(fn ->

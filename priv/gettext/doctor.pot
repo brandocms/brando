@@ -23,6 +23,11 @@ msgstr ""
 
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
+msgid "%{context} CDN needs a public HTTPS base URL without /media. Use the CDN endpoint or a custom domain."
+msgstr ""
+
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
 msgid "%{context} CDN: %{bucket}"
 msgstr ""
 

@@ -63,7 +63,7 @@ defmodule Brando.Blueprint.OptionCompatibilityTest do
       :writable
     ],
     migration: [:default, :null, :precision, :rename_from, :scale, :source, :unique, :virtual],
-    changeset: [:constraints, :required, :unique],
+    changeset: [:cast, :constraints, :required, :unique],
     transform: [:languages]
   }
 
@@ -127,13 +127,13 @@ defmodule Brando.Blueprint.OptionCompatibilityTest do
 
   test "attribute option contract is exhaustive and every option has a destination" do
     assert AttributeOptions.known_options(:string) ==
-             ~w(autogenerate constraints default load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique virtual writable)a
+             ~w(autogenerate cast constraints default load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique virtual writable)a
 
     assert AttributeOptions.known_options(:enum) ==
-             ~w(autogenerate constraints default embed_as load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique values virtual writable)a
+             ~w(autogenerate cast constraints default embed_as load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique values virtual writable)a
 
     assert AttributeOptions.known_options(:language) ==
-             ~w(autogenerate constraints default embed_as languages load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique values virtual writable)a
+             ~w(autogenerate cast constraints default embed_as languages load_in_query null precision read_after_writes redact rename_from required scale skip_default_validation source unique values virtual writable)a
 
     routed_options = @attribute_destinations |> Map.values() |> List.flatten() |> MapSet.new()
 

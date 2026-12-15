@@ -15,6 +15,9 @@ defmodule Brando.CDN.Config do
     * `:direct_acl` — object ACL header sent with direct uploads, for buckets
       that require one. Leave `nil` (the default) and use a bucket policy or
       Object Ownership on modern AWS buckets.
+    * `:versioned` — use immutable, site-scoped image generations and private
+      originals. Enable on image configurations only.
+    * `:public_originals` — make the versioned source files public too.
     * `:media_url` — public base URL the stored objects are served from.
     * `:bucket` — bucket name to upload to.
     * `:keep_local_copy` — keep the local file after a server-side upload to
@@ -25,6 +28,8 @@ defmodule Brando.CDN.Config do
       atom `:default` to reuse the config set under `Brando.CDN.S3Config`.
   """
   defstruct enabled: false,
+            versioned: false,
+            public_originals: false,
             direct: false,
             direct_acl: nil,
             media_url: nil,

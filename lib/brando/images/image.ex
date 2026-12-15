@@ -19,7 +19,10 @@ defmodule Brando.Images.Image do
 
   content_icon "image"
 
-  trait :creator, required: false, derived: [:sizes, :formats, :status, :cdn, :dominant_color, :config_fingerprint]
+  trait :creator,
+    required: false,
+    derived: [:sizes, :formats, :status, :cdn, :delivery, :dominant_color, :config_fingerprint]
+
   trait :timestamped
   trait :soft_delete
   trait :focal
@@ -40,6 +43,7 @@ defmodule Brando.Images.Image do
     attribute :width, :integer
     attribute :height, :integer
     attribute :sizes, :map, constraints: [media_path: true]
+    attribute :delivery, :map, cast: false
     attribute :cdn, :boolean, default: false
     attribute :dominant_color, :text
     attribute :config_target, :text
@@ -90,6 +94,12 @@ defmodule Brando.Images.Image do
   @doc false
   def put_usage(entries), do: Brando.Content.Usage.put(entries, :image)
 
+  def delivery_label(%{delivery: %{"state" => "failed"}}), do: gettext("CDN failed")
+  def delivery_label(%{delivery: %{"state" => "pending"}}), do: gettext("CDN pending")
+  def delivery_label(%{delivery: %{"verification" => "ok"}}), do: gettext("CDN verified")
+  def delivery_label(%{cdn: true}), do: gettext("On CDN")
+  def delivery_label(_), do: nil
+
   def listing_row(assigns) do
     formats =
       case assigns.entry.formats do
@@ -123,6 +133,7 @@ defmodule Brando.Images.Image do
           <span :if={@image_formats != []} class="library-formats" role="group" aria-label={gettext("Formats")}>
             <span :for={format <- @image_formats} class="library-format">{format}</span>
           </span>
+          <span :if={@entry.delivery || @entry.cdn}>{delivery_label(@entry)}</span>
           <span :if={@entry.width && @entry.height}>{@entry.width} × {@entry.height}</span>
           <span :if={@size_count > 0} class="library-size-count">
             {ngettext("%{count} size", "%{count} sizes", @size_count)}

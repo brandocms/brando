@@ -38,6 +38,7 @@ defmodule Brando.Uploads do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.CDN
   alias Brando.Images.PixelLimit
   alias Brando.Uploads.ContentType
   alias Brando.Uploads.PendingIntent
@@ -262,7 +263,7 @@ defmodule Brando.Uploads do
   """
   def delete_direct_object(asset_type, resolved_target, key) do
     with {:ok, cdn_config} <- direct_cdn_config(asset_type, resolved_target) do
-      case Brando.CDN.delete_object(key, %{cdn: cdn_config}) do
+      case CDN.delete_object(key, %{cdn: cdn_config}) do
         {:ok, _response} -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -314,7 +315,7 @@ defmodule Brando.Uploads do
     {cfg, _} = resolve_file_config(resolved_target)
     cdn_config = file_cdn_config(cfg)
 
-    with {:ok, object} <- Brando.CDN.head_object(key, %{cdn: cdn_config}),
+    with {:ok, object} <- CDN.head_object(key, %{cdn: cdn_config}),
          :ok <- validate_direct_object(object, params[:filesize], params[:mime_type]) do
       # Reuse the storage layer's :direct_to_s3 record creation so both
       # transports produce identical File rows (incl. folder_id).
@@ -341,7 +342,7 @@ defmodule Brando.Uploads do
     cdn_config = video_cdn_config(cfg)
 
     with true <- direct_video_transport?(cfg),
-         {:ok, object} <- Brando.CDN.head_object(key, %{cdn: cdn_config}),
+         {:ok, object} <- CDN.head_object(key, %{cdn: cdn_config}),
          :ok <- validate_direct_object(object, params[:filesize], params[:mime_type]) do
       upload = %{
         cfg: cfg,
@@ -368,14 +369,17 @@ defmodule Brando.Uploads do
     field_cfg = %{cdn: cfg.cdn}
 
     with true <- direct_image_transport?(cfg),
-         {:ok, object} <- Brando.CDN.head_object(key, field_cfg),
+         :ok <- check_staging_key(cfg, key),
+         {:ok, object} <- CDN.head_object(key, field_cfg),
          :ok <- validate_direct_object(object, params[:filesize], params[:mime_type]),
-         {:ok, body} <- Brando.CDN.get_object(key, field_cfg),
+         {:ok, body} <- CDN.get_object(key, field_cfg),
          :ok <- validate_direct_body(body, key, params, cfg),
          :ok <- check_direct_pixels(body, [key, params[:mime_type]]),
-         {:ok, media_path} <- write_direct_original(key, body),
+         local_key = if(cfg.cdn.versioned, do: "media/" <> Brando.Images.Delivery.source_path(cfg, key), else: key),
+         {:ok, media_path} <- write_direct_original(local_key, body),
          {:ok, image} <- create_direct_image(cfg, media_path, resolved_target, params, user),
          {:ok, _job} <- Brando.Images.Processing.queue_processing(image, user, [], silent: true) do
+      if cfg.cdn.versioned, do: CDN.delete_object(key, field_cfg)
       {:ok, image}
     else
       false -> {:error, "Image CDN is not configured for direct uploads"}
@@ -573,10 +577,25 @@ defmodule Brando.Uploads do
     initiate_direct_asset(cfg, resolved_target, file_meta)
   end
 
+  defp staging_prefix, do: "brando-staging/#{Brando.Images.Delivery.site()}/"
+
+  defp check_staging_key(%{cdn: %{versioned: true}}, key) do
+    if String.starts_with?(key, staging_prefix()) and Path.dirname(key) <> "/" == staging_prefix() and
+         Brando.Tenant.Storage.safe_media_path?(key), do: :ok, else: {:error, :invalid_staging_key}
+  end
+
+  defp check_staging_key(_, _), do: :ok
+
   defp initiate_direct_asset(cfg, resolved_target, %{name: name, type: mime_type, size: size}) do
     with :ok <- validate_mimetype(cfg, mime_type) do
       filename = build_direct_filename(name, cfg)
-      key = Path.join(["media", cfg.upload_path, filename])
+
+      {key, cfg} =
+        if is_struct(cfg, Brando.Type.ImageConfig) && cfg.cdn.versioned do
+          {staging_prefix() <> Ecto.UUID.generate() <> Path.extname(filename), put_in(cfg.cdn.direct_acl, nil)}
+        else
+          {Path.join(["media", cfg.upload_path, filename]), cfg}
+        end
 
       case presign_put(key, cfg, mime_type: mime_type, size: size) do
         {:ok, %{upload_url: upload_url, headers: headers}} ->

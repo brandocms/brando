@@ -39,7 +39,9 @@ defmodule Brando.Images.Rerender do
   alias Brando.Content.Identifier
   alias Brando.Content.RenderQueue
   alias Brando.Content.RenderRun
+  alias Brando.Content.RenderState
   alias Brando.Content.Usage
+  alias Brando.Pages.Fragment
   alias Brando.Worker.EntryCascade
 
   import Ecto.Query, only: [from: 2]
@@ -119,9 +121,31 @@ defmodule Brando.Images.Rerender do
         []
 
       entries ->
-        enqueue = fn -> RenderQueue.enqueue_map(entries, Keyword.take(opts, [:hold])) end
+        if opts[:confirm], do: RenderState.require_confirmation(with_embeddings(entries))
+        enqueue = fn -> enqueue(entries, opts[:hold]) end
         if run = opts[:run], do: RenderRun.within_run(run, enqueue), else: enqueue.()
     end
+  end
+
+  defp enqueue(entries, nil), do: RenderQueue.enqueue_images(entries)
+  defp enqueue(entries, hold), do: RenderQueue.enqueue_map(entries, hold: hold)
+
+  # Fragment renders enqueue their embedding pages only after they store.
+  # Cleanup must wait for those pages too, including indirect embeddings.
+  def with_embeddings(entries), do: with_embeddings(entries, Map.get(entries, Fragment, []))
+  defp with_embeddings(entries, []), do: entries
+
+  defp with_embeddings(entries, ids) do
+    parents =
+      Brando.Repo.all(from b in "content_blocks", where: b.fragment_id in ^ids, select: b.id)
+      |> BlockReferences.list_entries_for_block_ids()
+      |> Map.values()
+      |> Enum.concat()
+      |> Enum.uniq()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    next = Map.get(parents, Fragment, []) -- Map.get(entries, Fragment, [])
+    with_embeddings(Map.merge(entries, parents, fn _, a, b -> Enum.uniq(a ++ b) end), next)
   end
 
   @doc """

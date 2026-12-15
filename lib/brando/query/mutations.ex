@@ -10,6 +10,7 @@ defmodule Brando.Query.Mutations do
   alias Brando.Content
   alias Brando.Content.BlockPreloads
   alias Brando.Content.Blocks, as: ContentBlocks
+  alias Brando.Content.RenderState
   alias Brando.Datasource
   alias Brando.Notifications
   alias Brando.Publisher
@@ -224,6 +225,7 @@ defmodule Brando.Query.Mutations do
       if has_changes(changeset) do
         # Enqueue async cascade (merged datasource + identifier)
         identifier_id = get_identifier_id(identifier_result)
+        retire_recovery_copy(entry, changeset)
         render_entry? = render_entry?(module, changeset, rendered_status)
         enqueue_entry_cascade(module, entry, identifier_id, render_entry: render_entry?)
         maybe_render_after_commit(module, entry, resynced?)
@@ -830,6 +832,7 @@ defmodule Brando.Query.Mutations do
              do: Brando.Repo.soft_delete(entry),
              else: Query.delete(entry)
            ) do
+      RenderState.deleted(entry)
       Content.delete_identifier(module, entry)
       Datasource.update_datasource(module, entry)
 
@@ -943,6 +946,10 @@ defmodule Brando.Query.Mutations do
     if rendered?(module, changeset),
       do: status(changeset) != rendered_status,
       else: Map.has_key?(changeset.changes, :status)
+  end
+
+  defp retire_recovery_copy(%module{} = entry, changeset) do
+    if module.__blocks_fields__() != [] and rendered?(module, changeset), do: RenderState.saved(entry)
   end
 
   defp rendered?(module, changeset),

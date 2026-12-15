@@ -42,6 +42,24 @@ defmodule Brando.Media.OrphanCleanupTest do
     %{media_root: media_root, preview: preview, production: production, site: site}
   end
 
+  test "a preview generation awaiting CDN delivery still owns its local sizes", context do
+    prefix = Tenant.prefix(context.site, context.preview)
+    path = "brando-images/site/generation/small/image.webp"
+
+    sql!(
+      ~s|INSERT INTO "#{prefix}".images (path, sizes, formats, delivery) VALUES ($1, $2, $3, $4)|,
+      ["brando-private/site/key/original.jpg", %{}, [], %{"pending" => %{"keys" => ["media/" <> path]}}]
+    )
+
+    write_media!(context.media_root, path)
+    write_media!(context.media_root, "brando-images/site/old/small/image.webp")
+
+    assert {:ok, result} =
+             OrphanCleanup.run(context.site, dry_run: true, older_than_seconds: 0, media_root: context.media_root)
+
+    assert result.deleted == ["brando-images/site/old/small/image.webp"]
+  end
+
   test "deletes only files unreferenced across every environment", context do
     production_prefix = Tenant.prefix(context.site, context.production)
     preview_prefix = Tenant.prefix(context.site, context.preview)
@@ -132,7 +150,8 @@ defmodule Brando.Media.OrphanCleanupTest do
     CREATE TABLE "#{prefix}".images (
       path text,
       sizes jsonb,
-      formats varchar[]
+      formats varchar[],
+      delivery jsonb
     )
     """)
 

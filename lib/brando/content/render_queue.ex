@@ -52,8 +52,47 @@ defmodule Brando.Content.RenderQueue do
   @hold "brando_hold"
   @max_hold :timer.minutes(15)
   @insert_chunk 1_000
+  @image_hold "brando_image_burst"
+  @quiet_seconds 5
+  @max_burst_seconds 30
+
+  @doc """
+  Collect image changes per entry for five quiet seconds, up to thirty
+  seconds from the first request. A save still promotes the job immediately.
+  """
+  def enqueue_images(entries) do
+    {:ok, jobs} =
+      Brando.Repo.transaction(fn ->
+        # Simultaneous completions may both see no job to merge into. Lock
+        # only the queue operation, per environment, never the upload.
+        Ecto.Adapters.SQL.query!(Brando.Repo.repo(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          "brando:image-renders:#{Brando.Tenant.current_prefix()}"
+        ])
+
+        enqueue_map(entries, hold: @image_hold)
+      end)
+
+    jobs
+  end
 
   @type entries :: %{optional(module() | String.t()) => [integer()]}
+
+  @doc "Whether any of these entries still has a render in progress or awaiting retry."
+  def unfinished?(entries) do
+    Enum.any?(entries, fn {schema, ids} ->
+      ids = Enum.map(ids, &to_string/1)
+
+      Brando.Repo.one(
+        from j in Oban.Job,
+          where:
+            j.worker == @worker_name and j.state in ~w(available scheduled executing retryable) and
+              fragment("? @> ?", j.args, ^Brando.Tenant.Job.attach(%{schema: to_string(schema)})) and
+              fragment("?->>'entry_id'", j.args) in ^ids,
+          limit: 1,
+          select: true
+      ) == true
+    end)
+  end
 
   @doc "The Oban priority of the renders bulk work queues."
   @spec bulk_priority() :: pos_integer()
@@ -161,7 +200,7 @@ defmodule Brando.Content.RenderQueue do
 
     merged =
       for {job, args, meta, release?} <- updates, MapSet.member?(updated, job.id) do
-        merged = %{job | args: args, meta: meta}
+        merged = %{job | args: args, meta: meta, scheduled_at: schedule(job, meta, now)}
         {job, if(release?, do: %{merged | state: "available", scheduled_at: now}, else: merged)}
       end
 
@@ -217,6 +256,21 @@ defmodule Brando.Content.RenderQueue do
     Enum.uniq_by(matches, &elem(&1, 0))
   end
 
+  defp schedule(%{state: "scheduled", inserted_at: first} = job, %{@hold => holds}, now) do
+    cond do
+      holds == [@image_hold] ->
+        Enum.min([DateTime.add(now, @quiet_seconds), DateTime.add(first, @max_burst_seconds)], DateTime)
+
+      job.meta[@hold] == [@image_hold] ->
+        DateTime.add(now, @max_hold, :millisecond)
+
+      true ->
+        job.scheduled_at
+    end
+  end
+
+  defp schedule(job, _, _), do: job.scheduled_at
+
   defp update_waiting([], _now), do: MapSet.new()
 
   defp update_waiting(updates, now) do
@@ -225,19 +279,21 @@ defmodule Brando.Content.RenderQueue do
     read_meta = Enum.map(updates, fn {job, _, _, _} -> job.meta end)
     args = Enum.map(updates, fn {_, args, _, _} -> args end)
     meta = Enum.map(updates, fn {_, _, meta, _} -> meta end)
+    schedules = Enum.map(updates, fn {job, _, meta, _} -> schedule(job, meta, now) end)
     release = Enum.map(updates, fn {_, _, _, release?} -> release? end)
 
     query =
       from(j in Oban.Job,
         join:
           v in fragment(
-            "SELECT * FROM unnest(?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::boolean[]) AS v(id, read_args, read_meta, args, meta, release)",
+            "SELECT * FROM unnest(?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::boolean[], ?::timestamp[]) AS v(id, read_args, read_meta, args, meta, release, scheduled_at)",
             ^ids,
             ^read_args,
             ^read_meta,
             ^args,
             ^meta,
-            ^release
+            ^release,
+            type(^schedules, {:array, :utc_datetime_usec})
           ),
         on: j.id == v.id,
         where: j.state in @waiting and j.args == v.read_args and j.meta == v.read_meta,
@@ -247,7 +303,7 @@ defmodule Brando.Content.RenderQueue do
             meta: v.meta,
             state: fragment("CASE WHEN ? THEN 'available' ELSE ? END", v.release, j.state),
             scheduled_at:
-              fragment("CASE WHEN ? THEN ? ELSE ? END", v.release, type(^now, :utc_datetime_usec), j.scheduled_at)
+              fragment("CASE WHEN ? THEN ? ELSE ? END", v.release, type(^now, :utc_datetime_usec), v.scheduled_at)
           ]
         ],
         select: j.id
@@ -301,7 +357,8 @@ defmodule Brando.Content.RenderQueue do
   defp bulk_options(nil), do: [tags: [:render_entry], priority: @bulk_priority]
 
   defp bulk_options(hold) do
-    until = DateTime.add(DateTime.utc_now(), @max_hold, :millisecond)
+    delay = if hold == @image_hold, do: :timer.seconds(@quiet_seconds), else: @max_hold
+    until = DateTime.add(DateTime.utc_now(), delay, :millisecond)
     bulk_options(nil) ++ [scheduled_at: until, meta: %{@hold => [hold]}]
   end
 

@@ -7,11 +7,14 @@ defmodule BrandoAdmin.Sites.UtilsLive do
   import Phoenix.Component
 
   alias Brando.Authorization.{Boundary, Configuration, Engine, Scope}
+  alias Brando.Content.RenderState
   alias Brando.Images
   alias Brando.Images.SizeRun
   alias Brando.Search
+  alias Brando.Worker.ImageDeliveryMaintenance
   alias BrandoAdmin.Components.Activity
   alias BrandoAdmin.Components.AuthorizationTools
+  alias BrandoAdmin.Components.RenderRecovery
   alias BrandoAdmin.Components.SystemCheck
   alias BrandoAdmin.Components.Work
 
@@ -42,10 +45,35 @@ defmodule BrandoAdmin.Sites.UtilsLive do
        |> subscribe_image_tasks()
        |> assign_image_tasks()
        |> assign_authorization_tools(params)
+       |> assign_delivery()
+       |> assign_render_history(0)
        |> assign(:doctor_sandbox, sandbox_owner(socket))
        |> start_system_check()}
     else
       {:ok, assign(socket, :socket_connected, false)}
+    end
+  end
+
+  defp assign_render_history(socket, page) do
+    history = if Boundary.superuser?(socket.assigns.current_user), do: RenderState.list(page)
+    assign(socket, :render_history, history)
+  end
+
+  defp assign_delivery(socket) do
+    report =
+      if Boundary.superuser?(socket.assigns.current_user) do
+        summary = ImageDeliveryMaintenance.inventory()
+
+        if Images.Delivery.versioned?(%{}) || summary.local + summary.delivered + summary.pending + summary.failed > 0 do
+          summary
+        end
+      end
+
+    if report && report.running && !socket.assigns[:delivery_poll] do
+      Process.send_after(self(), :refresh_delivery, @image_tasks_poll)
+      assign(socket, delivery: report, delivery_poll: true)
+    else
+      assign(socket, delivery: report)
     end
   end
 
@@ -212,6 +240,8 @@ defmodule BrandoAdmin.Sites.UtilsLive do
 
       <SystemCheck.card results={@system_check} failed={@system_check_failed} socket={@socket} />
 
+      <RenderRecovery.panel :if={@superuser? && @render_history} history={@render_history} />
+
       <section class="utils-maintenance" aria-labelledby="maintenance-title">
         <div class="utils-section-heading">
           <div>
@@ -221,6 +251,48 @@ defmodule BrandoAdmin.Sites.UtilsLive do
           </div>
         </div>
         <div class="utils-maintenance-list">
+          <article :if={@superuser? && @delivery} id="utils-image-delivery">
+            <div>
+              <h3>{gettext("Image CDN")}</h3>
+              <p>
+                {gettext(
+                  "%{local} to sync · %{pending} pending · %{delivered} delivered · %{verified} verified · %{failed} failed",
+                  local: @delivery.local,
+                  pending: @delivery.pending,
+                  delivered: @delivery.delivered,
+                  verified: @delivery.verified,
+                  failed: @delivery.failed
+                )}
+              </p>
+              <p>
+                {gettext(
+                  "Sync creates sizes for existing images. Verify checks the original and every public size. Restore downloads a local copy."
+                )}
+              </p>
+              <small :if={@delivery.running} role="status">{gettext("Image jobs are running.")}</small>
+              <p :for={{id, reason} <- @delivery.failures}>
+                {gettext("Image %{id} · %{reason}", id: id, reason: delivery_error(reason))}
+              </p>
+            </div>
+            <div class="utils-row-actions">
+              <button
+                :for={
+                  {action, label} <- [
+                    {"sync", gettext("Sync images")},
+                    {"verify", gettext("Verify CDN")},
+                    {"repair", gettext("Retry failed images")},
+                    {"restore", gettext("Restore local copies")}
+                  ]
+                }
+                type="button"
+                class="btn"
+                phx-click="image_delivery"
+                phx-value-action={action}
+                disabled={@delivery.running}
+                phx-disable-with={gettext("Queuing…")}
+              >{label}</button>
+            </div>
+          </article>
           <article id="utils-identifiers">
             <div>
               <h3>{gettext("Content identifiers")}</h3><p>
@@ -502,6 +574,43 @@ defmodule BrandoAdmin.Sites.UtilsLive do
     end
   end
 
+  def handle_event("render_history", params, socket) do
+    page =
+      case {socket.assigns.render_history, params["direction"]} do
+        {%{page: page, more: true}, "next"} -> page + 1
+        {%{page: page}, "previous"} -> max(0, page - 1)
+        _ -> 0
+      end
+
+    {:noreply, assign_render_history(socket, page)}
+  end
+
+  def handle_event("render_recovery", params, socket) do
+    message =
+      case RenderState.act(params["action"], params["token"], socket.assigns.current_user) do
+        {:ok, :restored} -> gettext("Previous HTML restored.")
+        {:ok, _} -> gettext("Render queued. Refresh the list to check the result.")
+        {:error, :forbidden} -> gettext("You do not have permission for this action.")
+        {:error, :stale} -> gettext("The entry has changed. Its HTML was left in place.")
+        _ -> gettext("This render is no longer available. Refresh the list and try again.")
+      end
+
+    send(self(), {:toast, message})
+    {:noreply, assign_render_history(socket, 0)}
+  end
+
+  def handle_event("image_delivery", %{"action" => action}, socket) do
+    case ImageDeliveryMaintenance.start(action, socket.assigns.current_user) do
+      {:ok, _} ->
+        send(self(), {:toast, gettext("Image CDN task queued.")})
+        {:noreply, assign_delivery(socket)}
+
+      {:error, _} ->
+        send(self(), {:toast, gettext("Could not start the image CDN task.")})
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("rebuild_search_index", _, socket) do
     case Search.queue_rebuild(socket.assigns.current_user) do
       {:ok, _job} ->
@@ -563,6 +672,13 @@ defmodule BrandoAdmin.Sites.UtilsLive do
     send(self(), {:toast, gettext("The operation could not be completed. Check the application logs and try again.")})
     {:noreply, socket}
   end
+
+  defp delivery_error("edge_unavailable"), do: gettext("Check the CDN hostname and public access to every size.")
+
+  defp delivery_error("source_public"),
+    do: gettext("The original is public. Check its permissions and purge the CDN cache.")
+
+  defp delivery_error(reason), do: reason
 
   defp image_name(%{path: path}) when is_binary(path), do: Path.basename(path)
   defp image_name(%{id: id}), do: gettext("Image #%{id}", id: id)
@@ -807,6 +923,10 @@ defmodule BrandoAdmin.Sites.UtilsLive do
 
   # While a run goes on, a check reads only the run; the rest is read again
   # when it ends
+  def handle_info(:refresh_delivery, socket) do
+    {:noreply, socket |> assign(:delivery_poll, false) |> assign_delivery()}
+  end
+
   def handle_info(:check_image_tasks, socket) do
     socket = assign(socket, :image_tasks_poll, false)
 

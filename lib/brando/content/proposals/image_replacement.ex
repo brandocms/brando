@@ -670,6 +670,7 @@ defmodule Brando.Content.Proposals.ImageReplacement do
         content_hash: new.content_hash,
         dominant_color: new.dominant_color,
         cdn: new.cdn,
+        delivery: new.delivery,
         # NEW's alone: every file `sizes` names is deleted when OLD's own are
         # made (`ImageProcessor`), and OLD's previous ones are still linked
         # by the pages rendered before. A size NEW lacks is missing until then.

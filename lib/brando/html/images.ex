@@ -289,14 +289,14 @@ defmodule Brando.HTML.Images do
     Enum.map(source_attrs, fn
       {"data-srcset", v} -> {"data-srcset", suffix_srcs(v, ".#{format}")}
       {"srcset", v} -> {"srcset", suffix_srcs(v, ".#{format}")}
-      {"type", _} -> {"type", "image/#{format}"}
+      {"type", _} -> {"type", MIME.type(to_string(format))}
       {k, v} -> {k, v}
     end)
   end
 
   defp suffix_srcs(false, _), do: false
 
-  defp suffix_srcs(srcs, suffix), do: String.replace(srcs, [".jpg", ".jpeg", ".png", ".avif", ".gif"], suffix)
+  defp suffix_srcs(srcs, suffix), do: String.replace(srcs, ~r/\.(?:jpe?g|png|avif|webp|gif)(?=[?#,\s]|$)/i, suffix)
 
   defp add_alt(attrs, image_struct) do
     alt = Keyword.get(attrs.opts, :alt, Map.get(image_struct, :alt))
@@ -401,6 +401,8 @@ defmodule Brando.HTML.Images do
         ".jpeg" -> "image/jpeg"
         ".png" -> "image/png"
         ".gif" -> "image/gif"
+        ".webp" -> "image/webp"
+        ".avif" -> "image/avif"
         _ -> nil
       end
 

@@ -27,6 +27,7 @@ defmodule Brando.Worker.ImageUploaderTest do
       if refused?(path), do: {:ok, %{status_code: 403, headers: [], body: "<Error/>"}}, else: respond(call)
     end
 
+    defp call(:put, ""), do: :complete
     defp call(:post, "uploads" <> _), do: :initiate
     defp call(:post, query), do: if(String.contains?(query, "uploadId"), do: :complete, else: :post)
     defp call(method, _query), do: method
@@ -67,9 +68,18 @@ defmodule Brando.Worker.ImageUploaderTest do
     cdn = %Brando.CDN.Config{
       enabled: true,
       bucket: "bucket",
+      media_url: "https://images.example.test",
       keep_local_copy: false,
       s3: %Brando.CDN.S3Config{access_key_id: "K", secret_access_key: "S", host: "s3.example.test", region: "r"}
     }
+
+    put_test_env(:image_cdn_probe_opts,
+      plug: fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", MIME.from_path(conn.request_path))
+        |> Plug.Conn.send_resp(200, "")
+      end
+    )
 
     Application.put_env(:ex_aws, :http_client, FakeS3)
     Application.put_env(:ex_aws, :retries, max_attempts: 1)
@@ -132,12 +142,40 @@ defmodule Brando.Worker.ImageUploaderTest do
              )
 
     assert render.priority == Brando.Content.RenderQueue.bulk_priority()
-    refute Map.has_key?(render.meta, "brando_hold")
+    assert render.meta["brando_hold"] == ["brando_image_burst"]
+    assert local?(image.path)
+    assert local?(image.sizes["large"])
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      assert %{failure: 0, cancelled: 0} = Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+      assert Repo.get!(Oban.Job, render.id).state == "completed"
+      assert Brando.Content.RenderState.confirmed?(%{Brando.Pages.Page => [page.id]})
+      assert %{success: 1} = Oban.drain_queue(queue: :image_delivery, with_scheduled: true, with_safety: false)
+      refute local?(image.path)
+      refute local?(image.sizes["large"])
+    end)
   end
 
-  # Processed by a size run that is still going on: its local files go as
-  # soon as it is on the CDN, so its pages do not wait for the run's release
-  test "an image a size run processed and put on the CDN renders at once, not held with the run", %{dir: dir} do
+  test "a flat upload keeps the local image when the public endpoint returns an error page", %{dir: dir} do
+    image = image_with_files(dir, ["thumb"])
+
+    put_test_env(:image_cdn_probe_opts,
+      plug: fn conn ->
+        conn |> Plug.Conn.put_resp_header("content-type", "text/html") |> Plug.Conn.send_resp(200, "")
+      end
+    )
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      {:ok, _} = Brando.CDN.queue_upload(image, :system, [])
+      assert %{failure: 1} = Oban.drain_queue(queue: :default)
+      refute Repo.get!(Image, image.id).cdn
+      assert local?(image.path)
+      assert local?(image.sizes["thumb"])
+    end)
+  end
+
+  # Flat uploads join the same burst even when processing was part of a size run.
+  test "an image a size run processed and put on the CDN joins the image burst", %{dir: dir} do
     image = image_with_files(dir, ["thumb", "large"])
     page = Factory.insert(:page)
     Repo.insert!(%Brando.Content.Var{type: :image, key: "photo", label: "Photo", page_id: page.id, image_id: image.id})
@@ -169,8 +207,8 @@ defmodule Brando.Worker.ImageUploaderTest do
                )
              )
 
-    assert render.state == "available"
-    assert render.meta["brando_hold"] in [nil, []]
+    assert render.state == "scheduled"
+    assert render.meta["brando_hold"] == ["brando_image_burst"]
   end
 
   test "an image whose files are all uploaded is on the CDN, and its local files go", %{dir: dir} do
@@ -220,14 +258,14 @@ defmodule Brando.Worker.ImageUploaderTest do
     assert local?(image.path)
   end
 
-  # A processor that fails to write a format logs it and goes on
-  test "a size missing in another format is skipped", %{dir: dir} do
+  test "a missing alternate prevents publication", %{dir: dir} do
     image = image_with_files(dir, ["thumb"])
     image = image |> Ecto.Changeset.change(formats: [:jpg, :avif]) |> Repo.update!()
 
     {:ok, _job} = Brando.CDN.queue_upload(image, :system, [])
 
-    assert Repo.get!(Image, image.id).cdn
+    refute Repo.get!(Image, image.id).cdn
+    assert local?(image.path)
     refute Enum.any?(FakeS3.keys(), &String.ends_with?(&1, ".avif"))
   end
 
@@ -279,13 +317,14 @@ defmodule Brando.Worker.ImageUploaderTest do
 
   # Processing queues an upload when it is done, which replaces one waiting
   # for it
-  test "a new upload replaces one snoozing", %{dir: dir} do
+  test "a bulk upload replacing a snoozing edit keeps its priority", %{dir: dir} do
     image = image_with_files(dir, ["thumb"])
 
     Oban.Testing.with_testing_mode(:manual, fn ->
       {:ok, snoozing} = Brando.CDN.queue_upload(image, :system, [])
       Repo.update_all(from(j in Oban.Job, where: j.id == ^snoozing.id), set: [state: "scheduled"])
-      {:ok, new} = Brando.CDN.queue_upload(image, :system, [])
+      {:ok, new} = Brando.CDN.queue_upload(image, :system, [], priority: Brando.Images.Processing.bulk_priority())
+      assert new.priority == 0
 
       uploads = for job <- Repo.all(Oban.Job), "image_upload_#{image.id}" in job.tags, do: job.id
       assert uploads == [new.id]
@@ -437,6 +476,20 @@ defmodule Brando.Worker.ImageUploaderTest do
       assert Enum.sort(FakeS3.completed_keys()) == Enum.sort(Enum.map(Brando.CDN.image_keys(image), &"/bucket/#{&1}"))
       # Removed again once delivered
       refute Enum.any?([image.path | Map.values(image.sizes)], &local?/1)
+    end
+
+    test "a size run passes its lower priority to a flat CDN upload", %{image: image, bytes: bytes} do
+      expect(Brando.CDN.Client.Mock, :get_object, fn _, _, _ -> {:ok, %{status_code: 200, body: bytes}} end)
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert 1 = Brando.Images.SizeRun.queue([image], :system)
+        assert %{success: 1} = Oban.drain_queue(queue: :image_processing, with_safety: false)
+        upload = Repo.one!(from j in Oban.Job, where: j.worker == "Brando.Worker.ImageUploader")
+        assert upload.priority > 0
+        assert %{failure: 0} = Oban.drain_queue(queue: :default, with_safety: false)
+        assert Repo.get!(Oban.Job, upload.id).state == "completed"
+        assert Repo.get!(Image, image.id).cdn
+      end)
     end
 
     test "an original the CDN can't give fails the processing, and leaves nothing", %{image: image} do

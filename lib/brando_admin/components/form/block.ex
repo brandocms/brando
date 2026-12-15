@@ -3434,7 +3434,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     focal = Focal.of(image)
 
     Phoenix.LiveView.push_event(socket, "b:image_editor:init", %{
-      image_src: Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()),
+      image_src: Brando.Images.URL.editor_url(image),
       image_width: image.width,
       image_height: image.height,
       image_id: image.id,

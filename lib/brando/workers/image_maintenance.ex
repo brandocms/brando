@@ -179,7 +179,7 @@ defmodule Brando.Worker.ImageMaintenance do
   defp enqueue_after(id, args) do
     args
     |> Map.put("after_id", id)
-    |> new()
+    |> new(priority: Processing.bulk_priority())
     |> Oban.insert()
     |> case do
       {:ok, _job} -> :ok

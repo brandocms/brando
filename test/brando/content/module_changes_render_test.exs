@@ -50,18 +50,23 @@ defmodule Brando.Content.ModuleChangesRenderTest do
       end)
     end
 
-    test "and restoring it queues the render of a page using it, which prints it again", c do
+    @tag :capture_log
+    test "keeps the page intact until restoring the module queues a successful render", c do
       page = page!(c.user, c.module)
       {:ok, trashed_page} = Brando.Pages.delete_page(page.id, c.user)
       {:ok, deleted} = Brando.Content.delete_module(c.module.id, c.user)
       # As a site has it from before a restore checked the page's modules
       {:ok, _} = Brando.Repo.restore(trashed_page)
-      {:ok, _} = Brando.Content.Blocks.render_entry(Page, page.id)
-      refute rendered(page) =~ "<p>teaser</p>"
+      before = rendered(page)
+      assert before =~ "<p>teaser</p>"
+      assert {:error, {:render_failed, [%{kind: :missing_module}]}} = Brando.Content.Blocks.render_entry(Page, page.id)
+      assert rendered(page) == before
+      assert %{rows: [%{failure: %{"kind" => "missing_module"}}]} = Brando.Content.RenderState.list()
 
       job = queues_render(page, fn -> Boundary.restore(c.user, deleted) end)
 
       assert {:ok, _} = perform_job(Brando.Worker.EntryRenderer, job.args)
+      assert %{rows: []} = Brando.Content.RenderState.list()
       assert rendered(page) =~ "<p>teaser</p>"
     end
 

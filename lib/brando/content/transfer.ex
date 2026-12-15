@@ -851,7 +851,7 @@ defmodule Brando.Content.Transfer do
     if image.status == :processed || Brando.Images.Processing.processing_queued?(image) do
       :ok
     else
-      case Brando.Images.Processing.queue_processing(image, actor, [], silent: true) do
+      case Brando.Images.Processing.queue_processing(image, actor, [], silent: true, background: true) do
         {:ok, _} -> :ok
         _ -> :error
       end

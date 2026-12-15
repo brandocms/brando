@@ -909,7 +909,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     # a block.
     {:noreply,
      push_event(socket, "b:image_editor:init", %{
-       image_src: Utils.img_url(image, :original, prefix: Utils.media_url()),
+       image_src: Brando.Images.URL.editor_url(image),
        image_width: image.width,
        image_height: image.height,
        image_id: image.id,

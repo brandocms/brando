@@ -490,6 +490,9 @@ defmodule Brando.Villain.Parser do
   end
 
   defp module_not_found(module_id) do
+    # Keep the diagnostic in previews, but a checked render must reject it.
+    RenderFailures.record(:missing_module, "Module #{module_id} is unavailable")
+
     """
     <div class="module-not-found">
       <p>Module not found: #{module_id}</p>

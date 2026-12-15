@@ -53,9 +53,19 @@ defmodule Brando.Images.URL do
 
   def url(image, "original", opts), do: url(image, :original, opts)
 
+  def url(%{cdn: true, delivery: %{"active" => %{"public" => true, "source" => key}}} = image, :original, opts) do
+    case cdn_prefix(image) do
+      nil -> public_size(image, opts)
+      base -> Path.join(base, key) <> cache_string(opts)
+    end
+  end
+
+  def url(%{delivery: %{"active" => _}} = image, :original, opts), do: public_size(image, opts)
+  def url(%{path: "brando-private/" <> _} = image, :original, opts), do: public_size(image, opts)
+
   def url(image, :original, opts) do
     prefix = build_prefix(image, Keyword.get(opts, :prefix))
-    (prefix && Path.join([prefix, image.path])) || image.path <> cache_string(opts)
+    ((prefix && Path.join([prefix, image.path])) || image.path) <> cache_string(opts)
   end
 
   def url(image, size, opts) do
@@ -67,10 +77,41 @@ defmodule Brando.Images.URL do
     resolved_url <> cache_string(opts)
   end
 
+  defp public_size(%{sizes: sizes} = image, opts) when is_map(sizes) and map_size(sizes) > 0,
+    do: url(image, :largest, opts)
+
+  defp public_size(_image, opts), do: Keyword.get(opts, :default) || ""
+
+  @doc "The authenticated editor needs the original pixels even for private sources."
+  def editor_url(%{id: id, delivery: %{"active" => _}}) when is_integer(id),
+    do: editor_path(id)
+
+  def editor_url(%{id: id, path: "brando-private/" <> _}) when is_integer(id),
+    do: editor_path(id)
+
+  def editor_url(image), do: url(image, :original, prefix: Brando.Media.URL.base())
+
+  defp editor_path(id) do
+    router = Brando.router()
+
+    base =
+      if Code.ensure_loaded?(router) and function_exported?(router, :__brando_admin_path__, 0),
+        do: router.__brando_admin_path__(),
+        else: "/admin"
+
+    Path.join(base, "api/content/image/#{id}/original")
+  end
+
   defp dimension(dimensions) do
     dimensions
     |> Integer.parse()
     |> elem(0)
+  end
+
+  # A newly configured size may still be uploading. Stay on a real file
+  # from the published generation until all of the new sizes are available.
+  defp extract_size_path(%{delivery: %{"active" => _}, sizes: sizes}, size) when map_size(sizes) > 0 do
+    sizes[size] || sizes["xlarge"] || sizes["large"] || List.first(Map.values(sizes))
   end
 
   defp extract_size_path(image, size) do
@@ -92,18 +133,18 @@ defmodule Brando.Images.URL do
       if Map.has_key?(image["sizes"], size), do: image["sizes"][size]
   end
 
-  defp build_prefix(image, prefix) do
-    if Map.get(image, :cdn, false) do
-      image
-      |> cdn_prefix()
-      |> case do
-        nil -> prefix
-        cdn_prefix -> (prefix && Path.join([cdn_prefix, prefix])) || cdn_prefix
-      end
-    else
-      prefix
+  defp build_prefix(%{cdn: true} = image, prefix) do
+    case cdn_prefix(image) do
+      nil -> prefix
+      base -> public_prefix(image, base, prefix)
     end
   end
+
+  defp build_prefix(_, prefix), do: prefix
+
+  defp public_prefix(%{delivery: %{"active" => _}}, base, _), do: Path.join(base, "media")
+  defp public_prefix(_, base, nil), do: base
+  defp public_prefix(_, base, prefix), do: Path.join(base, prefix)
 
   defp cdn_prefix(image) do
     {:ok, image_config} = ConfigResolver.get(image)

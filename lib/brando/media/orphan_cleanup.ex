@@ -14,8 +14,8 @@ defmodule Brando.Media.OrphanCleanup do
   A soft-deleted row still references its files, so an image in the trash can
   be restored with them. The files go once the row itself is purged.
 
-  Only regular files below the managed `images`, `videos`, and `files`
-  directories are candidates. Symlinks, SVG files, dotfiles, and files newer
+  Only regular files below the managed `images`, `videos`, `files`,
+  `brando-images` and `brando-private` directories are candidates. Symlinks, SVG files, dotfiles, and files newer
   than the grace period are never removed. Pass `dry_run: true` to inspect the result.
   """
 
@@ -29,7 +29,7 @@ defmodule Brando.Media.OrphanCleanup do
   alias Brando.Tenant.Registry
   alias Brando.Tenant.Storage
 
-  @managed_directories ~w(images videos files)
+  @managed_directories ~w(images videos files brando-images brando-private)
   @default_grace_seconds :timer.hours(24) |> div(1_000)
 
   @type report :: %{
@@ -151,7 +151,7 @@ defmodule Brando.Media.OrphanCleanup do
 
     try do
       image_paths =
-        from(image in Image, select: {image.path, image.sizes, image.formats})
+        from(image in Image, select: {image.path, image.sizes, image.formats, image.delivery})
         |> Brando.Repo.all(repo_opts)
         |> Enum.flat_map(&image_paths/1)
 
@@ -169,6 +169,11 @@ defmodule Brando.Media.OrphanCleanup do
     rescue
       error -> {:error, error}
     end
+  end
+
+  defp image_paths({path, sizes, formats, delivery}) do
+    pending = get_in(delivery, ["pending", "keys"]) || []
+    image_paths({path, sizes, formats}) ++ for "media/" <> key <- pending, do: key
   end
 
   defp image_paths({path, sizes, formats}) do

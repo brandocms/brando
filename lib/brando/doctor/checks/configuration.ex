@@ -211,7 +211,7 @@ defmodule Brando.Doctor.Checks.Configuration do
     name = context |> Module.split() |> List.last()
 
     if Brando.CDN.enabled?(context) do
-      config = Brando.config(context, :cdn)
+      config = Brando.CDN.config(context)
 
       missing =
         [bucket: blank?(config_value(config, :bucket)), media_url: blank?(config_value(config, :media_url))]
@@ -219,18 +219,42 @@ defmodule Brando.Doctor.Checks.Configuration do
         |> Enum.map(&to_string(elem(&1, 0)))
         |> Kernel.++(missing_s3(config_value(config, :s3)))
 
-      if missing == [] do
-        {:ok, dgettext("doctor", "%{context} CDN: %{bucket}", context: name, bucket: config_value(config, :bucket)), nil}
-      else
-        list = Enum.join(missing, ", ")
+      cond do
+        missing == [] and invalid_delivery_url?(config) ->
+          {:error,
+           dgettext(
+             "doctor",
+             "%{context} CDN needs a public HTTPS base URL without /media. Use the CDN endpoint or a custom domain.",
+             context: name
+           ), dgettext("doctor", "%{context} CDN incomplete", context: name)}
 
-        {:error, dgettext("doctor", "%{context} CDN: missing %{settings}", context: name, settings: list),
-         dgettext("doctor", "%{context} CDN incomplete", context: name)}
+        missing == [] ->
+          {:ok, dgettext("doctor", "%{context} CDN: %{bucket}", context: name, bucket: config_value(config, :bucket)),
+           nil}
+
+        true ->
+          list = Enum.join(missing, ", ")
+
+          {:error, dgettext("doctor", "%{context} CDN: missing %{settings}", context: name, settings: list),
+           dgettext("doctor", "%{context} CDN incomplete", context: name)}
       end
     else
       {:ok, dgettext("doctor", "%{context} CDN: off", context: name), nil}
     end
   end
+
+  defp invalid_delivery_url?(%{versioned: true, media_url: url}) do
+    uri = URI.parse(url)
+
+    origin =
+      is_binary(uri.host) && String.ends_with?(uri.host, ".digitaloceanspaces.com") &&
+        !String.ends_with?(uri.host, ".cdn.digitaloceanspaces.com")
+
+    uri.scheme != "https" || !uri.host || uri.path not in [nil, "", "/"] || origin ||
+      !is_nil(uri.userinfo || uri.query || uri.fragment)
+  end
+
+  defp invalid_delivery_url?(_), do: false
 
   defp missing_s3(:default) do
     case Brando.config(Brando.CDN.S3Config) do

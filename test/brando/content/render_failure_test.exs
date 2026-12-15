@@ -13,6 +13,7 @@ defmodule Brando.Content.RenderFailureTest do
   alias Brando.Content.Blocks
   alias Brando.Content.Definitions
   alias Brando.Content.RenderQueue
+  alias Brando.Content.RenderState
   alias Brando.Pages.Fragment
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
@@ -30,6 +31,119 @@ defmodule Brando.Content.RenderFailureTest do
     c = ProposalFixtures.context()
     {:ok, _} = Blocks.render_entry(Page, c.identity.id)
     Map.put(c, :stored, rendered(c.identity))
+  end
+
+  describe "render safeguards" do
+    test "a missing module in an image refresh keeps the page intact until a successful retry", c do
+      Repo.insert!(%Brando.Content.Var{
+        page_id: c.identity.id,
+        type: :image,
+        key: "hero",
+        label: "Hero",
+        image_id: c.image.id
+      })
+
+      query = from m in Brando.Content.Module, where: m.id == ^c.text_module.id
+      Repo.update_all(query, set: [deleted_at: DateTime.truncate(DateTime.utc_now(), :second)])
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert [{:ok, _}] = Brando.Images.Rerender.queue([c.image.id])
+        Oban.drain_queue(queue: :default, with_scheduled: true, with_safety: false)
+        assert rendered(c.identity) == c.stored
+        assert %{rows: [%{failure: %{"kind" => "missing_module"} = failure} = row]} = RenderState.list()
+        assert failure["module_id"] == c.text_module.id
+        assert failure["field"] == "blocks"
+
+        Repo.update_all(query, set: [deleted_at: nil])
+        assert {:ok, _} = RenderState.act("retry", row.token, :system)
+        assert %{success: 1} = Oban.drain_queue(queue: :default, with_safety: false)
+        assert %{rows: []} = RenderState.list()
+        assert rendered(c.identity) == c.stored
+      end)
+    end
+
+    test "neither an unchanged render nor a rejected empty render replaces the backup", c do
+      set_code(c.text_module, "v2 {% ref refs.body %}")
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      newer = rendered(c.identity)
+      assert newer =~ "v2"
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      assert %{rows: [%{backup: true, failure: nil} = original]} = RenderState.list()
+      refute Map.has_key?(original, :previous)
+      refute RenderState.confirmed?(%{Page => [c.identity.id]})
+
+      set_code(c.text_module, "  ")
+
+      assert {:error, {:render_failed, [%RenderFailure{kind: :empty, field: :blocks}]}} =
+               Blocks.render_entry(Page, c.identity.id)
+
+      assert rendered(c.identity) == newer
+      assert %{rows: [%{backup: true, failure: %{"kind" => "empty"}} = row]} = RenderState.list()
+      assert {:error, :unavailable} = RenderState.act("restore", original.token, :system)
+      editor = Brando.Factory.insert(:random_user, role: :editor)
+      assert {:error, :forbidden} = RenderState.act("restore", row.token, editor)
+      assert {:error, :forbidden} = RenderState.act("retry", row.token, editor)
+      assert {:ok, :restored} = RenderState.act("restore", row.token, :system)
+      assert rendered(c.identity) == c.stored
+      assert length(rows(c.identity)) == 3
+      assert {:error, :unavailable} = RenderState.act("restore", row.token, :system)
+      refute RenderState.confirmed?(%{Page => [c.identity.id]})
+    end
+
+    test "an editor save retires obsolete recovery actions without confirming pending image work", c do
+      set_code(c.text_module, "v2 {% ref refs.body %}")
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      assert %{rows: [%{backup: true} = row]} = RenderState.list()
+      entries = %{Page => [c.identity.id]}
+      RenderState.require_confirmation(entries)
+      changeset = c.identity |> load() |> Ecto.Changeset.change(title: "Edited") |> Blocks.render_block_fields()
+      assert {:ok, _} = Brando.Pages.update_page(changeset, c.user)
+      assert %{rows: []} = RenderState.list()
+      assert {:error, :unavailable} = RenderState.act("restore", row.token, :system)
+      refute RenderState.confirmed?(entries)
+    end
+
+    test "removing an entry also removes its recovery data", c do
+      set_code(c.text_module, "v2 {% ref refs.body %}")
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      assert %{rows: [%{backup: true}]} = RenderState.list()
+      assert {:ok, _} = Brando.Pages.delete_page(c.identity.id, c.user)
+      assert %{rows: []} = RenderState.list()
+    end
+
+    test "restoring refuses a newer editor save, even in the same transaction", c do
+      set_code(c.text_module, "v2 {% ref refs.body %}")
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      assert %{rows: [row]} = RenderState.list()
+
+      Repo.update_all(from(p in Page, where: p.id == ^c.identity.id),
+        set: [title: "New title", rendered_blocks: "Edited"]
+      )
+
+      assert {:error, :stale} = RenderState.act("restore", row.token, :system)
+      assert rendered(c.identity) == "Edited"
+      assert Repo.get!(Page, c.identity.id).title == "New title"
+    end
+
+    test "only an explicit refresh may clear stale HTML after the final block is removed", c do
+      Repo.delete_all(from b in Page.Blocks, where: b.entry_id == ^c.identity.id)
+      assert {:error, {:render_failed, [%RenderFailure{kind: :empty}]}} = Blocks.render_entry(Page, c.identity.id)
+      assert rendered(c.identity) == c.stored
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id, allow_removed_blocks: true)
+      assert rendered(c.identity) in [nil, ""]
+    end
+
+    test "a render in flight cannot confirm a newer publication, a fresh unchanged render can", c do
+      entries = %{Page => [c.identity.id]}
+      RenderState.require_confirmation(entries)
+      earlier = RenderState.before_load(Page, c.identity.id)
+      RenderState.require_confirmation(entries)
+      RenderState.accepted(c.identity, c.identity, earlier)
+      refute RenderState.confirmed?(entries)
+      assert {:ok, _} = Blocks.render_entry(Page, c.identity.id)
+      assert RenderState.confirmed?(entries)
+      assert rendered(c.identity) == c.stored
+    end
   end
 
   describe "a module template that fails" do
@@ -248,6 +362,20 @@ defmodule Brando.Content.RenderFailureTest do
       add_fragment_block(c.naming, fragment, c.user)
       {:ok, _} = Blocks.render_entry(Page, c.naming.id)
       Map.merge(c, %{fragment: fragment, fragment_html: Repo.get!(Fragment, fragment.id).rendered_blocks})
+    end
+
+    test "confirming a fragment alone cannot release local files used by its parent", c do
+      entries = Brando.Images.Rerender.with_embeddings(%{Fragment => [c.fragment.id]})
+      assert entries == %{Fragment => [c.fragment.id], Page => [c.naming.id]}
+      RenderState.require_confirmation(entries)
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Blocks.render_entry(Fragment, c.fragment.id)
+        assert RenderState.confirmed?(%{Fragment => [c.fragment.id]})
+        refute RenderState.confirmed?(entries)
+        assert %{success: 1} = Oban.drain_queue(queue: :default, with_safety: false)
+        assert RenderState.confirmed?(entries)
+      end)
     end
 
     test "that fails is not stored, and the entries embedding it do not render again", c do

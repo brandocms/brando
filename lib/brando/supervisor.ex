@@ -141,6 +141,7 @@ defmodule Brando.Supervisor do
           # also keeps their versioned output and deploy transitions simple.
           ssg_builds: [limit: 1],
           image_processing: [limit: 1],
+          image_delivery: [limit: 2],
           # Its own queue on purpose. :default has limit: 1 and also carries the
           # interactive FileUploader/ImageUploader, so a reaper sweep doing one
           # network round trip per abandoned object would block user-facing

@@ -123,11 +123,14 @@ defmodule BrandoAdmin.Components.Form.ImageDrawer do
               <img
                 width={@edit_image.image.width}
                 height={@edit_image.image.height}
-                src={Brando.Utils.img_url(@edit_image.image, :original, prefix: Brando.Utils.media_url())}
+                src={Brando.Images.URL.editor_url(@edit_image.image)}
               />
             </figure>
             <div class="image-detail-file-info">
               <span>{Path.basename(@edit_image.image.path)}</span>
+              <span :if={@edit_image.image.delivery || @edit_image.image.cdn}>
+                {Brando.Images.Image.delivery_label(@edit_image.image)}
+              </span>
               <span>{@edit_image.image.width} × {@edit_image.image.height}</span>
             </div>
             <p class="image-detail-focal-hint">{gettext("Click the image to set its focal point.")}</p>
