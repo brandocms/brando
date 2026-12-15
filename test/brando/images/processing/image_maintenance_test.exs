@@ -437,10 +437,32 @@ defmodule Brando.Images.ImageMaintenanceTest do
         walk_and_wait(user)
 
         # The image editor saves a focal point: the waiting job is replaced
-        assert {:ok, _} = Processing.queue_processing(hd(images), user, [], silent: true)
+        assert {:ok, %{priority: 0}} = Processing.queue_processing(hd(images), user, [], silent: true)
         assert SizeRun.remaining() == 2
 
         assert %{success: 2} = Oban.drain_queue(queue: :image_processing, with_scheduled: true)
+        watch()
+      end)
+
+      assert_receive {:work, "image-sizes", :finished, %Work{total: 2, done: 2, failed: 0}}
+    end
+
+    test "a run joining a waiting edit keeps its priority and ignores completed edits", %{user: user} do
+      [done, waiting] = for _ <- 1..2, do: Factory.insert(:image, path: "images/avatars/27i97a.jpeg")
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        {:ok, _} = Processing.queue_processing(done, user, [], silent: true)
+        assert %{success: 1} = Oban.drain_queue(queue: :image_processing)
+        {:ok, _} = Processing.queue_processing(waiting, user, [], silent: true)
+        walk_and_wait(user)
+
+        assert [edit, bulk] = Enum.sort_by(image_jobs(), & &1.priority)
+        assert edit.args["image_id"] == waiting.id
+        assert edit.priority == 0
+        assert bulk.priority > edit.priority
+        assert edit.meta["image_size_run"] == bulk.meta["image_size_run"]
+        assert SizeRun.remaining() == 2
+        assert %{success: 2} = Oban.drain_queue(queue: :image_processing)
         watch()
       end)
 

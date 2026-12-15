@@ -289,19 +289,27 @@ defmodule Brando.Datasource do
   `get`, or `{:ok, []}` when none is chosen or the datasource finds none.
   """
   @spec get_single_entries(module() | String.t(), atom() | String.t(), [integer()] | nil) :: {:ok, list()}
-  def get_single_entries(_module_binary, _key, ids) when ids in [nil, []], do: {:ok, []}
+  def get_single_entries(module_binary, key, ids) do
+    case fetch_single_entries(module_binary, key, ids) do
+      {:ok, _} = result -> result
+      _error -> {:ok, []}
+    end
+  end
 
-  def get_single_entries(module_binary, key, [id | _]) do
+  @doc "Like `get_single_entries/3`, preserving a lookup failure so the renderer can distinguish it from an empty result."
+  def fetch_single_entries(_module_binary, _key, ids) when ids in [nil, []], do: {:ok, []}
+
+  def fetch_single_entries(module_binary, key, [id | _]) do
     case Content.list_identifiers([id]) do
       {:ok, [identifier]} ->
         case get_single(module_binary, key, identifier) do
           {:ok, nil} -> {:ok, []}
           {:ok, entry} -> {:ok, [entry]}
-          _error -> {:ok, []}
+          error -> error
         end
 
-      _none ->
-        {:ok, []}
+      other ->
+        other
     end
   end
 

@@ -15,6 +15,7 @@ defmodule Brando.Content.Blocks do
   alias Brando.Content.BlockPreloads
   alias Brando.Content.Module, as: ContentModule
   alias Brando.Content.Ref
+  alias Brando.Content.RenderState
   alias Brando.Content.Var
   alias Brando.Content.Var.FollowLinkDefault
   alias Brando.Repo
@@ -174,6 +175,22 @@ defmodule Brando.Content.Blocks do
         log_render_failure(schema, changeset.data.id, failures)
         changeset
     end
+  end
+
+  @doc """
+  Clear the HTML of fields emptied by a revision or transfer while the writer
+  holds the entry lock. A field omitted from an old revision or held back by
+  permissions stays untouched.
+  """
+  def clear_restored_fields(%Changeset{data: %schema{}, params: params} = changeset) do
+    cleared =
+      for %{name: name} <- schema.__blocks_fields__(),
+          assoc = :"entry_#{name}",
+          params[to_string(assoc)] == [],
+          Changeset.get_field(changeset, assoc) == [],
+          do: {name, ""}
+
+    put_rendered(changeset, cleared, :always)
   end
 
   @doc """
@@ -1721,18 +1738,21 @@ defmodule Brando.Content.Blocks do
   rendered (`store_render/5`). After #{@render_attempts} renders that each
   lost to a write it returns `{:error, :entry_changed}`.
 
+  Only the explicit listing action passes `allow_removed_blocks: true` to
+  clear stale HTML for a field from which the last block has been removed.
+
   When a block template fails (`render_fields/3`), nothing is stored: the
   entry keeps the HTML it had, a fragment's embedding entries are not
   rendered again, and it returns `{:error, {:render_failed, failures}}`, a
   `Brando.Villain.RenderFailure` for each failing block, after logging them
   once.
   """
-  @spec render_entry(schema :: module, entry_id :: integer | binary) ::
+  @spec render_entry(schema :: module, entry_id :: integer | binary, opts :: keyword) ::
           {:ok, map}
           | {:error, changeset | :entry_changed | {:render_failed, [Brando.Villain.RenderFailure.t()]} | term}
   @decorate span("brando.blocks.render_entry", schema: :schema, entry_id: :id)
-  def render_entry(schema, id) do
-    case render_and_store(schema, id) do
+  def render_entry(schema, id, opts \\ []) do
+    case render_and_store(schema, id, Keyword.take(opts, [:allow_removed_blocks])) do
       {:ok, %{__struct__: fragment_module} = fragment} when fragment_module == @fragment_module ->
         Brando.Cache.Query.evict({:ok, fragment})
         render_entries_with_fragment_id(fragment.id)
@@ -1746,6 +1766,7 @@ defmodule Brando.Content.Blocks do
         err
 
       {:error, {:render_failed, failures}} = err ->
+        RenderState.reject(schema, id, failures)
         log_render_failure(schema, id, failures)
         err
 
@@ -1770,18 +1791,21 @@ defmodule Brando.Content.Blocks do
     # Read before the entry: a write in between makes the render again,
     # never one that goes unseen
     version = Repo.one(row_version(schema, id))
+    state = RenderState.before_load(schema, id)
 
     prepare = Keyword.get(opts, :prepare, & &1)
 
     with {:ok, entry} <- Brando.Blueprint.EntryQuery.get(schema, id),
-         {:ok, rendered} <- render_fields(schema, entry) do
+         {result, empty_sources} = Villain.RenderFailures.collect_empty_sources(fn -> render_fields(schema, entry) end),
+         {:ok, rendered} <- result,
+         :ok <- RenderState.check(entry, rendered, opts, empty_sources) do
       changeset =
         entry
         |> Changeset.change()
         |> put_rendered(rendered, :if_changed)
         |> prepare.()
 
-      case store_render(schema, id, version, changeset, Keyword.take(opts, [:force])) do
+      case store_render(schema, id, {version, state}, changeset, Keyword.take(opts, [:force])) do
         :changed when attempts > 1 -> render_and_store(schema, id, opts, attempts - 1)
         :changed -> {:error, :entry_changed}
         result -> result
@@ -1800,20 +1824,22 @@ defmodule Brando.Content.Blocks do
   #
   # NO KEY UPDATE, as the update takes: FOR UPDATE would also wait for
   # inserts of rows that point at the entry.
-  defp store_render(schema, id, version, %Changeset{changes: changes} = changeset, [])
-       when changes == %{} do
+  defp store_render(schema, id, {version, state}, %Changeset{changes: changes} = changeset, [])
+       when changes == %{} and (is_nil(state) or (is_nil(state.pending) and not state.failed)) do
     if version != nil and Repo.one(row_version(schema, id)) == version, do: {:ok, changeset.data}, else: :changed
   end
 
-  defp store_render(schema, id, version, changeset, update_opts) do
+  defp store_render(schema, id, {version, state}, changeset, update_opts) do
     # Nested, Ecto takes no savepoint: a rollback would abort the caller's
     # transaction too, so the failed update is returned instead
     nested? = Repo.repo().in_transaction?()
 
     Repo.transaction(fn ->
-      if version != nil and Repo.one(lock(row_version(schema, id), "FOR NO KEY UPDATE")) == version,
-        do: update_render(changeset, update_opts, nested?),
-        else: :changed
+      if version != nil and Repo.one(lock(row_version(schema, id), "FOR NO KEY UPDATE")) == version do
+        update_render(changeset, update_opts, nested?, state)
+      else
+        :changed
+      end
     end)
     |> case do
       {:ok, :changed} -> :changed
@@ -1822,11 +1848,17 @@ defmodule Brando.Content.Blocks do
     end
   end
 
-  defp update_render(changeset, update_opts, nested?) do
+  defp update_render(changeset, update_opts, nested?, state) do
     case Repo.update(changeset, update_opts) do
-      {:ok, stored} -> stored
-      {:error, _} = err when nested? -> err
-      {:error, changeset} -> Repo.rollback(changeset)
+      {:ok, stored} ->
+        RenderState.accepted(changeset.data, stored, state)
+        stored
+
+      {:error, _} = err when nested? ->
+        err
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
 

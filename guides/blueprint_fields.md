@@ -100,6 +100,8 @@ compile; use a [file asset](#assets).
   `rename_from` or `unique`.
 * `unique:`: see [Uniqueness](#uniqueness).
 * `constraints:`: see [Constraints](#constraints).
+* `cast: false` keeps a server-managed attribute out of the generated
+  changeset's input fields. Write it with `Ecto.Changeset.change/2`.
 * Ecto's `autogenerate`, `read_after_writes`, `load_in_query`, `redact`,
   `skip_default_validation` and `writable` are passed to the schema field and
   left out of the migration.

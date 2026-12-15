@@ -968,6 +968,11 @@ msgstr "%{language} er ikke ett av språkene til %{name}."
 msgid "%{live} live"
 msgstr "%{live} publisert"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{local} to sync · %{pending} pending · %{delivered} delivered · %{verified} verified · %{failed} failed"
+msgstr "%{local} å synkronisere · %{pending} venter · %{delivered} levert · %{verified} bekreftet · %{failed} mislyktes"
+
 #: lib/brando/seo/checks.ex
 #, elixir-autogen, elixir-format
 msgid "%{missing} of %{total} images have no alt text and %{poor} only a filename or a generic word. Describe them in the image library."
@@ -1980,6 +1985,11 @@ msgstr "En person kan tilhøre flere grupper. Tillatelsene fra gruppene legges s
 #, elixir-autogen, elixir-format
 msgid "A phone number"
 msgstr "Et telefonnummer"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "A populated field became empty. Check the template and its data. Save the entry to clear the field intentionally."
+msgstr "Et utfylt felt ble tomt. Sjekk malen og dataene den bruker. Lagre oppføringen hvis du vil tømme feltet."
 
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
@@ -3927,6 +3937,11 @@ msgstr "Administrasjon"
 msgid "Backend access is not selected. Members need it from another group to use the admin."
 msgstr "Tilgang til administrasjonen er ikke valgt. Medlemmer må ha denne tilgangen fra en annen gruppe for å bruke administrasjonen."
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Background renders"
+msgstr "Gjengivelse i bakgrunnen"
+
 #: lib/brando_web/controllers/error_html/400.html.heex
 #, elixir-autogen, elixir-format
 msgid "Bad request"
@@ -4011,6 +4026,7 @@ msgctxt "crawler access"
 msgid "Block"
 msgstr "Blokker"
 
+#: lib/brando_admin/components/render_recovery.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Block #%{id}"
@@ -4449,6 +4465,21 @@ msgstr "Av"
 msgid "Bytes served"
 msgstr "Data levert"
 
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN failed"
+msgstr "CDN-levering mislyktes"
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN pending"
+msgstr "Venter på CDN"
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN verified"
+msgstr "Bekreftet på CDN"
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "CSS class"
@@ -4885,6 +4916,11 @@ msgstr "Sjekk"
 #, elixir-autogen, elixir-format
 msgid "Check available versions"
 msgstr "Se tilgjengelige versjoner"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Check the CDN hostname and public access to every size."
+msgstr "Sjekk vertsnavnet til CDN-et og at alle bildestørrelser er offentlig tilgjengelige."
 
 #: lib/brando_admin/live/search_live.ex
 #, elixir-autogen, elixir-format
@@ -6378,6 +6414,11 @@ msgstr "Kunne ikke lagre skissen"
 #, elixir-autogen, elixir-format
 msgid "Could not set video thumbnail"
 msgstr "Klarte ikke å sette videominiatyren"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not start the image CDN task."
+msgstr "Kunne ikke starte CDN-oppgaven for bilder."
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -10630,6 +10671,21 @@ msgstr "Bilde"
 msgid "Image #%{id}"
 msgstr "Bilde #%{id}"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image %{id} · %{reason}"
+msgstr "Bilde %{id} · %{reason}"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image CDN"
+msgstr "CDN for bilder"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image CDN task queued."
+msgstr "CDN-oppgaven for bilder er lagt i kø."
+
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
 #, elixir-autogen, elixir-format
 msgid "Image CSS classes"
@@ -10700,6 +10756,11 @@ msgstr "Bildefiler"
 #, elixir-autogen, elixir-format
 msgid "Image jobs"
 msgstr "Bildejobber"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image jobs are running."
+msgstr "Bildejobber kjører."
 
 #: lib/brando_admin/live/upload_manager.ex
 #, elixir-autogen, elixir-format
@@ -11880,6 +11941,11 @@ msgstr "Lysboks"
 msgid "Limit"
 msgstr "Antallsbegrensing"
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Line %{line}"
+msgstr "Linje %{line}"
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Lines %{from}–%{to} · %{where}"
@@ -12854,6 +12920,11 @@ msgstr "Modelltrening"
 msgid "Module"
 msgstr "Modul"
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Module #%{id} is missing. Restore the module or replace the block."
+msgstr "Modul nr. %{id} mangler. Gjenopprett modulen eller erstatt blokken."
+
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
 msgid "Module definitions ZIP"
@@ -13468,6 +13539,7 @@ msgid "Newest first. Open a submission to read all of it."
 msgstr "Nyeste først. Åpne en innsending for å lese hele."
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "Neste"
@@ -14030,6 +14102,11 @@ msgstr "Det finnes ingen gjenopprettingsarkiver for dette nettstedet."
 #, elixir-autogen, elixir-format
 msgid "No references yet"
 msgstr "Ingen referanser ennå"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "No rejected renders or previous HTML to show."
+msgstr "Ingen avviste gjengivelser eller tidligere HTML å vise."
 
 #: lib/brando_admin/components/form/notes_drawer.ex
 #, elixir-autogen, elixir-format
@@ -15087,6 +15164,11 @@ msgstr "Frakoblet"
 #, elixir-autogen, elixir-format
 msgid "On"
 msgstr "På"
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "On CDN"
+msgstr "På CDN"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -16378,9 +16460,15 @@ msgid "Previews"
 msgstr "Forhåndsvisninger"
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Previous"
 msgstr "Forrige"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Previous HTML restored."
+msgstr "Tidligere HTML er gjenopprettet."
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
@@ -16790,6 +16878,12 @@ msgstr "I kø"
 #, elixir-autogen, elixir-format
 msgid "Queueing…"
 msgstr "Legger i kø …"
+
+#: lib/brando_admin/components/render_recovery.ex
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Queuing…"
+msgstr "Legger i kø…"
 
 #: lib/brando_admin/components/content/list/row.ex
 #, elixir-autogen, elixir-format
@@ -17244,6 +17338,11 @@ msgstr "Henting er ikke tilgjengelig. Sjekk kildens tilkobling og tilgangene din
 msgid "Refresh job queue"
 msgstr "Oppdater jobbkø"
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Refresh list"
+msgstr "Oppdater listen"
+
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Refresh queued."
@@ -17269,6 +17368,7 @@ msgstr "Oppfrisking bestilt · %{count} utdaterte blokker gjenstår"
 msgid "Refreshing Live Preview..."
 msgstr "Oppdaterer live-forhåndsvisning …"
 
+#: lib/brando_admin/components/render_recovery.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
 #, elixir-format, elixir-autogen
 msgid "Refreshing…"
@@ -17293,6 +17393,11 @@ msgstr "Generer nettstedskartet på nytt fra publisert innhold."
 #, elixir-autogen, elixir-format
 msgid "Reject"
 msgstr "Avvis"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Rejected renders keep the current HTML. Fix the cause before retrying. One previous version is kept for each entry that changed."
+msgstr "Når en gjengivelse avvises, beholdes gjeldende HTML. Rett feilen før du prøver igjen. Én tidligere versjon beholdes for hver oppføring som ble endret."
 
 #: lib/brando/uploads.ex
 #: lib/brando/uploads/content_type.ex
@@ -17636,6 +17741,16 @@ msgstr "Navneendringer har prioritet. Hvis du også fjerner disse verdiene, over
 #, elixir-autogen, elixir-format
 msgid "Render"
 msgstr "Gjengivelse"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Render queued. Refresh the list to check the result."
+msgstr "Gjengivelsen er lagt i kø. Oppdater listen for å se resultatet."
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Render recovery"
+msgstr "Gjenoppretting av HTML"
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -18121,15 +18236,35 @@ msgstr "Gjenopprette %{archive}?"
 msgid "Restore %{name}?"
 msgstr "Gjenopprette %{name}?"
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore HTML"
+msgstr "Gjenopprett HTML"
+
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Restore compatible content"
 msgstr "Gjenopprett kompatibelt innhold"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Restore local copies"
+msgstr "Gjenopprett lokale kopier"
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Restore newest"
 msgstr "Gjenopprett nyeste"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore previous HTML"
+msgstr "Gjenopprett tidligere HTML"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore previous HTML?"
+msgstr "Gjenopprette tidligere HTML?"
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
@@ -18193,6 +18328,11 @@ msgstr "Gjenopprettingen av arkivet feilet: %{reason}. Ingenting ble gjenopprett
 msgid "Restoring the archive. This can take a while."
 msgstr "Gjenoppretter arkivet. Dette kan ta litt tid."
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restoring…"
+msgstr "Gjenoppretter…"
+
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
@@ -18235,10 +18375,20 @@ msgstr "Gjenopptatt da dette miljøet ble live"
 msgid "Retired permissions"
 msgstr "Utgåtte tillatelser"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retry failed images"
+msgstr "Prøv mislykkede bilder på nytt"
+
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
 msgid "Retry refresh"
 msgstr "Prøv oppfrisking igjen"
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Retry render"
+msgstr "Prøv å gjengi på nytt"
 
 #: lib/brando_admin/live/sites/notifications_live.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
@@ -20990,11 +21140,21 @@ msgstr "Bytt til statisk levering"
 msgid "Switch to workspace"
 msgstr "Bytt til arbeidsområdet"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sync creates sizes for existing images. Verify checks the original and every public size. Restore downloads a local copy."
+msgstr "Synkronisering lager størrelser for eksisterende bilder. Verifisering sjekker originalen og alle offentlige størrelser. Gjenoppretting laster ned en lokal kopi."
+
 #: lib/brando_admin/command_palette.ex
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sync identifiers"
 msgstr "Synkroniser identifikatorer"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sync images"
+msgstr "Synkroniser bilder"
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
@@ -21622,6 +21782,11 @@ msgstr "Blokken som ble laget for filen, ble beholdt, siden den er endret etterp
 msgid "The block made for this file shows no field for it, so it was not added."
 msgstr "Blokken som ble laget for denne filen, har ikke noe felt for den, så den ble ikke lagt til."
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The block template failed. Check the application log for this entry and correct the template."
+msgstr "Blokkmalen feilet. Sjekk applikasjonsloggen for denne oppføringen og rett malen."
+
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks are back, as loose as they were."
@@ -21849,6 +22014,11 @@ msgstr "Oppføringen kunne ikke leses."
 #, elixir-autogen, elixir-format
 msgid "The entry fields a generated description is written from. Block fields are read from the last rendered version of the entry."
 msgstr "Feltene i oppføringen som en generert beskrivelse skrives ut fra. Blokkfelter leses fra sist rendrede versjon av oppføringen."
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The entry has changed. Its HTML was left in place."
+msgstr "Oppføringen er endret. HTML-en ble beholdt."
 
 #: lib/brando/seo/checks.ex
 #, elixir-autogen, elixir-format
@@ -22277,6 +22447,11 @@ msgstr "Organisasjonen bak nettstedet: navn, kontaktinformasjon, sidetitler og s
 #, elixir-autogen, elixir-format
 msgid "The original content destination is unavailable. Check the saved URL or choose another destination."
 msgstr "Det opprinnelige lenkemålet er ikke tilgjengelig. Kontroller den lagrede lenkeadressen eller velg et annet mål."
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The original is public. Check its permissions and purge the CDN cache."
+msgstr "Originalen er offentlig tilgjengelig. Sjekk tilgangsrettighetene og tøm hurtigbufferen på CDN-et."
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -23437,6 +23612,11 @@ msgstr "Denne verten passer med %{pattern}, som installasjonen holder av til for
 msgid "This host name could not be found."
 msgstr "Fant ikke dette vertsnavnet."
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This immediately changes what visitors see. Saved blocks and publication status stay as they are. The next successful render can replace this HTML."
+msgstr "Dette endrer det besøkende ser med én gang. Lagrede blokker og publiseringsstatus forblir uendret. Neste vellykkede gjengivelse kan erstatte denne HTML-en."
+
 #: lib/brando_admin/live/content/module_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "This imports independent module copies with new identities. Use Content transfer in Configuration to move saved content while preserving module lineage."
@@ -23635,6 +23815,11 @@ msgstr "Dette fjerner også Figma-tilkoblingen. Tilkoblede verktøy kan da ikke 
 #, elixir-autogen, elixir-format
 msgid "This removes the Figma connection too. Connected tools then read Figma with the access token ending in %{hint}."
 msgstr "Dette fjerner også Figma-tilkoblingen. Tilkoblede verktøy leser da Figma med tilgangstokenet som slutter på %{hint}."
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "This render is no longer available. Refresh the list and try again."
+msgstr "Denne gjengivelsen er ikke lenger tilgjengelig. Oppdater listen og prøv igjen."
 
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
@@ -25170,6 +25355,11 @@ msgstr "Bekreft"
 msgctxt "release"
 msgid "Verify"
 msgstr "Verifiser"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Verify CDN"
+msgstr "Verifiser CDN"
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format

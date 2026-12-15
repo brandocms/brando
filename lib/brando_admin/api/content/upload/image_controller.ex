@@ -4,6 +4,24 @@ defmodule BrandoAdmin.API.Content.Upload.ImageController do
   """
   use BrandoAdmin, :controller
 
+  def original(conn, %{"id" => id}) do
+    user = Brando.Utils.current_user(conn)
+
+    with {id, ""} <- Integer.parse(id),
+         :ok <- Brando.Authorization.Boundary.authorize_record(user, :read, Brando.Images.Image, id),
+         %Brando.Images.Image{} = image <- Brando.Images.get_live_image(id),
+         :ok <- Brando.Authorization.Boundary.authorize(user, :read, image),
+         {:ok, bytes} <- Brando.Images.read_original(image) do
+      conn
+      |> merge_resp_headers(Brando.Plug.Media.media_headers(image.path))
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_content_type(MIME.from_path(image.path), nil)
+      |> send_resp(200, bytes)
+    else
+      _ -> send_resp(conn, 404, "")
+    end
+  end
+
   @doc """
   Replace an existing image's file with a cropped version.
 

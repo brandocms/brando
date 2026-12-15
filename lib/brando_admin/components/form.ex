@@ -11591,7 +11591,7 @@ defmodule BrandoAdmin.Components.Form do
 
     %{
       image_id: image.id,
-      image_src: Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()),
+      image_src: Brando.Images.URL.editor_url(image),
       image_width: image.width,
       image_height: image.height,
       focal_x: focal.x,

@@ -35,9 +35,10 @@ config :brando, Brando.Files, cdn: media_cdn
 ```
 
 Use `%Brando.CDN.Config{}` and `%Brando.CDN.S3Config{}` for these shared settings.
-Some upload entry points normalize keyword lists, but the lower-level CDN
-helpers expect maps/structs. `s3: :default` resolves the shared connection above;
-a missing referenced default raises a configuration error.
+The shared image setting also accepts a keyword list. Image delivery and URL
+generation use the same defaults. Use the struct for field settings.
+`s3: :default` resolves the shared connection above. A missing referenced
+default raises a configuration error.
 
 Here `media_url` is the public root **before** `/media`. The renderer's media
 prefix supplies that part of the path. Pointing it at a URL that already ends in
@@ -50,7 +51,153 @@ server-side **file** uploader takes its bucket and S3 connection from
 for that transport; use verified direct-upload configuration if field-specific
 file storage is required. A field's URL setting alone cannot move its bytes.
 
-## Understand the paths
+## Versioned images on DigitalOcean Spaces
+
+Create a Space and [enable its CDN](https://docs.digitalocean.com/products/spaces/how-to/enable-cdn/).
+Keep bucket listing private. The application needs access to read, write, set
+object ACLs and complete multipart uploads. Direct uploads need deletion of
+staging objects. The optional inventory report needs permission to list objects.
+Keep the key exclusive to this installation. Use another Space for development.
+
+Use the S3 connection above. For a Space named `mybucket` in Amsterdam the
+API host is `ams3.digitaloceanspaces.com`. Set the image delivery URL to
+the public CDN endpoint or a dedicated custom domain. Keep uploaded content
+on a different origin from the admin, especially for SVG files.
+
+```elixir
+config :brando, Brando.Images,
+  cdn: %Brando.CDN.Config{
+    enabled: true,
+    versioned: true,
+    bucket: "mybucket",
+    media_url: "https://mybucket.ams3.cdn.digitaloceanspaces.com",
+    s3: :default,
+    public_originals: false,
+    keep_local_copy: true
+  }
+```
+
+Run the `image_processing` and `image_delivery` Oban queues. The default
+supervisor allows two concurrent delivery jobs. Workers need access to the
+same media directory as the web process. The app must be able to reach both
+the API host and the public hostname. Brando uses Req for ExAws unless the
+application configured another HTTP client.
+
+When a worker becomes free, editor uploads and crops go ahead of queued
+library syncs, repairs and size rebuilds. This applies both when creating
+sizes and when uploading them. Verification, restore and local cleanup also
+yield to editors. Jobs already running finish normally. A steady stream of
+editor uploads can extend a migration, so start large runs during quieter
+hours. Sync and repair skip a pending generation while its upload is queued,
+running or waiting for a retry.
+
+### Which files are public?
+
+| Object | Access |
+| --- | --- |
+| `media/brando-sources/<site>/<asset>/private/<sha256>.<ext>` | Private source. The editor requests the original through the authenticated admin route. |
+| `media/brando-images/<site>/<generation>/<size>/image.<ext>` | Public size in each generated format. A new crop or resize gets a new URL. |
+| `media/brando-images/<site>/<generation>/display.svg` | Public display copy of an SVG. An SVG has the same contents as its source. |
+| `brando-staging/<site>/<uuid>.<ext>` | Temporary private destination for a direct PUT. |
+
+The site is `default` without tenancy. Environments of a site can share
+published objects. The source key stays stable across resizes of unchanged
+bytes. A crop writes a new source and retains the old key. The delivery record
+keeps the source history, active keys and any pending generation. Use
+`Brando.CDN.image_keys(image)` for the published set.
+
+`img_url(image, :original)` shows the largest available size for a private
+source. Set `public_originals: true` to publish the actual source under a
+`public` key, including its metadata. When the first local sizes are ready, Brando
+queues a refresh for entries already saved with the image. Those pages can
+show it even if the CDN is unavailable. Unsaved selections wait for the
+editor to save. Publication queues another refresh, which merges with the
+first if it is still waiting. A reprocess keeps the last published sizes
+until every file in the new generation is uploaded and the worker checks
+the public URLs. It sends an unauthenticated `HEAD` to each URL at
+`media_url`. Public images must return HTTP 200 with an `image/*` content
+type. A private source must return 403 or 404. A redirect, timeout or failed
+check leaves the active generation in place while Oban retries. If a private
+source is publicly reachable, correct its permissions and purge any cached
+copy. Brando sends immutable cache headers
+for public images. Configure the [edge cache lifetime](https://docs.digitalocean.com/products/spaces/how-to/manage-cdn-cache/)
+separately. A change in visibility does not revoke existing public URLs or
+purge cached files.
+
+New versioned sources live under `brando-private/` locally. Brando's media
+plug denies direct requests there. Static builds exclude that directory
+from the public media tree. **Deny `/media/brando-private/` at any
+web server serving the media folder directly** before enabling this option.
+Existing flat uploads keep their old paths and access permissions. A backfill
+does not make previously public originals private.
+
+For `direct: true` [configure CORS](https://docs.digitalocean.com/products/spaces/how-to/configure-cors/)
+for the exact admin origins, PUT and the signed content type. Brando fetches,
+validates and copies the staged bytes to a new path and removes the staged
+object. Reusing the browser URL cannot replace the delivered source.
+Expire abandoned `brando-staging/` objects with a bucket lifecycle rule.
+Keep the rest of the bucket outside that rule.
+
+### Rollout and recovery
+
+1. Apply `brando_256_add_image_delivery` and `brando_257_add_render_states`.
+   Leave local copies enabled. Open
+   **Utilities** and check the image CDN configuration. Upload a gallery and
+   inspect the published page, its responsive sources and social image.
+   Image-driven refreshes merge by entry and environment, with five seconds
+   of quiet and a thirty-second deadline. Saving the entry makes its render
+   immediately eligible. A size run holds its pages until delivery finishes.
+2. As a superuser, use **Utilities → Image CDN → Sync images** to process
+   images without an active generation. The walk queues each image
+   independently in batches of 50. Running it again skips delivered images.
+   A missing local original of an already delivered image can be recovered
+   from its configured bucket. For a migration to a different bucket, first
+   restore the local originals with the old credentials.
+3. **Verify CDN** downloads and hashes each active original, checks its
+   public visibility and checks each size at the bucket and public edge.
+   This generates storage and network traffic. **Retry failed images**
+   rebuilds failed or interrupted deliveries after the underlying problem
+   is fixed. A source absent from both disk and storage requires a backup.
+4. **Restore local copies** downloads each source and its sizes into private
+   staging. Brando checks the image again before installing the files and
+   marking that generation as restored. Wait for restore to finish before
+   disabling delivery. Keep the CDN available until stored pages have been re-rendered
+   and caches have expired. Maintain an independent backup of the database
+   and originals. With `keep_local_copy: false` a new publication queues
+   local cleanup after 24 hours. It checks the generation, shared paths,
+   remote delivery and [dependent renders](#local-file-cleanup). Restored
+   copies, shared paths and legacy source paths are retained.
+5. In the site's release console, `Brando.Images.DeliveryInventory.report()`
+   compares the two managed media prefixes with all environment schemas,
+   including the trash and pending generations. Pass a field config to
+   inspect its bucket. The result lists missing and unreferenced keys.
+   The report never deletes anything. Archives, recovery copies and cached
+   HTML may still reference old generations.
+
+For a live integration check, use a **disposable** CDN-enabled Space. Set
+`BRANDO_SPACES_TEST_REGION`, `BRANDO_SPACES_TEST_BUCKET`,
+`BRANDO_SPACES_TEST_KEY` and `BRANDO_SPACES_TEST_SECRET` in the environment.
+Run `BRANDO_SPACES_LIVE_TEST=1 mix test test/brando/cdn/spaces_integration_test.exs`.
+The test uploads a fixture, checks the public bytes and private restore, and
+removes its own keys. Ordinary test runs use a simulated bucket.
+
+### Local file cleanup
+
+Keep `keep_local_copy: true` (the default) during rollout. With local cleanup
+enabled, Brando marks each affected entry at publication, including pages
+embedding a fragment. Only a successful render can clear its marker.
+Cancelling a job or pruning its history leaves the marker in place. Entries
+first saved with the image after publication need no marker.
+
+Cleanup checks for outstanding jobs, pending markers, rejected renders and
+local URLs in stored HTML and recovery copies. If any of these remain, the
+worker keeps the files and checks again daily for up to a week after
+publication. After that it leaves the files in place.
+Use [Render recovery](block_editor.md#render-recovery) to resolve rejected
+renders. Keep local copies if templates outside the tracked associations
+or long-lived caches still use local paths.
+
+## Flat object paths
 
 For a classic installation with `media_path: "/srv/my_app/media"`, an image
 stored as `images/products/cover.jpg` has these locations:
@@ -87,19 +234,21 @@ for collisions; do not infer remote isolation from local directory isolation.
 Job tenant context ensures the correct records/configuration are used, but is
 not itself an object-key prefix. See [Sites and environments](tenancy_and_environments.md).
 
-## Server-side and direct uploads
+## Flat server-side and direct uploads
 
 Images are uploaded to the application, processed with Image/Vix, and then queued
 for delivery of the original and each generated rendition in each of its formats,
 in one job per image.
-The `image_processing` and `default` queues must run. An image is marked as
-delivered once its original and every rendition are in the bucket. Until then,
-including after a failed delivery, it is served from the media folder, which
-keeps its files until they are all delivered. Oban retries a failed delivery,
-and recreating the image's sizes queues it again. Keeping local copies is the
-default. With `keep_local_copy: false`, recreating an image's sizes fetches its
-original back from the bucket into the media folder, processes it, and removes
-the files again once they are delivered, or once the processing fails. Where
+Run the `image_processing` and `default` queues. An image is marked as
+delivered once its original and every rendition are in the bucket and their
+public URLs pass the same `HEAD` checks as public versioned images. Until
+then the app serves local files. Oban retries a failed delivery. Flat paths
+are reused, so an upload may already have overwritten an existing object.
+
+With `keep_local_copy: false`, also run the `image_delivery` queue for
+[deferred cleanup](#local-file-cleanup) of images used by stored entries.
+An unshared image with no dependent renders can be removed locally after
+delivery. Recreating sizes fetches a missing original from the bucket. Where
 local copies are kept, a missing original is not fetched, and its processing
 fails. Recreate sizes only where the CDN config is the site's own: a machine
 with a copy of production's config and `keep_local_copy: false` fetches

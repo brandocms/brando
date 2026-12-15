@@ -5,6 +5,7 @@ defmodule Brando.Blueprint.AttributeOptions do
 
   @common_options [
     :autogenerate,
+    :cast,
     :constraints,
     :default,
     :load_in_query,
@@ -105,6 +106,7 @@ defmodule Brando.Blueprint.AttributeOptions do
     with :ok <- boolean_option(opts, :load_in_query),
          :ok <- boolean_option(opts, :read_after_writes),
          :ok <- boolean_option(opts, :redact),
+         :ok <- boolean_option(opts, :cast),
          :ok <- boolean_option(opts, :skip_default_validation) do
       writable_option(opts)
     end

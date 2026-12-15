@@ -3174,6 +3174,10 @@ as the application answered it, byte for byte:
   its log.
 - `_redirects.json`: the site's redirects (below).
 - `assets/` and `media/`: the build's asset set and the site's media.
+  When the media directory is inside the static directory, the build skips
+  it during the asset copy and copies media separately for the selected site.
+  It excludes `brando-private/` directories under `media/`, including those
+  inside a site directory in an uploaded asset set.
 
 The build requests every one of these from the application the way it
 requests the pages, with the same signed header, which it sends in every

@@ -66,10 +66,21 @@ defmodule BrandoAdmin.ImageLockedFieldsTest do
       blueprint = Image.__form__(:default)
 
       assert Enum.sort(LockedFields.fields(Image, blueprint, false)) ==
-               Enum.sort([:path, :config_target, :width, :height, :cdn, :sizes, :formats, :status, :config_fingerprint])
+               Enum.sort([
+                 :path,
+                 :config_target,
+                 :width,
+                 :height,
+                 :cdn,
+                 :sizes,
+                 :formats,
+                 :status,
+                 :config_fingerprint,
+                 :delivery
+               ])
 
       assert Enum.sort(LockedFields.fields(Image, blueprint, true)) ==
-               Enum.sort([:sizes, :formats, :status, :config_fingerprint])
+               Enum.sort([:sizes, :formats, :status, :config_fingerprint, :delivery])
     end
 
     test "a locked media input's foreign key goes with it" do

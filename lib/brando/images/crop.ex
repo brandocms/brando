@@ -33,10 +33,12 @@ defmodule Brando.Images.Crop do
   end
 
   defp save_as_new_copy(original_image, binary_data, {width, height}, focal, user) do
-    new_path = Brando.Utils.unique_filename(original_image.path)
+    {:ok, cfg} = Images.get_config_for(original_image)
+    new_path = crop_path(cfg, Brando.Utils.unique_filename(original_image.path), binary_data)
 
     new_image_params = %{
       path: new_path,
+      content_hash: Images.Delivery.hash(binary_data),
       width: width,
       height: height,
       focal: focal,
@@ -68,8 +70,8 @@ defmodule Brando.Images.Crop do
   @doc """
   Replace an existing image's original file with cropped binary data.
 
-  Overwrites the file at the image's current path, updates dimensions,
-  clears processed sizes, sets focal point, and queues reprocessing.
+  Updates dimensions and focal point and queues reprocessing. A versioned
+  image gets a new source path and keeps its last published sizes.
 
   ## Examples
 
@@ -90,13 +92,19 @@ defmodule Brando.Images.Crop do
   end
 
   defp save_replace(image, binary_data, {width, height}, focal, user) do
+    {:ok, cfg} = Images.get_config_for(image)
+    versioned = Images.Delivery.versioned?(cfg)
+    path = if versioned, do: crop_path(cfg, image.path, binary_data), else: image.path
+
     update_params = %{
+      path: path,
+      content_hash: Images.Delivery.hash(binary_data),
       width: width,
       height: height,
       focal: focal,
       status: :unprocessed,
-      sizes: %{},
-      formats: []
+      sizes: if(versioned && image.cdn, do: image.sizes, else: %{}),
+      formats: if(versioned && image.cdn, do: image.formats, else: [])
     }
 
     changeset =
@@ -107,7 +115,7 @@ defmodule Brando.Images.Crop do
     result =
       with :ok <- Boundary.change(user, :update, changeset),
            {:ok, _} <- Ecto.Changeset.apply_action(changeset, :update),
-           :ok <- overwrite(image, binary_data) do
+           :ok <- if(versioned, do: write(path, binary_data), else: overwrite(image, binary_data)) do
         Images.update_image(changeset, user)
       end
 
@@ -134,6 +142,23 @@ defmodule Brando.Images.Crop do
       write(path, binary_data)
     else
       _ -> {:error, :unsafe_media_path}
+    end
+  end
+
+  # The editor can export a JPEG for a PNG source.
+  defp crop_path(cfg, path, bytes) do
+    if Images.Delivery.versioned?(cfg) do
+      ext =
+        case Brando.Uploads.ContentType.image(bytes) do
+          "image/jpeg" -> ".jpg"
+          "image/png" -> ".png"
+          "image/webp" -> ".webp"
+          _ -> Path.extname(path)
+        end
+
+      Images.Delivery.source_path(cfg, Path.rootname(path) <> ext)
+    else
+      path
     end
   end
 

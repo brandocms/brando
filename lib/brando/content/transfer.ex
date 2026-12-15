@@ -655,12 +655,19 @@ defmodule Brando.Content.Transfer do
             )
           )
 
-      updated = Repo.update!(cs)
-      # open editors move onto it once the transaction commits
-      Brando.EditSession.sync_saved(updated)
+      updated = update_entry!(cs)
       Activity.imported(updated, actor, :update, label, Activity.changed_fields(cs))
       available
     end)
+  end
+
+  @doc "Store an existing entry during import or recovery, then move open editors onto it after commit."
+  def update_entry!(changeset) do
+    changeset = Blocks.clear_restored_fields(changeset)
+    updated = Repo.update!(changeset)
+    Brando.Content.RenderState.saved(updated, changeset)
+    Brando.EditSession.sync_saved(updated)
+    updated
   end
 
   defp field_params(fields, bindings, actor) do
@@ -851,7 +858,7 @@ defmodule Brando.Content.Transfer do
     if image.status == :processed || Brando.Images.Processing.processing_queued?(image) do
       :ok
     else
-      case Brando.Images.Processing.queue_processing(image, actor, [], silent: true) do
+      case Brando.Images.Processing.queue_processing(image, actor, [], silent: true, background: true) do
         {:ok, _} -> :ok
         _ -> :error
       end
@@ -1047,8 +1054,7 @@ defmodule Brando.Content.Transfer do
     if Boundary.change(actor, :update, cs) != :ok,
       do: Error.fail!(dgettext("content_transfer", "Recovery is no longer authorized."))
 
-    updated = Repo.update!(cs)
-    Brando.EditSession.sync_saved(updated)
+    updated = update_entry!(cs)
 
     Activity.with_source(:import, fn ->
       Activity.with_batch(receipt.id, fn ->

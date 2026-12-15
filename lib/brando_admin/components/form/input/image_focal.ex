@@ -35,7 +35,7 @@ defmodule BrandoAdmin.Components.Form.Input.ImageFocal do
           <img
             width={@image.width}
             height={@image.height}
-            src={Brando.Utils.img_url(@image, :original, prefix: Brando.Utils.media_url())}
+            src={Brando.Images.URL.editor_url(@image)}
             alt=""
           />
         </figure>

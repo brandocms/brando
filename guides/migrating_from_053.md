@@ -546,6 +546,24 @@ sender first, before the first compile.
   export writes `:rich_text`. A rich-text var's value is sanitized when it is
   saved and when it renders: one saved before with unsafe markup renders
   without it, and the editor is asked for safe markup when they save it.
+- **Image formats.** Test a resize using every configured output format on
+  the deployment host, including on sites with local storage. A failed write
+  now fails the processing job. Install the missing libvips encoder or remove
+  that format from the image configuration before retrying.
+- **Image CDN.** Apply `brando_256_add_image_delivery` for all applications.
+  Existing CDN configurations keep flat keys. Check that the workers can
+  reach the public `media_url` and that each public image answers `HEAD`
+  directly with HTTP 200 and an image content type. With
+  `keep_local_copy: false`, run the `image_delivery` queue for deferred cleanup.
+  To opt into
+  [versioned image delivery](cdn.md#versioned-images-on-digitalocean-spaces),
+  run the `image_delivery` queue, deny direct web access to
+  `/media/brando-private/` and enable `versioned: true` on the image CDN.
+  Keep local copies through the first sync and verification in Utilities.
+- **Background renders.** Apply `brando_257_add_render_states` in all
+  applications before starting the new workers, including sites without a
+  CDN. This stores rejected renders and one previous set of HTML per changed
+  entry for [Render recovery](block_editor.md#render-recovery) in Utilities.
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`

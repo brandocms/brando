@@ -75,30 +75,32 @@ defmodule Brando.Uploads.Store do
     end
   end
 
-  def process_upload(%{status: :processed} = image, _config, _user) do
-    {:ok, image}
+  def process_upload(%{status: :processed} = image, cfg, user) do
+    if Images.Delivery.versioned?(cfg) && !image.cdn && is_nil(image.delivery) do
+      process_image(image, cfg, user)
+    else
+      with {:ok, _} <- Brando.CDN.maybe_upload_image(image, [], user, cfg), do: {:ok, image}
+    end
   end
 
-  @decorate span("brando.uploads.process", image_id: :image_id, config_target: [:image, :config_target])
-  def process_upload(%{id: image_id} = image, cfg, user) do
+  @decorate span("brando.uploads.process", image_id: [:image, :id], config_target: [:image, :config_target])
+  def process_upload(%{id: _} = image, cfg, user) do
     Tracing.set_attributes(%{"brando.asset_type": :image})
+    process_image(image, cfg, user)
+  end
 
+  defp process_image(image, cfg, user) do
     with :ok <- PixelLimit.check_image(image),
-         {:ok, ops} <- Images.Operations.create(image, cfg, user),
-         {:ok, %{^image_id => result}} <- Images.Operations.perform(ops, user) do
-      # The sizes are the system's work on an image already stored, as in
-      # `Brando.Worker.ImageProcessor`; progress and the callback are `user`'s
-      image
-      |> Images.update_image(
-        %{
-          sizes: result.sizes,
-          formats: result.formats,
-          status: :processed,
-          config_fingerprint: ImageConfig.fingerprint(cfg)
-        },
-        :system
-      )
-      |> run_completed_callback(cfg, user)
+         {:ok, result, pending} <- Images.Delivery.generate(image, cfg, user, []),
+         params = %{
+           sizes: result.sizes,
+           formats: result.formats,
+           status: :processed,
+           config_fingerprint: ImageConfig.fingerprint(cfg)
+         },
+         {:ok, saved} <- Images.Delivery.store(image, params, pending, cfg) do
+      unless image.status == :processed, do: CompletedCallback.run(cfg, saved, user)
+      with {:ok, _} <- Brando.CDN.maybe_upload_image(saved, [], user, cfg), do: {:ok, saved}
     end
   end
 
@@ -413,9 +415,24 @@ defmodule Brando.Uploads.Store do
            cfg: %{upload_path: media_target_path} = cfg
          } = upload
        ) do
-    with {:ok, joined_dest} <- Storage.media_file(Path.join(relative_upload_path(cfg), fname)),
+    requested = Path.join(relative_upload_path(cfg), fname)
+
+    requested =
+      cond do
+        not is_struct(cfg, ImageConfig) -> requested
+        Images.Delivery.versioned?(cfg) -> Images.Delivery.source_path(cfg, requested)
+        Images.effective_cdn(cfg).enabled && !cfg.overwrite -> unique_filename(requested)
+        true -> requested
+      end
+
+    with {:ok, joined_dest} <- Storage.media_file(requested),
+         :ok <- File.mkdir_p(Path.dirname(joined_dest)),
          {:ok, dest} <- copy_to_destination(src, joined_dest, cfg) do
-      media_path = Path.join(media_target_path, Path.basename(dest))
+      media_path =
+        Path.join(
+          if(is_struct(cfg, ImageConfig), do: Path.dirname(requested), else: media_target_path),
+          Path.basename(dest)
+        )
 
       {:ok,
        put_in(

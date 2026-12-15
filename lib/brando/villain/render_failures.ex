@@ -16,6 +16,7 @@ defmodule Brando.Villain.RenderFailures do
 
   @failures {__MODULE__, :failures}
   @blocks {__MODULE__, :blocks}
+  @empty_sources {__MODULE__, :empty_sources}
 
   # Errors of the database, not of a template: raised, so the job retries
   @transient [DBConnection.ConnectionError, DBConnection.OwnershipError, Postgrex.Error]
@@ -49,6 +50,41 @@ defmodule Brando.Villain.RenderFailures do
   @doc "Whether the render collects failures, rather than raising and logging them."
   @spec collecting?() :: boolean
   def collecting?, do: Process.get(@failures) != nil
+
+  # Only the stored render needs to distinguish an empty field from a field
+  # whose sources really are empty. Remember the blocks that read them during
+  # this render, without querying a datasource or resolving a version twice.
+  def collect_empty_sources(fun) do
+    outer = Process.put(@empty_sources, MapSet.new())
+
+    try do
+      {fun.(), Process.get(@empty_sources)}
+    after
+      if outer, do: Process.put(@empty_sources, outer), else: Process.delete(@empty_sources)
+    end
+  end
+
+  def empty_source do
+    with %MapSet{} = ids <- Process.get(@empty_sources),
+         {%{id: id}, _} when not is_nil(id) <- current_block() do
+      Process.put(@empty_sources, MapSet.put(ids, id))
+    end
+
+    :ok
+  end
+
+  # A container that passes through its children can be empty on purpose
+  # only when each child it rendered can account for its own empty output.
+  def container_source(children, html, code) do
+    with %MapSet{} = ids <- Process.get(@empty_sources),
+         true <- MapSet.size(ids) > 0 and String.trim(html) == "",
+         true <- is_binary(code) and String.contains?(code, ["{{ content }}", "@content"]) do
+      active = for child <- children || [], child.active, !Map.get(child, :marked_as_deleted), do: child.id
+      if active != [] and Enum.all?(active, &MapSet.member?(ids, &1)), do: empty_source()
+    end
+
+    :ok
+  end
 
   @doc "Adds failures recorded elsewhere (`collect(fun, merge: false)`)."
   @spec add([RenderFailure.t()]) :: :ok

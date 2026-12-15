@@ -505,7 +505,7 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
 
     with {:ok, entry} <- apply(context, :"get_#{singular}", [entry_id]),
          :ok <- Brando.Authorization.Boundary.authorize(socket.assigns.current_user, :publish, entry),
-         {:ok, _entry} <- Brando.Content.Blocks.render_entry(schema, entry.id) do
+         {:ok, _entry} <- Brando.Content.Blocks.render_entry(schema, entry.id, allow_removed_blocks: true) do
       send(self(), {:toast, gettext("Entry re-rendered")})
     else
       {:error, :forbidden} -> send(self(), {:toast, gettext("You do not have permission to do this.")})

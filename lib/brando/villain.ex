@@ -721,10 +721,10 @@ defmodule Brando.Villain do
   """
   def map_images(images, language \\ nil) do
     Enum.map(images, fn image ->
-      sizes = Map.new(image.sizes, fn {key, path} -> {key, MediaURL.resolve(path)} end)
+      sizes = Map.new(image.sizes, fn {key, _} -> {key, Images.URL.url(image, key, prefix: MediaURL.base())} end)
 
       %{
-        src: MediaURL.resolve(image.path),
+        src: Images.URL.url(image, :original, prefix: MediaURL.base()),
         thumb: Map.fetch!(sizes, "thumb"),
         sizes: sizes,
         dominant_color: image.dominant_color,

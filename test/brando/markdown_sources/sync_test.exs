@@ -200,6 +200,7 @@ defmodule Brando.MarkdownSources.SyncTest do
     end
   end
 
+  @tag :capture_log
   test "nested refs refresh fragment consumers without publishing drafts or activating disabled blocks", c do
     assert :ok = Brando.Worker.MarkdownSourceSync.sync(c.source.id, c.connection)
     first = MarkdownSources.get_source(c.source.id).latest_version_id
@@ -275,6 +276,29 @@ defmodule Brando.MarkdownSources.SyncTest do
       assert Repo.get!(Brando.Content.Block, block_id).active == active
       if active, do: assert(page.rendered_blocks =~ "Second"), else: refute(page.rendered_blocks =~ "Second")
     end
+
+    sync_markdown(c, "c", "")
+    assert String.trim(Repo.get!(Brando.Pages.Fragment, fragment.id).rendered_blocks) == ""
+
+    for {id, _, _, true} <- pages do
+      assert String.trim(Repo.get!(Brando.Pages.Page, id).rendered_blocks) == ""
+    end
+
+    sync_markdown(c, "d", "# Third")
+    blank = Brando.Factory.insert(:module, type: :liquid, code: "  ")
+
+    Repo.insert!(%Brando.Content.Block{
+      uid: Brando.Utils.generate_uid(),
+      type: :module,
+      module_id: blank.id,
+      source: fragment_join,
+      creator_id: user.id,
+      parent_id: root.id,
+      sequence: 1
+    })
+
+    sync_markdown(c, "e", "")
+    assert Repo.get!(Brando.Pages.Fragment, fragment.id).rendered_blocks =~ "Third"
   end
 
   describe "Liquid in synced Markdown" do
@@ -287,6 +311,25 @@ defmodule Brando.MarkdownSources.SyncTest do
       Cachex.clear(:query)
       pages = for format <- [:liquid, :heex], do: follow_page(c.source, first, format, user)
       {:ok, pages: pages}
+    end
+
+    test "publishing an empty document clears Follow pages", c do
+      sync_markdown(c, "b", "")
+      assert markdown_html(c) == ""
+
+      for page <- c.pages do
+        assert Repo.get!(Brando.Pages.Page, page.id).rendered_blocks == ""
+      end
+    end
+
+    @tag :capture_log
+    test "an empty document cannot clear an unrelated blank block beside it", c do
+      [page | _] = c.pages
+      module = Brando.Factory.insert(:module, type: :liquid, code: "  ")
+      Brando.ProposalFixtures.root_block!(%{user: page.creator, work: page}, :module, module, 1)
+
+      sync_markdown(c, "b", "")
+      assert Repo.get!(Brando.Pages.Page, page.id).rendered_blocks =~ "First"
     end
 
     test "tags and outputs stay literal text on Follow pages", c do

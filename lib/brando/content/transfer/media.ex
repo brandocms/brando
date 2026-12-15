@@ -31,8 +31,10 @@ defmodule Brando.Content.Transfer.Media do
         :ok
     end
 
-    case File.read(path) do
-      {:ok, body} ->
+    result = if kind == "image", do: Brando.Images.read_original(record), else: File.read(path)
+
+    case result do
+      {:ok, body} when byte_size(body) <= 256_000_000 ->
         body
 
       _ ->
@@ -156,6 +158,7 @@ defmodule Brando.Content.Transfer.Media do
     Catalog.authorize!(actor, :create, schema)
     filename = operation_id <> "-" <> String.replace(token, ":", "-") <> Path.extname(item.name)
     relative = Path.join(item.cfg.upload_path, filename)
+    relative = if kind == "image", do: Brando.Images.Delivery.source_path(item.cfg, relative), else: relative
     path = safe_path!(Brando.Tenant.Storage.current_media_root(), relative)
     File.mkdir_p!(Path.dirname(path))
     File.cp!(item.staged, path)

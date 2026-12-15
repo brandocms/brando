@@ -50,8 +50,13 @@ library and libvips. It is the default `processor_module`:
 config :brando, Brando.Images, processor_module: Brando.Images.Processor.Vix
 ```
 
-Keep libvips/Vix supported by your runtime and build image; test processing on the deployment platform. Size and
-MIME limits apply to incoming uploads, while `formats` controls processed output.
+Test every configured format on the deployment platform. Size and MIME limits
+apply to incoming uploads, while `formats` controls processed output. If libvips
+cannot write a size or encode a format, processing fails and Brando does not
+record the incomplete set. This applies to local storage and CDN delivery.
+Vix replaces each local file only after that file has been written successfully.
+[Versioned delivery](cdn.md#versioned-images-on-digitalocean-spaces) switches
+the entire set of URLs together.
 
 A raster image is also limited in pixels, counted as width × height (times
 the frames of a GIF, which processing decodes whole):
@@ -141,7 +146,8 @@ processed image records a fingerprint of the sizes and formats it was made
 with, and **Utilities → Image sizes** counts the images whose config has changed
 since; **Recreate changed images** reprocesses only those. The row counts the
 images as each one is recreated, and names any that could not be, with a link
-to it.
+to it. New uploads and edits go ahead of waiting bulk resizes. An edit that
+replaces a queued resize keeps its priority and still counts towards the run.
 
 The pages that show a recreated image then render again, so the site serves
 its new sizes: this is the run's second step, "Updating pages", with a count
@@ -162,10 +168,12 @@ same name keeps its path, but its `srcset` width and its crop do not). An
 image that Recreate changed images adopts counts as changed too, and so does
 a focal point saved, in the image editor or drawer or with
 `Brando.Images.update_image/3`, and an image
-whose CDN upload marks it as on the CDN: its pages were rendered with the
-media folder's addresses, and with `keep_local_copy: false` those files go.
-The
-entries are those with it in a block's ref or variable, a page variable, a gallery they
+whose CDN upload changes its URLs. [Background renders](block_editor.md#background-renders)
+use saved references, so an unsaved selection does not trigger a refresh of
+the entry being edited. [Local file cleanup](cdn.md#local-file-cleanup)
+checks those renders before removing the fallback files.
+
+The entries are those with it in a block's ref or variable, a page variable, a gallery they
 show, or an asset field, and the entries that show such an entry through its
 identifier or a datasource (a listing of projects showing each cover). A
 global set's image is not followed: the pages that print it render again
@@ -498,7 +506,7 @@ asset :image, :image,
     sizes: %{"thumb" => %{"size" => "350x350>", "quality" => 85}},
     hidden_folder: "submissions",
     cdn: %Brando.CDN.Config{enabled: true, direct: true, bucket: "my-bucket",
-      media_url: "https://my-bucket.ams3.digitaloceanspaces.com", s3: :default}
+      media_url: "https://my-bucket.ams3.cdn.digitaloceanspaces.com", s3: :default}
   }
 ```
 
@@ -614,10 +622,13 @@ root's own folder. Undo puts those back with no folder.
 Deleting an image or a file is a soft delete: the row is marked and the files
 stay, so it can be restored. Thirty days later the nightly purge removes the
 row. The files are removed by a separate nightly job,
-`Brando.Worker.MediaOrphanCleanup`, which deletes what no image or file row
-references any more, soft-deleted rows included. It leaves SVGs, dotfiles,
-symlinks and anything changed in the last 24 hours alone, and only looks under
-`images`, `videos` and `files`.
+`Brando.Worker.MediaOrphanCleanup`, which checks image and file rows in
+every environment, including the trash and pending uploads. It keeps retired
+sizes referenced in stored HTML or a recovery copy. If the scan fails, the
+job leaves all files in place. It skips SVGs, dotfiles, symlinks and anything
+changed in the last 24 hours. It scans only `images`, `videos`, `files`,
+`brando-images` and `brando-private`. With the job disabled, retired sizes
+remain on disk.
 
 With [tenancy](tenancy_and_environments.md) the job always runs. A site
 without tenancy switches it on:

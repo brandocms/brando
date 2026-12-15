@@ -39,6 +39,9 @@ defmodule Brando.Blueprint.Attributes.Transformer do
           # skip polymorphic embeds, they are casted separately
           acc
 
+        %{opts: %{cast: false}}, acc ->
+          acc
+
         %{name: name, opts: opts}, {required_attrs, optional_attrs} ->
           if Map.get(opts, :required) do
             {[name | required_attrs], optional_attrs}

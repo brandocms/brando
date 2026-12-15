@@ -146,16 +146,26 @@ defmodule Brando.Images.SizeRun do
   """
   @spec remaining(String.t() | nil) :: non_neg_integer()
   def remaining(run \\ nil) do
-    worker = Oban.Worker.to_string(Worker.ImageProcessor)
+    processor = Oban.Worker.to_string(Worker.ImageProcessor)
+    uploader = Oban.Worker.to_string(Worker.ImageUploader)
     args = TenantJob.attach(%{})
-    stale = DateTime.add(DateTime.utc_now(), -Worker.ImageProcessor.timeout(%Oban.Job{}), :millisecond)
+    now = DateTime.utc_now()
+    processor_cutoff = DateTime.add(now, -Worker.ImageProcessor.timeout(%Oban.Job{}), :millisecond)
+    per_file = Worker.ImageUploader.timeout(%Oban.Job{args: %{"files" => 1}})
 
     query =
       from j in Oban.Job,
         where:
-          j.worker == ^worker and j.state in ^@unfinished_states and
-            (j.state != "executing" or j.attempted_at > ^stale) and
-            fragment("? @> ?", j.args, ^args),
+          j.worker in ^[processor, uploader] and j.state in ^@unfinished_states and fragment("? @> ?", j.args, ^args),
+        where:
+          j.state != "executing" or
+            (j.worker == ^processor and j.attempted_at > ^processor_cutoff) or
+            (j.worker == ^uploader and
+               datetime_add(
+                 j.attempted_at,
+                 fragment("greatest((? ->> 'files')::integer, 1)", j.args) * type(^per_file, :integer),
+                 "millisecond"
+               ) > type(^now, :utc_datetime_usec)),
         select: count(j.id)
 
     query
@@ -617,12 +627,12 @@ defmodule Brando.Images.SizeRun do
   defp failures(nil), do: []
 
   defp failures(run) do
-    worker = Oban.Worker.to_string(Worker.ImageProcessor)
+    workers = Enum.map([Worker.ImageProcessor, Worker.ImageUploader], &Oban.Worker.to_string/1)
 
     Brando.Repo.all(
       from j in Oban.Job,
         where:
-          j.worker == ^worker and j.state in ["discarded", "cancelled"] and
+          j.worker in ^workers and j.state in ["discarded", "cancelled"] and
             fragment("? ->> ?", j.meta, ^@meta_key) == ^run,
         order_by: [asc: j.id],
         select: fragment("(? ->> 'image_id')::bigint", j.args)
@@ -656,7 +666,7 @@ defmodule Brando.Images.SizeRun do
     for image <- images, image.id not in queued do
       prepare = fn changeset -> mark(changeset, user, image, run) end
 
-      case Processing.queue_processing(image, user, [], silent: true, prepare: prepare) do
+      case Processing.queue_processing(image, user, [], silent: true, background: true, prepare: prepare) do
         {:ok, _job} -> :ok
         # Counted, and never run: it failed
         {:error, _reason} -> Work.advance(user, @work_key, :error, item: image.id)
@@ -674,12 +684,12 @@ defmodule Brando.Images.SizeRun do
   defp queued([], _run), do: MapSet.new()
 
   defp queued(images, run) do
-    worker = Oban.Worker.to_string(Worker.ImageProcessor)
+    workers = Enum.map([Worker.ImageProcessor, Worker.ImageUploader], &Oban.Worker.to_string/1)
     ids = Enum.map(images, &to_string(&1.id))
 
     from(j in Oban.Job,
       where:
-        j.worker == ^worker and fragment("? ->> ?", j.meta, ^@meta_key) == ^run and
+        j.worker in ^workers and fragment("? ->> ?", j.meta, ^@meta_key) == ^run and
           fragment("? ->> 'image_id'", j.args) in ^ids,
       select: fragment("(? ->> 'image_id')::bigint", j.args)
     )

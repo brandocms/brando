@@ -1,5 +1,7 @@
 defmodule Brando.Videos.HelpersTest do
   use ExUnit.Case, async: true
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+
   alias Brando.Videos.Helpers
   alias Brando.Videos.Video
 
@@ -90,6 +92,20 @@ defmodule Brando.Videos.HelpersTest do
   end
 
   describe "thumbnail_url/1" do
+    test "the thumbnail and video poster use the public size of a private original" do
+      image = %Brando.Images.Image{
+        path: "brando-private/default/source/poster.jpg",
+        sizes: %{"xlarge" => "brando-images/default/generation/xlarge/poster.jpg"}
+      }
+
+      video = video(type: :upload, remote_id: "videos/clip.mp4", thumbnail: image)
+      src = "/media/brando-images/default/generation/xlarge/poster.jpg"
+      html = render_component(&Brando.HTML.Video.video/1, %{video: video, opts: []})
+      assert html =~ ~s(poster="#{src}")
+      assert Helpers.thumbnail_url(video) == src
+      assert Helpers.thumbnail_url(%{video | thumbnail: %{image | sizes: %{}}}) == nil
+    end
+
     test "returns media URL for video with Image thumbnail" do
       result =
         Helpers.thumbnail_url(

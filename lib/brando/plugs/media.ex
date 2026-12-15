@@ -51,22 +51,30 @@ defmodule Brando.Plug.Media do
       [] ->
         conn
 
-      path ->
-        opts = media_opts(conn, opts)
-
-        conn =
-          conn
-          |> put_media_headers(path)
-          |> Brando.Plug.Usage.put_file(Path.join([opts.from | Enum.map(path, &decode/1)]))
-          |> Plug.Static.call(opts)
-
-        if conn.state in [:sent, :file] do
-          conn
+      [first | _] = path ->
+        if decode(first) == "brando-private" do
+          conn |> send_resp(404, "not found") |> halt()
         else
-          conn
-          |> send_resp(404, "not found")
-          |> halt()
+          serve(conn, path, opts)
         end
+    end
+  end
+
+  defp serve(conn, path, opts) do
+    opts = media_opts(conn, opts)
+
+    conn =
+      conn
+      |> put_media_headers(path)
+      |> Brando.Plug.Usage.put_file(Path.join([opts.from | Enum.map(path, &decode/1)]))
+      |> Plug.Static.call(opts)
+
+    if conn.state in [:sent, :file] do
+      conn
+    else
+      conn
+      |> send_resp(404, "not found")
+      |> halt()
     end
   end
 

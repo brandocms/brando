@@ -6,7 +6,9 @@ defmodule Brando.Villain.RenderFailure do
   `{:error, {:render_failed, failures}}`.
 
     * `:kind`: `:parse` (the template does not parse or compile) or `:render`
-      (it raised while it rendered). A loop or collection filter over a list
+      (it raised while it rendered), `:missing_module` (a block's definition
+      was unavailable) or `:empty` (a populated field would be erased).
+      A loop or collection filter over a list
       that is nil is no failure: it reads as an empty list, as in Liquid
     * `:message`: what Liquex or HEEx said
     * `:line`: the template line, when the error gives one
@@ -19,7 +21,7 @@ defmodule Brando.Villain.RenderFailure do
       `Brando.Content.Blocks.render_fields/3`
   """
 
-  @type kind :: :parse | :render
+  @type kind :: :parse | :render | :missing_module | :empty
 
   @type t :: %__MODULE__{
           kind: kind,

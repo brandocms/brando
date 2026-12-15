@@ -240,6 +240,7 @@ defmodule Brando.Router do
         get "/config/mcp/figma/callback", BrandoAdmin.FigmaCallbackController, :show, log: false
 
         post "/environment", BrandoAdmin.EnvironmentController, :update
+        get "/api/content/image/:id/original", BrandoAdmin.API.Content.Upload.ImageController, :original
         post "/api/content/image/replace_crop", BrandoAdmin.API.Content.Upload.ImageController, :replace_crop
 
         live_session :require_authenticated_user,

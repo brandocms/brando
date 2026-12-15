@@ -3,7 +3,7 @@ defmodule Brando.JSONLD.Schema.ImageObject do
   ImageObject schema
   """
 
-  import Brando.Utils, only: [media_url: 1, img_url: 2, hostname: 1]
+  import Brando.Utils, only: [media_url: 0, img_url: 3]
 
   @derive Jason.Encoder
   defstruct "@type": "ImageObject",
@@ -21,9 +21,8 @@ defmodule Brando.JSONLD.Schema.ImageObject do
   def build(image) do
     largest_size_url =
       image
-      |> img_url(:largest)
-      |> media_url()
-      |> hostname()
+      |> img_url(:largest, prefix: media_url())
+      |> Brando.Meta.HTML.image_url()
 
     %__MODULE__{
       url: largest_size_url,

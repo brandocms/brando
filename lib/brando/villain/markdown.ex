@@ -347,8 +347,12 @@ defmodule Brando.Villain.Markdown do
   defp image_url(%{sizes: sizes} = image) when is_map(sizes) and map_size(sizes) > 0,
     do: image |> Brando.Utils.img_url(:largest, prefix: Brando.Utils.media_url()) |> absolute()
 
-  defp image_url(%{path: path}) when is_binary(path) and path != "",
-    do: absolute(Path.join(Brando.Utils.media_url(), path))
+  defp image_url(%{path: path} = image) when is_binary(path) and path != "" do
+    case Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()) do
+      "" -> nil
+      url -> absolute(url)
+    end
+  end
 
   defp image_url(_image), do: nil
 

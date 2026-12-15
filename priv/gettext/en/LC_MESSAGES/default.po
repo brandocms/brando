@@ -968,6 +968,11 @@ msgstr ""
 msgid "%{live} live"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{local} to sync · %{pending} pending · %{delivered} delivered · %{verified} verified · %{failed} failed"
+msgstr ""
+
 #: lib/brando/seo/checks.ex
 #, elixir-autogen, elixir-format
 msgid "%{missing} of %{total} images have no alt text and %{poor} only a filename or a generic word. Describe them in the image library."
@@ -1979,6 +1984,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "A phone number"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "A populated field became empty. Check the template and its data. Save the entry to clear the field intentionally."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex
@@ -3927,6 +3937,11 @@ msgstr ""
 msgid "Backend access is not selected. Members need it from another group to use the admin."
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Background renders"
+msgstr ""
+
 #: lib/brando_web/controllers/error_html/400.html.heex
 #, elixir-autogen, elixir-format
 msgid "Bad request"
@@ -4011,6 +4026,7 @@ msgctxt "crawler access"
 msgid "Block"
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Block #%{id}"
@@ -4449,6 +4465,21 @@ msgstr ""
 msgid "Bytes served"
 msgstr ""
 
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN failed"
+msgstr ""
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN pending"
+msgstr ""
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "CDN verified"
+msgstr ""
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "CSS class"
@@ -4884,6 +4915,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/markdown_source_block.ex
 #, elixir-autogen, elixir-format
 msgid "Check available versions"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Check the CDN hostname and public access to every size."
 msgstr ""
 
 #: lib/brando_admin/live/search_live.ex
@@ -6377,6 +6413,11 @@ msgstr "Could not save the sketch"
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Could not set video thumbnail"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not start the image CDN task."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -10630,6 +10671,21 @@ msgstr ""
 msgid "Image #%{id}"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image %{id} · %{reason}"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image CDN"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image CDN task queued."
+msgstr ""
+
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
 #, elixir-autogen, elixir-format
 msgid "Image CSS classes"
@@ -10699,6 +10755,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Image jobs"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image jobs are running."
 msgstr ""
 
 #: lib/brando_admin/live/upload_manager.ex
@@ -11880,6 +11941,11 @@ msgstr ""
 msgid "Limit"
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Line %{line}"
+msgstr ""
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Lines %{from}–%{to} · %{where}"
@@ -12854,6 +12920,11 @@ msgstr ""
 msgid "Module"
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Module #%{id} is missing. Restore the module or replace the block."
+msgstr ""
+
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
 msgid "Module definitions ZIP"
@@ -13468,6 +13539,7 @@ msgid "Newest first. Open a submission to read all of it."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
@@ -14029,6 +14101,11 @@ msgstr ""
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "No references yet"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "No rejected renders or previous HTML to show."
 msgstr ""
 
 #: lib/brando_admin/components/form/notes_drawer.ex
@@ -15086,6 +15163,11 @@ msgstr ""
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "On"
+msgstr ""
+
+#: lib/brando/images/image.ex
+#, elixir-autogen, elixir-format
+msgid "On CDN"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -16378,8 +16460,14 @@ msgid "Previews"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Previous"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Previous HTML restored."
 msgstr ""
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -16789,6 +16877,12 @@ msgstr ""
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Queueing…"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Queuing…"
 msgstr ""
 
 #: lib/brando_admin/components/content/list/row.ex
@@ -17244,6 +17338,11 @@ msgstr ""
 msgid "Refresh job queue"
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Refresh list"
+msgstr ""
+
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Refresh queued."
@@ -17269,6 +17368,7 @@ msgstr ""
 msgid "Refreshing Live Preview..."
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
 #, elixir-format, elixir-autogen
 msgid "Refreshing…"
@@ -17292,6 +17392,11 @@ msgstr ""
 #: lib/brando_admin/components/suggestion_review.ex
 #, elixir-autogen, elixir-format
 msgid "Reject"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Rejected renders keep the current HTML. Fix the cause before retrying. One previous version is kept for each entry that changed."
 msgstr ""
 
 #: lib/brando/uploads.ex
@@ -17635,6 +17740,16 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Render"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Render queued. Refresh the list to check the result."
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Render recovery"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
@@ -18121,14 +18236,34 @@ msgstr ""
 msgid "Restore %{name}?"
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore HTML"
+msgstr ""
+
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Restore compatible content"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Restore local copies"
+msgstr ""
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Restore newest"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore previous HTML"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restore previous HTML?"
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -18193,6 +18328,11 @@ msgstr ""
 msgid "Restoring the archive. This can take a while."
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Restoring…"
+msgstr ""
+
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
@@ -18235,9 +18375,19 @@ msgstr ""
 msgid "Retired permissions"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retry failed images"
+msgstr ""
+
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
 msgid "Retry refresh"
+msgstr ""
+
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Retry render"
 msgstr ""
 
 #: lib/brando_admin/live/sites/notifications_live.ex
@@ -20990,10 +21140,20 @@ msgstr ""
 msgid "Switch to workspace"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sync creates sizes for existing images. Verify checks the original and every public size. Restore downloads a local copy."
+msgstr ""
+
 #: lib/brando_admin/command_palette.ex
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sync identifiers"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sync images"
 msgstr ""
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -21622,6 +21782,11 @@ msgstr ""
 msgid "The block made for this file shows no field for it, so it was not added."
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The block template failed. Check the application log for this entry and correct the template."
+msgstr ""
+
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks are back, as loose as they were."
@@ -21848,6 +22013,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "The entry fields a generated description is written from. Block fields are read from the last rendered version of the entry."
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The entry has changed. Its HTML was left in place."
 msgstr ""
 
 #: lib/brando/seo/checks.ex
@@ -22274,6 +22444,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "The original content destination is unavailable. Check the saved URL or choose another destination."
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The original is public. Check its permissions and purge the CDN cache."
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -23435,6 +23610,11 @@ msgstr ""
 msgid "This host name could not be found."
 msgstr ""
 
+#: lib/brando_admin/components/render_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This immediately changes what visitors see. Saved blocks and publication status stay as they are. The next successful render can replace this HTML."
+msgstr ""
+
 #: lib/brando_admin/live/content/module_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "This imports independent module copies with new identities. Use Content transfer in Configuration to move saved content while preserving module lineage."
@@ -23632,6 +23812,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "This removes the Figma connection too. Connected tools then read Figma with the access token ending in %{hint}."
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "This render is no longer available. Refresh the list and try again."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex
@@ -25167,6 +25352,11 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgctxt "release"
 msgid "Verify"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Verify CDN"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex

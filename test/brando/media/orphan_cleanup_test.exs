@@ -42,6 +42,46 @@ defmodule Brando.Media.OrphanCleanupTest do
     %{media_root: media_root, preview: preview, production: production, site: site}
   end
 
+  test "a preview generation awaiting CDN delivery still owns its local sizes", context do
+    prefix = Tenant.prefix(context.site, context.preview)
+    path = "brando-images/site/generation/small/image.webp"
+
+    sql!(
+      ~s|INSERT INTO "#{prefix}".images (path, sizes, formats, delivery) VALUES ($1, $2, $3, $4)|,
+      ["brando-private/site/key/original.jpg", %{}, [], %{"pending" => %{"keys" => ["media/" <> path]}}]
+    )
+
+    write_media!(context.media_root, path)
+    write_media!(context.media_root, "brando-images/site/old/small/image.webp")
+
+    assert {:ok, result} =
+             OrphanCleanup.run(context.site, dry_run: true, older_than_seconds: 0, media_root: context.media_root)
+
+    assert result.deleted == ["brando-images/site/old/small/image.webp"]
+  end
+
+  test "a stored render or a preview recovery copy can outlive the corresponding image row", context do
+    production = Tenant.prefix(context.site, context.production)
+    preview = Tenant.prefix(context.site, context.preview)
+    live = "images/previous/small/photo (copy).jpg"
+    previous = "brando-images/site/old/small/image.webp"
+    unused = "brando-images/site/unused/small/image.webp"
+
+    sql!(~s|CREATE TABLE "#{production}".projects (rendered_body text, rendered_body_at timestamp)|)
+    sql!(~s|INSERT INTO "#{production}".projects (rendered_body) VALUES ($1)|, [~s(<img src="/media/#{live}">)])
+    sql!(~s|CREATE TABLE "#{preview}".content_render_states (previous jsonb)|)
+
+    sql!(~s|INSERT INTO "#{preview}".content_render_states VALUES ($1)|, [
+      %{"blocks" => ~s(<img src="/media/#{previous}">)}
+    ])
+
+    for path <- [live, previous, unused], do: write_media!(context.media_root, path)
+
+    assert {:ok, report} = OrphanCleanup.run(context.site, older_than_seconds: 0, media_root: context.media_root)
+    assert report.deleted == [unused]
+    for path <- [live, previous], do: assert(File.regular?(Path.join(context.media_root, path)))
+  end
+
   test "deletes only files unreferenced across every environment", context do
     production_prefix = Tenant.prefix(context.site, context.production)
     preview_prefix = Tenant.prefix(context.site, context.preview)
@@ -132,7 +172,8 @@ defmodule Brando.Media.OrphanCleanupTest do
     CREATE TABLE "#{prefix}".images (
       path text,
       sizes jsonb,
-      formats varchar[]
+      formats varchar[],
+      delivery jsonb
     )
     """)
 

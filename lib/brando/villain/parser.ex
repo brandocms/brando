@@ -490,6 +490,9 @@ defmodule Brando.Villain.Parser do
   end
 
   defp module_not_found(module_id) do
+    # Keep the diagnostic in previews, but a checked render must reject it.
+    RenderFailures.record(:missing_module, "Module #{module_id} is unavailable")
+
     """
     <div class="module-not-found">
       <p>Module not found: #{module_id}</p>
@@ -1394,8 +1397,10 @@ defmodule Brando.Villain.Parser do
           end
 
         adapter = adapter_for(container.type)
+        content = IO.iodata_to_binary(children_html)
+        RenderFailures.container_source(children, content, container.code)
 
-        adapter.render_container(container, IO.iodata_to_binary(children_html), block, opts)
+        adapter.render_container(container, content, block, opts)
         |> maybe_annotate(block.uid, opts)
 
       # A deleted container's blocks keep their content, in a section of
@@ -1460,6 +1465,8 @@ defmodule Brando.Villain.Parser do
       # Its HTML has had its Liquid pass, so the page's must not evaluate the
       # text again (synced Markdown in it included).
       :published ->
+        if fragment.rendered_blocks == "", do: RenderFailures.empty_source()
+
         fragment
         |> Brando.FrontendEdit.rendered_html(:blocks)
         |> Brando.Villain.InertLiquid.encode()

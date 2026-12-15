@@ -35,7 +35,6 @@ defmodule Brando.Worker.ImageProcessorTest do
     on_exit(fn -> File.rm_rf(dir) end)
 
     File.cp!(@sample, Path.join(dir, ".jpg"))
-    # A size `delete_sized_images/1` reaches: the size's path in each format
     File.write!(Path.join(dir, "small/x.jpg"), "a size made earlier")
 
     image =
@@ -47,6 +46,31 @@ defmodule Brando.Worker.ImageProcessorTest do
       })
 
     {:ok, image: image, size: Path.join(dir, "small/x.jpg")}
+  end
+
+  @tag :capture_log
+  test "a failed format write keeps previously published local sizes", %{image: image, size: size} do
+    cfg = %{
+      Brando.Type.ImageConfig.default_config()
+      | srcset: %{default: [{"small", "40w"}]},
+        sizes: %{"small" => %{"size" => "40"}},
+        formats: [:avif, :jpg]
+    }
+
+    opts = Keyword.merge(Brando.config(Brando.Images), processor_module: Brando.Images.Processor.Vix, default_config: cfg)
+    put_test_env(Brando.Images, opts)
+    image = image |> Ecto.Changeset.change(path: "images/no-type/x.jpg") |> Brando.Repo.update!()
+    File.cp!(@sample, Brando.Images.Utils.media_path(image.path))
+    # A directory at the output path forces a write error even with a working encoder.
+    File.mkdir!(Path.rootname(size) <> ".avif")
+    args = %{"image_id" => image.id, "config_target" => "default", "user_id" => nil, "field_full_path" => []}
+
+    assert_raise Brando.Exception.ImageProcessingError, fn ->
+      perform_job(Brando.Worker.ImageProcessor, args)
+    end
+
+    assert File.read!(size) == "a size made earlier"
+    assert Brando.Repo.get!(Image, image.id).formats == [:jpg]
   end
 
   test "an image whose path has no image type is cancelled, keeping its sizes", %{image: image, size: size} do

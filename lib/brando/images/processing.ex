@@ -22,11 +22,16 @@ defmodule Brando.Images.Processing do
   @type upload :: Store.t()
   @type user :: User.t() | :system
 
+  @doc "Oban priority for library maintenance in the processing and delivery queues."
+  @spec bulk_priority() :: pos_integer()
+  def bulk_priority, do: 5
+
   @doc """
   Queue an image for processing.
 
-  Options: `:silent`, and `:prepare`, a function given the job's changeset
-  before it is inserted (to track it, say).
+  Use `:background` for library work that should yield to editor uploads
+  at both stages. Editor uploads can also be `:silent` or run as the system.
+  The optional `:prepare` function receives the job's changeset before insert.
   """
   def queue_processing(image, user, field_full_path \\ [], opts \\ []) do
     args =
@@ -41,20 +46,31 @@ defmodule Brando.Images.Processing do
     {_count, replaced} =
       Brando.Repo.delete_all(
         from j in Oban.Job,
-          where: fragment("? @> ?", j.args, ^args),
-          select: %{state: j.state, meta: j.meta}
+          where: j.worker == ^Oban.Worker.to_string(Worker.ImageProcessor) and fragment("? @> ?", j.args, ^args),
+          select: %{state: j.state, meta: j.meta, priority: j.priority}
       )
 
     prepare = Keyword.get(opts, :prepare, & &1)
+    priority = if opts[:background], do: background_priority(image, replaced), else: 0
 
     args
-    |> Worker.ImageProcessor.new(replace_args: true)
+    |> Worker.ImageProcessor.new(replace_args: true, priority: priority)
     |> SizeRun.carry_over(replaced)
     |> prepare.()
     |> Oban.insert()
   end
 
   @unfinished_states ~w(available scheduled executing retryable)
+
+  # A size run may replace a waiting edit or supersede its pending generation.
+  # Keep the editor's place in either queue. Smaller Oban priorities run first.
+  defp background_priority(image, replaced) do
+    priority = Brando.CDN.pending_upload_priority(image) || bulk_priority()
+
+    for job <- replaced, job.state in @unfinished_states, reduce: min(priority, bulk_priority()) do
+      current -> min(current, job.priority)
+    end
+  end
 
   @doc """
   Is an `ImageProcessor` job already queued or running for this image?
@@ -326,7 +342,7 @@ defmodule Brando.Images.Processing do
   end
 
   defp queue_size_run(args, run) do
-    case args |> Map.put(:run, run) |> Worker.ImageMaintenance.new() |> Oban.insert() do
+    case args |> Map.put(:run, run) |> Worker.ImageMaintenance.new(priority: bulk_priority()) |> Oban.insert() do
       {:ok, job} ->
         with {:error, reason} <- SizeRun.queue_watcher(args, run) do
           Logger.warning("==> Image sizes: the run's watcher could not be queued: #{inspect(reason)}")
@@ -342,7 +358,7 @@ defmodule Brando.Images.Processing do
   defp insert_image_maintenance(task, user) do
     task
     |> maintenance_args(user)
-    |> Worker.ImageMaintenance.new()
+    |> Worker.ImageMaintenance.new(priority: bulk_priority())
     |> Oban.insert()
   end
 
@@ -365,36 +381,26 @@ defmodule Brando.Images.Processing do
 
     %{cfg: cfg} = Brando.Blueprint.Assets.__asset_opts__(schema, field_name)
 
-    operations =
-      images
-      |> Enum.filter(&(Images.PixelLimit.check_image(&1) == :ok))
-      |> Enum.flat_map(fn image ->
-        recreate_operations(image, cfg, user)
-      end)
-
-    {:ok, operation_results} = Operations.perform(operations, user)
-    images_by_id = Map.new(images, &{&1.id, &1})
-
-    updated_images =
-      for {image_id, result} <- operation_results do
-        images_by_id
-        |> Map.fetch!(image_id)
-        |> Changeset.change(%{
-          sizes: result.sizes,
-          formats: result.formats,
-          config_fingerprint: ImageConfig.fingerprint(cfg)
-        })
-        |> Brando.Repo.update!()
-      end
-
-    rerender(images_by_id, updated_images)
-    {:ok, Enum.map(updated_images, & &1.id)}
+    recreate_for_field(images, cfg, user)
   end
 
   def recreate_sizes_for_image_field("default", user) do
     {:ok, images} = Brando.Images.list_images(%{filter: %{config_target: "default"}})
     {:ok, cfg} = Brando.Images.get_config_for(%{config_target: "default"})
 
+    recreate_for_field(images, cfg, user)
+  end
+
+  defp recreate_for_field(images, cfg, user) do
+    if Images.effective_cdn(cfg).enabled do
+      ids = for image <- images, {:ok, _} <- [queue_processing(image, user, [], background: true)], do: image.id
+      {:ok, ids}
+    else
+      recreate_locally(images, cfg, user)
+    end
+  end
+
+  defp recreate_locally(images, cfg, user) do
     operations =
       images
       |> Enum.filter(&(Images.PixelLimit.check_image(&1) == :ok))
@@ -433,7 +439,6 @@ defmodule Brando.Images.Processing do
   defp recreate_operations(image, cfg, user) do
     case Operations.create(image, cfg, user) do
       {:ok, operations} ->
-        Images.Utils.delete_sized_images(image)
         operations
 
       {:error, reason} ->

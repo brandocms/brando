@@ -105,6 +105,12 @@ has at most one render waiting: a change that reaches it before that render
 starts adds to it rather than queueing another, and saving the entry moves
 it to the front.
 
+An image refresh uses the saved associations. Changing the selection in an
+open form does not make the entry a new owner until you save. Several image
+changes to a saved entry share a render after five quiet seconds, with a
+thirty-second limit from the first change. An upload can still refresh other
+entries already using the image.
+
 Code of your own that re-renders entries in bulk queues them in one insert
 with `Brando.Content.RenderQueue.enqueue_map/2`. Work that reaches the same
 entries step by step, outside the `default` queue, holds their renders so
@@ -114,6 +120,38 @@ a long run. Held renders that are never released run 15 minutes after they
 were queued. Only work that holds keeps a render waiting: a save, a cascade
 or any other render queued without `hold:` for an entry whose render is held
 makes that render run now.
+
+### Render recovery
+
+Brando keeps the stored HTML of **all** the entry's block fields if a module
+is missing, a template fails or a background render unexpectedly empties a
+populated block field. A preview can still show the diagnostic.
+To empty a field intentionally, clear it in the editor and save the entry.
+The listing’s **Re-render** action can also clear stale HTML after the
+last block has been removed. Restoring or scheduling a revision with an
+explicitly empty field clears it on publication. Content transfers and
+recovery also respect fields that were explicitly emptied. A field can
+empty when every active top-level block has an empty source, such as a
+listing with no results or a synced Markdown document that was cleared.
+For a container that passes through its children, this check includes each
+active child.
+
+Superusers can open **Utilities → Render recovery** in the affected
+environment. Rejected renders appear first, with the entry schema and ID,
+the field and any available block or line number. Correct the module or its
+data, choose **Retry render**, then **Refresh list** to check the result.
+A successful render clears the failure even if the output is unchanged.
+
+For a change that rendered successfully but looks wrong, **Restore previous
+HTML** puts back one previous set of populated HTML. A rejected render or
+an unchanged result leaves that copy alone. Saving all block fields in
+the editor or deleting the entry retires its copy. Restore checks that the entry
+has not been edited since the replacement and refuses a stale copy. It
+changes the displayed HTML immediately, consumes the copy and leaves the
+blocks, fields and publication status as saved. When restoring a fragment,
+Brando also queues its embedding entries. Fix the underlying cause before
+the next render, which can replace the restored HTML again. Use
+[revisions](revisions.md) to recover edited content.
 
 <!-- usage-rules:start -->
 

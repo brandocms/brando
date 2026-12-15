@@ -17,7 +17,7 @@ defmodule Brando.Blueprint.Utils do
     :with
   ]
   @migration_opts [:null, :precision, :scale]
-  @attribute_strip_opts @migration_opts ++ [:constraints, :rename_from, :required, :unique]
+  @attribute_strip_opts @migration_opts ++ [:cast, :constraints, :rename_from, :required, :unique]
   @relation_strip_opts @changeset_opts ++
                          @migration_opts ++
                          [:cast, :constraint_name, :constraints, :module, :rename_from]

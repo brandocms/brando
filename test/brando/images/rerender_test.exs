@@ -594,7 +594,7 @@ defmodule Brando.Images.RerenderTest do
   end
 
   describe "one image processed outside a run" do
-    test "renders its entries in the bulk lane, not held", %{user: user} do
+    test "renders its entries in the bulk lane after a short quiet period", %{user: user} do
       image = image()
       page = page_with(user, [image])
 
@@ -605,20 +605,20 @@ defmodule Brando.Images.RerenderTest do
       end)
 
       assert [render] = renders_of(page)
-      assert render.state == "available"
+      assert render.state == "scheduled"
       assert render.priority == RenderQueue.bulk_priority()
-      refute Map.has_key?(render.meta, "brando_hold")
+      assert render.meta["brando_hold"] == ["brando_image_burst"]
       refute SizeRun.running?()
     end
 
-    test "renders its entries when recreated for its config target at once", %{user: user} do
+    test "renders its entries when recreated for its config target after a short quiet period", %{user: user} do
       page = page_with(user, [image()])
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, [_id]} = Processing.recreate_sizes_for_image_field("default", :system)
       end)
 
-      assert [%{state: "available"}] = renders_of(page)
+      assert [%{state: "scheduled"}] = renders_of(page)
     end
 
     test "renders nothing when processing changed nothing a render reads", %{user: user} do
@@ -691,7 +691,7 @@ defmodule Brando.Images.RerenderTest do
         assert {:ok, _} = Brando.Images.update_image(image, %{focal: %{x: 20, y: 30}}, user)
       end)
 
-      for entry <- [page, owner, listing], do: assert([%{state: "available"}] = renders_of(entry))
+      for entry <- [page, owner, listing], do: assert([%{state: "scheduled"}] = renders_of(entry))
     end
 
     # A crop's new file: its processing renders them, with the new sizes
@@ -728,7 +728,7 @@ defmodule Brando.Images.RerenderTest do
         assert {:ok, _} = Brando.Images.update_image(image, %{focal: %{x: 20, y: 30}, sizes: sizes}, user)
       end)
 
-      assert [%{state: "available"}] = renders_of(page)
+      assert [%{state: "scheduled"}] = renders_of(page)
     end
 
     # A save rolled back (with group authorization the save runs in a
@@ -744,7 +744,7 @@ defmodule Brando.Images.RerenderTest do
         end)
       end)
 
-      assert [%{state: "available"}] = renders_of(page)
+      assert [%{state: "scheduled"}] = renders_of(page)
     end
   end
 

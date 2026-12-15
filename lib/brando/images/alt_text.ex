@@ -90,7 +90,8 @@ defmodule Brando.Images.AltText do
     query =
       from i in missing_query(),
         order_by: [desc: i.id],
-        select: struct(i, [:id, :path, :title, :alt, :width, :height, :sizes, :config_target, :folder_id, :cdn])
+        select:
+          struct(i, [:id, :path, :title, :alt, :width, :height, :sizes, :config_target, :folder_id, :cdn, :delivery])
 
     query = if folder_id, do: from(i in query, where: i.folder_id == ^folder_id), else: query
     Brando.Repo.all(query)

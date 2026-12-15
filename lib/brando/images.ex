@@ -261,7 +261,7 @@ defmodule Brando.Images do
   that doesn't get that far removes it with `discard_restored_original/2`.
 
   `{:ok, :restored}` when it was fetched, `{:ok, :unchanged}` otherwise. An
-  original missing where local copies are kept is not fetched: the folder
+  original missing where local copies are kept in flat mode is not fetched: the folder
   is more likely empty or not mounted (a copy of production's config on
   another machine), and processing fails on the missing file, as before.
   """
@@ -286,11 +286,12 @@ defmodule Brando.Images do
 
   def discard_restored_original(_image, _restored), do: :ok
 
-  # The CDN the original was delivered to, when it keeps no local copy
+  # Versioned sources can recover a missing local copy regardless of retention.
   defp delivery_cdn(image) do
     {:ok, cfg} = get_config_for(image)
 
     case effective_cdn(cfg) do
+      %{enabled: true, versioned: true} = cdn when image.cdn -> {cfg, cdn}
       %{enabled: true, keep_local_copy: false} = cdn -> {cfg, cdn}
       _ -> nil
     end
@@ -302,7 +303,7 @@ defmodule Brando.Images do
   defp download_original(image, file, field_cfg) do
     partial = "#{file}.download-#{Base.url_encode64(:crypto.strong_rand_bytes(9))}"
 
-    with {:cdn, {:ok, bytes}} <- {:cdn, Brando.CDN.get_object(Path.join("media", image.path), field_cfg)},
+    with {:cdn, {:ok, bytes}} <- {:cdn, Images.Delivery.read_remote(image, field_cfg)},
          :ok <- File.mkdir_p(Path.dirname(file)),
          :ok <- File.write(partial, bytes),
          :ok <- File.rename(partial, file) do
@@ -317,7 +318,8 @@ defmodule Brando.Images do
     end
   end
 
-  defp read_original(image) do
+  @doc "Read the current original from disk or its configured bucket."
+  def read_original(image) do
     with {:ok, path} <- media_file(image.path),
          {:error, :enoent} <- File.read(path) do
       read_original_from_cdn(image)
@@ -330,7 +332,7 @@ defmodule Brando.Images do
     {:ok, cfg} = get_config_for(image)
 
     case effective_cdn(cfg) do
-      %{enabled: true} = cdn -> Brando.CDN.get_object(Path.join("media", image.path), Map.put(cfg, :cdn, cdn))
+      %{enabled: true} = cdn -> Images.Delivery.read_remote(image, Map.put(cfg, :cdn, cdn))
       _ -> {:error, :enoent}
     end
   end
@@ -392,7 +394,13 @@ defmodule Brando.Images do
 
   defp copy_for_config_target(image, original, config_target, user) do
     {:ok, cfg} = get_config_for(config_target)
-    path = Path.join(cfg.upload_path, Brando.Utils.unique_filename(Path.basename(image.path)))
+
+    path =
+      Images.Delivery.source_path(
+        cfg,
+        Path.join(cfg.upload_path, Brando.Utils.unique_filename(Path.basename(image.path)))
+      )
+
     dest = Images.Utils.media_path(path)
 
     with {:ok, bytes} <- original.(),
@@ -528,15 +536,18 @@ defmodule Brando.Images do
 
   defp do_duplicate_image(image_id, user) do
     original_image = get_image!(image_id)
-    new_file = Brando.Utils.unique_filename(original_image.path)
+    {:ok, cfg} = get_config_for(original_image)
+    new_file = Images.Delivery.source_path(cfg, Brando.Utils.unique_filename(original_image.path))
 
-    with {:ok, src_file} <- media_file(original_image.path),
+    with {:ok, bytes} <- read_original(original_image),
          {:ok, dest_file} <- media_file(new_file),
-         :ok <- File.cp(src_file, dest_file) do
+         :ok <- File.mkdir_p(Path.dirname(dest_file)),
+         :ok <- File.write(dest_file, bytes, [:exclusive]) do
       new_image_params =
         original_image
         |> Brando.Utils.map_from_struct()
-        |> Map.drop([:id, :inserted_at, :updated_at])
+        |> Map.drop([:id, :inserted_at, :updated_at, :delivery])
+        |> Map.put(:cdn, false)
         |> Map.put(:path, new_file)
         |> Map.put(:sizes, %{})
         |> Map.put(:status, :unprocessed)

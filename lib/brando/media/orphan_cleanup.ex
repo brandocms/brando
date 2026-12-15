@@ -5,31 +5,32 @@ defmodule Brando.Media.OrphanCleanup do
   An asset row is local to an environment schema while the underlying file is
   shared by every environment for the site. Cleanup therefore builds one union
   of image and file paths across all current environment schemas before it
-  considers deleting anything. If any environment can't be inspected, the run
-  fails without deleting files.
+  considers deleting anything. A final check protects paths still present
+  in rendered HTML and recovery copies, including superseded generations.
+  If any environment can't be inspected, the run fails without deleting files.
 
   An install without tenancy has one schema and one media root: `run(nil)`
   reads the image and file rows of the repo's own schema.
 
   A soft-deleted row still references its files, so an image in the trash can
-  be restored with them. The files go once the row itself is purged.
+  be restored with them. Purging the row releases its claim on the files.
 
-  Only regular files below the managed `images`, `videos`, and `files`
-  directories are candidates. Symlinks, SVG files, dotfiles, and files newer
+  Only regular files below the managed `images`, `videos`, `files`,
+  `brando-images` and `brando-private` directories are candidates. Symlinks, SVG files, dotfiles, and files newer
   than the grace period are never removed. Pass `dry_run: true` to inspect the result.
   """
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Environments.Environment
   alias Brando.Files.File, as: MediaFile
   alias Brando.Images.Image
+  alias Brando.Media.RenderedPaths
   alias Brando.Sites.Site
   alias Brando.Tenant
   alias Brando.Tenant.Registry
   alias Brando.Tenant.Storage
 
-  @managed_directories ~w(images videos files)
+  @managed_directories ~w(images videos files brando-images brando-private)
   @default_grace_seconds :timer.hours(24) |> div(1_000)
 
   @type report :: %{
@@ -60,10 +61,11 @@ defmodule Brando.Media.OrphanCleanup do
     root = Keyword.get_lazy(opts, :media_root, fn -> media_root(site) end) |> Path.expand()
 
     with :ok <- validate_grace_period(grace_seconds),
-         {:ok, references} <- referenced_paths(site),
+         {:ok, references, prefixes} <- referenced_paths(site),
          {:ok, candidates} <- candidate_files(root),
          orphans <- orphan_paths(candidates, root, references, grace_seconds),
-         {:ok, deleted} <- maybe_delete(orphans, root, dry_run?) do
+         {:ok, unused} <- RenderedPaths.unused(orphans, root, prefixes),
+         {:ok, deleted} <- maybe_delete(unused, root, dry_run?) do
       {:ok,
        %{
          root: root,
@@ -117,7 +119,7 @@ defmodule Brando.Media.OrphanCleanup do
       {:error, :site_required}
     else
       case schema_paths(nil, nil) do
-        {:ok, paths} -> {:ok, paths}
+        {:ok, paths} -> {:ok, paths, [nil]}
         {:error, reason} -> {:error, {:schema_scan_failed, reason}}
       end
     end
@@ -129,29 +131,28 @@ defmodule Brando.Media.OrphanCleanup do
         {:error, :no_environments}
 
       environments ->
-        Enum.reduce_while(environments, {:ok, MapSet.new()}, &collect_environment_paths(&1, &2, site))
+        Enum.reduce_while(environments, {:ok, MapSet.new(), []}, &collect_environment_paths(&1, &2, site))
     end
   end
 
-  defp collect_environment_paths(environment, {:ok, paths}, site) do
-    case environment_paths(site, environment) do
+  defp collect_environment_paths(environment, {:ok, paths, prefixes}, site) do
+    prefix = Tenant.prefix(site, environment)
+
+    case schema_paths(prefix, site) do
       {:ok, environment_paths} ->
-        {:cont, {:ok, MapSet.union(paths, environment_paths)}}
+        {:cont, {:ok, MapSet.union(paths, environment_paths), [prefix | prefixes]}}
 
       {:error, reason} ->
         {:halt, {:error, {:environment_scan_failed, environment.key, reason}}}
     end
   end
 
-  defp environment_paths(site, %Environment{} = environment),
-    do: schema_paths(Tenant.prefix(site, environment), site)
-
   defp schema_paths(prefix, site) do
     repo_opts = if prefix, do: [prefix: prefix], else: []
 
     try do
       image_paths =
-        from(image in Image, select: {image.path, image.sizes, image.formats})
+        from(image in Image, select: {image.path, image.sizes, image.formats, image.delivery})
         |> Brando.Repo.all(repo_opts)
         |> Enum.flat_map(&image_paths/1)
 
@@ -169,6 +170,11 @@ defmodule Brando.Media.OrphanCleanup do
     rescue
       error -> {:error, error}
     end
+  end
+
+  defp image_paths({path, sizes, formats, delivery}) do
+    pending = get_in(delivery, ["pending", "keys"]) || []
+    image_paths({path, sizes, formats}) ++ for "media/" <> key <- pending, do: key
   end
 
   defp image_paths({path, sizes, formats}) do
