@@ -122,6 +122,19 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     assert_redirect(view, "/admin/access-denied")
   end
 
+  test "a waiting review closes when the site is suspended before the authorization broadcast", c do
+    put_test_env(:authorization_mode, :legacy)
+    {:ok, build} = Oban.Testing.with_testing_mode(:manual, fn -> Builds.request_build(c.site, c.environment) end)
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{build.id}")
+    assert has_element?(view, "#impact-review", "Waiting for the build")
+
+    c.site |> Ecto.Changeset.change(status: :suspended) |> Brando.Repo.update!()
+    File.mkdir_p!(build.build_path)
+    File.write!(Path.join(build.build_path, "index.html"), "<h1>Private</h1>")
+    {:ok, _} = Builds.update(build, %{status: :ready})
+    assert_redirect(view, "/admin/access-denied")
+  end
+
   test "opening a page checks the stored site role even before the authorization broadcast", c do
     put_test_env(:authorization_mode, :legacy)
     put_test_env(:ssg_builder, Builder)

@@ -64,14 +64,20 @@ defmodule Brando.ImpactTest do
     assert {:ok, _} = Impact.compare(site, old, %{new | file_count: 2, total_size: 9})
   end
 
-  test "a change of base changes the destination of the same relative link", %{old: old, new: new} = ctx do
+  test "a change of base changes the destinations of relative links and images", %{old: old, new: new} = ctx do
     for build <- [old, new] do
-      write(build, "index.html", page(~s(<a href="buy">Buy</a>), ~s(<base href="/#{build.version}/">)))
+      write(
+        build,
+        "index.html",
+        page(~s(<a href="buy">Buy</a><img src="tile.png">), ~s(<base href="/#{build.version}/">))
+      )
+
+      write(build, "#{build.version}/tile.png", "image")
     end
 
     findings = review(ctx).findings
-    assert [%{kind: :link, target: "/v2/buy"}] = findings.introduced
-    assert [%{kind: :link, target: "/v1/buy"}] = findings.resolved
+    assert [%{kind: :alt, target: "/v2/tile.png"}, %{kind: :link, target: "/v2/buy"}] = findings.introduced
+    assert [%{kind: :alt, target: "/v1/tile.png"}, %{kind: :link, target: "/v1/buy"}] = findings.resolved
     assert findings.existing == []
   end
 
@@ -82,13 +88,15 @@ defmodule Brando.ImpactTest do
       write(
         new,
         "#{dir}/news/index.html",
-        page(~s(<img alt="" src="tile.png">), ~s(<link rel="stylesheet" href="style.css">))
+        page(~s(<img src="tile.png">), ~s(<link rel="stylesheet" href="style.css">))
       )
 
       write(new, "#{dir}/style.css", ~s|body { background: url(tile.png) }|)
     end
 
     assert [
+             %{kind: :alt, target: "/one/tile.png", paths: ["/one/news"]},
+             %{kind: :alt, target: "/two/tile.png", paths: ["/two/news"]},
              %{kind: :asset, target: "/one/tile.png", paths: ["/one/news"]},
              %{kind: :asset, target: "/two/tile.png", paths: ["/two/news"]}
            ] = review(ctx).findings.introduced

@@ -166,11 +166,19 @@ defmodule Brando.SSG.Publishing do
   def review_access(_site, _user), do: :none
 
   defp legacy_review_access(site, id) do
-    with %{active: true, deleted_at: nil} = current <- Repo.get(Brando.Users.User, id),
-         true <- Builds.can_manage?(current, site) do
-      if Authorization.Boundary.role_allows?(current, :deploy, :publishing), do: :deploy, else: :read
-    else
-      _ -> :none
+    current =
+      from(user in Brando.Users.User,
+        join: stored in Site,
+        on: stored.id == ^site.id and stored.status == :active,
+        where: user.id == ^id and user.active and is_nil(user.deleted_at),
+        select: [:id, :role]
+      )
+      |> Repo.one(@public_opts)
+
+    cond do
+      not Builds.can_manage?(current, site) -> :none
+      Authorization.Boundary.role_allows?(current, :deploy, :publishing) -> :deploy
+      true -> :read
     end
   end
 

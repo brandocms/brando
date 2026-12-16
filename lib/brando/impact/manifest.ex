@@ -62,7 +62,7 @@ defmodule Brando.Impact.Manifest do
     page = load(index.root, file)
     base = Links.base(index, path, page.base)
     refs = for {kind, ref} <- page.refs, do: reference(index, base, kind, ref)
-    checks = Enum.flat_map(refs, &reference_check/1) ++ page.checks
+    checks = Enum.flat_map(refs, &reference_check/1) ++ page_checks(index, base, page.checks)
     {digests, checks, cache} = assets(index, asset_files(refs), %{}, checks, cache)
 
     layers = Map.new(page.layers, fn {key, lines} -> {key, Page.fingerprint(lines)} end)
@@ -80,6 +80,17 @@ defmodule Brando.Impact.Manifest do
     }
 
     {{path, entry}, cache}
+  end
+
+  defp page_checks(index, base, checks) do
+    Enum.map(checks, fn
+      {:alt, src} when is_binary(src) ->
+        {target, _result} = Links.resolve(index, base, String.trim(src))
+        {:alt, target}
+
+      check ->
+        check
+    end)
   end
 
   def load(root, file) do
