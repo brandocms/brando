@@ -455,11 +455,15 @@ defmodule E2E.MultiSiteHosts do
     {price, city, focal, fit} = if candidate?, do: {40, "Oslo", "90%", "contain"}, else: {20, "Rome", "10%", "cover"}
 
     """
+    #{if candidate?, do: "<style>@media (max-width: 480px) { #price { display: none; } }</style>"}
     <div id="price"><strong>Price</strong> $#{price}</div>
     <div id="city">Visit <strong>#{city}</strong></div>
     <div id="hero" style="height:100px;background-image:url(/mark.svg)"></div>
     <img src="/large-mark.svg" alt="Focal" width="80" height="80" style="object-fit:cover;object-position:#{focal} 50%">
     <img src="/large-mark.svg" alt="Fit" width="80" height="80" style="object-fit:#{fit}">
+    <svg width="240" height="80">
+      <foreignObject width="240" height="80"><p id="caption">#{city}</p></foreignObject>
+    </svg>
     """
   end
 

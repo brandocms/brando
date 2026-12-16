@@ -237,7 +237,15 @@ test('compares retained layouts and opens the matching block in the editor', asy
   await expect(details.locator('#hero')).toHaveCSS('outline-style', 'dashed')
   await expect(details.getByAltText('Focal')).toHaveCSS('outline-style', 'dashed')
   await expect(details.getByAltText('Fit')).toHaveCSS('outline-style', 'dashed')
-  await expect(visual.locator('[data-position]')).toHaveText('Changes · 5')
+  await expect(details.locator('#caption')).toHaveCSS('outline-style', 'dashed')
+  await expect(visual.locator('[data-position]')).toHaveText('Changes · 6')
+
+  await visual.getByRole('button', { name: 'After', exact: true }).click()
+  await visual.getByRole('button', { name: 'Next change' }).click()
+  await expect(details.locator('#price')).toHaveCSS('outline-style', 'solid')
+  await visual.getByRole('button', { name: 'Mobile' }).click()
+  await expect(details.locator('#price')).toBeHidden()
+  await expect(visual.locator('[data-position]')).toHaveText(/^Changes · /)
 
   await page.locator('.impact-row').filter({ hasText: '/images' }).click()
   const cover = after.contentFrame().getByAltText('Case cover')

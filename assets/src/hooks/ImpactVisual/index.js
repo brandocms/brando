@@ -146,7 +146,11 @@ export default () => ({
       // A late image can insert a change before the one being inspected.
       const selected = this.selected?.after || this.selected?.before
       const { changes, findings } = compare(this.before, this.after)
-      this.index = changes.findIndex(change => (change.after || change.before) === selected)
+      const mode = this.el.dataset.mode
+      const single = mode === 'before' || mode === 'after'
+      this.index = changes.findIndex(change =>
+        (change.after || change.before) === selected && (!single || visible(change[mode]))
+      )
       this.selected = changes[this.index]
       this.sources(changes)
       this.changes = changes

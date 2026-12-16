@@ -56,7 +56,7 @@ function inspect(frame) {
   const width = doc.documentElement.clientWidth
   const entries = []
   for (const node of doc.body.querySelectorAll('*')) {
-    if (node.matches('style,script,option,title') || node.closest('svg')) continue
+    if (node.matches('style,script,option,title') || node.namespaceURI === 'http://www.w3.org/2000/svg') continue
     const semantic = node.matches(elements)
     const text = semantic ? node.getAttribute('alt') || node.textContent : directText(node)
     const name = text.trim().replace(/\s+/g, ' ')
