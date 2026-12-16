@@ -107,6 +107,68 @@ defmodule Brando.ImpactTest do
     refute html =~ "data-impact-source"
   end
 
+  test "a statically delivered form and the other blocks in its field keep their attribution" do
+    user = Brando.Factory.insert(:random_user, role: :superuser)
+
+    {:ok, _} =
+      Brando.Forms.create_form(
+        %{
+          "title" => "Contact",
+          "key" => "contact",
+          "language" => "en",
+          "status" => "published",
+          "fields" => [%{"key" => "email", "type" => "email", "label" => "Email"}]
+        },
+        user
+      )
+
+    {:ok, module} =
+      Brando.Content.create_module(
+        Brando.Factory.params_for(:module,
+          code: "{% form 'contact' %}",
+          name: "Form",
+          namespace: "all",
+          help_text: "Help"
+        ),
+        user
+      )
+
+    form = FrontendEditFixtures.text_block(module, user, Brando.Pages.Page.Blocks, "")
+    %{page: entry, intro: intro} = FrontendEditFixtures.page_with_blocks(user, extra_roots: [form])
+    {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+    file = Path.join(String.trim(identifier.url, "/"), "index.html")
+
+    put_test_env(:tenancy_mode, :multi)
+    on_exit(&Brando.Tenant.Cache.clear/0)
+
+    {:ok, site} =
+      Brando.Tenant.Registry.create_site(%{
+        name: "Contact",
+        key: "contact",
+        languages: ["en"],
+        default_language: "en",
+        status: :active,
+        delivery_mode: :static
+      })
+
+    env = tenant_environment!(site, "staging")
+    site = Brando.Tenant.Registry.get_site(site.id)
+    new = %{artifact(site, 2, :ready) | environment: env, environment_id: env.id}
+
+    Brando.Tenant.with_prefix(Brando.Tenant.prefix(site, env), fn ->
+      delivered = Brando.Forms.Delivery.finalize(entry.rendered_blocks)
+      assert delivered =~ "/__brando/forms/static/contact/staging/contact"
+      refute delivered =~ "$csrftoken"
+      write(new, file, page(delivered))
+      assert {:ok, %{pages: [row]}} = Impact.compare(site, nil, new)
+      assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, row, user)
+      assert Enum.any?(frame.sources, &(&1.uid == intro.uid))
+      assert Enum.any?(frame.sources, &(&1.uid == form.uid))
+      write(new, file, page(String.replace(delivered, "Hello from the intro", "Stale")))
+      assert {:ok, %{proposed: %{sources: []}}} = Visual.compare(site, nil, new, row, user)
+    end)
+  end
+
   test "block attribution and edit links follow separate read and update grants",
        %{site: site, new: new, old: old} = ctx do
     admin = Brando.Factory.insert(:random_user, role: :superuser)

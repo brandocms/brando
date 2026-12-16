@@ -10,6 +10,7 @@ defmodule Brando.Impact.Sources do
   alias Brando.Authorization.Boundary
   alias Brando.Content.BlockReferences
   alias Brando.Content.Identifier
+  alias Brando.Forms.Delivery
   alias Brando.FrontendEdit
   alias Brando.FrontendEdit.{Manifest, Targets}
   alias Brando.HTML.Tree
@@ -58,10 +59,10 @@ defmodule Brando.Impact.Sources do
 
   defp fields(schema, entry, body) do
     for %{name: name} <- schema.__blocks_fields__(),
-        stored = Map.get(entry, :"rendered_#{name}"),
+        stored = Delivery.finalize(Map.get(entry, :"rendered_#{name}")),
         is_binary(stored) and stored != "" and String.contains?(body, stored),
         into: "" do
-      FrontendEdit.rendered_html(entry, name) || ""
+      Delivery.finalize(FrontendEdit.rendered_html(entry, name)) || ""
     end
   end
 
