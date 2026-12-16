@@ -2566,9 +2566,11 @@ Your browser displays the retained HTML, styles, images and fonts, even
 after a preview link expires. This requires no browser service on the
 server. Each version is limited to 2 MiB of HTML and 8 MiB of referenced
 files, including stylesheets imported by other stylesheets. For responsive
-images, Brando selects variants for the three review widths. Repeated
-copies of embedded media have a separate 8 MiB limit. Images omitted to
-fit the review are excluded from broken-image warnings. Scripts, embedded
+images, Brando selects standard-resolution variants for the three review
+widths. For complex image sizes such as `calc()`, the browser chooses
+from the variants that fit within the limit. Repeated copies of embedded
+media have a separate 8 MiB limit. Images omitted to fit the review
+are excluded from broken-image warnings. Scripts, embedded
 pages and external resources are disabled. Check the build preview for
 interactive features and remotely hosted media.
 

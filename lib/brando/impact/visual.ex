@@ -9,6 +9,7 @@ defmodule Brando.Impact.Visual do
   alias Brando.Impact.Links
   alias Brando.Impact.Manifest
   alias Brando.Impact.Sources
+  alias Brando.Impact.Srcset
   alias Brando.SSG.BuildPath
 
   @budget 8 * 1024 * 1024
@@ -19,7 +20,6 @@ defmodule Brando.Impact.Visual do
   @style "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}html{scrollbar-width:none}"
   @blank "data:,"
   @omitted "data:,impact-omitted"
-  @standard_density ~r/\s1(?:\.0+)?x(?:\s|,|$)/
 
   def available?(%{before: before, proposed: proposed}), do: html?(before) and html?(proposed)
   defp html?(nil), do: true
@@ -84,7 +84,7 @@ defmodule Brando.Impact.Visual do
     do: style(lines, List.keytake(attrs, "media", 0) |> media(), context, left)
 
   defp element({tag, attrs, children}, context, left) when is_binary(tag) do
-    attrs = eager(tag, attrs)
+    attrs = tag |> eager(attrs) |> responsive()
 
     {attrs, left} =
       attrs
@@ -114,17 +114,20 @@ defmodule Brando.Impact.Visual do
   defp eager("picture", attrs), do: loaded(attrs, ["data-ll-srcset"], "data-ll-srcset-initialized")
   defp eager("source", attrs), do: promote(attrs)
 
-  defp eager("img", attrs) do
-    attrs = attrs |> promote() |> loaded(["data-ll-srcset-image", "data-ll-image"], "data-ll-loaded")
-    srcset = Tree.attr(attrs, "srcset") || ""
-    # Keep src for selectors, but avoid embedding a full-sized fallback
-    # the browser ignores with width descriptors or an explicit 1x.
-    if Regex.match?(~r/\s\d+w(?:\s|,|$)/, srcset) or Regex.match?(@standard_density, srcset),
-      do: List.keyreplace(attrs, "src", 0, {"src", @blank}),
-      else: attrs
-  end
+  defp eager("img", attrs), do: attrs |> promote() |> loaded(["data-ll-srcset-image", "data-ll-image"], "data-ll-loaded")
 
   defp eager(_, attrs), do: attrs
+
+  defp responsive(attrs) do
+    if srcset = Tree.attr(attrs, "srcset") do
+      {candidates, fallback?} = Srcset.select(srcset, Tree.attr(attrs, "sizes"))
+      attrs = List.keyreplace(attrs, "srcset", 0, {"srcset", candidates})
+      # Keep src for selectors without embedding a fallback the browser ignores.
+      if fallback?, do: attrs, else: List.keyreplace(attrs, "src", 0, {"src", @blank})
+    else
+      attrs
+    end
+  end
 
   defp loaded(attrs, markers, key) do
     if Enum.any?(markers, &List.keymember?(attrs, &1, 0)), do: List.keystore(attrs, key, 0, {key, ""}), else: attrs
@@ -145,14 +148,11 @@ defmodule Brando.Impact.Visual do
 
   defp attribute("style", value, context, left), do: css(value, context, left)
 
-  defp attribute("srcset", value, context, left) do
+  defp attribute("srcset", candidates, context, left) do
     {parts, left} =
-      value
-      |> Brando.SSG.PreviewRewrite.srcset_candidates()
-      |> variants()
-      |> Enum.map_reduce(left, fn {_, ref, descriptor}, remaining ->
+      Enum.map_reduce(candidates, left, fn {ref, descriptor}, remaining ->
         {url, remaining} = resource(ref, context, remaining)
-        {[url, String.trim_trailing(descriptor, ",")], remaining}
+        {[url, descriptor], remaining}
       end)
 
     {parts |> Enum.intersperse(", ") |> IO.iodata_to_binary(), left}
@@ -160,31 +160,6 @@ defmodule Brando.Impact.Visual do
 
   defp attribute(key, value, context, left) when key in ~w(src poster), do: resource(value, context, left)
   defp attribute(_, value, _, left), do: {value, left}
-
-  # Keep the 1x candidate for each review width. Density sets need only
-  # their standard resolution. Each picture source keeps its media query.
-  defp variants(candidates) do
-    widths =
-      for {_, _, descriptor} = candidate <- candidates,
-          {width, "w"} <- [Integer.parse(String.trim(descriptor))],
-          do: {width, candidate}
-
-    if widths == [] do
-      standard = Enum.find(candidates, List.first(candidates), &Regex.match?(@standard_density, elem(&1, 2)))
-      List.wrap(standard)
-    else
-      by_width(Enum.sort(widths))
-    end
-  end
-
-  defp by_width(sorted) do
-    largest = List.last(sorted)
-
-    for size <- [375, 768, 1440], uniq: true do
-      {_, candidate} = Enum.find(sorted, largest, fn {width, _} -> width >= size end)
-      candidate
-    end
-  end
 
   defp media(nil), do: []
   defp media({attribute, _}), do: [attribute]
@@ -218,9 +193,9 @@ defmodule Brando.Impact.Visual do
           {url, remaining} = resource(ref, context, remaining)
           {["url(\"", url, "\")"], remaining}
 
-        {:import, ref, media}, remaining ->
+        {:import, ref, conditions}, remaining ->
           {sheet, remaining} = stylesheet(context, ref, stack, remaining)
-          {if(media == "", do: sheet, else: ["@media ", media, "{", sheet, "}"]), remaining}
+          {CSS.wrap_import(sheet, conditions), remaining}
 
         part, remaining ->
           {part, remaining}

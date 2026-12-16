@@ -128,6 +128,18 @@ defmodule Brando.ImpactTest do
     end
   end
 
+  test "imports preserve layers and feature checks separately from media queries", %{site: site, new: new} do
+    write(new, "index.html", page("Hello", ~s|<style>@import "theme.css" layer(theme);</style>|))
+    write(new, "theme.css", ~s|@import url(grid.css) layer supports(display: grid) screen and (min-width: 600px);|)
+    write(new, "grid.css", "h1{color:red}")
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+
+    assert frame.html =~
+             "@layer theme{@layer{@supports (display: grid){@media screen and (min-width: 600px){h1{color:red}}}}}"
+
+    refute frame.limited
+  end
+
   test "an import cycle stops, remote imports stay out, and nested styles cannot close the style tag",
        %{site: site, old: old, new: new} = ctx do
     write(new, "index.html", page("Hello", ~s|<style>@import "css/main.css";</style>|))
@@ -225,6 +237,41 @@ defmodule Brando.ImpactTest do
       write(new, file, page(String.replace(delivered, "Hello from the intro", "Stale")))
       assert {:ok, %{proposed: %{sources: []}}} = Visual.compare(site, nil, new, row, user)
     end)
+  end
+
+  test "reusing a staging prefix cannot attribute the previous build to replacement content" do
+    user = Brando.Factory.insert(:random_user, role: :superuser)
+    %{page: entry} = FrontendEditFixtures.page_with_blocks(user)
+    {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+    file = Path.join(String.trim(identifier.url, "/"), "index.html")
+    put_test_env(:tenancy_mode, :multi)
+    on_exit(&Brando.Tenant.Cache.clear/0)
+
+    {:ok, site} =
+      Brando.Tenant.Registry.create_site(%{
+        name: "Reuse",
+        key: "reuse",
+        languages: ["en"],
+        default_language: "en",
+        status: :active,
+        delivery_mode: :static
+      })
+
+    env = tenant_environment!(site, "staging")
+    site = Brando.Tenant.Registry.get_site(site.id)
+    new = %{artifact(site, 2, :ready) | environment: env, environment_id: env.id}
+    write(new, file, page(entry.rendered_blocks))
+    assert {:ok, %{pages: [row]}} = Impact.compare(site, nil, new)
+
+    review = fn ->
+      Brando.Tenant.with_prefix(Brando.Tenant.prefix(site, env), fn -> Visual.compare(site, nil, new, row, user) end)
+    end
+
+    assert {:ok, %{proposed: %{sources: [_ | _]}}} = review.()
+    # Keep identical content in the schema, as after copying the same production site again.
+    assert {:ok, _} = Brando.Tenant.Registry.delete_environment(env)
+    assert {:ok, _} = Brando.Tenant.Registry.create_environment(site, %{name: env.name, key: env.key})
+    assert {:ok, %{proposed: %{sources: []}}} = review.()
   end
 
   test "block attribution and edit links follow separate read and update grants",
@@ -392,6 +439,49 @@ defmodule Brando.ImpactTest do
     assert frame.html =~ "data:image/png;base64," <> Base.encode64("tail")
     assert frame.html =~ "srcset=\"data:image/png;base64,"
     assert byte_size(frame.html) < 5 * 1024 * 1024
+  end
+
+  test "responsive variants use the image slot width, including on picture sources", %{site: site, new: new} do
+    variants = for width <- [200, 400, 800, 1600], do: "#{width}.png #{width}w"
+    candidates = Enum.join(variants, ", ")
+    write(new, "200.png", "small")
+    write(new, "400.png", "medium")
+
+    write(
+      new,
+      "index.html",
+      page("""
+      <picture>
+        <source sizes="200px" srcset="#{candidates}">
+        <img srcset="#{candidates}" sizes="(max-width: 600px) 50vw, 400px">
+      </picture>
+      """)
+    )
+
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+    small = "data:image/png;base64," <> Base.encode64("small") <> " 200w"
+    medium = "data:image/png;base64," <> Base.encode64("medium") <> " 400w"
+    assert frame.html =~ ~s|srcset="#{small}"|
+    assert frame.html =~ ~s|srcset="#{small}, #{medium}"|
+    refute frame.limited
+  end
+
+  test "responsive variants leave complex slot expressions for the browser" do
+    candidates = "small.png 200w, medium.png 400w, large.png 800w"
+
+    assert {[{"small.png", _}, {"medium.png", _}, {"large.png", _}], false} =
+             Impact.Srcset.select(candidates, "calc(100vw - 5rem)")
+
+    assert {[{"small.png", _}, {"medium.png", _}], false} =
+             Impact.Srcset.select(candidates, "(min-width: 48em) 25rem, 12.5em")
+  end
+
+  test "a candidate with no descriptor is standard resolution even after a 2x variant", %{site: site, new: new} do
+    write(new, "index.html", page(~s|<img src="/original.png" srcset="/big.png 2x, /small.png">|))
+    write(new, "small.png", "small")
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+    assert frame.html =~ "data:image/png;base64," <> Base.encode64("small")
+    refute frame.limited
   end
 
   test "a density srcset selects standard resolution regardless of source order", %{site: site, new: new} do

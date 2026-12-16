@@ -33,7 +33,9 @@ defmodule Brando.Impact.Sources do
   end
 
   defp current_environment?(site, %{environment: %{id: id, site_id: site_id} = env, environment_id: id}) do
+    # A replacement can reuse both the prefix and the original block UIDs.
     site_id == site.id and Tenant.current_prefix() == Tenant.prefix(site, env) and
+      match?(%{id: ^id}, Tenant.Registry.get_environment_by_key(site_id, env.key)) and
       Brando.Migration.Introspect.table_exists?("content_identifiers", repo: Repo.repo(), prefix: Tenant.current_prefix())
   end
 

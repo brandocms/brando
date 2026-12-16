@@ -314,9 +314,9 @@ defmodule E2E.MultiSiteHosts do
           {candidate, "Welcome to Brando!", "darkslategray"}
         ] do
       style = """
+      @import "links.css" layer(nav) supports(selector(a:any-link)) screen;
       body { margin:0; font: 24px/1.5 system-ui; color: #{colour}; background: linen }
       header { display:flex; justify-content:space-between; margin:0 7%; padding:32px 0; border-bottom:1px solid; }
-      header a[href]:any-link { padding-right: 10px; }
       article { min-height:1200px; padding:48px 7%; }
       h1 { margin:0 0 48px; font:normal 8vw/1.05 Georgia; letter-spacing:-.055em; }
       p { max-width:32em; }
@@ -336,7 +336,7 @@ defmodule E2E.MultiSiteHosts do
       <footer>
       #{if build == candidate, do: "<p>South</p><p>North</p>", else: "<p>North</p><p>South</p>"}
       <section><p>Opening hours</p></section>
-      <picture data-ll-srcset><source data-srcset="/mark.svg 1x"><img data-ll-srcset-image src="/placeholder.svg" data-src="/mark.svg" alt="Mark"></picture>
+      <picture data-ll-srcset><source data-srcset="/large-mark.svg 2x, /mark.svg"><img data-ll-srcset-image src="/placeholder.svg" data-src="/mark.svg" alt="Mark"></picture>
       </footer>
       <script>document.body.replaceChildren()</script></body></html>
       """
@@ -354,6 +354,8 @@ defmodule E2E.MultiSiteHosts do
            ~s(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"></svg>) <>
              if(build == candidate, do: :binary.copy(" ", 8 * 1024 * 1024), else: "")},
           {"design.css", style},
+          {"links.css", "header a[href]:any-link { padding-right: 10px; }"},
+          {"large-mark.svg", ~s(<svg xmlns="http://www.w3.org/2000/svg" width="48" height="16"></svg>)},
           {"mark.svg",
            ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8"></svg>)}
         ])
