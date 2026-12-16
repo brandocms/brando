@@ -54,6 +54,58 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     end
   end
 
+  test "review follows its own build, expands a page, then goes stale when another build goes live", c do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, candidate} = Oban.Testing.with_testing_mode(:manual, fn -> Builds.request_build(c.site, c.environment, []) end)
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{candidate.id}")
+    assert has_element?(view, "#impact-review", "Waiting for the build")
+    File.mkdir_p!(candidate.build_path)
+    File.write!(Path.join(candidate.build_path, "index.html"), "<h1>Home</h1>")
+    {:ok, _} = Builds.update(candidate, %{status: :ready})
+    assert render_async(view) =~ "First publication"
+    assert has_element?(view, "#impact-review [phx-click=deploy]")
+    view |> element("#impact-page-0 button") |> render_click()
+    assert render_async(view) =~ "Home"
+
+    {:ok, other} = Builds.request_build(c.site, c.environment, [])
+    {:ok, _} = Builds.update(other, %{status: :deployed})
+    assert has_element?(view, "#impact-review [role=alert]", "changed during this review")
+    refute has_element?(view, "#impact-review [phx-click=deploy]")
+  end
+
+  test "an admin of both sites cannot open a review for one while working in the other", c do
+    put_test_env(:ssg_builder, Builder)
+
+    {:ok, other} =
+      Registry.create_site(%{
+        name: "Other site",
+        key: "beta-#{System.unique_integer([:positive])}",
+        languages: ["en"],
+        default_language: "en",
+        status: :active,
+        delivery_mode: :static,
+        deploy_config: %{strategy: :local}
+      })
+
+    {:ok, env} = Registry.create_environment(other, %{name: "Production", key: "production", live: true})
+    {:ok, own} = Builds.request_build(c.site, c.environment)
+    {:ok, foreign} = Builds.request_build(Registry.get_site(other.id), env)
+    assert own.version == foreign.version
+    File.write!(Path.join(foreign.build_path, "index.html"), "<h1>Other site only</h1>")
+    conn = Plug.Conn.put_session(c.conn, "brando_site_key", c.site.key)
+    {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{foreign.id}")
+    assert has_element?(view, "#impact-review", c.site.name)
+    assert has_element?(view, "#impact-review [role=alert]", "Could not read")
+    refute has_element?(view, "#impact-pages")
+    refute has_element?(view, "#impact-review [phx-click=deploy]")
+  end
+
+  test "the review does not disclose an unknown build", c do
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/999999999")
+    assert has_element?(view, "#impact-review [role=alert]", "Could not read")
+    refute has_element?(view, "#impact-pages")
+  end
+
   test "queues and renders a static build from the selected environment", context do
     put_test_env(:ssg_builder, Builder)
     {:ok, view, html} = live(context.conn, "/admin/config/publishing")
@@ -736,6 +788,31 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
 
       # The save is refused where it writes, not only on the screen
       assert {:error, :forbidden} = Builds.update_deploy_config(site, %{retention_count: 3}, user)
+    end
+
+    test "a publishing reader may inspect page changes but cannot deploy the reviewed build", c do
+      ready = ready_build_for(c)
+      reader = member(c, [])
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{ready.id}")
+      render_async(view)
+      view |> element("#impact-page-0 button") |> render_click()
+      assert render_async(view) =~ "built"
+      refute has_element?(view, "#impact-review [phx-click=deploy]")
+      assert {:error, :forbidden} = Brando.SSG.Publishing.publish_review(c.site, ready.id, nil, reader)
+      assert Builds.get_build(ready.id).status == :ready
+    end
+
+    test "a publisher can deploy a reviewed rsync build without seeing the target", c do
+      Brando.SSGSSHFixtures.trust_hosts(c.site, ["example.test"])
+      Brando.SSGSSHFixtures.review_target(c.site, "deploy@example.test:/srv/www")
+      ready = ready_build_for(c)
+      conn = c.conn |> recycle() |> log_in_user(member(c, "brando.publishing.deploy"))
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{ready.id}")
+      refute render_async(view) =~ "deploy@example.test"
+      view |> element("#impact-review [phx-click=deploy]") |> render_click()
+      assert Builds.get_build(ready.id).status == :deployed
+      assert_received {:ran, "rsync", _args}
     end
 
     test "someone who may deploy but not configure deploys to a reviewed target", context do

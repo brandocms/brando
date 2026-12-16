@@ -52,8 +52,35 @@ defmodule BrandoAdmin.Nav do
   # HTML: both are code and config compiled into the release. The site is set
   # for this process by `Brando.Tenant.LiveView`, and switching site reloads
   # the page, which mounts the navigation again.
-  defp assign_brand(socket),
-    do: assign(socket, :brand, Brando.Site.Frontend.admin_brand() || Brando.config(:client_brand))
+  defp assign_brand(socket) do
+    brand = Brando.Site.Frontend.admin_brand() || Brando.config(:client_brand)
+    identity = if brand, do: %{}, else: brand_identity()
+    app_name = present_name(Brando.config(:app_name)) || "Brando CMS"
+
+    assign(socket,
+      brand: brand,
+      brand_logo: identity[:logo],
+      brand_name: if(socket.assigns.tenant_mode == :none, do: identity[:name] || app_name, else: app_name)
+    )
+  end
+
+  defp present_name(name) when is_binary(name), do: if(String.trim(name) != "", do: name)
+  defp present_name(_name), do: nil
+
+  defp header_name(:single, %{name: name}, _app), do: name
+  defp header_name(:multi, %{name: name}, name), do: "Brando CMS"
+  defp header_name(_mode, _site, name), do: name
+
+  defp header_detail(:multi, sites),
+    do: ngettext("%{count} site", "%{count} sites", length(sites))
+
+  # A working environment's domain and the admin host can both differ
+  # from the address readers visit. Leave the line empty until it is set.
+  defp header_detail(:single, [site]),
+    do: Enum.find_value(site.environments, fn env -> if env.live, do: env.domain end)
+
+  defp header_detail(:single, []), do: nil
+  defp header_detail(:none, _sites), do: Brando.endpoint().host()
 
   defp assign_menu_sections(%{assigns: %{current_user: user}} = socket) when not is_nil(user) do
     sections = BrandoAdmin.Menu.get_menu(user, socket.assigns[:current_site])
@@ -251,12 +278,15 @@ defmodule BrandoAdmin.Nav do
     not Brando.Authorization.enabled?() or AdminAuthorization.allowed?(:read, :publishing)
   end
 
-  defp publish_action(socket, fun) do
+  defp publish_action(socket, fun, review? \\ false) do
     %{current_site: site, current_environment: environment, current_user: user} = socket.assigns
     result = if site && environment, do: fun.(site, environment, user), else: {:error, :not_found}
     socket = assign_publish(socket, reload_panel: true)
 
     case result do
+      {:ok, %Build{id: id}} when review? ->
+        {:noreply, push_navigate(socket, to: "/admin/config/publishing/review/#{id}")}
+
       {:ok, _started} ->
         {:noreply, socket}
 
@@ -276,13 +306,13 @@ defmodule BrandoAdmin.Nav do
 
   defp publish_icon(%{state: :publishing}), do: "loader-circle"
   defp publish_icon(%{state: :failed}), do: "circle-alert"
-  defp publish_icon(%{state: :ready}), do: "eye"
+  defp publish_icon(%{state: :ready}), do: "layers"
   defp publish_icon(%{state: :changes}), do: "cloud-upload"
   defp publish_icon(%{state: :published}), do: "circle-check"
 
   defp publish_label(%{state: :publishing}), do: gettext("Publishing")
   defp publish_label(%{state: :failed}), do: gettext("Publishing failed")
-  defp publish_label(%{state: :ready}), do: gettext("Ready: publish this build")
+  defp publish_label(%{state: :ready, build: build}), do: gettext("Build %{version} is ready", version: build.version)
   defp publish_label(%{state: :changes}), do: gettext("Publish changes")
   defp publish_label(%{state: :published}), do: gettext("Published")
 
@@ -295,10 +325,16 @@ defmodule BrandoAdmin.Nav do
   defp publish_detail(%{state: :publishing}), do: gettext("Building")
   defp publish_detail(%{state: :failed, failed: :build}), do: gettext("The build failed")
   defp publish_detail(%{state: :failed, failed: :deploy}), do: gettext("The deploy failed")
-  defp publish_detail(%{state: :ready, build: build}), do: gettext("Build %{version}", version: build.version)
+  defp publish_detail(%{state: :ready, build: build}), do: gettext("Build %{version} ready", version: build.version)
   defp publish_detail(%{state: :changes, deployed: nil}), do: gettext("Not published yet")
   defp publish_detail(%{state: :changes}), do: gettext("Unpublished changes")
-  defp publish_detail(%{state: :published, deployed: deployed}), do: Events.when_label(deployed.deployed_at)
+  defp publish_detail(%{state: :published}), do: gettext("Published")
+
+  defp publish_action_label(%{state: :changes}), do: gettext("Publish")
+  defp publish_action_label(%{state: :ready}), do: gettext("Review")
+  defp publish_action_label(%{state: :failed}), do: gettext("Try again")
+  defp publish_action_label(%{state: :publishing}), do: gettext("Publishing")
+  defp publish_action_label(%{state: :published, deployed: deployed}), do: Events.when_label(deployed.deployed_at)
 
   defp publishing_path(%Build{id: id}), do: "/admin/config/publishing#ssg-build-#{id}"
 
@@ -321,9 +357,10 @@ defmodule BrandoAdmin.Nav do
         data-testid="publish-button"
       >
         <.icon name={publish_icon(@publish)} />
-        <span class="publish__copy">
-          <span class="publish__label">{publish_label(@publish)}</span>
-          <span class="publish__detail">{publish_detail(@publish)}</span>
+        <span class="publish__detail">{publish_detail(@publish)}</span>
+        <span class="publish__action">
+          {publish_action_label(@publish)}
+          <.icon :if={@publish.state in [:changes, :failed, :ready]} name="arrow-right" />
         </span>
       </button>
       <div
@@ -363,6 +400,9 @@ defmodule BrandoAdmin.Nav do
     <p class="publish-panel__note">{gettext("Changes to media and some settings are not listed.")}</p>
     <div class="publish-panel__actions">
       <button type="button" class="btn btn--primary" phx-click="publish">{gettext("Publish")}</button>
+      <button :if={@panel && @panel.read?} type="button" class="btn" phx-click="publish_review">
+        {gettext("Review changes")}
+      </button>
       <button :if={@panel && @panel.preview?} type="button" class="btn" phx-click="publish_preview">
         {gettext("Preview first")}
       </button>
@@ -382,6 +422,9 @@ defmodule BrandoAdmin.Nav do
         target="_blank"
         rel="noreferrer"
       ><.icon name="external-link" />{gettext("Open preview")}</a>
+      <.link :if={@panel && @panel.read?} class="btn" navigate={"/admin/config/publishing/review/#{@publish.build.id}"}>
+        {gettext("Review changes")}
+      </.link>
       <button type="button" class="btn btn--primary" phx-click="publish_build" phx-value-id={@publish.build.id}>
         {gettext("Publish this build")}
       </button>
@@ -441,13 +484,13 @@ defmodule BrandoAdmin.Nav do
   # the two never read alike in the closed control or the sheet.
   defp environment_badge(%{environment: %{live: true}} = assigns) do
     ~H"""
-    <span class="badge badge--success tenant-switcher__state">{gettext("Live")}</span>
+    <span class="badge badge--success tenant-switcher__state"><span class="badge-dot"></span>{gettext("Live")}</span>
     """
   end
 
   defp environment_badge(assigns) do
     ~H"""
-    <span class="badge badge--attention tenant-switcher__state">{gettext("Working")}</span>
+    <span class="badge badge--attention tenant-switcher__state"><span class="badge-dot"></span>{gettext("Working")}</span>
     """
   end
 
@@ -570,13 +613,13 @@ defmodule BrandoAdmin.Nav do
       >
         <section id="navigation">
           <div id="navigation-content">
-            <header class="navigation-header">
+            <header class={["navigation-header", @brand && "navigation-header--custom"]}>
               <div class="logo">
                 <%= cond do %>
                   <% @brand -> %>
                     {Phoenix.HTML.raw(@brand)}
-                  <% logo = identity_logo_url() -> %>
-                    <img src={logo} alt="" class="identity-logo" />
+                  <% @brand_logo -> %>
+                    <img src={@brand_logo} alt="" class="identity-logo" />
                   <% true -> %>
                     <svg
                       version="1.1"
@@ -602,79 +645,85 @@ defmodule BrandoAdmin.Nav do
                     </svg>
                 <% end %>
               </div>
-            </header>
-            <details
-              :if={@current_site && @current_environment}
-              id="tenant-switcher"
-              phx-hook="Brando.TenantSwitcher"
-              phx-mounted={JS.ignore_attributes(["open"])}
-              class={["tenant-switcher", !@current_environment.live && "working"]}
-            >
-              <summary>
-                <%!-- With several sites, the site being edited is the main line and its
-                      environment sits under it; with one, the environment is the main line. --%>
-                <span class="tenant-switcher__copy">
-                  <span :if={@tenant_mode != :multi} class="tenant-switcher__label">{gettext("Environment")}</span>
-                  <span :if={@tenant_mode == :multi} class="tenant-switcher__current" title={@current_site.name}>
-                    {@current_site.name}
-                  </span>
-                  <span class={["tenant-switcher__environment", @tenant_mode != :multi && "tenant-switcher__current"]}>
-                    <span class="tenant-switcher__name" title={@current_environment.name}>
-                      {@current_environment.name}
-                    </span>
-                    <.environment_badge environment={@current_environment} />
-                  </span>
-                </span>
-                <.icon name="chevron-down" />
-              </summary>
-
-              <div id="tenant-switcher-options" class="tenant-switcher__sheet">
-                <form action="/admin/environment" method="post">
-                  <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
-                  <input type="hidden" name="return_to" value={@current_url || "/admin"} />
-                  <input type="hidden" name="site_key" value={@current_site.key} />
-
-                  <span class="tenant-switcher__heading">{gettext("Environment")}</span>
-                  <div class="tenant-switcher__rows">
-                    <button
-                      :for={environment <- @tenant_environments}
-                      type="submit"
-                      name="environment_key"
-                      value={environment.key}
-                      aria-current={environment.id == @current_environment.id && "true"}
-                      class="tenant-switcher__option"
-                    >
-                      <span class="tenant-switcher__name" title={environment.name}>{environment.name}</span>
-                      <.environment_badge environment={environment} />
-                      <.icon :if={environment.id == @current_environment.id} name="check" />
-                    </button>
-                  </div>
-                </form>
-
-                <form :if={@tenant_mode == :multi} action="/admin/environment" method="post">
-                  <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
-                  <input type="hidden" name="return_to" value={@current_url || "/admin"} />
-
-                  <span class="tenant-switcher__heading">{gettext("Site")}</span>
-                  <%!-- No environment_key: the controller falls back to the site's live environment.
-                        Many sites scroll inside this list rather than pushing the navigation down. --%>
-                  <div class="tenant-switcher__rows tenant-switcher__rows--sites">
-                    <button
-                      :for={site <- @tenant_sites}
-                      type="submit"
-                      name="site_key"
-                      value={site.key}
-                      aria-current={site.id == @current_site.id && "true"}
-                      class="tenant-switcher__option"
-                    >
-                      <span class="tenant-switcher__name" title={site.name}>{site.name}</span>
-                      <.icon :if={site.id == @current_site.id} name="check" />
-                    </button>
-                  </div>
-                </form>
+              <div :if={!@brand} class="navigation-header__copy">
+                <span class="navigation-header__name">{header_name(@tenant_mode, @current_site, @brand_name)}</span>
+                <span class="navigation-header__detail">{header_detail(@tenant_mode, @tenant_sites)}</span>
               </div>
-            </details>
-            <.publish :if={@publish} publish={@publish} panel={@publish_panel} />
+            </header>
+            <div :if={@current_site && @current_environment} class={["nav-site", !@current_environment.live && "working"]}>
+              <details
+                id="tenant-switcher"
+                phx-hook="Brando.TenantSwitcher"
+                phx-mounted={JS.ignore_attributes(["open"])}
+                class="tenant-switcher"
+              >
+                <summary>
+                  <span class="tenant-switcher__globe"><.icon name="globe" /></span>
+                  <%!-- With several sites, the site being edited is the main line and its
+                      environment sits under it; with one, the environment is the main line. --%>
+                  <span class="tenant-switcher__copy">
+                    <span :if={@tenant_mode != :multi} class="tenant-switcher__label">{gettext("Environment")}</span>
+                    <span :if={@tenant_mode == :multi} class="tenant-switcher__current" title={@current_site.name}>
+                      {@current_site.name}
+                    </span>
+                    <span class={["tenant-switcher__environment", @tenant_mode != :multi && "tenant-switcher__current"]}>
+                      <span class="tenant-switcher__name" title={@current_environment.name}>
+                        {@current_environment.name}
+                      </span>
+                      <.environment_badge environment={@current_environment} />
+                    </span>
+                  </span>
+                  <.icon name="chevrons-up-down" />
+                </summary>
+
+                <div id="tenant-switcher-options" class="tenant-switcher__sheet">
+                  <form action="/admin/environment" method="post">
+                    <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+                    <input type="hidden" name="return_to" value={@current_url || "/admin"} />
+                    <input type="hidden" name="site_key" value={@current_site.key} />
+
+                    <span class="tenant-switcher__heading">{gettext("Environment")}</span>
+                    <div class="tenant-switcher__rows">
+                      <button
+                        :for={environment <- @tenant_environments}
+                        type="submit"
+                        name="environment_key"
+                        value={environment.key}
+                        aria-current={environment.id == @current_environment.id && "true"}
+                        class="tenant-switcher__option"
+                      >
+                        <span class="tenant-switcher__name" title={environment.name}>{environment.name}</span>
+                        <.environment_badge environment={environment} />
+                        <.icon :if={environment.id == @current_environment.id} name="check" />
+                      </button>
+                    </div>
+                  </form>
+
+                  <form :if={@tenant_mode == :multi} action="/admin/environment" method="post">
+                    <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+                    <input type="hidden" name="return_to" value={@current_url || "/admin"} />
+
+                    <span class="tenant-switcher__heading">{gettext("Site")}</span>
+                    <%!-- No environment_key: the controller falls back to the site's live environment.
+                        Many sites scroll inside this list rather than pushing the navigation down. --%>
+                    <div class="tenant-switcher__rows tenant-switcher__rows--sites">
+                      <button
+                        :for={site <- @tenant_sites}
+                        type="submit"
+                        name="site_key"
+                        value={site.key}
+                        aria-current={site.id == @current_site.id && "true"}
+                        class="tenant-switcher__option"
+                      >
+                        <span class="tenant-switcher__name" title={site.name}>{site.name}</span>
+                        <.icon :if={site.id == @current_site.id} name="check" />
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </details>
+              <.publish :if={@publish} publish={@publish} panel={@publish_panel} />
+            </div>
             <div :if={@current_user} id="current-user" class="current-user" tabindex="0" data-testid="current-user">
               <section class="button">
                 <div class="avatar">
@@ -812,16 +861,19 @@ defmodule BrandoAdmin.Nav do
 
   defp nav_group_id(item, group), do: "nav-group-#{item[:key] || Brando.Utils.slugify(item.name)}-#{group.key}"
 
-  # The site's own logo (Identity → Branding) in place of Brando's, once set.
-  defp identity_logo_url do
+  # Read the name and optional logo from the same default-language identity.
+  defp brand_identity do
     language = to_string(Brando.Languages.default_language())
 
     case Brando.Cache.Identity.get(language) do
-      %{logo: %Brando.Images.Image{} = logo} -> Brando.Utils.img_url(logo, :small, prefix: Brando.Utils.media_url())
-      _ -> nil
+      %{name: name, logo: %Brando.Images.Image{} = logo} ->
+        %{name: present_name(name), logo: Brando.Utils.img_url(logo, :small, prefix: Brando.Utils.media_url())}
+
+      identity ->
+        %{name: present_name(Map.get(identity, :name))}
     end
   rescue
-    _ -> nil
+    _ -> %{}
   end
 
   def handle_info({:user_update, user}, socket) do
@@ -878,6 +930,12 @@ defmodule BrandoAdmin.Nav do
   def handle_event("publish_panel", _params, socket), do: {:noreply, load_panel(socket)}
 
   def handle_event("publish", _params, socket), do: publish_action(socket, &Publishing.publish/3)
+
+  def handle_event("publish_review", _params, socket) do
+    if may_read_publishing?(),
+      do: publish_action(socket, &Publishing.publish(&1, &2, &3, deploy: false), true),
+      else: {:noreply, socket}
+  end
 
   def handle_event("publish_preview", _params, socket),
     do: publish_action(socket, &Publishing.publish(&1, &2, &3, deploy: false))

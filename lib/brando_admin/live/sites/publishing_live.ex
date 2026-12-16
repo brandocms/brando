@@ -342,6 +342,13 @@ defmodule BrandoAdmin.Sites.PublishingLive do
           <a :if={@preview_url} class="btn btn--sm" href={@preview_url} target="_blank" rel="noreferrer">
             {gettext("Preview")}
           </a>
+          <.link
+            :if={@build.status == :ready && is_nil(@build.pruned_at) && (@can_manage? || Brando.Authorization.enabled?())}
+            class="btn btn--sm"
+            navigate={"/admin/config/publishing/review/#{@build.id}"}
+          >
+            {gettext("Review changes")}
+          </.link>
           <button
             :if={@build.status == :ready && is_nil(@build.pruned_at)}
             type="button"

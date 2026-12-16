@@ -1,6 +1,8 @@
-/* The signed-in user: a plain row under the logo that opens to "Log out".
-   No outline; it takes the menu's hover tint, and keeps it while open. */
+/* The signed-in user and the actions that open below the name. */
 .current-user {
+  --account-avatar-size: 36px;
+  --account-action-size: var(--brando-text-lg);
+
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -33,14 +35,15 @@
 
   .avatar {
     flex: none;
-    width: 36px;
-    height: 36px;
+    width: var(--account-avatar-size);
+    height: var(--account-avatar-size);
 
     .image-content,
-    img {
+    img,
+    .img-placeholder :is(svg, [data-icon]) {
       display: block;
-      width: 36px;
-      height: 36px;
+      width: var(--account-avatar-size);
+      height: var(--account-avatar-size);
     }
 
     .user-initial {
@@ -51,12 +54,6 @@
       user-select: none;
       border-radius: 50%;
       object-fit: cover;
-    }
-
-    .img-placeholder :is(svg, [data-icon]) {
-      display: block;
-      width: 36px;
-      height: 36px;
     }
   }
 
@@ -104,10 +101,10 @@
     /* "Log out" is a button in a form (a DELETE), made to match the links. */
     ul li :is(a, button) {
       display: block;
-      /* In line with the name above: avatar + gap. */
-      padding: 6px 10px 6px 58px;
+      /* Align with the name after the 10px inset, avatar and 12px gap. */
+      padding: 6px 10px 6px calc(22px + var(--account-avatar-size));
       margin-inline: -10px;
-      font-size: var(--brando-text-lg);
+      font-size: var(--account-action-size);
       line-height: 20px;
       color: var(--brando-nav-ink);
       transition: background-color 200ms ease;
@@ -125,9 +122,70 @@
       border-radius: 0;
       background: none;
       font: inherit;
-      font-size: var(--brando-text-lg);
+      font-size: var(--account-action-size);
       text-align: left;
       cursor: pointer;
     }
+  }
+}
+
+/* Directly below the brand, the account sits in a compact card.
+   The inset and avatar together match the 44px logo above. */
+.navigation-header:not(.navigation-header--custom) + .current-user {
+  --account-avatar-size: 30px;
+  --account-action-size: var(--brando-text-md);
+
+  height: 48px;
+  margin-inline: 0;
+  padding: 7px 10px 7px 13px;
+  border: 1px solid var(--brando-line);
+  border-radius: var(--brando-radius-lg);
+  background-color: var(--brando-surface);
+  box-shadow: var(--brando-shadow-xs);
+
+  &:hover,
+  &.open {
+    background-color: var(--brando-surface-hover);
+  }
+
+  .avatar .user-initial {
+    color: var(--brando-accent);
+    background: var(--brando-success);
+  }
+
+  .avatar .user-initial,
+  .name {
+    font-size: var(--brando-text-md);
+    font-weight: 500;
+  }
+
+  .info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    line-height: 16px;
+  }
+
+  .role {
+    font-family: var(--brando-font-sans);
+    line-height: 14px;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &.open .name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dropdown-icon {
+    width: 10px;
+    margin-right: 0;
   }
 }

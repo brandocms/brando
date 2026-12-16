@@ -235,4 +235,61 @@ defmodule Brando.SSG.RedirectList do
   end
 
   defp unescape(_invalid, _acc), do: :error
+
+  # The first entry that matches the decoded path, in the request's language:
+  # read with the languages the build was made with, the site's current ones
+  # for a list that predates them, as `Brando.I18n.parse_path/2` reads it
+  @doc "The matching {exact?, status, target} for decoded path segments, or nil."
+  def lookup(build, segments, site) do
+    path = "/" <> Enum.join(segments, "/")
+    language = path_language(segments, build.languages || site_languages(site))
+    Enum.find_value(build.redirects, &match_entry(&1, path, language))
+  end
+
+  defp path_language([first | _rest], {codes, default}), do: if(first in codes, do: first, else: default)
+  defp path_language([], {_codes, default}), do: default
+
+  defp site_languages(site), do: {Brando.Languages.codes(site), to_string(Brando.Languages.default_language(site))}
+
+  defp match_entry(%{language: entry_language} = entry, path, language) when entry_language in [nil, language] do
+    case Redirects.target(path, entry.pattern, entry.target) do
+      nil -> nil
+      target -> {entry.exact, entry.status, target}
+    end
+  end
+
+  defp match_entry(_entry, _path, _language), do: nil
+
+  @doc "Compiles the rules and language settings stored with an artifact."
+  def compile(list), do: %{redirects: read_redirects(list), languages: redirect_languages(list)}
+
+  # Each entry's `pattern` compiled as the application compiles a rule
+  defp read_redirects(%{"redirects" => entries}) when is_list(entries), do: Enum.flat_map(entries, &redirect_entry/1)
+  defp read_redirects(_none), do: []
+
+  defp redirect_languages(%{"languages" => [_ | _] = codes, "default_language" => default}) when is_binary(default) do
+    if Enum.all?(codes, &is_binary/1), do: {codes, default}
+  end
+
+  defp redirect_languages(_none), do: nil
+
+  defp redirect_entry(%{"pattern" => pattern, "status" => status} = entry) when is_integer(status) do
+    case ValidSource.compile(pattern) do
+      {:ok, regex} ->
+        [
+          %{
+            pattern: regex,
+            target: entry["target"],
+            status: status,
+            exact: entry["exact"] == true,
+            language: entry["language"]
+          }
+        ]
+
+      :error ->
+        []
+    end
+  end
+
+  defp redirect_entry(_entry), do: []
 end

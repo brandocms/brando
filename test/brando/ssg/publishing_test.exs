@@ -342,9 +342,12 @@ defmodule Brando.SSG.PublishingTest do
         assert {:error, :stale} = Publishing.publish_build(c.site, c.production, id, c.user)
       end
 
+      assert {:error, :stale_review} = Publishing.publish_review(c.site, other_build.id, nil, c.user)
+
       # Pruned between opening the panel and pressing
       {:ok, _pruned} = Builds.update(ready, %{pruned_at: DateTime.utc_now()})
       File.rm_rf!(ready.build_path)
+      assert {:error, :stale_review} = Publishing.publish_review(c.site, ready.id, nil, c.user)
       assert {:error, :stale} = Publishing.publish_build(c.site, c.production, ready.id, c.user)
       assert Builds.get_build(ready.id).status == :ready
       assert Builds.get_build(other_build.id).status == :ready
@@ -402,6 +405,46 @@ defmodule Brando.SSG.PublishingTest do
       assert {:cancel, :superseded} = perform(SSGDeploy, job)
       assert %Build{status: :ready, deploy_failed_at: nil} = Builds.get_build(older.id)
       assert site(c).published_build == newer.version
+    end
+  end
+
+  describe "a reviewed deployment" do
+    test "deploys the reviewed artifact, even after new edits", c do
+      {:ok, build} = Publishing.publish(c.site, c.production, c.user, deploy: false)
+      mark_changed(c.production)
+      assert {:ok, _job} = Publishing.publish_review(c.site, build.id, nil, c.user)
+      assert site(c).published_build == build.version
+      assert state(c) == :changes
+    end
+
+    test "a second click and a first publication in the meantime both stop the deploy", c do
+      {:ok, ready} = Publishing.publish(c.site, c.production, c.user, deploy: false)
+
+      manual(fn ->
+        assert {:ok, _job} = Publishing.publish_review(c.site, ready.id, nil, c.user)
+        assert {:error, :stale_review} = Publishing.publish_review(c.site, ready.id, nil, c.user)
+      end)
+
+      [job] = jobs("Brando.Worker.SSGDeploy")
+      {:ok, newer} = Builds.request_build(c.site, c.production, creator_id: c.user.id)
+      {:ok, _} = Deploy.deploy(Builds.get_build(newer.id), creator_id: c.user.id)
+      assert {:cancel, :stale_review} = perform(SSGDeploy, job)
+      assert {:error, :stale_review} = Publishing.publish_review(c.site, ready.id, nil, c.user)
+      assert %Build{status: :ready, deploy_failed_at: nil} = Builds.get_build(ready.id)
+      assert site(c).published_build == newer.version
+    end
+
+    test "a rollback after queueing invalidates the comparison even though the reviewed build is newer", c do
+      {:ok, first} = Publishing.publish(c.site, c.production, c.user)
+      {:ok, second} = Publishing.publish(c.site, c.production, c.user)
+      {:ok, ready} = Publishing.publish(c.site, c.production, c.user, deploy: false)
+      assert {:error, :stale_review} = Publishing.publish_review(c.site, ready.id, first.id, c.user)
+
+      manual(fn -> assert {:ok, _job} = Publishing.publish_review(c.site, ready.id, second.id, c.user) end)
+      [job] = jobs("Brando.Worker.SSGDeploy")
+      {:ok, _} = Deploy.deploy(Builds.get_build(first.id), creator_id: c.user.id)
+      assert {:cancel, :stale_review} = perform(SSGDeploy, job)
+      assert site(c).published_build == first.version
     end
   end
 

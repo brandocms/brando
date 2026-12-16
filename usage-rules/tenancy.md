@@ -434,7 +434,8 @@ end
 its navigation while the site is selected, in place of
 `config :brando, :client_brand`. Like `client_brand` it is trusted, being code
 compiled into the release, so never build it from content. The login screen,
-where no site is selected yet, shows `client_brand`.
+where no site is selected yet, shows `client_brand`. Both overrides replace
+the entire default sidebar header, including the name and second line.
 
 `Brando.Site.Frontend.current/0` picks the module from the process's tenant
 prefix: the `{site_key, environment_key}` entry, then the site key's entry,

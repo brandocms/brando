@@ -355,7 +355,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Nav" => [
       read: ~w(publish_panel toggle toggle_nav),
-      write: ~w(publish publish_build publish_preview publish_retry)
+      write: ~w(publish publish_build publish_preview publish_retry publish_review)
     ],
     "BrandoAdmin.Pages.PageListLive" => [
       read: ~w(create_fragment create_subpage edit_fragment edit_subpage),
@@ -405,6 +405,10 @@ defmodule BrandoAdmin.Authorization.Events do
     "BrandoAdmin.Sites.NotificationsLive" => [
       read: ~w(replace_url validate),
       write: ~w(delete pause redeliver resume save send_test)
+    ],
+    "BrandoAdmin.Sites.ImpactLive" => [
+      read: ~w(review_tab review_page review_more),
+      write: ~w(deploy)
     ],
     "BrandoAdmin.Sites.PublishingLive" => [
       read: ~w(change_build refresh),

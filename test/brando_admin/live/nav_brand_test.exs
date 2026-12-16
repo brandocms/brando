@@ -77,6 +77,11 @@ defmodule BrandoAdmin.NavBrandTest do
   end
 
   defp nav_brand(conn, site_key, environment_key \\ "production") do
+    nav = isolated_nav(conn, site_key, environment_key)
+    nav |> element(".navigation-header .logo") |> render()
+  end
+
+  defp isolated_nav(conn, site_key, environment_key) do
     {:ok, nav, _html} =
       live_isolated(conn, BrandoAdmin.Nav,
         session: %{
@@ -87,7 +92,62 @@ defmodule BrandoAdmin.NavBrandTest do
         }
       )
 
-    nav |> element(".navigation-header .logo") |> render()
+    nav
+  end
+
+  test "a custom brand owns the header without the default name and count", %{conn: conn} do
+    nav = isolated_nav(conn, "brand-acme", "production")
+    assert has_element?(nav, ".navigation-header .client-brand")
+    refute has_element?(nav, ".navigation-header__copy")
+  end
+
+  test "the installation name and count stay separate from the selected site", %{conn: conn, acme: acme} do
+    put_test_env(:client_brand, nil)
+    put_test_env(:app_name, "Coppola")
+    nav = isolated_nav(conn, acme.key, "production")
+    assert has_element?(nav, ".navigation-header__name", "Coppola")
+    assert has_element?(nav, ".navigation-header__detail", "2 sites")
+    assert has_element?(nav, ".nav-site summary", acme.name)
+    refute has_element?(nav, ".navigation-header", acme.name)
+
+    put_test_env(:app_name, acme.name)
+    nav = isolated_nav(conn, acme.key, "production")
+    assert has_element?(nav, ".navigation-header__name", "Brando CMS")
+    refute has_element?(nav, ".navigation-header", acme.name)
+  end
+
+  test "a single registered site keeps its live domain while working in staging", %{conn: conn, acme: acme} do
+    put_test_env(:client_brand, nil)
+    put_test_env(:tenancy_mode, :single)
+    put_test_env(:site_key, acme.key)
+    nav = isolated_nav(conn, acme.key, "staging")
+    assert has_element?(nav, ".navigation-header__detail:empty")
+
+    live = Enum.find(Registry.get_site(acme.id).environments, & &1.live)
+    {:ok, _} = Registry.update_environment(live, %{domain: "acme.example.com"}, actor: :system)
+    Tenant.Cache.warm()
+    nav = isolated_nav(conn, acme.key, "staging")
+    assert has_element?(nav, ".navigation-header__name", acme.name)
+    assert has_element?(nav, ".navigation-header__detail", "acme.example.com")
+    assert has_element?(nav, ".nav-site.working summary", "staging")
+    refute has_element?(nav, ".nav-site summary", acme.name)
+  end
+
+  test "without tenancy the identity names the site, with the app name as fallback", %{conn: conn} do
+    put_test_env(:client_brand, nil)
+    put_test_env(:tenancy_mode, :none)
+    put_test_env(:app_name, "Fallback")
+    cached = Brando.Cache.get(:identity)
+    on_exit(fn -> Brando.Cache.put(:identity, cached, :infinite) end)
+    language = to_string(Brando.Languages.default_language())
+
+    for {name, expected} <- [{"My site", "My site"}, {"", "Fallback"}] do
+      Brando.Cache.put(:identity, %{language => %{name: name}}, :infinite)
+      nav = isolated_nav(conn, nil, nil)
+      assert has_element?(nav, ".navigation-header__name", expected)
+      assert has_element?(nav, ".navigation-header__detail", Brando.endpoint().host())
+      refute has_element?(nav, ".nav-site")
+    end
   end
 
   defp login_screen do

@@ -307,3 +307,75 @@
     .publishing-notice { flex-direction: column; align-items: flex-start; }
   }
 }
+
+.impact-review {
+  .publishing-heading-actions, .publishing-card-head { flex-wrap: wrap; }
+  .publishing-card-head .dim, .impact-row small {
+    color: var(--brando-muted);
+    font-size: var(--brando-text-sm);
+  }
+
+  .pill-tabs, .publishing-card > .btn { align-self: flex-start; }
+  .impact-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .impact-list {
+    border-top: 1px solid var(--brando-line);
+    > * { border-bottom: 1px solid var(--brando-line); }
+  }
+
+  .impact-row, summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 4px;
+    width: 100%;
+    color: inherit;
+    background: none;
+    border: 0;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    &:hover { background: var(--brando-surface-shaded); }
+    > code { flex: 1; min-width: 0; background: none; padding: 0; }
+    .badge { flex: none; }
+  }
+
+  summary > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-top: 1.5px solid currentColor;
+    border-right: 1.5px solid currentColor;
+    transform: rotate(45deg);
+    margin: 0 4px;
+  }
+
+  details[open] summary::before { transform: rotate(135deg); }
+  details ul { list-style: none; margin: 0 0 12px 30px; max-height: 220px; overflow: auto; }
+  .impact-row [data-icon] { width: 16px; height: 16px; flex: none; }
+  .impact-row[aria-expanded="true"] [data-icon] { transform: rotate(90deg); }
+  .impact-list code { font: var(--brando-text-sm)/1.5 var(--brando-font-mono); overflow-wrap: anywhere; }
+  summary code { margin-left: 6px; color: var(--brando-muted); }
+  .impact-previews {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    color: var(--brando-muted);
+    font-size: var(--brando-text-sm);
+    a { display: inline-flex; align-items: center; gap: 4px; }
+    [data-icon] { width: 14px; height: 14px; }
+  }
+
+  .impact-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 0 0 16px; }
+
+  @media (max-width: 600px) {
+    .publishing-heading-actions { width: 100%; }
+    .pill-tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+    .pill-tabs > button { padding-inline: 6px; }
+    .impact-row { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; }
+    .impact-row small { grid-column: 2 / -1; grid-row: 2; }
+  }
+}

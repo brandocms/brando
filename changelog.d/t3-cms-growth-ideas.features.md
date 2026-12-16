@@ -1,0 +1,1 @@
+- On a static site, **Review changes** compares a ready build with the site's live version, checks links, redirects, files and page metadata, and lets a publisher deploy the reviewed build while the same version is still live.

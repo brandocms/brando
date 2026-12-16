@@ -72,12 +72,11 @@ defmodule Brando.SSG.LocalDelivery do
   alias Brando.Assets.SiteAssets
   alias Brando.Plug.IndexNow
   alias Brando.Plug.SiteAssets, as: SiteAssetsPlug
-  alias Brando.Sites.Redirect.ValidSource
-  alias Brando.Sites.Redirects
   alias Brando.Sites.Site
   alias Brando.SSG.BuildPath
   alias Brando.SSG.Builds
   alias Brando.SSG.Context
+  alias Brando.SSG.RedirectList
   alias Brando.Tenant.Cache
   alias Brando.Tenant.Frontend
 
@@ -228,7 +227,8 @@ defmodule Brando.SSG.LocalDelivery do
 
   defp mcp_paths, do: if(Brando.MCP.mounted?(), do: @mcp_paths, else: [])
 
-  defp dynamic_path?(%Plug.Conn{path_info: path_info} = conn) do
+  @doc false
+  def dynamic_path?(%Plug.Conn{path_info: path_info} = conn) do
     below = [media_path() | @routes_below]
 
     Enum.any?(dynamic_paths(conn), fn prefix ->
@@ -258,7 +258,7 @@ defmodule Brando.SSG.LocalDelivery do
   defp answer_from(conn, site, build, missing, gone) do
     file = requested_file(conn, build)
 
-    case redirect(conn, site, build) do
+    case RedirectList.lookup(build, Enum.map(conn.path_info, &URI.decode/1), site) do
       {true, status, target} -> conn |> send_redirect(status, target) |> halt()
       {false, _status, _target} when is_binary(file) -> send_build_file(conn, build, file, gone)
       {false, status, target} -> conn |> send_redirect(status, target) |> halt()
@@ -351,30 +351,6 @@ defmodule Brando.SSG.LocalDelivery do
   end
 
   # -- Redirects ----------------------------------------------------------------
-
-  # The first entry that matches the decoded path, in the request's language:
-  # read with the languages the build was made with, the site's current ones
-  # for a list that predates them, as `Brando.I18n.parse_path/2` reads it
-  defp redirect(conn, site, build) do
-    segments = Enum.map(conn.path_info, &URI.decode/1)
-    path = "/" <> Enum.join(segments, "/")
-    language = path_language(segments, build.languages || site_languages(site))
-    Enum.find_value(build.redirects, &match_entry(&1, path, language))
-  end
-
-  defp path_language([first | _rest], {codes, default}), do: if(first in codes, do: first, else: default)
-  defp path_language([], {_codes, default}), do: default
-
-  defp site_languages(site), do: {Brando.Languages.codes(site), to_string(Brando.Languages.default_language(site))}
-
-  defp match_entry(%{language: entry_language} = entry, path, language) when entry_language in [nil, language] do
-    case Redirects.target(path, entry.pattern, entry.target) do
-      nil -> nil
-      target -> {entry.exact, entry.status, target}
-    end
-  end
-
-  defp match_entry(_entry, _path, _language), do: nil
 
   defp send_redirect(conn, 410, _target) do
     conn
@@ -603,7 +579,7 @@ defmodule Brando.SSG.LocalDelivery do
     root = Path.join(Builds.build_root(site), version)
 
     if Regex.match?(~r/\Av[0-9]+\z/, version) and BuildPath.managed?(root, site) and dir?(root) do
-      redirect_list = read_json(root, @redirect_list)
+      rules = RedirectList.compile(read_json(root, @redirect_list))
 
       files =
         root
@@ -618,8 +594,8 @@ defmodule Brando.SSG.LocalDelivery do
         root: root,
         files: Map.delete(files, @redirect_list),
         immutable: immutable_files(manifest, files),
-        redirects: read_redirects(redirect_list),
-        languages: redirect_languages(redirect_list)
+        redirects: rules.redirects,
+        languages: rules.languages
       }
 
       :persistent_term.put({__MODULE__, site_id}, build)
@@ -720,36 +696,6 @@ defmodule Brando.SSG.LocalDelivery do
     |> Enum.filter(&Map.has_key?(files, &1))
     |> MapSet.new()
   end
-
-  # Each entry's `pattern` compiled as the application compiles a rule
-  defp read_redirects(%{"redirects" => entries}) when is_list(entries), do: Enum.flat_map(entries, &redirect_entry/1)
-  defp read_redirects(_none), do: []
-
-  defp redirect_languages(%{"languages" => [_ | _] = codes, "default_language" => default}) when is_binary(default) do
-    if Enum.all?(codes, &is_binary/1), do: {codes, default}
-  end
-
-  defp redirect_languages(_none), do: nil
-
-  defp redirect_entry(%{"pattern" => pattern, "status" => status} = entry) when is_integer(status) do
-    case ValidSource.compile(pattern) do
-      {:ok, regex} ->
-        [
-          %{
-            pattern: regex,
-            target: entry["target"],
-            status: status,
-            exact: entry["exact"] == true,
-            language: entry["language"]
-          }
-        ]
-
-      :error ->
-        []
-    end
-  end
-
-  defp redirect_entry(_entry), do: []
 
   defp read_json(root, name) do
     path = Path.join(root, name)

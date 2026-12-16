@@ -80,6 +80,9 @@ defmodule Brando.Worker.SSGDeploy do
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(30)
 
+  defp run("deploy", build, %{"expected_deployed_id" => id} = args),
+    do: Deploy.deploy(build, creator_id: args["creator_id"], expected_deployed_id: id)
+
   defp run("deploy", build, args),
     do: Deploy.deploy(build, creator_id: args["creator_id"], unless_superseded: args["unless_superseded"] == true)
 
@@ -90,7 +93,7 @@ defmodule Brando.Worker.SSGDeploy do
 
   # None is a failure: the site online, or the publication, is newer than this build
   defp given_up({:cancel, reason} = result, _build, _job)
-       when reason in [:build_no_longer_deployed, :superseded, :markdown_publication_superseded],
+       when reason in [:build_no_longer_deployed, :superseded, :stale_review, :markdown_publication_superseded],
        do: result
 
   defp given_up({:cancel, _reason} = result, build, _job), do: deploy_failed(result, build)
@@ -119,6 +122,11 @@ defmodule Brando.Worker.SSGDeploy do
   defp outcome({:error, :superseded}, build, _job) do
     Builds.append_log(build, "Deployment skipped: a build that started later was deployed meanwhile, and stays live.")
     {:cancel, :superseded}
+  end
+
+  defp outcome({:error, :stale_review}, build, _job) do
+    Builds.append_log(build, "Deployment skipped: the reviewed builds changed. Review the changes again.")
+    {:cancel, :stale_review}
   end
 
   # The publication queued a newer build, or its source changed: this build

@@ -47,6 +47,35 @@ test('the menu opens as a drawer on an entry form and closes on Escape, its back
   await expect(dashboard).toBeHidden()
 })
 
+test('the account role sits below the full name in the compact card', async ({ page }) => {
+  await page.goto('/admin')
+  await syncLV(page)
+  await page.getByRole('button', { name: 'Meny', exact: true }).click()
+  const account = page.getByTestId('current-user')
+  // The drawer can still be sliding in when its contents first become visible.
+  await expect(page.locator('#navigation')).toHaveCSS('transform', 'none')
+  await page.evaluate(() => document.fonts.ready)
+  const name = account.locator('.name')
+  const role = account.locator('.role')
+  await expect(name).toBeVisible()
+  await expect(role).toBeVisible()
+  expect(await name.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  const nameBox = await name.boundingBox()
+  const roleBox = await role.boundingBox()
+  const card = await account.boundingBox()
+  const heading = await page.locator('.navigation-header__name').boundingBox()
+  expect(card.height).toBe(48)
+  expect(nameBox.x).toBeCloseTo(heading.x, 0)
+  expect(roleBox.x).toBeCloseTo(nameBox.x, 0)
+  expect(roleBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height)
+  expect(roleBox.y + roleBox.height).toBeLessThanOrEqual(card.y + card.height)
+
+  await account.click()
+  await expect(account.getByRole('link', { name: 'Sikkerhet' })).toBeVisible()
+  await expect(account.getByRole('button', { name: 'Logg ut' })).toBeVisible()
+  expect(await account.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
 test('a closed drawer cannot be tabbed into, and focus moves into it and back', async ({ page }) => {
   // Configuration holds the current page, so the hook opens its section and
   // shows its rows inline: closed, the drawer must still keep them out of reach.

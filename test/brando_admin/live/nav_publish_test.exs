@@ -235,7 +235,9 @@ defmodule BrandoAdmin.NavPublishTest do
     test "ready after Preview first, and Publish this build deploys that build", c do
       nav = nav(c) |> open_panel()
       nav |> element("#publish-panel button[phx-click=publish_preview]") |> render_click()
-      assert has_element?(nav, "#publish.publish--ready")
+      assert has_element?(nav, ".nav-site #tenant-switcher + #publish.publish--ready")
+      assert has_element?(nav, "#publish .publish__action", "Review")
+      assert has_element?(nav, "#publish .publish__detail", "Build v1 ready")
 
       [build] = Builds.list_builds(c.site)
       nav |> open_panel()
