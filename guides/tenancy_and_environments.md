@@ -2568,8 +2568,9 @@ server. Photos such as JPEG, PNG, WebP and AVIF load directly from the
 saved build through the admin. They have no combined size limit. The
 browser requests the responsive variant it needs for the selected width.
 A large gallery can still take time to download. Each image link works
-for one hour for the reviewer in that site while they have publishing
-access. Close and reopen the page comparison to refresh the links.
+for one hour while you have publishing access to the reviewed site.
+In Multi, you can switch sites in another tab without interrupting image
+loads here. Close and reopen the page comparison to refresh the links.
 
 Each version allows 2 MiB of HTML and 8 MiB of inline resources, including
 stylesheets, fonts and SVGs. Repeated copies of embedded media have a
@@ -2583,11 +2584,13 @@ Select a block to locate it, or use **Edit block** to open it in a new
 tab. The link works only in the original site and environment while you
 have access. A block inside a shared fragment opens the fragment. Expand
 the first occurrence of a shared module or fragment to see how many
-readable pages use it now, including through nested fragments. The list
-shows up to eight other paths, with changed pages first. When there are
-more, **View all** opens a drawer with the complete list, including the
-current page. Search by path or browse 20 pages at a time. Choose **Review
-changes** beside a changed path to open its comparison.
+readable pages use it, including through nested fragments. The count and
+up to eight other paths reflect what you could read when the comparison
+loaded. Changed pages come first. When there are more, **View all** opens
+a drawer with the complete list, including the current page. Brando
+rechecks access when you open the drawer, search by path or move between
+pages of 20 results. Choose **Review changes** beside a changed path to
+open its comparison.
 
 Brando only shows a match when the page has a unique identifier, the
 current environment produced the build and the saved block output still

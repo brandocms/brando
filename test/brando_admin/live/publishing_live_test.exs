@@ -1017,27 +1017,26 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       prefix = Brando.Tenant.prefix(c.site, c.environment)
       {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
       tenant_tables!(prefix)
-      reader = member(c, ~w(brando.pages.read authorization.policy_articles.read))
+      reader = member(c, ~w(authorization.policy_articles.read))
 
       drafts =
         Brando.Tenant.with_prefix(prefix, fn ->
           module = FrontendEditFixtures.text_module(c.current_user)
-          page = Factory.build(:page, creator: c.current_user, uri: "index") |> Brando.Repo.insert!()
-          block = FrontendEditFixtures.text_block(module, c.current_user, Page.Blocks, "Body")
-          FrontendEditFixtures.attach(Page.Blocks, page, [block])
-          {:ok, page} = Brando.Content.Blocks.render_entry(Page, page.id)
-          {:ok, id} = Brando.Content.create_identifier(Page, page)
-          path = Path.join([build.build_path, String.trim(id.url, "/"), "index.html"])
-          File.mkdir_p!(Path.dirname(path))
-          File.write!(path, page.rendered_blocks)
 
-          for n <- 101..124, into: %{} do
-            article = Brando.Repo.insert!(%Article{creator_id: reader.id, status: :draft, title: "Draft #{n}"})
-            block = FrontendEditFixtures.text_block(module, reader, Article.Blocks, "Draft")
-            FrontendEditFixtures.attach(Article.Blocks, article, [block])
-            Brando.Repo.insert!(%Identifier{schema: Article, entry_id: article.id, url: "/draft-#{n}"})
-            {n, article}
-          end
+          drafts =
+            for n <- 100..124, into: %{} do
+              article = Brando.Repo.insert!(%Article{creator_id: reader.id, status: :draft, title: "Draft #{n}"})
+              block = FrontendEditFixtures.text_block(module, reader, Article.Blocks, "Draft")
+              FrontendEditFixtures.attach(Article.Blocks, article, [block])
+              Brando.Repo.insert!(%Identifier{schema: Article, entry_id: article.id, url: "/draft-#{n}"})
+              {n, article}
+            end
+
+          {:ok, source} = Brando.Content.Blocks.render_entry(Article, drafts[100].id)
+          path = Path.join([build.build_path, "draft-100", "index.html"])
+          File.mkdir_p!(Path.dirname(path))
+          File.write!(path, source.rendered_blocks)
+          drafts
         end)
 
       {:ok, build} = Builds.update(build, %{status: :ready})
@@ -1070,6 +1069,14 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       refute has_element?(view, "#impact-usage li", "/draft-114")
       assert has_element?(view, "#impact-usage li", "/draft-115")
       refute has_element?(view, "#impact-usage li", "/draft-101")
+
+      # Losing the source itself should remove the open drawer and its trigger.
+      transfer.(100)
+      send(view.pid, {:ssg_content_changed, c.environment.id})
+      render_async(view)
+      assert has_element?(view, "iframe")
+      refute has_element?(view, ".visual-block")
+      refute has_element?(view, "#impact-usage li")
     end
 
     test "revoking page access removes open block links and usage while the review stays available", c do

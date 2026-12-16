@@ -257,8 +257,17 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   defp update_usage(socket, params) do
     %{report: report, selected: selected, usage: usage, visual: visual} = socket.assigns
     %{site: site, candidate: candidate, current_user: user} = socket.assigns
-    fetch = &Sources.refresh(visual.proposed.sources, &1, site, candidate, user)
-    assign(socket, usage: ImpactVisual.usage(usage, params, fetch, report.pages, selected))
+    sources = visual.proposed.sources
+    fetch = &Sources.refresh(sources, &1, site, candidate, user)
+    next = ImpactVisual.usage(usage, params, fetch, report.pages, selected)
+    uid = params["uid"] || (usage && usage.uid)
+
+    # Losing a known source also invalidates its links in the ignored viewer.
+    if is_nil(next) and params["close"] != true and Enum.any?(sources, &(&1.uid == uid)) do
+      refresh_visual(socket)
+    else
+      assign(socket, usage: next)
+    end
   end
 
   defp open_comparison(socket, row) do
