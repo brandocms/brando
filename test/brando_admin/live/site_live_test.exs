@@ -1163,12 +1163,14 @@ defmodule BrandoAdmin.Sites.SiteLiveTest do
         )
 
       assert has_element?(nav, switcher_option(other))
+      assert has_element?(nav, ".navigation-header__detail", "2 sites")
 
       :ok = Access.revoke(editor, other)
       refreshed(nav, fn -> {:ok, _} = Registry.update_site(other, %{name: "Renamed Site"}) end)
 
       refute has_element?(nav, switcher_option(other))
       assert has_element?(nav, switcher_option(site))
+      assert has_element?(nav, ".navigation-header__detail", "1 site")
     end
   end
 

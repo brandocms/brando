@@ -52,7 +52,10 @@ defmodule Brando.SSG.PreviewRewrite do
   defp rewrite_srcset(srcset, prefix, site_bases) do
     srcset
     |> decode_attribute()
-    |> srcset_candidates(prefix, site_bases, [])
+    |> srcset_candidates([])
+    |> Enum.map_join(fn {separator, url, descriptors} ->
+      separator <> rewrite_candidate(url, prefix, site_bases) <> descriptors
+    end)
     |> Phoenix.HTML.html_escape()
     |> Phoenix.HTML.safe_to_string()
   end
@@ -66,9 +69,19 @@ defmodule Brando.SSG.PreviewRewrite do
     end
   end
 
-  defp srcset_candidates("", _prefix, _site_bases, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  @doc "The candidate URLs of a decoded srcset attribute, including any data URLs."
+  def srcset_urls(srcset) do
+    for {_, url, _} <- srcset_candidates(srcset, []), url != "", do: url
+  end
 
-  defp srcset_candidates(srcset, prefix, site_bases, acc) do
+  @doc "URLs in CSS url() references, as recognized by css/3."
+  def css_urls(css) do
+    for [_, url] <- Regex.scan(@css_url, css, capture: :all_but_first), do: url
+  end
+
+  defp srcset_candidates("", acc), do: Enum.reverse(acc)
+
+  defp srcset_candidates(srcset, acc) do
     [separator, rest] = Regex.run(~r/\A([\s,]*)(.*)\z/s, srcset, capture: :all_but_first)
     [url, rest] = Regex.run(~r/\A(\S*)(.*)\z/s, rest, capture: :all_but_first)
     [url, trailing_commas] = Regex.run(~r/\A(.*?)(,*)\z/s, url, capture: :all_but_first)
@@ -78,8 +91,7 @@ defmodule Brando.SSG.PreviewRewrite do
         do: ~r/\A([^,]*)(.*)\z/s |> Regex.run(rest, capture: :all_but_first) |> List.to_tuple(),
         else: {trailing_commas, rest}
 
-    acc = [descriptors, rewrite_candidate(url, prefix, site_bases), separator | acc]
-    srcset_candidates(rest, prefix, site_bases, acc)
+    srcset_candidates(rest, [{separator, url, descriptors} | acc])
   end
 
   defp rewrite_candidate("data:" <> _ = url, _prefix, _site_bases), do: url

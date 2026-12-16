@@ -41,6 +41,7 @@ defmodule BrandoAdmin.Authorization do
   @views %{
     "Elixir.BrandoAdmin.Sites.SiteLive" => {:read, :sites},
     "Elixir.BrandoAdmin.Sites.EnvironmentLive" => {:read, :environments},
+    "Elixir.BrandoAdmin.Sites.ImpactLive" => {:read, :publishing},
     "Elixir.BrandoAdmin.Sites.PublishingLive" => {:read, :publishing},
     "Elixir.BrandoAdmin.Sites.DeliverySetupLive" => {:configure, :publishing},
     "Elixir.BrandoAdmin.Sites.AssetLive" => {:read, :frontend_assets},
@@ -406,7 +407,7 @@ defmodule BrandoAdmin.Authorization do
   defp event_action(:publishing, event) do
     case event do
       # Switching the build form between now and a set time stores nothing
-      "change_build" -> :read
+      event when event in ~w(change_build review_tab review_page review_more) -> :read
       "request_build" -> :build
       "schedule_build" -> :schedule
       event when event in ["deploy", "rollback"] -> :deploy

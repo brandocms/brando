@@ -821,6 +821,17 @@ archive, and prune old archives. Editors can inspect the same state without
 lifecycle mutation controls. In multi-site mode the sidebar contains only sites
 assigned to the current user; global superusers see every active site.
 
+The default sidebar header identifies the installation in multi-site mode.
+It shows the configured `:app_name` and a count of the sites the user can
+enter. The switcher below it names the selected site and environment. If
+the installation name is missing or repeats the selected site, the header
+uses **Brando CMS**.
+
+With one registered site, the header shows the site's name and the live
+domain when set, even when editing a working environment. The switcher
+selects the environment. Without tenancy, the header uses the default-language
+identity's name (falling back to `:app_name`) and the endpoint's host.
+
 Which site answers on a host is the installation's decision, so only a superuser
 (the Superuser group with group authorization) changes an environment's domain,
 on that screen or through `Brando.Tenant.Registry`, whose `create_environment/3`
@@ -1220,7 +1231,8 @@ end
 its navigation while the site is selected, in place of
 `config :brando, :client_brand`. Like `client_brand` it is trusted, being code
 compiled into the release, so never build it from content. The login screen,
-where no site is selected yet, shows `client_brand`.
+where no site is selected yet, shows `client_brand`. Both overrides replace
+the entire default sidebar header, including the name and second line.
 
 `Brando.Site.Frontend.current/0` picks the module from the process's tenant
 prefix: the `{site_key, environment_key}` entry, then the site key's entry,
@@ -2456,7 +2468,7 @@ The screen has three parts:
   build waiting for its set time), **Building**, **Ready**, **Live**,
   **Failed** and **Earlier** (a build deployed before the live one), with
   **Files removed** once retention has deleted a build's files. The row's
-  actions are **Preview**, **Deploy** on a ready build (the main action on
+  actions are **Preview**, **Review changes** and **Deploy** on a ready build (the main action on
   the newest one), **Roll back** on an earlier one, **Failed pages**, and
   **Log** for those who may configure.
 
@@ -2475,25 +2487,77 @@ and its paths. A deploy, or a build that deploys itself, to a target that
 waits for a key, a host key or a review is refused at once and says that
 someone who may configure publishing has to set it up.
 
+### Review a static build before publishing
+
+Choose **Review changes** in the Publish panel to build the selected
+environment without deploying it, even on a site with automatic deployment.
+For a build that is already ready, choose **Review changes** in the panel or
+on its row in **Publishing**. The review works without a preview host.
+Direct **Publish** and **Deploy** remain available.
+
+Brando compares the ready build with the build currently deployed for the
+selected site. The two builds can come from different environments of that
+site. On first publication every page counts as added. For a central admin,
+each site's versions, domains, files and redirect rules stay separate.
+
+- **Publishing checks** groups each problem by its kind and resolved destination.
+  Relative links use the page's base URL or the stylesheet's own directory.
+  Expand a problem to see the affected paths. **Introduced** shows new
+  problems, **Existing** those present in both builds, **Resolved** those
+  that went away and **Unverified** the destinations the files could not
+  establish, including routes the application handles at runtime.
+- **Page changes** lists added, modified and removed paths. Expand a path
+  to compare text, metadata, links, referenced files and HTML structure.
+  You can open each build's preview from that row while its link is valid.
+  Brando checks file contents as well as URLs, so replacing a shared image
+  at the same address can change several pages. The list includes changes
+  to the site's `404.html` and `robots.txt` without applying page SEO checks
+  to those files.
+- **Redirects** shows changes to the saved redirect rules, languages and
+  default language.
+
+The checks include broken internal links on otherwise unchanged pages,
+missing files, redirect loops, removed pages without a redirect, empty page
+text, missing or broken canonical links, noindex directives, lost or broken
+language alternatives, missing image alt attributes, repeated main headings
+and skipped heading levels. An empty alt attribute is valid for a decorative
+image. Brando follows the saved redirect rules for concrete paths, including
+the language of each path. The review makes no network requests. It cannot
+check external sites, run JavaScript, judge the layout or verify how a remote
+host applies the redirects.
+
+Brando reads the retained files when you open the review. Leaving the
+screen stops the scan. If either build has lost its files, the comparison is
+unavailable. Reading a review requires **Read** on Builds & deployments
+with capabilities on, or permission to manage the site in legacy mode.
+Findings are advisory. With **Deploy**, you can publish exactly the reviewed
+version. Later edits need another build. Before deploying, Brando rechecks
+your permissions and compares the ready build's file count and total size
+with the recorded totals when available. If either check fails or another
+build goes live, including through a rollback, the reviewed deployment stops.
+Open the review again to compare with the version now live.
+
 ### The Publish button
 
-Most editors never open the Publishing screen: the navigation has a
-**Publish** button under the site and environment switcher. It shows on a
-static site with a deploy target (or served by this installation), to anyone
-with Build and Deploy (without capabilities, whoever manages the site), and
-only in the environment the site publishes from: the environment of the
-deployed build, or the live environment when nothing is deployed or that
-environment is gone. Publishing another environment stays on the Publishing
-screen. The button asks for no password.
+The bottom row of the sidebar switcher shows publishing status. Select
+the row to open the panel, then choose an action there. Opening the panel
+leaves the live site unchanged. The row appears on a static site with a
+deploy target or one served by this installation. It requires both Build
+and Deploy, or permission to manage the site in legacy mode.
 
-It shows one state, read from the database, so every admin sees the same:
+The row appears in the environment that produced the deployed build. If
+nothing is deployed or that environment is gone, it appears in the live
+environment. Use the Publishing screen to publish another environment.
+The button asks for no password.
+
+Brando reads the state from the database so every admin sees the same status.
 
 | State | When |
 |---|---|
 | **Publishing** | A build of the environment is waiting for the build before it, building (pages built of the total) or deploying |
-| **Publishing failed** | The latest build failed, or its deploy did; also a build whose job stopped and will not run again, or was left running past its time by a restart |
-| **Ready: publish this build** | The latest build was made with Preview first, after the deployed one, and its files are still there |
-| **Publish changes** | Nothing is deployed, the deployed build's environment is gone, or the environment's content changed after the deployed build started |
+| **Try again** | The row identifies a failed build or deployment. This includes a job that stopped and will not run again or timed out after a restart. |
+| **Review** | A build made without deploying is ready, newer than any deployed build, and still has its files. The row shows its version. |
+| **Publish** | The site has **Unpublished changes** or is **Not published yet**. This also covers a deployed build whose environment is gone. |
 | **Published** | Otherwise, with when the build was deployed |
 
 A change is any save of the environment's content that a build renders:
@@ -2501,7 +2565,7 @@ entries, pages, fragments, globals, navigation, media, the asset set it uses,
 or a copy of another environment over it. A build of a scheduled time counts
 once that time has come.
 
-The button opens a panel:
+The actions in the panel depend on the current state.
 
 - With changes, **What will go out** lists the activity log's events since
   the deployed build started, newest first, twenty at most with a count of
@@ -2510,7 +2574,9 @@ The button opens a panel:
   **Publish** builds the environment and deploys the build when it is ready,
   whatever the site's automatic deployment says. **Preview first** builds
   without deploying, when the build will have a preview link.
-- A ready build has **Open preview** while its preview link is valid,
+  [**Review changes**](#review-a-static-build-before-publishing) builds
+  without deploying and opens the comparison as soon as the build is ready.
+- A ready build has **Review changes**, **Open preview** while its preview link is valid,
   **Publish this build**, which deploys exactly that build, and, when
   content changed after it was built, **Publish latest changes instead**.
 - After a failure, **Try again** deploys the same build again after a failed

@@ -53,6 +53,7 @@ defmodule Brando.SSG.Publishing do
 
   import Ecto.Query, only: [dynamic: 2, from: 2]
 
+  alias Brando.Authorization
   alias Brando.Environments.Environment
   alias Brando.Repo
   alias Brando.Sites.Site
@@ -131,6 +132,72 @@ defmodule Brando.SSG.Publishing do
   end
 
   @doc """
+  Deploy a reviewed ready build from the Publishing screen, including one
+  from another environment. Carry the exact baseline to the deploy lock.
+  """
+  def publish_review(%Site{id: id}, build_id, expected, user) do
+    with %Site{} = site <- Brando.Tenant.Registry.get_site(id),
+         :deploy <- review_access(site, user),
+         :ok <- publishable(site) do
+      Lock.with("ssg-build:#{id}", fn -> deploy_review(site, build_id, expected, user) end)
+    else
+      nil -> {:error, :not_found}
+      access when access in [:none, :read] -> {:error, :forbidden}
+      error -> error
+    end
+  end
+
+  @doc "The account's current access to a build review, including a deployment waiting in the queue."
+  @spec review_access(Site.t(), term()) :: :none | :read | :deploy
+  def review_access(%Site{} = site, %{id: id} = user) when is_integer(id) do
+    if Authorization.enabled?() do
+      grants = user |> Authorization.Scope.site(site) |> Authorization.snapshot()
+
+      cond do
+        not Authorization.can?(grants, :read, :publishing) -> :none
+        Authorization.can?(grants, :deploy, :publishing) -> :deploy
+        true -> :read
+      end
+    else
+      legacy_review_access(site, id)
+    end
+  end
+
+  def review_access(_site, _user), do: :none
+
+  defp legacy_review_access(site, id) do
+    current =
+      from(user in Brando.Users.User,
+        join: stored in Site,
+        on: stored.id == ^site.id and stored.status == :active,
+        where: user.id == ^id and user.active and is_nil(user.deleted_at),
+        select: [:id, :role]
+      )
+      |> Repo.one(@public_opts)
+
+    cond do
+      not Builds.can_manage?(current, site) -> :none
+      Authorization.Boundary.role_allows?(current, :deploy, :publishing) -> :deploy
+      true -> :read
+    end
+  end
+
+  defp deploy_review(%Site{id: id} = site, build_id, expected, user) do
+    deployed = deployed_build(site)
+
+    with true <- (deployed && deployed.id) == expected,
+         %Build{site_id: ^id, status: :ready} = build <- Builds.get_build(build_id),
+         true <- files?(build) and Builds.deploy_target?(build.deploy_config),
+         true <- idle?(build),
+         :ok <- Brando.SSG.TargetReview.deployable(site, build) do
+      deploy(build, user, %{"expected_deployed_id" => expected})
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :stale_review}
+    end
+  end
+
+  @doc """
   Tries a failed attempt again for `user`: after a failed deploy it deploys
   the same build while its files are there, after a failed build it builds
   and deploys again. `{:error, :stale}` when the environment is no longer
@@ -197,9 +264,10 @@ defmodule Brando.SSG.Publishing do
   # build is cleared with the queueing: the build owes this deploy now, and
   # reads as publishing, not failed, while it waits. Once the job is
   # committed every navigation watching the site reads its state again.
-  defp deploy(build, user) do
+  defp deploy(build, user, guard \\ %{"unless_superseded" => true}) do
     job =
-      %{"build_id" => build.id, "action" => "deploy", "creator_id" => user.id, "unless_superseded" => true}
+      %{"build_id" => build.id, "action" => "deploy", "creator_id" => user.id}
+      |> Map.merge(guard)
       |> SSGDeploy.new(tags: ["ssg-deploy", "site:#{build.site_id}"])
       |> BrandoAdmin.Work.track(
         user,
@@ -283,6 +351,18 @@ defmodule Brando.SSG.Publishing do
         ((job.worker == "Brando.Worker.SSGBuild" and job.attempted_at > ^build_since) or
            (job.worker == "Brando.Worker.SSGDeploy" and job.attempted_at > ^deploy_since))
     )
+  end
+
+  defp idle?(build) do
+    from(b in Build,
+      join: job in Oban.Job,
+      on: ^runnable_job(),
+      where: b.id == ^build.id and (job.worker == "Brando.Worker.SSGDeploy" or b.auto_deploy),
+      select: true,
+      limit: 1
+    )
+    |> Repo.one(@public_opts)
+    |> is_nil()
   end
 
   # Of the environment: queued or building, or ready with a deploy job or an

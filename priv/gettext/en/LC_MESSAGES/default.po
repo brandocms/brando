@@ -544,6 +544,20 @@ msgid_plural "%{count} other texts are left to translate."
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} page"
+msgid_plural "%{count} pages"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} page checked"
+msgid_plural "%{count} pages checked"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando/images/size_run.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} page could not be updated"
@@ -611,6 +625,13 @@ msgstr[1] ""
 #, elixir-autogen, elixir-format
 msgid "%{count} selected option is no longer available"
 msgid_plural "%{count} selected options are no longer available"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/brando_admin/live/nav.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} site"
+msgid_plural "%{count} sites"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -2700,6 +2721,7 @@ msgid "Add webhook"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "Added"
@@ -2809,6 +2831,7 @@ msgid "Advanced"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "After"
 msgstr ""
@@ -3753,6 +3776,7 @@ msgstr ""
 msgid "Aspect ratio override"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/menu.ex
 #, elixir-autogen, elixir-format
 msgid "Assets"
@@ -3927,6 +3951,11 @@ msgstr ""
 msgid "Back to login"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Back to publishing"
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backend"
@@ -3958,6 +3987,7 @@ msgid "Basic"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Before"
 msgstr ""
@@ -4299,6 +4329,21 @@ msgstr ""
 msgid "Bringing this archive up to date failed in %{name}. Nothing was restored."
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Broken internal link"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Broken language alternative"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Broken redirect"
+msgstr ""
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Brought %{count} %{module} block up to date"
@@ -4343,6 +4388,11 @@ msgstr ""
 #: lib/brando_admin/live/nav.ex
 #, elixir-autogen, elixir-format
 msgid "Build %{version} is ready"
+msgstr ""
+
+#: lib/brando_admin/live/nav.ex
+#, elixir-autogen, elixir-format
+msgid "Build %{version} ready"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -5011,9 +5061,19 @@ msgstr ""
 msgid "Checking"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checking %{version} · %{n} of %{total}"
+msgstr ""
+
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Checking copy…"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checking pages…"
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -5032,6 +5092,11 @@ msgstr ""
 #: lib/brando_admin/reauth.ex
 #, elixir-autogen, elixir-format
 msgid "Checking..."
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checks use the saved build files. External URLs and browser behavior are outside this review."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -5597,6 +5662,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Compare"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Compare again"
 msgstr ""
 
 #: lib/brando_admin/live/sites/activity_live.ex
@@ -6289,6 +6359,11 @@ msgstr "Could not create the translation"
 msgid "Could not deploy %{version}"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not deploy this build. Check the delivery setup and your permissions."
+msgstr ""
+
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Could not generate a suggestion. Try again."
@@ -6328,6 +6403,11 @@ msgstr ""
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #, elixir-autogen, elixir-format
 msgid "Could not reach %{provider}. Try again in a moment."
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not read both builds. Check the build history and try again."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -6455,6 +6535,11 @@ msgstr ""
 #: lib/brando/ai.ex
 #, elixir-autogen, elixir-format
 msgid "Could not update this field from AI response"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not verify destination"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
@@ -7433,12 +7518,19 @@ msgstr ""
 msgid "Delivery setup"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploy"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deploy %{version}"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deploy %{version}?"
@@ -7473,6 +7565,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deployed"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Deployed %{version}"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
@@ -8677,6 +8774,11 @@ msgstr ""
 msgid "Empty filename"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Empty page body"
+msgstr ""
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Empty the cached pages, fragments and modules on every server, and reload identity, SEO, globals, palettes and menus."
@@ -9128,6 +9230,11 @@ msgstr ""
 msgid "Everything that happened to this entry, including publishing, trash and restores. Open a revision to see or reuse its content."
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Existing"
+msgstr ""
+
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Existing content is kept, not deleted — but those blocks will no longer match this module until they are reviewed."
@@ -9523,6 +9630,11 @@ msgstr ""
 msgid "File block template"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "File contents changed"
+msgstr ""
+
 #: lib/brando_admin/components/form/file_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "File details"
@@ -9682,6 +9794,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "First issue"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "First publication"
 msgstr ""
 
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
@@ -10365,6 +10482,7 @@ msgstr ""
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "HTML"
 msgstr ""
@@ -10762,6 +10880,11 @@ msgstr ""
 msgid "Image jobs are running."
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Image missing an alt attribute"
+msgstr ""
+
 #: lib/brando_admin/live/upload_manager.ex
 #, elixir-autogen, elixir-format
 msgid "Image processing failed"
@@ -11137,6 +11260,11 @@ msgstr ""
 #: lib/brando_admin/menu.ex
 #, elixir-autogen, elixir-format
 msgid "Integrations"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Introduced"
 msgstr ""
 
 #: lib/brando_admin/live/sites/environment_live.ex
@@ -11645,6 +11773,11 @@ msgstr ""
 msgid "Language"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Language alternative removed"
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Language keys such as en or no, one per line. A language you add gets the same starting content as a new site, in each environment."
@@ -12039,6 +12172,7 @@ msgid "Linked to an entry"
 msgstr ""
 
 #: lib/brando_admin/live/sites/block_audit_live.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Links"
 msgstr ""
@@ -12251,6 +12385,7 @@ msgid "Loading searches…"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Loading the changes…"
 msgstr ""
@@ -12817,6 +12952,7 @@ msgid "Meta title length"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Metadata"
 msgstr ""
@@ -12881,6 +13017,11 @@ msgstr ""
 msgid "Missing in at least one of %{languages}. Each image is described in every language it lacks, in one request."
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Missing local file"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/multi_select.ex
 #: lib/brando_admin/components/form/input/select.ex
 #, elixir-autogen, elixir-format
@@ -12897,6 +13038,11 @@ msgstr ""
 msgid "Missing redirects"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Missing, invalid or broken canonical link"
+msgstr ""
+
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -12911,6 +13057,11 @@ msgstr ""
 #: lib/brando/seo/crawlers.ex
 #, elixir-autogen, elixir-format
 msgid "Model training"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Modified"
 msgstr ""
 
 #: lib/brando_admin/components/form/block/render.ex
@@ -13766,6 +13917,11 @@ msgstr ""
 msgid "No entry uses this module yet."
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "No existing issues."
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "No explicit user assignments."
@@ -13854,6 +14010,11 @@ msgstr ""
 #: lib/brando/images/size_run.ex
 #, elixir-autogen, elixir-format
 msgid "No images to recreate"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "No issues resolved."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -13972,6 +14133,11 @@ msgstr ""
 msgid "No modules match \"%{query}\""
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "No new issues found."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "No new permissions."
@@ -14016,6 +14182,11 @@ msgstr ""
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
 msgid "No page"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "No page changes."
 msgstr ""
 
 #: lib/brando_admin/live/pages/page_list_live.ex
@@ -14232,6 +14403,11 @@ msgstr ""
 #: lib/brando_admin/live/command_palette_live.ex
 #, elixir-autogen, elixir-format
 msgid "No titles match “%{query}”"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "No unchecked internal destinations."
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -15398,6 +15574,11 @@ msgstr ""
 msgid "Only the first %{count} folders are listed"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only the reviewed build will go live. Later edits are excluded."
+msgstr ""
+
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only these"
@@ -15735,6 +15916,11 @@ msgstr ""
 msgid "Original image"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Other HTML attributes or markup changed."
+msgstr ""
+
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "Other content still refers to it."
@@ -15805,6 +15991,16 @@ msgstr ""
 msgid "Page anchor"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page changes"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page marked noindex"
+msgstr ""
+
 #: lib/brando_web/controllers/error_html/404.html.heex
 #, elixir-autogen, elixir-format
 msgid "Page not found"
@@ -15828,6 +16024,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Page preview of %{title}"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page removed without a redirect"
 msgstr ""
 
 #: lib/brando_admin/components/content/list.ex
@@ -16388,6 +16589,7 @@ msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/components/video_picker.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Preview"
@@ -16759,11 +16961,17 @@ msgid "Publishes"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
 #: lib/brando_admin/menu.ex
 #, elixir-autogen, elixir-format
 msgid "Publishing"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Publishing checks"
 msgstr ""
 
 #: lib/brando_admin/live/nav.ex
@@ -17000,11 +17208,6 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Ready to apply"
-msgstr ""
-
-#: lib/brando_admin/live/nav.ex
-#, elixir-autogen, elixir-format
-msgid "Ready: publish this build"
 msgstr ""
 
 #: lib/brando_admin/live/search_live.ex
@@ -17247,6 +17450,16 @@ msgstr ""
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Redirect hosts"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirect loop"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirects"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
@@ -17631,6 +17844,7 @@ msgid "Remove the redirect hosts first, or keep a domain: they redirect to it."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Removed"
 msgstr ""
@@ -17837,6 +18051,11 @@ msgstr ""
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Reordered"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Repeated main heading or skipped heading level"
 msgstr ""
 
 #: lib/brando_admin/components/assets/media_field.ex
@@ -18181,6 +18400,7 @@ msgid "Resolve them to drop the values or move them onto refs and vars the modul
 msgstr ""
 
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Resolved"
 msgstr ""
@@ -18478,6 +18698,7 @@ msgstr ""
 
 #: lib/brando_admin/components/dashboard.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
+#: lib/brando_admin/live/nav.ex
 #, elixir-autogen, elixir-format
 msgid "Review"
 msgstr ""
@@ -18488,6 +18709,9 @@ msgid "Review and edit group permissions and memberships before enabling group a
 msgstr ""
 
 #: lib/brando_admin/live/content/stale_blocks_live.ex
+#: lib/brando_admin/live/nav.ex
+#: lib/brando_admin/live/sites/impact_live.ex
+#: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Review changes"
@@ -20309,6 +20533,7 @@ msgid "Show keys"
 msgstr ""
 
 #: lib/brando_admin/live/forms/submissions_live.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Show more"
 msgstr ""
@@ -20964,6 +21189,11 @@ msgstr ""
 msgid "String"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Structure"
+msgstr ""
+
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
 msgid "Structure, media and shared values follow the source. Edit the text here; change structure in the source."
@@ -21357,6 +21587,7 @@ msgstr ""
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Text"
 msgstr ""
@@ -21821,6 +22052,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "The build was not queued: the form changed as it was sent. Send it again."
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "The builds changed during this review. Compare them again before deploying."
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -24766,6 +25002,11 @@ msgstr ""
 msgid "Unused content"
 msgstr ""
 
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Unverified"
+msgstr ""
+
 #: lib/brando_admin/components/assets/file_browser.ex
 #, elixir-autogen, elixir-format
 msgid "Up"
@@ -25681,6 +25922,11 @@ msgstr ""
 #: lib/brando_admin/live/mcp/watch_live.ex
 #, elixir-autogen, elixir-format
 msgid "Waiting for review"
+msgstr ""
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Waiting for the build…"
 msgstr ""
 
 #: lib/brando_admin/live/sites/site_live.ex

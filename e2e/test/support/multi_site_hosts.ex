@@ -217,7 +217,9 @@ defmodule E2E.MultiSiteHosts do
 
   defp state_options(acme, acme_live, acme_staging, admin, opts) do
     if opts[:queued], do: queue(acme, acme_live, acme_staging, admin)
-    if opts[:many_sites], do: many_sites(acme_staging, admin)
+    # Both switcher scenarios enter a working environment.
+    if opts[:many_sites] || opts[:publish] == :ready, do: create_schema(acme_staging)
+    if opts[:many_sites], do: many_sites(admin)
     if opts[:usage], do: usage(acme, acme_live, admin)
   end
 
@@ -290,6 +292,31 @@ defmodule E2E.MultiSiteHosts do
     end)
   end
 
+  defp publish_state(site, live, admin, :impact) do
+    deployed = Builds.deployed_build(site.id)
+    candidate = build(site, live, admin)
+
+    for {build, page, title} <- [{deployed, "studio", "Studio"}, {candidate, "work", "Our work"}] do
+      for {path, content} <- [
+            {"", ~s(<h1>Acme</h1><a href="/#{page}">#{title}</a>)},
+            {page, "<h1>#{title}</h1>"},
+            {"about", ~s(<h1>About</h1><a href="/studio">Studio</a><img src="/logo.svg" alt="Acme">)}
+          ] do
+        dir = Path.join(build.build_path, path)
+        File.mkdir_p!(dir)
+
+        File.write!(
+          Path.join(dir, "index.html"),
+          ~s(<head><title>Acme</title><link rel="canonical" href="/#{path}"></head><body>#{content}</body>)
+        )
+      end
+
+      files = Path.wildcard(Path.join(build.build_path, "**/index.html"))
+      bytes = Enum.sum_by(files, &File.stat!(&1).size)
+      {:ok, _} = Builds.update(build, %{file_count: length(files), total_size: bytes})
+    end
+  end
+
   defp publish_state(site, live, admin, :ready), do: build(site, live, admin)
 
   defp publish_state(site, live, admin, :failed) do
@@ -315,7 +342,9 @@ defmodule E2E.MultiSiteHosts do
           processed_urls: 12
         })
 
-      Repo.update_all(from(job in Oban.Job, where: job.worker == "Brando.Worker.SSGBuild"), [set: [state: "executing"]],
+      Repo.update_all(
+        from(job in Oban.Job, where: job.worker == "Brando.Worker.SSGBuild"),
+        [set: [state: "executing", attempted_at: DateTime.utc_now()]],
         prefix: "public"
       )
     end)
@@ -494,10 +523,7 @@ defmodule E2E.MultiSiteHosts do
     Cache.warm()
   end
 
-  defp many_sites(acme_staging, admin) do
-    # A working environment the admin can switch to
-    create_schema(acme_staging)
-
+  defp many_sites(admin) do
     names = [
       "Northern Lights Photography Festival and Archive",
       "Cedar",

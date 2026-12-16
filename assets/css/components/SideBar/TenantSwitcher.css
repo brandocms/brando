@@ -1,42 +1,29 @@
-/* The site and environment switcher above the user row: joined rows like
-   `.identifier-list` (Identifier.css). One `--brando-line` frame holds the
-   closed row, and when open, a shaded heading and hairline-divided rows for
-   environments and for sites. Live and working carry the shared badges. */
-.tenant-switcher {
-  /* Explicit reset: a grid display here would insert a gap between the summary
-     and the sheet, which are meant to read as one joined control. */
-  display: block;
-  /* It is a control, not copy: clicking the summary would otherwise leave the
-     label and options selected. */
-  user-select: none;
+/* The switcher and the optional publishing action share one frame. The
+   switcher's sheet opens between the summary and the publishing row. */
+.nav-site {
   margin-bottom: 18px;
-  padding: 0;
-  border: 1px solid var(--brando-line);
-  border-radius: var(--brando-radius-md);
   overflow: clip;
+  border: 1px solid var(--brando-line);
+  border-radius: var(--brando-radius-lg);
   background: var(--brando-surface);
+  box-shadow: var(--brando-shadow-xs);
   color: var(--brando-ink);
   font-family: var(--brando-font-sans);
-  transition: border-color 150ms ease;
 
-  &:hover,
-  &[open] {
-    border-color: var(--brando-line-strong);
-  }
+  &.working { border-color: var(--brando-attention-line); }
+}
 
-  /* A non-live environment is easy to forget, so the frame itself carries it,
-     closed and open, beside the badge. */
-  &.working,
-  &.working:hover,
-  &.working[open] {
-    border-color: var(--brando-attention-line);
-  }
+.tenant-switcher {
+  display: block;
+  user-select: none;
+  margin: 0;
+  padding: 0;
 
   summary {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 12px;
+    padding: 12px;
     cursor: pointer;
     list-style: none;
     transition: background-color 120ms ease;
@@ -56,15 +43,34 @@
 
     > [data-icon] {
       flex: none;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       color: var(--brando-muted);
-      transition: transform 150ms ease;
     }
   }
 
-  &[open] summary > [data-icon] {
-    transform: rotate(180deg);
+  &[open] summary { background: var(--brando-surface-hover); }
+
+  .tenant-switcher__globe {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--brando-radius-md);
+    background: var(--brando-surface-tint);
+    color: var(--brando-accent);
+
+    [data-icon] { width: 19px; height: 19px; }
+  }
+
+  summary .tenant-switcher__state {
+    padding: 0;
+    height: auto;
+    background: transparent;
+    font-weight: 500;
+
+    .badge-dot { width: 6px; height: 6px; }
   }
 
   /* The column may shrink below its content so long names truncate instead
@@ -73,7 +79,7 @@
     display: grid;
     flex: 1;
     grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
   }
 
@@ -85,7 +91,7 @@
   .tenant-switcher__current {
     overflow: hidden;
     color: var(--brando-ink);
-    font: 500 var(--brando-text-lg)/19px var(--brando-font-sans);
+    font: 500 var(--brando-text-xl)/21px var(--brando-font-sans);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

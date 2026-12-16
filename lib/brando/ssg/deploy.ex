@@ -19,7 +19,9 @@ defmodule Brando.SSG.Deploy do
   alias Brando.Sites.DeployConfig
   alias Brando.Sites.Site
   alias Brando.SSG.Build
+  alias Brando.SSG.BuildPath
   alias Brando.SSG.Builds
+  alias Brando.SSG.Publishing
   alias Brando.SSG.TargetReview
   alias Brando.Tenant.Lock
   alias Brando.Webhooks.Client
@@ -115,6 +117,7 @@ defmodule Brando.SSG.Deploy do
          :ok <- still_static(build.site),
          true <- build.status in [:ready, :deployed, :archived],
          :ok <- still_deployed(build, opts),
+         :ok <- still_reviewed(build, opts),
          :ok <- not_superseded(build, opts),
          true <- managed_build_path?(build),
          true <- is_nil(build.pruned_at) and File.dir?(build.build_path),
@@ -130,6 +133,25 @@ defmodule Brando.SSG.Deploy do
 
   defp still_deployed(%Build{status: status}, opts) do
     if opts[:only_if_deployed] && status != :deployed, do: {:error, :build_no_longer_deployed}, else: :ok
+  end
+
+  # An intervening rollback to an older version also invalidates a review.
+  # The key being present with nil means the first publication was reviewed.
+  defp still_reviewed(build, opts) do
+    case Keyword.fetch(opts, :expected_deployed_id) do
+      :error ->
+        :ok
+
+      {:ok, expected} ->
+        deployed = Builds.deployed_build(build.site_id)
+
+        cond do
+          Publishing.review_access(build.site, %{id: opts[:creator_id]}) != :deploy -> {:error, :forbidden}
+          build.status != :ready or (deployed && deployed.id) != expected -> {:error, :stale_review}
+          BuildPath.retained_files(build.site, build) == :error -> {:error, :stale_review}
+          true -> :ok
+        end
+    end
   end
 
   defp not_superseded(build, opts) do

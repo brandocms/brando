@@ -1,19 +1,58 @@
 .navigation-header {
-  @space margin-bottom 30px;
   display: flex;
-  flex-direction: column;
   align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+  color: var(--brando-nav-ink);
+  font-family: var(--brando-font-sans);
 
   .logo {
-    width: 100%;
     display: flex;
+    align-items: center;
     justify-content: center;
+    flex: none;
+    width: 44px;
+  }
 
-    svg {
-      display: block;
-      width: auto;
-      height: 100%;
-      width: 100%;
-    }
+  .logo svg, .identity-logo {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .identity-logo {
+    max-height: 44px;
+    object-fit: contain;
+  }
+
+  /* Project-provided brand HTML owns the whole header. */
+  &.navigation-header--custom {
+    margin-bottom: 30px;
+
+    .logo { width: 100%; }
+  }
+
+  .navigation-header__copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .navigation-header__name {
+    font-size: var(--brando-text-xl);
+    font-weight: 500;
+    line-height: 21px;
+    letter-spacing: -.015em;
+    overflow-wrap: anywhere;
+  }
+
+  .navigation-header__detail {
+    color: var(--brando-muted);
+    font-size: var(--brando-text-sm);
+    line-height: 16px;
+    overflow-wrap: anywhere;
+
+    &:empty { display: none; }
   }
 }

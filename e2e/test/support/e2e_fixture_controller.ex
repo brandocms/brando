@@ -428,6 +428,10 @@ defmodule E2EFixtureController do
     MultiSiteHosts.setup(get_admin_user(), unwritable: true)
   end
 
+  defp build_scenario("multi-site-impact") do
+    MultiSiteHosts.setup(get_admin_user(), published: true, publish: :impact)
+  end
+
   defp build_scenario("multi-site-static") do
     MultiSiteHosts.setup(get_admin_user(), static: true)
   end
