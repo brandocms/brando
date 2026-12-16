@@ -348,9 +348,17 @@ defmodule E2E.MultiSiteHosts do
           {"index.html", page},
           {file, page},
           {"journal/index.html", page},
+          {"images/index.html",
+           ~s(<img src="/large.svg" width="12" height="8" alt="Large"><img src="/missing.svg" width="12" height="8" alt="Missing">)},
+          {"large.svg",
+           ~s(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"></svg>) <>
+             if(build == candidate, do: :binary.copy(" ", 8 * 1024 * 1024), else: "")},
           {"design.css", style},
-          {"mark.svg", ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8"></svg>)}
+          {"mark.svg",
+           ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8"></svg>)}
         ])
+
+      files = if build == deployed, do: Map.put(files, "missing.svg", files["large.svg"]), else: files
 
       for {name, data} <- files do
         path = Path.join(build.build_path, name)

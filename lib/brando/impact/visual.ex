@@ -18,6 +18,8 @@ defmodule Brando.Impact.Visual do
   @policy "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
   @style "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}html{scrollbar-width:none}"
   @blank "data:,"
+  @omitted "data:,impact-omitted"
+  @standard_density ~r/\s1(?:\.0+)?x(?:\s|,|$)/
 
   def available?(%{before: before, proposed: proposed}), do: html?(before) and html?(proposed)
   defp html?(nil), do: true
@@ -51,8 +53,8 @@ defmodule Brando.Impact.Visual do
       base = document |> Tree.find(&match?({"base", _, _}, &1)) |> List.first() |> Tree.attr("href")
       context = {index, Links.base(index, url, base)}
       {document, sources} = Sources.annotate(document, html, url, site, build, user)
-      {nodes, remaining} = render(document, context, {@budget, false})
-      {:ok, %{html: Tree.to_html(nodes), sources: sources, limited: elem(remaining, 1)}}
+      {nodes, remaining} = render(document, context, %{bytes: @budget, repeats: @budget, media: %{}, limited: false})
+      {:ok, %{html: Tree.to_html(nodes), sources: sources, limited: remaining.limited}}
     end
   end
 
@@ -111,7 +113,17 @@ defmodule Brando.Impact.Visual do
   # The frontend stylesheet hides lazy pictures until the loader marks them.
   defp eager("picture", attrs), do: loaded(attrs, ["data-ll-srcset"], "data-ll-srcset-initialized")
   defp eager("source", attrs), do: promote(attrs)
-  defp eager("img", attrs), do: attrs |> promote() |> loaded(["data-ll-srcset-image", "data-ll-image"], "data-ll-loaded")
+
+  defp eager("img", attrs) do
+    attrs = attrs |> promote() |> loaded(["data-ll-srcset-image", "data-ll-image"], "data-ll-loaded")
+    srcset = Tree.attr(attrs, "srcset") || ""
+    # Keep src for selectors, but avoid embedding a full-sized fallback
+    # the browser ignores with width descriptors or an explicit 1x.
+    if Regex.match?(~r/\s\d+w(?:\s|,|$)/, srcset) or Regex.match?(@standard_density, srcset),
+      do: List.keyreplace(attrs, "src", 0, {"src", @blank}),
+      else: attrs
+  end
+
   defp eager(_, attrs), do: attrs
 
   defp loaded(attrs, markers, key) do
@@ -137,16 +149,42 @@ defmodule Brando.Impact.Visual do
     {parts, left} =
       value
       |> Brando.SSG.PreviewRewrite.srcset_candidates()
-      |> Enum.map_reduce(left, fn {separator, ref, descriptor}, remaining ->
+      |> variants()
+      |> Enum.map_reduce(left, fn {_, ref, descriptor}, remaining ->
         {url, remaining} = resource(ref, context, remaining)
-        {[separator, url, descriptor], remaining}
+        {[url, String.trim_trailing(descriptor, ",")], remaining}
       end)
 
-    {IO.iodata_to_binary(parts), left}
+    {parts |> Enum.intersperse(", ") |> IO.iodata_to_binary(), left}
   end
 
   defp attribute(key, value, context, left) when key in ~w(src poster), do: resource(value, context, left)
   defp attribute(_, value, _, left), do: {value, left}
+
+  # Keep the 1x candidate for each review width. Density sets need only
+  # their standard resolution. Each picture source keeps its media query.
+  defp variants(candidates) do
+    widths =
+      for {_, _, descriptor} = candidate <- candidates,
+          {width, "w"} <- [Integer.parse(String.trim(descriptor))],
+          do: {width, candidate}
+
+    if widths == [] do
+      standard = Enum.find(candidates, List.first(candidates), &Regex.match?(@standard_density, elem(&1, 2)))
+      List.wrap(standard)
+    else
+      by_width(Enum.sort(widths))
+    end
+  end
+
+  defp by_width(sorted) do
+    largest = List.last(sorted)
+
+    for size <- [375, 768, 1440], uniq: true do
+      {_, candidate} = Enum.find(sorted, largest, fn {width, _} -> width >= size end)
+      candidate
+    end
+  end
 
   defp media(nil), do: []
   defp media({attribute, _}), do: [attribute]
@@ -193,23 +231,40 @@ defmodule Brando.Impact.Visual do
 
   defp resource("data:" <> _ = data, _, left), do: {data, left}
   defp resource("#" <> _ = ref, _, left), do: {ref, left}
-  defp resource(_, _, {0, _}), do: {@blank, {0, true}}
 
   defp resource(ref, {index, base}, left) do
     with {_, {:file, file}} <- Links.resolve(index, base, ref),
-         true <- String.downcase(Path.extname(file)) in @media,
-         {:ok, bytes, remaining} <- read(index, file, left) do
-      {"data:" <> MIME.from_path(file) <> ";base64," <> Base.encode64(bytes), remaining}
+         true <- String.downcase(Path.extname(file)) in @media do
+      embed(index, file, left)
     else
-      _ -> {@blank, limited(left)}
+      {_, reason} when reason in [:missing, :gone, :loop] -> {@blank, limited(left)}
+      _ -> {@omitted, limited(left)}
     end
   end
 
-  defp limited({budget, _}), do: {budget, true}
+  # Read and encode each file once. Repeated data URLs still take space
+  # in srcdoc, so cap their encoded bytes separately from new files.
+  defp embed(_index, file, %{media: media, repeats: repeats} = left) when is_map_key(media, file) do
+    url = media[file]
+    if byte_size(url) <= repeats, do: {url, %{left | repeats: repeats - byte_size(url)}}, else: {@omitted, limited(left)}
+  end
 
-  defp read(index, file, {left, partial}) do
+  defp embed(index, file, left) do
+    case read(index, file, left) do
+      {:ok, bytes, remaining} ->
+        url = "data:" <> MIME.from_path(file) <> ";base64," <> Base.encode64(bytes)
+        {url, %{remaining | media: Map.put(remaining.media, file, url)}}
+
+      :error ->
+        {@omitted, limited(left)}
+    end
+  end
+
+  defp limited(left), do: %{left | limited: true}
+
+  defp read(index, file, left) do
     path = Manifest.checked_path!(index.root, file)
     size = File.stat!(path).size
-    if size <= left, do: {:ok, File.read!(path), {left - size, partial}}, else: :error
+    if size <= left.bytes, do: {:ok, File.read!(path), %{left | bytes: left.bytes - size}}, else: :error
   end
 end

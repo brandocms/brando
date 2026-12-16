@@ -201,4 +201,9 @@ test('compares retained layouts and opens the matching block in the editor', asy
   await expect(slider).toHaveValue('51')
   await page.locator('#impact-page-0 .impact-row').click()
   await expect(visual).toHaveCount(0)
+
+  await page.locator('.impact-row').filter({ hasText: '/images' }).click()
+  await expect(visual.getByRole('button', { name: /Image unavailable.*Missing/ })).toBeVisible()
+  await expect(visual.getByRole('button', { name: /Image unavailable.*Large/ })).toHaveCount(0)
+  await expect(visual.locator('[data-position]')).toHaveText('Changes · 1')
 })

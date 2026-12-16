@@ -2514,8 +2514,8 @@ each site's versions, domains, files and redirect rules stay separate.
   to the site's `404.html` and `robots.txt` without applying page SEO checks
   to those files.
 - **Shared changes** groups files whose contents or use changed on several
-  pages. Expand a stylesheet, font or image and select a path to open that
-  page in the review.
+  pages, including pages added or removed. Expand a stylesheet, font or
+  image and select a path to open that page in the review.
 - **Redirects** shows changes to the saved redirect rules, languages and
   default language.
 
@@ -2565,15 +2565,21 @@ place two elements over one another.
 Your browser displays the retained HTML, styles, images and fonts, even
 after a preview link expires. This requires no browser service on the
 server. Each version is limited to 2 MiB of HTML and 8 MiB of referenced
-files. Scripts, embedded pages and external resources are disabled. Check
-the build preview for interactive features and remotely hosted media.
+files, including stylesheets imported by other stylesheets. For responsive
+images, Brando selects variants for the three review widths. Repeated
+copies of embedded media have a separate 8 MiB limit. Images omitted to
+fit the review are excluded from broken-image warnings. Scripts, embedded
+pages and external resources are disabled. Check the build preview for
+interactive features and remotely hosted media.
 
 **Blocks on this page** connects the proposed version to current content.
 Select a block to locate it, or use **Edit block** to open it in a new
-tab in the site's selected environment. A block inside a shared fragment
-opens the fragment. Expand a shared module or fragment to see other
-readable pages using it now, including through nested fragments. Paths
-that changed in this build open their own review.
+tab. The link works only in the original site and environment while you
+have access. A block inside a shared fragment opens the fragment. Expand
+the first occurrence of a shared module or fragment to see how many
+readable pages use it now, including through nested fragments. The list
+shows up to eight other paths, with changed pages first. Select a changed
+path to open its review.
 
 Brando only shows a match when the page has a unique identifier, the
 current environment produced the build and the saved block output still

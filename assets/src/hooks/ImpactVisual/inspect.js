@@ -4,6 +4,7 @@ const elements = 'h1,h2,h3,h4,h5,h6,p,a,img,button,label,li,blockquote,figcaptio
 const rect = node => node.getBoundingClientRect()
 const clipped = value => value === 'hidden' || value === 'clip'
 const text = node => (node.getAttribute('alt') || node.textContent).trim().replace(/\s+/g, ' ')
+const omitted = value => value?.includes('data:,impact-omitted')
 
 export function visible(node, box = node && rect(node)) {
   if (!node || box.width <= 0 || box.height <= 0) return false
@@ -27,10 +28,11 @@ function measure(node, width) {
       (clipped(style.overflowY) && node.scrollHeight > node.clientHeight + 1)
     )) issues.push('clipped')
   }
-  if (node.matches('img') && node.complete && !node.naturalWidth && style.display !== 'none') issues.push('broken')
+  const skipped = omitted(node.currentSrc)
+  if (!skipped && node.matches('img') && node.complete && !node.naturalWidth && style.display !== 'none') issues.push('broken')
   const name = text(node)
   return {
-    node, box, visible: isVisible, issues, name,
+    node, box, visible: isVisible, issues, name, skipped,
     key: node.id ? '#' + node.id : node.localName + ' ' + name,
     group: node.localName + '.' + node.className,
     media: [node.currentSrc, node.getAttribute('poster'), style.backgroundImage],
@@ -96,18 +98,19 @@ function pair(before, after, key) {
 function rank(entries) {
   let index = 0
   for (const item of entries) {
-    if (item.visible && item.peer?.visible) item.rank = index++
+    if (item.visible && item.peer?.visible && !item.skipped && !item.peer.skipped) item.rank = index++
   }
 }
 
 function changed(item) {
   const old = item.peer
+  if (item.skipped || old?.skipped) return []
   if (!old) return item.visible ? ['added'] : []
   if (item.visible !== old.visible) return ['layout']
   if (!item.visible) return []
   const kinds = []
   if (item.name !== old.name) kinds.push('text')
-  if (item.media.some((value, i) => value !== old.media[i])) kinds.push('assets')
+  if (item.media.some((value, i) => value !== old.media[i] && !omitted(value) && !omitted(old.media[i]))) kinds.push('assets')
   if (item.rank !== old.rank ||
       Math.abs(item.box.width - old.box.width) > 1 ||
       Math.abs(item.box.height - old.box.height) > 1 ||
@@ -129,7 +132,7 @@ export function compare(beforeFrame, afterFrame) {
     const section = { before: item.peer?.node, after: item.node }
     const kinds = changed(item)
     if (kinds.length) changes.push({ ...section, kinds })
-    if (!item.visible && item.peer?.visible) item.issues.push('hiddenLabel')
+    if (!item.visible && item.peer?.visible && !item.skipped) item.issues.push('hiddenLabel')
     for (const kind of item.issues) {
       if (!item.peer?.issues.includes(kind)) findings.push({ kind, section, name: item.name || item.node.localName })
     }

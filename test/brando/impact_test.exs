@@ -382,6 +382,51 @@ defmodule Brando.ImpactTest do
     assert {:ok, %{shared: [{"/style.css", [{"/", 0}, {"/added", 1}]}]}} = Impact.compare(site, nil, new)
   end
 
+  test "responsive variants leave room for other images", %{site: site, new: new} do
+    variants = for width <- 1..10, do: "#{width}.png #{width * 200}w"
+    for n <- 1..10, do: write(new, "#{n}.png", :binary.copy(<<n>>, 1024 * 1024))
+    write(new, "tail.png", "tail")
+    write(new, "index.html", page(~s|<img src="10.png" srcset="#{Enum.join(variants, ", ")}"><img src="tail.png">|))
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+    refute frame.limited
+    assert frame.html =~ "data:image/png;base64," <> Base.encode64("tail")
+    assert frame.html =~ "srcset=\"data:image/png;base64,"
+    assert byte_size(frame.html) < 5 * 1024 * 1024
+  end
+
+  test "a density srcset selects standard resolution regardless of source order", %{site: site, new: new} do
+    write(new, "index.html", page(~s|<img src="/original.png" srcset="/big.png 2x, /small.png 1x">|))
+    write(new, "small.png", "small")
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+    assert frame.html =~ "data:image/png;base64," <> Base.encode64("small") <> " 1x"
+    refute frame.limited
+  end
+
+  test "repeated files use a bounded space of their own without crowding out later images", %{site: site, new: new} do
+    write(new, "logo.svg", :binary.copy("a", 1024 * 1024))
+    write(new, "last.png", "last")
+    images = String.duplicate(~s|<img src="/logo.svg">|, 100)
+    write(new, "index.html", page(images <> ~s|<img src="/last.png">|))
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, nil, new, %{before: nil, proposed: "index.html"}, nil)
+    assert frame.html =~ "data:image/png;base64," <> Base.encode64("last")
+    assert frame.limited
+    assert byte_size(frame.html) < 16 * 1024 * 1024
+  end
+
+  test "a shifted size cutoff marks an unchanged image differently from a missing one", %{site: site, old: old, new: new} do
+    for build <- [old, new] do
+      prefix = if build == new, do: ~s|<img src="/first.png">|, else: ""
+      write(build, "index.html", page(prefix <> ~s|<img src="/last.png"><img src="/missing.png">|))
+      write(build, "last.png", "last")
+    end
+
+    write(new, "first.png", :binary.copy("a", 8 * 1024 * 1024))
+    assert {:ok, frames} = Visual.compare(site, old, new, %{before: "index.html", proposed: "index.html"}, nil)
+    assert frames.before.html =~ "data:image/png;base64," <> Base.encode64("last")
+    assert frames.proposed.html =~ ~s|src="data:,impact-omitted"|
+    assert frames.proposed.html =~ ~s|src="data:,"|
+  end
+
   test "large resources stay out of visual frames and oversized pages retain the file review",
        %{site: site, old: old, new: new} = ctx do
     write(new, "index.html", page(~s(<img src="/large.png">)))
