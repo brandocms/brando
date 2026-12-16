@@ -93,11 +93,27 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   # A legacy site assignment can change without affecting the global role
   # or the user's standing. Recheck before a read and before returning its result.
   defp guard_review(_name, _payload, socket) do
-    socket = refresh_authorization(socket)
+    socket = with_access(socket, &allow_deploy/2)
     if socket.redirected, do: {:halt, socket}, else: {:cont, socket}
   end
 
-  def refresh_authorization(socket), do: with_access(socket, &allow_deploy/2)
+  def refresh_authorization(socket) do
+    with_access(socket, fn socket, access ->
+      socket |> allow_deploy(access) |> refresh_visual()
+    end)
+  end
+
+  # The viewer ignores patches. Remove it while rebuilding its sources and
+  # give the new task its own ref so a result already in flight cannot win.
+  defp refresh_visual(%{assigns: %{state: :ready, visual: visual} = assigns} = socket)
+       when visual not in [nil, :unavailable] do
+    socket
+    |> stop_visual()
+    |> start_visual(Enum.at(assigns.report.pages, assigns.selected))
+    |> assign(:page_view, assigns.page_view)
+  end
+
+  defp refresh_visual(socket), do: socket
 
   defp with_access(socket, fun) do
     case Publishing.review_access(socket.assigns.site, socket.assigns.current_user) do

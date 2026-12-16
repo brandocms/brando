@@ -3,6 +3,8 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
   # :sites_path and the SSG and deploy settings, which are the node's
   use Brando.LiveCase, async: false
 
+  alias Brando.FrontendEditFixtures
+  alias Brando.Pages.Page
   alias Brando.SSG.Builds
   alias Brando.Tenant.Cache
   alias Brando.Tenant.Registry
@@ -907,6 +909,74 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       refute has_element?(view, "#impact-review [phx-click=deploy]")
       assert {:error, :forbidden} = Brando.SSG.Publishing.publish_review(c.site, ready.id, nil, reader)
       assert Builds.get_build(ready.id).status == :ready
+    end
+
+    test "revoking page access removes open block links and usage while the review stays available", c do
+      prefix = Brando.Tenant.prefix(c.site, c.environment)
+      {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
+      tenant_tables!(prefix)
+
+      Brando.Tenant.with_prefix(prefix, fn ->
+        module = FrontendEditFixtures.text_module(c.current_user)
+
+        for uri <- ["index", "second"] do
+          page = Factory.build(:page, creator: c.current_user, uri: uri) |> Brando.Repo.insert!()
+          block = FrontendEditFixtures.text_block(module, c.current_user, Page.Blocks, "Body")
+          FrontendEditFixtures.attach(Page.Blocks, page, [block])
+          {:ok, page} = Brando.Content.Blocks.render_entry(Page, page.id)
+          {:ok, id} = Brando.Content.create_identifier(Page, page)
+
+          if uri == "index" do
+            path = Path.join([build.build_path, String.trim(id.url, "/"), "index.html"])
+            File.mkdir_p!(Path.dirname(path))
+            File.write!(path, page.rendered_blocks)
+          end
+        end
+      end)
+
+      {:ok, build} = Builds.update(build, %{status: :ready})
+
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      reader = member(c, [])
+      grant = join_group!(scope, reader, ~w(brando.pages.read brando.pages.update))
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".visual-block a")
+      assert has_element?(view, ".visual-block details")
+      view |> element(".impact-previews button", "Content") |> render_click()
+      assert has_element?(view, ".visual-block a")
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      render_async(view)
+      assert has_element?(view, "#impact-page-0 .impact-row")
+      refute has_element?(view, ".visual-block")
+      refute render(view) =~ "data-impact-source"
+    end
+
+    test "authorization refresh invalidates a visual result already in flight", c do
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      reader = member(c, [])
+      grant = join_group!(scope, reader, ~w(brando.pages.read))
+      build = ready_build_for(c)
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      ref = make_ref()
+
+      :sys.replace_state(view.pid, fn state ->
+        update_in(state.socket, &Phoenix.Component.assign(&1, visual: {:loading, ref}))
+      end)
+
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      render(view)
+      socket = :sys.get_state(view.pid).socket
+      frames = %{before: nil, proposed: %{sources: [%{uid: "revoked"}]}}
+      {:noreply, updated} = BrandoAdmin.Sites.ImpactLive.handle_async({:visual, 0, ref}, {:ok, {:ok, frames}}, socket)
+      refute updated.assigns.visual == frames
     end
 
     test "a publisher can deploy a reviewed rsync build without seeing the target", c do
