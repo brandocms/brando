@@ -16,13 +16,13 @@ async function factory(page, schema, attributes) {
   return response.json()
 }
 
-async function openProject(page, title) {
+async function openProject(page, title, attributes = {}) {
   await page.route(BUNNY_CDN, route => route.fulfill({ path: './fixtures/image.jpg', contentType: 'image/jpeg' }))
   await page.setViewportSize({ width: 1440, height: 1000 })
   const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Bunny', slug: 'bunny', status: 'published', language: 'en' })
   const slug = title.toLowerCase().replaceAll(' ', '-')
   const project = await factory(page, 'E2eProject.Projects.Project', {
-    title, slug, client_id: client.id, status: 'published', language: 'en', introduction: '<p>Intro</p>',
+    title, slug, client_id: client.id, status: 'published', language: 'en', introduction: '<p>Intro</p>', ...attributes,
   })
   await page.goto(`/admin/projects/projects/update/${project.id}`)
   await syncLV(page)
@@ -75,14 +75,45 @@ test('a video uploaded on a Bunny field goes to Bunny and is kept on save', asyn
 })
 
 test('a video dropped on a Bunny field goes to Bunny and is kept on save', async ({ page }) => {
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
   const project = await openProject(page, 'Bunny drop')
   const field = bunnyField(page)
   await expect(field).toHaveAttribute('data-upload-enabled', 'true')
 
-  await drop(page, field, 'video.mp4', 'video/mp4')
+  // Keep the transfer in flight until we see the field's own progress.
+  const transfer = Promise.withResolvers()
+  await page.route('**/e2e/bunny/tus/*', async route => {
+    await transfer.promise
+    await route.continue()
+  })
+  try {
+    await drop(page, field, 'video.mp4', 'video/mp4')
+    const status = field.getByRole('status').filter({ hasText: /Laster opp · \d+%/ })
+    await expect(status.getByRole('progressbar')).toBeVisible()
+  } finally {
+    transfer.resolve()
+  }
 
   const videoId = await expectBunnyVideo(field)
+  await expect(field.locator('.media-field-preview img')).toBeVisible()
   await expectSaved(page, project, field, videoId)
+})
+
+test('a processing video keeps its film icon centered in the thumbnail area', async ({ page }) => {
+  const video = await factory(page, 'Brando.Videos.Video', {
+    type: 'bunny', status: 'processing', title: 'A long interview title that wraps on a phone',
+  })
+  await openProject(page, 'Bunny processing', { bunny_video_id: video.id })
+  const field = bunnyField(page)
+  await expect(field).toHaveAttribute('data-processing-video', 'true')
+  await expect(field.getByRole('status')).toBeVisible()
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    const card = await field.boundingBox()
+    const icon = await field.locator('.media-field-preview .lucide-film').boundingBox()
+    expect(Math.abs(icon.y + icon.height / 2 - (card.y + card.height / 2))).toBeLessThan(1)
+  }
 })
 
 // #3259: the picker handed its upload to the field, whose update raised, and

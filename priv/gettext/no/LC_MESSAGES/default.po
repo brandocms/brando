@@ -16739,7 +16739,7 @@ msgstr "Behandler video…"
 msgid "Processing. Please wait..."
 msgstr "Prosesserer. Vennligst vent…"
 
-#: lib/brando_admin/components/assets/media_field.ex
+#: lib/brando_admin/components/layouts/root.html.heex
 #: lib/brando_admin/live/upload_manager.ex
 #, elixir-autogen, elixir-format
 msgid "Processing…"
@@ -25171,6 +25171,7 @@ msgid "Upload anyway"
 msgstr "Last opp likevel"
 
 #: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/layouts/root.html.heex
 #, elixir-autogen, elixir-format
 msgid "Upload cancelled"
 msgstr "Opplasting avbrutt"
@@ -25273,6 +25274,11 @@ msgstr "Opplastet fil"
 #, elixir-autogen, elixir-format
 msgid "Uploaded video"
 msgstr "Opplastet video"
+
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "Uploading"
+msgstr "Laster opp"
 
 #: lib/brando/cdn.ex
 #, elixir-autogen, elixir-format
@@ -25950,6 +25956,11 @@ msgstr "Venter på verktøyet …"
 #, elixir-autogen, elixir-format
 msgid "Waiting to start"
 msgstr "Venter på å starte"
+
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "Waiting to upload…"
+msgstr "Venter på opplasting…"
 
 #: lib/brando_admin/components/form/transformer.ex
 #, elixir-autogen, elixir-format

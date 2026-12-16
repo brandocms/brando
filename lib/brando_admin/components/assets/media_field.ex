@@ -98,7 +98,6 @@ defmodule BrandoAdmin.Components.Assets.MediaField do
       data-asset-id={@asset && @asset.id}
       data-processing-image={to_string(@processing_image?)}
       data-processing-video={to_string(@video_status == :processing)}
-      data-upload-processing={gettext("Processing…")}
     >
       <input :if={@upload_enabled?} type="file" class="file-input" accept={@accept} aria-label={gettext("Upload media")} />
       {render_slot(@inner_block)}
