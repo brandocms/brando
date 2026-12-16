@@ -155,9 +155,15 @@ defmodule Brando.Impact do
 
     settings ++
       Enum.map(Map.get(list, "redirects", []), fn rule ->
-        Enum.join([rule["language"], rule["pattern"], rule["status"], rule["target"]], " ")
+        [rule["language"], redirect_source(rule), rule["status"], rule["target"]]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.join(" ")
       end)
   end
+
+  # Listed paths are compiled to regexes. A custom rule already stores what the editor typed.
+  defp redirect_source(%{"kind" => "listed", "source" => path}) when is_binary(path), do: path
+  defp redirect_source(rule), do: rule["pattern"]
 
   @doc "Read a row returned by compare/4, never a path from the browser."
   def details(site, baseline, candidate, row) do

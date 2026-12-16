@@ -94,6 +94,18 @@ defmodule Brando.ImpactTest do
            ] = review(ctx).findings.introduced
   end
 
+  test "a listed redirect shows the original path and a regex rule keeps its pattern", %{new: new} = ctx do
+    write(new, "about/index.html", page("About"))
+    listed = [%{source: "/old-about.html", target: "/about", status: 301}]
+    rules = [{"en", %{from: "/docs/[0-9]+$", to: "/about", code: 302}}]
+    {list, []} = Brando.SSG.RedirectList.build(listed, ["/about"], rules)
+    write(new, "_redirects.json", Jason.encode!(list))
+
+    {_, lines} = review(ctx).redirects
+    assert "/old-about.html 301 /about" in lines
+    assert "en /docs/[0-9]+$ 302 /about" in lines
+  end
+
   test "saved redirect languages affect routing even with the same rules", %{old: old, new: new} = ctx do
     redirects = [%{source: "/old", pattern: "/old$", exact: true, language: "en", target: "/", status: 301}]
 
