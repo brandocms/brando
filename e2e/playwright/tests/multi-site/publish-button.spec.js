@@ -199,11 +199,56 @@ test('compares retained layouts and opens the matching block in the editor', asy
   await expect.poll(() => after.evaluate(el => el.contentWindow.scrollY)).toBeGreaterThan(100)
   await visual.getByRole('button', { name: 'Split' }).click()
   await expect(slider).toHaveValue('51')
-  await page.locator('#impact-page-0 .impact-row').click()
+  await visual.locator('.visual-block summary').first().click()
+  const all = visual.getByRole('button', { name: /View all .* pages/ })
+  await all.click()
+  const drawer = page.getByRole('dialog', { name: 'Pages using this module' })
+  await expect(drawer.getByRole('listitem')).toHaveCount(20)
+  await drawer.getByRole('button', { name: 'Next' }).click()
+  await expect(drawer.getByText('2 of 2')).toBeVisible()
+  await drawer.getByRole('button', { name: 'Previous' }).click()
+  await expect(drawer.getByText('Current page')).toBeVisible()
+  const search = drawer.getByRole('searchbox')
+  await search.fill('no-such-page')
+  await expect(drawer.getByText('No matching pages')).toBeVisible()
+  await search.fill('JOURNAL')
+  await expect(drawer.getByRole('listitem')).toHaveCount(1)
+  await expect(drawer.getByText('/journal')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(slider).toHaveValue('51')
+  await all.click()
+  await expect(drawer.getByRole('listitem')).toHaveCount(20)
+  await drawer.getByRole('button', { name: 'Review changes' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page.locator('.impact-row[aria-expanded=true]')).toContainText('/journal')
+  await page.locator('.impact-row[aria-expanded=true]').click()
   await expect(visual).toHaveCount(0)
 
   await page.locator('.impact-row').filter({ hasText: '/images' }).click()
+  const cover = after.contentFrame().getByAltText('Case cover')
+  await expect(cover).toHaveAttribute('src', /\/publishing\/review-image\//)
+  await expect(cover).toHaveJSProperty('naturalWidth', 1)
+  await expect(before.contentFrame().getByAltText('Case cover')).toHaveAttribute('src', await cover.getAttribute('src'))
   await expect(visual.getByRole('button', { name: /Image unavailable.*Missing/ })).toBeVisible()
   await expect(visual.getByRole('button', { name: /Image unavailable.*Large/ })).toHaveCount(0)
   await expect(visual.locator('[data-position]')).toHaveText('Changes · 1')
+
+  // Only the mobile photo changed. Let both frames resize before its response arrives.
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  await page.route('**/publishing/review-image/*', async route => {
+    await pending
+    await route.continue()
+  })
+  try {
+    const request = page.waitForRequest('**/publishing/review-image/*')
+    await visual.getByRole('button', { name: 'Mobile' }).click()
+    await request
+    await expect(visual.locator('.visual-size')).toHaveText('375 × 812')
+  } finally {
+    release()
+  }
+  await expect(cover).toHaveJSProperty('currentSrc', await after.contentFrame().locator('source').getAttribute('srcset'))
+  await expect(visual.locator('[data-position]')).toHaveText('Changes · 2')
 })

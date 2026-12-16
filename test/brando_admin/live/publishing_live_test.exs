@@ -911,6 +911,37 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert Builds.get_build(ready.id).status == :ready
     end
 
+    test "review images require the same reader, site, accessible build and retained regular file", c do
+      ready = ready_build_for(c)
+      path = Path.join(ready.build_path, "photo.jpg")
+      File.write!(path, "saved image")
+      reader = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      grant = join_group!(scope, reader, ~w(brando.admin.access brando.publishing.read))
+      photos = Brando.Impact.Photos.new(URI.parse("https://admin.test"), reader)
+      {url, _} = Brando.Impact.Photos.url(photos, ready, "photo.jpg")
+      token = Path.basename(url)
+      assert {:ok, ^path} = Brando.Impact.Photos.resolve(token, reader, c.site)
+      assert :error = Brando.Impact.Photos.resolve(token, c.current_user, c.site)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, %{c.site | id: c.site.id + 1})
+      assert :error = Brando.Impact.Photos.resolve(token <> "x", reader, c.site)
+      conn = c.conn |> recycle() |> log_in_user(reader) |> get(URI.parse(url).path)
+      assert response(conn, 200) == "saved image"
+      assert get_resp_header(conn, "content-type") == ["image/jpeg"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      File.rm!(path)
+      File.ln_s!(Path.join(ready.build_path, "index.html"), path)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+      File.rm!(path)
+      File.write!(path, "saved image")
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+      {:ok, :ok} = Brando.Authorization.Groups.add_member(scope, grant.id, reader.id)
+      assert {:ok, ^path} = Brando.Impact.Photos.resolve(token, reader, c.site)
+      {:ok, _} = Builds.update(ready, %{pruned_at: DateTime.utc_now()})
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+    end
+
     test "a frequently used module keeps its total and prioritizes links to changed pages" do
       paths = Enum.map(1..1_000, &"/page-#{&1}") ++ ["/r%C3%B8d"]
 
@@ -938,6 +969,15 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert Floki.text(Floki.find(document, ".visual-block summary")) =~ "(1001)"
       assert length(Floki.find(document, ".visual-block li")) <= 10
       assert Floki.text(Floki.find(document, ".visual-block button[phx-value-index='1']")) =~ "/r%C3%B8d"
+      assert Floki.text(Floki.find(document, ".visual-block")) =~ "View all 1001 pages"
+
+      pages = [%{path: "/page-1"}, %{path: "/r%C3%B8d"}]
+      usage = &BrandoAdmin.Components.ImpactVisual.usage(&1, &2, sources, pages, 0)
+      state = usage.(nil, %{"uid" => "1"})
+      assert state.last == 51
+      assert %{page: 2} = second = usage.(state, %{"step" => "next"})
+      assert %{page: 1, results: [{"/r%C3%B8d", 1}]} = usage.(second, %{"query" => "RØD"})
+      assert is_nil(usage.(state, %{"uid" => "unknown"}))
     end
 
     test "revoking page access removes open block links and usage while the review stays available", c do
@@ -975,12 +1015,16 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       render_async(view)
       assert has_element?(view, ".visual-block a")
       assert has_element?(view, ".visual-block details")
+      [uid] = view |> render() |> Floki.parse_document!() |> Floki.attribute(".visual-block", "data-source")
+      render_click(view, "review_usage", %{"uid" => uid})
+      assert has_element?(view, "#impact-usage li", "/second")
       view |> element(".impact-previews button", "Content") |> render_click()
       assert has_element?(view, ".visual-block a")
       {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
       render_async(view)
       assert has_element?(view, "#impact-page-0 .impact-row")
       refute has_element?(view, ".visual-block")
+      refute has_element?(view, "#impact-usage li")
       refute render(view) =~ "data-impact-source"
     end
 

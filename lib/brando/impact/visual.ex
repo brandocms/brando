@@ -1,13 +1,14 @@
 defmodule Brando.Impact.Visual do
   @moduledoc """
   An on-demand, scriptless view of a retained page. Nothing is written to
-  either build. The frame has no preview token, admin markup or network
-  dependencies. Only URLs in the saved document can name build resources.
+  either build. The frame has no preview token or external dependencies.
+  Only URLs in the saved document can name build resources.
   """
   alias Brando.HTML.Tree
   alias Brando.Impact.CSS
   alias Brando.Impact.Links
   alias Brando.Impact.Manifest
+  alias Brando.Impact.Photos
   alias Brando.Impact.Sources
   alias Brando.Impact.Srcset
   alias Brando.SSG.BuildPath
@@ -16,7 +17,7 @@ defmodule Brando.Impact.Visual do
   @max_html 2 * 1024 * 1024
   @media ~w(.png .jpg .jpeg .gif .svg .webp .avif .ico .woff .woff2 .ttf .otf)
   @excluded ~w(base meta script iframe frame frameset object embed portal template noscript)
-  @policy "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+  @policy "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:"
   @style "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}html{scrollbar-width:none}"
   @blank "data:,"
   @omitted "data:,impact-omitted"
@@ -26,10 +27,12 @@ defmodule Brando.Impact.Visual do
   defp html?(file), do: Path.extname(file) in [".html", ".htm"]
 
   # The caller selects a row from Impact.compare/4, never a client-supplied path.
-  def compare(site, baseline, candidate, row, user) do
+  def compare(site, baseline, candidate, row, user, origin \\ nil) do
+    photos = Photos.new(origin, user)
+
     with true <- available?(row) and Brando.Impact.reviewable?(site, baseline, candidate),
-         {:ok, before} <- frame(site, baseline, row.before, nil),
-         {:ok, proposed} <- frame(site, candidate, row.proposed, user) do
+         {:ok, before, photos} <- frame(site, baseline, row.before, nil, photos),
+         {:ok, proposed, _} <- frame(site, candidate, row.proposed, user, Photos.next(photos, row)) do
       {:ok, %{before: before, proposed: proposed}}
     else
       _ -> {:error, :unavailable}
@@ -38,10 +41,10 @@ defmodule Brando.Impact.Visual do
     _error in [File.Error, Jason.DecodeError, ArgumentError] -> {:error, :unavailable}
   end
 
-  defp frame(_site, _build, nil, _user), do: {:ok, nil}
-  defp frame(_site, nil, _file, _user), do: :error
+  defp frame(_site, _build, nil, _user, photos), do: {:ok, nil, photos}
+  defp frame(_site, nil, _file, _user, _photos), do: :error
 
-  defp frame(site, build, file, user) do
+  defp frame(site, build, file, user, photos) do
     with {:ok, files} <- BuildPath.retained_files(site, build),
          true <- MapSet.member?(files, file),
          path = Manifest.checked_path!(build.build_path, file),
@@ -53,8 +56,9 @@ defmodule Brando.Impact.Visual do
       base = document |> Tree.find(&match?({"base", _, _}, &1)) |> List.first() |> Tree.attr("href")
       context = {index, Links.base(index, url, base)}
       {document, sources} = Sources.annotate(document, html, url, site, build, user)
-      {nodes, remaining} = render(document, context, %{bytes: @budget, repeats: @budget, media: %{}, limited: false})
-      {:ok, %{html: Tree.to_html(nodes), sources: sources, limited: remaining.limited}}
+      budget = %{bytes: @budget, repeats: @budget, media: %{}, limited: false, photos: photos, build: build}
+      {nodes, remaining} = render(document, context, budget)
+      {:ok, %{html: Tree.to_html(nodes), sources: sources, limited: remaining.limited}, remaining.photos}
     end
   end
 
@@ -65,7 +69,8 @@ defmodule Brando.Impact.Visual do
 
   defp element({"head", _, children}, context, left) do
     {children, left} = render(children, context, left)
-    policy = {"meta", [{"http-equiv", "Content-Security-Policy"}, {"content", @policy}], []}
+    content = if left.photos, do: @policy <> " " <> left.photos.base, else: @policy
+    policy = {"meta", [{"http-equiv", "Content-Security-Policy"}, {"content", content}], []}
     {{"head", [], [policy | children] ++ [{"style", [], [@style]}]}, left}
   end
 
@@ -210,7 +215,12 @@ defmodule Brando.Impact.Visual do
   defp resource(ref, {index, base}, left) do
     with {_, {:file, file}} <- Links.resolve(index, base, ref),
          true <- String.downcase(Path.extname(file)) in @media do
-      embed(index, file, left)
+      if left.photos && Photos.raster?(file) do
+        {url, photos} = Photos.url(left.photos, left.build, file)
+        {url, %{left | photos: photos}}
+      else
+        embed(index, file, left)
+      end
     else
       {_, reason} when reason in [:missing, :gone, :loop] -> {@blank, limited(left)}
       _ -> {@omitted, limited(left)}

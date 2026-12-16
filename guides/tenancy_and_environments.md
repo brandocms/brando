@@ -2564,15 +2564,19 @@ place two elements over one another.
 
 Your browser displays the retained HTML, styles, images and fonts, even
 after a preview link expires. This requires no browser service on the
-server. Each version is limited to 2 MiB of HTML and 8 MiB of referenced
-files, including stylesheets imported by other stylesheets. For responsive
-images, Brando selects standard-resolution variants for the three review
-widths. For complex image sizes such as `calc()`, the browser chooses
-from the variants that fit within the limit. Repeated copies of embedded
-media have a separate 8 MiB limit. Images omitted to fit the review
-are excluded from broken-image warnings. Scripts, embedded
-pages and external resources are disabled. Check the build preview for
-interactive features and remotely hosted media.
+server. Photos such as JPEG, PNG, WebP and AVIF load directly from the
+saved build through the admin. They have no combined size limit. The
+browser requests the responsive variant it needs for the selected width.
+A large gallery can still take time to download. Each image link works
+for one hour for the reviewer in that site while they have publishing
+access. Close and reopen the page comparison to refresh the links.
+
+Each version allows 2 MiB of HTML and 8 MiB of inline resources, including
+stylesheets, fonts and SVGs. Repeated copies of embedded media have a
+separate 8 MiB limit. Images omitted to fit the review are excluded from
+broken-image warnings. Scripts, embedded pages and external resources
+are disabled. Check the build preview for interactive features and
+remotely hosted media.
 
 **Blocks on this page** connects the proposed version to current content.
 Select a block to locate it, or use **Edit block** to open it in a new
@@ -2580,8 +2584,10 @@ tab. The link works only in the original site and environment while you
 have access. A block inside a shared fragment opens the fragment. Expand
 the first occurrence of a shared module or fragment to see how many
 readable pages use it now, including through nested fragments. The list
-shows up to eight other paths, with changed pages first. Select a changed
-path to open its review.
+shows up to eight other paths, with changed pages first. When there are
+more, **View all** opens a drawer with the complete list, including the
+current page. Search by path or browse 20 pages at a time. Choose **Review
+changes** beside a changed path to open its comparison.
 
 Brando only shows a match when the page has a unique identifier, the
 current environment produced the build and the saved block output still

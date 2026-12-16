@@ -3,7 +3,11 @@ defmodule BrandoAdmin.Components.ImpactVisual do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  alias BrandoAdmin.Components.Content
+  alias Phoenix.LiveView.JS
+
   @usage_limit 8
+  @page_size 20
 
   attr :groups, :list, required: true
 
@@ -60,7 +64,7 @@ defmodule BrandoAdmin.Components.ImpactVisual do
   end
 
   def viewer(assigns) do
-    indexes = assigns.pages |> Enum.with_index() |> Map.new(fn {row, index} -> {row.path, index} end)
+    indexes = page_indexes(assigns.pages)
     proposed = assigns.visual.proposed
     sources = if proposed, do: summarize_usage(proposed.sources, indexes, assigns.path), else: []
     assigns = assign(assigns, indexes: indexes, sources: sources, before: assigns.visual.before, proposed: proposed)
@@ -169,6 +173,16 @@ defmodule BrandoAdmin.Components.ImpactVisual do
                   <code :if={is_nil(@indexes[path])}>{path}</code>
                 </li>
               </ul>
+              <button
+                :if={source.more?}
+                type="button"
+                class="btn btn--sm"
+                aria-haspopup="dialog"
+                aria-controls="impact-usage"
+                phx-click={JS.push("review_usage", value: %{uid: source.uid}) |> toggle_drawer("#impact-usage")}
+              >
+                {ngettext("View all %{count} page", "View all %{count} pages", source.total)}
+              </button>
             </details>
             <a :if={source.edit} href={source.edit} class="btn btn--sm" target="_blank" rel="noreferrer">{gettext(
               "Edit block"
@@ -196,11 +210,125 @@ defmodule BrandoAdmin.Components.ImpactVisual do
         else
           {changed, other} = Enum.split_with(source.paths -- [current], &Map.has_key?(indexes, &1))
           sample = Enum.take(changed ++ other, @usage_limit)
-          row = Map.put(%{source | paths: sample}, :total, length(source.paths))
+
+          row =
+            Map.merge(source, %{
+              paths: sample,
+              total: length(source.paths),
+              more?: length(changed) + length(other) > @usage_limit
+            })
+
           {row, MapSet.put(seen, source.dependency)}
         end
       end)
 
     rows
+  end
+
+  defp page_indexes(pages), do: pages |> Enum.with_index() |> Map.new(fn {row, index} -> {row.path, index} end)
+
+  # Only the current comparison supplies readable paths. The drawer lives
+  # outside the ignored viewer so filtering never replaces the two frames.
+  def usage(_, %{"uid" => uid}, sources, pages, selected) do
+    with %{} = source <- Enum.find(sources, &(&1.uid == uid)) do
+      indexes = page_indexes(pages)
+      {changed, rest} = Enum.split_with(source.paths, &Map.has_key?(indexes, &1))
+      rows = Enum.map(changed ++ rest, &{&1, indexes[&1]})
+      %{rows: rows, selected: selected, label: source.label, shared: source.shared} |> search("")
+    end
+  end
+
+  def usage(_, %{"close" => true}, _, _, _), do: nil
+  def usage(nil, _, _, _, _), do: nil
+
+  def usage(state, %{"query" => query}, _, _, _) when is_binary(query), do: search(state, String.slice(query, 0, 200))
+
+  def usage(state, %{"step" => step}, _, _, _) when step in ["next", "prev"] do
+    page = if step == "next", do: state.page + 1, else: state.page - 1
+    %{state | page: min(max(1, page), state.last)}
+  end
+
+  def usage(state, _, _, _, _), do: state
+
+  defp search(state, query) do
+    term = query |> String.trim() |> display_path() |> String.downcase()
+    results = Enum.filter(state.rows, fn {path, _} -> String.contains?(String.downcase(display_path(path)), term) end)
+    count = length(results)
+    Map.merge(state, %{query: query, results: results, count: count, page: 1, last: max(1, ceil(count / @page_size))})
+  end
+
+  defp display_path(path) do
+    decoded = URI.decode(path)
+    if String.valid?(decoded), do: decoded, else: path
+  end
+
+  defp current_page(usage), do: Enum.slice(usage.results, (usage.page - 1) * @page_size, @page_size)
+
+  attr :usage, :map, default: nil
+
+  def usage_drawer(assigns) do
+    ~H"""
+    <Content.drawer
+      id="impact-usage"
+      class="impact-usage"
+      title={if @usage && @usage.shared, do: gettext("Pages using this fragment"), else: gettext("Pages using this module")}
+      subtitle={@usage && @usage.label}
+      icon="files"
+      narrow
+      workspace
+      close={JS.push("review_usage", value: %{close: true}) |> toggle_drawer("#impact-usage")}
+    >
+      <:info>
+        <form id="impact-usage-search" phx-change="review_usage" phx-submit="review_usage">
+          <.icon name="search" />
+          <input
+            type="search"
+            name="query"
+            aria-label={gettext("Search paths")}
+            placeholder={gettext("Search paths")}
+            phx-debounce="150"
+            maxlength="200"
+            value={@usage && @usage.query}
+            autocomplete="off"
+          />
+        </form>
+      </:info>
+      <%= if @usage do %>
+        <p :if={@usage.count == 0} role="status">{gettext("No matching pages")}</p>
+        <ul id={"impact-usage-results-#{@usage.page}"}>
+          <li :for={{path, index} <- current_page(@usage)}>
+            <code>{display_path(path)}</code>
+            <span :if={index == @usage.selected} class="badge">{gettext("Current page")}</span>
+            <button
+              :if={index && index != @usage.selected}
+              type="button"
+              class="btn btn--sm"
+              phx-click="review_page"
+              phx-value-index={index}
+              phx-value-open="true"
+            >
+              {gettext("Review changes")}
+            </button>
+          </li>
+        </ul>
+      <% end %>
+      <:footer :if={@usage}>
+        <span role="status">{ngettext("%{count} page", "%{count} pages", @usage.count)}</span>
+        <nav :if={@usage.last > 1} aria-label={gettext("Pages")}>
+          <button class="btn btn--sm" type="button" phx-click="review_usage" phx-value-step="prev" disabled={@usage.page == 1}>{gettext(
+            "Previous"
+          )}</button>
+          <span>{gettext("%{page} of %{total}", page: @usage.page, total: @usage.last)}</span>
+          <button
+            class="btn btn--sm"
+            type="button"
+            phx-click="review_usage"
+            phx-value-step="next"
+            disabled={@usage.page == @usage.last}
+          >{gettext("Next")}</button>
+        </nav>
+      </:footer>
+    </Content.drawer>
+    """
   end
 end

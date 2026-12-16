@@ -1178,6 +1178,11 @@ msgstr ""
 msgid "%{name}’s edit stays and this module is left out of the apply. The release file is then out of date: Block modules marks it until a developer exports the module (Block modules → Export, or mix brando.modules export) and commits it to priv/modules."
 msgstr ""
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "%{page} of %{total}"
+msgstr ""
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{program} is not installed on this server."
@@ -6919,6 +6924,11 @@ msgstr ""
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "Curate reusable modules, containers, and palettes across sites"
+msgstr ""
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Current page"
 msgstr ""
 
 #: lib/brando_admin/live/users/user_update_password_live.ex
@@ -13758,6 +13768,7 @@ msgstr ""
 msgid "Newest first. Open a submission to read all of it."
 msgstr ""
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
@@ -14155,6 +14166,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/select.ex
 #, elixir-autogen, elixir-format
 msgid "No matching options"
+msgstr ""
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "No matching pages"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -16126,6 +16142,7 @@ msgid "Page removed without a redirect"
 msgstr ""
 
 #: lib/brando_admin/components/content/list.ex
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/search_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
@@ -16776,6 +16793,7 @@ msgstr ""
 msgid "Previews"
 msgstr ""
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
@@ -18833,6 +18851,7 @@ msgstr ""
 msgid "Review and edit group permissions and memberships before enabling group authorization."
 msgstr ""
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #: lib/brando_admin/live/nav.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -19815,6 +19834,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field/module_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Search modules"
+msgstr ""
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Search paths"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -25971,6 +25995,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "View access"
 msgstr ""
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "View all %{count} page"
+msgid_plural "View all %{count} pages"
+msgstr[0] ""
+msgstr[1] ""
 
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format

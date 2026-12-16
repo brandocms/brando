@@ -306,8 +306,13 @@ defmodule E2E.MultiSiteHosts do
         page = Repo.get_by!(Brando.Pages.Page, uri: "index", language: :en)
         {:ok, entry} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
         {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+        shared_pages(page, admin)
         {identifier.url, entry.rendered_blocks}
       end)
+
+    # A valid pixel with padding beyond the inline review limit.
+    pixel = Base.decode64!("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    photo = pixel <> :binary.copy(<<0>>, 9 * 1024 * 1024)
 
     for {build, heading, colour} <- [
           {deployed, "Welcome", "midnightblue"},
@@ -349,7 +354,12 @@ defmodule E2E.MultiSiteHosts do
           {file, page},
           {"journal/index.html", page},
           {"images/index.html",
-           ~s(<img src="/large.svg" width="12" height="8" alt="Large"><img src="/missing.svg" width="12" height="8" alt="Missing">)},
+           """
+           <div><picture><source media="(max-width: 500px)" srcset="/mobile.png"><img src="/photo.png" alt="Case cover"></picture></div>
+           <img src="/large.svg" width="12" height="8" alt="Large"><img src="/missing.svg" width="12" height="8" alt="Missing">
+           """},
+          {"photo.png", photo},
+          {"mobile.png", pixel <> build.version},
           {"large.svg",
            ~s(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"></svg>) <>
              if(build == candidate, do: :binary.copy(" ", 8 * 1024 * 1024), else: "")},
@@ -429,6 +439,37 @@ defmodule E2E.MultiSiteHosts do
         prefix: "public"
       )
     end)
+  end
+
+  defp shared_pages(page, admin) do
+    [%{block: block} | _] = Repo.preload(page, entry_blocks: :block).entry_blocks
+
+    for uri <- ~w(journal about archive atlas autumn catalogue contact design exhibitions identity information
+                  interviews library news people posters projects publications research services studio summer winter) do
+      entry =
+        Repo.insert!(%Brando.Pages.Page{
+          uri: uri,
+          title: String.capitalize(uri),
+          language: :en,
+          status: :published,
+          creator_id: admin.id,
+          template: "default.html",
+          entry_blocks: [
+            %Brando.Pages.Page.Blocks{
+              sequence: 0,
+              block: %Brando.Content.Block{
+                type: :module,
+                uid: Brando.Utils.generate_uid(),
+                module_id: block.module_id,
+                source: Brando.Pages.Page.Blocks,
+                creator_id: admin.id
+              }
+            }
+          ]
+        })
+
+      {:ok, _} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+    end
   end
 
   # Each deploy makes the build before it earlier (archived)

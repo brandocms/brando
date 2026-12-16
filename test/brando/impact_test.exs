@@ -441,6 +441,39 @@ defmodule Brando.ImpactTest do
     assert byte_size(frame.html) < 5 * 1024 * 1024
   end
 
+  test "a photo case can exceed the inline limit on both sides without inflating the frame", ctx do
+    %{site: site, old: old, new: new} = ctx
+    user = Brando.Factory.insert(:random_user, role: :superuser)
+    gallery = for n <- 1..24, into: "", do: ~s|<img src="/#{n}.jpg" alt="Photo #{n}">|
+
+    for build <- [old, new] do
+      write(build, "index.html", page(gallery <> gallery, ~s|<style>body{background:url('/1.jpg')}</style>|))
+
+      for n <- 1..24 do
+        pixels = if n == 24, do: build.id, else: n
+        write(build, "#{n}.jpg", :binary.copy(<<pixels>>, 1024 * 1024))
+      end
+    end
+
+    [row] = review(ctx).pages
+    assert {:ok, frames} = Visual.compare(site, old, new, row, user, URI.parse("https://admin.test"))
+
+    urls = fn frame ->
+      refute frame.limited
+      assert byte_size(frame.html) < 24 * 1024
+      assert frame.html =~ "img-src data: https://admin.test/admin/config/publishing/review-image/"
+      refute frame.html =~ "data:image/jpeg"
+      for [_, url] <- Regex.scan(~r/<img src="([^"]+)"/, frame.html), do: url
+    end
+
+    before = urls.(frames.before)
+    proposed = urls.(frames.proposed)
+    assert length(before) == 48
+    assert length(Enum.uniq(proposed)) == 24
+    assert Enum.take(before, 23) == Enum.take(proposed, 23)
+    refute List.last(before) == List.last(proposed)
+  end
+
   test "responsive variants use the image slot width, including on picture sources", %{site: site, new: new} do
     variants = for width <- [200, 400, 800, 1600], do: "#{width}.png #{width}w"
     candidates = Enum.join(variants, ", ")

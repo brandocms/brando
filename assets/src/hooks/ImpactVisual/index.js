@@ -61,6 +61,13 @@ export default () => ({
     if (options.signal.aborted || frame.contentDocument !== doc) return
 
     doc.defaultView.addEventListener('resize', () => this.measure(), options)
+    // A responsive source can finish loading after the resize measurement.
+    // Image events don't bubble, so listen on the document in capture phase.
+    const imageSettled = event => {
+      if (event.target.localName === 'img') this.measure()
+    }
+    doc.addEventListener('load', imageSettled, { ...options, capture: true })
+    doc.addEventListener('error', imageSettled, { ...options, capture: true })
     doc.addEventListener('scroll', () => this.sync(frame), options)
     const locate = event => this.block(sourceOf(event.target))
     doc.addEventListener('pointerover', locate, options)

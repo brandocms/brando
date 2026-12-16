@@ -407,7 +407,7 @@ defmodule BrandoAdmin.Authorization do
   defp event_action(:publishing, event) do
     case event do
       # Switching the build form between now and a set time stores nothing
-      event when event in ~w(change_build review_tab review_page review_more) -> :read
+      event when event in ~w(change_build review_tab review_page review_more review_usage) -> :read
       "request_build" -> :build
       "schedule_build" -> :schedule
       event when event in ["deploy", "rollback"] -> :deploy

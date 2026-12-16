@@ -386,6 +386,38 @@
   .impact-affected, .visual-issues { display: flex; flex-wrap: wrap; gap: 8px; }
   .impact-affected { padding: 0 0 16px 28px; }
 
+  .drawer.impact-usage {
+    .drawer-heading-text { overflow-wrap: anywhere; }
+    .drawer-info form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 16px 20px;
+      padding: 0 12px;
+      border: 1px solid var(--brando-line-strong);
+      border-radius: var(--brando-radius-md);
+      &:focus-within { outline: 2px solid var(--brando-accent); }
+      [data-icon] { width: 16px; height: 16px; color: var(--brando-muted); }
+      input { flex: 1; min-width: 0; height: 40px; border: 0; background: transparent; color: inherit; font: inherit; outline: none; }
+    }
+    .drawer-form { padding: 0 20px 20px; }
+    .drawer-form p { color: var(--brando-muted); }
+    ul { max-height: 100%; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+    li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      min-height: 46px;
+      padding: 8px 0;
+      border-top: 1px solid var(--brando-line-soft);
+    }
+    code { font: var(--brando-text-md)/1.5 var(--brando-font-mono); overflow-wrap: anywhere; }
+    .badge, .btn { flex: none; }
+    .drawer-footer { padding: 16px 20px; flex-wrap: wrap; gap: 8px; }
+    nav { display: flex; align-items: center; gap: 8px; font-size: var(--brando-text-sm); }
+  }
+
   .impact-visual {
     --split: 50%;
     border: 1px solid var(--brando-line);
@@ -528,6 +560,7 @@
     .visual-block a { margin-left: auto; }
     .visual-block summary { padding: 4px; }
     .visual-block details { min-width: 0; }
+    .visual-block details > .btn { margin: 4px 0 8px; }
 
     @media (max-width: 700px) {
       .visual-controls, .visual-tools, .visual-report { padding: 8px; }

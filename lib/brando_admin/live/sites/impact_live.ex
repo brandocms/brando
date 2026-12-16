@@ -45,6 +45,7 @@ defmodule BrandoAdmin.Sites.ImpactLive do
               do: get_connect_info(socket, :user_agent)
             ),
           page_view: "content",
+          usage: nil,
           visual: nil,
           details: nil
         )
@@ -187,6 +188,15 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   def handle_event("review_more", %{"list" => "pages"}, socket), do: {:noreply, update(socket, :limit, &(&1 + @batch))}
   def handle_event("review_more", _params, socket), do: {:noreply, update(socket, :shown, &(&1 + @batch))}
 
+  def handle_event(
+        "review_usage",
+        params,
+        %{assigns: %{state: :ready, visual: %{proposed: %{sources: sources}}}} = socket
+      ) do
+    %{report: report, selected: selected, usage: usage} = socket.assigns
+    {:noreply, assign(socket, usage: ImpactVisual.usage(usage, params, sources, report.pages, selected))}
+  end
+
   def handle_event("review_page", %{"view" => view, "index" => index}, socket) do
     %{selected: n, visual: visual, state: state} = socket.assigns
 
@@ -252,12 +262,14 @@ defmodule BrandoAdmin.Sites.ImpactLive do
     %{site: site, candidate: candidate, baseline: baseline, selected: n, current_user: user} = socket.assigns
     ref = make_ref()
     sandbox = socket.assigns.sandbox
+    origin = socket.host_uri
     locale = Gettext.get_locale(Brando.Gettext)
 
     task =
       Brando.Tenant.capture_context(fn ->
         if sandbox, do: Phoenix.Ecto.SQL.Sandbox.allow(sandbox, Ecto.Adapters.SQL.Sandbox)
-        Gettext.with_locale(Brando.Gettext, locale, fn -> Visual.compare(site, baseline, candidate, row, user) end)
+
+        Gettext.with_locale(Brando.Gettext, locale, fn -> Visual.compare(site, baseline, candidate, row, user, origin) end)
       end)
 
     socket
@@ -269,10 +281,10 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   defp focus_page(socket, _, _), do: socket
 
   defp stop_visual(%{assigns: %{selected: n, visual: {:loading, ref}}} = socket) do
-    socket |> cancel_async({:visual, n, ref}) |> assign(visual: nil)
+    socket |> cancel_async({:visual, n, ref}) |> assign(visual: nil, usage: nil)
   end
 
-  defp stop_visual(socket), do: assign(socket, visual: nil)
+  defp stop_visual(socket), do: assign(socket, visual: nil, usage: nil)
 
   @impl Phoenix.LiveView
   def render(assigns) do
@@ -430,6 +442,7 @@ defmodule BrandoAdmin.Sites.ImpactLive do
             "Show more"
           )}</button>
         </section>
+        <ImpactVisual.usage_drawer :if={is_map(@visual) && @visual.proposed} usage={@usage} />
         <TextDiff.diff
           :if={@report.redirects}
           id="impact-redirects"
