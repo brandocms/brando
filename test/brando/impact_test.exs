@@ -81,6 +81,17 @@ defmodule Brando.ImpactTest do
     assert findings.existing == []
   end
 
+  test "moving an image to an external base changes the missing-alt finding", %{old: old, new: new} = ctx do
+    write(old, "index.html", page(~s(Home<img src="tile.png">)))
+    write(old, "tile.png", "image")
+    write(new, "index.html", page(~s(Home<img src="/tile.png">), ~s(<base href="https://other.test/">)))
+
+    findings = review(ctx).findings
+    assert [%{kind: :alt, target: "https://other.test/tile.png"}] = findings.introduced
+    assert [%{kind: :alt, target: "/tile.png"}] = findings.resolved
+    assert findings.existing == []
+  end
+
   test "relative assets resolve against the source page or stylesheet's directory", %{new: new} = ctx do
     write(new, "index.html", page("Home"))
 

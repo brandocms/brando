@@ -28,7 +28,7 @@ defmodule Brando.Impact.Links do
         cond do
           host == hd(index.hosts) -> {url.path || "/", follow(index, url, [])}
           host in index.hosts -> {"//" <> host <> (url.path || "/"), follow(index, url, [])}
-          true -> {ref, :external}
+          true -> {URI.to_string(url), :external}
         end
 
       _other ->
