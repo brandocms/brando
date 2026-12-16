@@ -70,6 +70,58 @@ defmodule Brando.TenantLiveViewTest do
     assert environment.id == context.production.id
   end
 
+  defp pinned(context) do
+    %{
+      "brando_site_key" => context.site.key,
+      "brando_site_id" => to_string(context.site.id),
+      "brando_environment_key" => context.preview.key,
+      "brando_environment_id" => to_string(context.preview.id)
+    }
+  end
+
+  test "a pinned editor cannot fall back to production or a replacement with the same key", c do
+    params = pinned(c)
+    assert {_, preview} = LiveView.resolve_context(params, %{}, c.editor)
+    assert preview.id == c.preview.id
+    {:ok, _} = Registry.delete_environment(c.preview)
+    assert is_nil(LiveView.resolve_context(params, %{}, c.editor))
+    assert {_, %{live: true}} = LiveView.resolve_context(Map.take(params, ["brando_environment_key"]), %{}, c.editor)
+    {:ok, _} = Registry.create_environment(c.site, %{name: "Replacement", key: c.preview.key, live: false})
+    assert is_nil(LiveView.resolve_context(params, %{}, c.editor))
+  end
+
+  test "a pinned editor requires both site and environment, even with access to another site", c do
+    params = pinned(c)
+
+    {:ok, other} =
+      Registry.create_site(%{name: "Other", key: "other", languages: ["en"], default_language: "en", status: :active})
+
+    {:ok, _} = Registry.create_environment(other, %{name: "Production", key: "production", live: true})
+    {:ok, _} = Access.grant(c.editor, other, :editor)
+    assert is_nil(LiveView.resolve_context(%{params | "brando_site_id" => to_string(other.id)}, %{}, c.editor))
+    assert is_nil(LiveView.resolve_context(Map.delete(params, "brando_environment_id"), %{}, c.editor))
+    Access.revoke(c.editor, c.site)
+    assert is_nil(LiveView.resolve_context(params, %{}, c.editor))
+    assert {%{key: "other"}, _} = LiveView.resolve_context(%{}, %{}, c.editor)
+  end
+
+  test "an invalid pin stops the editor mount in single-site mode", c do
+    put_test_env(:tenancy_mode, :single)
+    put_test_env(:site_key, c.site.key)
+
+    socket =
+      Phoenix.Component.assign(
+        %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}}},
+        :current_user,
+        c.editor
+      )
+
+    params = %{pinned(c) | "brando_environment_id" => to_string(c.production.id)}
+
+    assert {:halt, %{redirected: {:redirect, %{to: "/admin/access-denied"}}}} =
+             LiveView.on_mount(:default, params, %{}, socket)
+  end
+
   test "resolves child LiveViews that are not mounted at the router", context do
     assert {site, environment} =
              LiveView.resolve_context(

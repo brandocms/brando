@@ -56,7 +56,11 @@ defmodule Brando.Tenant.LiveView do
           |> assign(%{current_site: nil, current_environment: nil, tenant_prefix: nil})
           |> follow_page_context(params, context(nil, nil))
 
-        if Tenant.mode() == :multi, do: without_site(socket, params), else: {:cont, socket}
+        cond do
+          AdminContext.pinned?(params) -> {:halt, redirect(socket, to: "/admin/access-denied")}
+          Tenant.mode() == :multi -> without_site(socket, params)
+          true -> {:cont, socket}
+        end
     end
   end
 

@@ -25,7 +25,7 @@ defmodule Brando.Impact.Sources do
     clean = Tree.map(document, &clear_source/1)
 
     if user && current_environment?(site, build) do
-      Boundary.with_scope(Boundary.actor_scope(user), fn -> match_entry(clean, body, path, user) end)
+      Boundary.with_scope(Boundary.actor_scope(user), fn -> match_entry(clean, body, path, user, pin(site, build)) end)
     else
       {clean, []}
     end
@@ -41,7 +41,7 @@ defmodule Brando.Impact.Sources do
   defp clear_source({tag, attrs, children}), do: {tag, Enum.reject(attrs, &(elem(&1, 0) == @attribute)), children}
   defp clear_source(node), do: node
 
-  defp match_entry(document, body, path, user) do
+  defp match_entry(document, body, path, user, pin) do
     urls = Enum.uniq([path, URI.decode(path), String.trim_trailing(path, "/") <> "/"])
 
     with [%{schema: schema, entry_id: id}] <- Repo.all(from(i in Identifier, where: i.url in ^urls, limit: 2)),
@@ -50,7 +50,7 @@ defmodule Brando.Impact.Sources do
          %{} = entry <- Repo.get(schema, id),
          nil <- Map.get(entry, :deleted_at) do
       annotated = FrontendEdit.with_active(fn -> fields(schema, entry, body) end)
-      match_blocks(document, annotated, user)
+      match_blocks(document, annotated, user, pin)
     else
       _ -> {document, []}
     end
@@ -65,9 +65,9 @@ defmodule Brando.Impact.Sources do
     end
   end
 
-  defp match_blocks(document, "", _user), do: {document, []}
+  defp match_blocks(document, "", _user, _pin), do: {document, []}
 
-  defp match_blocks(document, annotated, user) do
+  defp match_blocks(document, annotated, user, pin) do
     # A marker applies only to its siblings. The nearest nested module or
     # fragment wins, just as in frontend editing.
     blocks = annotated |> Tree.parse_fragment() |> marked([]) |> Enum.uniq()
@@ -81,7 +81,7 @@ defmodule Brando.Impact.Sources do
     # order in the Blueprint. A match must be unique on both sides.
     unique = for hash <- hashes, counts[hash] == 1, [uid] <- [by_digest[hash]], do: {uid, hash}
 
-    sources = describe(unique, annotated, user)
+    sources = describe(unique, annotated, user, pin)
     by_hash = Map.new(sources, &{&1.hash, &1.uid})
     marked = Tree.map(document, &mark_node(&1, tags, by_hash))
     {marked, Enum.uniq_by(sources, & &1.uid)}
@@ -121,7 +121,7 @@ defmodule Brando.Impact.Sources do
 
   defp mark_node(node, _, _), do: node
 
-  defp describe(unique, annotated, user) do
+  defp describe(unique, annotated, user, pin) do
     chains = Targets.chains(Enum.map(unique, &elem(&1, 0)))
     owners = MapSet.new(Manifest.field_keys(annotated))
     targets = chains |> Map.values() |> Enum.map(&Targets.target/1) |> Enum.uniq_by(& &1.uid)
@@ -150,7 +150,7 @@ defmodule Brando.Impact.Sources do
           label: labels[target.uid],
           shared: schema == Fragment,
           dependency: dependency(target, owner),
-          edit: if(permissions[owner], do: edit_path(schema, id, target.uid))
+          edit: if(permissions[owner], do: edit_path(schema, id, target.uid, pin))
         }
       end
 
@@ -158,15 +158,21 @@ defmodule Brando.Impact.Sources do
     Enum.map(matches, &Map.put(&1, :paths, Map.get(usage, &1.dependency, [])))
   end
 
-  defp edit_path(schema, id, uid) do
-    params =
-      if Tenant.enabled?() do
-        [block: uid, brando_site_key: Tenant.current_site_key(), brando_environment_key: Tenant.current_environment_key()]
-      else
-        [block: uid]
-      end
+  defp pin(site, build) do
+    if Tenant.enabled?() do
+      [
+        brando_site_key: site.key,
+        brando_environment_key: build.environment.key,
+        brando_site_id: site.id,
+        brando_environment_id: build.environment_id
+      ]
+    else
+      []
+    end
+  end
 
-    schema.__admin_route__(:update, [id]) <> "?" <> URI.encode_query(params)
+  defp edit_path(schema, id, uid, pin) do
+    schema.__admin_route__(:update, [id]) <> "?" <> URI.encode_query([{:block, uid} | pin])
   end
 
   defp dependency(_, {Fragment, id, _}), do: {:fragment, id}

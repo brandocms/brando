@@ -169,6 +169,8 @@ test('compares retained layouts and opens the matching block in the editor', asy
   const uid = url.searchParams.get('block')
   expect(url.searchParams.get('brando_site_key')).toBe('acme')
   expect(url.searchParams.get('brando_environment_key')).toBe('production')
+  expect(url.searchParams.get('brando_site_id')).toMatch(/^[0-9]+$/)
+  expect(url.searchParams.get('brando_environment_id')).toMatch(/^[0-9]+$/)
   const opened = page.waitForEvent('popup')
   await edit.click()
   const editor = await opened
