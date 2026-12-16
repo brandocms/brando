@@ -151,6 +151,10 @@
     height: auto; align-self: start; background: transparent;
     .image-content, img, picture { width: 100%; height: auto; object-fit: contain; }
   }
+  /* Until a poster is available, center the film icon across both grid rows. */
+  &[data-processing-video="true"] .media-field-preview:has(> [data-icon]) {
+    align-self: stretch; background: var(--brando-surface-hover);
+  }
 }
 /* A source other than Upload is its icon alone (`MediaField.icon_button/1`),
    in every field and at every width: its label stays the accessible name and

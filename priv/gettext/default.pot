@@ -16737,7 +16737,7 @@ msgstr ""
 msgid "Processing. Please wait..."
 msgstr ""
 
-#: lib/brando_admin/components/assets/media_field.ex
+#: lib/brando_admin/components/layouts/root.html.heex
 #: lib/brando_admin/live/upload_manager.ex
 #, elixir-autogen, elixir-format
 msgid "Processing…"
@@ -25167,6 +25167,7 @@ msgid "Upload anyway"
 msgstr ""
 
 #: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/layouts/root.html.heex
 #, elixir-autogen, elixir-format
 msgid "Upload cancelled"
 msgstr ""
@@ -25268,6 +25269,11 @@ msgstr ""
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Uploaded video"
+msgstr ""
+
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "Uploading"
 msgstr ""
 
 #: lib/brando/cdn.ex
@@ -25945,6 +25951,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Waiting to start"
+msgstr ""
+
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "Waiting to upload…"
 msgstr ""
 
 #: lib/brando_admin/components/form/transformer.ex

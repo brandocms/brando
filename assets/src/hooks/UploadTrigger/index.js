@@ -380,7 +380,13 @@ export default (app) => ({
     if (!state || state.status === 'done') return
     container.dataset.state = state.status
     const text = document.createElement('span')
-    const messages = { queued: 'Waiting to upload…', uploading: 'Uploading', processing: this.el.dataset.uploadProcessing || 'Processing…', cancelled: 'Upload cancelled' }
+    const labels = document.body.dataset
+    const messages = {
+      queued: labels.uploadQueued || 'Waiting to upload…',
+      uploading: labels.uploadActive || 'Uploading',
+      processing: labels.uploadProcessing || 'Processing…',
+      cancelled: labels.uploadCancelled || 'Upload cancelled',
+    }
     text.textContent = state.status === 'error' ? state.error :
       state.status === 'uploading' ? `${messages.uploading} · ${state.progress}%` : messages[state.status]
     if (state.total && state.status !== 'error') text.textContent += ` · ${state.completed} of ${state.total} ready${state.failed ? ` · ${state.failed} failed` : ''}`
