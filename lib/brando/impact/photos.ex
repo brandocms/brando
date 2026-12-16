@@ -43,9 +43,12 @@ defmodule Brando.Impact.Photos do
     {url, %{photos | urls: Map.put(photos.urls, file, url)}}
   end
 
-  def resolve(token, %{id: user_id} = user, %{id: site_id}) do
-    with {:ok, {^user_id, ^site_id, build_id, file}} <-
+  # Another tab can switch the session's site while this comparison is
+  # open. In Multi the signed site determines which access to check.
+  def resolve(token, %{id: user_id} = user, %{id: selected_id}) do
+    with {:ok, {^user_id, site_id, build_id, file}} <-
            Phoenix.Token.verify(Brando.endpoint(), @salt, token, max_age: 3600),
+         true <- selected_id == site_id or Brando.Tenant.mode() == :multi,
          true <- raster?(file),
          {:ok, ^file} <- BuildPath.relative(String.split(file, "/")),
          {site, build} <- retained(site_id, build_id),

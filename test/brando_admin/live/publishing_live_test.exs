@@ -75,9 +75,7 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     refute has_element?(view, "#impact-review [phx-click=deploy]")
   end
 
-  test "an admin of both sites cannot open a review for one while working in the other", c do
-    put_test_env(:ssg_builder, Builder)
-
+  defp other_site! do
     {:ok, other} =
       Registry.create_site(%{
         name: "Other site",
@@ -90,8 +88,14 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       })
 
     {:ok, env} = Registry.create_environment(other, %{name: "Production", key: "production", live: true})
+    {Registry.get_site(other.id), env}
+  end
+
+  test "an admin of both sites cannot open a review for one while working in the other", c do
+    put_test_env(:ssg_builder, Builder)
+    {other, env} = other_site!()
     {:ok, own} = Builds.request_build(c.site, c.environment)
-    {:ok, foreign} = Builds.request_build(Registry.get_site(other.id), env)
+    {:ok, foreign} = Builds.request_build(other, env)
     assert own.version == foreign.version
     File.write!(Path.join(foreign.build_path, "index.html"), "<h1>Other site only</h1>")
     conn = Plug.Conn.put_session(c.conn, "brando_site_key", c.site.key)
@@ -911,7 +915,32 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert Builds.get_build(ready.id).status == :ready
     end
 
-    test "review images require the same reader, site, accessible build and retained regular file", c do
+    test "review images follow the signed site after switching sites in another tab", c do
+      {other, _} = other_site!()
+      ready = ready_build_for(c)
+      File.write!(Path.join(ready.build_path, "photo.jpg"), "site A image")
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      grants = ~w(brando.admin.access brando.publishing.read)
+      {reader, grant} = group_member!(scope, grants)
+      join_group!(Brando.Authorization.Scope.site(c.current_user, other), reader, grants)
+      photos = Brando.Impact.Photos.new(URI.parse("https://admin.test"), reader)
+      {url, _} = Brando.Impact.Photos.url(photos, ready, "photo.jpg")
+
+      fetch = fn ->
+        conn = c.conn |> recycle() |> log_in_user(reader) |> put_session("brando_site_key", other.key)
+        conn = get(conn, URI.parse(url).path)
+        assert conn.assigns.current_site.id == other.id
+        conn
+      end
+
+      assert response(fetch.(), 200) == "site A image"
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      assert response(fetch.(), 404) == ""
+    end
+
+    test "single-site review images require the same reader, site, accessible build and retained regular file", c do
+      put_test_env(:tenancy_mode, :single)
+      put_test_env(:site_key, c.site.key)
       ready = ready_build_for(c)
       path = Path.join(ready.build_path, "photo.jpg")
       File.write!(path, "saved image")
