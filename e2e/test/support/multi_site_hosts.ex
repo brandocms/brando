@@ -353,6 +353,7 @@ defmodule E2E.MultiSiteHosts do
           {"index.html", page},
           {file, page},
           {"journal/index.html", page},
+          {"details/index.html", visual_details(build == candidate)},
           {"images/index.html",
            """
            <div><picture><source media="(max-width: 500px)" srcset="/mobile.png"><img src="/photo.png" alt="Case cover"></picture></div>
@@ -365,9 +366,18 @@ defmodule E2E.MultiSiteHosts do
              if(build == candidate, do: :binary.copy(" ", 8 * 1024 * 1024), else: "")},
           {"design.css", style},
           {"links.css", "header a[href]:any-link { padding-right: 10px; }"},
-          {"large-mark.svg", ~s(<svg xmlns="http://www.w3.org/2000/svg" width="48" height="16"></svg>)},
+          {"large-mark.svg",
+           """
+           <svg xmlns="http://www.w3.org/2000/svg" width="48" height="16">
+             <rect width="24" height="16" fill="navy"/><rect x="24" width="24" height="16" fill="orange"/>
+           </svg>
+           """},
           {"mark.svg",
-           ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8"></svg>)}
+           """
+           <svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8">
+             <rect width="100%" height="8" fill="#{colour}"/>
+           </svg>
+           """}
         ])
 
       files = if build == deployed, do: Map.put(files, "missing.svg", files["large.svg"]), else: files
@@ -439,6 +449,18 @@ defmodule E2E.MultiSiteHosts do
         prefix: "public"
       )
     end)
+  end
+
+  defp visual_details(candidate?) do
+    {price, city, focal, fit} = if candidate?, do: {40, "Oslo", "90%", "contain"}, else: {20, "Rome", "10%", "cover"}
+
+    """
+    <div id="price"><strong>Price</strong> $#{price}</div>
+    <div id="city">Visit <strong>#{city}</strong></div>
+    <div id="hero" style="height:100px;background-image:url(/mark.svg)"></div>
+    <img src="/large-mark.svg" alt="Focal" width="80" height="80" style="object-fit:cover;object-position:#{focal} 50%">
+    <img src="/large-mark.svg" alt="Fit" width="80" height="80" style="object-fit:#{fit}">
+    """
   end
 
   defp shared_pages(page, admin) do

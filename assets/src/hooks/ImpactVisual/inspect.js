@@ -3,7 +3,6 @@
 const elements = 'h1,h2,h3,h4,h5,h6,p,a,img,button,label,li,blockquote,figcaption,pre,td,th,input,textarea,select,video'
 const rect = node => node.getBoundingClientRect()
 const clipped = value => value === 'hidden' || value === 'clip'
-const text = node => (node.getAttribute('alt') || node.textContent).trim().replace(/\s+/g, ' ')
 const omitted = value => value?.includes('data:,impact-omitted')
 
 export function visible(node, box = node && rect(node)) {
@@ -16,37 +15,39 @@ export function visible(node, box = node && rect(node)) {
   return true
 }
 
-function measure(node, width) {
+function measure(node, width, style, name) {
   const box = rect(node)
-  const style = getComputedStyle(node)
   const isVisible = visible(node, box)
   const issues = []
   if (isVisible) {
     if (box.left < -1 || box.right > width + 1) issues.push('overflow')
-    if (node.textContent.trim() && (
+    if (name && !node.matches('img') && (
       (clipped(style.overflowX) && node.scrollWidth > node.clientWidth + 1) ||
       (clipped(style.overflowY) && node.scrollHeight > node.clientHeight + 1)
     )) issues.push('clipped')
   }
   const skipped = omitted(node.currentSrc)
   if (!skipped && node.matches('img') && node.complete && !node.naturalWidth && style.display !== 'none') issues.push('broken')
-  const name = text(node)
+  const appearance = [style.fontSize, style.color, style.backgroundColor, style.fontFamily, style.fontWeight, style.lineHeight]
+  if (node.matches('img,video')) appearance.push(style.objectFit, style.objectPosition)
   return {
     node, box, visible: isVisible, issues, name, skipped,
     key: node.id ? '#' + node.id : node.localName + ' ' + name,
     group: node.localName + '.' + node.className,
     media: [node.currentSrc, node.getAttribute('poster'), style.backgroundImage],
-    style: [style.fontSize, style.color,
-      style.backgroundColor, style.fontFamily, style.fontWeight, style.lineHeight]
+    style: appearance
   }
 }
 
-// Modules may put their text directly in a div, span or custom element.
-// Count that text once when an enclosing paragraph or link already owns it.
-function inspectable(node) {
-  if (node.matches(elements)) return true
-  return !node.childElementCount && node.textContent.trim() &&
-    !node.matches('style,script,option,title') && !node.parentElement.closest(elements + ',svg')
+// A module may mix text and elements in a div or custom element. Leave
+// descendants to their own boxes, and text inside a paragraph or link to it.
+function directText(node) {
+  if (node.parentElement.closest(elements)) return ''
+  let text = ''
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) text += child.data
+  }
+  return text
 }
 
 function inspect(frame) {
@@ -55,7 +56,12 @@ function inspect(frame) {
   const width = doc.documentElement.clientWidth
   const entries = []
   for (const node of doc.body.querySelectorAll('*')) {
-    if (inspectable(node)) entries.push(measure(node, width))
+    if (node.matches('style,script,option,title') || node.closest('svg')) continue
+    const semantic = node.matches(elements)
+    const text = semantic ? node.getAttribute('alt') || node.textContent : directText(node)
+    const name = text.trim().replace(/\s+/g, ' ')
+    const style = getComputedStyle(node)
+    if (semantic || name || style.backgroundImage !== 'none') entries.push(measure(node, width, style, name))
   }
 
   // Only flag substantial overlap between neighboring, independent text

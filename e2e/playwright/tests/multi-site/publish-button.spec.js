@@ -164,6 +164,9 @@ test('compares retained layouts and opens the matching block in the editor', asy
   await expect(hidden).toBeVisible()
   await hidden.click()
   await expect(visual.getByRole('button', { name: 'Before', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await visual.getByRole('button', { name: /Clipped text.*Welcome/ }).click()
+  await expect(visual.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(after).toBeVisible()
   await visual.getByRole('button', { name: 'Side by side' }).click()
   await visual.getByRole('button', { name: 'Tablet' }).click()
   await expect(visual.locator('[data-locate]').first()).toBeDisabled()
@@ -225,6 +228,17 @@ test('compares retained layouts and opens the matching block in the editor', asy
   await page.locator('.impact-row[aria-expanded=true]').click()
   await expect(visual).toHaveCount(0)
 
+  await page.locator('.impact-row').filter({ hasText: '/details' }).click()
+  const details = after.contentFrame()
+  await expect(details.locator('#city strong')).toHaveCSS('outline-style', 'dashed')
+  await expect(details.locator('#city')).toHaveCSS('outline-style', 'none')
+  await expect(details.locator('#price strong')).toHaveCSS('outline-style', 'none')
+  await expect(details.locator('#price')).toHaveCSS('outline-style', 'dashed')
+  await expect(details.locator('#hero')).toHaveCSS('outline-style', 'dashed')
+  await expect(details.getByAltText('Focal')).toHaveCSS('outline-style', 'dashed')
+  await expect(details.getByAltText('Fit')).toHaveCSS('outline-style', 'dashed')
+  await expect(visual.locator('[data-position]')).toHaveText('Changes · 5')
+
   await page.locator('.impact-row').filter({ hasText: '/images' }).click()
   const cover = after.contentFrame().getByAltText('Case cover')
   await expect(cover).toHaveAttribute('src', /\/publishing\/review-image\//)
@@ -246,9 +260,14 @@ test('compares retained layouts and opens the matching block in the editor', asy
     await visual.getByRole('button', { name: 'Mobile' }).click()
     await request
     await expect(visual.locator('.visual-size')).toHaveText('375 × 812')
+    await visual.getByRole('button', { name: 'Next change' }).click()
+    await expect(visual.locator('[data-position]')).toHaveText('1 / 1')
+    await expect(after.contentFrame().getByAltText('Missing')).toHaveCSS('outline-style', 'solid')
   } finally {
     release()
   }
   await expect(cover).toHaveJSProperty('currentSrc', await after.contentFrame().locator('source').getAttribute('srcset'))
-  await expect(visual.locator('[data-position]')).toHaveText('Changes · 2')
+  await expect(visual.locator('[data-position]')).toHaveText('2 / 2')
+  await expect(after.contentFrame().getByAltText('Missing')).toHaveCSS('outline-style', 'solid')
+  await expect(cover).toHaveCSS('outline-style', 'dashed')
 })

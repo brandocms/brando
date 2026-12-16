@@ -130,7 +130,7 @@ export default () => ({
       this.index = this.index === -1 && step === '-1' ? count - 1 : (this.index + Number(step) + count) % count
       this.jump(this.changes[this.index])
     }
-    if (issue !== undefined) this.jump(this.findings[Number(issue)].section)
+    if (issue !== undefined) this.jump(this.findings[Number(issue)].section, { revealAfter: true })
     if (button.hasAttribute('data-locate')) {
       const uid = button.closest('[data-source]').dataset.source
       const node = this.nodes?.get(uid)
@@ -143,9 +143,11 @@ export default () => ({
     this.measurement = requestAnimationFrame(() => {
       if (!this.frames.every(item => item.dataset.ready)) return
       this.clear()
-      this.index = -1
-      this.selected = null
+      // A late image can insert a change before the one being inspected.
+      const selected = this.selected?.after || this.selected?.before
       const { changes, findings } = compare(this.before, this.after)
+      this.index = changes.findIndex(change => (change.after || change.before) === selected)
+      this.selected = changes[this.index]
       this.sources(changes)
       this.changes = changes
       this.findings = findings
@@ -213,13 +215,15 @@ export default () => ({
     }
   },
 
-  jump(section) {
+  jump(section, { revealAfter = false } = {}) {
     const { before, after } = section
-    if (!visible(before) && !visible(after)) return
+    const hasBefore = visible(before)
+    const hasAfter = visible(after)
+    if (!hasBefore && !hasAfter) return
     this.selected = section
-    if (!visible(before)) this.setTab('mode', 'after')
-    else if (!visible(after)) this.setTab('mode', 'before')
-    const target = visible(after) ? after : before
+    if (!hasAfter) this.setTab('mode', 'before')
+    else if (!hasBefore || (revealAfter && this.el.dataset.mode === 'before')) this.setTab('mode', 'after')
+    const target = hasAfter ? after : before
     this.block(sourceOf(after))
     this.highlight()
     this.stage.scrollIntoView({ block: 'nearest' })
