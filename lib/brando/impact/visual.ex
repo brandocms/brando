@@ -5,6 +5,7 @@ defmodule Brando.Impact.Visual do
   dependencies. Only URLs in the saved document can name build resources.
   """
   alias Brando.HTML.Tree
+  alias Brando.Impact.CSS
   alias Brando.Impact.Links
   alias Brando.Impact.Manifest
   alias Brando.Impact.Sources
@@ -14,7 +15,6 @@ defmodule Brando.Impact.Visual do
   @max_html 2 * 1024 * 1024
   @media ~w(.png .jpg .jpeg .gif .svg .webp .avif .ico .woff .woff2 .ttf .otf)
   @excluded ~w(base meta script iframe frame frameset object embed portal template noscript)
-  @css_url ~r/url\(\s*["']?([^"')]+?)["']?\s*\)/i
   @policy "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
   @style "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}html{scrollbar-width:none}"
   @blank "data:,"
@@ -71,7 +71,8 @@ defmodule Brando.Impact.Visual do
 
   defp element({"link", attrs, _}, context, left) do
     if Tree.attr(attrs, "rel") == "stylesheet" do
-      stylesheet(context, Tree.attr(attrs, "href"), List.keytake(attrs, "media", 0), left)
+      {text, left} = stylesheet(context, Tree.attr(attrs, "href"), [], left)
+      style_tag(text, media(List.keytake(attrs, "media", 0)), left)
     else
       {nil, left}
     end
@@ -85,7 +86,7 @@ defmodule Brando.Impact.Visual do
 
     {attrs, left} =
       attrs
-      |> Enum.reject(&discard?/1)
+      |> safe_attributes(tag)
       |> Enum.map_reduce(left, fn {name, value}, remaining ->
         {value, remaining} = attribute(name, value, context, remaining)
         {{name, value}, remaining}
@@ -96,6 +97,14 @@ defmodule Brando.Impact.Visual do
   end
 
   defp element(text, _, left), do: {text, left}
+
+  # A bare "#" would resolve against the admin page hosting the srcdoc.
+  defp safe_attributes(attrs, "a") do
+    safe = Enum.reject(attrs, &discard?/1)
+    if List.keymember?(attrs, "href", 0), do: List.keystore(safe, "href", 0, {"href", "about:srcdoc#"}), else: safe
+  end
+
+  defp safe_attributes(attrs, _), do: Enum.reject(attrs, &discard?/1)
 
   # Brando's lazy loader normally promotes these once in view. Replace the
   # placeholder before resolving URLs so it doesn't consume the asset budget.
@@ -142,38 +151,41 @@ defmodule Brando.Impact.Visual do
   defp media(nil), do: []
   defp media({attribute, _}), do: [attribute]
 
-  defp stylesheet({index, base}, ref, media, left) do
+  defp stylesheet({index, base}, ref, stack, left) do
     with true <- is_binary(ref),
          {_, {:file, file}} <- Links.resolve(index, base, ref),
-         true <- Path.extname(file) == ".css",
+         true <- Path.extname(file) == ".css" and file not in stack and length(stack) < 32,
          {:ok, contents, left} <- read(index, file, left),
          true <- String.valid?(contents) do
-      attrs = media(media)
-      style(contents, attrs, {index, Links.base(index, Manifest.url(file), nil)}, left)
+      css(contents, {index, Links.base(index, Manifest.url(file), nil)}, left, [file | stack])
     else
-      _ -> {nil, limited(left)}
+      _ -> {"", limited(left)}
     end
   end
 
   defp style(lines, attrs, context, left) do
     {text, left} = css(IO.iodata_to_binary(lines), context, left)
+    style_tag(text, attrs, left)
+  end
+
+  defp style_tag(text, attrs, left) do
     # A literal closing style tag from a standalone stylesheet is text.
     {{"style", attrs, [String.replace(text, ~r/<(?=\/style)/i, "\\3c ")]}, left}
   end
 
-  defp css(text, context, left) do
+  defp css(text, context, left, stack \\ []) do
     {parts, left} =
-      @css_url
-      |> Regex.split(text, include_captures: true)
-      |> Enum.map_reduce(left, fn part, remaining ->
-        case Regex.run(@css_url, part) do
-          [_, ref] ->
-            {url, remaining} = resource(ref, context, remaining)
-            {["url(\"", url, "\")"], remaining}
+      Enum.map_reduce(CSS.parts(text), left, fn
+        {:url, ref, _}, remaining ->
+          {url, remaining} = resource(ref, context, remaining)
+          {["url(\"", url, "\")"], remaining}
 
-          _ ->
-            {part, remaining}
-        end
+        {:import, ref, media}, remaining ->
+          {sheet, remaining} = stylesheet(context, ref, stack, remaining)
+          {if(media == "", do: sheet, else: ["@media ", media, "{", sheet, "}"]), remaining}
+
+        part, remaining ->
+          {part, remaining}
       end)
 
     {IO.iodata_to_binary(parts), left}

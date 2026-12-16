@@ -5,12 +5,22 @@ const rect = node => node.getBoundingClientRect()
 const clipped = value => value === 'hidden' || value === 'clip'
 const text = node => (node.getAttribute('alt') || node.textContent).trim().replace(/\s+/g, ' ')
 
+export function visible(node, box = node && rect(node)) {
+  if (!node || box.width <= 0 || box.height <= 0) return false
+  if (node.checkVisibility) return node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  if (getComputedStyle(node).visibility !== 'visible') return false
+  for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+    if (getComputedStyle(ancestor).opacity === '0') return false
+  }
+  return true
+}
+
 function measure(node, width) {
   const box = rect(node)
   const style = getComputedStyle(node)
-  const visible = box.width > 0 && box.height > 0 && style.visibility === 'visible' && style.opacity !== '0'
+  const isVisible = visible(node, box)
   const issues = []
-  if (visible) {
+  if (isVisible) {
     if (box.left < -1 || box.right > width + 1) issues.push('overflow')
     if (node.textContent.trim() && (
       (clipped(style.overflowX) && node.scrollWidth > node.clientWidth + 1) ||
@@ -20,7 +30,7 @@ function measure(node, width) {
   if (node.matches('img') && node.complete && !node.naturalWidth && style.display !== 'none') issues.push('broken')
   const name = text(node)
   return {
-    node, box, visible, issues, name,
+    node, box, visible: isVisible, issues, name,
     key: node.id ? '#' + node.id : node.localName + ' ' + name,
     group: node.localName + '.' + node.className,
     media: [node.currentSrc, node.getAttribute('poster'), style.backgroundImage],

@@ -107,6 +107,64 @@ defmodule Brando.ImpactTest do
     refute html =~ "data-impact-source"
   end
 
+  test "both forms of local CSS imports contribute changes and keep their own relative media paths",
+       %{site: site, old: old, new: new} = ctx do
+    for build <- [old, new] do
+      write(build, "index.html", page("Hello", ~s(<link rel="stylesheet" href="/css/main.css">)))
+      write(build, "css/main.css", ~s|@import url(theme/palette.css);|)
+      write(build, "css/theme/palette.css", ~s|@import "details/base.css" screen;|)
+      write(build, "css/theme/details/base.css", ~s|p{color:var(--#{build.version});background:url(icon.png)}|)
+      write(build, "css/theme/details/icon.png", "picture")
+    end
+
+    assert [%{replaced: ["/css/theme/details/base.css"]} = row] = review(ctx).pages
+    assert {:ok, frames} = Visual.compare(site, old, new, row, nil)
+
+    for {frame, build} <- [{frames.before, old}, {frames.proposed, new}] do
+      assert frame.html =~ "@media screen"
+      assert frame.html =~ "p{color:var(--#{build.version})"
+      assert frame.html =~ "data:image/png;base64," <> Base.encode64("picture")
+      refute frame.limited
+    end
+  end
+
+  test "an import cycle stops, remote imports stay out, and nested styles cannot close the style tag",
+       %{site: site, old: old, new: new} = ctx do
+    write(new, "index.html", page("Hello", ~s|<style>@import "css/main.css";</style>|))
+    write(new, "css/main.css", ~s|@import url("other.css"); body{color:red}|)
+
+    write(
+      new,
+      "css/other.css",
+      ~s|@import 'main.css'; @import "https://remote.test/x.css"; p::before{content:"</style><script>"}|
+    )
+
+    [row] = review(ctx).pages
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, old, new, row, nil)
+    assert frame.html =~ "p::before"
+    assert frame.html =~ "body{color:red}"
+    assert frame.limited
+    refute frame.html =~ ~r/@import|remote.test|<\/style><script>/i
+  end
+
+  test "a styled anchor keeps link semantics without a navigable destination",
+       %{site: site, old: old, new: new} = ctx do
+    write(
+      new,
+      "index.html",
+      page(
+        ~s|<a href="/admin" target="_parent" ping="/log">Link</a><a>Other</a>|,
+        "<style>a[href]:any-link {padding:10px}</style>"
+      )
+    )
+
+    [row] = review(ctx).pages
+    assert {:ok, %{proposed: frame}} = Visual.compare(site, old, new, row, nil)
+    assert frame.html =~ ~s|<a href="about:srcdoc#">Link</a><a>Other</a>|
+    refute frame.html =~ "/admin"
+    refute frame.html =~ "/log"
+  end
+
   test "a statically delivered form and the other blocks in its field keep their attribution" do
     user = Brando.Factory.insert(:random_user, role: :superuser)
 

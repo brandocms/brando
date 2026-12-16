@@ -4,10 +4,10 @@ defmodule Brando.Impact.Manifest do
   each referenced asset once, even if it appears on every page. All paths
   read from disk come from a walk of the site's own regular files.
   """
+  alias Brando.Impact.CSS
   alias Brando.Impact.Links
   alias Brando.Impact.Page
   alias Brando.SSG.BuildPath
-  alias Brando.SSG.PreviewRewrite
   alias Brando.SSG.RedirectList
 
   def read(site, build, files, progress) do
@@ -162,7 +162,7 @@ defmodule Brando.Impact.Manifest do
     if Path.extname(file) == ".css" do
       css = File.read!(path)
       base = Links.base(index, url(file), nil)
-      refs = for ref <- PreviewRewrite.css_urls(css), do: reference(index, base, :asset, ref)
+      refs = for ref <- CSS.urls(css), do: reference(index, base, :asset, ref)
       {:crypto.hash(:sha256, css), asset_files(refs), Enum.flat_map(refs, &reference_check/1)}
     else
       hash =

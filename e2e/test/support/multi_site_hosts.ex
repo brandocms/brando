@@ -316,6 +316,7 @@ defmodule E2E.MultiSiteHosts do
       style = """
       body { margin:0; font: 24px/1.5 system-ui; color: #{colour}; background: linen }
       header { display:flex; justify-content:space-between; margin:0 7%; padding:32px 0; border-bottom:1px solid; }
+      header a[href]:any-link { padding-right: 10px; }
       article { min-height:1200px; padding:48px 7%; }
       h1 { margin:0 0 48px; font:normal 8vw/1.05 Georgia; letter-spacing:-.055em; }
       p { max-width:32em; }
@@ -324,15 +325,17 @@ defmodule E2E.MultiSiteHosts do
       [data-ll-srcset], [data-ll-srcset] img { opacity:0; }
       [data-ll-srcset-initialized], [data-ll-srcset] img[data-ll-loaded] { opacity:1; }
       @media(max-width:480px) { body{font-size:18px} h1{font-size:44px;max-width:230px;white-space:nowrap;overflow:hidden} }
+      #{if build == candidate, do: "@media(max-width:480px) { footer section { opacity:0 } }"}
       """
 
       page = """
       <!doctype html><html><head><title>Acme</title><link rel="canonical" href="#{url}">
       <link rel="stylesheet" href="/design.css"></head><body>
-      <header><strong>Acme</strong><span>Journal</span></header>
+      <header><strong>Acme</strong><a href="/admin">Journal</a></header>
       #{String.replace(html, "Welcome to Brando!", heading)}
       <footer>
       #{if build == candidate, do: "<p>South</p><p>North</p>", else: "<p>North</p><p>South</p>"}
+      <section><p>Opening hours</p></section>
       <picture data-ll-srcset><source data-srcset="/mark.svg 1x"><img data-ll-srcset-image src="/placeholder.svg" data-src="/mark.svg" alt="Mark"></picture>
       </footer>
       <script>document.body.replaceChildren()</script></body></html>

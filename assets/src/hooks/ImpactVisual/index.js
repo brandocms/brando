@@ -1,4 +1,4 @@
-import { compare } from './inspect'
+import { compare, visible } from './inspect'
 
 const sizes = { desktop: [1440, 900], tablet: [768, 1024], mobile: [375, 812] }
 
@@ -13,8 +13,6 @@ export const ImpactPages = {
 }
 
 const sourceOf = node => node?.closest('[data-impact-source]')?.dataset.impactSource
-const visible = node => node && node.getBoundingClientRect().height > 0 &&
-  getComputedStyle(node).visibility === 'visible' && getComputedStyle(node).opacity !== '0'
 
 export default () => ({
   mounted() {
