@@ -43,7 +43,11 @@ defmodule Brando.Impact.Sources do
   defp clear_source(node), do: node
 
   defp match_entry(document, body, path, user, pin) do
-    urls = Enum.uniq([path, URI.decode(path), String.trim_trailing(path, "/") <> "/"])
+    urls =
+      for url <- [path, URI.decode(path)],
+          variant <- [url, String.trim_trailing(url, "/") <> "/"],
+          uniq: true,
+          do: variant
 
     with [%{schema: schema, entry_id: id}] <- Repo.all(from(i in Identifier, where: i.url in ^urls, limit: 2)),
          true <- FrontendEdit.blocks_schema?(schema),
@@ -196,7 +200,7 @@ defmodule Brando.Impact.Sources do
           where: i.entry_id in ^ids and not is_nil(i.url),
           select: {{i.schema, i.entry_id}, i.url}
       )
-      |> Map.new()
+      |> Map.new(fn {owner, url} -> {owner, Brando.Impact.Manifest.review_path(url)} end)
 
     Map.new(deps, fn dep ->
       pages = pages([dep], graph, MapSet.new(), [])

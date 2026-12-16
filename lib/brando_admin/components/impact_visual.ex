@@ -3,6 +3,8 @@ defmodule BrandoAdmin.Components.ImpactVisual do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  @usage_limit 8
+
   attr :groups, :list, required: true
 
   def dependencies(assigns) do
@@ -59,7 +61,9 @@ defmodule BrandoAdmin.Components.ImpactVisual do
 
   def viewer(assigns) do
     indexes = assigns.pages |> Enum.with_index() |> Map.new(fn {row, index} -> {row.path, index} end)
-    assigns = assign(assigns, indexes: indexes, before: assigns.visual.before, proposed: assigns.visual.proposed)
+    proposed = assigns.visual.proposed
+    sources = if proposed, do: summarize_usage(proposed.sources, indexes, assigns.path), else: []
+    assigns = assign(assigns, indexes: indexes, sources: sources, before: assigns.visual.before, proposed: proposed)
 
     ~H"""
     <section
@@ -142,29 +146,27 @@ defmodule BrandoAdmin.Components.ImpactVisual do
         <h3>{gettext("Layout checks")}</h3>
         <p role="status" data-summary>{gettext("Measuring the layout…")}</p>
         <div class="visual-issues"></div>
-        <div :if={@proposed && @proposed.sources != []} class="visual-blocks">
+        <div :if={@sources != []} class="visual-blocks">
           <h3>{gettext("Blocks on this page")}</h3>
-          <div :for={source <- @proposed.sources} class="visual-block" data-source={source.uid}>
+          <div :for={source <- @sources} class="visual-block" data-source={source.uid}>
             <button type="button" class="btn btn--sm" data-locate>{source.label || gettext("Block")}</button>
             <span data-kinds></span>
             <span :if={source.shared} class="badge">{gettext("Shared fragment")}</span>
-            <details :if={Enum.any?(source.paths, &(&1 != @path))}>
+            <details :if={source.paths != []}>
               <summary>
-                {if source.shared, do: gettext("Pages using this fragment"), else: gettext("Pages using this module")} ({length(
-                  source.paths
-                )})
+                {if source.shared, do: gettext("Pages using this fragment"), else: gettext("Pages using this module")} ({source.total})
               </summary>
               <ul>
                 <li :for={path <- source.paths}>
                   <button
-                    :if={path != @path && @indexes[path]}
+                    :if={@indexes[path]}
                     type="button"
                     class="btn btn--sm"
                     phx-click="review_page"
                     phx-value-index={@indexes[path]}
                     phx-value-open="true"
                   >{path}</button>
-                  <code :if={path == @path || is_nil(@indexes[path])}>{path}</code>
+                  <code :if={is_nil(@indexes[path])}>{path}</code>
                 </li>
               </ul>
             </details>
@@ -182,5 +184,23 @@ defmodule BrandoAdmin.Components.ImpactVisual do
       </div>
     </section>
     """
+  end
+
+  # A page may use the same module in many blocks. Show the total once,
+  # with a short list of other pages, changed destinations first.
+  defp summarize_usage(sources, indexes, current) do
+    {rows, _} =
+      Enum.map_reduce(sources, MapSet.new(), fn source, seen ->
+        if source.dependency in seen do
+          {%{source | paths: []}, seen}
+        else
+          {changed, other} = Enum.split_with(source.paths -- [current], &Map.has_key?(indexes, &1))
+          sample = Enum.take(changed ++ other, @usage_limit)
+          row = Map.put(%{source | paths: sample}, :total, length(source.paths))
+          {row, MapSet.put(seen, source.dependency)}
+        end
+      end)
+
+    rows
   end
 end

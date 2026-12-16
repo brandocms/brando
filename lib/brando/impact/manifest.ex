@@ -60,6 +60,14 @@ defmodule Brando.Impact.Manifest do
 
   def url("index.html"), do: "/"
   def url(file), do: "/" <> (file |> String.replace_suffix("/index.html", "") |> URI.encode(&path_char?/1))
+
+  def review_path(url) do
+    case String.trim_trailing(URI.decode(url), "/") do
+      "" -> "/"
+      path -> URI.encode(path, &path_char?/1)
+    end
+  end
+
   defp path_char?(char), do: char == ?/ or URI.char_unreserved?(char)
 
   defp page(index, file, cache) do

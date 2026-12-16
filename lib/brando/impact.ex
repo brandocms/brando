@@ -157,7 +157,8 @@ defmodule Brando.Impact do
     for file <- Enum.uniq(Map.keys(old) ++ Map.keys(new)), old[file] != new[file], do: "/" <> file
   end
 
-  defp changed_dependencies(_, _), do: []
+  defp changed_dependencies(nil, proposed), do: changed_dependencies(%{assets: %{}}, proposed)
+  defp changed_dependencies(before, nil), do: changed_dependencies(before, %{assets: %{}})
 
   defp replacements(%{assets: old}, %{assets: new}) do
     for {file, hash} <- old, Map.has_key?(new, file), new[file] != hash, do: "/" <> file

@@ -277,6 +277,27 @@ defmodule Brando.ImpactTest do
     assert edit == Brando.Pages.Fragment.__admin_route__(:update, [fragment.id]) <> "?block=" <> block.uid
   end
 
+  test "shared modules match decoded identifiers with a trailing slash and link to the review path",
+       %{site: site, new: new, old: old} = ctx do
+    user = Brando.Factory.insert(:random_user, role: :superuser)
+    module = FrontendEditFixtures.text_module(user)
+
+    for {url, file} <- [{"/blå/", "blå/index.html"}, {"/r%C3%B8d/", "rød/index.html"}] do
+      %{page: entry} = FrontendEditFixtures.page_with_blocks(user, module: module)
+      {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+      Repo.update!(Ecto.Changeset.change(identifier, url: url))
+      write(new, file, page(entry.rendered_blocks))
+    end
+
+    pages = review(ctx).pages
+
+    for row <- pages do
+      assert {:ok, %{proposed: frame}} = Visual.compare(site, old, new, row, user)
+      assert [%{paths: paths} | _] = frame.sources
+      assert paths == Enum.map(pages, & &1.path)
+    end
+  end
+
   test "a shared stylesheet is grouped once across all affected pages", %{old: old, new: new} = ctx do
     for build <- [old, new] do
       for file <- ["index.html", "about/index.html"] do
@@ -287,6 +308,20 @@ defmodule Brando.ImpactTest do
     end
 
     assert [{"/style.css", [{"/", 0}, {"/about", 1}]}] = review(ctx).shared
+  end
+
+  test "a dependency is shared by changed, added and removed pages, also on first publication",
+       %{site: site, old: old, new: new} = ctx do
+    for {build, extra} <- [{old, "gone"}, {new, "added"}] do
+      for file <- ["index.html", "#{extra}/index.html"] do
+        write(build, file, page("Hello", ~s(<link rel="stylesheet" href="/style.css">)))
+      end
+
+      write(build, "style.css", build.version)
+    end
+
+    assert [{"/style.css", [{"/", 0}, {"/added", 1}, {"/gone", 2}]}] = review(ctx).shared
+    assert {:ok, %{shared: [{"/style.css", [{"/", 0}, {"/added", 1}]}]}} = Impact.compare(site, nil, new)
   end
 
   test "large resources stay out of visual frames and oversized pages retain the file review",

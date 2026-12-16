@@ -911,6 +911,35 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert Builds.get_build(ready.id).status == :ready
     end
 
+    test "a frequently used module keeps its total and prioritizes links to changed pages" do
+      paths = Enum.map(1..1_000, &"/page-#{&1}") ++ ["/r%C3%B8d"]
+
+      sources =
+        for n <- 1..12,
+            do: %{
+              uid: to_string(n),
+              label: "Text",
+              edit: nil,
+              shared: false,
+              dependency: {:module, 3, "local"},
+              paths: paths
+            }
+
+      html =
+        render_component(&BrandoAdmin.Components.ImpactVisual.viewer/1,
+          id: "visual",
+          path: "/page-1",
+          pages: [%{path: "/page-1"}, %{path: "/r%C3%B8d"}],
+          versions: %{proposed: "v2"},
+          visual: %{before: nil, proposed: %{html: "", limited: false, sources: sources}}
+        )
+
+      document = Floki.parse_fragment!(html)
+      assert Floki.text(Floki.find(document, ".visual-block summary")) =~ "(1001)"
+      assert length(Floki.find(document, ".visual-block li")) <= 10
+      assert Floki.text(Floki.find(document, ".visual-block button[phx-value-index='1']")) =~ "/r%C3%B8d"
+    end
+
     test "revoking page access removes open block links and usage while the review stays available", c do
       prefix = Brando.Tenant.prefix(c.site, c.environment)
       {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
