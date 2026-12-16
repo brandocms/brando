@@ -2513,6 +2513,9 @@ each site's versions, domains, files and redirect rules stay separate.
   at the same address can change several pages. The list includes changes
   to the site's `404.html` and `robots.txt` without applying page SEO checks
   to those files.
+- **Shared changes** groups files whose contents or use changed on several
+  pages, including pages added or removed. Expand a stylesheet, font or
+  image and select a path to open that page in the review.
 - **Redirects** shows changes to the saved redirect rules, languages and
   default language.
 
@@ -2522,9 +2525,8 @@ text, missing or broken canonical links, noindex directives, lost or broken
 language alternatives, missing image alt attributes, repeated main headings
 and skipped heading levels. An empty alt attribute is valid for a decorative
 image. Brando follows the saved redirect rules for concrete paths, including
-the language of each path. The review makes no network requests. It cannot
-check external sites, run JavaScript, judge the layout or verify how a remote
-host applies the redirects.
+the language of each path. The file checks make no network requests. They
+cannot check external sites or verify how a remote host applies redirects.
 
 Brando reads the retained files when you open the review. Leaving the
 screen stops the scan. If either build has lost its files, the comparison is
@@ -2536,6 +2538,65 @@ your permissions and compares the ready build's file count and total size
 with the recorded totals when available. If either check fails or another
 build goes live, including through a rollback, the reviewed deployment stops.
 Open the review again to compare with the version now live.
+
+#### Compare a page visually
+
+Expand a page under **Page changes**. HTML pages open in **Visual**.
+Switch to **Content** to compare text, metadata, links, files and markup.
+Switching back keeps your chosen viewport and divider position. If Brando
+cannot display a page visually, it opens the content comparison instead.
+Files such as `robots.txt` open directly in the content comparison.
+
+In **Visual**, drag the divider or use the arrow keys to reveal more of
+either version. **Side by side**
+scrolls both versions together. You can also look at **Before** or
+**After** alone. An added or removed page has only one version.
+
+Choose **Desktop**, **Tablet** or **Mobile** to check a different width.
+The frames scale to fit the admin window. The size under the comparison
+is the viewport the page actually uses. **Next change** and **Previous
+change** move between differences in visible content, images, order and
+styling. **Layout checks** flags potential new problems at that width,
+including clipped text, horizontal overflow, unavailable images, hidden
+content and overlapping text. Select a finding to see where it occurs.
+These are estimates. A design can intentionally hide text on mobile or
+place two elements over one another.
+
+Your browser displays the retained HTML, styles, images and fonts, even
+after a preview link expires. This requires no browser service on the
+server. Photos such as JPEG, PNG, WebP and AVIF load directly from the
+saved build through the admin. They have no combined size limit. The
+browser requests the responsive variant it needs for the selected width.
+A large gallery can still take time to download. Each image link works
+for one hour while you have publishing access to the reviewed site.
+In Multi, you can switch sites in another tab without interrupting image
+loads here. Close and reopen the page comparison to refresh the links.
+
+Each version allows 2 MiB of HTML and 8 MiB of inline resources, including
+stylesheets, fonts and SVGs. Repeated copies of embedded media have a
+separate 8 MiB limit. Images omitted to fit the review are excluded from
+broken-image warnings. Scripts, embedded pages and external resources
+are disabled. Check the build preview for interactive features and
+remotely hosted media.
+
+**Blocks on this page** connects the proposed version to current content.
+Select a block to locate it, or use **Edit block** to open it in a new
+tab. The link works only in the original site and environment while you
+have access. A block inside a shared fragment opens the fragment. Expand
+the first occurrence of a shared module or fragment to see how many
+readable pages use it, including through nested fragments. The count and
+up to eight other paths reflect what you could read when the comparison
+loaded. Changed pages come first. When there are more, **View all** opens
+a drawer with the complete list, including the current page. Brando
+rechecks access when you open the drawer, search by path or move between
+pages of 20 results. Choose **Review changes** beside a changed path to
+open its comparison.
+
+Brando only shows a match when the page has a unique identifier, the
+current environment produced the build and the saved block output still
+matches. The edit link also requires update access and a form for the
+block field. Editing an entry leaves the reviewed files unchanged. Build
+again to include your edits.
 
 ### The Publish button
 

@@ -3,6 +3,8 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
   # :sites_path and the SSG and deploy settings, which are the node's
   use Brando.LiveCase, async: false
 
+  alias Brando.FrontendEditFixtures
+  alias Brando.Pages.Page
   alias Brando.SSG.Builds
   alias Brando.Tenant.Cache
   alias Brando.Tenant.Registry
@@ -73,9 +75,7 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     refute has_element?(view, "#impact-review [phx-click=deploy]")
   end
 
-  test "an admin of both sites cannot open a review for one while working in the other", c do
-    put_test_env(:ssg_builder, Builder)
-
+  defp other_site! do
     {:ok, other} =
       Registry.create_site(%{
         name: "Other site",
@@ -88,8 +88,14 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       })
 
     {:ok, env} = Registry.create_environment(other, %{name: "Production", key: "production", live: true})
+    {Registry.get_site(other.id), env}
+  end
+
+  test "an admin of both sites cannot open a review for one while working in the other", c do
+    put_test_env(:ssg_builder, Builder)
+    {other, env} = other_site!()
     {:ok, own} = Builds.request_build(c.site, c.environment)
-    {:ok, foreign} = Builds.request_build(Registry.get_site(other.id), env)
+    {:ok, foreign} = Builds.request_build(other, env)
     assert own.version == foreign.version
     File.write!(Path.join(foreign.build_path, "index.html"), "<h1>Other site only</h1>")
     conn = Plug.Conn.put_session(c.conn, "brando_site_key", c.site.key)
@@ -166,6 +172,46 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     view |> element("#impact-page-0 button") |> render_click()
     assert has_element?(view, ~s(.impact-previews a[href*="#{ready.preview_token}"]))
     refute has_element?(view, ~s(.impact-previews a[href*="#{deployed.preview_token}"]))
+    render_async(view)
+    assert has_element?(view, ~s(.impact-previews button[aria-pressed=true]), "Visual")
+    assert has_element?(view, ~s(.impact-visual [data-side=before] iframe[srcdoc*="Before"]))
+    assert has_element?(view, ~s(.impact-visual [data-side=after] iframe[srcdoc*="After"]))
+    refute has_element?(view, "#impact-0-text")
+    view |> element(".impact-previews button", "Content") |> render_click()
+    assert has_element?(view, ~s(.impact-previews button[aria-pressed=true]), "Content")
+    assert has_element?(view, "#impact-0-text", "Before")
+    assert has_element?(view, "#impact-0-text", "After")
+    view |> element(".impact-previews button", "Visual") |> render_click()
+    refute has_element?(view, "#impact-0-text")
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    refute has_element?(view, ".impact-visual")
+  end
+
+  test "non-HTML files go straight to their content without comparison tabs", c do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, build} = Builds.request_build(c.site, c.environment)
+    File.write!(Path.join(build.build_path, "robots.txt"), "User-agent: *")
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{build.id}")
+    render_async(view)
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    render_async(view)
+    refute has_element?(view, ".impact-previews .pill-tabs")
+    refute has_element?(view, ".impact-visual")
+    assert has_element?(view, "#impact-0-text", "User-agent")
+  end
+
+  test "an oversized HTML page falls back to the content comparison", c do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, build} = Builds.request_build(c.site, c.environment)
+    html = ["<h1>Large page</h1><!--", String.duplicate("x", 2 * 1024 * 1024), "-->"]
+    File.write!(Path.join(build.build_path, "index.html"), html)
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{build.id}")
+    render_async(view)
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    render_async(view)
+    assert has_element?(view, ".impact-details [role=alert]", "visual comparison is unavailable")
+    refute has_element?(view, ".impact-previews .pill-tabs")
+    assert has_element?(view, "#impact-0-text", "Large page")
   end
 
   test "queues and renders a static build from the selected environment", context do
@@ -859,10 +905,250 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{ready.id}")
       render_async(view)
       view |> element("#impact-page-0 button") |> render_click()
-      assert render_async(view) =~ "built"
+      render_async(view)
+      assert has_element?(view, ".impact-visual [data-side=after] iframe")
+      refute has_element?(view, ".impact-visual [data-side=before]")
+      view |> element(".impact-previews button", "Content") |> render_click()
+      assert has_element?(view, "#impact-0-text", "built")
       refute has_element?(view, "#impact-review [phx-click=deploy]")
       assert {:error, :forbidden} = Brando.SSG.Publishing.publish_review(c.site, ready.id, nil, reader)
       assert Builds.get_build(ready.id).status == :ready
+    end
+
+    test "review images follow the signed site after switching sites in another tab", c do
+      {other, _} = other_site!()
+      ready = ready_build_for(c)
+      File.write!(Path.join(ready.build_path, "photo.jpg"), "site A image")
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      grants = ~w(brando.admin.access brando.publishing.read)
+      {reader, grant} = group_member!(scope, grants)
+      join_group!(Brando.Authorization.Scope.site(c.current_user, other), reader, grants)
+      photos = Brando.Impact.Photos.new(URI.parse("https://admin.test"), reader)
+      {url, _} = Brando.Impact.Photos.url(photos, ready, "photo.jpg")
+
+      fetch = fn ->
+        conn = c.conn |> recycle() |> log_in_user(reader) |> put_session("brando_site_key", other.key)
+        conn = get(conn, URI.parse(url).path)
+        assert conn.assigns.current_site.id == other.id
+        conn
+      end
+
+      assert response(fetch.(), 200) == "site A image"
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      assert response(fetch.(), 404) == ""
+    end
+
+    test "single-site review images require the same reader, site, accessible build and retained regular file", c do
+      put_test_env(:tenancy_mode, :single)
+      put_test_env(:site_key, c.site.key)
+      ready = ready_build_for(c)
+      path = Path.join(ready.build_path, "photo.jpg")
+      File.write!(path, "saved image")
+      reader = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      grant = join_group!(scope, reader, ~w(brando.admin.access brando.publishing.read))
+      photos = Brando.Impact.Photos.new(URI.parse("https://admin.test"), reader)
+      {url, _} = Brando.Impact.Photos.url(photos, ready, "photo.jpg")
+      token = Path.basename(url)
+      assert {:ok, ^path} = Brando.Impact.Photos.resolve(token, reader, c.site)
+      assert :error = Brando.Impact.Photos.resolve(token, c.current_user, c.site)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, %{c.site | id: c.site.id + 1})
+      assert :error = Brando.Impact.Photos.resolve(token <> "x", reader, c.site)
+      conn = c.conn |> recycle() |> log_in_user(reader) |> get(URI.parse(url).path)
+      assert response(conn, 200) == "saved image"
+      assert get_resp_header(conn, "content-type") == ["image/jpeg"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      File.rm!(path)
+      File.ln_s!(Path.join(ready.build_path, "index.html"), path)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+      File.rm!(path)
+      File.write!(path, "saved image")
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+      {:ok, :ok} = Brando.Authorization.Groups.add_member(scope, grant.id, reader.id)
+      assert {:ok, ^path} = Brando.Impact.Photos.resolve(token, reader, c.site)
+      {:ok, _} = Builds.update(ready, %{pruned_at: DateTime.utc_now()})
+      assert :error = Brando.Impact.Photos.resolve(token, reader, c.site)
+    end
+
+    test "a frequently used module keeps its total and prioritizes links to changed pages" do
+      paths = Enum.map(1..1_000, &"/page-#{&1}") ++ ["/r%C3%B8d"]
+
+      sources =
+        for n <- 1..12,
+            do: %{
+              uid: to_string(n),
+              label: "Text",
+              edit: nil,
+              shared: false,
+              dependency: {:module, 3, "local"},
+              paths: paths
+            }
+
+      html =
+        render_component(&BrandoAdmin.Components.ImpactVisual.viewer/1,
+          id: "visual",
+          path: "/page-1",
+          pages: [%{path: "/page-1"}, %{path: "/r%C3%B8d"}],
+          versions: %{proposed: "v2"},
+          visual: %{before: nil, proposed: %{html: "", limited: false, sources: sources}}
+        )
+
+      document = Floki.parse_fragment!(html)
+      assert Floki.text(Floki.find(document, ".visual-block summary")) =~ "(1001)"
+      assert length(Floki.find(document, ".visual-block li")) <= 10
+      assert Floki.text(Floki.find(document, ".visual-block button[phx-value-index='1']")) =~ "/r%C3%B8d"
+      assert Floki.text(Floki.find(document, ".visual-block")) =~ "View all 1001 pages"
+
+      pages = [%{path: "/page-1"}, %{path: "/r%C3%B8d"}]
+      fetch = fn uid -> Enum.find(sources, &(&1.uid == uid)) end
+      usage = &BrandoAdmin.Components.ImpactVisual.usage(&1, &2, fetch, pages, 0)
+      state = usage.(nil, %{"uid" => "1"})
+      assert state.last == 51
+      assert %{page: 2} = second = usage.(state, %{"step" => "next"})
+      assert %{page: 1, results: [{"/r%C3%B8d", 1}]} = usage.(second, %{"query" => "RØD"})
+      assert is_nil(usage.(state, %{"uid" => "unknown"}))
+    end
+
+    test "the usage drawer rechecks draft ownership before opening, searching and paging", c do
+      alias Brando.Content.Identifier
+      alias Brando.SyncPolicyTest.Article
+
+      prefix = Brando.Tenant.prefix(c.site, c.environment)
+      {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
+      tenant_tables!(prefix)
+      reader = member(c, ~w(authorization.policy_articles.read))
+
+      drafts =
+        Brando.Tenant.with_prefix(prefix, fn ->
+          module = FrontendEditFixtures.text_module(c.current_user)
+
+          drafts =
+            for n <- 100..124, into: %{} do
+              article = Brando.Repo.insert!(%Article{creator_id: reader.id, status: :draft, title: "Draft #{n}"})
+              block = FrontendEditFixtures.text_block(module, reader, Article.Blocks, "Draft")
+              FrontendEditFixtures.attach(Article.Blocks, article, [block])
+              Brando.Repo.insert!(%Identifier{schema: Article, entry_id: article.id, url: "/draft-#{n}"})
+              {n, article}
+            end
+
+          {:ok, source} = Brando.Content.Blocks.render_entry(Article, drafts[100].id)
+          path = Path.join([build.build_path, "draft-100", "index.html"])
+          File.mkdir_p!(Path.dirname(path))
+          File.write!(path, source.rendered_blocks)
+          drafts
+        end)
+
+      {:ok, build} = Builds.update(build, %{status: :ready})
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".visual-block button", "View all 25 pages")
+      refute render(view) =~ "/draft-112"
+
+      # No permission change or content notification before these reads.
+      transfer = fn n -> drafts[n] |> Ecto.Changeset.change(creator_id: c.current_user.id) |> Repo.update!() end
+      transfer.(112)
+      view |> element(".visual-block button", "View all") |> render_click()
+      assert has_element?(view, "#impact-usage li", "/draft-113")
+      refute has_element?(view, "#impact-usage li", "/draft-112")
+
+      transfer.(124)
+      view |> element("#impact-usage button", "Next") |> render_click()
+      assert has_element?(view, "#impact-usage li", "/draft-123")
+      refute has_element?(view, "#impact-usage li", "/draft-124")
+
+      transfer.(113)
+      render_change(view, "review_usage", %{"query" => "draft-11"})
+      refute has_element?(view, "#impact-usage li", "/draft-113")
+      assert has_element?(view, "#impact-usage li", "/draft-114")
+      transfer.(114)
+      send(view.pid, {:ssg_content_changed, c.environment.id})
+      refute has_element?(view, "#impact-usage li", "/draft-114")
+      assert has_element?(view, "#impact-usage li", "/draft-115")
+      refute has_element?(view, "#impact-usage li", "/draft-101")
+
+      # Losing the source itself should remove the open drawer and its trigger.
+      transfer.(100)
+      send(view.pid, {:ssg_content_changed, c.environment.id})
+      render_async(view)
+      assert has_element?(view, "iframe")
+      refute has_element?(view, ".visual-block")
+      refute has_element?(view, "#impact-usage li")
+    end
+
+    test "revoking page access removes open block links and usage while the review stays available", c do
+      prefix = Brando.Tenant.prefix(c.site, c.environment)
+      {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
+      tenant_tables!(prefix)
+
+      Brando.Tenant.with_prefix(prefix, fn ->
+        module = FrontendEditFixtures.text_module(c.current_user)
+
+        for uri <- ["index", "second"] do
+          page = Factory.build(:page, creator: c.current_user, uri: uri) |> Brando.Repo.insert!()
+          block = FrontendEditFixtures.text_block(module, c.current_user, Page.Blocks, "Body")
+          FrontendEditFixtures.attach(Page.Blocks, page, [block])
+          {:ok, page} = Brando.Content.Blocks.render_entry(Page, page.id)
+          {:ok, id} = Brando.Content.create_identifier(Page, page)
+
+          if uri == "index" do
+            path = Path.join([build.build_path, String.trim(id.url, "/"), "index.html"])
+            File.mkdir_p!(Path.dirname(path))
+            File.write!(path, page.rendered_blocks)
+          end
+        end
+      end)
+
+      {:ok, build} = Builds.update(build, %{status: :ready})
+
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      reader = member(c, [])
+      grant = join_group!(scope, reader, ~w(brando.pages.read brando.pages.update))
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".visual-block a")
+      assert has_element?(view, ".visual-block details")
+      [uid] = view |> render() |> Floki.parse_document!() |> Floki.attribute(".visual-block", "data-source")
+      render_click(view, "review_usage", %{"uid" => uid})
+      assert has_element?(view, "#impact-usage li", "/second")
+      view |> element(".impact-previews button", "Content") |> render_click()
+      assert has_element?(view, ".visual-block a")
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      render_async(view)
+      assert has_element?(view, "#impact-page-0 .impact-row")
+      refute has_element?(view, ".visual-block")
+      refute has_element?(view, "#impact-usage li")
+      refute render(view) =~ "data-impact-source"
+    end
+
+    test "authorization refresh invalidates a visual result already in flight", c do
+      scope = Brando.Authorization.Scope.site(c.current_user, c.site)
+      reader = member(c, [])
+      grant = join_group!(scope, reader, ~w(brando.pages.read))
+      build = ready_build_for(c)
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      ref = make_ref()
+
+      :sys.replace_state(view.pid, fn state ->
+        update_in(state.socket, &Phoenix.Component.assign(&1, visual: {:loading, ref}))
+      end)
+
+      {:ok, :ok} = Brando.Authorization.Groups.remove_member(scope, grant.id, reader.id)
+      render(view)
+      socket = :sys.get_state(view.pid).socket
+      frames = %{before: nil, proposed: %{sources: [%{uid: "revoked"}]}}
+      {:noreply, updated} = BrandoAdmin.Sites.ImpactLive.handle_async({:visual, 0, ref}, {:ok, {:ok, frames}}, socket)
+      refute updated.assigns.visual == frames
     end
 
     test "a publisher can deploy a reviewed rsync build without seeing the target", c do

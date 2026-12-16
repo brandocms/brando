@@ -6,6 +6,7 @@ defmodule Brando.Impact.Page do
   """
 
   alias Brando.HTML.Tree
+  alias Brando.Impact.CSS
   alias Brando.SSG.PreviewRewrite
   alias Brando.Upgrade.Snapshot.Diff
 
@@ -18,7 +19,7 @@ defmodule Brando.Impact.Page do
     refs = Enum.flat_map(nodes, &references/1)
     styles = for {_, attrs, _} <- nodes, style = Tree.attr(attrs, "style"), do: style
     css = for {"style", _, lines} <- nodes, do: IO.iodata_to_binary(lines)
-    inline = for style <- styles ++ css, url <- PreviewRewrite.css_urls(style), do: {:asset, url}
+    inline = for style <- styles ++ css, url <- CSS.urls(style), do: {:asset, url}
     refs = Enum.uniq(refs ++ inline)
     text = Diff.text(document)
 

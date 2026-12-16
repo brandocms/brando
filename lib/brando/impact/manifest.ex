@@ -4,25 +4,14 @@ defmodule Brando.Impact.Manifest do
   each referenced asset once, even if it appears on every page. All paths
   read from disk come from a walk of the site's own regular files.
   """
+  alias Brando.Impact.CSS
   alias Brando.Impact.Links
   alias Brando.Impact.Page
   alias Brando.SSG.BuildPath
-  alias Brando.SSG.PreviewRewrite
   alias Brando.SSG.RedirectList
 
   def read(site, build, files, progress) do
-    root = build.build_path
-    redirects = redirect_list(root, files)
-
-    index = %{
-      site: site,
-      root: root,
-      hosts: hosts(site, build),
-      local?: build.deploy_config["strategy"] == "local",
-      files: MapSet.delete(files, Brando.SSG.redirects_file()),
-      rules: RedirectList.compile(redirects)
-    }
-
+    {index, redirects} = index(site, build, files)
     pages = files |> Enum.filter(&(&1 in ["404.html", "robots.txt"] or page?(&1))) |> Enum.sort()
     total = length(pages)
 
@@ -35,6 +24,22 @@ defmodule Brando.Impact.Manifest do
       end)
 
     %{index: index, pages: Map.new(entries), redirects: redirects, checks: redirect_checks(index, redirects)}
+  end
+
+  def index(site, build, files) do
+    root = build.build_path
+    redirects = redirect_list(root, files)
+
+    index = %{
+      site: site,
+      root: root,
+      hosts: hosts(site, build),
+      local?: build.deploy_config["strategy"] == "local",
+      files: MapSet.delete(files, Brando.SSG.redirects_file()),
+      rules: RedirectList.compile(redirects)
+    }
+
+    {index, redirects}
   end
 
   defp hosts(site, build) do
@@ -53,8 +58,16 @@ defmodule Brando.Impact.Manifest do
       Path.extname(file) in [".html", ".htm"]
   end
 
-  defp url("index.html"), do: "/"
-  defp url(file), do: "/" <> (file |> String.replace_suffix("/index.html", "") |> URI.encode(&path_char?/1))
+  def url("index.html"), do: "/"
+  def url(file), do: "/" <> (file |> String.replace_suffix("/index.html", "") |> URI.encode(&path_char?/1))
+
+  def review_path(url) do
+    case String.trim_trailing(URI.decode(url), "/") do
+      "" -> "/"
+      path -> URI.encode(path, &path_char?/1)
+    end
+  end
+
   defp path_char?(char), do: char == ?/ or URI.char_unreserved?(char)
 
   defp page(index, file, cache) do
@@ -118,7 +131,7 @@ defmodule Brando.Impact.Manifest do
     end
   end
 
-  defp checked_path!(root, file) do
+  def checked_path!(root, file) do
     if BuildPath.relative(Path.split(file)) == {:ok, file} and BuildPath.regular_file?(root, file) do
       Path.join(root, file)
     else
@@ -149,7 +162,7 @@ defmodule Brando.Impact.Manifest do
     if Path.extname(file) == ".css" do
       css = File.read!(path)
       base = Links.base(index, url(file), nil)
-      refs = for ref <- PreviewRewrite.css_urls(css), do: reference(index, base, :asset, ref)
+      refs = for ref <- CSS.urls(css), do: reference(index, base, :asset, ref)
       {:crypto.hash(:sha256, css), asset_files(refs), Enum.flat_map(refs, &reference_check/1)}
     else
       hash =

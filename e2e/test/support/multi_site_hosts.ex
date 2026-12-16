@@ -82,6 +82,11 @@ defmodule E2E.MultiSiteHosts do
     end
 
     reset_file()
+    # Database rollback reuses the same site key and version numbers. Each
+    # scenario needs its own artifacts, removed with the server instance.
+    root = Path.dirname(Path.dirname(file()))
+    Application.put_env(:brando, :sites_path, Path.join(root, "sites-#{System.unique_integer([:positive])}"))
+
     # Sites cached from an earlier sandbox are gone from the database
     Cache.clear()
 
@@ -292,6 +297,102 @@ defmodule E2E.MultiSiteHosts do
     end)
   end
 
+  defp publish_state(site, live, admin, :visual) do
+    deployed = Builds.deployed_build(site.id)
+    candidate = build(site, live, admin)
+
+    {url, html} =
+      Tenant.with_prefix(Tenant.prefix(site, live), fn ->
+        page = Repo.get_by!(Brando.Pages.Page, uri: "index", language: :en)
+        {:ok, entry} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
+        {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+        shared_pages(page, admin)
+        {identifier.url, entry.rendered_blocks}
+      end)
+
+    # A valid pixel with padding beyond the inline review limit.
+    pixel = Base.decode64!("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    photo = pixel <> :binary.copy(<<0>>, 9 * 1024 * 1024)
+
+    for {build, heading, colour} <- [
+          {deployed, "Welcome", "midnightblue"},
+          {candidate, "Welcome to Brando!", "darkslategray"}
+        ] do
+      style = """
+      @import "links.css" layer(nav) supports(selector(a:any-link)) screen;
+      body { margin:0; font: 24px/1.5 system-ui; color: #{colour}; background: linen }
+      header { display:flex; justify-content:space-between; margin:0 7%; padding:32px 0; border-bottom:1px solid; }
+      article { min-height:1200px; padding:48px 7%; }
+      h1 { margin:0 0 48px; font:normal 8vw/1.05 Georgia; letter-spacing:-.055em; }
+      p { max-width:32em; }
+      @media(min-width:700px) and (max-width:800px) { article {display:none} }
+      footer { color:black; padding:0 7%; }
+      [data-ll-srcset], [data-ll-srcset] img { opacity:0; }
+      [data-ll-srcset-initialized], [data-ll-srcset] img[data-ll-loaded] { opacity:1; }
+      @media(max-width:480px) { body{font-size:18px} h1{font-size:44px;max-width:230px;white-space:nowrap;overflow:hidden} }
+      #{if build == candidate, do: "@media(max-width:480px) { footer section { opacity:0 } }"}
+      """
+
+      page = """
+      <!doctype html><html><head><title>Acme</title><link rel="canonical" href="#{url}">
+      <link rel="stylesheet" href="/design.css"></head><body>
+      <header><strong>Acme</strong><a href="/admin">Journal</a></header>
+      #{String.replace(html, "Welcome to Brando!", heading)}
+      <footer>
+      #{if build == candidate, do: "<p>South</p><p>North</p>", else: "<p>North</p><p>South</p>"}
+      <section><p>Opening hours</p></section>
+      <picture data-ll-srcset><source data-srcset="/large-mark.svg 2x, /mark.svg"><img data-ll-srcset-image src="/placeholder.svg" data-src="/mark.svg" alt="Mark"></picture>
+      </footer>
+      <script>document.body.replaceChildren()</script></body></html>
+      """
+
+      file = Path.join(String.trim(url, "/"), "index.html")
+
+      files =
+        Map.new([
+          {"index.html", page},
+          {file, page},
+          {"journal/index.html", page},
+          {"details/index.html", visual_details(build == candidate)},
+          {"images/index.html",
+           """
+           <div><picture><source media="(max-width: 500px)" srcset="/mobile.png"><img src="/photo.png" alt="Case cover"></picture></div>
+           <img src="/large.svg" width="12" height="8" alt="Large"><img src="/missing.svg" width="12" height="8" alt="Missing">
+           """},
+          {"photo.png", photo},
+          {"mobile.png", pixel <> build.version},
+          {"large.svg",
+           ~s(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"></svg>) <>
+             if(build == candidate, do: :binary.copy(" ", 8 * 1024 * 1024), else: "")},
+          {"design.css", style},
+          {"links.css", "header a[href]:any-link { padding-right: 10px; }"},
+          {"large-mark.svg",
+           """
+           <svg xmlns="http://www.w3.org/2000/svg" width="48" height="16">
+             <rect width="24" height="16" fill="navy"/><rect x="24" width="24" height="16" fill="orange"/>
+           </svg>
+           """},
+          {"mark.svg",
+           """
+           <svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8">
+             <rect width="100%" height="8" fill="#{colour}"/>
+           </svg>
+           """}
+        ])
+
+      files = if build == deployed, do: Map.put(files, "missing.svg", files["large.svg"]), else: files
+
+      for {name, data} <- files do
+        path = Path.join(build.build_path, name)
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, data)
+      end
+
+      bytes = Enum.sum_by(Map.values(files), &byte_size/1)
+      {:ok, _} = Builds.update(build, %{file_count: map_size(files), total_size: bytes})
+    end
+  end
+
   defp publish_state(site, live, admin, :impact) do
     deployed = Builds.deployed_build(site.id)
     candidate = build(site, live, admin)
@@ -348,6 +449,53 @@ defmodule E2E.MultiSiteHosts do
         prefix: "public"
       )
     end)
+  end
+
+  defp visual_details(candidate?) do
+    {price, city, focal, fit} = if candidate?, do: {40, "Oslo", "90%", "contain"}, else: {20, "Rome", "10%", "cover"}
+
+    """
+    #{if candidate?, do: "<style>@media (max-width: 480px) { #price { display: none; } }</style>"}
+    <div id="price"><strong>Price</strong> $#{price}</div>
+    <div id="city">Visit <strong>#{city}</strong></div>
+    <div id="hero" style="height:100px;background-image:url(/mark.svg)"></div>
+    <img src="/large-mark.svg" alt="Focal" width="80" height="80" style="object-fit:cover;object-position:#{focal} 50%">
+    <img src="/large-mark.svg" alt="Fit" width="80" height="80" style="object-fit:#{fit}">
+    <svg width="240" height="80">
+      <foreignObject width="240" height="80"><p id="caption">#{city}</p></foreignObject>
+    </svg>
+    """
+  end
+
+  defp shared_pages(page, admin) do
+    [%{block: block} | _] = Repo.preload(page, entry_blocks: :block).entry_blocks
+
+    for uri <- ~w(journal about archive atlas autumn catalogue contact design exhibitions identity information
+                  interviews library news people posters projects publications research services studio summer winter) do
+      entry =
+        Repo.insert!(%Brando.Pages.Page{
+          uri: uri,
+          title: String.capitalize(uri),
+          language: :en,
+          status: :published,
+          creator_id: admin.id,
+          template: "default.html",
+          entry_blocks: [
+            %Brando.Pages.Page.Blocks{
+              sequence: 0,
+              block: %Brando.Content.Block{
+                type: :module,
+                uid: Brando.Utils.generate_uid(),
+                module_id: block.module_id,
+                source: Brando.Pages.Page.Blocks,
+                creator_id: admin.id
+              }
+            }
+          ]
+        })
+
+      {:ok, _} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+    end
   end
 
   # Each deploy makes the build before it earlier (archived)

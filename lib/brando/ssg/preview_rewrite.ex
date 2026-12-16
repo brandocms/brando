@@ -79,6 +79,9 @@ defmodule Brando.SSG.PreviewRewrite do
     for [_, url] <- Regex.scan(@css_url, css, capture: :all_but_first), do: url
   end
 
+  @doc "The separators, URLs and descriptors of a decoded srcset, in order."
+  def srcset_candidates(srcset), do: srcset_candidates(srcset, [])
+
   defp srcset_candidates("", acc), do: Enum.reverse(acc)
 
   defp srcset_candidates(srcset, acc) do

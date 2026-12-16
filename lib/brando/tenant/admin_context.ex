@@ -4,26 +4,57 @@ defmodule Brando.Tenant.AdminContext do
   alias Brando.Tenant
   alias Brando.Tenant.Access
   alias Brando.Tenant.Cache
+  alias Brando.Tenant.Registry
   alias Brando.Users.User
 
   @site_session_key "brando_site_key"
   @environment_session_key "brando_environment_key"
 
+  def pinned?(params),
+    do: is_map(params) and (is_map_key(params, "brando_site_id") or is_map_key(params, "brando_environment_id"))
+
   @spec resolve(map() | :not_mounted_at_router, map(), User.t() | nil) ::
           {Brando.Sites.Site.t(), Brando.Environments.Environment.t()} | nil
   def resolve(params, session, current_user \\ nil) do
-    if Tenant.enabled?() do
-      params = if is_map(params), do: params, else: %{}
-      site = selected_site(params, session, current_user)
-      environment_key = params[@environment_session_key] || session[@environment_session_key]
+    cond do
+      not Tenant.enabled?() -> nil
+      pinned?(params) -> pinned_context(params, current_user)
+      true -> selected_context(if(is_map(params), do: params, else: %{}), session, current_user)
+    end
+  end
 
-      with site when not is_nil(site) <- site,
-           environment when not is_nil(environment) <-
-             selected_environment(site.key, environment_key) do
-        {site, environment}
-      else
-        _ -> nil
-      end
+  defp selected_context(params, session, current_user) do
+    site = selected_site(params, session, current_user)
+    environment_key = params[@environment_session_key] || session[@environment_session_key]
+
+    with %{} <- site,
+         %{} = environment <- selected_environment(site.key, environment_key) do
+      {site, environment}
+    end
+  end
+
+  # Copies share entry ids and block uids. A saved link must still name the
+  # same rows in the registry, even if a key was reused or the cache is stale.
+  defp pinned_context(params, user) do
+    with key when is_binary(key) <- params[@site_session_key],
+         %{status: :active} = site <- Registry.get_site_by_key(key),
+         true <- params["brando_site_id"] == to_string(site.id),
+         true <- allowed?(site, user),
+         %{} = env <- Enum.find(site.environments, &(&1.key == params[@environment_session_key])),
+         true <- params["brando_environment_id"] == to_string(env.id) do
+      {site, env}
+    else
+      _ -> nil
+    end
+  end
+
+  defp allowed?(site, user) do
+    case Tenant.mode() do
+      :single ->
+        site.key == Brando.config(:site_key) and (not Brando.Authorization.enabled?() or Access.can_access?(user, site))
+
+      :multi ->
+        Access.can_access?(user, site)
     end
   end
 
@@ -31,7 +62,7 @@ defmodule Brando.Tenant.AdminContext do
     case Tenant.mode() do
       :single ->
         site = Cache.get_site(Brando.config(:site_key))
-        if not Brando.Authorization.enabled?() or (site && Access.can_access?(current_user, site)), do: site
+        if site && allowed?(site, current_user), do: site
 
       :multi ->
         selected_multi_site(params, session, current_user)

@@ -407,7 +407,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(delete pause redeliver resume save send_test)
     ],
     "BrandoAdmin.Sites.ImpactLive" => [
-      read: ~w(review_tab review_page review_more),
+      read: ~w(review_tab review_page review_more review_usage),
       write: ~w(deploy)
     ],
     "BrandoAdmin.Sites.PublishingLive" => [
