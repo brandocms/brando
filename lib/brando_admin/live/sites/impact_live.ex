@@ -4,6 +4,7 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Impact
+  alias Brando.Impact.Sources
   alias Brando.Impact.Visual
   alias Brando.SSG.Build
   alias Brando.SSG.Builds
@@ -177,6 +178,10 @@ defmodule BrandoAdmin.Sites.ImpactLive do
     {:noreply, if(stale?, do: assign(stop_visual(socket), state: :stale), else: socket)}
   end
 
+  def handle_info({:ssg_content_changed, id}, %{assigns: %{candidate: %{environment_id: id}, usage: %{}}} = socket) do
+    {:noreply, with_access(socket, fn socket, _ -> update_usage(socket, %{}) end)}
+  end
+
   def handle_info({:ssg_content_changed, _id}, socket), do: {:noreply, socket}
 
   @impl Phoenix.LiveView
@@ -188,13 +193,8 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   def handle_event("review_more", %{"list" => "pages"}, socket), do: {:noreply, update(socket, :limit, &(&1 + @batch))}
   def handle_event("review_more", _params, socket), do: {:noreply, update(socket, :shown, &(&1 + @batch))}
 
-  def handle_event(
-        "review_usage",
-        params,
-        %{assigns: %{state: :ready, visual: %{proposed: %{sources: sources}}}} = socket
-      ) do
-    %{report: report, selected: selected, usage: usage} = socket.assigns
-    {:noreply, assign(socket, usage: ImpactVisual.usage(usage, params, sources, report.pages, selected))}
+  def handle_event("review_usage", params, %{assigns: %{state: :ready, visual: %{proposed: %{}}}} = socket) do
+    {:noreply, update_usage(socket, params)}
   end
 
   def handle_event("review_page", %{"view" => view, "index" => index}, socket) do
@@ -253,6 +253,13 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp update_usage(socket, params) do
+    %{report: report, selected: selected, usage: usage, visual: visual} = socket.assigns
+    %{site: site, candidate: candidate, current_user: user} = socket.assigns
+    fetch = &Sources.refresh(visual.proposed.sources, &1, site, candidate, user)
+    assign(socket, usage: ImpactVisual.usage(usage, params, fetch, report.pages, selected))
+  end
 
   defp open_comparison(socket, row) do
     if Visual.available?(row), do: start_visual(socket, row), else: assign(socket, page_view: "content")

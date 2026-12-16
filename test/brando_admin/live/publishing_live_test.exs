@@ -972,12 +972,75 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       assert Floki.text(Floki.find(document, ".visual-block")) =~ "View all 1001 pages"
 
       pages = [%{path: "/page-1"}, %{path: "/r%C3%B8d"}]
-      usage = &BrandoAdmin.Components.ImpactVisual.usage(&1, &2, sources, pages, 0)
+      fetch = fn uid -> Enum.find(sources, &(&1.uid == uid)) end
+      usage = &BrandoAdmin.Components.ImpactVisual.usage(&1, &2, fetch, pages, 0)
       state = usage.(nil, %{"uid" => "1"})
       assert state.last == 51
       assert %{page: 2} = second = usage.(state, %{"step" => "next"})
       assert %{page: 1, results: [{"/r%C3%B8d", 1}]} = usage.(second, %{"query" => "RØD"})
       assert is_nil(usage.(state, %{"uid" => "unknown"}))
+    end
+
+    test "the usage drawer rechecks draft ownership before opening, searching and paging", c do
+      alias Brando.Content.Identifier
+      alias Brando.SyncPolicyTest.Article
+
+      prefix = Brando.Tenant.prefix(c.site, c.environment)
+      {:ok, build} = Builds.request_build(c.site, c.environment, creator: c.current_user)
+      tenant_tables!(prefix)
+      reader = member(c, ~w(brando.pages.read authorization.policy_articles.read))
+
+      drafts =
+        Brando.Tenant.with_prefix(prefix, fn ->
+          module = FrontendEditFixtures.text_module(c.current_user)
+          page = Factory.build(:page, creator: c.current_user, uri: "index") |> Brando.Repo.insert!()
+          block = FrontendEditFixtures.text_block(module, c.current_user, Page.Blocks, "Body")
+          FrontendEditFixtures.attach(Page.Blocks, page, [block])
+          {:ok, page} = Brando.Content.Blocks.render_entry(Page, page.id)
+          {:ok, id} = Brando.Content.create_identifier(Page, page)
+          path = Path.join([build.build_path, String.trim(id.url, "/"), "index.html"])
+          File.mkdir_p!(Path.dirname(path))
+          File.write!(path, page.rendered_blocks)
+
+          for n <- 101..124, into: %{} do
+            article = Brando.Repo.insert!(%Article{creator_id: reader.id, status: :draft, title: "Draft #{n}"})
+            block = FrontendEditFixtures.text_block(module, reader, Article.Blocks, "Draft")
+            FrontendEditFixtures.attach(Article.Blocks, article, [block])
+            Brando.Repo.insert!(%Identifier{schema: Article, entry_id: article.id, url: "/draft-#{n}"})
+            {n, article}
+          end
+        end)
+
+      {:ok, build} = Builds.update(build, %{status: :ready})
+      conn = c.conn |> recycle() |> log_in_user(reader)
+      {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+      render_async(view)
+      view |> element("#impact-page-0 .impact-row") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".visual-block button", "View all 25 pages")
+      refute render(view) =~ "/draft-112"
+
+      # No permission change or content notification before these reads.
+      transfer = fn n -> drafts[n] |> Ecto.Changeset.change(creator_id: c.current_user.id) |> Repo.update!() end
+      transfer.(112)
+      view |> element(".visual-block button", "View all") |> render_click()
+      assert has_element?(view, "#impact-usage li", "/draft-113")
+      refute has_element?(view, "#impact-usage li", "/draft-112")
+
+      transfer.(124)
+      view |> element("#impact-usage button", "Next") |> render_click()
+      assert has_element?(view, "#impact-usage li", "/draft-123")
+      refute has_element?(view, "#impact-usage li", "/draft-124")
+
+      transfer.(113)
+      render_change(view, "review_usage", %{"query" => "draft-11"})
+      refute has_element?(view, "#impact-usage li", "/draft-113")
+      assert has_element?(view, "#impact-usage li", "/draft-114")
+      transfer.(114)
+      send(view.pid, {:ssg_content_changed, c.environment.id})
+      refute has_element?(view, "#impact-usage li", "/draft-114")
+      assert has_element?(view, "#impact-usage li", "/draft-115")
+      refute has_element?(view, "#impact-usage li", "/draft-101")
     end
 
     test "revoking page access removes open block links and usage while the review stays available", c do

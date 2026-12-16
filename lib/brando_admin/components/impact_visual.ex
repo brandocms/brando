@@ -227,35 +227,42 @@ defmodule BrandoAdmin.Components.ImpactVisual do
 
   defp page_indexes(pages), do: pages |> Enum.with_index() |> Map.new(fn {row, index} -> {row.path, index} end)
 
-  # Only the current comparison supplies readable paths. The drawer lives
-  # outside the ignored viewer so filtering never replaces the two frames.
-  def usage(_, %{"uid" => uid}, sources, pages, selected) do
-    with %{} = source <- Enum.find(sources, &(&1.uid == uid)) do
+  # The drawer lives outside the ignored viewer. Every page and search
+  # reads the current paths without replacing the two frames.
+  def usage(_, %{"close" => true}, _, _, _), do: nil
+
+  def usage(state, params, fetch, pages, selected) do
+    with uid when is_binary(uid) <- params["uid"] || (state && state.uid),
+         %{} = source <- fetch.(uid) do
+      {query, page} = position(state, params)
+      term = query |> String.trim() |> display_path() |> String.downcase()
+      paths = Enum.filter(source.paths, &String.contains?(String.downcase(display_path(&1)), term))
       indexes = page_indexes(pages)
-      {changed, rest} = Enum.split_with(source.paths, &Map.has_key?(indexes, &1))
-      rows = Enum.map(changed ++ rest, &{&1, indexes[&1]})
-      %{rows: rows, selected: selected, label: source.label, shared: source.shared} |> search("")
+      {changed, rest} = Enum.split_with(paths, &Map.has_key?(indexes, &1))
+      count = length(paths)
+      last = max(1, ceil(count / @page_size))
+
+      %{
+        uid: uid,
+        selected: selected,
+        label: source.label,
+        shared: source.shared,
+        query: query,
+        page: min(max(1, page), last),
+        last: last,
+        count: count,
+        results: Enum.map(changed ++ rest, &{&1, indexes[&1]})
+      }
+    else
+      _ -> nil
     end
   end
 
-  def usage(_, %{"close" => true}, _, _, _), do: nil
-  def usage(nil, _, _, _, _), do: nil
-
-  def usage(state, %{"query" => query}, _, _, _) when is_binary(query), do: search(state, String.slice(query, 0, 200))
-
-  def usage(state, %{"step" => step}, _, _, _) when step in ["next", "prev"] do
-    page = if step == "next", do: state.page + 1, else: state.page - 1
-    %{state | page: min(max(1, page), state.last)}
-  end
-
-  def usage(state, _, _, _, _), do: state
-
-  defp search(state, query) do
-    term = query |> String.trim() |> display_path() |> String.downcase()
-    results = Enum.filter(state.rows, fn {path, _} -> String.contains?(String.downcase(display_path(path)), term) end)
-    count = length(results)
-    Map.merge(state, %{query: query, results: results, count: count, page: 1, last: max(1, ceil(count / @page_size))})
-  end
+  defp position(_, %{"uid" => _}), do: {"", 1}
+  defp position(_, %{"query" => query}) when is_binary(query), do: {String.slice(query, 0, 200), 1}
+  defp position(state, %{"step" => "next"}), do: {state.query, state.page + 1}
+  defp position(state, %{"step" => "prev"}), do: {state.query, state.page - 1}
+  defp position(state, _), do: {state.query, state.page}
 
   defp display_path(path) do
     decoded = URI.decode(path)

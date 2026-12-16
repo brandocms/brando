@@ -32,6 +32,22 @@ defmodule Brando.Impact.Sources do
     end
   end
 
+  # A draft can change hands without a permission change. Check the page
+  # and block owner again, then query just the pages using this dependency.
+  def refresh(sources, uid, site, build, user) do
+    with %{} = source <- Enum.find(sources, &(&1.uid == uid)),
+         true <- current_environment?(site, build),
+         true <- Enum.all?(source.records, &readable?(&1, user)) do
+      Boundary.with_scope(Boundary.actor_scope(user), fn ->
+        %{source | paths: Map.get(usage([source]), source.dependency, [])}
+      end)
+    else
+      _ -> nil
+    end
+  end
+
+  defp readable?({schema, id}, user), do: Boundary.authorize_record(user, :read, schema, id) == :ok
+
   defp current_environment?(site, %{environment: %{id: id, site_id: site_id} = env, environment_id: id}) do
     # A replacement can reuse both the prefix and the original block UIDs.
     site_id == site.id and Tenant.current_prefix() == Tenant.prefix(site, env) and
@@ -57,7 +73,7 @@ defmodule Brando.Impact.Sources do
          %{} = entry <- Repo.get(schema, id),
          nil <- Map.get(entry, :deleted_at) do
       annotated = FrontendEdit.with_active(fn -> fields(schema, entry, body) end)
-      match_blocks(document, annotated, user, pin)
+      match_blocks(document, annotated, user, pin, {schema, id})
     else
       _ -> {document, []}
     end
@@ -72,9 +88,9 @@ defmodule Brando.Impact.Sources do
     end
   end
 
-  defp match_blocks(document, "", _user, _pin), do: {document, []}
+  defp match_blocks(document, "", _user, _pin, _entry), do: {document, []}
 
-  defp match_blocks(document, annotated, user, pin) do
+  defp match_blocks(document, annotated, user, pin, entry) do
     # A marker applies only to its siblings. The nearest nested module or
     # fragment wins, just as in frontend editing.
     blocks = annotated |> Tree.parse_fragment() |> marked([]) |> Enum.uniq()
@@ -88,7 +104,7 @@ defmodule Brando.Impact.Sources do
     # order in the Blueprint. A match must be unique on both sides.
     unique = for hash <- hashes, counts[hash] == 1, [uid] <- [by_digest[hash]], do: {uid, hash}
 
-    sources = describe(unique, annotated, user, pin)
+    sources = describe(unique, annotated, user, pin, entry)
     by_hash = Map.new(sources, &{&1.hash, &1.uid})
     marked = Tree.map(document, &mark_node(&1, tags, by_hash))
     {marked, Enum.uniq_by(sources, & &1.uid)}
@@ -128,7 +144,7 @@ defmodule Brando.Impact.Sources do
 
   defp mark_node(node, _, _), do: node
 
-  defp describe(unique, annotated, user, pin) do
+  defp describe(unique, annotated, user, pin, entry) do
     chains = Targets.chains(Enum.map(unique, &elem(&1, 0)))
     owners = MapSet.new(Manifest.field_keys(annotated))
     targets = chains |> Map.values() |> Enum.map(&Targets.target/1) |> Enum.uniq_by(& &1.uid)
@@ -156,6 +172,7 @@ defmodule Brando.Impact.Sources do
           hash: hash,
           label: labels[target.uid],
           shared: schema == Fragment,
+          records: Enum.uniq([entry, {schema, id}]),
           dependency: dependency(target, owner),
           edit: if(permissions[owner], do: edit_path(schema, id, target.uid, pin))
         }

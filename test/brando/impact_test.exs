@@ -267,11 +267,20 @@ defmodule Brando.ImpactTest do
       Brando.Tenant.with_prefix(Brando.Tenant.prefix(site, env), fn -> Visual.compare(site, nil, new, row, user) end)
     end
 
-    assert {:ok, %{proposed: %{sources: [_ | _]}}} = review.()
+    assert {:ok, %{proposed: %{sources: [source | _] = sources}}} = review.()
+
+    refresh = fn ->
+      Brando.Tenant.with_prefix(Brando.Tenant.prefix(site, env), fn ->
+        Brando.Impact.Sources.refresh(sources, source.uid, site, new, user)
+      end)
+    end
+
+    assert refresh.() == source
     # Keep identical content in the schema, as after copying the same production site again.
     assert {:ok, _} = Brando.Tenant.Registry.delete_environment(env)
     assert {:ok, _} = Brando.Tenant.Registry.create_environment(site, %{name: env.name, key: env.key})
     assert {:ok, %{proposed: %{sources: []}}} = review.()
+    assert is_nil(refresh.())
   end
 
   test "block attribution and edit links follow separate read and update grants",
