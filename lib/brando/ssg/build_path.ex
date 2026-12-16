@@ -11,6 +11,7 @@ defmodule Brando.SSG.BuildPath do
   """
 
   alias Brando.Sites.Site
+  alias Brando.SSG.Build
   alias Brando.SSG.Builds
 
   @doc """
@@ -84,4 +85,41 @@ defmodule Brando.SSG.BuildPath do
   @spec managed?(String.t(), Site.t()) :: boolean()
   def managed?(build_path, %Site{} = site),
     do: Path.dirname(Path.expand(build_path)) == Path.expand(Builds.build_root(site))
+
+  @doc "Whether the directory retained for this version belongs to the selected site."
+  def retained_directory?(%Site{id: id} = site, %Build{site_id: id, pruned_at: nil, build_path: root} = build)
+      when is_binary(root) do
+    Path.basename(root) == build.version and managed?(root, site) and match?({:ok, %{type: :directory}}, File.lstat(root))
+  end
+
+  def retained_directory?(_site, _build), do: false
+
+  @doc "The retained regular files of a build, checked against the totals recorded when it finished."
+  @spec retained_files(Site.t(), Build.t()) :: {:ok, MapSet.t(String.t())} | :error
+  def retained_files(site, build) do
+    with true <- retained_directory?(site, build),
+         {files, bytes} = walk(build.build_path, "", {MapSet.new(), 0}),
+         true <- matches?(build.file_count, MapSet.size(files)) and matches?(build.total_size, bytes) do
+      {:ok, files}
+    else
+      _ -> :error
+    end
+  rescue
+    File.Error -> :error
+  end
+
+  # Older builders left the counters at their defaults.
+  defp matches?(saved, actual), do: saved in [nil, 0] or saved == actual
+
+  defp walk(root, relative, acc) do
+    Enum.reduce(File.ls!(Path.join(root, relative)), acc, fn name, {files, bytes} = totals ->
+      child = if relative == "", do: name, else: Path.join(relative, name)
+
+      case File.lstat!(Path.join(root, child)) do
+        %{type: :directory} -> walk(root, child, totals)
+        %{type: :regular, size: size} -> {MapSet.put(files, child), bytes + size}
+        _other -> totals
+      end
+    end)
+  end
 end

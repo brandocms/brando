@@ -409,6 +409,39 @@ defmodule Brando.SSG.PublishingTest do
   end
 
   describe "a reviewed deployment" do
+    test "checks the reviewer's site role again when the queued deploy runs", c do
+      admin = Factory.insert(:random_user, role: :editor)
+      {:ok, _} = Tenant.Access.grant(admin, c.site, :admin)
+      {:ok, ready} = Publishing.publish(c.site, c.production, c.user, deploy: false)
+      manual(fn -> assert {:ok, _job} = Publishing.publish_review(c.site, ready.id, nil, admin) end)
+      [job] = jobs("Brando.Worker.SSGDeploy")
+
+      {:ok, _} = Tenant.Access.grant(admin, c.site, :editor)
+      assert {:cancel, :forbidden} = perform(SSGDeploy, job)
+      assert is_nil(site(c).published_build)
+    end
+
+    test "does not deploy for an account disabled while the review was queued", c do
+      {:ok, ready} = Publishing.publish(c.site, c.production, c.user, deploy: false)
+      manual(fn -> assert {:ok, _job} = Publishing.publish_review(c.site, ready.id, nil, c.user) end)
+      [job] = jobs("Brando.Worker.SSGDeploy")
+
+      c.user |> Ecto.Changeset.change(active: false) |> Brando.Repo.update!()
+      assert {:cancel, :forbidden} = perform(SSGDeploy, job)
+      assert is_nil(site(c).published_build)
+    end
+
+    test "a partially pruned candidate cannot replace the deployed build", c do
+      {:ok, deployed} = Publishing.publish(c.site, c.production, c.user)
+      {:ok, ready} = Builds.request_build(c.site, c.staging, creator_id: c.user.id, auto_deploy: false)
+      manual(fn -> assert {:ok, _job} = Publishing.publish_review(c.site, ready.id, deployed.id, c.user) end)
+      [job] = jobs("Brando.Worker.SSGDeploy")
+
+      File.rm!(Path.join(ready.build_path, "index.html"))
+      assert {:cancel, :stale_review} = perform(SSGDeploy, job)
+      assert site(c).published_build == deployed.version
+    end
+
     test "deploys the reviewed artifact, even after new edits", c do
       {:ok, build} = Publishing.publish(c.site, c.production, c.user, deploy: false)
       mark_changed(c.production)

@@ -55,6 +55,87 @@ defmodule Brando.ImpactTest do
     report
   end
 
+  test "a partially pruned build is unavailable on either side of a review", %{site: site, old: old, new: new} do
+    for build <- [old, new], do: write(build, "index.html", "Home")
+    assert {:error, :unavailable} = Impact.compare(site, old, %{new | file_count: 2, total_size: 9})
+    assert {:error, :unavailable} = Impact.compare(site, %{old | file_count: 1, total_size: 9}, new)
+
+    write(new, ".well-known/test.txt", "extra")
+    assert {:ok, _} = Impact.compare(site, old, %{new | file_count: 2, total_size: 9})
+  end
+
+  test "a change of base changes the destination of the same relative link", %{old: old, new: new} = ctx do
+    for build <- [old, new] do
+      write(build, "index.html", page(~s(<a href="buy">Buy</a>), ~s(<base href="/#{build.version}/">)))
+    end
+
+    findings = review(ctx).findings
+    assert [%{kind: :link, target: "/v2/buy"}] = findings.introduced
+    assert [%{kind: :link, target: "/v1/buy"}] = findings.resolved
+    assert findings.existing == []
+  end
+
+  test "relative assets resolve against the source page or stylesheet's directory", %{new: new} = ctx do
+    write(new, "index.html", page("Home"))
+
+    for dir <- ["one", "two"] do
+      write(
+        new,
+        "#{dir}/news/index.html",
+        page(~s(<img alt="" src="tile.png">), ~s(<link rel="stylesheet" href="style.css">))
+      )
+
+      write(new, "#{dir}/style.css", ~s|body { background: url(tile.png) }|)
+    end
+
+    assert [
+             %{kind: :asset, target: "/one/tile.png", paths: ["/one/news"]},
+             %{kind: :asset, target: "/two/tile.png", paths: ["/two/news"]}
+           ] = review(ctx).findings.introduced
+  end
+
+  test "saved redirect languages affect routing even with the same rules", %{old: old, new: new} = ctx do
+    redirects = [%{source: "/old", pattern: "/old$", exact: true, language: "en", target: "/", status: 301}]
+
+    for {build, default} <- [{old, "en"}, {new, "no"}] do
+      write(build, "index.html", page("Home"))
+
+      write(
+        build,
+        "_redirects.json",
+        Jason.encode!(%{languages: ["en", "no"], default_language: default, redirects: redirects})
+      )
+    end
+
+    assert {before, proposed} = review(ctx).redirects
+    assert "default_language en" in before
+    assert "default_language no" in proposed
+    assert "languages en no" in proposed
+  end
+
+  test "changes to the error page and robots file show up without SEO checks", %{site: site, old: old, new: new} = ctx do
+    for build <- [old, new] do
+      write(build, "index.html", page("Home"))
+      write(build, "404.html", ~s(<meta name="robots" content="noindex"><h1>#{build.version}</h1>))
+      write(build, "robots.txt", "User-agent: *\nDisallow: /#{build.version}")
+    end
+
+    report = review(ctx)
+    assert [%{path: "/404.html"} = error, %{path: "/robots.txt"} = robots] = report.pages
+    assert {:ok, [{:text, "v1", "v2"}]} = Impact.details(site, old, new, error)
+
+    assert {:ok, [{:text, "User-agent: *\nDisallow: /v1", "User-agent: *\nDisallow: /v2"}]} =
+             Impact.details(site, old, new, robots)
+
+    assert report.checked == 1
+    assert report.findings.existing == []
+    assert report.findings.introduced == []
+
+    File.rm!(Path.join(new.build_path, "robots.txt"))
+    File.rm!(Path.join(new.build_path, "404.html"))
+    assert %{counts: %{removed: 2}, findings: %{introduced: []}} = review(ctx)
+  end
+
   test "first publication, then a change to text, metadata and a link", %{old: old, new: new, site: site} = ctx do
     write(new, "index.html", page(~s(<a href="/other">New</a>), "<title>New</title>"))
     assert {:ok, %{counts: %{added: 1}}} = Impact.compare(site, nil, new)
@@ -167,7 +248,7 @@ defmodule Brando.ImpactTest do
     end
 
     report = review(c)
-    assert [%{kind: :asset, target: "missing.woff2"}] = report.findings.existing
+    assert [%{kind: :asset, target: "/assets/missing.woff2"}] = report.findings.existing
     assert [%{layers: [:assets], replaced: files}] = report.pages
     assert Enum.sort(files) == ["/guide.pdf", "/hero.jpg"]
   end

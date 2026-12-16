@@ -10,9 +10,8 @@ defmodule Brando.Impact.Manifest do
   alias Brando.SSG.PreviewRewrite
   alias Brando.SSG.RedirectList
 
-  def read(site, build, progress) do
+  def read(site, build, files, progress) do
     root = build.build_path
-    files = walk(root, "", MapSet.new())
     redirects = redirect_list(root, files)
 
     index = %{
@@ -24,7 +23,7 @@ defmodule Brando.Impact.Manifest do
       rules: RedirectList.compile(redirects)
     }
 
-    pages = files |> Enum.filter(&page?/1) |> Enum.sort()
+    pages = files |> Enum.filter(&(&1 in ["404.html", "robots.txt"] or page?(&1))) |> Enum.sort()
     total = length(pages)
 
     {entries, _cache} =
@@ -49,19 +48,7 @@ defmodule Brando.Impact.Manifest do
     end
   end
 
-  defp walk(root, relative, acc) do
-    Enum.reduce(File.ls!(Path.join(root, relative)), acc, fn name, files ->
-      child = if relative == "", do: name, else: Path.join(relative, name)
-
-      case File.lstat!(Path.join(root, child)).type do
-        :directory -> walk(root, child, files)
-        :regular -> MapSet.put(files, child)
-        _other -> files
-      end
-    end)
-  end
-
-  defp page?(file) do
+  def page?(file) do
     file != "404.html" and not String.starts_with?(file, ["media/", "assets/"]) and
       Path.extname(file) in [".html", ".htm"]
   end
@@ -74,7 +61,7 @@ defmodule Brando.Impact.Manifest do
     path = url(file)
     page = load(index.root, file)
     base = Links.base(index, path, page.base)
-    refs = Enum.map(page.refs, fn {kind, ref} -> {kind, ref, Links.resolve(index, base, ref)} end)
+    refs = for {kind, ref} <- page.refs, do: reference(index, base, kind, ref)
     checks = Enum.flat_map(refs, &reference_check/1) ++ page.checks
     {digests, checks, cache} = assets(index, asset_files(refs), %{}, checks, cache)
 
@@ -96,7 +83,28 @@ defmodule Brando.Impact.Manifest do
   end
 
   def load(root, file) do
-    root |> checked_path!(file) |> File.read!() |> Page.analyze()
+    contents = root |> checked_path!(file) |> File.read!()
+
+    case file do
+      "robots.txt" ->
+        %{
+          document: contents,
+          layers: %{text: [contents], assets: []},
+          base: nil,
+          refs: [],
+          checks: [],
+          alternates: MapSet.new()
+        }
+
+      "404.html" ->
+        # The error page can intentionally lack a canonical or disallow indexing.
+        page = Page.analyze(contents)
+        refs = Enum.reject(page.refs, fn {kind, _} -> kind in [:canonical, :alternate] end)
+        %{page | checks: [], refs: refs, alternates: MapSet.new()}
+
+      _ ->
+        Page.analyze(contents)
+    end
   end
 
   defp checked_path!(root, file) do
@@ -130,7 +138,7 @@ defmodule Brando.Impact.Manifest do
     if Path.extname(file) == ".css" do
       css = File.read!(path)
       base = Links.base(index, url(file), nil)
-      refs = for ref <- PreviewRewrite.css_urls(css), do: {:asset, ref, Links.resolve(index, base, ref)}
+      refs = for ref <- PreviewRewrite.css_urls(css), do: reference(index, base, :asset, ref)
       {:crypto.hash(:sha256, css), asset_files(refs), Enum.flat_map(refs, &reference_check/1)}
     else
       hash =
@@ -152,9 +160,13 @@ defmodule Brando.Impact.Manifest do
     for %{"source" => "/" <> _ = path, "status" => code} <- Map.get(list, "redirects", []),
         code != 410,
         not String.contains?(path, ":"),
-        result = Links.resolve(index, Links.base(index, "/", nil), path),
-        {kind, target} <- reference_check({:redirect, path, result}),
+        {kind, target} <- reference_check(reference(index, Links.base(index, "/", nil), :redirect, path)),
         do: {path, kind, target}
+  end
+
+  defp reference(index, base, kind, ref) do
+    {target, result} = Links.resolve(index, base, ref)
+    {kind, target, result}
   end
 
   defp reference_check({_, ref, :loop}), do: [{:loop, ref}]

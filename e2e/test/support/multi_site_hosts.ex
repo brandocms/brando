@@ -310,6 +310,10 @@ defmodule E2E.MultiSiteHosts do
           ~s(<head><title>Acme</title><link rel="canonical" href="/#{path}"></head><body>#{content}</body>)
         )
       end
+
+      files = Path.wildcard(Path.join(build.build_path, "**/index.html"))
+      bytes = Enum.sum_by(files, &File.stat!(&1).size)
+      {:ok, _} = Builds.update(build, %{file_count: length(files), total_size: bytes})
     end
   end
 

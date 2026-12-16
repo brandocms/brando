@@ -8,7 +8,6 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   alias Brando.SSG.Builds
   alias Brando.SSG.Publishing
   alias Brando.Tenant.Registry
-  alias BrandoAdmin.Authorization
   alias BrandoAdmin.Components.TextDiff
 
   on_mount({BrandoAdmin.Reauth, events: ~w(deploy)})
@@ -20,7 +19,6 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   def mount(%{"build_id" => id}, _session, socket) do
     with %{delivery_mode: :static, id: site_id} <- socket.assigns[:current_site],
          %{status: :active} = site <- Registry.get_site(site_id),
-         true <- Brando.Authorization.enabled?() or Builds.can_manage?(socket.assigns.current_user, site),
          {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(id) do
       if connected?(socket), do: Phoenix.PubSub.subscribe(Brando.pubsub(), Builds.topic(site))
 
@@ -43,19 +41,26 @@ defmodule BrandoAdmin.Sites.ImpactLive do
           details: nil
         )
 
-      {:ok, if(connected?(socket), do: load(socket), else: socket)}
+      socket =
+        socket
+        |> attach_hook(:review_access, :handle_event, &guard_review/3)
+        |> attach_hook(:review_access, :handle_async, &guard_review/3)
+
+      {:ok, if(connected?(socket), do: load(socket), else: refresh_authorization(socket))}
     else
       _ -> {:ok, redirect(socket, to: "/admin/access-denied")}
     end
   end
 
-  defp load(socket) do
+  defp load(socket), do: with_access(socket, &load/2)
+
+  defp load(socket, access) do
     site = socket.assigns.site
     id = site.id
 
     case Builds.get_build(socket.assigns.build_id) do
       %Build{site_id: ^id, status: :ready, pruned_at: nil} = candidate ->
-        compare(socket, site, candidate)
+        compare(socket, site, candidate, access)
 
       %Build{site_id: ^id, status: state} = build when state in [:queued, :building] ->
         assign(socket, candidate: build)
@@ -66,28 +71,38 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   end
 
   # The task needs only the artifacts. Leaving the page stops the scan.
-  defp compare(socket, site, candidate) do
+  defp compare(socket, site, candidate, access) do
     baseline = Builds.deployed_build(site.id)
     parent = self()
     progress = fn version, n, total -> send(parent, {:progress, version, n, total}) end
 
     socket
-    |> assign(
-      candidate: candidate,
-      baseline: baseline,
-      state: :checking,
-      before_url: baseline && Builds.preview_url(baseline, site, socket.host_uri),
-      after_url: Builds.preview_url(candidate, site, socket.host_uri)
-    )
-    |> refresh_authorization()
+    |> assign(candidate: candidate, baseline: baseline, state: :checking)
+    |> allow_deploy(access)
     |> start_async(:compare, fn -> Impact.compare(site, baseline, candidate, progress) end)
   end
 
-  def refresh_authorization(socket) do
-    %{site: site, current_user: user, candidate: candidate} = socket.assigns
+  # A legacy site assignment can change without affecting the global role
+  # or the user's standing. Recheck before a read and before returning its result.
+  defp guard_review(_name, _payload, socket) do
+    socket = refresh_authorization(socket)
+    if socket.redirected, do: {:halt, socket}, else: {:cont, socket}
+  end
+
+  def refresh_authorization(socket), do: with_access(socket, &allow_deploy/2)
+
+  defp with_access(socket, fun) do
+    case Publishing.review_access(socket.assigns.site, socket.assigns.current_user) do
+      :none -> redirect(socket, to: "/admin/access-denied")
+      access -> fun.(socket, access)
+    end
+  end
+
+  defp allow_deploy(socket, access) do
+    %{site: site, candidate: candidate} = socket.assigns
 
     can_deploy =
-      Builds.can_manage?(user, site) && Authorization.allowed?(:deploy, :publishing) &&
+      access == :deploy &&
         Builds.deploy_target?(site) && candidate && Builds.deploy_target?(candidate.deploy_config)
 
     assign(socket, :can_deploy, can_deploy)
@@ -149,7 +164,12 @@ defmodule BrandoAdmin.Sites.ImpactLive do
       else
         {:noreply,
          socket
-         |> assign(selected: n, details: nil)
+         |> assign(
+           selected: n,
+           details: nil,
+           before_url: preview_url(baseline, site, socket.host_uri),
+           after_url: preview_url(candidate, site, socket.host_uri)
+         )
          |> start_async({:details, n}, fn -> Impact.details(site, baseline, candidate, row) end)}
       end
     else
@@ -319,6 +339,12 @@ defmodule BrandoAdmin.Sites.ImpactLive do
     </div>
     """
   end
+
+  defp preview_url(%Build{preview_expires_at: %DateTime{} = expires} = build, site, uri) do
+    if DateTime.after?(expires, DateTime.utc_now()), do: Builds.preview_url(build, site, uri)
+  end
+
+  defp preview_url(_build, _site, _uri), do: nil
 
   defp preview(root, "/" <> relative), do: root <> relative
 

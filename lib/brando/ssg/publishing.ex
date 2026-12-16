@@ -53,6 +53,7 @@ defmodule Brando.SSG.Publishing do
 
   import Ecto.Query, only: [dynamic: 2, from: 2]
 
+  alias Brando.Authorization
   alias Brando.Environments.Environment
   alias Brando.Repo
   alias Brando.Sites.Site
@@ -136,12 +137,40 @@ defmodule Brando.SSG.Publishing do
   """
   def publish_review(%Site{id: id}, build_id, expected, user) do
     with %Site{} = site <- Brando.Tenant.Registry.get_site(id),
-         :ok <- authorize(user, site, [:read, :deploy]),
+         :deploy <- review_access(site, user),
          :ok <- publishable(site) do
       Lock.with("ssg-build:#{id}", fn -> deploy_review(site, build_id, expected, user) end)
     else
       nil -> {:error, :not_found}
+      access when access in [:none, :read] -> {:error, :forbidden}
       error -> error
+    end
+  end
+
+  @doc "The account's current access to a build review, including a deployment waiting in the queue."
+  @spec review_access(Site.t(), term()) :: :none | :read | :deploy
+  def review_access(%Site{} = site, %{id: id} = user) when is_integer(id) do
+    if Authorization.enabled?() do
+      grants = user |> Authorization.Scope.site(site) |> Authorization.snapshot()
+
+      cond do
+        not Authorization.can?(grants, :read, :publishing) -> :none
+        Authorization.can?(grants, :deploy, :publishing) -> :deploy
+        true -> :read
+      end
+    else
+      legacy_review_access(site, id)
+    end
+  end
+
+  def review_access(_site, _user), do: :none
+
+  defp legacy_review_access(site, id) do
+    with %{active: true, deleted_at: nil} = current <- Repo.get(Brando.Users.User, id),
+         true <- Builds.can_manage?(current, site) do
+      if Authorization.Boundary.role_allows?(current, :deploy, :publishing), do: :deploy, else: :read
+    else
+      _ -> :none
     end
   end
 

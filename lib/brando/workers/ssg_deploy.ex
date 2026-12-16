@@ -129,6 +129,11 @@ defmodule Brando.Worker.SSGDeploy do
     {:cancel, :stale_review}
   end
 
+  defp outcome({:error, :forbidden}, build, %{args: %{"expected_deployed_id" => _}}) do
+    Builds.append_log(build, "Deployment refused: the reviewer no longer has permission to deploy.")
+    {:cancel, :forbidden}
+  end
+
   # The publication queued a newer build, or its source changed: this build
   # never deploys, and owes no automatic deploy (`Brando.SSG.Publishing`
   # would read one owed with no job left as failed)

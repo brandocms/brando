@@ -2500,17 +2500,21 @@ selected site. The two builds can come from different environments of that
 site. On first publication every page counts as added. For a central admin,
 each site's versions, domains, files and redirect rules stay separate.
 
-- **Publishing checks** groups each problem by its kind and destination.
+- **Publishing checks** groups each problem by its kind and resolved destination.
+  Relative links use the page's base URL or the stylesheet's own directory.
   Expand a problem to see the affected paths. **Introduced** shows new
   problems, **Existing** those present in both builds, **Resolved** those
   that went away and **Unverified** the destinations the files could not
   establish, including routes the application handles at runtime.
 - **Page changes** lists added, modified and removed paths. Expand a path
   to compare text, metadata, links, referenced files and HTML structure.
-  Where previews are available, open the page in either build from that row.
+  You can open each build's preview from that row while its link is valid.
   Brando checks file contents as well as URLs, so replacing a shared image
-  at the same address can change several pages.
-- **Redirects** shows the changes in the build's redirect list.
+  at the same address can change several pages. The list includes changes
+  to the site's `404.html` and `robots.txt` without applying page SEO checks
+  to those files.
+- **Redirects** shows changes to the saved redirect rules, languages and
+  default language.
 
 The checks include broken internal links on otherwise unchanged pages,
 missing files, redirect loops, removed pages without a redirect, empty page
@@ -2527,8 +2531,10 @@ screen stops the scan. If either build has lost its files, the comparison is
 unavailable. Reading a review requires **Read** on Builds & deployments
 with capabilities on, or permission to manage the site in legacy mode.
 Findings are advisory. With **Deploy**, you can publish exactly the reviewed
-version. Later edits need another build. If another build goes live before
-deployment, including through a rollback, the reviewed deployment stops.
+version. Later edits need another build. Before deploying, Brando rechecks
+your permissions and compares the ready build's file count and total size
+with the recorded totals when available. If either check fails or another
+build goes live, including through a rollback, the reviewed deployment stops.
 Open the review again to compare with the version now live.
 
 ### The Publish button

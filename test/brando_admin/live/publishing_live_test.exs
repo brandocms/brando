@@ -106,6 +106,55 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     refute has_element?(view, "#impact-pages")
   end
 
+  test "a waiting review closes when only the administrator's site role is lowered", c do
+    put_test_env(:authorization_mode, :legacy)
+    admin = Brando.Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    {:ok, _} = Brando.Tenant.Access.grant(admin, c.site, :admin)
+    {:ok, build} = Oban.Testing.with_testing_mode(:manual, fn -> Builds.request_build(c.site, c.environment) end)
+    conn = c.conn |> recycle() |> log_in_user(admin)
+    {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+    assert has_element?(view, "#impact-review", "Waiting for the build")
+
+    {:ok, _} = Brando.Tenant.Access.grant(admin, c.site, :editor)
+    File.mkdir_p!(build.build_path)
+    File.write!(Path.join(build.build_path, "index.html"), "<h1>Private</h1>")
+    {:ok, _} = Builds.update(build, %{status: :ready})
+    assert_redirect(view, "/admin/access-denied")
+  end
+
+  test "opening a page checks the stored site role even before the authorization broadcast", c do
+    put_test_env(:authorization_mode, :legacy)
+    put_test_env(:ssg_builder, Builder)
+    admin = Brando.Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    {:ok, assignment} = Brando.Tenant.Access.grant(admin, c.site, :admin)
+    {:ok, build} = Builds.request_build(c.site, c.environment)
+    File.write!(Path.join(build.build_path, "index.html"), "<h1>Private</h1>")
+    conn = c.conn |> recycle() |> log_in_user(admin)
+    {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{build.id}")
+    render_async(view)
+
+    assignment |> Ecto.Changeset.change(role: :editor) |> Brando.Repo.update!()
+    view |> element("#impact-page-0 button") |> render_click()
+    assert_redirect(view, "/admin/access-denied")
+  end
+
+  test "a review offers the candidate preview when only the deployed preview has expired", c do
+    put_test_env(Brando.SSG, preview_host: "{site_key}.preview.test")
+    put_test_env(:ssg_builder, Builder)
+    {:ok, deployed} = Builds.request_build(c.site, c.environment)
+    File.write!(Path.join(deployed.build_path, "index.html"), "<h1>Before</h1>")
+    expired = DateTime.add(DateTime.utc_now(), -1, :hour)
+    {:ok, _} = Builds.update(deployed, %{status: :deployed, preview_expires_at: expired})
+    {:ok, ready} = Builds.request_build(c.site, c.environment)
+    File.write!(Path.join(ready.build_path, "index.html"), "<h1>After</h1>")
+
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{ready.id}")
+    render_async(view)
+    view |> element("#impact-page-0 button") |> render_click()
+    assert has_element?(view, ~s(.impact-previews a[href*="#{ready.preview_token}"]))
+    refute has_element?(view, ~s(.impact-previews a[href*="#{deployed.preview_token}"]))
+  end
+
   test "queues and renders a static build from the selected environment", context do
     put_test_env(:ssg_builder, Builder)
     {:ok, view, html} = live(context.conn, "/admin/config/publishing")

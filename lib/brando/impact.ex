@@ -16,28 +16,30 @@ defmodule Brando.Impact do
   @layers [:text, :metadata, :links, :assets, :structure]
 
   def compare(site, baseline, candidate, progress \\ fn _, _, _ -> :ok end) do
-    with true <- available?(site, candidate, :ready),
-         true <- is_nil(baseline) or available?(site, baseline, :deployed) do
-      before = if baseline, do: Manifest.read(site, baseline, progress), else: @empty
-      proposed = Manifest.read(site, candidate, progress)
+    with true <- reviewable?(site, baseline, candidate),
+         {:ok, before} <- manifest(site, baseline, progress),
+         {:ok, proposed} <- manifest(site, candidate, progress) do
       {:ok, report(before, proposed)}
     else
-      false -> {:error, :unavailable}
+      _ -> {:error, :unavailable}
     end
   rescue
     _error in [File.Error, Jason.DecodeError] -> {:error, :unavailable}
   end
 
-  defp available?(
-         %Site{id: id, delivery_mode: :static, status: :active} = site,
-         %Build{site_id: id, status: status, pruned_at: nil, build_path: root, version: version},
-         status
-       ) do
-    is_binary(root) and is_binary(version) and Path.basename(root) == version and
-      BuildPath.managed?(root, site) and match?({:ok, %{type: :directory}}, File.lstat(root))
+  defp manifest(_site, nil, _progress), do: {:ok, @empty}
+
+  defp manifest(site, build, progress) do
+    with {:ok, files} <- BuildPath.retained_files(site, build) do
+      {:ok, Manifest.read(site, build, files, progress)}
+    end
   end
 
-  defp available?(_site, _build, _status), do: false
+  defp reviewable?(%Site{id: id, delivery_mode: :static, status: :active}, baseline, %Build{site_id: id, status: :ready}) do
+    is_nil(baseline) or match?(%Build{site_id: ^id, status: :deployed}, baseline)
+  end
+
+  defp reviewable?(_site, _baseline, _candidate), do: false
 
   defp report(before, proposed) do
     paths = Map.keys(before.pages) |> Enum.concat(Map.keys(proposed.pages)) |> Enum.uniq() |> Enum.sort()
@@ -53,10 +55,14 @@ defmodule Brando.Impact do
             not MapSet.member?(unknown, {path, target}),
           do: issue
 
-    regressions = Enum.flat_map(paths, &regressions(&1, before.pages[&1], proposed.pages[&1], proposed.index))
+    regressions =
+      for {path, page} <- before.pages,
+          Manifest.page?(page.file),
+          issue <- regressions(path, page, proposed.pages[path], proposed.index),
+          do: issue
 
     %{
-      checked: map_size(proposed.pages),
+      checked: Enum.count(proposed.pages, fn {_, page} -> Manifest.page?(page.file) end),
       pages: pages,
       counts: Enum.frequencies_by(pages, & &1.state),
       redirects: redirect_changes(before.redirects, proposed.redirects),
@@ -85,13 +91,11 @@ defmodule Brando.Impact do
 
   defp regressions(path, _before, nil, index) do
     case Links.resolve(index, Links.base(index, "/", nil), path) do
-      :missing -> [{path, :removed, nil}]
-      :loop -> [{path, :loop, path}]
+      {_, :missing} -> [{path, :removed, nil}]
+      {_, :loop} -> [{path, :loop, path}]
       _other -> []
     end
   end
-
-  defp regressions(_path, nil, _page, _index), do: []
 
   defp regressions(path, before, proposed, _index) do
     for lang <- MapSet.difference(before.alternates, proposed.alternates), do: {path, :language, lang}
@@ -147,15 +151,19 @@ defmodule Brando.Impact do
   end
 
   defp redirect_lines(list) do
-    Enum.map(Map.get(list, "redirects", []), fn rule ->
-      Enum.join([rule["language"], rule["pattern"], rule["status"], rule["target"]], " ")
-    end)
+    settings = for key <- ~w(default_language languages), value = list[key], do: Enum.join([key | List.wrap(value)], " ")
+
+    settings ++
+      Enum.map(Map.get(list, "redirects", []), fn rule ->
+        Enum.join([rule["language"], rule["pattern"], rule["status"], rule["target"]], " ")
+      end)
   end
 
   @doc "Read a row returned by compare/4, never a path from the browser."
   def details(site, baseline, candidate, row) do
-    with true <- available?(site, candidate, :ready),
-         true <- is_nil(baseline) or available?(site, baseline, :deployed) do
+    with true <- reviewable?(site, baseline, candidate),
+         true <- BuildPath.retained_directory?(site, candidate),
+         true <- is_nil(baseline) or BuildPath.retained_directory?(site, baseline) do
       old = layers(baseline, row.before, row.layers)
       new = layers(candidate, row.proposed, row.layers)
 

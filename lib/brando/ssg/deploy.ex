@@ -19,7 +19,9 @@ defmodule Brando.SSG.Deploy do
   alias Brando.Sites.DeployConfig
   alias Brando.Sites.Site
   alias Brando.SSG.Build
+  alias Brando.SSG.BuildPath
   alias Brando.SSG.Builds
+  alias Brando.SSG.Publishing
   alias Brando.SSG.TargetReview
   alias Brando.Tenant.Lock
   alias Brando.Webhooks.Client
@@ -142,7 +144,13 @@ defmodule Brando.SSG.Deploy do
 
       {:ok, expected} ->
         deployed = Builds.deployed_build(build.site_id)
-        if build.status == :ready and (deployed && deployed.id) == expected, do: :ok, else: {:error, :stale_review}
+
+        cond do
+          Publishing.review_access(build.site, %{id: opts[:creator_id]}) != :deploy -> {:error, :forbidden}
+          build.status != :ready or (deployed && deployed.id) != expected -> {:error, :stale_review}
+          BuildPath.retained_files(build.site, build) == :error -> {:error, :stale_review}
+          true -> :ok
+        end
     end
   end
 

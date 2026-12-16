@@ -15,19 +15,27 @@ defmodule Brando.Impact.Links do
     ArgumentError -> nil
   end
 
-  def resolve(_index, nil, _ref), do: :unverified
-  def resolve(_index, _base, ""), do: :missing
+  # Compare the internal path the browser requests. The same relative URL
+  # can point elsewhere under another document base or stylesheet directory.
+  def resolve(_index, nil, ref), do: {ref, :unverified}
+  def resolve(_index, _base, ""), do: {"", :missing}
 
   def resolve(index, base, ref) do
     case URI.merge(base, ref) do
       %URI{scheme: scheme, host: host} = url when scheme in ["http", "https"] and is_binary(host) ->
-        if String.downcase(host) in index.hosts, do: follow(index, url, []), else: :external
+        host = String.downcase(host)
+
+        cond do
+          host == hd(index.hosts) -> {url.path || "/", follow(index, url, [])}
+          host in index.hosts -> {"//" <> host <> (url.path || "/"), follow(index, url, [])}
+          true -> {ref, :external}
+        end
 
       _other ->
-        :external
+        {ref, :external}
     end
   rescue
-    ArgumentError -> :unverified
+    ArgumentError -> {ref, :unverified}
   end
 
   defp follow(index, uri, visited) do
