@@ -379,3 +379,168 @@
     .impact-row small { grid-column: 2 / -1; grid-row: 2; }
   }
 }
+
+/* The browser renders two inert copies of the retained page. The viewports
+   keep their real widths even when their frames scale to fit the review. */
+.impact-review {
+  .impact-affected, .visual-issues { display: flex; flex-wrap: wrap; gap: 8px; }
+  .impact-affected { padding: 0 0 16px 28px; }
+
+  .impact-visual {
+    --split: 50%;
+    border: 1px solid var(--brando-line);
+    border-radius: var(--brando-radius-lg);
+    overflow: hidden;
+    min-width: 0;
+    background: var(--brando-surface);
+
+    .visual-controls, .visual-tools, .visual-steps, label, .visual-block {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .visual-controls, .visual-tools {
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+
+    .visual-controls .pill-tabs { align-self: center; max-width: 100%; }
+    .visual-tools { font-size: var(--brando-text-sm); border-bottom: 1px solid var(--brando-line); }
+    .visual-tools label, .visual-tools input { cursor: pointer; margin: 0; }
+    .visual-size, [data-position] { font-variant-numeric: tabular-nums; color: var(--brando-muted); }
+    .visual-steps { margin-left: auto; }
+
+    .visual-canvas {
+      background: var(--brando-surface-shaded);
+      border-block: 1px solid var(--brando-line);
+      padding-block: 12px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .visual-stage {
+      position: relative;
+      width: var(--view-width);
+      max-width: 100%;
+      margin-top: 24px;
+      isolation: isolate;
+    }
+
+    .visual-key {
+      display: flex;
+      justify-content: space-between;
+      position: absolute;
+      top: -24px;
+      width: 100%;
+      font-size: var(--brando-text-sm);
+      color: var(--brando-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    &[data-mode="before"] [data-version="after"],
+    &[data-mode="after"] [data-version="before"] { display: none; }
+    &[data-mode="pair"] [data-version] { width: var(--view-width); }
+
+    .visual-window {
+      background: var(--brando-surface);
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      width: var(--view-width);
+      overflow: hidden;
+
+      iframe {
+        border: none;
+        display: block;
+        max-width: none;
+        transform-origin: top left;
+        background: var(--brando-surface);
+      }
+    }
+
+    &[data-mode="before"] [data-side="after"],
+    &[data-mode="after"] [data-side="before"] { visibility: hidden; }
+    &[data-mode="pair"] .visual-stage { width: calc(2 * var(--view-width) + 12px); }
+    &[data-mode="pair"] [data-side="after"] { left: auto; right: 0; }
+    &[data-mode="split"] [data-side="after"] { clip-path: inset(0 0 0 var(--split)); }
+    &:not([data-mode="split"]) .visual-handle { display: none; }
+
+    .visual-handle {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+
+      &::before, &::after {
+        position: absolute;
+        content: "";
+        left: var(--split);
+        transform: translateX(-50%);
+        height: 100%;
+        width: 2px;
+        background: var(--brando-accent);
+      }
+
+      &::after {
+        content: "‹  ›";
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        box-shadow: var(--brando-shadow-md);
+        color: var(--brando-surface);
+        font-size: var(--brando-text-2xl);
+        font-weight: 500;
+        text-align: center;
+        line-height: 32px;
+      }
+
+      input {
+        position: absolute;
+        margin: 0;
+        top: calc(50% - 22px);
+        left: -8px;
+        width: calc(100% + 16px);
+        height: 44px;
+        opacity: 0;
+        pointer-events: auto;
+        cursor: ew-resize;
+        touch-action: pan-y;
+      }
+
+      &:focus-within::after { outline: 3px solid var(--brando-ink); outline-offset: 3px; }
+    }
+
+    .visual-report { display: grid; gap: 8px; padding: 16px; font-size: var(--brando-text-sm); }
+    .visual-report h3 { font-size: var(--brando-text-lg); }
+    .visual-report .dim { color: var(--brando-muted); }
+    .visual-report .btn { max-width: 100%; white-space: normal; height: auto; min-height: var(--brando-control-sm); overflow-wrap: anywhere; }
+    .visual-report :is(.visual-issues, [data-summary]):empty { display: none; }
+    .visual-blocks { margin: 8px 0; }
+    .visual-blocks h3 { margin-bottom: 8px; }
+    .visual-block { border-top: 1px solid var(--brando-line-soft); padding: 8px; }
+    .visual-block.is-current { background: var(--brando-surface-shaded); box-shadow: inset 3px 0 var(--brando-accent); }
+    .visual-block [data-kinds] { color: var(--brando-muted); }
+    .visual-block a { margin-left: auto; }
+    .visual-block summary { padding: 4px; }
+    .visual-block details { min-width: 0; }
+
+    @media (max-width: 700px) {
+      .visual-controls, .visual-tools, .visual-report { padding: 8px; }
+      .visual-controls .pill-tabs { display: flex; flex-wrap: wrap; width: auto; }
+      .visual-controls .pill-tabs > button { padding-inline: 8px; }
+      .visual-steps { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+      .visual-steps [data-position] { grid-area: 1 / 1 / 2 / -1; text-align: center; }
+      .visual-block { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-inline: 4px; }
+      .visual-block > button { justify-self: start; }
+      .visual-block a { grid-area: 1 / 2; }
+      .visual-block [data-kinds]:empty { display: none; }
+      .visual-block details { grid-column: 1 / -1; }
+      .visual-steps .btn { padding-inline: 6px; }
+    }
+  }
+}

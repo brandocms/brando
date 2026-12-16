@@ -35,11 +35,11 @@ defmodule Brando.Impact do
     end
   end
 
-  defp reviewable?(%Site{id: id, delivery_mode: :static, status: :active}, baseline, %Build{site_id: id, status: :ready}) do
+  def reviewable?(%Site{id: id, delivery_mode: :static, status: :active}, baseline, %Build{site_id: id, status: :ready}) do
     is_nil(baseline) or match?(%Build{site_id: ^id, status: :deployed}, baseline)
   end
 
-  defp reviewable?(_site, _baseline, _candidate), do: false
+  def reviewable?(_site, _baseline, _candidate), do: false
 
   defp report(before, proposed) do
     paths = Map.keys(before.pages) |> Enum.concat(Map.keys(proposed.pages)) |> Enum.uniq() |> Enum.sort()
@@ -64,6 +64,7 @@ defmodule Brando.Impact do
     %{
       checked: Enum.count(proposed.pages, fn {_, page} -> Manifest.page?(page.file) end),
       pages: pages,
+      shared: shared_changes(pages),
       counts: Enum.frequencies_by(pages, & &1.state),
       redirects: redirect_changes(before.redirects, proposed.redirects),
       findings: %{
@@ -73,6 +74,19 @@ defmodule Brando.Impact do
         unverified: group(unchecked)
       }
     }
+  end
+
+  # Keep the page indexes as well as the paths so the first and last page
+  # of a shared change can be opened even beyond the current page limit.
+  defp shared_changes(pages) do
+    pages
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {row, index} ->
+      for file <- row.dependencies, do: {file, {row.path, index}}
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {_, affected} -> length(affected) > 1 end)
+    |> Enum.sort_by(fn {file, affected} -> {-length(affected), file} end)
   end
 
   defp unverified?({_, kind, _}), do: kind == :unverified
@@ -122,6 +136,7 @@ defmodule Brando.Impact do
       before: before && before.file,
       proposed: proposed && proposed.file,
       replaced: replacements(before, proposed),
+      dependencies: changed_dependencies(before, proposed),
       files: file_changes(before, proposed, layers)
     }
   end
@@ -137,6 +152,12 @@ defmodule Brando.Impact do
   end
 
   defp file_changes(_, _, _), do: nil
+
+  defp changed_dependencies(%{assets: old}, %{assets: new}) do
+    for file <- Enum.uniq(Map.keys(old) ++ Map.keys(new)), old[file] != new[file], do: "/" <> file
+  end
+
+  defp changed_dependencies(_, _), do: []
 
   defp replacements(%{assets: old}, %{assets: new}) do
     for {file, hash} <- old, Map.has_key?(new, file), new[file] != hash, do: "/" <> file

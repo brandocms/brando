@@ -544,6 +544,7 @@ msgid_plural "%{count} other texts are left to translate."
 msgstr[0] "%{count} annen tekst gjenstår å oversette."
 msgstr[1] "%{count} andre tekster gjenstår å oversette."
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} page"
@@ -2720,6 +2721,7 @@ msgstr "Legg til video"
 msgid "Add webhook"
 msgstr "Legg til webhook"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
@@ -2751,6 +2753,11 @@ msgstr "Lagt til ovenfor"
 #, elixir-autogen, elixir-format
 msgid "Added for this field"
 msgstr "Lagt til for dette feltet"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Added page"
+msgstr "Ny side"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -2830,6 +2837,7 @@ msgstr "Administrator"
 msgid "Advanced"
 msgstr "Avansert"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -2840,6 +2848,11 @@ msgstr "Etter"
 #, elixir-autogen, elixir-format
 msgid "After each build, this many of the newest builds keep their files, and the deployed build always does. An older build stays in the list, but its files are removed: it can no longer be previewed, deployed or rolled back to."
 msgstr "Etter hvert bygg beholder så mange av de nyeste byggene filene sine, og det publiserte bygget gjør det alltid. Et eldre bygg blir stående i listen, men filene fjernes: det kan ikke lenger forhåndsvises, publiseres eller rulles tilbake til."
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "After publishing"
+msgstr "Etter publisering"
 
 #: lib/brando/users/user_notifier.ex
 #, elixir-autogen, elixir-format
@@ -3776,6 +3789,7 @@ msgstr "Sideforhold"
 msgid "Aspect ratio override"
 msgstr "Overstyring av sideforhold"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/menu.ex
 #, elixir-autogen, elixir-format
@@ -3986,6 +4000,7 @@ msgstr "Feil i spørringen."
 msgid "Basic"
 msgstr "Enkel"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -4001,6 +4016,11 @@ msgstr "Før moduldefinisjonene ble tatt i bruk, fjernet: %{dropped}"
 #, elixir-autogen, elixir-format
 msgid "Before applying module definitions: %{renames}"
 msgstr "Før moduldefinisjonene ble tatt i bruk: %{renames}"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Before publishing"
+msgstr "Før publisering"
 
 #: lib/brando/content/definition/drops.ex
 #, elixir-autogen, elixir-format
@@ -4043,6 +4063,7 @@ msgstr "Beste treff"
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/components/form/var_layout.ex
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #: lib/brando_admin/live/sites/block_audit_live.ex
@@ -4209,6 +4230,11 @@ msgstr "Blokker som ingen oppføring lenker til lenger. En blokk som fjernes fra
 #, elixir-autogen, elixir-format
 msgid "Blocks on older versions"
 msgstr "Blokker på eldre versjoner"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks on this page"
+msgstr "Blokker på denne siden"
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
@@ -4852,6 +4878,7 @@ msgstr "Endret: %{fields}"
 msgid "Changelog note"
 msgstr "Endringslogg-notat"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Changes"
@@ -5478,6 +5505,11 @@ msgstr "Klient-ID"
 msgid "Client secret"
 msgstr "Klienthemmelighet"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Clipped text"
+msgstr "Avkuttet tekst"
+
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #: lib/brando_admin/components/children_button.ex
 #: lib/brando_admin/components/content.ex
@@ -5683,6 +5715,16 @@ msgstr "Sammenlign den lagrede versjonen med denne gjenopprettingskopien før du
 #, elixir-autogen, elixir-format
 msgid "Compare with #%{revision}"
 msgstr "Sammenlign med #%{revision}"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Comparison divider"
+msgstr "Skillelinje for sammenligning"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Comparison mode"
+msgstr "Visningsmodus"
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
@@ -6044,6 +6086,7 @@ msgstr "Seksjoner"
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/live/sites/activity_live.ex
+#: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #: lib/brando_admin/menu.ex
@@ -7682,6 +7725,7 @@ msgstr "Beskrivelsen er skrevet"
 msgid "Descriptions are ready for review"
 msgstr "Beskrivelsene er klare til gjennomgang"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -8380,6 +8424,7 @@ msgstr "Rediger %{singular}"
 msgid "Edit and publish a new version"
 msgstr "Rediger og publiser en ny versjon"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Edit block"
@@ -10612,6 +10657,11 @@ msgstr "Skjul nøkler"
 msgid "High"
 msgstr "Høy"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Highlight changes"
+msgstr "Fremhev endringer"
+
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
 #: lib/brando_admin/live/ai/guidance_live.ex
@@ -10899,6 +10949,11 @@ msgstr "Bildestørrelser"
 #, elixir-autogen, elixir-format
 msgid "Image sizes recreated"
 msgstr "Bildestørrelsene er laget på nytt"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Image unavailable"
+msgstr "Bildet er utilgjengelig"
 
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
@@ -11904,6 +11959,16 @@ msgstr "Siste"
 msgid "Latitude"
 msgstr "Breddegrad"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Layout"
+msgstr "Layout"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Layout checks"
+msgstr "Kontroll av layout"
+
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
 #: lib/brando_admin/components/form/input/gallery/video_config.ex
@@ -12823,6 +12888,11 @@ msgstr "Målt %{day}"
 msgid "Measuring %{name} is queued."
 msgstr "Måling av %{name} er satt i kø."
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Measuring the layout…"
+msgstr "Kontrollerer layouten…"
+
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/live/sites/site_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -13043,6 +13113,7 @@ msgstr "Manglende omdirigeringer"
 msgid "Missing, invalid or broken canonical link"
 msgstr "Kanonisk lenke mangler, er ugyldig eller er brutt"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -13695,6 +13766,11 @@ msgstr "Nyeste først. Åpne en innsending for å lese hele."
 msgid "Next"
 msgstr "Neste"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Next change"
+msgstr "Neste endring"
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Next changed block"
@@ -14037,6 +14113,11 @@ msgstr "Ingen sammenkoblede innlegg ennå."
 msgid "No listed changes."
 msgstr "Ingen endringer i listen."
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "No longer visible"
+msgstr "Ikke lenger synlig"
+
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
 msgid "No loose blocks."
@@ -14137,6 +14218,11 @@ msgstr "Ingen moduler samsvarer med «%{query}»"
 #, elixir-autogen, elixir-format
 msgid "No new issues found."
 msgstr "Ingen nye problemer funnet."
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "No new layout issues detected at this width."
+msgstr "Ingen nye problemer med layouten ved denne bredden."
 
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -15953,6 +16039,11 @@ msgstr "Disposisjon"
 msgid "Output unchanged"
 msgstr "Uendret resultat"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Overflows the viewport"
+msgstr "Går utenfor visningsområdet"
+
 #: lib/brando_admin/live/content/container_list_live.ex
 #: lib/brando_admin/live/content/module_form_live.ex
 #: lib/brando_admin/live/content/module_set_list_live.ex
@@ -15995,6 +16086,11 @@ msgstr "Sideanker"
 #, elixir-autogen, elixir-format
 msgid "Page changes"
 msgstr "Sideendringer"
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page comparison"
+msgstr "Sidesammenligning"
 
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -16059,6 +16155,16 @@ msgstr "Sider en Claude-bruker ber om"
 #, elixir-autogen, elixir-format
 msgid "Pages a Perplexity user asks for. Usually ignores robots.txt"
 msgstr "Sider en Perplexity-bruker ber om. Ser som regel bort fra robots.txt"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Pages using this fragment"
+msgstr "Sider som bruker dette fragmentet"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Pages using this module"
+msgstr "Sider som bruker denne modulen"
 
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/module_files.ex
@@ -16508,6 +16614,11 @@ msgstr "Pek den til %{addresses}."
 msgid "Position"
 msgstr "Plassering"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Possible overlap"
+msgstr "Mulig overlapping"
+
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #, elixir-autogen, elixir-format
 msgid "Poster"
@@ -16575,6 +16686,11 @@ msgstr "Klargjør for gruppetilgang"
 #, elixir-autogen, elixir-format
 msgid "Preparing review…"
 msgstr "Klargjør gjennomgang…"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Preparing the visual comparison…"
+msgstr "Forbereder visuell sammenligning…"
 
 #: lib/brando_admin/components/authorization_tools.ex
 #: lib/brando_admin/components/module_files.ex
@@ -16652,6 +16768,7 @@ msgid "Preview proposed page"
 msgstr "Forhåndsvis forslaget"
 
 #: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Preview size"
 msgstr "Forhåndsvisningsstørrelse"
@@ -16676,6 +16793,11 @@ msgstr "Tidligere HTML er gjenopprettet."
 #, elixir-autogen, elixir-format
 msgid "Previous build archived"
 msgstr "Forrige bygg er arkivert"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Previous change"
+msgstr "Forrige endring"
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
@@ -17875,6 +17997,11 @@ msgstr "Fjernet da forslaget som opprettet den ble angret"
 #, elixir-autogen, elixir-format
 msgid "Removed from the trash after %{days} days"
 msgstr "Fjernet fra papirkurven etter %{days} dager"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Removed page"
+msgstr "Fjernet side"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -20384,6 +20511,11 @@ msgstr "Delt"
 msgid "Shared by %{name}. You can look at the changes and the pages; only %{name} can apply them."
 msgstr "Delt av %{name}. Du kan se på endringene og sidene; bare %{name} kan utføre dem."
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Shared changes"
+msgstr "Felles endringer"
+
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "Shared color systems for container blocks."
@@ -20407,6 +20539,7 @@ msgid "Shared entry deleted."
 msgstr "Den delte oppføringen ble slettet."
 
 #: lib/brando/frontend_edit/text.ex
+#: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Shared fragment"
 msgstr "Delt fragment"
@@ -20640,6 +20773,11 @@ msgstr "Viser alle brukeres innlogginger, mislykkede forsøk og endringer i innl
 #, elixir-autogen, elixir-format
 msgid "Shows the type, id, URL, status and changed fields of every entry, drafts included, and sends them to URLs the person chooses."
 msgstr "Viser type, id, URL, status og endrede felt for alle oppføringer, også utkast, og sender dem til URL-er personen velger."
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Side by side"
+msgstr "Side ved side"
 
 #: lib/brando_admin/controllers/access_denied_controller.ex
 #: lib/brando_admin/live/user_logout_live.ex
@@ -20876,6 +21014,11 @@ msgstr "Noen bilder kunne ikke lages på nytt"
 msgid "Some media is no longer available"
 msgstr "Noen mediefiler er ikke lenger tilgjengelige"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Some media or styles were unavailable or exceeded the size limit. Check the preview before publishing."
+msgstr "Noen mediefiler eller stiler var utilgjengelige eller for store. Sjekk forhåndsvisningen før publisering."
+
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
@@ -20985,6 +21128,11 @@ msgstr "Kilde lagret"
 #, elixir-autogen, elixir-format
 msgid "Source saved. Refresh it to import the document."
 msgstr "Kilden er lagret. Hent fra GitHub for å importere dokumentet."
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Split"
+msgstr "Delt"
 
 #: lib/brando_admin/components/form/input/identity_type_config.ex
 #, elixir-autogen, elixir-format
@@ -21432,6 +21580,7 @@ msgstr "Tabellrad %{number}"
 msgid "Table template"
 msgstr "Tabellmal"
 
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Tablet"
@@ -21587,6 +21736,7 @@ msgstr "Tester …"
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Text"
@@ -23335,6 +23485,11 @@ msgstr "Videoen ble lastet opp, men kunne ikke legges til her."
 msgid "The videos are already being looked up"
 msgstr "Videoene blir allerede slått opp"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "The visual comparison is unavailable for this page. You can still review the text and files."
+msgstr "Visuell sammenligning er ikke tilgjengelig for denne siden. Du kan fortsatt se gjennom teksten og filene."
+
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
 msgid "The webhook was deleted."
@@ -23414,6 +23569,11 @@ msgstr "Beskjæringene styres av bildeoppsettet. Plassering og zoom gjelder alle
 #, elixir-autogen, elixir-format
 msgid "These entries have this entry's keys in another language, but are not linked to it. Link one to make it this entry's version in its language."
 msgstr "Disse innleggene har dette innleggets nøkler på et annet språk, men er ikke koblet til det. Koble ett av dem for å gjøre det til dette innleggets versjon på sitt språk."
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "These files changed on more than one page. Select a path to inspect it."
+msgstr "Disse filene er endret på flere sider. Velg en sti for å se gjennom siden."
 
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
@@ -24220,6 +24380,11 @@ msgstr "Denne strategien for videoopplasting er ikke tilgjengelig."
 msgid "This view could not be changed"
 msgstr "Denne visningen kunne ikke endres"
 
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded."
+msgstr "Denne visningen bruker lagret HTML og stilark. Skript, innebygde sider og eksterne ressurser er utelatt."
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -24751,6 +24916,11 @@ msgstr "URL"
 #, elixir-autogen, elixir-format
 msgid "URL changed"
 msgstr "URL endret"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Unable to measure this page."
+msgstr "Kan ikke kontrollere layouten på denne siden."
 
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
@@ -25892,6 +26062,16 @@ msgstr "Besøkende per oppføring, i innholds-SEO. En utvikler setter det opp i 
 #, elixir-autogen, elixir-format
 msgid "Visitors to %{domain} stop getting published build %{build} and get pages Phoenix renders from the live environment, so content changed since that build becomes public at once. The build is no longer published: switching back to static serves nothing from the installation until the next deploy. Publishing leaves the site’s menu."
 msgstr "Besøkende på %{domain} får ikke lenger publisert bygg %{build}, men sider Phoenix lager fra livemiljøet, så innhold endret siden det bygget blir offentlig med en gang. Bygget er ikke lenger publisert: bytter du tilbake til statisk, leverer installasjonen ingenting før neste publisering. Publisering forsvinner fra nettstedets meny."
+
+#: lib/brando_admin/live/sites/impact_live.ex
+#, elixir-autogen, elixir-format
+msgid "Visual"
+msgstr "Visuell"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Visual comparison"
+msgstr "Visuell sammenligning"
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format

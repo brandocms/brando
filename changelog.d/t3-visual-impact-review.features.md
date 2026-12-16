@@ -1,0 +1,1 @@
+- Compare static builds at desktop, tablet and mobile widths, check for layout problems, see which pages share a change and open matching blocks in the editor from **Review changes**.

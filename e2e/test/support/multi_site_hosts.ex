@@ -82,6 +82,11 @@ defmodule E2E.MultiSiteHosts do
     end
 
     reset_file()
+    # Database rollback reuses the same site key and version numbers. Each
+    # scenario needs its own artifacts, removed with the server instance.
+    root = Path.dirname(Path.dirname(file()))
+    Application.put_env(:brando, :sites_path, Path.join(root, "sites-#{System.unique_integer([:positive])}"))
+
     # Sites cached from an earlier sandbox are gone from the database
     Cache.clear()
 
@@ -290,6 +295,69 @@ defmodule E2E.MultiSiteHosts do
           )
       end
     end)
+  end
+
+  defp publish_state(site, live, admin, :visual) do
+    deployed = Builds.deployed_build(site.id)
+    candidate = build(site, live, admin)
+
+    {url, html} =
+      Tenant.with_prefix(Tenant.prefix(site, live), fn ->
+        page = Repo.get_by!(Brando.Pages.Page, uri: "index", language: :en)
+        {:ok, entry} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
+        {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, entry)
+        {identifier.url, entry.rendered_blocks}
+      end)
+
+    for {build, heading, colour} <- [
+          {deployed, "Welcome", "midnightblue"},
+          {candidate, "Welcome to Brando!", "darkslategray"}
+        ] do
+      style = """
+      body { margin:0; font: 24px/1.5 system-ui; color: #{colour}; background: linen }
+      header { display:flex; justify-content:space-between; margin:0 7%; padding:32px 0; border-bottom:1px solid; }
+      article { min-height:1200px; padding:48px 7%; }
+      h1 { margin:0 0 48px; font:normal 8vw/1.05 Georgia; letter-spacing:-.055em; }
+      p { max-width:32em; }
+      @media(min-width:700px) and (max-width:800px) { article {display:none} }
+      footer { color:black; padding:0 7%; }
+      [data-ll-srcset], [data-ll-srcset] img { opacity:0; }
+      [data-ll-srcset-initialized], [data-ll-srcset] img[data-ll-loaded] { opacity:1; }
+      @media(max-width:480px) { body{font-size:18px} h1{font-size:44px;max-width:230px;white-space:nowrap;overflow:hidden} }
+      """
+
+      page = """
+      <!doctype html><html><head><title>Acme</title><link rel="canonical" href="#{url}">
+      <link rel="stylesheet" href="/design.css"></head><body>
+      <header><strong>Acme</strong><span>Journal</span></header>
+      #{String.replace(html, "Welcome to Brando!", heading)}
+      <footer>
+      #{if build == candidate, do: "<p>South</p><p>North</p>", else: "<p>North</p><p>South</p>"}
+      <picture data-ll-srcset><source data-srcset="/mark.svg 1x"><img data-ll-srcset-image src="/placeholder.svg" data-src="/mark.svg" alt="Mark"></picture>
+      </footer>
+      <script>document.body.replaceChildren()</script></body></html>
+      """
+
+      file = Path.join(String.trim(url, "/"), "index.html")
+
+      files =
+        Map.new([
+          {"index.html", page},
+          {file, page},
+          {"journal/index.html", page},
+          {"design.css", style},
+          {"mark.svg", ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{if build == candidate, do: 18, else: 12}" height="8"></svg>)}
+        ])
+
+      for {name, data} <- files do
+        path = Path.join(build.build_path, name)
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, data)
+      end
+
+      bytes = Enum.sum_by(Map.values(files), &byte_size/1)
+      {:ok, _} = Builds.update(build, %{file_count: map_size(files), total_size: bytes})
+    end
   end
 
   defp publish_state(site, live, admin, :impact) do

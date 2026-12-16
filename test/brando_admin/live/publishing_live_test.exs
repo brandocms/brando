@@ -166,6 +166,46 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
     view |> element("#impact-page-0 button") |> render_click()
     assert has_element?(view, ~s(.impact-previews a[href*="#{ready.preview_token}"]))
     refute has_element?(view, ~s(.impact-previews a[href*="#{deployed.preview_token}"]))
+    render_async(view)
+    assert has_element?(view, ~s(.impact-previews button[aria-pressed=true]), "Visual")
+    assert has_element?(view, ~s(.impact-visual [data-side=before] iframe[srcdoc*="Before"]))
+    assert has_element?(view, ~s(.impact-visual [data-side=after] iframe[srcdoc*="After"]))
+    refute has_element?(view, "#impact-0-text")
+    view |> element(".impact-previews button", "Content") |> render_click()
+    assert has_element?(view, ~s(.impact-previews button[aria-pressed=true]), "Content")
+    assert has_element?(view, "#impact-0-text", "Before")
+    assert has_element?(view, "#impact-0-text", "After")
+    view |> element(".impact-previews button", "Visual") |> render_click()
+    refute has_element?(view, "#impact-0-text")
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    refute has_element?(view, ".impact-visual")
+  end
+
+  test "non-HTML files go straight to their content without comparison tabs", c do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, build} = Builds.request_build(c.site, c.environment)
+    File.write!(Path.join(build.build_path, "robots.txt"), "User-agent: *")
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{build.id}")
+    render_async(view)
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    render_async(view)
+    refute has_element?(view, ".impact-previews .pill-tabs")
+    refute has_element?(view, ".impact-visual")
+    assert has_element?(view, "#impact-0-text", "User-agent")
+  end
+
+  test "an oversized HTML page falls back to the content comparison", c do
+    put_test_env(:ssg_builder, Builder)
+    {:ok, build} = Builds.request_build(c.site, c.environment)
+    html = ["<h1>Large page</h1><!--", String.duplicate("x", 2 * 1024 * 1024), "-->"]
+    File.write!(Path.join(build.build_path, "index.html"), html)
+    {:ok, view, _} = live(c.conn, "/admin/config/publishing/review/#{build.id}")
+    render_async(view)
+    view |> element("#impact-page-0 .impact-row") |> render_click()
+    render_async(view)
+    assert has_element?(view, ".impact-details [role=alert]", "visual comparison is unavailable")
+    refute has_element?(view, ".impact-previews .pill-tabs")
+    assert has_element?(view, "#impact-0-text", "Large page")
   end
 
   test "queues and renders a static build from the selected environment", context do
@@ -859,7 +899,11 @@ defmodule BrandoAdmin.Sites.PublishingLiveTest do
       {:ok, view, _} = live(conn, "/admin/config/publishing/review/#{ready.id}")
       render_async(view)
       view |> element("#impact-page-0 button") |> render_click()
-      assert render_async(view) =~ "built"
+      render_async(view)
+      assert has_element?(view, ".impact-visual [data-side=after] iframe")
+      refute has_element?(view, ".impact-visual [data-side=before]")
+      view |> element(".impact-previews button", "Content") |> render_click()
+      assert has_element?(view, "#impact-0-text", "built")
       refute has_element?(view, "#impact-review [phx-click=deploy]")
       assert {:error, :forbidden} = Brando.SSG.Publishing.publish_review(c.site, ready.id, nil, reader)
       assert Builds.get_build(ready.id).status == :ready

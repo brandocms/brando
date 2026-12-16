@@ -28,6 +28,7 @@ import GalleryTextEditorHook from './hooks/GalleryTextEditor'
 import GalleryViewHook from './hooks/GalleryView'
 import FrontendEditBridgeHook from './hooks/FrontendEditBridge'
 import ListingHook from './hooks/Listing'
+import ImpactVisualHook, { ImpactPages } from './hooks/ImpactVisual'
 import LivePreviewHook from './hooks/LivePreview'
 import MapURLParserHook from './hooks/MapURLParser'
 import ModalHook from './hooks/Modal'
@@ -111,6 +112,8 @@ export default (app) => {
     'Brando.ImageEditor': ImageEditorHook(app),
     'Brando.ImagePickerGrid': ImagePickerGridHook(app),
     'Brando.Listing': ListingHook(app),
+    'Brando.ImpactPages': ImpactPages,
+    'Brando.ImpactVisual': ImpactVisualHook(),
     'Brando.LivePreview': LivePreviewHook(app),
     'Brando.FrontendEditBridge': FrontendEditBridgeHook(app),
     'Brando.MapURLParser': MapURLParserHook(app),

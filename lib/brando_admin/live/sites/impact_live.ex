@@ -4,10 +4,12 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Impact
+  alias Brando.Impact.Visual
   alias Brando.SSG.Build
   alias Brando.SSG.Builds
   alias Brando.SSG.Publishing
   alias Brando.Tenant.Registry
+  alias BrandoAdmin.Components.ImpactVisual
   alias BrandoAdmin.Components.TextDiff
 
   on_mount({BrandoAdmin.Reauth, events: ~w(deploy)})
@@ -38,6 +40,12 @@ defmodule BrandoAdmin.Sites.ImpactLive do
           limit: @batch,
           shown: @batch,
           selected: nil,
+          sandbox:
+            if(connected?(socket) && Application.get_env(Brando.otp_app(), :sql_sandbox, false),
+              do: get_connect_info(socket, :user_agent)
+            ),
+          page_view: "content",
+          visual: nil,
           details: nil
         )
 
@@ -115,6 +123,15 @@ defmodule BrandoAdmin.Sites.ImpactLive do
     {:noreply, assign(socket, state: :ready, report: report)}
   end
 
+  def handle_async({:visual, n, ref}, result, %{assigns: %{selected: n, visual: {:loading, ref}}} = socket) do
+    case result do
+      {:ok, {:ok, frames}} -> {:noreply, assign(socket, visual: frames)}
+      _ -> {:noreply, assign(socket, visual: :unavailable, page_view: "content")}
+    end
+  end
+
+  def handle_async({:visual, _, _}, _result, socket), do: {:noreply, socket}
+
   def handle_async({:details, n}, {:ok, {:ok, details}}, %{assigns: %{selected: n}} = socket),
     do: {:noreply, assign(socket, details: details)}
 
@@ -140,7 +157,7 @@ defmodule BrandoAdmin.Sites.ImpactLive do
       (build.status == :deployed && build.id != (baseline && baseline.id)) ||
         (build.id == id && (build.status != :ready || build.pruned_at))
 
-    {:noreply, if(stale?, do: assign(socket, state: :stale), else: socket)}
+    {:noreply, if(stale?, do: assign(stop_visual(socket), state: :stale), else: socket)}
   end
 
   def handle_info({:ssg_content_changed, _id}, socket), do: {:noreply, socket}
@@ -154,22 +171,38 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   def handle_event("review_more", %{"list" => "pages"}, socket), do: {:noreply, update(socket, :limit, &(&1 + @batch))}
   def handle_event("review_more", _params, socket), do: {:noreply, update(socket, :shown, &(&1 + @batch))}
 
-  def handle_event("review_page", %{"index" => index}, %{assigns: %{state: :ready}} = socket) when is_binary(index) do
+  def handle_event("review_page", %{"view" => view, "index" => index}, socket) do
+    %{selected: n, visual: visual, state: state} = socket.assigns
+
+    if state == :ready and visual not in [nil, :unavailable] and index == to_string(n) and view in ~w(visual content) do
+      {:noreply, assign(socket, :page_view, view)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("review_page", %{"index" => index} = params, %{assigns: %{state: :ready}} = socket)
+      when is_binary(index) do
     %{site: site, candidate: candidate, baseline: baseline, report: report, selected: selected} = socket.assigns
 
     with {n, ""} when n >= 0 <- Integer.parse(index),
          %{} = row <- Enum.at(report.pages, n) do
-      if n == selected do
+      socket = stop_visual(socket)
+
+      if n == selected and not Map.has_key?(params, "open") do
         {:noreply, assign(socket, selected: nil, details: nil)}
       else
         {:noreply,
          socket
+         |> focus_page(params, n)
          |> assign(
            selected: n,
+           limit: max(n + 1, socket.assigns.limit),
            details: nil,
            before_url: preview_url(baseline, site, socket.host_uri),
            after_url: preview_url(candidate, site, socket.host_uri)
          )
+         |> open_comparison(row)
          |> start_async({:details, n}, fn -> Impact.details(site, baseline, candidate, row) end)}
       end
     else
@@ -194,6 +227,36 @@ defmodule BrandoAdmin.Sites.ImpactLive do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp open_comparison(socket, row) do
+    if Visual.available?(row), do: start_visual(socket, row), else: assign(socket, page_view: "content")
+  end
+
+  defp start_visual(socket, row) do
+    %{site: site, candidate: candidate, baseline: baseline, selected: n, current_user: user} = socket.assigns
+    ref = make_ref()
+    sandbox = socket.assigns.sandbox
+    locale = Gettext.get_locale(Brando.Gettext)
+
+    task =
+      Brando.Tenant.capture_context(fn ->
+        if sandbox, do: Phoenix.Ecto.SQL.Sandbox.allow(sandbox, Ecto.Adapters.SQL.Sandbox)
+        Gettext.with_locale(Brando.Gettext, locale, fn -> Visual.compare(site, baseline, candidate, row, user) end)
+      end)
+
+    socket
+    |> assign(page_view: "visual", visual: {:loading, ref})
+    |> start_async({:visual, n, ref}, task)
+  end
+
+  defp focus_page(socket, %{"open" => "true"}, n), do: push_event(socket, "impact:open", %{index: n})
+  defp focus_page(socket, _, _), do: socket
+
+  defp stop_visual(%{assigns: %{selected: n, visual: {:loading, ref}}} = socket) do
+    socket |> cancel_async({:visual, n, ref}) |> assign(visual: nil)
+  end
+
+  defp stop_visual(socket), do: assign(socket, visual: nil)
 
   @impl Phoenix.LiveView
   def render(assigns) do
@@ -274,7 +337,8 @@ defmodule BrandoAdmin.Sites.ImpactLive do
           <p>{gettext("Checks use the saved build files. External URLs and browser behavior are outside this review.")}</p>
         </section>
 
-        <section class="publishing-card" id="impact-pages">
+        <ImpactVisual.dependencies groups={@report.shared} />
+        <section class="publishing-card" id="impact-pages" phx-hook="Brando.ImpactPages">
           <div class="publishing-card-head">
             <h2>{gettext("Page changes")}</h2>
             <div class="impact-counts">
@@ -299,8 +363,20 @@ defmodule BrandoAdmin.Sites.ImpactLive do
                 <span class={["badge", tone(row.state)]}>{label(row.state)}</span>
               </button>
               <div :if={@selected == index} class="impact-details">
-                <div :if={(@before_url && row.before) || (@after_url && row.proposed)} class="impact-previews">
-                  <span>{gettext("Preview")}</span>
+                <div class="impact-previews">
+                  <nav :if={@visual not in [nil, :unavailable]} class="pill-tabs" aria-label={gettext("Page comparison")}>
+                    <button
+                      :for={{view, name} <- [{"visual", gettext("Visual")}, {"content", gettext("Content")}]}
+                      type="button"
+                      phx-click="review_page"
+                      phx-value-index={index}
+                      phx-value-view={view}
+                      aria-pressed={to_string(@page_view == view)}
+                    >
+                      {name}
+                    </button>
+                  </nav>
+                  <span :if={(@before_url && row.before) || (@after_url && row.proposed)}>{gettext("Preview")}</span>
                   <a :if={@before_url && row.before} href={preview(@before_url, row.path)} target="_blank" rel="noreferrer">
                     {gettext("Before")} · {@baseline.version} <.icon name="external-link" />
                   </a>
@@ -308,18 +384,29 @@ defmodule BrandoAdmin.Sites.ImpactLive do
                     {gettext("After")} · {@candidate.version} <.icon name="external-link" />
                   </a>
                 </div>
-                <p :if={is_nil(@details)} role="status">{gettext("Loading the changes…")}</p>
-                <p :if={row.layers == [:markup]}>{gettext("Other HTML attributes or markup changed.")}</p>
-                <p :for={path <- row.replaced}>{gettext("File contents changed")} <code>{path}</code></p>
-                <TextDiff.diff
-                  :for={{layer, old, new} <- @details || []}
-                  id={"impact-#{index}-#{layer}"}
-                  label={label(layer)}
-                  monospace={layer in [:markup, :metadata, :structure]}
-                  before={old}
-                  after={new}
-                  context={2}
-                />
+                <div :if={@visual} hidden={@page_view == "content" && @visual != :unavailable}>
+                  <ImpactVisual.viewer
+                    visual={@visual}
+                    id={"impact-visual-#{index}"}
+                    path={row.path}
+                    versions={%{before: @baseline && @baseline.version, proposed: @candidate.version}}
+                    pages={@report.pages}
+                  />
+                </div>
+                <%= if @page_view == "content" do %>
+                  <p :if={is_nil(@details)} role="status">{gettext("Loading the changes…")}</p>
+                  <p :if={row.layers == [:markup]}>{gettext("Other HTML attributes or markup changed.")}</p>
+                  <p :for={path <- row.replaced}>{gettext("File contents changed")} <code>{path}</code></p>
+                  <TextDiff.diff
+                    :for={{layer, old, new} <- @details || []}
+                    id={"impact-#{index}-#{layer}"}
+                    label={label(layer)}
+                    monospace={layer in [:markup, :metadata, :structure]}
+                    before={old}
+                    after={new}
+                    context={2}
+                  />
+                <% end %>
               </div>
             </div>
           </div>

@@ -1,0 +1,186 @@
+defmodule BrandoAdmin.Components.ImpactVisual do
+  @moduledoc false
+  use BrandoAdmin, :component
+  use Gettext, backend: Brando.Gettext
+
+  attr :groups, :list, required: true
+
+  def dependencies(assigns) do
+    ~H"""
+    <section :if={@groups != []} class="publishing-card impact-shared">
+      <div class="publishing-card-head">
+        <h2>{gettext("Shared changes")}</h2>
+      </div>
+      <p class="dim">{gettext("These files changed on more than one page. Select a path to inspect it.")}</p>
+      <div class="impact-list">
+        <details :for={{file, pages} <- @groups}>
+          <summary>
+            <.icon name="chevron-right" />
+            <code>{file}</code>
+            <span class="badge">{ngettext("%{count} page", "%{count} pages", length(pages))}</span>
+          </summary>
+          <div class="impact-affected">
+            <button
+              :for={{path, index} <- pages}
+              type="button"
+              class="btn btn--sm"
+              phx-click="review_page"
+              phx-value-index={index}
+              phx-value-open="true"
+            >
+              {path}
+            </button>
+          </div>
+        </details>
+      </div>
+    </section>
+    """
+  end
+
+  attr :visual, :any, required: true
+  attr :id, :string, required: true
+  attr :path, :string, required: true
+  attr :versions, :map, required: true
+  attr :pages, :list, required: true
+
+  def viewer(%{visual: {:loading, _}} = assigns) do
+    ~H"""
+    <p role="status">{gettext("Preparing the visual comparison…")}</p>
+    """
+  end
+
+  def viewer(%{visual: :unavailable} = assigns) do
+    ~H"""
+    <p role="alert">
+      {gettext("The visual comparison is unavailable for this page. You can still review the text and files.")}
+    </p>
+    """
+  end
+
+  def viewer(assigns) do
+    indexes = assigns.pages |> Enum.with_index() |> Map.new(fn {row, index} -> {row.path, index} end)
+    assigns = assign(assigns, indexes: indexes, before: assigns.visual.before, proposed: assigns.visual.proposed)
+
+    ~H"""
+    <section
+      id={@id}
+      aria-label={gettext("Visual comparison")}
+      class="impact-visual"
+      phx-hook="Brando.ImpactVisual"
+      phx-update="ignore"
+      data-mode={
+        cond do
+          is_nil(@before) -> "after"
+          is_nil(@proposed) -> "before"
+          true -> "split"
+        end
+      }
+      data-overflow={gettext("Overflows the viewport")}
+      data-clipped={gettext("Clipped text")}
+      data-broken={gettext("Image unavailable")}
+      data-hidden-label={gettext("No longer visible")}
+      data-overlap={gettext("Possible overlap")}
+      data-empty={gettext("No new layout issues detected at this width.")}
+      data-failed={gettext("Unable to measure this page.")}
+      data-changes={gettext("Changes")}
+      data-text={gettext("Text")}
+      data-layout={gettext("Layout")}
+      data-assets={gettext("Assets")}
+      data-added={gettext("Added")}
+    >
+      <div class="visual-controls">
+        <nav :if={@before && @proposed} class="pill-tabs pill-tabs--small" aria-label={gettext("Comparison mode")}>
+          <button type="button" data-mode="before" aria-pressed="false">{gettext("Before")}</button>
+          <button type="button" data-mode="split" aria-pressed="true">{gettext("Split")}</button>
+          <button type="button" data-mode="pair" aria-pressed="false">{gettext("Side by side")}</button>
+          <button type="button" data-mode="after" aria-pressed="false">{gettext("After")}</button>
+        </nav>
+        <strong :if={!@before || !@proposed}>{if @before, do: gettext("Removed page"), else: gettext("Added page")}</strong>
+        <nav class="pill-tabs pill-tabs--small" aria-label={gettext("Preview size")}>
+          <button type="button" data-device="desktop" aria-pressed="true">{gettext("Desktop")}</button>
+          <button type="button" data-device="tablet" aria-pressed="false">{gettext("Tablet")}</button>
+          <button type="button" data-device="mobile" aria-pressed="false">{gettext("Mobile")}</button>
+        </nav>
+      </div>
+      <div class="visual-canvas">
+        <div class="visual-stage">
+          <div class="visual-key" aria-hidden="true">
+            <span :if={@before} data-version="before">{gettext("Before")} · {@versions.before}</span>
+            <span :if={@proposed} data-version="after">{gettext("After")} · {@versions.proposed}</span>
+          </div>
+          <div :if={@before} class="visual-window" data-side="before">
+            <iframe
+              title={gettext("Before publishing")}
+              sandbox="allow-same-origin"
+              referrerpolicy="no-referrer"
+              srcdoc={@before.html}
+            ></iframe>
+          </div>
+          <div :if={@proposed} class="visual-window" data-side="after">
+            <iframe
+              title={gettext("After publishing")}
+              sandbox="allow-same-origin"
+              referrerpolicy="no-referrer"
+              srcdoc={@proposed.html}
+            ></iframe>
+          </div>
+          <div :if={@before && @proposed} class="visual-handle">
+            <input type="range" min="0" max="100" value="50" aria-label={gettext("Comparison divider")} />
+          </div>
+        </div>
+      </div>
+      <div class="visual-tools">
+        <span class="visual-size"></span>
+        <label><input type="checkbox" checked data-highlights />{gettext("Highlight changes")}</label>
+        <div class="visual-steps">
+          <button type="button" class="btn btn--sm" disabled data-step="-1">{gettext("Previous change")}</button>
+          <span role="status" data-position></span>
+          <button type="button" class="btn btn--sm" disabled data-step="1">{gettext("Next change")}</button>
+        </div>
+      </div>
+      <div class="visual-report">
+        <h3>{gettext("Layout checks")}</h3>
+        <p role="status" data-summary>{gettext("Measuring the layout…")}</p>
+        <div class="visual-issues"></div>
+        <div :if={@proposed && @proposed.sources != []} class="visual-blocks">
+          <h3>{gettext("Blocks on this page")}</h3>
+          <div :for={source <- @proposed.sources} class="visual-block" data-source={source.uid}>
+            <button type="button" class="btn btn--sm" data-locate>{source.label || gettext("Block")}</button>
+            <span data-kinds></span>
+            <span :if={source.shared} class="badge">{gettext("Shared fragment")}</span>
+            <details :if={Enum.any?(source.paths, &(&1 != @path))}>
+              <summary>
+                {if source.shared, do: gettext("Pages using this fragment"), else: gettext("Pages using this module")} ({length(
+                  source.paths
+                )})
+              </summary>
+              <ul>
+                <li :for={path <- source.paths}>
+                  <button
+                    :if={path != @path && @indexes[path]}
+                    type="button"
+                    class="btn btn--sm"
+                    phx-click="review_page"
+                    phx-value-index={@indexes[path]}
+                    phx-value-open="true"
+                  >{path}</button>
+                  <code :if={path == @path || is_nil(@indexes[path])}>{path}</code>
+                </li>
+              </ul>
+            </details>
+            <a :if={source.edit} href={source.edit} class="btn btn--sm" target="_blank" rel="noreferrer">{gettext(
+              "Edit block"
+            )}</a>
+          </div>
+        </div>
+        <p class="dim">
+          {gettext("This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded.")}
+        </p>
+        <p :if={(@before && @before.limited) || (@proposed && @proposed.limited)} class="dim">
+          {gettext("Some media or styles were unavailable or exceeded the size limit. Check the preview before publishing.")}
+        </p>
+      </div>
+    </section>
+    """
+  end
+end
