@@ -209,4 +209,18 @@ defmodule Brando.JSONLDSchemaTest do
     refute Map.has_key?(location, "@context")
     assert %{"@context" => "https://schema.org"} = event |> Brando.JSONLD.to_json() |> Jason.decode!()
   end
+
+  test "slim_map leaves values Jason encodes itself as they are" do
+    node = %{
+      "@type": "Thing",
+      amount: Decimal.new("59.93"),
+      day: ~D[2026-12-17],
+      at: ~U[2026-12-17 10:00:00Z]
+    }
+
+    assert %{"@graph" => [graph_node]} = [node] |> Brando.JSONLD.to_graph_json() |> Jason.decode!()
+    assert graph_node["amount"] == "59.93"
+    assert graph_node["day"] == "2026-12-17"
+    assert graph_node["at"] == "2026-12-17T10:00:00Z"
+  end
 end

@@ -180,16 +180,20 @@ defmodule Brando.JSONLD.Schema.IdentitySchema do
 
   def build_opening_hours(_), do: nil
 
+  # Google reads latitude and longitude as numbers; the attributes are decimals.
   defp build_geo(%{geo_latitude: lat, geo_longitude: lng})
        when not is_nil(lat) and not is_nil(lng) do
     %{
       "@type": "GeoCoordinates",
-      latitude: lat,
-      longitude: lng
+      latitude: to_number(lat),
+      longitude: to_number(lng)
     }
   end
 
   defp build_geo(_), do: nil
+
+  defp to_number(%Decimal{} = decimal), do: Decimal.to_float(decimal)
+  defp to_number(number), do: number
 
   @doc """
   Extracts social media URLs from identity links.

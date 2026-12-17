@@ -305,6 +305,10 @@ defmodule Brando.JSONLD do
     end)
   end
 
+  # Values Jason encodes itself. As maps they would be emitted field by field
+  # (a Decimal as `{"coef":…,"exp":…,"sign":…}`).
+  defp slim_map(%struct{} = value) when struct in [Decimal, Date, Time, DateTime, NaiveDateTime], do: value
+
   defp slim_map(map) when is_map(map) do
     map_without_nils = :maps.filter(fn _, v -> v != nil end, map)
 
