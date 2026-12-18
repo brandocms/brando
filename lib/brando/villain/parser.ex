@@ -1171,8 +1171,17 @@ defmodule Brando.Villain.Parser do
   defp video_caption(video, overrides) do
     if Map.has_key?(overrides, "caption") and Brando.Captions.present?(video.caption),
       do: rich_caption(video.caption),
-      else: Brando.Captions.library_html(video.title)
+      else: library_title_caption(video)
   end
+
+  # The record's own title as a figcaption, escaped. A video added by URL is
+  # titled with the URL's file name (`file.mp4%20%281080p%29` for a Vimeo
+  # file link), which is no caption (`Brando.Videos.placeholder_title?/1`).
+  defp library_title_caption(%Brando.Videos.Video{} = video) do
+    if Brando.Videos.placeholder_title?(video), do: nil, else: Brando.Captions.library_html(video.title)
+  end
+
+  defp library_title_caption(video), do: Brando.Captions.library_html(Map.get(video, :title))
 
   # A placement caption is stored normalized (`Brando.Captions.normalize/1`)
   # when the editor writes it; one that reached the ref another way is
@@ -2186,7 +2195,7 @@ defmodule Brando.Villain.Parser do
     # The figcaption, in `caption` (`video_file_options/1`): the block's title
     # is rich text, the record's own title plain text, escaped here. `title`
     # stays as it was, for what reads it as text (Markdown, templates).
-    caption = rich_caption(override_attrs[:title]) || Brando.Captions.library_html(video.title)
+    caption = rich_caption(override_attrs[:title]) || library_title_caption(video)
 
     %{merged | caption: caption, cover_image: cover_image(Map.get(override_data, :cover_image_id))}
   end

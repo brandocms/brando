@@ -472,10 +472,18 @@ defmodule Brando.HTML.Video do
   defp record_caption(video) do
     video.caption
     |> Captions.caption_html()
-    |> or_default(Captions.library_html(video.title))
+    |> or_default(title_caption(video))
     |> InertLiquid.encode()
     |> or_default(false)
   end
+
+  # A title that is only the file name of the URL the video was added by
+  # (`Brando.Videos.placeholder_title?/1`) is no caption
+  defp title_caption(%Brando.Videos.Video{} = video) do
+    if Brando.Videos.placeholder_title?(video), do: nil, else: Captions.library_html(video.title)
+  end
+
+  defp title_caption(video), do: Captions.library_html(Map.get(video, :title))
 
   # Providers know their ratio but not always their pixel dimensions, so the
   # ratio is the last-resort source for width/height. Kept total: the string can

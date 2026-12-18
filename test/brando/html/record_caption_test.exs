@@ -120,6 +120,19 @@ defmodule Brando.HTML.RecordCaptionTest do
       assert figcaption(render_video(video(caption: "", title: ""), caption: true)) == []
     end
 
+    test "shows nothing for a title that is only the file name of the video's URL" do
+      added_by_url =
+        video(
+          type: :external_file,
+          source_url:
+            "https://player.vimeo.com/progressive_redirect/playback/1/rendition/1080p/file.mp4%20%281080p%29.mp4",
+          caption: nil,
+          title: "file.mp4%20%281080p%29"
+        )
+
+      assert figcaption(render_video(added_by_url, caption: true)) == []
+    end
+
     test "leaves Liquid in the text for no later pass to evaluate" do
       refute render_video(video(caption: "{{ entry.title }}"), caption: true) =~ "{{"
       refute render_video(video(caption: nil, title: "{{ entry.title }}"), caption: true) =~ "{{"
