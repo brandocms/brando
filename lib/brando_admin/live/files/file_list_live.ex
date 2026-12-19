@@ -4,7 +4,6 @@ defmodule BrandoAdmin.Files.FileListLive do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Files
-  alias Brando.Files.File
   alias Brando.Files.Replacement
   alias Brando.Uploads.AssetIntent
   alias BrandoAdmin.Components.Assets.FileBrowser
@@ -12,8 +11,16 @@ defmodule BrandoAdmin.Files.FileListLive do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Workspace
   alias BrandoAdmin.Images.FolderBrowser
+  alias BrandoAdmin.LiveView.AssetListEvents
   alias BrandoAdmin.LiveView.AssetListHelpers
   alias Phoenix.LiveView.JS
+
+  @asset_events ~w(
+    assets_go_root assets_go_folder assets_go_parent assets_go_recent
+    assets_show_new_folder_form assets_cancel_new_folder_form assets_create_folder
+    assets_move_selected_to_folder assets_cut_selected assets_paste_selected assets_clear_clipboard
+    sweep_open sweep_close sweep_apply sweep_undo sweep_dismiss
+  )
 
   @impl true
   def mount(_params, _session, socket) do
@@ -102,135 +109,9 @@ defmodule BrandoAdmin.Files.FileListLive do
     {:noreply, socket |> assign(:replacement_file, nil) |> assign(:replacement_target, nil)}
   end
 
-  def handle_event("assets_go_root", _, socket) do
-    {:noreply, AssetListHelpers.patch_folder_filter(socket, nil)}
+  def handle_event(event, params, socket) when event in @asset_events do
+    {:noreply, AssetListEvents.handle(event, params, socket, :file, &refresh/1)}
   end
-
-  def handle_event("assets_go_folder", %{"folder" => folder}, socket) do
-    {:noreply, AssetListHelpers.open_folder(socket, folder)}
-  end
-
-  def handle_event("assets_go_parent", _, socket) do
-    {:noreply, AssetListHelpers.go_parent(socket)}
-  end
-
-  def handle_event("assets_go_recent", %{"folder" => folder}, socket) do
-    relative = FolderBrowser.relative_folder(folder, socket.assigns.upload_root)
-    {:noreply, AssetListHelpers.open_folder(socket, relative)}
-  end
-
-  def handle_event("assets_show_new_folder_form", _, socket) do
-    {:noreply, assign(socket, :show_new_folder_form, true)}
-  end
-
-  def handle_event("assets_cancel_new_folder_form", _, socket) do
-    {:noreply,
-     socket
-     |> assign(:new_folder, "")
-     |> assign(:show_new_folder_form, false)}
-  end
-
-  def handle_event("assets_create_folder", %{"folder" => %{"name" => folder_name}}, socket) do
-    {:noreply, AssetListHelpers.create_folder(socket, folder_name)}
-  end
-
-  def handle_event("assets_move_selected_to_folder", %{"folder" => folder, "ids" => ids}, socket) do
-    ids = AssetListHelpers.parse_selected_ids(ids)
-    absolute_folder = FolderBrowser.absolute_folder(folder, socket.assigns.upload_root)
-
-    cond do
-      ids == [] ->
-        {:noreply, socket}
-
-      not AssetListHelpers.folder_under_root?(absolute_folder, socket.assigns.upload_root) ->
-        {:noreply, socket}
-
-      AssetListHelpers.move_entries_to_folder(socket, File, ids, folder) != :ok ->
-        {:noreply, socket}
-
-      true ->
-        AssetListHelpers.update_list_entries(socket.assigns.schema)
-
-        send(self(), {:toast, gettext("Moved %{count} files", count: length(ids))})
-
-        send_update(Content.List,
-          id: AssetListHelpers.listing_id(socket.assigns.schema),
-          action: :clear_selection
-        )
-
-        {:noreply, refresh(socket)}
-    end
-  end
-
-  @impl true
-  def handle_event("assets_cut_selected", %{"ids" => ids}, socket) do
-    ids = AssetListHelpers.parse_selected_ids(ids)
-
-    if ids == [] do
-      {:noreply, socket}
-    else
-      send(self(), {:toast, gettext("Cut %{count} files", count: length(ids))})
-
-      send_update(Content.List,
-        id: AssetListHelpers.listing_id(socket.assigns.schema),
-        action: :clear_selection
-      )
-
-      {:noreply, assign(socket, :clipboard_ids, ids)}
-    end
-  end
-
-  @impl true
-  def handle_event("assets_paste_selected", _, %{assigns: %{clipboard_ids: []}} = socket) do
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_event("assets_paste_selected", _, socket) do
-    ids = socket.assigns.clipboard_ids
-
-    if AssetListHelpers.move_entries_to_folder(socket, File, ids, socket.assigns.current_folder) == :ok do
-      AssetListHelpers.update_list_entries(socket.assigns.schema)
-
-      send(
-        self(),
-        {:toast,
-         gettext("Moved %{count} files to %{folder}",
-           count: length(ids),
-           folder: folder_label_for_display(socket.assigns.current_folder_abs, socket.assigns.upload_root)
-         )}
-      )
-
-      {:noreply,
-       socket
-       |> assign(:clipboard_ids, [])
-       |> refresh()}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  @impl true
-  def handle_event("assets_clear_clipboard", _, socket) do
-    {:noreply, assign(socket, :clipboard_ids, [])}
-  end
-
-  # Sort the files loose in this folder into folders for the entries that
-  # use them (see `BrandoAdmin.Media.Sweep`): a preview first, then the move.
-  def handle_event("sweep_open", _, socket), do: {:noreply, AssetListHelpers.open_sweep(socket, :file)}
-  def handle_event("sweep_close", _, socket), do: {:noreply, assign(socket, :sweep, nil)}
-
-  def handle_event("sweep_apply", params, socket) do
-    socket = AssetListHelpers.apply_sweep(socket, params)
-    {:noreply, refresh(socket)}
-  end
-
-  def handle_event("sweep_undo", _, socket) do
-    socket = AssetListHelpers.undo_sweep(socket)
-    {:noreply, refresh(socket)}
-  end
-
-  def handle_event("sweep_dismiss", _, socket), do: {:noreply, assign(socket, :sweep_result, nil)}
 
   # With the "Not in use" filter on: delete every unused file in view, this
   # folder's or, at the root, the whole library's, as the listing's Delete does.
@@ -512,13 +393,6 @@ defmodule BrandoAdmin.Files.FileListLive do
         socket.assigns.schema
       )
     )
-  end
-
-  defp folder_label_for_display(folder, upload_root) do
-    case FolderBrowser.relative_folder(folder, upload_root) do
-      "" -> "Root"
-      value -> value
-    end
   end
 
   defp resolve_folder_config_target(files, visible_files, current_folder, current_folder_abs, upload_root) do

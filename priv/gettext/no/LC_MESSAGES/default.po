@@ -7024,17 +7024,17 @@ msgstr "Tilpass denne bruken av videoen. Tomme tekstfelt bruker verdiene fra bib
 msgid "Customized"
 msgstr "Tilpasset"
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} files"
 msgstr "Klipp ut %{count} filer"
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} images"
 msgstr "Klipp ut %{count} bilder"
 
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} videos"
 msgstr "Klipp ut %{count} videoer"
@@ -13404,12 +13404,12 @@ msgid_plural "Moved %{count} files back"
 msgstr[0] "Flyttet %{count} fil tilbake"
 msgstr[1] "Flyttet %{count} filer tilbake"
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} files"
 msgstr "Flyttet %{count} filer"
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} files to %{folder}"
 msgstr "Flyttet %{count} filer til %{folder}"
@@ -13422,12 +13422,12 @@ msgstr[0] "Flyttet %{count} bilde tilbake"
 msgstr[1] "Flyttet %{count} bilder tilbake"
 
 #: lib/brando_admin/components/image_picker.ex
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} images"
 msgstr "Flyttet %{count} bilder"
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} images to %{folder}"
 msgstr "Flyttet %{count} bilder til %{folder}"
@@ -13440,12 +13440,12 @@ msgstr[0] "Flyttet %{count} video tilbake"
 msgstr[1] "Flyttet %{count} videoer tilbake"
 
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} videos"
 msgstr "Flyttet %{count} videoer"
 
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} videos to %{folder}"
 msgstr "Flyttet %{count} videoer til %{folder}"
