@@ -424,27 +424,38 @@ defmodule Brando.Authorization.Boundary do
   def with_captured({scope, {action, schema}}, fun),
     do: with_scope(scope, fn -> with_query_action(action, schema, fun) end)
 
-  @doc "Applies each source resource's read policy before identifier pagination."
-  def identifiers(query) do
+  @doc "Applies read policies for the requested registered schemas (by default, all) before identifier pagination."
+  def identifiers(query, schemas \\ :all) do
     if Engine.enabled?() and current_scope() do
       import Ecto.Query, only: [where: 3]
 
-      Engine.with_snapshots(fn -> where(query, [identifier], ^readable_identifiers()) end)
+      Engine.with_snapshots(fn -> where(query, [identifier], ^readable_identifiers(schemas)) end)
     else
       query
     end
   end
 
-  defp readable_identifiers do
+  defp readable_identifiers(schemas) do
     import Ecto.Query, only: [dynamic: 2, from: 2, subquery: 1]
     snapshot = Engine.snapshot(current_scope())
 
-    Brando.Authorization.Catalog.schemas()
+    identifier_schemas(schemas)
     |> Enum.filter(&Engine.can?(snapshot, :read, &1))
     |> Enum.reduce(dynamic([identifier], false), fn schema, allowed ->
       ids = from(entry in Engine.scope(current_scope(), :read, schema), select: entry.id)
       dynamic([identifier], ^allowed or (identifier.schema == ^schema and identifier.entry_id in subquery(ids)))
     end)
+  end
+
+  defp identifier_schemas(:all), do: Catalog.schemas()
+
+  defp identifier_schemas(schemas) do
+    # Resolve names only for policy selection. The original query still casts
+    # the supplied values and reports invalid names.
+    requested =
+      for value <- schemas, {:ok, schema} <- [Brando.Type.Module.cast(value)], into: MapSet.new(), do: schema
+
+    Enum.filter(Catalog.schemas(), &MapSet.member?(requested, &1))
   end
 
   @doc """

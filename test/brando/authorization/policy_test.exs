@@ -4,6 +4,7 @@ defmodule Brando.Authorization.PolicyTest do
   use Brando.ConnCase, async: true, group: :shared_locks
   alias Brando.Authorization.{Boundary, Engine, Migration, Scope}
   alias Brando.AuthorizationTestResources.{Page, UnscopedPage}
+  alias Brando.Content
   alias Brando.Factory
 
   setup do
@@ -23,6 +24,32 @@ defmodule Brando.Authorization.PolicyTest do
     assert [%{id: id}] = Repo.all(query)
     assert id == c.own.id
     refute Engine.can?(c.scope, :update, Repo.get!(Page, c.foreign.id))
+  end
+
+  test "identifier pickers apply only the requested policies before and after a custom sort", c do
+    for page <- [c.foreign, c.own, c.hidden_export] do
+      Repo.insert!(%Content.Identifier{schema: Page, entry_id: page.id, title: page.title})
+    end
+
+    # The same foreign page is readable through the ordinary Page schema.
+    {:ok, _} = Content.create_identifier(Brando.Pages.Page, c.foreign)
+
+    order = fn query ->
+      {sql, _} = Repo.to_sql(:all, query)
+      assert sql =~ "creator_id"
+      refute sql =~ "authorization_test_snippets"
+
+      # A sort can replace the query's predicates. The final check still has
+      # to exclude the foreign page and the unrelated schema before the limit.
+      from(i in Ecto.Query.exclude(query, :where), order_by: i.entry_id)
+    end
+
+    Boundary.with_scope(c.scope, fn ->
+      for schemas <- [Page, [inspect(Page)], [to_string(Page)]] do
+        opts = %{order: order, limit: 1, select: [:title]}
+        assert Content.list_identifiers(schemas, opts) == {:ok, [%{title: c.own.title}]}
+      end
+    end)
   end
 
   test "both original and proposed ownership must satisfy policy", c do

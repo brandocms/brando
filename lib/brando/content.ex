@@ -35,6 +35,7 @@ defmodule Brando.Content do
   use Gettext, backend: Brando.Gettext
   import Ecto.Query
 
+  alias Brando.Authorization.Boundary
   alias Brando.Content.Block
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.Container
@@ -854,51 +855,22 @@ defmodule Brando.Content do
   end
 
   def list_identifiers(schema, list_opts) when is_atom(schema) do
-    initial_query =
-      from(t in Brando.Content.Identifier,
-        where: t.schema == ^schema
-      )
-
-    query =
-      Brando.Query.run_list_query_reducer(
-        Brando.Query,
-        list_opts,
-        Brando.Authorization.Boundary.identifiers(initial_query),
-        Brando.Content.Identifier
-      )
-
-    # query = (language && from(t in query, where: t.language == ^language)) || query
-
-    query =
-      from(t in query,
-        order_by: [asc: t.schema, asc: t.language, asc: t.title]
-      )
-
-    {:ok, query |> Brando.Authorization.Boundary.identifiers() |> Brando.Repo.all()}
+    query = from(t in Identifier, where: t.schema == ^schema)
+    list_identifiers(query, [schema], list_opts)
   end
 
   def list_identifiers(schemas, list_opts) when is_list(schemas) do
-    initial_query =
-      from(t in Brando.Content.Identifier,
-        where: t.schema in ^schemas
-      )
+    query = from(t in Identifier, where: t.schema in ^schemas)
+    list_identifiers(query, schemas, list_opts)
+  end
 
-    query =
-      Brando.Query.run_list_query_reducer(
-        Brando.Query,
-        list_opts,
-        Brando.Authorization.Boundary.identifiers(initial_query),
-        Brando.Content.Identifier
-      )
+  defp list_identifiers(query, schemas, list_opts) do
+    scoped = Boundary.identifiers(query, schemas)
+    reduced = Brando.Query.run_list_query_reducer(Brando.Query, list_opts, scoped, Identifier)
+    ordered = from(t in reduced, order_by: [asc: t.schema, asc: t.language, asc: t.title])
 
-    # query = (language && from(t in query, where: t.language == ^language)) || query
-
-    query =
-      from(t in query,
-        order_by: [asc: t.schema, asc: t.language, asc: t.title]
-      )
-
-    {:ok, query |> Brando.Authorization.Boundary.identifiers() |> Brando.Repo.all()}
+    # A custom sort can replace the query. Check again with current permissions.
+    {:ok, ordered |> Boundary.identifiers(schemas) |> Repo.all()}
   end
 
   def list_identifiers(args) when is_map(args) do
