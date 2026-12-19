@@ -1,0 +1,1 @@
+- The module editor loads parent choices faster in large module libraries.
