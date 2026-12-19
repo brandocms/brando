@@ -1,0 +1,1 @@
+- Saving a page with many descendants updates their breadcrumbs faster.

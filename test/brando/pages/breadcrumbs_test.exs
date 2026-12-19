@@ -20,6 +20,131 @@ defmodule Brando.Pages.BreadcrumbsTest do
 
   defp trail(page), do: Enum.map(Repo.get!(Page, page.id).breadcrumbs, & &1["title"])
 
+  defp measured_update(page) do
+    handler = make_ref()
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(handler, event, &__MODULE__.send_query/4, self())
+
+    try do
+      assert {:ok, updated} = Pages.update_breadcrumbs(page)
+      {updated, query_counts(0, 0)}
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  defp query_counts(reads, writes) do
+    receive do
+      {:query, "SELECT " <> _, _} -> query_counts(reads + 1, writes)
+      {:query, "WITH RECURSIVE " <> _, _} -> query_counts(reads + 1, writes)
+      {:query, "UPDATE " <> _, _} -> query_counts(reads, writes + 1)
+    after
+      0 -> {reads, writes}
+    end
+  end
+
+  defp crumb(page), do: %{"title" => page.title, "uri" => "/" <> page.uri}
+
+  test "a subtree reads all descendants together and only writes trails that need repair" do
+    put_test_env(:tenancy_mode, :none)
+    user = Factory.insert(:random_user)
+    root = Factory.insert(:page, creator: user, title: "Store", updated_at: ~N[2000-01-01 00:00:00])
+    root_trail = [%{"title" => Brando.config(:app_name), "uri" => "/"}, crumb(root)]
+
+    sections =
+      for i <- 1..4 do
+        section = Factory.insert(:page, creator: user, title: "Section #{i}", parent_id: root.id)
+        {section.id, root_trail ++ [crumb(section)]}
+      end
+
+    leaves =
+      for {id, path} <- sections, j <- 1..4 do
+        leaf = Factory.insert(:page, creator: user, title: "Item #{j}", parent_id: id)
+        {leaf.id, path ++ [crumb(leaf)]}
+      end
+
+    expected = Map.new([{root.id, root_trail} | sections ++ leaves])
+    ids = Map.keys(expected)
+    stored = fn -> Map.new(Repo.all(from p in Page, where: p.id in ^ids, select: {p.id, p.breadcrumbs})) end
+
+    # One read for the descendants and one for their persisted root.
+    {updated, {2, writes}} = measured_update(root)
+    updated_at = Repo.get!(Page, root.id).updated_at
+    assert updated == %{root | breadcrumbs: root_trail, parent: nil, updated_at: updated_at}
+    assert stored.() == expected
+    assert writes == map_size(expected)
+
+    assert {^updated, {2, 0}} = measured_update(updated)
+
+    {leaf_id, _} = hd(leaves)
+    Repo.update_all(from(p in Page, where: p.id == ^leaf_id), set: [breadcrumbs: []])
+    {other_id, _} = List.last(leaves)
+    other = Repo.get!(Page, other_id)
+    assert {_, {3, 0}} = measured_update(other)
+    assert Repo.get!(Page, leaf_id).breadcrumbs == []
+
+    assert {^updated, {2, 1}} = measured_update(updated)
+    assert stored.() == expected
+  end
+
+  test "descendants use the persisted parent even when the saved struct has stale fields" do
+    put_test_env(:tenancy_mode, :none)
+    user = Factory.insert(:random_user)
+    above = Factory.insert(:page, creator: user, title: "Above")
+    root = Factory.insert(:page, creator: user, title: "Old", parent_id: above.id)
+    leaf = Factory.insert(:page, creator: user, title: "Leaf", parent_id: root.id)
+    Repo.update_all(from(p in Page, where: p.id == ^root.id), set: [title: "Current"])
+
+    assert {:ok, updated} = Pages.update_breadcrumbs(%{root | parent: nil})
+    assert updated.parent == Repo.get!(Page, above.id)
+    assert trail(leaf) == [Brando.config(:app_name), "Above", "Current", "Leaf"]
+  end
+
+  describe "a save after the walk reads the section" do
+    setup do
+      put_test_env(:tenancy_mode, :none)
+      user = Factory.insert(:random_user)
+      root = Factory.insert(:page, creator: user, title: "Store")
+      section = Factory.insert(:page, creator: user, title: "Section", parent_id: root.id)
+      leaf = Factory.insert(:page, creator: user, title: "Leaf", parent_id: section.id)
+      {:ok, root} = Pages.update_breadcrumbs(root)
+      %{root: root, section: section, leaf: leaf, app: Brando.config(:app_name)}
+    end
+
+    test "an unchanged root leaves the section's new title in child trails", c do
+      update_while_renaming(c.root, c.section)
+      assert trail(c.leaf) == [c.app, "Store", "New", "Leaf"]
+    end
+
+    test "a root rename does not overwrite a newer leaf trail", c do
+      root = c.root |> Ecto.Changeset.change(title: "Shop") |> Repo.update!()
+      update_while_renaming(root, c.leaf)
+      assert trail(c.leaf) == [c.app, "Shop", "Section", "New"]
+    end
+  end
+
+  defp update_while_renaming(root, page) do
+    handler = make_ref()
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(handler, event, &__MODULE__.rename_page/4, {self(), handler, page})
+
+    try do
+      assert {:ok, _} = Pages.update_breadcrumbs(root)
+      assert_received :renamed
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  def rename_page(_event, _measurements, %{query: "WITH RECURSIVE " <> _}, {owner, handler, page}) when owner == self() do
+    :telemetry.detach(handler)
+    updated = page |> Ecto.Changeset.change(title: "New") |> Repo.update!()
+    {:ok, _} = Pages.update_breadcrumbs(updated)
+    send(owner, :renamed)
+  end
+
+  def rename_page(_, _, _, _), do: :ok
+
   defp trash_and_restore(user) do
     about_uri = "about-#{System.unique_integer([:positive])}"
     about = page!(user, %{title: "About", uri: about_uri})
@@ -76,6 +201,21 @@ defmodule Brando.Pages.BreadcrumbsTest do
 
       {:ok, _} = Boundary.restore(user, Repo.get!(Page, a.id))
       assert trail(c) == [app_name, "A", "C"]
+    end
+
+    test "updates through a deleted child without changing its own trail", %{
+      user: user,
+      a: a,
+      b: b,
+      c: c,
+      app_name: app_name
+    } do
+      {:ok, _} = Pages.delete_page(b.id, user)
+      stored = Repo.get!(Page, b.id).breadcrumbs
+
+      assert {:ok, _} = Pages.update_page(a.id, %{title: "Changed"}, user)
+      assert Repo.get!(Page, b.id).breadcrumbs == stored
+      assert trail(c) == [app_name, "Changed", "C"]
     end
   end
 
@@ -164,6 +304,15 @@ defmodule Brando.Pages.BreadcrumbsTest do
       assert {:ok, _} = Pages.update_breadcrumbs(Repo.get!(Page, a.id))
       assert trail(a) == [Brando.config(:app_name), "B", "A"]
       assert trail(b) == [Brando.config(:app_name), "A", "B"]
+    end
+
+    test "coming back to the saved page repairs its stale stored trail", %{a: a, b: b} do
+      Repo.update_all(from(p in Page, where: p.id == ^a.id), set: [parent_id: b.id])
+      {:ok, saved} = Pages.update_breadcrumbs(Repo.get!(Page, a.id))
+      Repo.update_all(from(p in Page, where: p.id == ^a.id), set: [breadcrumbs: []])
+
+      assert {:ok, _} = Pages.update_breadcrumbs(saved)
+      assert trail(a) == [Brando.config(:app_name), "B", "A"]
     end
   end
 
