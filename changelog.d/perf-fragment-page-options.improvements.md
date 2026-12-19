@@ -1,0 +1,1 @@
+- The fragment editor loads the parent page list faster on sites with many pages or large amounts of rendered content.

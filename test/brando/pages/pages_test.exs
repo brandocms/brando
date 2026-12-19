@@ -50,6 +50,35 @@ defmodule Brando.PagesTest do
     assert_raise ArgumentError, message, fn -> Pages.has_var?(page, "heading") end
   end
 
+  test "fragment parent options read only the page id, language and title" do
+    published = Factory.insert(:page, title: "News & events", language: :en)
+    draft = Factory.insert(:page, title: "Om oss", language: :no, status: :draft)
+    pending = Factory.insert(:page, title: "Contact", status: :pending)
+    disabled = Factory.insert(:page, title: "Archive", status: :disabled)
+    Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
+
+    handler = make_ref()
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(handler, event, &__MODULE__.capture_page_columns/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    options = Pages.Fragment.get_pages(nil, [])
+    assert_received {:page_columns, columns}
+    assert Enum.sort(columns) == ~w(id language title)
+
+    assert Enum.sort_by(options, & &1.label) == [
+             %{value: to_string(disabled.id), label: "[EN] Archive"},
+             %{value: to_string(pending.id), label: "[EN] Contact"},
+             %{value: to_string(published.id), label: "[EN] News & events"},
+             %{value: to_string(draft.id), label: "[NO] Om oss"}
+           ]
+  end
+
+  def capture_page_columns(_, _, %{source: "pages", result: {:ok, result}}, test) when self() == test,
+    do: send(test, {:page_columns, result.columns})
+
+  def capture_page_columns(_, _, _, _), do: :ok
+
   test "get_fragment" do
     pf1 = Factory.insert(:fragment, key: "frag")
     {:ok, pf2} = Pages.get_fragment(%{matches: %{key: "frag"}})

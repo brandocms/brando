@@ -162,7 +162,7 @@ defmodule Brando.Pages.Fragment do
   def key_changed?(_form), do: false
 
   def get_pages(_, _) do
-    {:ok, pages} = Pages.list_pages()
+    {:ok, pages} = Pages.list_pages(%{select: [:id, :language, :title]})
 
     Enum.map(
       pages,
