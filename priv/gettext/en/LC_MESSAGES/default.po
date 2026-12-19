@@ -5312,7 +5312,7 @@ msgstr ""
 msgid "Choose one replacement file at a time"
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Choose preview"
 msgstr ""
@@ -5561,6 +5561,7 @@ msgid "Close notes"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Close preview"
 msgstr ""
@@ -12333,6 +12334,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Live preview"
 msgstr ""
@@ -16727,7 +16729,7 @@ msgstr ""
 msgid "Preview a version before selecting it."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Preview as"
 msgstr ""

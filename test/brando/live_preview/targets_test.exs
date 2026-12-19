@@ -5,6 +5,7 @@ defmodule Brando.LivePreview.TargetsTest do
 
   alias Brando.LivePreview
   alias Brando.Pages.Page
+  alias BrandoAdmin.Components.Form.PreviewChooser
 
   setup do
     entry = %Page{title: "Unsaved title", language: :en, entry_blocks: []} |> Map.put(:key, "about")
@@ -146,7 +147,6 @@ defmodule Brando.LivePreview.TargetsTest do
         live_preview_schema_target: nil,
         live_preview_cache_key: key,
         live_preview_active?: true,
-        live_preview_menu_open?: true,
         pending_live_preview_target: nil,
         updated_entry_assocs: %{},
         has_blocks?: false,
@@ -158,12 +158,14 @@ defmodule Brando.LivePreview.TargetsTest do
     assert {:noreply, ^socket} =
              BrandoAdmin.Components.Form.handle_event("select_preview_target", %{"name" => "unknown"}, socket)
 
+    refute_received {:phoenix, :send_update, {{PreviewChooser, _}, _}}
+
     assert {:noreply, switched} =
              BrandoAdmin.Components.Form.handle_event("select_preview_target", %{"name" => "listing"}, socket)
 
     assert switched.assigns.live_preview_schema_target == :listing
     assert switched.assigns.fields_demanding_live_preview_reassign == [{:employees, [:title]}]
-    refute switched.assigns.live_preview_menu_open?
+    assert_received {:phoenix, :send_update, {{PreviewChooser, "page_form"}, %{open?: false}}}
 
     # A reconnect has no selected target in its fresh socket. Only the cache
     # key is recovered from the DOM; target selection comes from server state.

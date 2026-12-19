@@ -142,10 +142,14 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       {view, _html, task} = open_held(c)
       form = view |> with_target(cid_of(view, "#page_form_form"))
 
-      for event <- ~w(open_live_preview open_live_preview_standalone toggle_preview_targets share_link store_revision),
+      for event <- ~w(open_live_preview open_live_preview_standalone share_link store_revision),
           do: render_hook(form, event, %{})
 
-      render_hook(form, "select_preview_target", %{"name" => "desktop"})
+      assert has_element?(view, ".preview-chooser-trigger[disabled]")
+      view |> with_target(cid_of(view, ".preview-chooser-trigger")) |> render_hook("toggle_preview_targets", %{})
+      refute has_element?(view, ".preview-choices")
+      render_hook(form, "select_preview_target", %{"name" => "blocks"})
+      assert is_nil(form_assigns(view).live_preview_schema_target)
       assert render(view) =~ "form-load-state"
 
       html = release(view, task)
@@ -238,6 +242,8 @@ defmodule BrandoAdmin.FormEntryOpenTest do
 
       view |> with_target(cid_of(view, "#page_form_form")) |> render_hook("open_live_preview", %{})
       refute render(view) =~ "__livepreview"
+      refute has_element?(view, ".preview-choices")
+      assert has_element?(view, ".preview-chooser-trigger[disabled]")
 
       html = release(view, task)
       refute html =~ "__livepreview"
