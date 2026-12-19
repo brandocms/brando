@@ -1,0 +1,1 @@
+- Forms with many entries to choose from load faster because a closed select only renders the selected entry’s label.
