@@ -133,27 +133,76 @@ defmodule BrandoAdmin.SyncPolicyTest.ArticleListLive do
   def render(assigns), do: ~H""
 end
 
+defmodule Brando.Test.LiveViews do
+  @moduledoc false
+  use Phoenix.Component
+
+  alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form
+
+  # Fixture arguments are constant. assign/3 would mark them changed on every render.
+  def listing(assigns, listing \\ :default) do
+    assigns = Map.put(assigns, :fixture_listing, listing)
+
+    ~H"""
+    <.live_component
+      module={Content.List}
+      id={"content_listing_#{@schema}_#{@fixture_listing}"}
+      schema={@schema}
+      current_user={@current_user}
+      uri={@uri}
+      params={@params}
+      listing={@fixture_listing}
+    />
+    """
+  end
+
+  # The form hooks target <singular>_form even when the form has a name.
+  def form(assigns, id, header, opts \\ []) do
+    assigns = Map.put(assigns, :fixture, %{id: id, header: header, opts: opts})
+
+    ~H"""
+    <.live_component
+      module={Form}
+      id={@fixture.id}
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+      {@fixture.opts}
+    >
+      <:header>{@fixture.header}</:header>
+    </.live_component>
+    """
+  end
+
+  # Only these forms depend on changes to @live_action.
+  def form_for_action(assigns, id, header) do
+    assigns = Map.put(assigns, :fixture, %{id: id, header: header})
+
+    ~H"""
+    <.live_component
+      module={Form}
+      id={@fixture.id}
+      name={@live_action}
+      entry_id={@entry_id}
+      current_user={@current_user}
+      presences={@presences}
+      schema={@schema}
+    >
+      <:header>{@fixture.header}</:header>
+    </.live_component>
+    """
+  end
+end
+
 # A page listing with a delete of its own (`overrides`), default actions on
 # (ListingDeletePermanentlyTest)
 defmodule BrandoAdmin.OwnDeleteTest.PageListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.Pages.Page, overrides: ~w(delete_entry)
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_default"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:default}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns)
 
   def handle_event("delete_entry", _params, socket), do: {:noreply, socket}
 end
@@ -162,42 +211,14 @@ defmodule BrandoAdmin.SyncTest.ArticleUserContextListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_user_context"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:user_context}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns, :user_context)
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleFiltersListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_filters"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:filters}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns, :filters)
 end
 
 # A listing for an entry type with a status attribute and no Status trait
@@ -206,21 +227,7 @@ defmodule BrandoAdmin.StatusAttributeTest.NoticeListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.StatusAttributeTest.Notice
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_default"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:default}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns)
 end
 
 # A form for an entry type with a status attribute and no Status trait
@@ -229,65 +236,21 @@ defmodule BrandoAdmin.StatusAttributeTest.NoticeFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.StatusAttributeTest.Notice
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="notice_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Notice</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "notice_form", "Notice")
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article")
 end
 
 defmodule BrandoAdmin.SlugScopeTest.IndependentLanguageArticleListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.SlugScopeTest.IndependentLanguageArticle
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_default"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:default}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns)
 end
 
 # The route a new translation redirects to; not rendered in tests
@@ -302,42 +265,14 @@ defmodule BrandoAdmin.SlugScopeTest.IndependentTableArticleListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.SlugScopeTest.IndependentTableArticle
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_default"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:default}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns)
 end
 
 defmodule BrandoAdmin.RestoreTest.ProjectListLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Listing, schema: Brando.RestoreTest.Project
 
-  alias BrandoAdmin.Components.Content
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Content.List}
-      id={"content_listing_#{@schema}_default"}
-      schema={@schema}
-      current_user={@current_user}
-      uri={@uri}
-      params={@params}
-      listing={:default}
-    />
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.listing(assigns)
 end
 
 # The route a new translation redirects to; not rendered in tests
@@ -352,140 +287,42 @@ defmodule BrandoAdmin.SyncTest.ArticleLockedFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:locked}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :locked)
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleLockedSlugFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:locked_slug}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :locked_slug)
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleNoBlocksFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <%!-- The form hooks of `BrandoAdmin.LiveView.Form` reach the Form as
-          `<singular>_form`, whichever form it shows. --%>
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:no_blocks}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :no_blocks)
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleNotesFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:notes}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :notes)
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleElsewhereFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:elsewhere}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :elsewhere)
 end
 
 defmodule BrandoAdmin.SavedElsewhereTest.ShelfFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SavedElsewhereTest.Shelf
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="shelf_form"
-      name={@live_action}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Shelf</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form_for_action(assigns, "shelf_form", "Shelf")
 end
 
 # The listing a save goes to; not rendered in tests
@@ -500,22 +337,7 @@ defmodule BrandoAdmin.TestForms.EventFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TestForms.Event
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="event_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Event</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "event_form", "Event")
 end
 
 # The named forms of the event: `:body_status` and `:radio_status` with
@@ -548,88 +370,28 @@ defmodule BrandoAdmin.DependentIdentifiersTest.DependentChapterFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.DependentIdentifiersTest.Chapter
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="chapter_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Chapter</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "chapter_form", "Chapter")
 end
 
 defmodule BrandoAdmin.TransformerSaveTest.AlbumFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TransformerSaveTest.Album
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="album_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Album</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "album_form", "Album")
 end
 
 defmodule BrandoAdmin.TransformerSaveTest.ShowreelFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TransformerSaveTest.Showreel
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="showreel_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Showreel</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "showreel_form", "Showreel")
 end
 
 defmodule BrandoAdmin.TransformerSaveTest.ReelFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.TransformerSaveTest.Reel
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="reel_form"
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Reel</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "reel_form", "Reel")
 end
 
 # Any form of the note, by the live action (RichTextDefaultFormTest)
@@ -637,23 +399,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest.NoteFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.RichTextDefaultFormTest.Note
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="note_form"
-      name={@live_action}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Note</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form_for_action(assigns, "note_form", "Note")
 end
 
 # Form `:media`, `:locked_media` or `:superuser_media` (LockedMediaDeliveriesTest), and
@@ -662,46 +408,14 @@ defmodule BrandoAdmin.SyncTest.ArticleMediaFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={@live_action}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form_for_action(assigns, "article_form", "Article")
 end
 
 defmodule BrandoAdmin.SyncTest.ArticleAuthorFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
-  alias BrandoAdmin.Components.Form
-
-  def render(assigns) do
-    ~H"""
-    <.live_component
-      module={Form}
-      id="article_form"
-      name={:author}
-      entry_id={@entry_id}
-      current_user={@current_user}
-      presences={@presences}
-      schema={@schema}
-    >
-      <:header>Article</:header>
-    </.live_component>
-    """
-  end
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :author)
 end
 
 # An application's own screens under Configuration (`BrandoAdmin.Menu.config_item/3`):
