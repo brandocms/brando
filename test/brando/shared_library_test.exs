@@ -362,6 +362,16 @@ defmodule Brando.Content.SharedLibraryTest do
 
     assert %{name: %{"en" => "Shared collision"}, library_origin: :shared} =
              SharedLibrary.get(:module, shared.id, :shared, site, @prefix)
+
+    put_test_env(:villain_query_cache, true)
+
+    Tenant.with_prefix(@prefix, fn ->
+      for key <- [:identity, :globals, :navigation], do: put_site_cache(key, %{})
+      block = %Block{type: :module, module_id: local.id, uid: "leaf", vars: [], refs: [], children: []}
+      entry = %Brando.Pages.Page{language: :en}
+      assert Brando.Villain.render_block(block, entry) == local.code
+      assert Brando.Villain.render_block(%{block | module_origin: :shared}, entry) == shared.code
+    end)
   end
 
   test "deletion remains blocked after access is revoked when an existing block still references shared", %{

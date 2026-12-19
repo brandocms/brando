@@ -1,0 +1,1 @@
+- Live preview updates individual blocks faster on sites with large module libraries.
