@@ -1,15 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Block.ContainerScopingTest do
-  # `:containers` and `:palette_options` are ETS-backed lists, and an ETS read
-  # copies the whole term onto the reading process's heap — once per block
-  # component, all inside the single LiveView process. They are scoped to the
-  # blocks that actually render them.
-  #
-  # That is container blocks only, not every root: `container_config`
-  # (`block/render.ex:526`) sits inside `container/1`, whose only caller is
-  # `render(%{type: :container})`. Scoping on
-  # `type == :container or belongs_to == :root` would make root module blocks pay
-  # for both lists. These tests pin the boundary, since nothing else would
-  # notice it drifting.
+  # Only container blocks render palette options. Loading them for every
+  # root block would copy the list off ETS once per block into one LiveView.
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
@@ -31,6 +22,16 @@ defmodule BrandoAdmin.Components.Form.Block.ContainerScopingTest do
 
     %Phoenix.LiveView.Socket{}
     |> Phoenix.Component.assign(Map.merge(defaults, assigns))
+  end
+
+  test "only the block's own open settings hold its choices", %{user: user} do
+    fragment = Factory.insert(:fragment, creator: user)
+    socket = socket_with(%{type: :fragment, uid: "block-uid"})
+
+    assert Block.set_config_open(socket, "other-uid").assigns.config_options == []
+    open = Block.set_config_open(socket, "block-uid")
+    assert Enum.any?(open.assigns.config_options, &(&1.id == fragment.id))
+    assert Block.set_config_open(open, nil).assigns.config_options == []
   end
 
   describe "palette_options scoping" do

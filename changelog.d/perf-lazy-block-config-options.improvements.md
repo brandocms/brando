@@ -1,0 +1,1 @@
+- Entries with fragment or container blocks open faster because the editor loads each list of choices only when the block’s settings open.

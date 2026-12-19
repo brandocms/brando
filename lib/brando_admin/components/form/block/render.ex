@@ -278,7 +278,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         target={@myself}
         palette_options={@palette_options}
         container={@container}
-        containers={@containers}
+        containers={@config_options}
         insert_block={JS.push("insert_block", target: @myself)}
         insert_child_block={JS.push("insert_block", value: %{container: true}, target: @myself)}
         module_picker_id={@module_picker_id}
@@ -421,7 +421,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         new={@form_is_new}
         level={@level}
         fragment={@fragment}
-        fragments={@fragments}
+        fragments={@config_options}
         belongs_to={@belongs_to}
         insert_block={JS.push("insert_block", target: @myself)}
         module_picker_id={@module_picker_id}
