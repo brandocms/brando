@@ -321,15 +321,25 @@ defmodule Brando.Villain do
 
       nil ->
         query = cached(%{preload: @module_preloads})
+        module = if module_id && query[:cache], do: RenderSourceQuery.get_module(module_id, query)
 
-        if module_id && query[:cache] do
-          List.wrap(RenderSourceQuery.get_module(module_id, query))
+        if simple_template?(module) do
+          [module]
         else
           {:ok, modules} = RenderSourceQuery.list_modules(query)
           modules
         end
     end
   end
+
+  # HEEx, datasources, Liquid tags and filters can call site code that renders
+  # another block. Fetch the shared library before any such callback runs.
+  defp simple_template?(%{type: :liquid, datasource: false, code: code}) when is_binary(code) do
+    not String.contains?(code, ["{%", "|"]) and
+      RuntimeConfig.get(Brando.Villain)[:liquex_parser] in [nil, Brando.Villain.LiquexParser]
+  end
+
+  defp simple_template?(_module), do: false
 
   @doc "The preloads a module needs to render: its vars, and its refs' media."
   def module_preloads, do: @module_preloads
@@ -373,10 +383,10 @@ defmodule Brando.Villain do
     })
   end
 
-  # Nested renders share the outer library snapshot. Even skip_children: true
-  # can render footnotes, and tenant libraries resolve by origin as well as id.
-  defp leaf_module_id(%{type: :module, multi: false, module_origin: :local, module_id: id, children: []}, parser)
-       when is_integer(id) do
+  # A ref callback can start a nested render, and even skip_children: true
+  # can render footnotes. Tenant libraries resolve by origin as well as id.
+  defp leaf_module_id(%{type: :module, multi: false, module_origin: :local, module_id: id} = block, parser)
+       when is_integer(id) and block.children == [] and block.refs == [] do
     if not Brando.Tenant.enabled?() and Parser.default_module_callback?(parser), do: id
   end
 

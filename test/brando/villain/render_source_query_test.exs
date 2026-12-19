@@ -19,6 +19,17 @@ defmodule Brando.Villain.RenderSourceQueryTest do
     def module(block, opts), do: [Integer.to_string(length(opts.modules)), super(block, opts)]
   end
 
+  defmodule RefParser do
+    use Brando.Villain.Parser
+
+    def text(_data, opts) do
+      entry = Villain.raw_context(opts.context, "entry")
+      [%{block: block}] = entry.entry_blocks
+      block.module |> Ecto.Changeset.change(code: "updated") |> Repo.update!() |> QueryCache.evict()
+      Villain.render_block(block, entry)
+    end
+  end
+
   describe "render_block/3 with the production query cache" do
     setup do
       put_test_env(:villain_query_cache, true)
@@ -58,6 +69,19 @@ defmodule Brando.Villain.RenderSourceQueryTest do
       Factory.insert(:module)
       put_test_env(Villain, parser: SiteParser)
       assert Villain.render_block(c.block, c.entry) == "2<p>Trees &amp; Ferns</p>"
+    end
+
+    test "a nested render from a ref keeps the outer snapshot across eviction", c do
+      preserve_query_cache([Container, Brando.Content.Palette])
+      put_test_env(Villain, parser: RefParser)
+      owner = Factory.insert(:module, code: "{% ref refs.body %}")
+      block = %{c.block | module_id: owner.id, uid: "owner", refs: [Factory.build(:ref, name: "body")]}
+      entry = %{c.entry | entry_blocks: [%Page.Blocks{block: %{c.block | module: c.module}}]}
+
+      query = %{cache: {:ttl, :infinite}, preload: Villain.module_preloads()}
+      assert RenderSourceQuery.get_module(owner.id, query).id == owner.id
+      assert Villain.render_block(block, entry) =~ "Trees &amp; Ferns"
+      assert Villain.render_block(c.block, entry) == "updated"
     end
 
     test "a render shares one snapshot and the next render sees updates and deletions", c do
