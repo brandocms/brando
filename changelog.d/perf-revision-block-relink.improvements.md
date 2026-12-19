@@ -1,0 +1,1 @@
+- Activating a revision with many blocks makes fewer database queries, including when it brings back removed blocks.
