@@ -89,17 +89,20 @@ defmodule Brando.Cache.QueryEvictAfterCommitTest do
       Tenant.put_prefix(nil)
 
       Tenant.with_prefix(prefix, fn ->
-        {:miss, key, _ttl} = CacheQuery.try_cache({:list, "pages", %{}}, true)
-        CacheQuery.put(key, [:old], :timer.minutes(1))
+        {:miss, list, ttl} = CacheQuery.try_cache({:list, "pages", %{}}, true)
+        {:miss, single, ^ttl} = CacheQuery.try_cache({:single, "pages", %{matches: %{id: 1}}}, true)
+        CacheQuery.put(list, [:old], ttl)
+        CacheQuery.put(single, :old, ttl, 1)
       end)
 
       stale = cached_entries()
-      assert [{{:tenant, ^prefix, _}, _}] = stale
+      assert [{{:tenant, ^prefix, _}, _}, {{:tenant, ^prefix, _}, _}] = stale
 
       {:ok, :done} =
         Brando.Repo.transaction(fn ->
           Tenant.with_prefix(prefix, fn ->
             CacheQuery.evict({:ok, %Page{id: 1}})
+            assert cached_entries() == []
             put_entries(stale)
           end)
 

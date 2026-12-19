@@ -481,6 +481,10 @@ MyApp.Projects.get_project(%{
 })
 ```
 
+When you use `select` on a single-entry query, include `:id` to cache the
+result. Brando uses the ID to evict the entry when it changes. Without it,
+each call reads from the database.
+
 <!-- usage-rules:start topic="querying" -->
 
 The complete query argument map is part of the cache key. Generated Brando

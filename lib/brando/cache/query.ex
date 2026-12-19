@@ -2,6 +2,12 @@ defmodule Brando.Cache.Query do
   @moduledoc """
   Interactions with query cache
 
+  Lists and singles are stored under the exact key from `hash_query/1`.
+  Store singles with `put/4`, which keeps the result ID alongside the value
+  so `evict_entry/2` can find every query that returned that entry. A single
+  without this ID is a miss. Evictions and clears operate on this node's
+  Cachex `:query` table, which a configured cache module must also use.
+
   ## Evict after commit
 
   `evict/1`, `evict_entry/2`, `evict_schema/1`, `evict_all/1` and `clear/0` (and so `Brando.Query`'s
@@ -31,6 +37,8 @@ defmodule Brando.Cache.Query do
   (`Brando.Cache.ensure_fresh/1`).
   """
   use Brando.Tracing.Decorator
+
+  import Cachex.Spec, only: [cache: 1, entry: 1]
 
   alias Brando.Cache.Freshness
   alias Brando.CacheSync
@@ -89,21 +97,23 @@ defmodule Brando.Cache.Query do
   @spec get(any) :: any
   def get(key) do
     with false <- uncached?(),
-         {:ok, val} <- get_from_cache(key) do
-      val
+         {:ok, val} <- @cache_module.get(:query, key) do
+      cached_value(key, val)
     else
       _ -> nil
     end
   end
 
+  defp cached_value({:tenant, _, key}, val), do: cached_value(key, val)
+  defp cached_value({:single, _, _}, {:single, id, val}) when not is_nil(id), do: val
+  defp cached_value({:single, _, _}, _untracked), do: nil
+  defp cached_value(_key, val), do: val
+
   def put(key, val, ttl \\ :timer.minutes(15))
   def put(key, val, ttl), do: unless(uncached?(), do: @cache_module.put(:query, key, val, expire: ttl))
 
-  def put({:single, src, hash}, val, ttl, id),
-    do: unless(uncached?(), do: @cache_module.put(:query, {:single, src, hash, id}, val, expire: ttl))
-
-  def put({:tenant, prefix, {:single, src, hash}}, val, ttl, id),
-    do: unless(uncached?(), do: @cache_module.put(:query, {:tenant, prefix, {:single, src, hash, id}}, val, expire: ttl))
+  def put({:single, _, _} = key, val, ttl, id), do: put(key, {:single, id, val}, ttl)
+  def put({:tenant, _, {:single, _, _}} = key, val, ttl, id), do: put(key, {:single, id, val}, ttl)
 
   @doc """
   Caches no query result, and reads none from the cache, for the rest of the
@@ -116,10 +126,6 @@ defmodule Brando.Cache.Query do
   def skip_in_transaction, do: Brando.Repo.put_transaction_value({__MODULE__, :skip}, true)
 
   defp uncached?, do: Brando.Repo.transaction_value({__MODULE__, :skip}) == true
-
-  defp get_from_cache({:single, source, key}), do: find_single_entry(source, key)
-  defp get_from_cache({:tenant, prefix, {:single, source, key}}), do: find_single_entry(source, key, prefix)
-  defp get_from_cache(key), do: @cache_module.get(:query, key)
 
   @spec evict({:ok, map()} | {:error, changeset}) :: {:ok, map()} | {:error, changeset}
   @decorate span("brando.cache.evict", entry_id: [:entry, :id])
@@ -186,7 +192,7 @@ defmodule Brando.Cache.Query do
   end
 
   defp evict_single(source, id),
-    do: evict_committed({:single, source, id}, fn -> perform_eviction(:single, source, id) end)
+    do: evict_committed({:single, source, id}, fn -> perform_eviction(:single, source, {:single, id, :_}) end)
 
   # Inside a transaction, evicts now, so this process reads its own write,
   # and again once the transaction has committed: another process reading
@@ -302,56 +308,23 @@ defmodule Brando.Cache.Query do
 
   defp evict_source(source) do
     perform_eviction(:list, source)
-    perform_eviction(:single, source, :_)
+    perform_eviction(:single, source)
+  end
+
+  # A query can return a different ID on its next fill. Match and delete
+  # each record together, as Cachex does for expiry, so evicting the old ID
+  # cannot delete a replacement between selecting the key and deleting it.
+  @spec perform_eviction(:list | :single, binary(), term()) :: :ok
+  defp perform_eviction(type, source, value_pattern \\ :_) do
+    key_pattern = Brando.Tenant.cache_key({type, source, :_})
+    pattern = entry(key: key_pattern, value: value_pattern, _: :_)
+
+    # Respect Cachex key locks without enabling transactions on the default cache.
+    Cachex.execute(:query, fn cache(name: table, transactions: locks?) = cache ->
+      delete = fn -> :ets.select_delete(table, [{pattern, [], [true]}]) end
+      if locks?, do: Cachex.transaction(cache, [], delete), else: delete.()
+    end)
+
     :ok
-  end
-
-  @spec perform_eviction(:list, binary()) :: [:ok]
-  defp perform_eviction(:list, schema) do
-    key_pattern = scoped_pattern({:list, schema, :_})
-    ms = [{{:entry, key_pattern, :_, :_, :_}, [], [:"$_"]}]
-
-    :query
-    |> Cachex.stream!(ms)
-    |> Enum.map(fn {_, key, _, _, _} -> Cachex.del(:query, key) end)
-  rescue
-    Cachex.Error -> :ok
-  end
-
-  @spec perform_eviction(:single, binary(), integer() | :_) :: [:ok]
-  defp perform_eviction(:single, schema, id) do
-    key_pattern = scoped_pattern({:single, schema, :_, id})
-    ms = [{{:entry, key_pattern, :_, :_, :_}, [], [:"$_"]}]
-
-    :query
-    |> Cachex.stream!(ms)
-    |> Enum.map(fn {_, key, _, _, _} -> Cachex.del(:query, key) end)
-  rescue
-    Cachex.Error -> :ok
-  end
-
-  defp find_single_entry(source, key, prefix \\ nil) do
-    key_pattern =
-      if prefix,
-        do: {:tenant, prefix, {:single, source, key, :_}},
-        else: {:single, source, key, :_}
-
-    ms = [{{:entry, key_pattern, :_, :_, :_}, [], [:"$_"]}]
-
-    :query
-    |> Cachex.stream!(ms)
-    |> Enum.map(fn {:entry, _key_tuple, entry, _ts, _exp} -> entry end)
-    |> List.first()
-    |> case do
-      nil -> {:error, nil}
-      entry -> {:ok, entry}
-    end
-  end
-
-  defp scoped_pattern(key_pattern) do
-    case Brando.Tenant.current_prefix() do
-      nil -> key_pattern
-      prefix -> {:tenant, prefix, key_pattern}
-    end
   end
 end
