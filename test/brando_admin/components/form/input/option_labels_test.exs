@@ -111,6 +111,23 @@ defmodule BrandoAdmin.Components.Form.Input.OptionLabelsTest do
   end
 
   describe "MultiSelect" do
+    test "the picker keeps duplicate values in order and the selection uses the first label" do
+      var = %Brando.Content.Var{link_identifier_schemas: ["2", "1"]}
+      field = to_form(Changeset.change(var), as: "var")[:link_identifier_schemas]
+      options = for i <- 1..50, do: %{label: "Choice #{i}", value: i}
+      options = options ++ [%{label: "Duplicate", value: "1"}]
+
+      doc =
+        MultiSelect
+        |> LiveViewTest.render_component(id: "multi", field: field, opts: [options: options, locked: true], open: true)
+        |> LazyHTML.from_fragment()
+
+      assert attr_of(doc, ".multiselect-option", "data-label") == Enum.map(options, & &1.label)
+      assert attr_of(doc, ".multiselect-chosen-row", "data-label") == ["Choice 2", "Choice 1"]
+      assert text_of(doc, ".selected-label") =~ "Choice 1"
+      assert text_of(doc, ".field-value") == ", Choice 2, Choice 1"
+    end
+
     test "a label's markup shows as text in the options and the selection" do
       var = %Brando.Content.Var{type: :link, key: "link", link_identifier_schemas: ["one"]}
       field = to_form(Changeset.change(var), as: "var")[:link_identifier_schemas]

@@ -1,0 +1,1 @@
+- Forms with many selected values in a long multi-select list update faster while you type.

@@ -136,6 +136,31 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectUnavailableOptionTest do
     assert remove_values(view) == ["42", "7"]
   end
 
+  test "clearing unavailable joins deletes the saved one and drops the unsaved one", %{view: view} do
+    view |> element(".clear-invalid-button") |> render_click()
+
+    assert_receive {:updated_changeset, changeset}
+    assert module_ids(changeset) == [{7, 42, true}, {9, 7, nil}]
+    assert remove_values(view) == ["7"]
+    refute has_element?(view, ".invalid-options-warning")
+  end
+
+  test "standalone chosen rows keep a raw entry and look up a scalar in the options list" do
+    html =
+      render_component(&MultiSelect.chosen_rows/1,
+        id_prefix: "chosen",
+        selected_options: [Host.hero(), "7"],
+        input_options: [%{label: "Other title", value: "42"}, %{label: "Seven", id: 7}],
+        relation_type: {:array, :string},
+        relation_key: :id,
+        target: 1
+      )
+
+    assert html =~ "Hero"
+    assert html =~ "Seven"
+    refute html =~ "Other title"
+  end
+
   test "the probe's join renders its foreign key, not its id" do
     join = Changeset.change(%ModuleSetModule{id: 7, module_id: 42})
 
