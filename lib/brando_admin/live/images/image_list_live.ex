@@ -8,9 +8,7 @@ defmodule BrandoAdmin.Images.ImageListLive do
   alias Brando.Authorization.Boundary
   alias Brando.Images
   alias Brando.Images.Image
-  alias BrandoAdmin.Components.Assets.FileBrowser
-  alias BrandoAdmin.Components.Assets.SortByUse
-  alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Assets.Library
   alias BrandoAdmin.Components.Workspace
   alias BrandoAdmin.Images.FolderBrowser
   alias BrandoAdmin.LiveView.AssetListEvents
@@ -164,132 +162,51 @@ defmodule BrandoAdmin.Images.ImageListLive do
         </.link>
       </Workspace.header>
 
-      <.live_component
-        module={FileBrowser}
-        id="assets-image-browser"
-        mode={:inline}
+      <Library.listing
+        asset_type={:image}
+        schema={@schema}
+        current_user={@current_user}
+        uri={@uri}
+        params={@params}
         root_name={gettext("Images")}
-        folders_description={gettext("Browse this location")}
+        empty_title={gettext("No images in this view")}
+        empty_description={gettext("Choose a folder, upload an image, or adjust your search.")}
         upload_root={@upload_root}
+        root_folder_ids={@root_folder_ids}
         current_folder={@current_folder}
         breadcrumbs={@breadcrumbs}
         recent_folders={@recent_folders}
         child_folders={@child_folders}
         show_new_folder_form={@show_new_folder_form}
         new_folder={@new_folder}
-        go_root_event="assets_go_root"
-        go_folder_event="assets_go_folder"
-        go_parent_event="assets_go_parent"
-        go_recent_event="assets_go_recent"
-        enable_folder_drop={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        allow_new_folder={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        folder_drop_event="assets_move_selected_to_folder"
-        show_new_folder_event="assets_show_new_folder_form"
-        cancel_new_folder_event="assets_cancel_new_folder_form"
-        create_folder_event="assets_create_folder"
-        main_id="assets-image-browser-main"
+        all_folders?={@all_folders?}
+        visible_count={@visible_image_count}
+        clipboard_ids={@clipboard_ids}
+        sweep={@sweep}
+        sweep_result={@sweep_result}
+        unused_count={@unused_count}
+        deleting_unused?={@deleting_unused?}
       >
-        <:main_header>
-          <div class="image-picker-main-header">
-            <h3>
-              {cond do
-                @all_folders? -> gettext("All folders")
-                @current_folder == "" -> gettext("Root folder")
-                true -> Path.basename(@current_folder)
-              end}
-            </h3>
-            <div class="image-picker-main-actions">
-              <span>
-                {ngettext("%{count} image", "%{count} images", @visible_image_count, count: @visible_image_count)}
-              </span>
-              <span :if={@clipboard_ids != []} class="clipboard-status">
-                {gettext("Cut queue")}: {length(@clipboard_ids)}
-              </span>
-              <div
-                id="library-image-upload"
-                phx-hook="Brando.UploadTrigger"
-                data-kind="asset_library"
-                data-component-id="assets-image-browser"
-                data-asset-type="image"
-                data-deliver-topic={@deliver_topic}
-                data-config-target={@current_folder_config_target || "default"}
-                data-folder={@effective_upload_folder}
-                data-folder-id={@effective_upload_folder_id}
-                data-click-mode="trigger"
-                class="library-upload-trigger"
-              >
-                <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{if @current_folder ==
-                                                                                                        "",
-                                                                                                      do:
-                                                                                                        gettext(
-                                                                                                          "Upload to %{folder}",
-                                                                                                          folder:
-                                                                                                            upload_folder_label(
-                                                                                                              @effective_upload_folder
-                                                                                                            )
-                                                                                                        ),
-                                                                                                      else: gettext("Upload")}</button>
-                <input type="file" class="file-input" multiple aria-label={gettext("Upload images")} />
-              </div>
-              <SortByUse.sort_button
-                :if={
-                  @current_folder != "" and @visible_image_count > 0 and !AssetListHelpers.unused_filter?(@params) and
-                    !AssetListHelpers.search_active?(@params, @schema) and
-                    BrandoAdmin.Authorization.allowed?(:update, @schema)
-                }
-                asset_type={:image}
-              />
-              <SortByUse.delete_unused_button
-                :if={
-                  AssetListHelpers.unused_filter?(@params) and @unused_count > 0 and
-                    BrandoAdmin.Authorization.allowed?(:delete, @schema)
-                }
-                asset_type={:image}
-                count={@unused_count}
-                busy={@deleting_unused?}
-              />
-              <button
-                :if={@clipboard_ids != [] and BrandoAdmin.Authorization.allowed?(:update, @schema)}
-                type="button"
-                class="folder-action"
-                phx-click="assets_paste_selected"
-              >
-                {gettext("Paste")}
-              </button>
-              <button
-                :if={@clipboard_ids != []}
-                type="button"
-                class="folder-action"
-                phx-click="assets_clear_clipboard"
-              >
-                {gettext("Clear")}
-              </button>
-            </div>
-          </div>
-        </:main_header>
-
-        <SortByUse.result :if={@sweep_result} asset_type={:image} result={@sweep_result} />
-        <SortByUse.modal :if={@sweep} sweep={@sweep} />
-
-        <.live_component
-          module={Content.List}
-          id={"content_listing_#{@schema}_default"}
-          schema={@schema}
-          current_user={@current_user}
-          uri={@uri}
-          params={AssetListHelpers.list_params(@params, @root_folder_ids)}
-          listing={:default}
-          saved_views={false}
-          hidden_filters={[:folder_id, :folder_path]}
-          empty_title={gettext("No images in this view")}
-          empty_description={gettext("Choose a folder, upload an image, or adjust your search.")}
-          extra_selection_actions={
-            if BrandoAdmin.Authorization.allowed?(:update, @schema),
-              do: [%{event: "assets_cut_selected", label: gettext("Cut selected")}],
-              else: []
-          }
-        />
-      </.live_component>
+        <div
+          id="library-image-upload"
+          phx-hook="Brando.UploadTrigger"
+          data-kind="asset_library"
+          data-component-id="assets-image-browser"
+          data-asset-type="image"
+          data-deliver-topic={@deliver_topic}
+          data-config-target={@current_folder_config_target || "default"}
+          data-folder={@effective_upload_folder}
+          data-folder-id={@effective_upload_folder_id}
+          data-click-mode="trigger"
+          class="library-upload-trigger"
+        >
+          <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{upload_label(
+            @current_folder,
+            @effective_upload_folder
+          )}</button>
+          <input type="file" class="file-input" multiple aria-label={gettext("Upload images")} />
+        </div>
+      </Library.listing>
     </div>
     """
   end
@@ -323,9 +240,12 @@ defmodule BrandoAdmin.Images.ImageListLive do
 
   # "site › default" for images/site/default: the folders as the library
   # shows them, not the storage path.
-  defp upload_folder_label(folder) do
-    folder |> AssetListHelpers.folder_label(FolderBrowser.scope_for(nil)) |> String.replace("/", " › ")
+  defp upload_label("", folder) do
+    label = folder |> AssetListHelpers.folder_label(FolderBrowser.scope_for(nil)) |> String.replace("/", " › ")
+    gettext("Upload to %{folder}", folder: label)
   end
+
+  defp upload_label(_current_folder, _folder), do: gettext("Upload")
 
   # Keeps folder browsing correct for legacy assets by assigning folder_id
   # from existing image paths the first time we encounter unassigned entries.

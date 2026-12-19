@@ -306,7 +306,6 @@ msgstr "%{count} færre bilder enn versjonen på %{language}."
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/file_picker.ex
-#: lib/brando_admin/live/files/file_list_live.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -336,7 +335,6 @@ msgstr "%{count} overskrifter, mot %{other} i versjonen på %{language}."
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/image_picker.ex
-#: lib/brando_admin/live/images/image_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} image"
 msgid_plural "%{count} images"
@@ -750,7 +748,6 @@ msgstr[1] "%{count} versjoner kunne ikke leses, så ingenting kan fjernes."
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} video"
 msgid_plural "%{count} videos"
@@ -2954,10 +2951,8 @@ msgstr "Alle innholdstyper"
 msgid "All events"
 msgstr "Alle hendelser"
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/live/images/alt_text_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "All folders"
 msgstr "Alle mapper"
@@ -4399,7 +4394,7 @@ msgstr "Bla gjennom mapper, last opp bilder og administrer bildebiblioteket."
 msgid "Browse the library"
 msgstr "Bla i biblioteket"
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-format, elixir-autogen
 msgid "Browse this location"
 msgstr "Bla gjennom denne mappen"
@@ -5191,8 +5186,7 @@ msgstr "Velg en fil eller slipp den her · inntil 5 MB"
 msgid "Choose a file with the .json extension."
 msgstr "Velg en fil med filtypen .json."
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Choose a folder or adjust your search."
 msgstr "Velg en mappe eller endre søket."
@@ -5398,12 +5392,10 @@ msgstr "Søkeresultater i Claude"
 msgid "Claude, ChatGPT and other MCP clients read content and propose changes, as the person who connected them."
 msgstr "Claude, ChatGPT og andre MCP-klienter leser innhold og foreslår endringer, som personen som koblet dem til."
 
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/components/form/input.ex
 #: lib/brando_admin/components/image_picker.ex
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Clear"
 msgstr "Tøm"
@@ -7039,16 +7031,12 @@ msgstr "Klipp ut %{count} bilder"
 msgid "Cut %{count} videos"
 msgstr "Klipp ut %{count} videoer"
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Cut queue"
 msgstr "Utklippskø"
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Cut selected"
 msgstr "Klipp ut valgte"
@@ -12127,7 +12115,7 @@ msgstr "Bibliotekdetaljer"
 msgid "Library override updated."
 msgstr "Bibliotekoverstyringen ble oppdatert."
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Library root"
@@ -16275,9 +16263,7 @@ msgstr "Passord tilbakestilt med lenke på e-post"
 msgid "Password set by an administrator"
 msgstr "Passord satt av en administrator"
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Paste"
 msgstr "Lim inn"
@@ -19132,9 +19118,9 @@ msgstr "Ruller tilbake til %{version}"
 msgid "Root"
 msgstr "Rot"
 
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/components/file_picker.ex
 #: lib/brando_admin/live/images/alt_text_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
 #, elixir-format, elixir-autogen
 msgid "Root folder"
 msgstr "Rotmappe"

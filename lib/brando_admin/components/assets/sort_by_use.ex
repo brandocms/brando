@@ -237,9 +237,11 @@ defmodule BrandoAdmin.Components.Assets.SortByUse do
   @spec delete_failed() :: String.t()
   def delete_failed, do: gettext("Deleting stopped before it finished. The list shows what is left.")
 
-  defp count_label(:image, count), do: ngettext("%{count} image", "%{count} images", count)
-  defp count_label(:video, count), do: ngettext("%{count} video", "%{count} videos", count)
-  defp count_label(:file, count), do: ngettext("%{count} file", "%{count} files", count)
+  @doc "The asset count in a library header, sort preview or result."
+  @spec count_label(atom(), non_neg_integer()) :: String.t()
+  def count_label(:image, count), do: ngettext("%{count} image", "%{count} images", count)
+  def count_label(:video, count), do: ngettext("%{count} video", "%{count} videos", count)
+  def count_label(:file, count), do: ngettext("%{count} file", "%{count} files", count)
 
   defp sort_description(:image), do: gettext("Sort this folder's images into folders for the entries that use them")
   defp sort_description(:video), do: gettext("Sort this folder's videos into folders for the entries that use them")
