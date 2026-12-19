@@ -27,13 +27,17 @@ test.describe('Undoing and redoing block moves', () => {
     await page.locator('input[name="page[uri]"]').fill(uri)
   }
 
-  const addStyledHeader = async (page, text) => {
-    const index = await rootBlocks(page).count()
+  const addBlock = async (page, name) => {
     await page.getByRole('button', { name: 'Legg til blokk', exact: true }).last().click()
     await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
     await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Stilisert overskrift', exact: true }).click()
+    await page.getByRole('button', { name, exact: true }).click()
     await syncLV(page)
+  }
+
+  const addStyledHeader = async (page, text) => {
+    const index = await rootBlocks(page).count()
+    await addBlock(page, 'Stilisert overskrift')
     const textarea = headers(page).nth(index)
     await textarea.fill(text)
     // Blur to flush the debounced validate now: a focusout firing mid-drag
@@ -93,6 +97,45 @@ test.describe('Undoing and redoing block moves', () => {
   }
 
   const notice = page => page.getByTestId('block-moved')
+
+  test("another editor's move keeps the rich text selection below the swap and inside it", async ({
+    page,
+    secondUserPage: other,
+  }) => {
+    await createPage(page, 'Flytt med markering', 'flytt-med-markering')
+    await addStyledHeader(page, 'Alfa')
+    await addStyledHeader(page, 'Beta')
+    await addBlock(page, 'Rik tekstartikkel')
+    await page.getByTestId('split-dropdown-button').click()
+    await page.getByRole('button', { name: 'Lagre og redigér videre' }).click()
+    await expect(page).toHaveURL(/\/update\//)
+    await syncLV(page)
+
+    await other.goto(page.url())
+    await syncLV(other)
+    const article = other.locator('[data-tiptap-type="block"]')
+    await article.locator('.tiptap-activate').click()
+    await expect(article.locator('[contenteditable=true]')).toBeFocused()
+    await other.keyboard.press('ControlOrMeta+a')
+
+    const expectSelection = async index => {
+      const block = rootBlocks(other).nth(index)
+      await expect(block.locator('[data-tiptap-type="block"] [contenteditable=true]')).toBeFocused()
+      expect(await other.evaluate(() => getSelection().toString())).toBe('Article content goes here')
+    }
+    await expectSelection(2)
+
+    // Swapping the two headings must leave the article in place. Even
+    // moving a focused editor with moveBefore can collapse its selection.
+    await choose(page, 0, 'Flytt ned')
+    await expectOrder(other, ['Beta', 'Alfa'])
+    await expectSelection(2)
+
+    await choose(page, 1, 'Flytt ned')
+    await expectSelection(1)
+    await outsideFields(page, 'ControlOrMeta+z')
+    await expectSelection(2)
+  })
 
   test('a drag is undone and redone with the keyboard, outside a text field only', async ({ page }) => {
     await createPage(page, 'Angre flytting', 'angre-flytting')
