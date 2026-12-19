@@ -124,12 +124,9 @@ defmodule Brando.Content.BlockReferences do
     |> select([block], %{id: block.id, source: block.source})
     |> distinct(true)
     |> repo().all()
-    |> Enum.reduce(%{}, fn %{id: id, source: source}, roots_by_schema ->
-      case join_schema(source) do
-        {join_source, _entry_schema} -> Map.update(roots_by_schema, join_source, [id], &(&1 ++ [id]))
-        nil -> roots_by_schema
-      end
-    end)
+    |> Enum.group_by(&join_schema(&1.source), & &1.id)
+    |> Map.delete(nil)
+    |> Map.new(fn {{join_source, _entry_schema}, ids} -> {join_source, ids} end)
   end
 
   @doc """
