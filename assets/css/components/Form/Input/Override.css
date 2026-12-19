@@ -23,7 +23,7 @@
 }
 
 button.override-reset-button:hover {
-  background-color: aliceblue;
+  background-color: var(--brando-surface-hover);
   border-color: var(--brando-line-strong);
 }
 
@@ -94,7 +94,7 @@ input.is-overridden {
 }
 
 button.override-reset-all:hover {
-  background-color: aliceblue;
+  background-color: var(--brando-surface-hover);
   border-color: var(--brando-line-strong);
 }
 
@@ -163,6 +163,6 @@ button.override-reset-all:hover {
 }
 
 button.override-reset-inline:hover {
-  background-color: aliceblue;
+  background-color: var(--brando-surface-hover);
   border-color: var(--brando-line-strong);
 }

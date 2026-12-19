@@ -151,10 +151,13 @@
   select {
     appearance: none;
     padding-right: 36px;
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23052752' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-image: var(--select-chevron);
     background-repeat: no-repeat;
-    background-position: right 14px center;
-    background-size: 11px;
+    background-position: var(--select-chevron-position);
+    background-size: var(--select-chevron-size);
+    --chevron-right: 14px;
+    --chevron-arm: 5px;
+    --chevron-line: 1.4px;
   }
 
   /* Submits sit at the end of their form rather than filling it, so four

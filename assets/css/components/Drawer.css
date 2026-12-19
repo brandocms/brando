@@ -457,7 +457,7 @@ figcaption.tiny {
             }
 
             button {
-              border: 1px solid aliceblue;
+              border: 1px solid var(--brando-line);
               margin-left: -1px;
               flex-grow: 1;
             }

@@ -31,7 +31,7 @@
 
 .module-entries {
   padding: 1rem;
-  background-color: gold;
+  background-color: var(--brando-attention);
   margin-bottom: 1rem;
 
   .add-module-entry {

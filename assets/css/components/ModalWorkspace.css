@@ -24,7 +24,7 @@
 .modal > .modal-dialog > .modal-content {
   min-height: 0; max-height: calc(100dvh - 64px); height: auto; padding: 0;
   border: 1px solid var(--modal-line); border-radius: 12px;
-  color: var(--modal-ink); background: white;
+  color: var(--modal-ink); background: var(--brando-surface);
   box-shadow: 0 26px 80px color-mix(in srgb, var(--brando-ink) 15%, transparent), 0 4px 16px color-mix(in srgb, var(--brando-ink) 7%, transparent);
   overflow: hidden; font: var(--brando-text-lg)/1.5 var(--brando-font-sans);
 }
@@ -44,7 +44,7 @@
 .modal .modal-header .modal-close > span { width: 18px; height: 18px; margin: 0; }
 .modal .modal-header .modal-close:hover { background: var(--brando-surface-tint); color: var(--modal-ink); }
 .modal .modal-body { padding: 24px 28px; min-height: 0; max-height: none; flex: 1 1 auto; overflow: auto; scrollbar-width: thin; color: var(--modal-ink); font: var(--brando-text-lg)/1.5 var(--brando-font-sans); }
-.modal .modal-footer { padding: 16px 24px; min-height: 70px; gap: 10px; border-top: 1px solid var(--modal-line); flex-shrink: 0; background: white; }
+.modal .modal-footer { padding: 16px 24px; min-height: 70px; gap: 10px; border-top: 1px solid var(--modal-line); flex-shrink: 0; background: var(--brando-surface); }
 .modal .modal-footer-note { margin-right: auto; font-size: var(--brando-text-sm); color: var(--modal-muted); }
 .modal .modal-content button:disabled:not(.btn) { opacity: .45; cursor: not-allowed; }
 .modal :is(button, input, a, select):where(:not(.menu-item)):focus-visible { outline: 2px solid var(--modal-accent); outline-offset: 3px; }
@@ -57,8 +57,8 @@
 .modal .modal-content .field-wrapper .label-wrapper { margin: 0 0 8px; }
 .modal .modal-content .field-wrapper .control-label, .modal .modal-content .field-wrapper .control-label > span { color: var(--modal-ink); font: var(--brando-text-lg)/20px var(--brando-font-sans); }
 .modal .modal-content .field-wrapper :is(input.text, input[type="number"], input[type="url"], .multiselect) { height: 40px; min-height: 40px; font-size: var(--brando-text-lg); line-height: 20px; padding-block: 0; }
-.modal .modal-content textarea { border: 1px solid var(--modal-line) !important; background: white !important; border-radius: 5px; padding: 10px 12px; font-size: var(--brando-text-lg); }
-.modal .modal-content input.text { background: white !important; border-color: var(--modal-line) !important; }
+.modal .modal-content textarea { border: 1px solid var(--modal-line) !important; background: var(--brando-surface) !important; border-radius: 5px; padding: 10px 12px; font-size: var(--brando-text-lg); }
+.modal .modal-content input.text { background: var(--brando-surface) !important; border-color: var(--modal-line) !important; }
 .modal .modal-content .instructions { font-size: var(--brando-text-sm); color: var(--modal-muted); }
 .modal .modal-content :is(.titlecase, .modal-section-title) { margin: 0 0 20px; font: 500 var(--brando-text-2xl)/24px var(--brando-font-sans); color: var(--modal-ink); text-transform: none; letter-spacing: 0; }
 .modal .modal-content .button-group-vertical { gap: 10px; margin: 0; }
@@ -99,7 +99,7 @@
 .modal-maintenance-list > :last-child { border-bottom: 0; }
 .modal-maintenance-list .key { font: var(--brando-text-md)/20px var(--brando-font-mono); overflow-wrap: anywhere; }
 .modal-maintenance-list .buttons { display: flex; gap: 8px; }
-.modal--editor .variable-editor { border: 0; margin: 0; padding: 0; height: 100%; background: white; }
+.modal--editor .variable-editor { border: 0; margin: 0; padding: 0; height: 100%; background: var(--brando-surface); }
 .modal--editor .variable-editor > .variable-header { display: none; }
 .modal--editor .variable-editor > .variable-content { display: block; padding: 0; height: 100%; border: 0; }
 .modal--editor > .modal-dialog > .modal-content > .modal-body > .variable { height: 100%; margin: 0; padding: 0; }

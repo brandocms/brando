@@ -135,7 +135,7 @@
   .transfer-feedback { display: flex; gap: 10px; align-items: center; border: 1px solid var(--brando-success-line); border-radius: 6px; background: var(--brando-success); color: var(--brando-success-ink); padding: 13px 16px; margin-bottom: 20px; font-size: var(--brando-text-sm); }
   .transfer-feedback.error { background: var(--brando-error); border-color: var(--brando-error-line); color: var(--brando-error-ink); }
   .transfer-spinner { width: 15px; height: 15px; border: 2px solid var(--transfer-line); border-top-color: var(--transfer-green); border-radius: 50%; animation: transfer-spin .8s linear infinite; }
-  .transfer-review { border: 1px solid var(--transfer-line); border-radius: 10px; background: white; padding: 28px; }
+  .transfer-review { border: 1px solid var(--transfer-line); border-radius: 10px; background: var(--brando-surface); padding: 28px; }
   .transfer-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; padding: 22px 0; border-block: 1px solid var(--transfer-line); margin-bottom: 14px; }
   .transfer-stats dt { color: var(--transfer-muted); font-size: var(--brando-text-xs); }
   .transfer-stats dd { font-size: var(--brando-text-5xl); letter-spacing: -.035em; padding-top: 5px; }
@@ -147,7 +147,7 @@
   .transfer-dependency-list > div { display: flex; justify-content: space-between; gap: 18px; }
   .transfer-dependency-list span:not(.badge) { font-size: var(--brando-text-sm); }
   .transfer-import-start { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px; }
-  .transfer-upload-card { padding: 26px; border: 1px solid var(--transfer-line); border-radius: 10px; background: white; }
+  .transfer-upload-card { padding: 26px; border: 1px solid var(--transfer-line); border-radius: 10px; background: var(--brando-surface); }
   .transfer-upload-card .transfer-feedback { margin-top: 16px; }
   .transfer-drop { display: grid; align-content: center; justify-items: center; gap: 9px; position: relative; min-height: 240px; padding: 36px 22px; background: var(--brando-surface-shaded); border: 1px dashed var(--brando-line-strong); border-radius: 8px; text-align: center; }
   .transfer-drop label { font-size: var(--brando-text-lg); font-weight: 500; color: var(--transfer-ink); }
@@ -179,7 +179,7 @@
   .transfer-package > div { min-width: 0; display: grid; gap: 5px; }
   .transfer-package h2 { overflow-wrap: anywhere; font-size: var(--brando-text-xl); }
   .transfer-package p { font-size: var(--brando-text-xs); }
-  .transfer-mapping-list { border: 1px solid var(--transfer-line); border-radius: 8px; background: white; overflow: hidden; }
+  .transfer-mapping-list { border: 1px solid var(--transfer-line); border-radius: 8px; background: var(--brando-surface); overflow: hidden; }
   .transfer-mapping-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); column-gap: 30px; padding: 24px; }
   .transfer-mapping-row + .transfer-mapping-row { border-top: 1px solid var(--transfer-line); }
   .transfer-source { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

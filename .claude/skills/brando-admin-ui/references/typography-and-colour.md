@@ -4,8 +4,10 @@ The admin's typefaces are Schibsted Grotesk for text and JetBrains Mono for
 code, keys and technical values, both variable and under the SIL Open Font
 License ([`assets/fonts`](../../../../assets/fonts), [`fonts.css`](../../../../assets/css/fonts.css)).
 Write `var(--brando-font-sans)` or `var(--brando-font-mono)`, never a family
-name; they come from `theme.typography.families`. Weights run from 400: use
-400 for text and 500 for emphasis and headings.
+name; they come from `theme.typography.families`. Use 400 for text, 500 for
+emphasis and headings, and 600 for strong emphasis: bold in rich text, the
+headings of notices and recovery panels, initials, drag ghosts. CI's
+`check_css_font_weights.sh` rejects any other weight.
 
 Every fixed font size is a step of the type
 scale, `theme.text` in the admin's `europa.json5`, which
@@ -141,15 +143,15 @@ roles. A few earlier role names remain as aliases, such as
 Do not add colour literals to admin stylesheets, `tokens.css` included: no hex
 colours and no colour functions (`rgb()`, `hsl()`, `oklch()` and the like),
 also inside data URIs. CI runs `.github/scripts/check_css_colors.sh`, which
-fails on them in `assets/css`; it doesn't catch named colours, so use a role
-there too. A colour that has no role yet gets an entry in `theme.colors` in
+fails on them and on named colours (`white`) in `assets/css`. An icon in a
+data URI is a `mask` over a role's `background-color`. A colour that has no role yet gets an entry in `theme.colors` in
 `assets/europa.json5` and a role in `tokens.css` set from it. For a
 translucent version of a role, mix it with transparent:
 `color-mix(in srgb, var(--brando-ink) 8%, transparent)`.
 
 Native checkboxes, radios, range sliders and progress bars take the accent from
 one `accent-color` on `:root` in `assets/css/base.css`; don't set it per
-component. Picker and listing status dots use the status tokens.
+component (`check_css_colors.sh` rejects it elsewhere). Picker and listing status dots use the status tokens.
 
 Keep tinted surfaces subtle, and check text and control contrast in the
 rendered interface. Status needs a textual label as well as color.

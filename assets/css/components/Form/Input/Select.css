@@ -1,3 +1,21 @@
+/* A native select takes no pseudo-element or mask, and a data URI no role
+   colour, so a select's chevron is two gradients in --brando-muted: the arms
+   of a V, each a square crossed corner to corner by a line. A select that
+   draws it takes `background-image: var(--select-chevron)` with
+   `--select-chevron-size` and `--select-chevron-position`, and tunes it with
+   --chevron-right (the gap to its edge), --chevron-arm (an arm's width) and
+   --chevron-line (the stroke). */
+select {
+  --chevron-right: 16px;
+  --chevron-arm: 5px;
+  --chevron-line: 1.5px;
+  --select-chevron:
+    linear-gradient(45deg, transparent calc(50% - var(--chevron-line) / 2 - .5px), var(--brando-muted) calc(50% - var(--chevron-line) / 2 + .5px) calc(50% + var(--chevron-line) / 2 - .5px), transparent calc(50% + var(--chevron-line) / 2 + .5px)),
+    linear-gradient(-45deg, transparent calc(50% - var(--chevron-line) / 2 - .5px), var(--brando-muted) calc(50% - var(--chevron-line) / 2 + .5px) calc(50% + var(--chevron-line) / 2 - .5px), transparent calc(50% + var(--chevron-line) / 2 + .5px));
+  --select-chevron-size: var(--chevron-arm) var(--chevron-arm);
+  --select-chevron-position: right calc(var(--chevron-right) + var(--chevron-arm)) center, right var(--chevron-right) center;
+}
+
 /* Compact native select for configuration forms. Keep keyboard and mobile
    picker behavior while sharing the admin input proportions and tokens. */
 select.admin-select {
@@ -13,10 +31,10 @@ select.admin-select {
   border-radius: var(--brando-input-radius);
   box-shadow: var(--brando-input-shadow);
   background-color: var(--brando-surface);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23626d67' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
   background-repeat: no-repeat;
-  background-position: right 13px center;
-  background-size: 16px;
+  background-position: var(--select-chevron-position);
+  background-size: var(--select-chevron-size);
   text-overflow: ellipsis;
   cursor: pointer;
   transition: border-color .15s ease, box-shadow .15s ease;
@@ -26,8 +44,12 @@ select.admin-select {
   &:disabled { cursor: not-allowed; opacity: .55; }
 }
 
+/* Forced colours drop a gradient background, so a select with the drawn
+   chevron takes the native one back */
 @media (forced-colors: active) {
-  select.admin-select { appearance: auto; background-image: none; }
+  select.admin-select,
+  .list-filter-select select,
+  .environment-management-live select { appearance: auto !important; background-image: none; }
 }
 
 h2.titlecase {
@@ -36,7 +58,7 @@ h2.titlecase {
   margin-top: 15px;
   margin-bottom: 8px;
   letter-spacing: 0.03em;
-  font-weight: bold;
+  font-weight: 600;
 }
 
 /* The multi-select dialog: the options and the selection side by side as
@@ -380,7 +402,7 @@ h2.titlecase {
           width: 13px;
           height: 13px;
           background-color: currentColor;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 8.5l4 4 7-9' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E") no-repeat center / contain;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 8.5l4 4 7-9' fill='none' stroke='currentColor' stroke-width='2'/%3E%3C/svg%3E") no-repeat center / contain;
         }
 
         &:hover {
