@@ -38,21 +38,6 @@
     cursor: move;
   }
 
-  .caption-editor {
-    .caption-row {
-      @extend %row-2;
-      @space margin-bottom 15px;
-
-      > figure {
-        @column 3/8;
-      }
-
-      > div {
-        @column 5/8;
-      }
-    }
-  }
-
   /* List display: one joined list, like the gallery field's list layout and
      `.identifier-list` — a single border and radius around the whole, rows
      split by hairlines. The first and last rows round their own corners
@@ -227,77 +212,7 @@
     }
   }
 
-  .empty {
-    background-color: var(--brando-surface-subform);
-    flex-direction: column;
-    max-width: 400px;
-    display: flex;
-    align-items: center;
-    text-align: center;
-    padding: 3vw;
-    border-radius: 25px;
-    margin-top: 0.5em;
-
-    &.hidden {
-      display: none !important;
-    }
-
-    figure {
-      @space margin-bottom 35px;
-
-      svg {
-        width: 200px;
-        user-select: none;
-        pointer-events: none;
-
-        path:nth-of-type(2),
-        .plus,
-        circle {
-          user-select: none;
-          pointer-events: none;
-          fill: var(--brando-ink);
-        }
-      }
-    }
-
-    .instructions {
-      font-size: var(--brando-text-xl);
-
-      button {
-        margin-top: 10px;
-      }
-    }
-  }
-
-  .image-picker-images {
-    display: grid;
-    grid-gap: 1vw;
-    grid-template-columns: 1fr 1fr 1fr 1fr;
-    grid-template-rows: min-content;
-
-    .image-picker-image {
-      border: 5px solid transparent;
-
-      &.selected {
-        border: 5px solid var(--brando-accent);
-      }
-
-      &.hidden {
-        display: none;
-      }
-    }
-  }
-
   .modal-content {
-    .buttons {
-      @space margin-bottom 15px;
-    }
-
-    .image-info {
-      @space margin-top 15px;
-      font-size: var(--brando-text-md);
-    }
-
     .img-placeholder {
       background-color: var(--brando-surface-subform);
       color: var(--brando-ink);
