@@ -2,10 +2,11 @@ import bindPickerGrid from '../shared/pickerGrid'
 
 export default app => ({
   mounted() {
-    this.unbindGrid = bindPickerGrid(this, 'video')
+    this.grid = bindPickerGrid(this, 'video')
+    this.handleEvent('video_picker_selection_changed', this.grid.updateSelection)
   },
 
   destroyed() {
-    this.unbindGrid()
+    this.grid.unbind()
   }
 })

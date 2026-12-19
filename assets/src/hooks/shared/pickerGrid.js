@@ -58,7 +58,7 @@ export default function bindPickerGrid(hook, type, { dragRoot = hook.el, fromBar
   dragRoot.addEventListener('dragstart', dragStart, true)
   dragRoot.addEventListener('dragend', dragEnd)
 
-  hook.handleEvent(`${type}_picker_selection_changed`, ({ selected_ids, organize_ids }) => {
+  function updateSelection({ selected_ids, organize_ids }) {
     const selected = new Set(selected_ids.map(String))
     const organized = new Set(organize_ids.map(String))
     const rows = el.querySelectorAll(selector)
@@ -71,13 +71,15 @@ export default function bindPickerGrid(hook, type, { dragRoot = hook.el, fromBar
     })
     el.classList.toggle(`${type}-picker-grid--organizing`, organized.size > 0)
     renderThumbs?.(rows, organized)
-  })
+  }
 
-  return () => {
+  function unbind() {
     window.removeEventListener('click', select, true)
     dragRoot.removeEventListener('dragstart', dragStart, true)
     dragRoot.removeEventListener('dragend', dragEnd)
     document.body.classList.remove('selection-dragging')
     window.__brandoSelectedIdsDrag = null
   }
+
+  return { updateSelection, unbind }
 }

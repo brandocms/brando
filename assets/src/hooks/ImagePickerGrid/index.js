@@ -2,7 +2,7 @@ import bindPickerGrid from '../shared/pickerGrid'
 
 export default app => ({
   mounted() {
-    this.unbindGrid = bindPickerGrid(this, 'image', {
+    this.grid = bindPickerGrid(this, 'image', {
       // The organize bar sits outside the grid and can be replaced by a patch.
       dragRoot: document,
       fromBar: target => {
@@ -11,6 +11,7 @@ export default app => ({
       },
       renderThumbs: (rows, organized) => this.renderOrganizeThumbs(rows, organized),
     })
+    this.handleEvent('image_picker_selection_changed', this.grid.updateSelection)
 
     // A pick from the whole library: the server answers with the image made
     // for the field (the picked one, or its copy cut to the field's sizes),
@@ -48,6 +49,6 @@ export default app => ({
   },
 
   destroyed() {
-    this.unbindGrid()
+    this.grid.unbind()
   }
 })
