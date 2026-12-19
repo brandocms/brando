@@ -98,10 +98,24 @@ defmodule Brando.Authorization.Engine do
     if can?(actor, action, subject), do: :ok, else: {:error, :forbidden}
   end
 
+  @doc "Explains the validated catalog for a member in the snapshot's scope."
+  def explain_catalog(%Snapshot{} = snapshot) do
+    for permission <- Catalog.all(), snapshot.scope.kind in permission.scopes do
+      explanation = explain_permission(snapshot, permission, permission.action, permission.subject)
+      Map.put(permission, :explanation, explanation)
+    end
+  end
+
   def explain(%Snapshot{} = snapshot, action, subject) do
     permission =
       if own_profile?(snapshot, action, subject), do: Catalog.get(action, :profile), else: Catalog.get(action, subject)
 
+    explain_permission(snapshot, permission, action, subject)
+  end
+
+  def explain(actor, action, subject), do: actor |> snapshot() |> explain(action, subject)
+
+  defp explain_permission(snapshot, permission, action, subject) do
     reason = denial_reason(snapshot, permission, action, subject)
 
     %{
@@ -113,8 +127,6 @@ defmodule Brando.Authorization.Engine do
       scope: snapshot.scope
     }
   end
-
-  def explain(actor, action, subject), do: actor |> snapshot() |> explain(action, subject)
 
   defp denial_reason(snapshot, permission, action, subject) do
     cond do

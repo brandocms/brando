@@ -207,11 +207,7 @@ defmodule Brando.Authorization.Groups do
              )
            ) > 0 do
       snapshot = Engine.snapshot(%{scope | user_id: user_id})
-
-      {:ok,
-       Enum.map(Enum.filter(Catalog.all(), &(scope.kind in &1.scopes)), fn permission ->
-         Map.put(permission, :explanation, Engine.explain(snapshot, permission.action, permission.subject))
-       end)}
+      {:ok, Engine.explain_catalog(snapshot)}
     else
       _ -> {:error, :forbidden}
     end
