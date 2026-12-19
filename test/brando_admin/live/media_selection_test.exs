@@ -97,10 +97,18 @@ defmodule BrandoAdmin.MediaSelectionTest do
     {conn, _} = Users.log_in_as(c.conn, permissions: ["brando.#{c.library}.read"])
     {:ok, view, _} = live(conn, c.url)
 
+    select(view, c.asset)
+    refute has_element?(view, "button[phx-click=assets_cut_selected]")
+    refute has_element?(view, "button[phx-click=fetch_selected_metadata]")
+    refute has_element?(view, ".new-folder-trigger")
+    refute has_element?(view, "button[phx-click=sweep_open]")
+
     render_click(view, "assets_move_selected_to_folder", %{folder: "archive", ids: [c.asset.id]})
     refute FolderBrowser.find_folder_id("archive", c.root)
     render_click(view, "assets_cut_selected", %{ids: [c.asset.id]})
     render_click(view, "assets_go_root", %{})
+    refute has_element?(view, "button[phx-click=assets_paste_selected]")
+    refute has_element?(view, ~s(.folder-row[phx-hook="Brando.AssetFolderDrop"]))
     render_click(view, "assets_paste_selected", %{})
     assert Repo.reload!(c.asset).folder_id == c.asset.folder_id
     assert has_element?(view, ".clipboard-status")

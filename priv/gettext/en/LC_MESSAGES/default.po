@@ -306,7 +306,6 @@ msgstr ""
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/file_picker.ex
-#: lib/brando_admin/live/files/file_list_live.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -336,7 +335,6 @@ msgstr ""
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/image_picker.ex
-#: lib/brando_admin/live/images/image_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} image"
 msgid_plural "%{count} images"
@@ -750,7 +748,6 @@ msgstr[1] ""
 
 #: lib/brando_admin/components/assets/sort_by_use.ex
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} video"
 msgid_plural "%{count} videos"
@@ -2954,10 +2951,8 @@ msgstr ""
 msgid "All events"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/live/images/alt_text_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "All folders"
 msgstr ""
@@ -4399,7 +4394,7 @@ msgstr ""
 msgid "Browse the library"
 msgstr ""
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-format, elixir-autogen
 msgid "Browse this location"
 msgstr ""
@@ -5189,8 +5184,7 @@ msgstr ""
 msgid "Choose a file with the .json extension."
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Choose a folder or adjust your search."
 msgstr ""
@@ -5396,12 +5390,10 @@ msgstr ""
 msgid "Claude, ChatGPT and other MCP clients read content and propose changes, as the person who connected them."
 msgstr ""
 
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/components/form/input.ex
 #: lib/brando_admin/components/image_picker.ex
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Clear"
 msgstr ""
@@ -7037,16 +7029,12 @@ msgstr ""
 msgid "Cut %{count} videos"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Cut queue"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Cut selected"
 msgstr ""
@@ -12125,7 +12113,7 @@ msgstr ""
 msgid "Library override updated."
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Library root"
@@ -16273,9 +16261,7 @@ msgstr ""
 msgid "Password set by an administrator"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/components/assets/library.ex
 #, elixir-autogen, elixir-format
 msgid "Paste"
 msgstr ""
@@ -19130,9 +19116,9 @@ msgstr ""
 msgid "Root"
 msgstr ""
 
+#: lib/brando_admin/components/assets/library.ex
 #: lib/brando_admin/components/file_picker.ex
 #: lib/brando_admin/live/images/alt_text_live.ex
-#: lib/brando_admin/live/images/image_list_live.ex
 #, elixir-format, elixir-autogen
 msgid "Root folder"
 msgstr ""

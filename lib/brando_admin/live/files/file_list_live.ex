@@ -6,8 +6,7 @@ defmodule BrandoAdmin.Files.FileListLive do
   alias Brando.Files
   alias Brando.Files.Replacement
   alias Brando.Uploads.AssetIntent
-  alias BrandoAdmin.Components.Assets.FileBrowser
-  alias BrandoAdmin.Components.Assets.SortByUse
+  alias BrandoAdmin.Components.Assets.Library
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Workspace
   alias BrandoAdmin.Images.FolderBrowser
@@ -198,122 +197,47 @@ defmodule BrandoAdmin.Files.FileListLive do
         </:footer>
       </Content.modal>
 
-      <.live_component
-        module={FileBrowser}
-        id="assets-file-browser"
-        mode={:inline}
+      <Library.listing
+        asset_type={:file}
+        schema={@schema}
+        current_user={@current_user}
+        uri={@uri}
+        params={@params}
         root_name={gettext("Files")}
+        empty_title={gettext("No files in this view")}
         upload_root={@upload_root}
+        root_folder_ids={@root_folder_ids}
         current_folder={@current_folder}
         breadcrumbs={@breadcrumbs}
         recent_folders={@recent_folders}
         child_folders={@child_folders}
         show_new_folder_form={@show_new_folder_form}
         new_folder={@new_folder}
-        go_root_event="assets_go_root"
-        go_folder_event="assets_go_folder"
-        go_parent_event="assets_go_parent"
-        go_recent_event="assets_go_recent"
-        enable_folder_drop={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        allow_new_folder={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        folder_drop_event="assets_move_selected_to_folder"
-        show_new_folder_event="assets_show_new_folder_form"
-        cancel_new_folder_event="assets_cancel_new_folder_form"
-        create_folder_event="assets_create_folder"
-        main_id="assets-file-browser-main"
+        all_folders?={@all_folders?}
+        visible_count={@visible_file_count}
+        clipboard_ids={@clipboard_ids}
+        sweep={@sweep}
+        sweep_result={@sweep_result}
+        unused_count={@unused_count}
+        deleting_unused?={@deleting_unused?}
       >
-        <:main_header>
-          <div class="image-picker-main-header">
-            <h3>
-              {cond do
-                @all_folders? -> gettext("All folders")
-                @current_folder == "" -> gettext("Library root")
-                true -> Path.basename(@current_folder)
-              end}
-            </h3>
-            <div class="image-picker-main-actions">
-              <span>
-                {ngettext("%{count} file", "%{count} files", @visible_file_count, count: @visible_file_count)}
-              </span>
-              <span :if={@clipboard_ids != []} class="clipboard-status">
-                {gettext("Cut queue")}: {length(@clipboard_ids)}
-              </span>
-              <div
-                id="library-file-upload"
-                phx-hook="Brando.UploadTrigger"
-                data-kind="asset_library"
-                data-component-id="assets-file-browser"
-                data-asset-type="file"
-                data-deliver-topic={@deliver_topic}
-                data-config-target={@current_folder_config_target || "default"}
-                data-folder={@current_folder_abs}
-                data-folder-id={@current_folder_id}
-                data-click-mode="trigger"
-                class="library-upload-trigger"
-              >
-                <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{gettext("Upload")}</button>
-                <input type="file" class="file-input" multiple aria-label={gettext("Upload files")} />
-              </div>
-              <SortByUse.sort_button
-                :if={
-                  @visible_file_count > 0 and AssetListHelpers.folder_listed?(@params, @current_folder) and
-                    !AssetListHelpers.unused_filter?(@params) and
-                    !AssetListHelpers.search_active?(@params, @schema) and
-                    BrandoAdmin.Authorization.allowed?(:update, @schema)
-                }
-                asset_type={:file}
-              />
-              <SortByUse.delete_unused_button
-                :if={
-                  AssetListHelpers.unused_filter?(@params) and @unused_count > 0 and
-                    BrandoAdmin.Authorization.allowed?(:delete, @schema)
-                }
-                asset_type={:file}
-                count={@unused_count}
-                busy={@deleting_unused?}
-              />
-              <button
-                :if={@clipboard_ids != [] and BrandoAdmin.Authorization.allowed?(:update, @schema)}
-                type="button"
-                class="folder-action"
-                phx-click="assets_paste_selected"
-              >
-                {gettext("Paste")}
-              </button>
-              <button
-                :if={@clipboard_ids != []}
-                type="button"
-                class="folder-action"
-                phx-click="assets_clear_clipboard"
-              >
-                {gettext("Clear")}
-              </button>
-            </div>
-          </div>
-        </:main_header>
-
-        <SortByUse.result :if={@sweep_result} asset_type={:file} result={@sweep_result} />
-        <SortByUse.modal :if={@sweep} sweep={@sweep} />
-
-        <.live_component
-          module={Content.List}
-          id={"content_listing_#{@schema}_default"}
-          schema={@schema}
-          current_user={@current_user}
-          uri={@uri}
-          params={AssetListHelpers.list_params(@params, @root_folder_ids)}
-          listing={:default}
-          saved_views={false}
-          hidden_filters={[:folder_id, :folder_path]}
-          empty_title={gettext("No files in this view")}
-          empty_description={gettext("Choose a folder or adjust your search.")}
-          extra_selection_actions={
-            if BrandoAdmin.Authorization.allowed?(:update, @schema),
-              do: [%{event: "assets_cut_selected", label: gettext("Cut selected")}],
-              else: []
-          }
-        />
-      </.live_component>
+        <div
+          id="library-file-upload"
+          phx-hook="Brando.UploadTrigger"
+          data-kind="asset_library"
+          data-component-id="assets-file-browser"
+          data-asset-type="file"
+          data-deliver-topic={@deliver_topic}
+          data-config-target={@current_folder_config_target || "default"}
+          data-folder={@current_folder_abs}
+          data-folder-id={@current_folder_id}
+          data-click-mode="trigger"
+          class="library-upload-trigger"
+        >
+          <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{gettext("Upload")}</button>
+          <input type="file" class="file-input" multiple aria-label={gettext("Upload files")} />
+        </div>
+      </Library.listing>
     </div>
     """
   end
