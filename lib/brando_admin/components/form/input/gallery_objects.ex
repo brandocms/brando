@@ -69,6 +69,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
   end
 
   def render(assigns) do
+    assigns = assign(assigns, :media_index, Thumb.index(assigns.gallery_objects))
+
     ~H"""
     <fieldset>
       <Primitives.field_base field={@field} label={@label} instructions={@instructions} class="subform">
@@ -131,7 +133,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
                   data-id={Thumb.media_id(gallery_object)}
                 >
                   <Thumb.thumb
-                    gallery_objects={@gallery_objects}
+                    media_index={@media_index}
                     gallery_object_field={gallery_object}
                     form_name={@field.form.name}
                   />

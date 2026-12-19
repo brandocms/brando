@@ -1,13 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
   @moduledoc """
-  The grid thumbnail for one gallery object, with its remove button.
-
-  Rendered by both gallery editors. The markup was byte-identical in each; only
-  the lookup differed, and the difference was a bug — `Input.GalleryObjects`
-  matched on truthiness, so an empty-string `image_id` compared equal to a nil
-  one (`to_string(nil) == to_string("")`) and could render a *different*
-  object's thumbnail. `Input.Gallery`'s guard is the correct one and is what
-  this uses.
+  The gallery editor's thumbnail and the media lookup shared by both gallery editors.
   """
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
@@ -17,7 +10,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
   alias Brando.Utils
   alias Phoenix.LiveView.JS
 
-  attr :gallery_objects, :list, required: true
+  attr :media_index, :map, required: true
   attr :gallery_object_field, :any, required: true
   attr :form_name, :string, required: true
 
@@ -26,7 +19,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
     doc: "A server event that removes the object. Without it the button submits the gallery's drop param."
 
   def thumb(assigns) do
-    object = find(assigns)
+    object = find(assigns.media_index, assigns.gallery_object_field)
     thumb_url = if object && loaded_assoc?(object, :video), do: Brando.Videos.Helpers.thumbnail_url(object.video)
     assigns = assign(assigns, gallery_object: object, thumb_url: thumb_url)
 
@@ -74,18 +67,29 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
   end
 
   @doc """
-  Match a rendered form row back to the loaded object behind it.
-
-  The form carries ids as strings; the object list holds them as integers, and
-  a row for a not-yet-picked object carries `""` — which must not match a nil.
+  Index loaded media once per gallery. Keep the first match in list order,
+  including when a row carries both ids. The form can carry ids as strings.
   """
-  def find(%{gallery_objects: gallery_objects, gallery_object_field: field}) do
-    image_id = field[:image_id].value
-    video_id = field[:video_id].value
+  def index(objects) do
+    for {object, position} <- Enum.with_index(objects),
+        key <- [:image_id, :video_id],
+        id = Map.get(object, key),
+        id != "",
+        reduce: %{} do
+      index -> Map.put_new(index, {key, to_string(id)}, {position, object})
+    end
+  end
 
-    Enum.find(gallery_objects, fn object ->
-      same?(image_id, Map.get(object, :image_id)) or same?(video_id, Map.get(object, :video_id))
-    end)
+  def find(index, field) do
+    matches =
+      for key <- [:image_id, :video_id],
+          match = index[{key, to_string(field[key].value)}],
+          do: match
+
+    case Enum.min(matches, fn -> nil end) do
+      nil -> nil
+      {_position, object} -> object
+    end
   end
 
   def media_id(field) do
@@ -94,8 +98,4 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
       value -> value
     end
   end
-
-  defp same?(value, _other) when value in [nil, ""], do: false
-  defp same?(_value, nil), do: false
-  defp same?(value, other), do: to_string(value) == to_string(other)
 end

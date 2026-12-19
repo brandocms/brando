@@ -13,9 +13,11 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery
   alias BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig
+  alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
   alias Ecto.Changeset
   alias Phoenix.Component
+  alias Phoenix.LiveView.Diff
 
   @myself %Phoenix.LiveComponent.CID{cid: 1}
 
@@ -125,18 +127,93 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
   end
 
   describe "gallery field" do
+    test "opening a caption patches only its own tile and skips the other row's inputs", ctx do
+      field = gallery_socket(ctx).assigns.field
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: @myself}}
+      {:ok, socket} = Gallery.update(%{id: "photos", field: field, opts: []}, socket)
+
+      {full, prints, components} =
+        Diff.render(socket, Gallery.render(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
+
+      socket = %{socket | assigns: %{socket.assigns | __changed__: %{}}}
+      {:noreply, socket} = Gallery.handle_event("open_text_editor", %{"index" => 0, "kind" => "caption"}, socket)
+      {patch, _, _} = Diff.render(socket, Gallery.render(socket.assigns), prints, components)
+      full = Jason.encode!(full)
+      patch = Jason.encode!(patch)
+
+      assert patch =~ "photos-tile-0-caption-editor"
+
+      for marker <- ["photos-tile-1", "[gallery_objects][1][video_id]"] do
+        assert full =~ marker
+        refute patch =~ marker
+      end
+    end
+
+    test "media lookup matches the first object by kind and id, ignoring blanks", ctx do
+      image = %GalleryObject{image_id: ctx.image.id, image: ctx.image}
+      video = %GalleryObject{video_id: ctx.image.id}
+      copy = %{image | config: %{"alt" => "Another placement"}}
+      index = Thumb.index([video, image, copy])
+      id = to_string(ctx.image.id)
+      row = fn image, video -> to_form(%{"image_id" => image, "video_id" => video}, as: "row") end
+
+      assert Thumb.find(index, row.(id, "")) == image
+      assert Thumb.find(index, row.("", id)) == video
+      assert Thumb.find(index, row.(id, id)) == video
+      assert Thumb.find(index, row.("", nil)) == nil
+      assert Thumb.find(index, row.("pending", "")) == nil
+    end
+
+    test "nested rows keep their form positions and persistent ids while media arrives out of order", ctx do
+      [image, video] = gallery_socket(ctx).assigns.gallery_objects
+
+      rows = [
+        Changeset.cast(%{video | id: 42}, %{"_persistent_id" => "7"}, []),
+        Changeset.change(%GalleryObject{}),
+        Changeset.cast(image, %{"_persistent_id" => "3"}, [])
+      ]
+
+      gallery = Changeset.put_assoc(Changeset.change(%GallerySchema{}), :gallery_objects, rows)
+
+      form =
+        %ProjectUpdate1{}
+        |> Changeset.change()
+        |> Changeset.put_assoc(:photos, gallery)
+        |> to_form(as: "page[items][2]", id: "page_items_8")
+
+      {:ok, socket} =
+        Gallery.update(%{id: "photos", field: form[:photos], opts: [layout: :list]}, %Phoenix.LiveView.Socket{})
+
+      assigns = Map.merge(socket.assigns, %{myself: @myself, gallery_objects: [image, video]})
+      doc = render_component(&Gallery.render/1, assigns) |> Floki.parse_fragment!()
+
+      [first, pending, last] = Floki.find(doc, "figure.gallery-object")
+      assert Floki.attribute(first, "data-id") == [to_string(ctx.video.id)]
+      assert Floki.text(first) =~ ctx.video.title
+      assert Floki.find(pending, ".gallery-object-list-row") == []
+      assert Floki.attribute(last, "data-index") == ["2"]
+      assert Floki.attribute(last, "ul", "id") == ["page_items_8_photos_0_gallery_objects_3-menu"]
+
+      prefix = "page[items][2][photos]"
+      assert Floki.attribute(doc, "figure input[name='#{prefix}[sort_gallery_object_ids][]']", "value") == ~w(0 1 2)
+      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][_persistent_id]']", "value") == ["7"]
+      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][id]']", "value") == ["42"]
+      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][config][autoplay]']", "value") == ["true"]
+
+      assert Floki.attribute(doc, "#page_items_8_photos_0_gallery_objects_3_image_id", "name") ==
+               ["#{prefix}[gallery_objects][2][image_id]"]
+    end
+
     test "the grid renders the tile and the open popover for its object", ctx do
       object = %GalleryObject{image_id: ctx.image.id, image: ctx.image, config: %{"title" => "<p>Placed</p>"}}
-      field = %{to_form(Changeset.change(object), as: "project[photos][gallery_objects][0]") | index: 0}
 
       html =
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
-          gallery_objects: [object],
-          gallery_object_field: field,
-          parent_form_name: "project[photos]",
+          gallery_object: object,
+          index: 0,
           preview_layout: :grid,
-          text_editor: %{index: 0, kind: :caption},
+          editing: :caption,
           myself: @myself
         })
 
@@ -155,15 +232,13 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
         config: %{"title" => "<p><strong>Placed</strong> caption</p>", "alt" => "Placed alt"}
       }
 
-      field = %{to_form(Changeset.change(object), as: "project[photos][gallery_objects][0]") | index: 0}
-
       html =
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
-          gallery_objects: [object],
-          gallery_object_field: field,
-          parent_form_name: "project[photos]",
+          gallery_object: object,
+          index: 0,
           preview_layout: :list,
+          row_id: "project_photos_0_gallery_objects_0",
           myself: @myself
         })
 
