@@ -1,0 +1,1 @@
+- A video added by URL no longer shows its URL's file name (`file.mp4%20%281080p%29` for a Vimeo file link) as the caption under it.

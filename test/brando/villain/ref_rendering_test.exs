@@ -356,6 +356,22 @@ defmodule Brando.Villain.RefRenderingTest do
       refute parsed =~ "iframe"
     end
 
+    # Adding a video by URL titles it with the URL's file name, which is no
+    # caption: a Vimeo file link rendered `file.mp4%20%281080p%29` under it.
+    test "a video ref leaves out a title that is only its URL's file name", %{user: user} do
+      url =
+        "https://player.vimeo.com/progressive_redirect/playback/1/rendition/1080p/file.mp4%20%281080p%29.mp4?loc=external"
+
+      placeholder = Factory.insert(:external_file_video, creator: user, source_url: url, title: "file.mp4%20%281080p%29")
+      titled = Factory.insert(:external_file_video, creator: user, source_url: url, title: "The harbour")
+
+      refute render_library_video_ref(user, placeholder) =~ "figcaption"
+      assert render_library_video_ref(user, titled) =~ "<figcaption>The harbour</figcaption>"
+
+      assert render_library_video_ref(user, placeholder, "<p>Written caption</p>") =~
+               "<figcaption><p>Written caption</p></figcaption>"
+    end
+
     test "renders file refs with usage overrides", %{user: user} do
       {:ok, file} =
         Brando.Files.create_file(
@@ -1557,5 +1573,39 @@ defmodule Brando.Villain.RefRenderingTest do
 
       assert html =~ "background-color: #11223340"
     end
+  end
+
+  defp render_library_video_ref(user, video, title \\ nil) do
+    {:ok, module} =
+      :module
+      |> Factory.params_for(%{
+        code: "{% ref refs.v %}",
+        refs: [%{name: "v", video_id: video.id, uid: Utils.generate_uid(), data: %{type: "video", data: %{}}}]
+      })
+      |> Content.create_module(user)
+
+    block = %{
+      block: %{
+        type: :module,
+        module_id: module.id,
+        refs: [
+          %{
+            name: "v",
+            description: nil,
+            video_id: video.id,
+            video: video,
+            uid: Utils.generate_uid(),
+            data: %Brando.Villain.Blocks.VideoBlock{
+              type: "video",
+              data: %Brando.Villain.Blocks.VideoBlock.Data{title: title}
+            }
+          }
+        ],
+        uid: Utils.generate_uid(),
+        vars: []
+      }
+    }
+
+    Brando.Villain.parse([block], %Brando.Pages.Page{})
   end
 end
