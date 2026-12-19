@@ -4,8 +4,12 @@ defmodule Brando.Cache.GlobalsTest do
   use Brando.ConnCase
   use BrandoIntegration.TestCase
 
+  alias Brando.Cache.Globals
+  alias Brando.Content.Var
   alias Brando.Factory
+  alias Brando.Repo
   alias Brando.Sites
+  alias Brando.Villain.Filters
 
   setup do
     preserve_cache(:globals)
@@ -35,6 +39,95 @@ defmodule Brando.Cache.GlobalsTest do
 
     assert get_in(global_map, [Access.key("system"), Access.key("key-1"), Access.key(:key)]) ===
              "key-1"
+  end
+
+  test "batches each association across sets and languages", %{user: user} do
+    en = mixed_set(:en, user)
+    {_, queries} = load_with_query_count()
+    no = mixed_set(:no, user)
+    {globals, both_queries} = load_with_query_count()
+
+    assert queries > 0
+    assert both_queries == queries
+
+    for {language, expected} <- [{"en", en}, {"no", no}] do
+      vars = globals[language]["footer"]
+      assert vars["logo"].image.id == expected.image.id
+      assert vars["signup"].form.id == expected.form.id
+      assert vars["contact"].identifier.id == expected.identifier.id
+      assert Filters.link_text(vars["contact"]) == "Write to us"
+      assert vars["url"].identifier == vars["contact"].identifier
+      assert Filters.link_url(vars["url"]) == "/elsewhere"
+      assert vars["clip"].video.thumbnail.id == expected.image.id
+      assert vars["clip"].video.file.id == expected.file.id
+      assert [first, second] = vars["media"].gallery.gallery_objects
+      assert first.image.id == expected.image.id
+      assert second.video == vars["clip"].video
+      refute Ecto.assoc_loaded?(vars["contact"].image)
+      refute Ecto.assoc_loaded?(vars["logo"].identifier)
+    end
+  end
+
+  defp mixed_set(language, user) do
+    image = Factory.insert(:image)
+    file = Repo.insert!(%Brando.Files.File{filename: "clip.mp4", filesize: 1, config_target: "default"})
+    video = Factory.insert(:upload_video, thumbnail_id: image.id, file_id: file.id)
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, video_id: video.id, sequence: 2)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: image.id, sequence: 1)
+    form = Repo.insert!(%Brando.Forms.Form{key: "signup", title: "Signup", language: language, creator_id: user.id})
+    page = Factory.insert(:page, uri: "contact", language: language, creator: user)
+    {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
+
+    vars = [
+      %Var{key: "logo", type: :image, image_id: image.id},
+      %Var{key: "clip", type: :video, video_id: video.id},
+      %Var{key: "media", type: :gallery, gallery_id: gallery.id},
+      %Var{key: "signup", type: :form, form_id: form.id},
+      %Var{key: "contact", type: :link, link_type: :identifier, identifier_id: identifier.id, link_text: "Write to us"},
+      %Var{key: "url", type: :link, link_type: :url, identifier_id: identifier.id, value: "/elsewhere"}
+    ]
+
+    Factory.insert(:global_set, key: "footer", language: language, creator: user, vars: vars)
+    %{image: image, file: file, form: form, identifier: identifier}
+  end
+
+  defp load_with_query_count do
+    id = make_ref()
+    counter = :counters.new(1, [])
+    event = Repo.repo().config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(id, event, &__MODULE__.count_query/4, {self(), counter})
+
+    try do
+      [globals: globals] = Globals.load()
+      {globals, :counters.get(counter, 1)}
+    after
+      :telemetry.detach(id)
+    end
+  end
+
+  def count_query(_event, _measurements, _metadata, {test, counter}) do
+    # Ecto can run sibling preloads in Tasks.
+    if self() == test or test in Process.get(:"$callers", []), do: :counters.add(counter, 1, 1)
+  end
+
+  test "keeps empty sets and resolves duplicate keys in the set's original order", %{user: user} do
+    image = Factory.insert(:image)
+    Factory.insert(:global_set, key: "empty", creator: user, vars: [])
+
+    vars = [
+      %Var{key: "logo", type: :image, sequence: 2, image_id: image.id},
+      %Var{key: "logo", type: :text, sequence: 1, value: "First"},
+      %Var{key: "title", type: :text, value: "Title", image_id: image.id},
+      %Var{key: "missing", type: :link, link_type: :identifier}
+    ]
+
+    Factory.insert(:global_set, key: "footer", creator: user, vars: vars)
+    [globals: %{"en" => %{"empty" => [], "footer" => footer}}] = Globals.load()
+    assert footer["logo"].image.id == image.id
+    assert %Var{value: "Title"} = footer["title"]
+    refute Ecto.assoc_loaded?(footer["title"].image)
+    assert footer["missing"].identifier == nil
   end
 
   describe "link globals" do
