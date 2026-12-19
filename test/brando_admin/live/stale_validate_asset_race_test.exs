@@ -245,9 +245,9 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
       html =
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
-          gallery_objects: [object],
-          gallery_object_field: gallery_object_field(object),
-          parent_form_name: "project[photos]",
+          gallery_object: object,
+          index: 0,
+          editing: nil,
           preview_layout: :grid,
           myself: %Phoenix.LiveComponent.CID{cid: 1}
         })
@@ -262,7 +262,7 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
       # removes through the drop param.
       html =
         render_component(&Gallery.Thumb.thumb/1, %{
-          gallery_objects: [object],
+          media_index: Gallery.Thumb.index([object]),
           gallery_object_field: gallery_object_field(object),
           form_name: "gallery[gallery_objects][0]"
         })

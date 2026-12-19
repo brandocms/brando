@@ -197,7 +197,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :sheet_counts, sheet_counts(assigns.gallery_objects))
+    assigns =
+      assigns
+      |> assign(:sheet_counts, sheet_counts(assigns.gallery_objects))
+      |> assign(:media_index, Thumb.index(assigns.gallery_objects))
 
     ~H"""
     <div>
@@ -285,32 +288,23 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 <.inputs_for :let={gallery_form} field={@field}>
                   <Input.input type={:hidden} field={gallery_form[:config_target]} />
 
-                  <.inputs_for :let={gallery_object} field={gallery_form[:gallery_objects]}>
-                    <figure
-                      class="gallery-object sort-handle draggable"
-                      data-id={Thumb.media_id(gallery_object)}
-                      data-index={gallery_object.index}
-                    >
-                      <.gallery_object
-                        id={@id}
-                        gallery_objects={@gallery_objects}
-                        gallery_object_field={gallery_object}
-                        parent_form_name={gallery_form.name}
-                        preview_layout={@preview_layout}
-                        text_editor={@text_editor}
-                        myself={@myself}
-                      />
-
-                      <input
-                        type="hidden"
-                        name={"#{gallery_form.name}[sort_gallery_object_ids][]"}
-                        value={gallery_object.index}
-                      />
-                    </figure>
-                    <Input.input type={:hidden} field={gallery_object[:image_id]} />
-                    <Input.input type={:hidden} field={gallery_object[:video_id]} />
-                    <Input.input type={:hidden} field={gallery_object[:gallery_id]} />
-                    <.config_hidden_fields field={gallery_object[:config]} />
+                  <.inputs_for :let={row} field={gallery_form[:gallery_objects]}>
+                    <.gallery_row
+                      form={row}
+                      preview={
+                        %{
+                          id: @id,
+                          myself: @myself,
+                          preview_layout: @preview_layout,
+                          gallery_object: Thumb.find(@media_index, row),
+                          media_id: Thumb.media_id(row),
+                          parent_name: gallery_form.name,
+                          index: row.index,
+                          row_id: row.id,
+                          editing: editing(@text_editor, row.index)
+                        }
+                      }
+                    />
                   </.inputs_for>
                 </.inputs_for>
               </div>
@@ -387,30 +381,47 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     """
   end
 
-  attr :field, :any, required: true
+  defp editing(%{index: index, kind: kind}, index), do: kind
+  defp editing(_editor, _index), do: nil
 
-  defp config_hidden_fields(assigns) do
-    config = assigns.field.value || %{}
-    assigns = assign(assigns, :config, config)
-
+  # Keep inputs_for in charge of row order, persistent ids and hidden keys.
+  # Its :let variables are untracked, so bind the one preview and the hidden
+  # inputs in comprehensions that LiveView can compare across patches.
+  defp gallery_row(assigns) do
     ~H"""
-    <%= for {key, value} <- @config do %>
-      <input type="hidden" name={"#{@field.name}[#{key}]"} value={to_string(value)} />
-    <% end %>
+    <figure
+      :for={preview <- [@preview]}
+      class="gallery-object sort-handle draggable"
+      data-id={preview.media_id}
+      data-index={preview.index}
+    >
+      <.gallery_object :if={preview.gallery_object} {preview} />
+      <input type="hidden" name={"#{preview.parent_name}[sort_gallery_object_ids][]"} value={preview.index} />
+    </figure>
+    <input :for={{id, name, value} <- hidden_fields(@form)} type="hidden" name={name} id={id} value={value} />
     """
   end
 
-  def gallery_object(%{preview_layout: :list} = assigns) do
-    gallery_object = Thumb.find(assigns)
+  # A validation changes the form's action even when these values stay put.
+  defp hidden_fields(form) do
+    ids =
+      for key <- [:image_id, :video_id, :gallery_id] do
+        field = form[key]
+        {field.id, field.name, field.value}
+      end
 
+    config = form[:config]
+    ids ++ for {key, value} <- config.value || %{}, do: {nil, "#{config.name}[#{key}]", to_string(value)}
+  end
+
+  def gallery_object(%{preview_layout: :list} = assigns) do
     assigns =
       assigns
-      |> assign(:gallery_object, gallery_object)
-      |> assign_list_object_data(gallery_object)
-      |> assign(:menu_id, "#{assigns.gallery_object_field.id}-menu")
+      |> assign_list_object_data(assigns.gallery_object)
+      |> assign(:menu_id, "#{assigns.row_id}-menu")
 
     ~H"""
-    <div :if={@gallery_object} class="gallery-object-list-row">
+    <div class="gallery-object-list-row">
       <div class="gallery-object-list-thumb">
         <%= if @thumb_url do %>
           <img src={@thumb_url} />
@@ -475,7 +486,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 phx-click={
                   JS.push("open_config_modal",
                     target: @myself,
-                    value: %{index: @gallery_object_field.index}
+                    value: %{index: @index}
                   )
                   |> hide_dropdown("##{@menu_id}")
                   |> show_modal("##{@id}-object-config-modal")
@@ -504,27 +515,14 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   # Grid layout — the contact sheet shared with the gallery block (`Gallery.Tile`).
   def gallery_object(assigns) do
-    gallery_object = Thumb.find(assigns)
-    index = assigns.gallery_object_field.index
-
-    editing =
-      case assigns[:text_editor] do
-        %{index: ^index, kind: kind} -> kind
-        _ -> nil
-      end
-
     assigns =
       assigns
-      |> assign(:gallery_object, gallery_object)
-      |> assign(:index, index)
-      |> assign(:editing, editing)
-      |> assign(:tile_id, "#{assigns.id}-tile-#{index}")
-      |> assign(:remove, gallery_object && remove_object(gallery_object, assigns.myself))
-      |> assign(:tile, gallery_object && tile_data(gallery_object))
+      |> assign(:tile_id, "#{assigns.id}-tile-#{assigns.index}")
+      |> assign(:remove, remove_object(assigns.gallery_object, assigns.myself))
+      |> assign(:tile, tile_data(assigns.gallery_object))
 
     ~H"""
     <Tile.tile
-      :if={@tile}
       id={@tile_id}
       number={@index + 1}
       media_type={@tile.media_type}
@@ -685,8 +683,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
     JS.push("remove_object", target: myself, value: %{type: type, id: id})
   end
-
-  defp assign_list_object_data(assigns, nil), do: assigns
 
   defp assign_list_object_data(assigns, obj) when is_map_key(obj, :image_id) and not is_nil(obj.image_id) do
     if loaded_assoc?(obj, :image) do

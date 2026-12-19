@@ -1,0 +1,1 @@
+- Editing captions and alt text in a gallery field sends smaller updates, especially in large galleries.
