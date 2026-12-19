@@ -1,0 +1,1 @@
+- Moving a top-level block up or down is faster on long pages and preserves another editor’s text selection in browsers that support `moveBefore`.

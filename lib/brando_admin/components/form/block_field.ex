@@ -4041,6 +4041,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         <div
           id={"block-field-#{@block_field}"}
           phx-hook="Brando.SortableBlocks"
+          data-root-order={:erlang.phash2(@root_order)}
           data-sortable-id="sortable-blocks"
           data-sortable-handle=".sort-handle"
           data-sortable-selector=".block"

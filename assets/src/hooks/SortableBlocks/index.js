@@ -57,6 +57,14 @@ export default app => ({
     })
   },
 
+  beforeUpdate(toEl) {
+    // Only the root list carries this hint. A collision just leaves the
+    // move to LiveView, as do ongoing drags and browsers without moveBefore.
+    const order = this.el.dataset.rootOrder
+    if (!order || order === toEl.dataset.rootOrder || Sortable.dragged || !this.el.moveBefore) return
+    swapAdjacentRoots(this.el, toEl)
+  },
+
   destroyed() {
     this.el.removeEventListener('focusout', this.onFocusOut)
     destroySortable(this.sortable)
@@ -68,6 +76,31 @@ export default app => ({
     return [...document.querySelectorAll(`[data-blocks-wrapper-type="${group}"]`)].filter(list => list !== this.el)
   }
 })
+
+// On a swap morphdom can reinsert every block that follows, taking focus
+// out of an editor further down. Match just one transposition of unique
+// root ids, then let LiveView patch the blocks in place as usual.
+function swapAdjacentRoots(list, incoming) {
+  if (list.childElementCount !== incoming.childElementCount) return
+  const blocks = [...list.children]
+  const rootId = el => el.classList.contains('entry-block') && el.id
+  const ids = blocks.map(rootId)
+  const next = [...incoming.children].map(rootId)
+  const i = ids.findIndex((id, index) => id !== next[index])
+  if (i < 0 || ids[i + 1] !== next[i] || ids[i] !== next[i + 1]) return
+  if (!ids.every(Boolean) || new Set(ids).size !== ids.length) return
+  if (ids.some((id, index) => index > i + 1 && id !== next[index])) return
+
+  // Even moveBefore can collapse a contenteditable selection. Move the
+  // other block, putting the whitespace and HEEx comments back between them.
+  const first = blocks[i]
+  const second = blocks[i + 1]
+  const gap = []
+  for (let node = first.nextSibling; node !== second; node = node.nextSibling) gap.push(node)
+  if (first.contains(document.activeElement)) list.moveBefore(second, first)
+  else list.moveBefore(first, second.nextSibling)
+  first.before(...gap)
+}
 
 // The element under the pointer where a drag ended. Sortable's clone that
 // follows the pointer takes no pointer events, so it is not this.
