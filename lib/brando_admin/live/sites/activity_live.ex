@@ -30,13 +30,13 @@ defmodule BrandoAdmin.Sites.ActivityLive do
 
   def mount(_params, %{"user_token" => token}, socket) do
     if connected?(socket) do
-      socket = assign_current_user(socket, token)
+      socket = BrandoAdmin.Hooks.assign_current_user(socket, token)
 
       if allowed?(socket.assigns.current_user) do
         {:ok,
          socket
          |> assign(:socket_connected, true)
-         |> set_admin_locale()
+         |> BrandoAdmin.Hooks.set_admin_locale()
          |> assign(:limit, @page_size)
          |> assign(:comparison, nil)
          |> assign(:viewer, Events.viewer(socket.assigns.current_user))
@@ -71,14 +71,6 @@ defmodule BrandoAdmin.Sites.ActivityLive do
   end
 
   defp close_unreadable_comparison(socket), do: socket
-
-  defp assign_current_user(socket, token),
-    do: assign_new(socket, :current_user, fn -> Brando.Users.get_user_by_session_token(token) end)
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language |> to_string() |> Gettext.put_locale()
-    socket
-  end
 
   # Without group authorization, the log is for administrators; with it, the
   # `brando.activity.read` permission decides (`__authorization__/0`).

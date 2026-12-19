@@ -35,9 +35,9 @@ defmodule BrandoAdmin.Sites.UtilsLive do
       {:ok,
        socket
        |> assign(:socket_connected, true)
-       |> assign_current_user(token)
+       |> BrandoAdmin.Hooks.assign_current_user(token)
        |> assign_sitemap()
-       |> set_admin_locale()
+       |> BrandoAdmin.Hooks.set_admin_locale()
        |> assign_info()
        |> assign(:loose_blocks, Brando.Content.BlockAudit.count_loose())
        |> assign(:caches_cleared, nil)
@@ -995,18 +995,4 @@ defmodule BrandoAdmin.Sites.UtilsLive do
   defp scope_label(%{kind: :standalone}, _), do: gettext("This workspace")
   defp scope_label(_, %{name: name}), do: name
   defp scope_label(_, _), do: gettext("Selected site")
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
-  end
-
-  defp assign_current_user(socket, token) do
-    assign_new(socket, :current_user, fn ->
-      Brando.Users.get_user_by_session_token(token)
-    end)
-  end
 end

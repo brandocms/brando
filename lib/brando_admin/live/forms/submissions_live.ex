@@ -23,7 +23,7 @@ defmodule BrandoAdmin.Forms.SubmissionsLive do
        socket
        |> assign(:socket_connected, true)
        |> BrandoAdmin.Hooks.assign_current_user(token)
-       |> set_admin_locale()
+       |> BrandoAdmin.Hooks.set_admin_locale()
        |> assign(:key, key)
        |> assign(:language, nil)
        |> assign(:selected, nil)
@@ -277,11 +277,6 @@ defmodule BrandoAdmin.Forms.SubmissionsLive do
   defp truncate(nil), do: "—"
   defp truncate(text) when byte_size(text) > 60, do: String.slice(text, 0, 60) <> "…"
   defp truncate(text), do: text
-
-  defp set_admin_locale(%{assigns: %{current_user: user}} = socket) do
-    Gettext.put_locale(to_string(user.language))
-    socket
-  end
 
   defp received(submission), do: time(submission.inserted_at)
 

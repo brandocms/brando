@@ -14,7 +14,7 @@ defmodule BrandoAdmin.Forms.InboxLive do
        socket
        |> assign(:socket_connected, true)
        |> BrandoAdmin.Hooks.assign_current_user(token)
-       |> set_admin_locale()
+       |> BrandoAdmin.Hooks.set_admin_locale()
        |> assign(:page_title, gettext("Forms"))
        |> assign(:can_configure, BrandoAdmin.Authorization.allowed?(:update, Brando.Forms.Form))
        |> assign(:forms, Forms.list_submission_summaries())}
@@ -75,9 +75,4 @@ defmodule BrandoAdmin.Forms.InboxLive do
 
   defp latest(nil), do: "—"
   defp latest(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M")
-
-  defp set_admin_locale(%{assigns: %{current_user: user}} = socket) do
-    Gettext.put_locale(to_string(user.language))
-    socket
-  end
 end

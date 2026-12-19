@@ -23,7 +23,7 @@ defmodule BrandoAdmin.Sites.AssetLive do
          socket
          |> assign(:socket_connected, true)
          |> assign(:scope_site, scope_site(socket))
-         |> set_admin_locale()
+         |> BrandoAdmin.Hooks.set_admin_locale()
          |> refresh()}
 
       true ->
@@ -414,14 +414,6 @@ defmodule BrandoAdmin.Sites.AssetLive do
 
   defp scope_site(socket) do
     if Tenant.mode() == :multi, do: socket.assigns[:current_site], else: nil
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
   end
 
   defp scope_name(nil), do: gettext("This installation")

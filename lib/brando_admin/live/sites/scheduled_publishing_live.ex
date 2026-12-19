@@ -16,8 +16,8 @@ defmodule BrandoAdmin.Sites.ScheduledPublishingLive do
        |> assign(:socket_connected, true)
        |> assign(:timezone, Brando.timezone())
        |> assign_jobs()
-       |> assign_current_user(token)
-       |> set_admin_locale()}
+       |> BrandoAdmin.Hooks.assign_current_user(token)
+       |> BrandoAdmin.Hooks.set_admin_locale()}
     else
       {:ok, assign(socket, :socket_connected, false)}
     end
@@ -168,20 +168,6 @@ defmodule BrandoAdmin.Sites.ScheduledPublishingLive do
     do: gettext("The entry's date could not be cleared. Open the entry and clear it there.")
 
   defp delete_job_error(_reason), do: gettext("The job could not be deleted. Refresh the list and try again.")
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
-  end
-
-  defp assign_current_user(socket, token) do
-    assign_new(socket, :current_user, fn ->
-      Brando.Users.get_user_by_session_token(token)
-    end)
-  end
 
   defp assign_jobs(socket) do
     {:ok, jobs} = Publisher.list_jobs()

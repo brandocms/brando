@@ -40,7 +40,7 @@ defmodule BrandoAdmin.Images.AltTextLive do
   defp assign_page(socket, token) do
     socket
     |> assign_new(:current_user, fn -> Brando.Users.get_user_by_session_token(token) end)
-    |> set_admin_locale()
+    |> BrandoAdmin.Hooks.set_admin_locale()
     |> assign(:language, to_string(Brando.Languages.default_language()))
     |> assign(:ai_available, AI.configured?(AltText.ai_opts()))
     |> assign(:model_spec, AI.model_spec(AltText.ai_opts()))
@@ -49,14 +49,6 @@ defmodule BrandoAdmin.Images.AltTextLive do
     |> assign(:max_batch, Suggestions.max_batch())
     |> assign(:work_key, @work_key)
     |> assign_state()
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
   end
 
   def render(assigns) do

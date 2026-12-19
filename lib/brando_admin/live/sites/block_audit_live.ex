@@ -26,7 +26,7 @@ defmodule BrandoAdmin.Sites.BlockAuditLive do
        socket
        |> assign(:socket_connected, true)
        |> assign(:current_user, Brando.Users.get_user_by_session_token(token))
-       |> set_admin_locale()
+       |> BrandoAdmin.Hooks.set_admin_locale()
        |> assign(:selected, MapSet.new())
        |> assign_audit()}
     else
@@ -350,10 +350,5 @@ defmodule BrandoAdmin.Sites.BlockAuditLive do
       </section>
     </div>
     """
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language |> to_string() |> Gettext.put_locale()
-    socket
   end
 end

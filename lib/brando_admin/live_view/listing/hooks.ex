@@ -25,7 +25,7 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
       # form would pay for re-evaluating it. A schema-less
       # listing is a dashboard, which renders no list and takes no treatment.
       |> assign(:admin_workspace?, not is_nil(schema))
-      |> set_admin_locale()
+      |> BrandoAdmin.Hooks.set_admin_locale()
       |> assign_schema(schema)
       |> assign_create_url(schema)
       |> assign_title()
@@ -894,14 +894,6 @@ defmodule BrandoAdmin.LiveView.Listing.Hooks do
   defp subscribe(schema) do
     topic = Brando.Tenant.Topic.scoped("brando:listing:content_listing_#{schema}_default")
     Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
   end
 
   defp assign_schema(socket, schema) do

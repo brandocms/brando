@@ -26,6 +26,11 @@ defmodule BrandoAdmin.Hooks do
     end)
   end
 
+  def set_admin_locale(%{assigns: %{current_user: user}} = socket) do
+    Gettext.put_locale(to_string(user.language))
+    socket
+  end
+
   def handle_params(params, url, %{assigns: %{current_user: user}} = socket) when not is_nil(user) do
     uri = URI.parse(url)
     user_id = user.id

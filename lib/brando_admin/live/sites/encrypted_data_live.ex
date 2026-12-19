@@ -29,7 +29,7 @@ defmodule BrandoAdmin.Sites.EncryptedDataLive do
          |> assign(:socket_connected, true)
          |> assign(:session_id, Brando.Users.token_id(token))
          |> assign(:forgotten, nil)
-         |> set_admin_locale()
+         |> BrandoAdmin.Hooks.set_admin_locale()
          |> load()}
 
       true ->
@@ -133,12 +133,4 @@ defmodule BrandoAdmin.Sites.EncryptedDataLive do
   # The security emails of the users it reset, in tests (Swoosh's test adapter)
   @impl Phoenix.LiveView
   def handle_info(_message, socket), do: {:noreply, socket}
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
-  end
 end

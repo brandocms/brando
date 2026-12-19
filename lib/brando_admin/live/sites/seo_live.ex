@@ -28,7 +28,7 @@ defmodule BrandoAdmin.Sites.SEOLive do
 
     {:ok,
      socket
-     |> assign_current_user(token)
+     |> BrandoAdmin.Hooks.assign_current_user(token)
      |> assign_entry_id()
      |> assign_404s()
      |> assign_index_now()
@@ -1401,12 +1401,6 @@ defmodule BrandoAdmin.Sites.SEOLive do
     end
 
     {:noreply, socket |> assign(:accepting_all, false) |> assign_suggestions() |> start_audit()}
-  end
-
-  defp assign_current_user(socket, token) do
-    assign_new(socket, :current_user, fn ->
-      Brando.Users.get_user_by_session_token(token)
-    end)
   end
 
   # Read from the database, so only once the socket is connected.
