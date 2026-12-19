@@ -26,6 +26,35 @@ defmodule BrandoAdmin.Images.FolderBrowserTest do
              ["", "empty", "press", "press/archive", "press/events", "press/events/launch", "press/logos"]
   end
 
+  test "a blank root leaves paths absolute and only pathless entries at the root" do
+    loose = %{path: "alone.jpg"}
+    missing = %{folder_id: -1, path: "press/archive/a.jpg"}
+    upload = %{type: :upload, remote_id: "other/id", path: "press/archive/b.jpg"}
+    entries = [loose, missing, upload]
+
+    for root <- [nil, "", " / "] do
+      assert FolderBrowser.folders_from_entries(entries, root) == ["", "press", "press/archive"]
+      assert FolderBrowser.entries_in_folder(entries, nil, root) == [loose]
+      assert FolderBrowser.entries_in_folder(entries, "press/archive", root) == [missing, upload]
+      assert FolderBrowser.entries_outside_root(entries, root) == [loose]
+    end
+  end
+
+  test "same-named folders keep their parents, including legacy scopes and custom folders" do
+    current = FolderBrowser.folder_id_for("images/site/current/press")
+    old = Brando.Repo.insert!(%Folder{scope: "images/site", name: "press", path: "old/press"})
+    filed = %{folder_id: current, path: "old/press/stale.jpg"}
+    legacy = %{folder_id: old.id}
+    missing = %{folder_id: -1, path: "old/press/legacy.jpg"}
+    custom = ["new/press/", "new//press", "old/press"]
+
+    assert {folders, "old/press", visible} =
+             FolderBrowser.browse([filed, legacy, missing], "images/site", "old/press", custom, :image)
+
+    assert folders == ["", "current", "current/press", "new/press", "old", "old/press"]
+    assert visible == [legacy, missing]
+  end
+
   test "a folder that is the upload root itself lists its videos at the root" do
     root = Brando.Repo.insert!(%Folder{scope: "videos", name: "default", path: "default"})
     below = Brando.Repo.insert!(%Folder{scope: "videos", name: "cases", path: "default/cases"})

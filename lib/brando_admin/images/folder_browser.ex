@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.Images.FolderBrowser do
   @moduledoc false
 
-  import Ecto.Query
+  import Ecto.Query, only: [limit: 2, select: 3, where: 3]
 
   alias Brando.Images
   alias Brando.Media.Folder
@@ -90,29 +90,50 @@ defmodule BrandoAdmin.Images.FolderBrowser do
     end
   end
 
-  def folders_from_entries(images, upload_root) do
-    normalized_root = normalize_folder(upload_root)
-    folder_paths_by_id = folder_absolute_paths_for_entries(images)
-
-    folders_from_entries =
-      images
-      |> Enum.map(&entry_folder_absolute(&1, folder_paths_by_id, normalized_root))
-      |> Enum.uniq()
-      |> Enum.reject(&is_nil/1)
-      |> Enum.map(&normalize_folder/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.filter(&folder_under_root?(&1, normalized_root))
-      |> Enum.flat_map(&folder_prefixes(&1, normalized_root))
-      |> Enum.map(&relative_folder(&1, normalized_root))
-      |> Enum.reject(&is_nil/1)
+  @doc """
+  Lists folders and visible picker entries for a relative folder request.
+  An unknown folder falls back to the root, whose visibility rules depend
+  on the kind of asset. The caller supplies entries already in scope.
+  """
+  def browse(entries, upload_root, requested, custom_folders, kind) when kind in [:image, :file, :video] do
+    root = normalize_folder(upload_root)
+    # Listing empty folders already needs every stored path. Use that same
+    # read to resolve entry IDs and filter the original rows.
+    paths = folder_paths(Folder)
 
     folders =
-      folders_from_database(normalized_root)
-      |> Kernel.++(folders_from_entries)
+      entries
+      |> folder_names(root, paths, kind)
+      |> Kernel.++(custom_folders)
+      |> Enum.map(&(normalize_folder(&1) || ""))
       |> Enum.uniq()
       |> Enum.sort()
 
-    if "" in folders, do: folders, else: ["" | folders]
+    current = if requested in folders, do: requested, else: ""
+    {folders, current, entries_in_folder(entries, current, root, paths, kind)}
+  end
+
+  def folders_from_entries(entries, upload_root) do
+    entries
+    |> folder_names(normalize_folder(upload_root), folder_paths(Folder), :path)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp folder_names(entries, root, paths, kind) do
+    occupied =
+      entries
+      |> Enum.map(fn entry -> paths[Map.get(entry, :folder_id)] || legacy_folder(entry, kind, root) end)
+      |> Enum.uniq()
+      |> Enum.map(&normalize_folder/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.filter(&folder_under_root?(&1, root))
+      |> Enum.flat_map(&folder_prefixes(&1, root))
+
+    # Only occupied paths imply their parent folders.
+    stored = for {_, path} <- paths, path && folder_under_root?(path, root), do: path
+    relative = (stored ++ occupied) |> Enum.uniq() |> Enum.map(&relative_folder(&1, root))
+    ["" | relative]
   end
 
   @doc """
@@ -178,22 +199,24 @@ defmodule BrandoAdmin.Images.FolderBrowser do
     end
   end
 
-  def entries_in_folder(images, current_folder, upload_root) do
+  def entries_in_folder(entries, current_folder, upload_root) do
+    entries_in_folder(entries, current_folder, normalize_folder(upload_root), paths_for_entries(entries), :path)
+  end
+
+  defp entries_in_folder(entries, current_folder, root, paths, kind) do
     current = normalize_folder(current_folder) || ""
-    folder_paths_by_id = folder_absolute_paths_for_entries(images)
-    normalized_root = normalize_folder(upload_root)
+    target = if current == "", do: root, else: absolute_folder(current, root)
 
-    abs_folder =
-      if current == "" do
-        normalized_root
-      else
-        absolute_folder(current, normalized_root)
-      end
-
-    Enum.filter(images, fn image ->
-      normalize_folder(entry_folder_absolute(image, folder_paths_by_id, normalized_root)) == abs_folder
+    filter_entries(entries, paths, root, kind, fn folder, id ->
+      folder == target or (current == "" and include_at_root?(kind, folder, id, root))
     end)
   end
+
+  # Pre-folder files have no ID. Videos filed elsewhere in the library
+  # must also stay in reach of the field they were added for.
+  defp include_at_root?(:file, _folder, id, _root), do: is_nil(id)
+  defp include_at_root?(:video, folder, _id, root), do: outside_root?(folder, root)
+  defp include_at_root?(_, _, _, _), do: false
 
   @doc """
   Entries with no folder, or a folder outside `upload_root`. A picker lists
@@ -201,12 +224,21 @@ defmodule BrandoAdmin.Images.FolderBrowser do
   """
   def entries_outside_root(entries, upload_root) do
     root = normalize_folder(upload_root)
-    folder_paths_by_id = folder_absolute_paths_for_entries(entries)
+    filter_entries(entries, paths_for_entries(entries), root, :path, fn folder, _ -> outside_root?(folder, root) end)
+  end
+
+  defp outside_root?(folder, root), do: is_nil(folder) or not folder_under_root?(folder, root)
+
+  defp filter_entries(entries, paths, root, kind, matches?) do
+    by_id = Map.new(paths, fn {id, path} -> {id, path && matches?.(normalize_folder(path), id)} end)
 
     Enum.filter(entries, fn entry ->
-      case entry |> entry_folder_absolute(folder_paths_by_id, root) |> normalize_folder() do
-        nil -> true
-        folder -> not folder_under_root?(folder, root)
+      id = Map.get(entry, :folder_id)
+
+      # A known folder that didn't match wins over a stale path.
+      case by_id[id] do
+        nil -> matches?.(normalize_folder(legacy_folder(entry, kind, root)), id)
+        match -> match
       end
     end)
   end
@@ -340,24 +372,17 @@ defmodule BrandoAdmin.Images.FolderBrowser do
     [root | Enum.scan(segments, root, fn segment, acc -> "#{acc}/#{segment}" end)]
   end
 
-  defp entry_folder_absolute(image, folder_paths_by_id, upload_root) do
-    entry_folder_from_db(image, folder_paths_by_id) ||
-      entry_folder_from_path(image, upload_root)
+  defp legacy_folder(entry, kind, root) do
+    case entry_path(entry, kind) do
+      path when is_binary(path) -> path |> directory_from_path() |> normalize_legacy_folder_path(root)
+      _ -> nil
+    end
   end
 
-  defp entry_folder_from_db(%{folder_id: folder_id}, folder_paths_by_id) when is_integer(folder_id) do
-    Map.get(folder_paths_by_id, folder_id)
-  end
-
-  defp entry_folder_from_db(_, _), do: nil
-
-  defp entry_folder_from_path(%{path: path}, upload_root) when is_binary(path) do
-    path
-    |> directory_from_path()
-    |> normalize_legacy_folder_path(upload_root)
-  end
-
-  defp entry_folder_from_path(_, _), do: nil
+  # Only uploads store a path in the remote ID. Provider IDs may also contain slashes.
+  defp entry_path(%{type: :upload, remote_id: path}, :video), do: path
+  defp entry_path(%{path: path}, kind) when kind in [:image, :path], do: path
+  defp entry_path(_, _), do: nil
 
   defp normalize_legacy_folder_path(nil, _upload_root), do: nil
 
@@ -383,36 +408,16 @@ defmodule BrandoAdmin.Images.FolderBrowser do
     end
   end
 
-  defp folders_from_database(upload_root) do
-    Folder
-    |> select([f], %{scope: f.scope, path: f.path})
-    |> Repo.all()
-    |> Enum.map(fn %{scope: scope, path: path} ->
-      absolute_folder(path, scope)
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.filter(&folder_under_root?(&1, upload_root))
-    |> Enum.map(&relative_folder(&1, upload_root))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
+  defp paths_for_entries(entries) do
+    ids = for %{folder_id: id} <- entries, is_integer(id), uniq: true, do: id
+    if ids == [], do: %{}, else: folder_paths(where(Folder, [f], f.id in ^ids))
   end
 
-  defp folder_absolute_paths_for_entries(images) do
-    folder_ids =
-      images
-      |> Enum.map(&Map.get(&1, :folder_id))
-      |> Enum.filter(&is_integer/1)
-      |> Enum.uniq()
-
-    if folder_ids == [] do
-      %{}
-    else
-      Folder
-      |> where([f], f.id in ^folder_ids)
-      |> select([f], {f.id, f.scope, f.path})
-      |> Repo.all()
-      |> Map.new(fn {id, scope, path} -> {id, absolute_folder(path, scope)} end)
-    end
+  defp folder_paths(query) do
+    query
+    |> select([f], {f.id, f.scope, f.path})
+    |> Repo.all()
+    |> Map.new(fn {id, scope, path} -> {id, absolute_folder(path, scope)} end)
   end
 
   defp ensure_folder(scope, path) do

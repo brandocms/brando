@@ -66,16 +66,7 @@ defmodule BrandoAdmin.Components.FilePicker do
     |> assign_new(:event_target, fn -> nil end)
     |> assign_new(:z_index, fn -> 1100 end)
     |> assign_new(:selected_files, fn -> [] end)
-    |> assign_new(:folders, fn -> [""] end)
-    |> assign_new(:custom_folders, fn -> [] end)
-    |> assign_new(:child_folders, fn -> [] end)
-    |> assign_new(:breadcrumbs, fn -> [%{label: "Root", folder: ""}] end)
-    |> assign_new(:current_folder, fn -> "" end)
-    |> assign_new(:new_folder, fn -> "" end)
-    |> assign_new(:show_new_folder_form, fn -> false end)
-    |> assign_new(:upload_root, fn -> "files/default" end)
-    |> assign_new(:recent_folders, fn -> [] end)
-    |> assign_new(:recent_folders_for_root, fn -> [] end)
+    |> PickerFolders.assign_defaults("files/default")
     |> assign_new(:organize_selected, fn -> [] end)
     |> assign_new(:last_organize_selected_id, fn -> nil end)
     |> assign_new(:visible_item_ids, fn -> [] end)
@@ -99,62 +90,13 @@ defmodule BrandoAdmin.Components.FilePicker do
 
   defp assign_folder_state(socket, requested_folder) do
     upload_root = file_upload_root(socket.assigns.config_target)
-    entries = Enum.map(socket.assigns.files, &%{id: &1.id, folder_id: &1.folder_id, path: nil})
-
-    folders =
-      entries
-      |> FolderBrowser.folders_from_entries(upload_root)
-      |> Kernel.++(socket.assigns.custom_folders)
-      |> Enum.map(&(FolderBrowser.normalize_folder(&1) || ""))
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    requested_relative =
-      case requested_folder do
-        nil -> socket.assigns.current_folder
-        folder -> FolderBrowser.relative_folder(folder, upload_root)
-      end
-
-    current_folder = if requested_relative in folders, do: requested_relative, else: ""
-
-    matched_ids =
-      entries
-      |> FolderBrowser.entries_in_folder(current_folder, upload_root)
-      |> Enum.map(& &1.id)
-      |> MapSet.new()
-
-    # Pre-folder files have no folder_id. Treat them as belonging to this
-    # target's root so migration to the browser does not make them disappear.
-    unassigned_ids =
-      if current_folder == "" do
-        entries
-        |> Enum.filter(&is_nil(&1.folder_id))
-        |> Enum.map(& &1.id)
-        |> MapSet.new()
-      else
-        MapSet.new()
-      end
-
-    visible_ids = MapSet.union(matched_ids, unassigned_ids)
-
-    visible_files =
-      socket.assigns.files
-      |> Enum.filter(&(&1.id in visible_ids))
-      |> Enum.sort_by(& &1.id, :desc)
-
-    recent_folders_for_root =
-      PickerFolders.recent_folders_for_root(socket.assigns.recent_folders, upload_root, &folder_under_root?/2)
+    {socket, files} = PickerFolders.assign_folder(socket, socket.assigns.files, upload_root, requested_folder, :file)
+    visible_files = Enum.sort_by(files, & &1.id, :desc)
 
     socket
-    |> assign(:upload_root, upload_root)
-    |> assign(:folders, folders)
-    |> assign(:current_folder, current_folder)
     |> assign(:file_count, length(visible_files))
     |> assign(:visible_item_ids, Enum.map(visible_files, & &1.id))
     |> stream(:visible_files, visible_files, reset: true)
-    |> assign(:child_folders, FolderBrowser.child_folders(folders, current_folder))
-    |> assign(:breadcrumbs, FolderBrowser.breadcrumbs(current_folder))
-    |> assign(:recent_folders_for_root, recent_folders_for_root)
   end
 
   defp file_upload_root(config_target) do
