@@ -300,7 +300,7 @@ defmodule Brando.Mixfile do
       {:ecto_sql, "~> 3.14"},
 
       # liveview
-      {:phoenix_live_view, "1.2.16"},
+      {:phoenix_live_view, "1.2.17"},
       {:phoenix_html, "~> 4.4"},
 
       # hashing/passwords
