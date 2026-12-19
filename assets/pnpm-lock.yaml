@@ -172,8 +172,8 @@ importers:
   .:
     dependencies:
       '@brandocms/jupiter':
-        specifier: 5.0.0-beta.24
-        version: 5.0.0-beta.24
+        specifier: 5.0.0-beta.26
+        version: 5.0.0-beta.26
       '@codemirror/commands':
         specifier: ^6.11.1
         version: 6.11.1
@@ -295,8 +295,8 @@ importers:
 
 packages:
 
-  '@brandocms/jupiter@5.0.0-beta.24':
-    resolution: {integrity: sha512-qRI4wyMUsMpEF5WQ2AbHW88mwn0VQylMlHlShWgkWOhrhTfaNBhDUKrBDjRu+0TqhU5I6jiqDs44t+z6McnpGg==}
+  '@brandocms/jupiter@5.0.0-beta.26':
+    resolution: {integrity: sha512-vwhcuNFfQ4SXf3iP0AKgoZ/lBsYnQ9UOBO8v6EibAxzsiRC3FmrRdAwIcc8fQJY7qcu9n3l+rfPixvacBUrrOA==}
 
   '@codemirror/autocomplete@6.20.1':
     resolution: {integrity: sha512-1cvg3Vz1dSSToCNlJfRA2WSI4ht3K+WplO0UMOgmUYPivCyy2oueZY6Lx7M9wThm7SDUBViRmuT+OG/i8+ON9A==}
@@ -1150,7 +1150,7 @@ packages:
 
 snapshots:
 
-  '@brandocms/jupiter@5.0.0-beta.24':
+  '@brandocms/jupiter@5.0.0-beta.26':
     dependencies:
       hls.js: 1.7.4
       lodash.defaultsdeep: 4.6.1
