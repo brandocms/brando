@@ -1,0 +1,1 @@
+- Brando finds affected entries faster when you update a widely used module.
