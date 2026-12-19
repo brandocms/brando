@@ -76,14 +76,13 @@ defmodule BrandoAdmin.Components.Form.Block.ConfigEventUidTest do
     BlockField.build_block(module.id, user.id, nil, "Elixir.Brando.Pages.Page.Blocks", :module)
   end
 
-  defp root_changeset(module, user) do
+  defp wrap_block(block, :root) do
     %Brando.Pages.Page.Blocks{}
     |> Changeset.change()
-    |> Changeset.put_assoc(:block, child_changeset(module, user))
+    |> Changeset.put_assoc(:block, block)
   end
 
-  defp base_changeset(:root, module, user), do: root_changeset(module, user)
-  defp base_changeset(_child, module, user), do: child_changeset(module, user)
+  defp wrap_block(block, :child), do: block
 
   defp uid_of(changeset, :root),
     do: changeset |> Changeset.get_assoc(:block) |> Changeset.get_field(:uid)
@@ -138,7 +137,7 @@ defmodule BrandoAdmin.Components.Form.Block.ConfigEventUidTest do
           event = unquote(event)
           params = unquote(Macro.escape(params))
 
-          changeset = base_changeset(belongs_to, module, user)
+          changeset = module |> child_changeset(user) |> wrap_block(belongs_to)
           uid = uid_of(changeset, belongs_to)
 
           # Guard the premise: the fixture really does carry a uid, so a nil in
@@ -151,6 +150,37 @@ defmodule BrandoAdmin.Components.Form.Block.ConfigEventUidTest do
           assert socket.assigns.form.id == expected_form_id(uid, belongs_to)
           refute socket.assigns.form.id in ["entry_block_form-", "child_block_form-"]
         end
+      end
+
+      test "reset, delete and fetch keep unrelated edits and the order of the remaining vars", %{
+        user: user,
+        module: module
+      } do
+        belongs_to = unquote(belongs_to)
+        block = child_changeset(module, user)
+        [title, subtitle] = Changeset.get_assoc(block, :vars)
+        title = Changeset.put_change(title, :value, "Discard me")
+        subtitle = Changeset.put_change(subtitle, :value, "Still typing")
+        extra = Changeset.put_change(subtitle, :key, "extra")
+
+        socket =
+          block
+          |> Changeset.put_assoc(:vars, [title, extra, title, subtitle])
+          |> wrap_block(belongs_to)
+          |> socket_for(belongs_to, module)
+
+        assert {:halt, reset} = Events.handle_block_event("reset_var", %{"id" => "title"}, socket)
+        assert [default, ^extra, default, ^subtitle] = vars_of(reset, belongs_to)
+        assert %{value: "Default title", id: nil, module_id: nil} = Changeset.apply_changes(default)
+
+        # Deleting a var also works when its module is unavailable.
+        no_module = update_in(reset.assigns, &Map.delete(&1, :module_id))
+        assert {:halt, deleted} = Events.handle_block_event("delete_var", %{"id" => "title"}, no_module)
+        assert [^extra, ^subtitle] = vars_of(deleted, belongs_to)
+
+        socket = Component.assign(deleted, :module_id, module.id)
+        assert {:halt, fetched} = Events.handle_block_event("fetch_missing_vars", %{}, socket)
+        assert [^extra, ^subtitle, ^default] = vars_of(fetched, belongs_to)
       end
 
       # The var reset handlers rebuild each var from the module default via a
@@ -177,7 +207,7 @@ defmodule BrandoAdmin.Components.Form.Block.ConfigEventUidTest do
             user
           )
 
-        changeset = base_changeset(belongs_to, module, user)
+        changeset = module |> child_changeset(user) |> wrap_block(belongs_to)
         socket = socket_for(changeset, belongs_to, module)
 
         assert {:halt, socket} = Events.handle_block_event("reset_vars", %{}, socket)

@@ -291,355 +291,41 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, assign(socket, :collapsed, !socket.assigns.collapsed)}
   end
 
-  # The uid comes from `socket.assigns`, never from `changeset`. For a root the
-  # changeset is the *entry_block*, whose schema has no `:uid` — the block and
-  # its uid sit on the nested `:block` assoc, and `get_field/2` would quietly
-  # return its default. The uid is load-bearing in the rebuilt form's DOM id:
-  # the BlockField JS hook keys its recovery snapshot on
-  # `entry_block_form-${uid}`, so a nil there makes the block unrecoverable.
-  # Applies to every handler below that rebuilds the form.
-
-  # fetch all module refs and add any that are missing to the block
   def handle_block_event("fetch_missing_refs", _, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_refs = module.refs
-    module_ref_names = Enum.map(module_refs, & &1.name)
-
-    current_refs =
-      if belongs_to == :root do
-        changeset
-        |> Changeset.get_assoc(:block)
-        |> get_assoc_list(:refs)
-      else
-        get_assoc_list(changeset, :refs)
-      end
-
-    current_ref_names = Enum.map(current_refs, &Changeset.get_field(&1, :name))
-    missing_ref_names = module_ref_names -- current_ref_names
-
-    missing_refs =
-      module_refs
-      |> Enum.filter(&(&1.name in missing_ref_names))
-      |> Enum.map(&Changeset.change/1)
-      |> Brando.Content.Blocks.add_uid_to_ref_changesets()
-
-    new_refs = current_refs ++ missing_refs
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :refs, new_refs)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :refs, new_refs)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+    refs = config_rows(socket, :refs)
+    missing = missing_defaults(module_defaults(socket).refs, refs, :name)
+    put_config_rows(socket, :refs, refs ++ prepare_refs(missing))
   end
 
-  # reset a single ref
-  def handle_block_event("reset_ref", %{"id" => ref_name}, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_refs = module.refs
-
-    prepared_ref =
-      module_refs
-      |> Enum.filter(&(&1.name == ref_name))
-      |> Enum.map(&Changeset.change/1)
-      |> Brando.Content.Blocks.add_uid_to_ref_changesets()
-      |> List.first()
-
-    current_refs =
-      if belongs_to == :root do
-        changeset
-        |> Changeset.get_assoc(:block)
-        |> get_assoc_list(:refs)
-      else
-        get_assoc_list(changeset, :refs)
-      end
-
-    prepared_refs =
-      current_refs
-      |> Enum.reject(&(&1.action == :replace))
-      |> Enum.map(fn ref ->
-        if Changeset.get_field(ref, :name) == ref_name do
-          prepared_ref
-        else
-          ref
-        end
-      end)
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :refs, prepared_refs)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :refs, prepared_refs)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+  def handle_block_event("reset_ref", %{"id" => name}, socket) do
+    defaults = Enum.filter(module_defaults(socket).refs, &(&1.name == name))
+    refs = socket |> config_rows(:refs) |> Enum.reject(&(&1.action == :replace))
+    put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults)))
   end
 
   def handle_block_event("reset_refs", _, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_refs = module.refs
-
-    prepared_refs =
-      module_refs
-      |> Enum.map(&Changeset.change/1)
-      |> Brando.Content.Blocks.add_uid_to_ref_changesets()
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :refs, prepared_refs)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :refs, prepared_refs)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+    put_config_rows(socket, :refs, prepare_refs(module_defaults(socket).refs))
   end
 
-  # fetch all module vars and add any that are missing to the block
   def handle_block_event("fetch_missing_vars", _, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_vars = module.vars
-    module_var_names = Enum.map(module_vars, & &1.key)
-
-    current_vars =
-      if belongs_to == :root do
-        changeset
-        |> Changeset.get_assoc(:block)
-        |> get_assoc_list(:vars)
-      else
-        get_assoc_list(changeset, :vars)
-      end
-
-    current_var_names = Enum.map(current_vars, &Changeset.get_field(&1, :key))
-    missing_var_names = module_var_names -- current_var_names
-
-    missing_vars =
-      module_vars
-      |> Enum.filter(&(&1.key in missing_var_names))
-      |> Brando.Content.Blocks.remove_pk_from_vars()
-      |> Enum.map(&var_struct_to_map/1)
-
-    new_vars = current_vars ++ missing_vars
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :vars, new_vars)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :vars, new_vars)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+    vars = config_rows(socket, :vars)
+    missing = missing_defaults(module_defaults(socket).vars, vars, :key)
+    put_config_rows(socket, :vars, vars ++ prepare_vars(missing))
   end
 
-  # reset all vars to module defaults
   def handle_block_event("reset_vars", _, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_vars = module.vars
-
-    original_vars =
-      module_vars
-      |> Brando.Content.Blocks.remove_pk_from_vars()
-      |> Enum.map(&var_struct_to_map/1)
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :vars, original_vars)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :vars, original_vars)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+    put_config_rows(socket, :vars, prepare_vars(module_defaults(socket).vars))
   end
 
-  # reset single var to module defaults
-  def handle_block_event("reset_var", %{"id" => var_key}, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    module_id = socket.assigns.module_id
-    uid = socket.assigns.uid
-    module = Block.get_module(module_id, Map.get(socket.assigns, :module_origin, :local))
-
-    module_vars = module.vars
-
-    var_to_replace =
-      module_vars
-      |> Enum.filter(&(&1.key == var_key))
-      |> Brando.Content.Blocks.remove_pk_from_vars()
-      |> Enum.map(&var_struct_to_map/1)
-      |> List.first()
-
-    current_vars =
-      if belongs_to == :root do
-        changeset
-        |> Changeset.get_assoc(:block)
-        |> get_assoc_list(:vars)
-      else
-        get_assoc_list(changeset, :vars)
-      end
-
-    updated_vars =
-      Enum.map(current_vars, fn var ->
-        if Changeset.get_field(var, :key) == var_key do
-          var_to_replace
-        else
-          var
-        end
-      end)
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :vars, updated_vars)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :vars, updated_vars)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+  def handle_block_event("reset_var", %{"id" => key}, socket) do
+    defaults = Enum.filter(module_defaults(socket).vars, &(&1.key == key))
+    vars = config_rows(socket, :vars)
+    put_config_rows(socket, :vars, reset_matching(vars, :key, key, prepare_vars(defaults)))
   end
 
-  # delete single var from module
-  def handle_block_event("delete_var", %{"id" => var_key}, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    uid = socket.assigns.uid
-
-    current_vars =
-      if belongs_to == :root do
-        changeset
-        |> Changeset.get_assoc(:block)
-        |> get_assoc_list(:vars)
-      else
-        get_assoc_list(changeset, :vars)
-      end
-
-    updated_vars =
-      current_vars
-      |> Enum.reduce([], fn var, acc ->
-        if Changeset.get_field(var, :key) == var_key do
-          acc
-        else
-          [var | acc]
-        end
-      end)
-      |> Enum.reverse()
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :vars, updated_vars)
-        Changeset.put_assoc(changeset, :block, updated_block_changeset)
-      else
-        Changeset.put_assoc(changeset, :vars, updated_vars)
-      end
-
-    new_form =
-      Block.build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket
-    |> Block.assign_block_form(new_form)
-    |> then(&{:halt, &1})
+  def handle_block_event("delete_var", %{"id" => key}, socket) do
+    vars = socket |> config_rows(:vars) |> Enum.reject(&(Changeset.get_field(&1, :key) == key))
+    put_config_rows(socket, :vars, vars)
   end
 
   def handle_block_event("insert_block", value, socket) do
@@ -1137,7 +823,51 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:cont, socket}
   end
 
-  ## Private helpers for table row handling
+  ## Block config
+
+  defp module_defaults(%{assigns: assigns}) do
+    Block.get_module(assigns.module_id, Map.get(assigns, :module_origin, :local))
+  end
+
+  defp config_rows(%{assigns: assigns}, field) do
+    assigns.form.source
+    |> Block.get_block_changeset(assigns.belongs_to)
+    |> get_assoc_list(field)
+  end
+
+  defp put_config_rows(%{assigns: assigns} = socket, field, rows) do
+    source = assigns.form.source
+    block = Block.get_block_changeset(source, assigns.belongs_to)
+    updated = Block.update_block_changeset(source, Changeset.put_assoc(block, field, rows), assigns.belongs_to)
+
+    # Recovery keys the form by the socket uid. A root's entry_block has no uid of its own.
+    form = Block.build_form_from_changeset(updated, assigns.uid, assigns.belongs_to)
+    {:halt, Block.assign_block_form(socket, form)}
+  end
+
+  # Subtract one occurrence per current row. If a name is still missing,
+  # fetch every default with that name in module order.
+  defp missing_defaults(defaults, rows, field) do
+    missing = Enum.map(defaults, &Map.fetch!(&1, field)) -- Enum.map(rows, &Changeset.get_field(&1, field))
+    Enum.filter(defaults, &(Map.fetch!(&1, field) in missing))
+  end
+
+  defp reset_matching(rows, field, value, defaults) do
+    # Take the first after preparation: adding ref uids reverses the list.
+    replacement = List.first(defaults)
+
+    Enum.map(rows, fn row ->
+      if Changeset.get_field(row, field) == value, do: replacement, else: row
+    end)
+  end
+
+  defp prepare_refs(refs) do
+    refs |> Enum.map(&Changeset.change/1) |> Brando.Content.Blocks.add_uid_to_ref_changesets()
+  end
+
+  defp prepare_vars(vars) do
+    vars |> Brando.Content.Blocks.remove_pk_from_vars() |> Enum.map(&var_struct_to_map/1)
+  end
 
   # The associations are derived from the schema rather than listed by hand.
   # The hand-written list predated `Var`'s `:video` and `:gallery` relations and

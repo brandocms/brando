@@ -148,13 +148,15 @@ defmodule BrandoAdmin.Components.Form.Block.RefEventsTest do
         belongs_to = unquote(belongs_to)
 
         changeset = base_changeset(belongs_to, module, user)
-
         socket = socket_for(changeset, belongs_to, module)
+        [header, body] = refs_of(socket, belongs_to)
+        refute Changeset.get_field(header, :uid) == "refheader1"
 
         assert {:halt, socket} =
                  Events.handle_block_event("reset_ref", %{"id" => "header"}, socket)
 
-        assert ref_names(socket, belongs_to) == ["body", "header"]
+        assert [reset, ^body] = refs_of(socket, belongs_to)
+        assert %{name: "header", uid: "refheader1"} = Changeset.apply_changes(reset)
       end
 
       test "reset_refs restores every ref from the module", %{user: user, module: module} do
@@ -165,9 +167,42 @@ defmodule BrandoAdmin.Components.Form.Block.RefEventsTest do
         socket = socket_for(changeset, belongs_to, module)
 
         assert {:halt, socket} = Events.handle_block_event("reset_refs", %{}, socket)
-        assert ref_names(socket, belongs_to) == ["body", "header"]
+
+        assert [%{name: "body", uid: "refbody001"}, %{name: "header", uid: "refheader1"}] =
+                 Enum.map(refs_of(socket, belongs_to), &Changeset.apply_changes/1)
       end
     end
+  end
+
+  test "reset_ref leaves a removed sibling out of a saved block" do
+    user = Factory.insert(:random_user)
+    module = create_module(user)
+    block = module |> child_changeset(user) |> Brando.Repo.insert!()
+    changeset = block |> Changeset.change() |> drop_body_ref(:child)
+    socket = socket_for(changeset, :child, module)
+    assert Enum.any?(refs_of(socket, :child), &(&1.action == :replace))
+
+    assert {:halt, socket} = Events.handle_block_event("reset_ref", %{"id" => "header"}, socket)
+    assert ref_names(socket, :child) == ["header"]
+  end
+
+  test "duplicate names fetch both defaults in reverse order and reset to the last" do
+    user = Factory.insert(:random_user)
+    refs = for i <- 1..2, do: Factory.build(:ref, name: "header", sequence: i)
+    module = Factory.insert(:module, refs: refs)
+    [first, last] = Enum.map(module.refs, & &1.uid)
+    block = child_changeset(module, user)
+    [kept, _] = Changeset.get_assoc(block, :refs)
+    socket = block |> Changeset.put_assoc(:refs, [kept]) |> socket_for(:child, module)
+
+    assert {:halt, fetched} = Events.handle_block_event("fetch_missing_refs", %{}, socket)
+    assert [^kept, second_ref, first_ref] = refs_of(fetched, :child)
+    assert Changeset.get_field(second_ref, :uid) == last
+    assert Changeset.get_field(first_ref, :uid) == first
+
+    assert {:halt, reset} = Events.handle_block_event("reset_ref", %{"id" => "header"}, socket)
+    assert [ref] = refs_of(reset, :child)
+    assert Changeset.get_field(ref, :uid) == last
   end
 
   test "refs survive a save after fetch_missing_refs" do
