@@ -41,6 +41,9 @@ defmodule Brando.Content.ModuleRerenderTest do
     ids = Enum.sort(Blocks.list_block_ids_using_module(id, :local))
 
     assert length(ids) == 3
+    # The fixture creates unstamped blocks. Bring them up to date first.
+    Blocks.sync_blocks(ids, id)
+
     assert Enum.sort(Blocks.refresh_module_in_blocks(id)) == ids
     assert Enum.sort(Blocks.sync_blocks(ids, id)) == ids
   end
