@@ -5,11 +5,11 @@ defmodule Brando.Cache.QueryTest do
   alias Brando.Cache.Query
   alias Brando.Factory
   alias Brando.Pages
-  alias Brando.Pages.Page
+  alias Brando.Pages.{Fragment, Page}
   alias Brando.Tenant
 
   setup do
-    preserve_query_cache(Page)
+    preserve_query_cache([Page, Fragment])
   end
 
   test "a generated page lookup fills the exact query key and returns the same page on a hit" do
@@ -52,6 +52,26 @@ defmodule Brando.Cache.QueryTest do
 
     Query.evict_entry(Page, 1)
     assert {:miss, ^key, :infinite} = Query.try_cache(query, {:ttl, :infinite})
+  end
+
+  test "projected singles are cached only when the result includes its ID" do
+    fragment = Factory.insert(:fragment, title: "Before")
+    args = %{matches: %{id: fragment.id}, cache: {:ttl, :infinite}}
+    by_title = Map.put(args, :select, {:struct, [:title]})
+    with_id = Map.put(args, :select, [:id, :title])
+    query = fn opts -> {:single, Fragment.__schema__(:source), opts} end
+
+    assert {:ok, %Fragment{id: nil, title: "Before"}} = Pages.get_fragment(by_title)
+    assert {:miss, key, _} = Query.try_cache(query.(by_title), args.cache)
+    assert {:ok, false} = Cachex.exists?(:query, key)
+    assert {:ok, %{title: "Before"}} = Pages.get_fragment(%{by_title | select: [:title]})
+    assert {:ok, selected} = Pages.get_fragment(with_id)
+    assert {:hit, ^selected} = Query.try_cache(query.(with_id), args.cache)
+
+    {1, _} = Repo.update_all(from(f in Fragment, where: f.id == ^fragment.id), set: [title: "After"])
+    Query.evict_entry(Fragment, fragment.id)
+    assert {:ok, %Fragment{title: "After"}} = Pages.get_fragment(by_title)
+    assert {:ok, %{title: "After"}} = Pages.get_fragment(with_id)
   end
 
   test "replacing a result changes which entry evicts it" do

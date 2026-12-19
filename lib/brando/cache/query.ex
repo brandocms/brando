@@ -105,7 +105,7 @@ defmodule Brando.Cache.Query do
   end
 
   defp cached_value({:tenant, _, key}, val), do: cached_value(key, val)
-  defp cached_value({:single, _, _}, {:single, _id, val}), do: val
+  defp cached_value({:single, _, _}, {:single, id, val}) when not is_nil(id), do: val
   defp cached_value({:single, _, _}, _untracked), do: nil
   defp cached_value(_key, val), do: val
 

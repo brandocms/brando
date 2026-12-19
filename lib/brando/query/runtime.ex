@@ -791,8 +791,9 @@ defmodule Brando.Query.Runtime do
     end
   end
 
-  defp cache_single({:ok, entry} = result, cache_key, ttl) do
-    Brando.Cache.Query.put(cache_key, entry, ttl, entry.id)
+  # A projection without the ID cannot be evicted when its row changes.
+  defp cache_single({:ok, %{id: id} = entry} = result, cache_key, ttl) when not is_nil(id) do
+    Brando.Cache.Query.put(cache_key, entry, ttl, id)
     result
   end
 
