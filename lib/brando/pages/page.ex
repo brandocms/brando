@@ -364,14 +364,24 @@ defmodule Brando.Pages.Page do
   end
 
   def get_parents(form, _) do
-    {:ok, parents} = Pages.list_pages(%{filter: %{parents: true}})
+    id = Ecto.Changeset.get_field(form.source, :id)
+    language = Ecto.Changeset.get_field(form.source, :language)
 
-    filtered_parents =
-      parents
-      |> filter_self(Ecto.Changeset.get_field(form.source, :id))
-      |> filter_language(Ecto.Changeset.get_field(form.source, :language))
+    # Only a loaded enum value matches. Ecto would also cast "en" to :en in a query.
+    cond do
+      is_nil(language) -> parent_options(%{parents: true}, id)
+      language in Ecto.Enum.values(__MODULE__, :language) -> parent_options(%{parents: true, language: language}, id)
+      true -> []
+    end
+  end
 
-    filtered_parents
+  defp parent_options(filter, id) do
+    # Select builds the page identifier, including its URL, with skip_cover: true.
+    Pages.list_pages!(%{
+      filter: filter,
+      select: {:struct, [:id, :language, :title, :status, :uri, :has_url, :updated_at]}
+    })
+    |> Enum.reject(&(&1.id == id))
   end
 
   @doc """
@@ -387,13 +397,6 @@ defmodule Brando.Pages.Page do
       _ -> ""
     end
   end
-
-  defp filter_self(parents, id) when not is_nil(id), do: Enum.filter(parents, &(&1.id != id))
-  defp filter_self(parents, _), do: parents
-
-  defp filter_language(parents, language) when not is_nil(language), do: Enum.filter(parents, &(&1.language == language))
-
-  defp filter_language(parents, _), do: parents
 
   defimpl Phoenix.HTML.Safe do
     def to_iodata(page) do

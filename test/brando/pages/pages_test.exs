@@ -50,6 +50,38 @@ defmodule Brando.PagesTest do
     assert_raise ArgumentError, message, fn -> Pages.has_var?(page, "heading") end
   end
 
+  test "page parent options load only the matching roots and the fields their identifiers need" do
+    section = Factory.insert(:page, title: "News & events", status: :draft, has_url: false)
+    norsk = Factory.insert(:page, language: :no, title: "Om oss", status: :pending)
+    Factory.insert(:page, parent_id: section.id)
+    Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
+
+    capture_page_queries()
+
+    for page <- [section, norsk] do
+      assert [%Pages.Page{} = option] = parent_options(%Pages.Page{language: page.language})
+      assert_received {:page_query, columns, 1}
+      assert Enum.sort(columns) == ~w(has_url id language status title updated_at uri)
+      assert Pages.Page.__identifier__(option, skip_cover: true) == Pages.Page.__identifier__(page, skip_cover: true)
+    end
+  end
+
+  test "page parent options exclude self and match all languages only for nil" do
+    page = Factory.insert(:page)
+    peer = Factory.insert(:page)
+    norsk = Factory.insert(:page, language: :no)
+
+    assert Enum.map(parent_options(page), & &1.id) == [peer.id]
+    assert MapSet.new(parent_options(%{page | language: nil}), & &1.id) == MapSet.new([peer.id, norsk.id])
+    assert parent_options(%Pages.Page{language: "en"}) == []
+    assert parent_options(%Pages.Page{language: :unknown}) == []
+  end
+
+  defp parent_options(page) do
+    form = page |> Ecto.Changeset.change() |> Phoenix.Component.to_form()
+    Pages.Page.get_parents(form, [])
+  end
+
   test "fragment parent options read only the page id, language and title" do
     published = Factory.insert(:page, title: "News & events", language: :en)
     draft = Factory.insert(:page, title: "Om oss", language: :no, status: :draft)
@@ -57,13 +89,10 @@ defmodule Brando.PagesTest do
     disabled = Factory.insert(:page, title: "Archive", status: :disabled)
     Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
 
-    handler = make_ref()
-    event = Repo.config()[:telemetry_prefix] ++ [:query]
-    :ok = :telemetry.attach(handler, event, &__MODULE__.capture_page_columns/4, self())
-    on_exit(fn -> :telemetry.detach(handler) end)
+    capture_page_queries()
 
     options = Pages.Fragment.get_pages(nil, [])
-    assert_received {:page_columns, columns}
+    assert_received {:page_query, columns, _}
     assert Enum.sort(columns) == ~w(id language title)
 
     assert Enum.sort_by(options, & &1.label) == [
@@ -74,10 +103,17 @@ defmodule Brando.PagesTest do
            ]
   end
 
-  def capture_page_columns(_, _, %{source: "pages", result: {:ok, result}}, test) when self() == test,
-    do: send(test, {:page_columns, result.columns})
+  defp capture_page_queries do
+    handler = make_ref()
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(handler, event, &__MODULE__.capture_page_query/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
 
-  def capture_page_columns(_, _, _, _), do: :ok
+  def capture_page_query(_, _, %{source: "pages", result: {:ok, result}}, test) when self() == test,
+    do: send(test, {:page_query, result.columns, result.num_rows})
+
+  def capture_page_query(_, _, _, _), do: :ok
 
   test "get_fragment" do
     pf1 = Factory.insert(:fragment, key: "frag")
