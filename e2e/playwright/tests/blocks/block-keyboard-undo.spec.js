@@ -40,6 +40,17 @@ test.describe('Undoing block changes with the keyboard', () => {
     for (let i = 0; i < texts.length; i++) await expect(headers(page).nth(i)).toHaveValue(texts[i])
   }
 
+  // Autosize skips nodes without layout. Give a removed heading layout
+  // again to check whether its listener survived deletion or navigation.
+  const autosizes = heading => heading.evaluate(el => {
+    const detached = !el.isConnected
+    if (detached) document.body.append(el)
+    el.style.height = ''
+    el.dispatchEvent(new Event('autosize:update'))
+    if (detached) el.remove()
+    return el.style.height !== ''
+  })
+
   const undoOutsideFields = async page => {
     await page.evaluate(() => document.activeElement?.blur())
     await page.keyboard.press('ControlOrMeta+z')
@@ -60,9 +71,13 @@ test.describe('Undoing block changes with the keyboard', () => {
 
     await choose(page, 2, 'Flytt opp')
     await expectOrder(page, ['Alfa', 'Gamma', 'Beta'])
+
+    const heading = headers(page).first()
+    const deleted = await heading.elementHandle()
     await choose(page, 0, 'Slett')
     await expectOrder(page, ['Gamma', 'Beta'])
     await expect(page.getByTestId('block-bin')).toBeVisible()
+    expect(await autosizes(deleted)).toBe(false)
 
     // In a text field ⌘Z undoes the typing, and no block comes back
     const beta = headers(page).nth(1)
@@ -88,9 +103,14 @@ test.describe('Undoing block changes with the keyboard', () => {
     await undoOutsideFields(page)
     await expectOrder(page, ['Alfa', 'Beta', 'Gamma'])
 
+    const restored = await heading.elementHandle()
+    expect(await autosizes(restored)).toBe(true)
+    const list = await page.locator('#block-field-blocks').evaluateHandle(el => window.liveSocket.main.getHook(el).sortable)
     await page.getByTestId('submit').click()
     await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
     await syncLV(page)
+    await expect.poll(() => list.evaluate(sortable => sortable.el === null)).toBe(true)
+    expect(await autosizes(restored)).toBe(false)
     await page.getByRole('link', { name: 'Angre blokker', exact: true }).click()
     await syncLV(page)
     await expectOrder(page, ['Alfa', 'Beta', 'Gamma'])

@@ -1,0 +1,1 @@
+- Editing several pages in one tab uses less memory because the browser can release blocks from previous pages.
