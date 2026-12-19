@@ -1,0 +1,1 @@
+- The page editor loads parent page choices faster, especially on multilingual sites and sites with large pages.
