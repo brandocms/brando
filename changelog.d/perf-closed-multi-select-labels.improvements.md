@@ -1,0 +1,1 @@
+- Forms with multi-select fields load faster by rendering entry labels only for selected items until the picker opens.

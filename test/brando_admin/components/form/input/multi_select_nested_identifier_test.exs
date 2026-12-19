@@ -72,14 +72,15 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectNestedIdentifierTest do
     offered = Brando.Repo.insert!(%Track{title: "Offered", status: :published, album_id: album.id})
     gone = Brando.Repo.insert!(%Track{title: "Gone", status: :published, album_id: album.id})
 
-    {:ok, view, _html} =
+    {:ok, view, html} =
       live_isolated(conn, Host, session: %{"offered" => offered.id, "gone" => gone.id})
 
     view |> element(".multiselect > .button-edit") |> render_click()
-    %{view: view, offered: offered, gone: gone}
+    %{view: view, offered: offered, gone: gone, closed: html}
   end
 
-  test "a selected track is named with its album's artist", %{view: view, offered: offered} do
+  test "a selected track is named with its album's artist", %{view: view, offered: offered, closed: closed} do
+    assert closed =~ "Offered (The Band)"
     assert has_element?(view, "#{@chosen}-#{offered.id}-label", "Offered (The Band)")
   end
 

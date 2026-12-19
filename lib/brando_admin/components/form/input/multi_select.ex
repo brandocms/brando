@@ -325,6 +325,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   def update(assigns, socket) do
+    opening? = assigns[:open] == true and !socket.assigns.open
     show_filter = Keyword.get(assigns.opts, :filter, true)
     wrapped_labels = Keyword.get(assigns.opts, :wrapped_labels, false)
     narrow = Keyword.get(assigns.opts, :narrow)
@@ -345,12 +346,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign_relation_type(assigns.field)
      |> assign_selected_options(changeset, assigns.field)
      |> assign_selected_options_structs()
-     |> assign_input_options()
-     |> assign_invalid_options()
+     |> update_input_options(opening?)
      |> assign_sequenced?(assigns.field)
      |> assign_relation_fields(assigns.field)
      |> assign_relation_schema(assigns.field)
-     |> assign_label()
      |> assign(:wrapped_labels, wrapped_labels)
      |> assign(:narrow, narrow)
      |> assign(:resetable, resetable)
@@ -558,36 +557,29 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   def assign_input_options(socket, force? \\ false) do
-    updated = Options.assign_options(socket, &get_input_options/2, force?)
-    options = updated.assigns.input_options
-
-    # An empty, closed field has nothing to look up. Keep an existing
-    # index across selection changes until the options themselves change.
-    case socket.assigns do
-      %{input_options: ^options, option_lookup: %{}} -> updated
-      %{selected_options: [], open: false} -> assign(updated, :option_lookup, options)
-      _ -> assign(updated, :option_lookup, index_options(options))
-    end
+    # Preset summaries display option labels even when the picker is closed.
+    label_all? = not match?(%{open: false, presets: []}, socket.assigns)
+    Options.assign_options(socket, &get_input_options(&1, &2, label_all?), force?)
   end
 
-  # Short lists are cheap to scan. Keep the picker in its original order,
-  # reversing only the input to Map.new so the first duplicate wins.
-  defp index_options(options) do
-    if Enum.drop(options, 32) == [] do
-      options
-    else
-      options |> Enum.reverse() |> Map.new(&{option_value(&1), &1})
-    end
-  end
+  def update_input_options(socket, force? \\ true) do
+    updated = assign_input_options(socket, force?)
+    reload? = force? or updated.assigns.input_options_key != socket.assigns[:input_options_key]
 
-  def update_input_options(socket) do
-    socket
-    |> assign_input_options(true)
+    updated
+    |> assign_label(reload?)
     |> assign_invalid_options()
-    |> assign_label()
   end
 
-  defp get_input_options(field, opts) do
+  # Keep the picker in its original order, reversing only the input to
+  # Map.new so the first duplicate wins.
+  defp index_options(options) do
+    if Enum.drop(options, 32) == [], do: options, else: option_map(options)
+  end
+
+  defp option_map(options), do: options |> Enum.reverse() |> Map.new(&{option_value(&1), &1})
+
+  defp get_input_options(field, opts, label_all?) do
     case opts |> Keyword.get(:options) |> Options.expand() do
       nil ->
         []
@@ -600,7 +592,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     end
     |> Enum.map(&ensure_string_values/1)
     |> Options.preload_identifiers()
-    |> Enum.map(&precompute_option/1)
+    |> Enum.map(&prepare_option(&1, label_all?))
   end
 
   defp ensure_string_values(%{label: label, value: value}) when not is_binary(value) do
@@ -609,28 +601,25 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp ensure_string_values(map), do: map
 
-  # Pre-shape entry-shaped options once at assignment time so render doesn't
-  # call `__identifier__` per option on every patch. Label/value options pass
-  # through untouched; selected-changeset lookup paths still receive raw
-  # entries, so the raw-entry clauses in `get_label`/`extract_label` remain.
-  defp precompute_option(%{label: _, value: _} = opt), do: opt
+  # A closed field keeps the full, preloaded entry for live preview. Match
+  # on its id even if the entry has a field of its own called "value".
+  defp prepare_option(%{label: _, value: _} = opt, _label_all?), do: opt
 
-  defp precompute_option(%{__struct__: module} = entry) do
+  defp prepare_option(%module{} = entry, label_all?) do
     if function_exported?(module, :__identifier__, 2) do
-      identifier = module.__identifier__(entry, skip_cover: true)
-
-      %{
-        value: to_string(entry.id),
-        label: Brando.Content.Identifier.title_text(identifier),
-        status: identifier.status,
-        entry: entry
-      }
+      option = %{value: to_string(entry.id), entry: entry}
+      if label_all?, do: with_identifier(option), else: option
     else
       entry
     end
   end
 
-  defp precompute_option(opt), do: opt
+  defp prepare_option(opt, _label_all?), do: opt
+
+  defp with_identifier(%{entry: entry} = option) do
+    identifier = entry.__struct__.__identifier__(entry, skip_cover: true)
+    Map.merge(option, %{label: Brando.Content.Identifier.title_text(identifier), status: identifier.status})
+  end
 
   defp option_value(opt), do: to_string(extract_value(opt))
 
@@ -645,23 +634,40 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     end
   end
 
-  def assign_label(%{assigns: %{input_options: input_options, selected_options: selected_options}} = socket) do
+  # Every selection change, including picks from another editor, passes
+  # through here. Reuse the lookup and its labels until the options reload.
+  def assign_label(%{assigns: assigns} = socket, reload? \\ false) do
+    %{input_options: options, selected_options: selected, relation_type: type} = assigns
+    values = compute_selected_values(selected, assigns.relation_key, type)
+
     socket
-    |> assign(
-      :count_label,
-      get_count_label(input_options, selected_options, socket.assigns.relation_type)
-    )
-    |> assign_selected_values()
+    |> assign(:count_label, get_count_label(options, selected, type))
+    |> assign(:selected_values, values)
+    |> assign(:option_lookup, option_lookup(assigns, values, reload?))
   end
 
-  # Precomputed MapSet of selected option values (as strings), excluding
-  # tombstoned changesets — replaces the per-option linear scans over
-  # `selected_options` during render. Kept in sync by piggybacking on
-  # `assign_label/1`, which every selection mutation already calls.
-  defp assign_selected_values(socket) do
-    %{selected_options: selected_options, relation_key: relation_key, relation_type: relation_type} = socket.assigns
+  defp option_lookup(%{selected_values: values, option_lookup: lookup}, values, false), do: lookup
+  defp option_lookup(%{open: true, input_options: options}, _values, true), do: index_options(options)
+  defp option_lookup(%{open: true, option_lookup: lookup}, _values, false), do: lookup
 
-    assign(socket, :selected_values, compute_selected_values(selected_options, relation_key, relation_type))
+  # The first closed selection builds the index. Keep it even if the field
+  # is cleared, and fill in only newly chosen entries on subsequent edits.
+  defp option_lookup(assigns, values, reload?) do
+    lookup = if reload?, do: assigns.input_options, else: assigns.option_lookup
+
+    if MapSet.size(values) == 0 do
+      lookup
+    else
+      index = if is_list(lookup), do: option_map(lookup), else: lookup
+      Enum.reduce(values, index, &label_selection/2)
+    end
+  end
+
+  defp label_selection(value, index) do
+    case index[value] do
+      %{entry: _} = option when not is_map_key(option, :label) -> Map.put(index, value, with_identifier(option))
+      _ -> index
+    end
   end
 
   defp compute_selected_values(selected_options, relation_key, relation_type)
@@ -930,7 +936,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp marked_as_deleted?(_), do: false
 
   # What a row shows for any shape of option: a plain label/value map, an
-  # entry precomputed by `precompute_option/1`, a selected association
+  # entry prepared by `prepare_option/2`, a selected association
   # changeset or a raw entry. The language is its only secondary line: every
   # option of a relation has the same content type, so that is left out.
   defp option_view(nil, id_prefix) do

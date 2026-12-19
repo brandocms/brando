@@ -1,0 +1,116 @@
+defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
+  use ExUnit.Case, async: true
+
+  alias Brando.Content.ModuleSet
+  alias Brando.Content.Var
+  alias BrandoAdmin.Components.Form.Input.MultiSelect
+  alias Ecto.Changeset
+  alias Phoenix.Component
+  alias Phoenix.LiveViewTest
+
+  defmodule Choice do
+    # A value field on an entry is unrelated to the option's value (its id).
+    defstruct [:id, :title, value: "unrelated"]
+
+    def __identifier__(entry, skip_cover: true) do
+      send(self(), {:identifier, entry.title})
+      %{title: entry.title, status: :published}
+    end
+  end
+
+  defp mount do
+    {:ok, socket} =
+      MultiSelect.mount(%Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, myself: %Phoenix.LiveComponent.CID{cid: 1}}
+      })
+
+    socket
+  end
+
+  defp var_field(values, key \\ "a") do
+    var = %Var{key: key, link_identifier_schemas: values}
+    Component.to_form(Changeset.change(var), as: "var")[:link_identifier_schemas]
+  end
+
+  defp html(socket) do
+    socket.assigns |> Map.put(:__changed__, nil) |> MultiSelect.render() |> LiveViewTest.rendered_to_string()
+  end
+
+  test "a closed field labels each selection once, even when the parent changes it" do
+    for count <- [3, 50] do
+      options = for id <- 1..count, do: %Choice{id: id, title: "Choice #{id}"}
+      options = options ++ [%Choice{id: "1", title: "Duplicate"}]
+      props = %{id: "multi", field: var_field(["1"]), opts: [options: options]}
+      {:ok, socket} = MultiSelect.update(props, mount())
+      assert_received {:identifier, "Choice 1"}
+      assert html(socket) =~ "Choice 1"
+      assert html(socket) =~ "status-published"
+      refute_received {:identifier, _}
+
+      props = %{props | field: var_field(["2", "1", "missing"])}
+      {:ok, socket} = MultiSelect.update(props, socket)
+      assert_received {:identifier, "Choice 2"}
+      assert html(socket) =~ "Choice 2, Choice 1, Missing option"
+      assert socket.assigns.invalid_options == [%{title: "missing"}]
+
+      {:ok, socket} = MultiSelect.update(props, socket)
+      assert html(socket) =~ "Choice 2"
+      refute_received {:identifier, _}
+    end
+  end
+
+  test "refresh and dependency changes invalidate labels, and opening shows every option" do
+    provider = fn form, _ ->
+      key = form[:key].value
+      [%Choice{id: 1, title: key}, %Choice{id: 2, title: "Other"}]
+    end
+
+    props = %{id: "multi", field: var_field([]), opts: [options: provider, options_depends_on: [:key]]}
+    {:ok, socket} = MultiSelect.update(props, mount())
+    refute_received {:identifier, _}
+
+    props = %{props | field: var_field(["1"])}
+    {:ok, socket} = MultiSelect.update(props, socket)
+    assert_received {:identifier, "a"}
+    props = %{props | field: var_field(["1"], "b")}
+    {:ok, socket} = MultiSelect.update(props, socket)
+    assert_received {:identifier, "b"}
+    {:ok, socket} = MultiSelect.update(%{action: :force_refresh_options}, socket)
+    assert_received {:identifier, "b"}
+    refute_received {:identifier, _}
+
+    {:ok, socket} = MultiSelect.update(Map.put(props, :open, true), socket)
+    assert html(socket) =~ ~s(data-label="Other")
+    assert_received {:identifier, "b"}
+    assert_received {:identifier, "Other"}
+    {:ok, socket} = MultiSelect.update(props, socket)
+    assert html(socket) =~ ~s(data-label="Other")
+    refute_received {:identifier, _}
+  end
+
+  test "a preset names its unselected entries before the picker opens" do
+    options = [%Choice{id: 1, title: "Bold"}, %{label: "Italic", value: 2}]
+    preset = %{key: "basic", label: "Basic", values: ["1", "2"]}
+    props = %{id: "multi", field: var_field([]), opts: [options: options, presets: [preset]]}
+    {:ok, socket} = MultiSelect.update(props, mount())
+    assert html(socket) =~ "Bold, Italic"
+  end
+
+  test "remote selection before opening passes the whole module to live preview" do
+    entry = %Brando.Content.Module{id: 42, name: %{"en" => "Hero"}, namespace: %{"en" => "General"}, code: "template"}
+    set = %ModuleSet{module_set_modules: []}
+    field = Component.to_form(Changeset.change(set), as: "module_set")[:module_set_modules]
+
+    props = %{
+      id: "modules",
+      field: field,
+      opts: [options: [entry], relation_key: :module_id, relation: :module],
+      on_change: &send(self(), &1)
+    }
+
+    {:ok, socket} = MultiSelect.update(props, mount())
+    {:ok, socket} = MultiSelect.update(%{event: "apply_remote_selections", selected_ids: ["42"]}, socket)
+    assert_received %{event: "update_entry_relation", updated_relation: [%{module: ^entry}]}
+    assert html(socket) =~ "Hero"
+  end
+end
