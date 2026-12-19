@@ -71,6 +71,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.NotesDrawer
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.Preview
+  alias BrandoAdmin.Components.Form.PreviewChooser
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.RelationRows
   alias BrandoAdmin.Components.Form.RevisionsDrawer
@@ -173,7 +174,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:live_preview_target, "desktop")
      |> assign(:live_preview_schema_target, nil)
      |> assign(:pending_live_preview_target, nil)
-     |> assign(:live_preview_menu_open?, false)
      |> assign(:sharing_preview?, false)
      |> assign(:live_preview_ready?, false)
      |> assign(:live_preview_active?, false)
@@ -1797,12 +1797,12 @@ defmodule BrandoAdmin.Components.Form do
 
   # Events that wait for a heavy entry's blocks (`handle_event/3`)
   @wait_for_blocks ~w(save save_form push_submit push_submit_redirect push_submit_new push_submit_minor
-                      open_live_preview open_live_preview_standalone select_preview_target toggle_preview_targets
+                      open_live_preview open_live_preview_standalone select_preview_target
                       share_link store_revision)
 
   # Events a tab that edits no more still takes (`handle_event/3`)
   @read_only_events ~w(blur noop draft_capture select_tab open_live_preview open_live_preview_standalone
-                       select_preview_target change_preview_target toggle_preview_targets close_preview_targets
+                       select_preview_target change_preview_target
                        refresh_live_preview recover_live_preview_state recover_drawer_state share_link
                        toggle_revisions_drawer_status)
 
@@ -5754,76 +5754,16 @@ defmodule BrandoAdmin.Components.Form do
               >
                 <.icon name="eye" class="s" />
               </button>
-              <div
+              <.live_component
                 :if={length(@live_preview_targets) > 1}
-                class="preview-chooser form-tool-preview"
-                phx-click-away={if @live_preview_menu_open?, do: "close_preview_targets"}
-                phx-target={@myself}
-              >
-                <button
-                  id={"#{@id}-preview-trigger"}
-                  type="button"
-                  class={["live-preview-toggle preview-chooser-trigger", @live_preview_active? && "active"]}
-                  disabled={!@blocks_ready? && !@live_preview_active?}
-                  data-toggle-preview={JS.push("open_live_preview", target: @myself)}
-                  phx-click="toggle_preview_targets"
-                  phx-target={@myself}
-                  aria-label={gettext("Live preview")}
-                  aria-expanded={to_string(@live_preview_menu_open?)}
-                  aria-controls={"#{@id}-preview-choices"}
-                  data-tooltip={gettext("Choose preview")}
-                >
-                  <.icon name="eye" class="s" />
-                  <.icon name="chevron-down" class="preview-chooser-chevron dropdown-chevron" />
-                </button>
-                <div
-                  :if={@live_preview_menu_open?}
-                  id={"#{@id}-preview-choices"}
-                  class="preview-choices"
-                  phx-hook="Brando.PreviewChoices"
-                  data-dropdown-close={JS.push("close_preview_targets", target: @myself)}
-                  role="group"
-                  aria-labelledby={"#{@id}-preview-heading"}
-                  phx-target={@myself}
-                  phx-window-keydown={
-                    JS.push("close_preview_targets", target: @myself) |> JS.focus(to: "##{@id}-preview-trigger")
-                  }
-                  phx-key="Escape"
-                >
-                  <div id={"#{@id}-preview-heading"} class="preview-choices-heading">{gettext("Preview as")}</div>
-                  <%!-- Another target renders the blocks: not before they load --%>
-                  <button
-                    :for={preview <- @live_preview_targets}
-                    type="button"
-                    class="preview-choice"
-                    disabled={!@blocks_ready?}
-                    phx-click={
-                      JS.push("select_preview_target", target: @myself, value: %{name: preview.name})
-                      |> JS.focus(to: "##{@id}-preview-trigger")
-                    }
-                    aria-pressed={
-                      to_string(
-                        @live_preview_active? && preview.name == (@live_preview_schema_target || @live_preview_default_target)
-                      )
-                    }
-                  >
-                    <span class="preview-choice-copy">
-                      <span class="preview-choice-label">{preview.label}</span>
-                      <span :if={preview.description} class="preview-choice-description">{preview.description}</span>
-                    </span>
-                    <.icon name="check" class="preview-choice-check" />
-                  </button>
-                  <button
-                    :if={@live_preview_active?}
-                    type="button"
-                    class="preview-choice-close"
-                    phx-click={JS.push("open_live_preview", target: @myself) |> JS.focus(to: "##{@id}-preview-trigger")}
-                  >
-                    <.icon name="x" class="s" />
-                    {gettext("Close preview")}
-                  </button>
-                </div>
-              </div>
+                module={PreviewChooser}
+                id={@id}
+                form_cid={@myself}
+                targets={@live_preview_targets}
+                selected={@live_preview_schema_target || @live_preview_default_target}
+                active?={@live_preview_active?}
+                blocks_ready?={@blocks_ready?}
+              />
               <.toolbar_more
                 id={@id}
                 target={@myself}
@@ -6552,7 +6492,7 @@ defmodule BrandoAdmin.Components.Form do
   # Closing a preview (recovered after a reconnect) needs no blocks.
   def handle_event(event, _params, %{assigns: %{blocks_ready?: false}} = socket)
       when event in @wait_for_blocks and
-             not (event in ~w(open_live_preview toggle_preview_targets) and socket.assigns.live_preview_active?),
+             not (event == "open_live_preview" and socket.assigns.live_preview_active?),
       do: {:noreply, socket}
 
   def handle_event("save_form", %{"stay" => true} = params, socket),
@@ -7745,21 +7685,13 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, fetch_root_blocks(socket, :store_revision, 150)}
   end
 
-  def handle_event("toggle_preview_targets", _, socket) do
-    {:noreply, assign(socket, :live_preview_menu_open?, !socket.assigns.live_preview_menu_open?)}
-  end
-
-  def handle_event("close_preview_targets", _, socket) do
-    {:noreply, assign(socket, :live_preview_menu_open?, false)}
-  end
-
   def handle_event("select_preview_target", %{"name" => name}, socket) do
     case Enum.find(socket.assigns.live_preview_targets, &(to_string(&1.name) == name)) do
       nil ->
         {:noreply, socket}
 
       target ->
-        socket = assign(socket, :live_preview_menu_open?, false)
+        close_preview_chooser(socket)
 
         if socket.assigns.live_preview_active? do
           socket = socket |> Preview.cancel() |> assign(:pending_live_preview_target, target.name)
@@ -7821,12 +7753,12 @@ defmodule BrandoAdmin.Components.Form do
 
   # close live_preview
   def handle_event("open_live_preview", _, %{assigns: %{live_preview_active?: true}} = socket) do
+    close_preview_chooser(socket)
     LivePreview.cleanup_cache(socket.assigns.live_preview_cache_key)
 
     socket
     |> Preview.cancel()
     |> assign(:live_preview_active?, false)
-    |> assign(:live_preview_menu_open?, false)
     |> assign(:pending_live_preview_target, nil)
     |> put_live_preview_key(nil)
     |> push_event("js-exec", %{to: "#sidebar", attr: "data-js-show"})
@@ -8690,6 +8622,11 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp maybe_finish_live_preview_recovery(socket), do: socket
+
+  defp close_preview_chooser(socket) do
+    if length(socket.assigns.live_preview_targets) > 1,
+      do: send_update(PreviewChooser, id: socket.assigns.id, open?: false)
+  end
 
   # Listens for `LivePreview.report_lost_patches/1` while a preview is open,
   # routed back here by `LiveView.Form.Hooks`.

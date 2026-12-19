@@ -5320,7 +5320,7 @@ msgstr "Velg ett av alternativene."
 msgid "Choose one replacement file at a time"
 msgstr "Velg én erstatningsfil om gangen"
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Choose preview"
 msgstr "Velg forhåndsvisning"
@@ -5571,6 +5571,7 @@ msgid "Close notes"
 msgstr "Lukk notater"
 
 #: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Close preview"
 msgstr "Lukk forhåndsvisningen"
@@ -12347,6 +12348,7 @@ msgstr "Publisert side"
 
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Live preview"
 msgstr "Direkte forhåndsvisning"
@@ -16743,7 +16745,7 @@ msgstr "Forhåndsvis en versjon"
 msgid "Preview a version before selecting it."
 msgstr "Forhåndsvis en versjon før du velger den."
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Preview as"
 msgstr "Forhåndsvis som"

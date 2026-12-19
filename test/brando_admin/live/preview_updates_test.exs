@@ -10,6 +10,23 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     {:ok, page: page}
   end
 
+  test "the chooser patches separately and closes only on a valid selection", c do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    form = cid_of(view, "#page_form_form")
+    refute cid_of(view, ".preview-chooser-trigger") == form
+
+    key = open_preview(view)
+    refute has_element?(view, ".preview-choices")
+    view |> element(".preview-chooser-trigger") |> render_click()
+    assert has_element?(view, ".preview-choice[aria-pressed=true]", "Blocks")
+
+    view |> with_target(form) |> render_hook("select_preview_target", %{"name" => "unknown"})
+    assert has_element?(view, ".preview-choices")
+    view |> element(".preview-choice", "Localized") |> render_click()
+    refute has_element?(view, ".preview-choices")
+    await(fn -> LivePreview.target_name(key) == :localized end)
+  end
+
   test "entry edits render the current unsaved value through scheduled block collection", %{conn: conn, page: page} do
     {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
     key = open_preview(view, cleanup: false)

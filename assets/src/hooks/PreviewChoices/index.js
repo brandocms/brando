@@ -1,7 +1,6 @@
 import { positionDropdown, promoteDropdown } from '../../floatingDropdowns'
 
-// The form owns whether this menu is mounted. Retain its existing close and
-// selection events; the hook only positions the currently rendered choices.
+// PreviewChooser mounts the menu only while open.
 export default app => ({
   mounted() {
     const trigger = this.el.previousElementSibling

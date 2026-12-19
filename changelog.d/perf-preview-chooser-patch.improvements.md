@@ -1,0 +1,1 @@
+- Opening and dismissing the Live preview menu is faster on entries with many blocks.
