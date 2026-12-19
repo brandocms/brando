@@ -1,0 +1,1 @@
+- Saving recovery copies takes less time on entries with many blocks or transformer rows.

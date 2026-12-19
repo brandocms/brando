@@ -820,16 +820,26 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def main_params(socket, changeset), do: main_params(socket.assigns.schema, socket.assigns.form_blueprint, changeset)
 
   def main_params(schema, blueprint, changeset) do
-    names = input_names(blueprint)
-    allowed = Enum.map(schema.__schema__(:fields), &to_string/1) ++ names
-    blocks = Enum.map(blueprint.blocks, &"entry_#{&1.name}")
-    transformers = Enum.map(blueprint.transformers, fn {name, _, _} -> to_string(name) end)
+    allowed = Enum.map(schema.__schema__(:fields), &to_string/1) ++ input_names(blueprint)
+    parts = Enum.map(blueprint.blocks, &:"entry_#{&1.name}") ++ Enum.map(blueprint.transformers, &elem(&1, 0))
 
     changeset
+    |> without_part_rows(parts)
     |> Params.snapshot()
     |> Map.take(allowed)
-    |> Map.drop(blocks ++ transformers ++ ["id", "creator_id", "deleted_at"])
+    |> Map.drop(Enum.map([:id, :creator_id, :deleted_at | parts], &to_string/1))
   end
+
+  # Blocks and transformers supply their own snapshots. Skip both the loaded
+  # rows and their edits, then still drop any raw input restored for errors.
+  defp without_part_rows(%Ecto.Changeset{data: %_{} = data} = cs, parts) do
+    fields = Enum.filter(parts, &match?({_, %{cardinality: :many}}, cs.types[&1]))
+    # Keep the iteration order of changes: a picked asset and its FK can write the same key.
+    changes = Enum.reduce(fields, cs.changes, &Map.replace(&2, &1, []))
+    %{cs | data: Ecto.reset_fields(data, fields), changes: changes}
+  end
+
+  defp without_part_rows(changeset, _parts), do: changeset
 
   @doc """
   A saved entry in the shape of a recovery payload (`"main"`, `"blocks"`,
