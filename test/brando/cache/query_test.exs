@@ -45,6 +45,15 @@ defmodule Brando.Cache.QueryTest do
     assert {:miss, ^key, 500} = Query.try_cache(query, {:ttl, 500})
   end
 
+  test "a single written without an eviction ID cannot supply a stale hit" do
+    query = {:single, "pages", %{matches: %{id: 1}}}
+    key = Query.hash_query(query)
+    Query.put(key, :untracked, :infinite)
+
+    Query.evict_entry(Page, 1)
+    assert {:miss, ^key, :infinite} = Query.try_cache(query, {:ttl, :infinite})
+  end
+
   test "replacing a result changes which entry evicts it" do
     key = Query.hash_query({:single, "pages", %{matches: %{uri: ["home"]}}})
     Query.put(key, :previous, :infinite, 1)

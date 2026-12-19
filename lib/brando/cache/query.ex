@@ -3,8 +3,10 @@ defmodule Brando.Cache.Query do
   Interactions with query cache
 
   Lists and singles are stored under the exact key from `hash_query/1`.
-  A single keeps the result ID alongside the value so `evict_entry/2` can
-  find every query that returned that entry.
+  Store singles with `put/4`, which keeps the result ID alongside the value
+  so `evict_entry/2` can find every query that returned that entry. A single
+  without this ID is a miss. Evictions and clears operate on this node's
+  Cachex `:query` table, which a configured cache module must also use.
 
   ## Evict after commit
 
@@ -36,7 +38,7 @@ defmodule Brando.Cache.Query do
   """
   use Brando.Tracing.Decorator
 
-  import Cachex.Spec, only: [entry: 1, entry_idx: 1]
+  import Cachex.Spec, only: [cache: 1, entry: 1]
 
   alias Brando.Cache.Freshness
   alias Brando.CacheSync
@@ -102,8 +104,9 @@ defmodule Brando.Cache.Query do
     end
   end
 
+  defp cached_value({:tenant, _, key}, val), do: cached_value(key, val)
   defp cached_value({:single, _, _}, {:single, _id, val}), do: val
-  defp cached_value({:tenant, _, {:single, _, _}}, {:single, _id, val}), do: val
+  defp cached_value({:single, _, _}, _untracked), do: nil
   defp cached_value(_key, val), do: val
 
   def put(key, val, ttl \\ :timer.minutes(15))
@@ -308,17 +311,20 @@ defmodule Brando.Cache.Query do
     perform_eviction(:single, source)
   end
 
-  # Return only the key from ETS so eviction never copies a whole result.
+  # A query can return a different ID on its next fill. Match and delete
+  # each record together, as Cachex does for expiry, so evicting the old ID
+  # cannot delete a replacement between selecting the key and deleting it.
   @spec perform_eviction(:list | :single, binary(), term()) :: :ok
   defp perform_eviction(type, source, value_pattern \\ :_) do
     key_pattern = Brando.Tenant.cache_key({type, source, :_})
     pattern = entry(key: key_pattern, value: value_pattern, _: :_)
-    ms = [{pattern, [], [{:element, entry_idx(:key), :"$_"}]}]
 
-    :query
-    |> Cachex.stream!(ms)
-    |> Enum.each(&Cachex.del(:query, &1))
-  rescue
-    Cachex.Error -> :ok
+    # Respect Cachex key locks without enabling transactions on the default cache.
+    Cachex.execute(:query, fn cache(name: table, transactions: locks?) = cache ->
+      delete = fn -> :ets.select_delete(table, [{pattern, [], [true]}]) end
+      if locks?, do: Cachex.transaction(cache, [], delete), else: delete.()
+    end)
+
+    :ok
   end
 end
