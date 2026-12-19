@@ -1,0 +1,1 @@
+- Forms with many variables open faster because only link definition editors look up the available schemas.
