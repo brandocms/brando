@@ -112,6 +112,12 @@ defmodule Brando.JSONLD.Schema.IdentityTypeFieldsTest do
   end
 
   for {type, mod} <- @all_types do
+    # struct/2 silently drops any key the schema doesn't declare.
+    test "#{type} declares every field the identity builder supplies" do
+      fields = Schema.IdentitySchema.build_base({identity(unquote(type)), seo()})
+      assert Map.keys(fields) -- Map.keys(unquote(mod).__struct__()) == []
+    end
+
     test "#{type} carries every Organization property" do
       config = [
         legal_name: "Bielke & Yang AS",
