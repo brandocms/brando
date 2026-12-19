@@ -91,6 +91,7 @@ defmodule Brando.Webhooks do
   alias Brando.Activity
   alias Brando.Authorization.Boundary
   alias Brando.ContentEvents.Event
+  alias Brando.Environments.DeliveryLifecycle
   alias Brando.Repo
   alias Brando.Tenant.Job, as: TenantJob
   alias Brando.Webhooks.Delivery
@@ -105,7 +106,6 @@ defmodule Brando.Webhooks do
   @default_concurrency 2
   @default_site_concurrency 3
   @test_event "webhook.test"
-  @batch_size 500
 
   ## Configuration
 
@@ -619,59 +619,15 @@ defmodule Brando.Webhooks do
   the copy calls no endpoint. Webhooks paused for another reason stay as
   they are. `actor` is recorded in Activity.
   """
-  def after_environment_copy(prefix, actor \\ :system) do
-    if tables?(prefix), do: pause_copied(prefix, actor), else: :ok
-  end
+  def after_environment_copy(prefix, actor \\ :system),
+    do: DeliveryLifecycle.after_environment_copy(Webhook, Delivery, prefix, actor)
 
   @doc """
   After the environment at `prefix` became the live one: its webhooks paused
   because the environment was a copy are resumed. Webhooks paused after
   failures or by hand stay paused. Returns how many were resumed.
   """
-  def after_going_live(prefix, actor \\ :system) do
-    if tables?(prefix), do: resume_copied(prefix, actor), else: 0
-  end
-
-  defp tables?(prefix) do
-    %{rows: [[table]]} = Repo.repo().query!("SELECT to_regclass($1)::text", [~s("#{prefix}".webhooks)])
-    not is_nil(table)
-  end
-
-  defp pause_copied(prefix, actor) do
-    now = DateTime.utc_now()
-
-    {_count, paused} =
-      Repo.update_all(
-        from(w in Webhook, where: w.active == true, select: w),
-        [set: [active: false, paused_reason: :environment_copy, paused_at: now]],
-        prefix: prefix
-      )
-
-    Repo.delete_all(Delivery, prefix: prefix)
-
-    record_lifecycle(prefix, paused, actor, %{"webhook" => "paused", "reason" => "environment_copy"})
-    :ok
-  rescue
-    error ->
-      Logger.error("[Brando.Webhooks] Could not pause the webhooks of #{prefix}: " <> Exception.message(error))
-      {:error, :webhooks_not_paused}
-  end
-
-  defp resume_copied(prefix, actor) do
-    {count, resumed} =
-      Repo.update_all(
-        from(w in Webhook, where: w.active == false and w.paused_reason == :environment_copy, select: w),
-        [set: [active: true, paused_reason: nil, paused_at: nil, failing_since: nil]],
-        prefix: prefix
-      )
-
-    record_lifecycle(prefix, resumed, actor, %{"webhook" => "resumed", "reason" => "went_live"})
-    count
-  rescue
-    error ->
-      Logger.error("[Brando.Webhooks] Could not resume the webhooks of #{prefix}: " <> Exception.message(error))
-      0
-  end
+  def after_going_live(prefix, actor \\ :system), do: DeliveryLifecycle.after_going_live(Webhook, prefix, actor)
 
   ## A database from another installation
 
@@ -684,33 +640,7 @@ defmodule Brando.Webhooks do
   name of the first `named`.
   """
   @spec pause_active(String.t() | nil, term(), non_neg_integer()) :: %{count: non_neg_integer(), named: [map()]}
-  def pause_active(prefix, actor, named) do
-    if tables?(schema(prefix)),
-      do: pause_active_batches(prefix, actor, named, %{count: 0, named: []}),
-      else: %{count: 0, named: []}
-  end
-
-  defp pause_active_batches(prefix, actor, named, acc) do
-    batch =
-      from(w in Webhook,
-        where: w.active == true or w.paused_reason == :environment_copy,
-        select: w.id,
-        limit: @batch_size
-      )
-
-    {count, paused} =
-      Repo.update_all(
-        from(w in Webhook, where: w.id in subquery(Ecto.Query.put_query_prefix(batch, schema(prefix))), select: w),
-        [set: [active: false, paused_reason: :manual, paused_at: DateTime.utc_now()]],
-        prefix: schema(prefix)
-      )
-
-    record_lifecycle(prefix, paused, actor, %{"webhook" => "paused", "reason" => "manual"})
-    names = paused |> Enum.sort_by(& &1.id) |> Enum.map(&%{"id" => &1.id, "name" => &1.name})
-    acc = %{count: acc.count + count, named: Enum.take(acc.named ++ names, named)}
-
-    if count < @batch_size, do: acc, else: pause_active_batches(prefix, actor, named, acc)
-  end
+  def pause_active(prefix, actor, named), do: DeliveryLifecycle.pause_active(Webhook, prefix, actor, named)
 
   @doc """
   How many webhooks of the environment at `prefix` (nil for `public`) have a
@@ -719,11 +649,7 @@ defmodule Brando.Webhooks do
   copy. Read in batches.
   """
   @spec count_unreadable(String.t() | nil) :: non_neg_integer()
-  def count_unreadable(prefix) do
-    if tables?(schema(prefix)),
-      do: reduce_unreadable(prefix, 0, 0, fn _webhook, count -> count + 1 end),
-      else: 0
-  end
+  def count_unreadable(prefix), do: DeliveryLifecycle.count_unreadable(Webhook, prefix)
 
   @doc """
   Pauses by hand (`:manual`) the webhooks `count_unreadable/1` counts, keeping
@@ -732,16 +658,7 @@ defmodule Brando.Webhooks do
   then no longer resumes when the environment goes live. Returns how many.
   """
   @spec pause_unreadable(String.t() | nil, term()) :: non_neg_integer()
-  def pause_unreadable(prefix, actor) do
-    if tables?(schema(prefix)) do
-      reduce_unreadable(prefix, 0, 0, &count_paused(prefix, &1, &2, actor))
-    else
-      0
-    end
-  end
-
-  defp count_paused(prefix, webhook, count, actor),
-    do: if(pause_unreadable_one(prefix, webhook, actor), do: count + 1, else: count)
+  def pause_unreadable(prefix, actor), do: DeliveryLifecycle.pause_unreadable(Webhook, prefix, actor)
 
   @doc """
   Pauses `webhook` by hand while its stored secret is still the one `webhook` holds,
@@ -749,60 +666,8 @@ defmodule Brando.Webhooks do
   `pause_unreadable/2` does for each. Returns whether it did.
   """
   @spec pause_unreadable_one(String.t() | nil, Webhook.t(), term()) :: boolean()
-  def pause_unreadable_one(prefix, %Webhook{} = webhook, actor) do
-    {paused, rows} =
-      Repo.update_all(
-        from(w in Webhook,
-          where: w.id == ^webhook.id and w.secret_ciphertext == ^webhook.secret_ciphertext,
-          where: w.active == true or w.paused_reason == :environment_copy,
-          select: w
-        ),
-        [set: [active: false, paused_reason: :manual, paused_at: DateTime.utc_now()]],
-        prefix: schema(prefix)
-      )
-
-    record_lifecycle(prefix, rows, actor, %{"webhook" => "paused", "reason" => "manual"})
-    paused == 1
-  end
-
-  defp reduce_unreadable(prefix, after_id, acc, fun) do
-    batch =
-      Repo.all(
-        from(w in Webhook,
-          where: w.id > ^after_id and (w.active == true or w.paused_reason == :environment_copy),
-          where: not is_nil(w.secret_ciphertext) and w.secret_ciphertext != "",
-          order_by: w.id,
-          limit: @batch_size,
-          select: struct(w, [:id, :secret_ciphertext])
-        ),
-        prefix: schema(prefix)
-      )
-
-    acc = batch |> Enum.filter(&(secret(&1) == {:error, :secret_unreadable})) |> Enum.reduce(acc, fun)
-
-    case batch do
-      [] -> acc
-      _ -> reduce_unreadable(prefix, batch |> Enum.map(& &1.id) |> Enum.max(), acc, fun)
-    end
-  end
-
-  defp schema(nil), do: "public"
-  defp schema(prefix), do: prefix
-
-  defp in_schema(nil, fun), do: Brando.Tenant.with_public(fun)
-  defp in_schema(prefix, fun), do: Brando.Tenant.with_prefix(prefix, fun)
-
-  defp record_lifecycle(_prefix, [], _actor, _details), do: :ok
-
-  defp record_lifecycle(prefix, webhooks, actor, details) do
-    in_schema(prefix, fn ->
-      Enum.each(webhooks, fn webhook ->
-        Activity.setting_changed(:updated, webhook, webhook.name, actor, fields: ["active"], details: details)
-      end)
-
-      broadcast(:changed)
-    end)
-  end
+  def pause_unreadable_one(prefix, %Webhook{} = webhook, actor),
+    do: DeliveryLifecycle.pause_unreadable_one(prefix, webhook, actor)
 
   ## Updates for the admin
 
