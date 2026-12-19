@@ -1,0 +1,1 @@
+- A group member’s access report opens faster in Configuration → Permissions.

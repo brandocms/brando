@@ -2,7 +2,9 @@ defmodule Brando.AuthorizationTestPolicy do
   @moduledoc false
   import Ecto.Query, only: [where: 3]
 
-  def authorize(_scope, _action, schema) when is_atom(schema), do: :ok
+  def authorize(_scope, action, schema) when is_atom(schema) do
+    if Process.get(:authorization_test_policy_denies) == {action, schema}, do: false, else: :ok
+  end
 
   def authorize(scope, _action, entry) do
     # Lets a test make the check fail, as a broken policy or database would

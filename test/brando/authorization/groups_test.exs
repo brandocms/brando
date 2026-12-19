@@ -7,6 +7,7 @@ defmodule Brando.Authorization.GroupsTest do
   alias Brando.Authorization.{Catalog, Engine, Group, Groups, Migration, Scope}
   alias Brando.Factory
   alias Brando.Pages.Page
+  alias Brando.Sites.GlobalSet
   alias Brando.Tenant.Registry
 
   setup do
@@ -62,6 +63,71 @@ defmodule Brando.Authorization.GroupsTest do
     {:ok, :ok} = Groups.remove_member(c.scope, publishing.id, c.user.id)
     assert Authorization.can?(c.user, :update, Page)
     refute Authorization.can?(c.user, :publish, Page)
+  end
+
+  describe "effective/2" do
+    test "reports the scoped catalog in order with the member's direct and implied grants", c do
+      put_test_env(:tenancy_mode, :multi)
+      site = site("Acme", "report-acme")
+      scope = Scope.site(c.owner, site)
+      keys = ~w(brando.admin.access brando.sites_global_sets.update)
+      {:ok, group} = Groups.create(scope, %{name: "Settings"}, keys)
+      {:ok, :ok} = Groups.add_member(scope, group.id, c.editor.id)
+
+      assert {:ok, rows} = Groups.effective(scope, c.editor.id)
+      member = Engine.snapshot(Scope.site(c.editor, site))
+
+      expected =
+        for permission <- Catalog.all(), :site in permission.scopes do
+          Map.put(permission, :explanation, Engine.explain(member, permission.action, permission.subject))
+        end
+
+      assert rows === expected
+      explanations = Map.new(rows, &{{&1.subject, &1.action}, &1.explanation})
+      source = %{id: group.id, name: group.name}
+      assert %{allowed?: true, groups: [^source]} = explanations[{GlobalSet, :update}]
+      assert %{allowed?: true, groups: [^source]} = explanations[{GlobalSet, :update_values}]
+      assert %{reason: :superuser_only} = explanations[{Brando.Content.Module, :update}]
+      assert %{reason: :missing_grant} = explanations[{Page, :read}]
+    end
+
+    test "requires group read access and membership in the selected site", c do
+      put_test_env(:tenancy_mode, :multi)
+      acme = site("Acme", "member-acme")
+      beta = site("Beta", "member-beta")
+      scope = Scope.site(c.owner, acme)
+      {:ok, group} = Groups.create(scope, %{name: "Readers"}, ["brando.admin.access"])
+      {:ok, :ok} = Groups.add_member(scope, group.id, c.user.id)
+
+      assert {:error, :forbidden} = Groups.effective(Scope.site(c.user, acme), c.user.id)
+      assert {:error, :forbidden} = Groups.effective(Scope.site(c.owner, beta), c.user.id)
+    end
+
+    test "a legacy Superuser can review a member's prepared grants before cutover", c do
+      viewer = Scope.standalone(Factory.insert(:random_user, role: :superuser))
+      assert {:error, :forbidden} = Groups.effective(viewer, c.editor.id)
+
+      put_test_env(:authorization_mode, :legacy)
+      assert {:ok, rows} = Groups.effective(viewer, c.editor.id)
+      page = Enum.find(rows, &(&1.key == "brando.pages.update"))
+      assert %{allowed?: true, superuser?: false, groups: [%{name: "Editor"}]} = page.explanation
+    end
+
+    test "keeps the rows for an inactive member and denies every permission", c do
+      Repo.update!(Ecto.Changeset.change(c.editor, active: false))
+      assert {:ok, [_ | _] = rows} = Groups.effective(c.scope, c.editor.id)
+      assert Enum.all?(rows, &(&1.explanation.reason == :inactive_account))
+    end
+
+    test "schema policies can deny even a Superuser", c do
+      {:ok, group} = Groups.create(c.scope, %{name: "Reviewers"})
+      {:ok, :ok} = Groups.add_member(c.scope, group.id, c.owner.id)
+      Process.put(:authorization_test_policy_denies, {:update, Brando.AuthorizationTestResources.Page})
+
+      assert {:ok, rows} = Groups.effective(c.scope, c.owner.id)
+      page = Enum.find(rows, &(&1.key == "authorization.policy_pages.update"))
+      assert %{allowed?: false, reason: :policy_denied, superuser?: true} = page.explanation
+    end
   end
 
   test "updates reject unknown grants, wrong-scope grants and stale forms without changing saved rights", c do
@@ -244,6 +310,8 @@ defmodule Brando.Authorization.GroupsTest do
   end
 
   defp site(name, key) do
+    on_exit(:clear_tenant_cache, &Brando.Tenant.Cache.clear/0)
+
     {:ok, site} =
       Registry.create_site(%{
         name: name,
