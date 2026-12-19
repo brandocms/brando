@@ -5,6 +5,14 @@ defmodule BrandoAdmin.Components.Form.DraftPreviewTest do
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.TextDiff
 
+  test "a change from an integer to a float keeps both representations" do
+    saved = %{"main" => %{"amount" => 1}}
+    recovered = %{"main" => %{"amount" => 1.0}}
+
+    assert [%{before: [_, %{text: "1"}], after: [_, %{text: "1.0"}]}] =
+             DraftPreview.comparisons(saved, recovered)
+  end
+
   test "compares multiline content against saved values without ref editor configuration" do
     ref = %{
       "name" => "text",

@@ -3,6 +3,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
   use Gettext, backend: Brando.Gettext
   alias BrandoAdmin.Components.Form.DraftPreview.References
 
+  @gallery_fields ~w(gallery_objects gallery_object_overrides)
+
   # A presentation-only collection. Items are aligned by identity, while their
   # original positions are retained separately for the movement summary.
   defstruct items: []
@@ -27,6 +29,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
 
     blocks ++ entry ++ related
   end
+
+  defp blocks([], [], _path), do: []
 
   defp blocks(before, after_rows, path) do
     {before, after_rows} = {indexed(before, &block_key/2), indexed(after_rows, &block_key/2)}
@@ -68,12 +72,25 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
   defp children(block), do: block["children"] || []
 
   defp content(title, before, after_value) do
-    {before, after_value, orders} = align(before, after_value, [title])
+    # Even unchanged galleries need the labels and placement keys that gallery/4 supplies.
+    {before, after_value, orders} =
+      if before === after_value and not contains_gallery?(before),
+        do: {before, before, []},
+        else: align(before, after_value, [title])
+
     # A ref may contain both its gallery and per-placement overrides. They
     # describe the same movement, so present that order just once.
     Enum.uniq_by(orders, &{&1.title, Enum.map(&1.moves, fn move -> {move.title, move.from, move.to} end)}) ++
       [%{kind: :content, title: title, before: before, after: after_value}]
   end
+
+  defp contains_gallery?(%References{}), do: false
+
+  defp contains_gallery?(map) when is_map(map),
+    do: Enum.any?(map, fn {key, value} -> key in @gallery_fields or contains_gallery?(value) end)
+
+  defp contains_gallery?(list) when is_list(list), do: Enum.any?(list, &contains_gallery?/1)
+  defp contains_gallery?(_), do: false
 
   defp align(%References{} = before, after_value, _), do: {before, after_value, []}
   defp align(before, %References{} = after_value, _), do: {before, after_value, []}
@@ -114,7 +131,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
   end
 
   defp gallery_lists?(old, new, key),
-    do: key in ~w(gallery_objects gallery_object_overrides) && is_list(old[key] || []) && is_list(new[key] || [])
+    do: key in @gallery_fields && is_list(old[key] || []) && is_list(new[key] || [])
 
   defp put_present(acc, source, key, value) do
     if Map.has_key?(source, key), do: Map.put(acc, key, value), else: acc

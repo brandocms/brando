@@ -81,6 +81,36 @@ defmodule BrandoAdmin.Components.Form.DraftReorderPreviewTest do
     }
   end
 
+  test "unchanged galleries in refs and overrides in transformer rows keep their media labels and keys" do
+    image = %{"image_id" => 1}
+    ref = %{"name" => "photos", "data" => %{}, "gallery" => %{"gallery_objects" => [image, image]}}
+    override = %{"object_id" => "2", "object_type" => "image", "title" => "Coast"}
+
+    saved =
+      payload([%{"uid" => "a", "refs" => [ref]}])
+      |> Map.put("transformers", %{"slides" => [%{"gallery_object_overrides" => [override]}]})
+
+    assert [
+             %{title: "Block 1", before: photos, after: photos},
+             %{title: "Slides", before: slides, after: slides}
+           ] = DraftPreview.comparisons(saved, saved, references: refs())
+
+    field = "Photos › Gallery › Images and videos › Portrait.jpg › Image"
+    assert Enum.map(photos, & &1.text) == [field, "Portrait.jpg", field, "Portrait.jpg"]
+
+    assert for(%{type: :media, key: key} <- photos, do: key) == [
+             {{{{:image, "1"}, 0}, field}, :image, 1},
+             {{{{:image, "1"}, 1}, field}, :image, 1}
+           ]
+
+    assert Enum.map(slides, & &1.text) == [
+             "1 › Image and video settings › Landscape.jpg › Title",
+             "Coast",
+             "1 › Image and video settings › Landscape.jpg › Media",
+             "Landscape.jpg"
+           ]
+  end
+
   test "gallery objects and their overrides share one movement summary with thumbnails" do
     objects = [%{"id" => 10, "image_id" => 1}, %{"id" => 20, "image_id" => 2}]
 

@@ -21,41 +21,41 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
         [order]
 
       comparison ->
-        [before, after_section] =
-          [section(comparison.title, comparison.before), section(comparison.title, comparison.after)]
-          |> translate_fields(labels)
+        before = lines(comparison.before, labels)
+        after_lines = if comparison.before === comparison.after, do: before, else: lines(comparison.after, labels)
 
-        if before.rows == [] && after_section.rows == [],
+        if before == [] and after_lines == [],
           do: [],
-          else: [%{comparison | before: lines(before), after: lines(after_section)}]
+          else: [%{comparison | before: before, after: after_lines}]
     end)
   end
 
-  defp lines(nil), do: []
-
-  defp lines(section) do
-    Enum.flat_map(section.rows, fn row ->
-      [%{text: row.field, key: {row[:key] || row.field, :label}, type: :heading}] ++
-        value_lines(row)
+  defp lines(content, labels) do
+    content
+    |> rows([])
+    |> Enum.flat_map(fn row ->
+      field = translate_field(row.field, labels)
+      key = row[:key] || field
+      [%{text: field, key: {key, :label}, type: :heading} | value_lines(row.value, key)]
     end)
   end
 
-  defp value_lines(%{value: %References{} = reference, field: field} = row) do
+  defp value_lines(%References{} = reference, key) do
     [
       %{
         text: reference.title,
-        key: {row[:key] || field, reference.kind, reference.id},
+        key: {key, reference.kind, reference.id},
         type: :media,
         preview: %{kind: reference.kind, thumbnail: reference.thumbnail, detail: reference.detail}
       }
     ]
   end
 
-  defp value_lines(row) do
-    row.value
+  defp value_lines(value, key) do
+    value
     |> to_string()
     |> String.split(~r/\r\n|\n|\r/)
-    |> Enum.map(&%{text: &1, key: row[:key] || row.field})
+    |> Enum.map(&%{text: &1, key: key})
   end
 
   defp field_labels(nil, _), do: %{}
@@ -80,16 +80,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     |> Map.new()
   end
 
-  defp translate_fields(sections, labels) do
-    Enum.map(sections, fn section ->
-      Map.update!(section, :rows, fn rows -> Enum.map(rows, &translate_row(&1, labels)) end)
-    end)
-  end
-
-  defp translate_row(row, labels) do
-    Map.update!(row, :field, fn field ->
-      field |> String.split(" › ") |> Enum.map_join(" › ", &Map.get(labels, &1, &1))
-    end)
+  defp translate_field(field, labels) do
+    field |> String.split(" › ") |> Enum.map_join(" › ", &Map.get(labels, &1, &1))
   end
 
   def sections(payload) do
