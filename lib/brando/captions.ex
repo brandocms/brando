@@ -178,6 +178,8 @@ defmodule Brando.Captions do
 
   def plain(_text), do: nil
 
-  defp markup?(text),
-    do: text |> Tree.parse_fragment() |> Tree.find(&match?({tag, _, _} when tag in @markup_tags, &1)) != []
+  defp markup?(text) do
+    String.contains?(text, "<") and
+      text |> Tree.parse_fragment() |> Tree.find(&match?({tag, _, _} when tag in @markup_tags, &1)) != []
+  end
 end

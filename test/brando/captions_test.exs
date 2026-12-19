@@ -61,6 +61,15 @@ defmodule Brando.CaptionsTest do
     assert Captions.library_html("") == nil
   end
 
+  test "escaped inline tags stay plain text in captions and previews" do
+    title = "På &lt;em&gt;Bygdøy&lt;/em&gt;"
+
+    refute Captions.rich?(title)
+    assert Captions.caption_html(title) == title
+    assert Captions.safe_preview(nil, title) == {:safe, title}
+    assert Captions.rich?("På <em>Bygdøy</em>")
+  end
+
   test "library text keeps Liquid as text for the entry's Liquid pass" do
     # A video's title comes from its provider, outside the CMS
     assert Captions.library_html("{{ entry.title }}") == "&#123;&#123; entry.title &#125;&#125;"
