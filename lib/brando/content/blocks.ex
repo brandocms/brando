@@ -765,7 +765,7 @@ defmodule Brando.Content.Blocks do
   revision holds no module version for is behind until the sync says
   otherwise, since its content may be from before any version. Blocks of a
   module in the trash are left as they are. Returns the ids of the blocks
-  it wrote.
+  it synced or unstamped.
   """
   def sync_restored_blocks(entry, restored) do
     blocks = for {block, _place} <- loaded_module_blocks(entry), do: block
@@ -2039,8 +2039,8 @@ defmodule Brando.Content.Blocks do
   end
 
   @doc """
-  Gets all blocks with `module_id` and reapply refs and vars, then saves them.
-  Returns a list of all updated block ids.
+  Reapplies the module's refs and vars to all blocks with `module_id`.
+  Returns the ids of all successfully synced blocks, including unchanged ones.
   """
   @decorate span("brando.blocks.refresh_module", module_id: :module_id)
   def refresh_module_in_blocks(module_id) do
@@ -2058,13 +2058,7 @@ defmodule Brando.Content.Blocks do
 
     Tracing.set_attributes(%{"brando.block_count": length(blocks)})
 
-    blocks
-    |> Enum.reduce([], fn block, acc ->
-      case block |> sync_module(module) |> Repo.update() do
-        {:ok, _} -> [block.id | acc]
-        {:error, changeset} -> log_failed_sync(block, module, changeset, acc)
-      end
-    end)
+    sync_loaded_blocks(blocks, module)
   end
 
   @doc """
@@ -2240,8 +2234,12 @@ defmodule Brando.Content.Blocks do
         preload: [:vars, refs: Ref.preloads()]
       })
 
-    blocks
-    |> Enum.reduce([], fn block, acc ->
+    sync_loaded_blocks(blocks, module)
+  end
+
+  # A template change can require a render even when Repo.update has nothing to write.
+  defp sync_loaded_blocks(blocks, module) do
+    Enum.reduce(blocks, [], fn block, acc ->
       case block |> sync_module(module) |> Repo.update() do
         {:ok, _} -> [block.id | acc]
         {:error, changeset} -> log_failed_sync(block, module, changeset, acc)
@@ -2506,17 +2504,12 @@ defmodule Brando.Content.Blocks do
         if migratable_ref?(ref, refs_by_name) do
           ref_src = Map.fetch!(refs_by_name, ref_name)
           block_module = block_data_type(Changeset.get_field(ref, :data))
-          block_module.apply_ref(ref_src.data.__struct__, ref_src, apply_ref_principals(ref_src, ref))
+          ref = Changeset.change(ref, name: ref_src.name, description: ref_src.description)
+          block_module.apply_ref(ref_src.data.__struct__, ref_src, ref)
         else
           ref
         end
     end)
-  end
-
-  defp apply_ref_principals(ref_src, ref_target) do
-    ref_target
-    |> Changeset.force_change(:name, ref_src.name)
-    |> Changeset.force_change(:description, ref_src.description)
   end
 
   @protected_and_ignored_var_attrs [
@@ -2544,8 +2537,6 @@ defmodule Brando.Content.Blocks do
     :creator,
     :creator_id,
     :updated_by,
-    :updated_by_id,
-    :edited_at,
     :file,
     :image,
     :video,
@@ -2568,11 +2559,13 @@ defmodule Brando.Content.Blocks do
     Enum.map(vars, fn
       %Changeset{data: %{key: var_key}} = var ->
         var_src = Map.get(vars_by_key, var_key, %{})
-        attrs_to_take = Map.keys(var_src) -- @protected_and_ignored_var_attrs
-        new_attrs = Map.take(var_src, attrs_to_take)
+        attrs = Map.drop(var_src, @row_bookkeeping ++ @protected_and_ignored_var_attrs)
+
+        # Options have no primary key, so Ecto replaces the whole embed even for an identical list.
+        attrs = if attrs[:options] === Changeset.get_field(var, :options), do: Map.delete(attrs, :options), else: attrs
 
         var
-        |> Changeset.change(new_attrs)
+        |> Changeset.change(attrs)
         |> FollowLinkDefault.follow()
     end)
   end

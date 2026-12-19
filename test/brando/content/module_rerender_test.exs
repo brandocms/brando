@@ -36,8 +36,12 @@ defmodule Brando.Content.ModuleRerenderTest do
     assert html =~ "Work intro"
   end
 
-  test "syncing returns the blocks it synced", c do
-    assert Enum.sort(Blocks.refresh_module_in_blocks(c.text_module.id)) ==
-             Enum.sort(Blocks.list_block_ids_using_module(c.text_module.id, :local))
+  test "syncing returns every block for rendering even when the rows already match", c do
+    id = c.project_module.id
+    ids = Enum.sort(Blocks.list_block_ids_using_module(id, :local))
+
+    assert length(ids) == 3
+    assert Enum.sort(Blocks.refresh_module_in_blocks(id)) == ids
+    assert Enum.sort(Blocks.sync_blocks(ids, id)) == ids
   end
 end
