@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Files.FileListLive do
   alias BrandoAdmin.Components.Workspace
   alias BrandoAdmin.Images.FolderBrowser
   alias BrandoAdmin.LiveView.AssetListEvents
+  alias BrandoAdmin.LiveView.AssetListFolders
   alias BrandoAdmin.LiveView.AssetListHelpers
   alias Phoenix.LiveView.JS
 
@@ -37,19 +38,11 @@ defmodule BrandoAdmin.Files.FileListLive do
       |> assign(:replacement_target, nil)
       |> assign(:replacement_accept, nil)
       |> assign(:custom_folders, [])
-      |> assign(:folders, [""])
-      |> assign(:child_folders, [])
-      |> assign(:current_folder, "")
-      |> assign(:current_folder_abs, nil)
       |> assign(:upload_root, upload_root)
-      |> assign(:breadcrumbs, [%{label: "Root", folder: ""}])
       |> assign(:new_folder, "")
       |> assign(:show_new_folder_form, false)
-      |> assign(:visible_file_count, 0)
       |> assign(:all_folders?, false)
-      |> assign(:current_folder_config_target, "default")
       |> assign(:clipboard_ids, [])
-      |> assign(:root_folder_ids, [])
       |> assign(:sweep, nil)
       |> assign(:sweep_result, nil)
       |> assign(:unused_count, 0)
@@ -336,140 +329,12 @@ defmodule BrandoAdmin.Files.FileListLive do
   defp assign_folder_state(socket, folder_filter) do
     {:ok, files} = Files.list_files(%{select: [:filename, :folder_id, :config_target], order: "desc id"})
 
-    folders =
-      FolderBrowser.folders_from_entries(files, socket.assigns.upload_root)
-      |> Kernel.++(socket.assigns.custom_folders)
-      |> Enum.map(&(FolderBrowser.normalize_folder(&1) || ""))
-      |> Enum.uniq()
-      |> Enum.sort()
+    {socket, visible} = AssetListFolders.assign(socket, files, folder_filter)
 
-    current_folder = AssetListHelpers.resolve_current_folder(folder_filter, socket.assigns.upload_root)
-    current_folder = if current_folder in folders, do: current_folder, else: ""
-
-    current_folder_abs =
-      if current_folder == "" do
-        nil
-      else
-        FolderBrowser.absolute_folder(current_folder, socket.assigns.upload_root)
-      end
-
-    root_folder_ids = FolderBrowser.root_folder_ids(socket.assigns.upload_root)
-    child_folders = FolderBrowser.child_folders(folders, current_folder)
-    breadcrumbs = FolderBrowser.breadcrumbs(current_folder)
-    visible_files = FolderBrowser.entries_in_folder(files, current_folder, socket.assigns.upload_root)
-
-    current_folder_config_target =
-      resolve_folder_config_target(files, visible_files, current_folder, current_folder_abs, socket.assigns.upload_root)
-
-    recent_folders =
-      if current_folder_abs do
-        FolderBrowser.push_recent_folder(socket.assigns.recent_folders, current_folder_abs)
-      else
-        socket.assigns.recent_folders
-      end
-
-    socket
-    |> assign(:root_folder_ids, root_folder_ids)
-    |> assign(:folders, folders)
-    |> assign(:child_folders, child_folders)
-    |> assign(:current_folder, current_folder)
-    |> assign(:current_folder_abs, current_folder_abs)
-    |> assign(:breadcrumbs, breadcrumbs)
-    |> assign(:recent_folders, recent_folders)
-    |> assign(
-      :visible_file_count,
-      if(current_folder == "",
-        do: Enum.count(files, &(is_nil(&1.folder_id) or &1.folder_id in root_folder_ids)),
-        else: length(visible_files)
-      )
-    )
-    |> assign(:current_folder_config_target, current_folder_config_target)
-    |> assign(
-      :current_folder_id,
-      FolderBrowser.folder_id_for(
-        current_folder,
-        socket.assigns.upload_root,
-        socket.assigns.current_user,
-        socket.assigns.schema
-      )
+    assign(socket,
+      visible_file_count: AssetListFolders.visible_count(socket, files, visible),
+      current_folder_config_target: AssetListFolders.config_target(socket, files, visible, &Files.get_config_for/1),
+      current_folder_id: AssetListFolders.folder_id_for(socket, socket.assigns.current_folder)
     )
   end
-
-  defp resolve_folder_config_target(files, visible_files, current_folder, current_folder_abs, upload_root) do
-    most_common_config_target(visible_files) ||
-      resolve_config_target_from_folder_prefix(files, current_folder, current_folder_abs, upload_root) ||
-      "default"
-  end
-
-  defp most_common_config_target(entries) do
-    entries
-    |> Enum.map(&normalize_config_target(&1.config_target))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.reduce(%{}, fn config_target, acc ->
-      Map.update(acc, config_target, 1, &(&1 + 1))
-    end)
-    |> case do
-      counts when map_size(counts) == 0 ->
-        nil
-
-      counts ->
-        counts
-        |> Enum.max_by(fn {_config_target, count} -> count end)
-        |> elem(0)
-    end
-  end
-
-  defp resolve_config_target_from_folder_prefix(files, current_folder, current_folder_abs, upload_root) do
-    folder_abs =
-      FolderBrowser.normalize_folder(current_folder_abs) ||
-        FolderBrowser.absolute_folder(current_folder, upload_root)
-
-    root = FolderBrowser.normalize_folder(upload_root)
-
-    cond do
-      is_nil(folder_abs) or is_nil(root) ->
-        nil
-
-      folder_abs == root ->
-        nil
-
-      true ->
-        deepest_config_target_for_folder(files, folder_abs)
-    end
-  end
-
-  defp deepest_config_target_for_folder(files, folder_abs) do
-    files
-    |> Enum.map(&normalize_config_target(&1.config_target))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-    |> Enum.map(fn config_target ->
-      {config_target, upload_path_for_config_target(config_target)}
-    end)
-    |> Enum.filter(fn {_config_target, upload_path} -> folder_within_upload_path?(folder_abs, upload_path) end)
-    |> Enum.sort_by(fn {_config_target, upload_path} -> String.length(upload_path) end, :desc)
-    |> case do
-      [{config_target, _upload_path} | _] -> config_target
-      _ -> nil
-    end
-  end
-
-  defp folder_within_upload_path?(folder_abs, upload_path) do
-    is_binary(upload_path) and
-      (folder_abs == upload_path || String.starts_with?(folder_abs, upload_path <> "/"))
-  end
-
-  defp upload_path_for_config_target(config_target) do
-    case Files.get_config_for(%{config_target: config_target}) do
-      {:ok, cfg} -> FolderBrowser.normalize_folder(cfg.upload_path)
-      _ -> nil
-    end
-  end
-
-  defp normalize_config_target(config_target) when is_binary(config_target) do
-    normalized = String.trim(config_target)
-    if normalized == "", do: nil, else: normalized
-  end
-
-  defp normalize_config_target(_), do: nil
 end

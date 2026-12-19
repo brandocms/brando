@@ -21,6 +21,7 @@ defmodule BrandoAdmin.Videos.VideoListLive do
   alias BrandoAdmin.Components.Workspace
   alias BrandoAdmin.Images.FolderBrowser
   alias BrandoAdmin.LiveView.AssetListEvents
+  alias BrandoAdmin.LiveView.AssetListFolders
   alias BrandoAdmin.LiveView.AssetListHelpers
   alias BrandoAdmin.Work
 
@@ -64,23 +65,15 @@ defmodule BrandoAdmin.Videos.VideoListLive do
       |> assign(:url_add, nil)
       |> assign(:library, nil)
       |> VideoFromURL.assign_defaults()
-      |> assign(:current_folder_id, nil)
       |> assign(:recent_folders, [])
       |> assign(:custom_folders, [])
-      |> assign(:folders, [""])
-      |> assign(:child_folders, [])
-      |> assign(:current_folder, "")
-      |> assign(:current_folder_abs, nil)
       |> assign(:upload_root, upload_root)
-      |> assign(:breadcrumbs, [%{label: "Root", folder: ""}])
       |> assign(:new_folder, "")
       |> assign(:show_new_folder_form, false)
-      |> assign(:visible_video_count, 0)
       |> assign(:all_folders?, false)
       |> assign(:clipboard_ids, [])
       |> assign(:playing, nil)
       |> assign(:missing_metadata_count, length(Videos.list_video_ids_missing_metadata()))
-      |> assign(:root_folder_ids, [])
       |> assign(:sweep, nil)
       |> assign(:sweep_result, nil)
       |> assign(:unused_count, 0)
@@ -634,61 +627,11 @@ defmodule BrandoAdmin.Videos.VideoListLive do
     {:ok, videos} =
       Videos.list_videos(%{select: [:folder_id, :config_target, :remote_id, :type], order: "desc id"})
 
-    folder_entries = folder_entries(videos)
+    {socket, visible} = AssetListFolders.assign(socket, folder_entries(videos), folder_filter)
 
-    folders =
-      FolderBrowser.folders_from_entries(folder_entries, socket.assigns.upload_root)
-      |> Kernel.++(socket.assigns.custom_folders)
-      |> Enum.map(&(FolderBrowser.normalize_folder(&1) || ""))
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    current_folder = AssetListHelpers.resolve_current_folder(folder_filter, socket.assigns.upload_root)
-    current_folder = if current_folder in folders, do: current_folder, else: ""
-
-    current_folder_abs =
-      if current_folder == "" do
-        nil
-      else
-        FolderBrowser.absolute_folder(current_folder, socket.assigns.upload_root)
-      end
-
-    root_folder_ids = FolderBrowser.root_folder_ids(socket.assigns.upload_root)
-    child_folders = FolderBrowser.child_folders(folders, current_folder)
-    breadcrumbs = FolderBrowser.breadcrumbs(current_folder)
-    visible_videos = FolderBrowser.entries_in_folder(folder_entries, current_folder, socket.assigns.upload_root)
-
-    recent_folders =
-      if current_folder_abs do
-        FolderBrowser.push_recent_folder(socket.assigns.recent_folders, current_folder_abs)
-      else
-        socket.assigns.recent_folders
-      end
-
-    socket
-    |> assign(:root_folder_ids, root_folder_ids)
-    |> assign(:folders, folders)
-    |> assign(:child_folders, child_folders)
-    |> assign(:current_folder, current_folder)
-    |> assign(:current_folder_abs, current_folder_abs)
-    |> assign(:breadcrumbs, breadcrumbs)
-    |> assign(:recent_folders, recent_folders)
-    # The folder uploads go into: the root's own at the root
-    |> assign(
-      :current_folder_id,
-      FolderBrowser.folder_id_for(
-        current_folder,
-        socket.assigns.upload_root,
-        socket.assigns.current_user,
-        socket.assigns.schema
-      )
-    )
-    |> assign(
-      :visible_video_count,
-      if(current_folder == "",
-        do: Enum.count(videos, &(is_nil(&1.folder_id) or &1.folder_id in root_folder_ids)),
-        else: length(visible_videos)
-      )
+    assign(socket,
+      current_folder_id: AssetListFolders.folder_id_for(socket, socket.assigns.current_folder),
+      visible_video_count: AssetListFolders.visible_count(socket, videos, visible)
     )
   end
 
