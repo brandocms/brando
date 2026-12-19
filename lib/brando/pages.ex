@@ -1006,22 +1006,12 @@ defmodule Brando.Pages do
   Breadcrumbs are stored as a list of `%{"title" => ..., "uri" => ...}` maps
   representing the path from the root page down to the current page.
   """
-  def update_breadcrumbs(%Page{} = page), do: update_breadcrumbs(page, MapSet.new())
-
-  defp update_breadcrumbs(page, seen) do
+  def update_breadcrumbs(%Page{} = page) do
     page = Brando.Repo.preload(page, [:parent], force: true)
-    breadcrumbs = build_breadcrumbs(page)
 
-    page
-    |> Changeset.change(%{breadcrumbs: breadcrumbs})
-    |> Brando.Repo.update()
-    |> case do
-      {:ok, updated_page} ->
-        update_descendant_breadcrumbs(updated_page, seen)
-        {:ok, updated_page}
-
-      error ->
-        error
+    with {:ok, updated_page} <- write_breadcrumbs(page) do
+      update_descendant_breadcrumbs(updated_page)
+      {:ok, updated_page}
     end
   end
 
@@ -1056,7 +1046,7 @@ defmodule Brando.Pages do
   # One page that can't take a trail is logged: the others still get theirs
   defp store_breadcrumbs(page) do
     page = Brando.Repo.preload(page, [:parent])
-    {:ok, _} = page |> Changeset.change(%{breadcrumbs: build_breadcrumbs(page)}) |> Brando.Repo.update()
+    {:ok, _} = write_breadcrumbs(page)
   rescue
     error ->
       Logger.error(
@@ -1065,20 +1055,18 @@ defmodule Brando.Pages do
       )
   end
 
-  defp build_breadcrumbs(%Page{is_homepage: true}) do
-    []
+  defp write_breadcrumbs(page, path \\ nil) do
+    page
+    |> Changeset.change(breadcrumbs: build_breadcrumbs(page, path))
+    |> Brando.Repo.update()
   end
 
-  defp build_breadcrumbs(%Page{} = page) do
+  defp build_breadcrumbs(%Page{is_homepage: true}, _path), do: []
+
+  defp build_breadcrumbs(%Page{} = page, path) do
     home_entry = %{"title" => Brando.Sites.site_name(page.language), "uri" => "/"}
-    ancestors = collect_ancestors(page, [], MapSet.new([page.id]))
-
-    trail =
-      Enum.map(ancestors ++ [page], fn
-        %Page{uri: uri} = p -> %{"title" => p.title, "uri" => "/" <> uri}
-      end)
-
-    [home_entry | trail]
+    path = path || collect_ancestors(page, [page], MapSet.new([page.id]))
+    [home_entry | Enum.map(path, &%{"title" => &1.title, "uri" => "/" <> &1.uri})]
   end
 
   # `seen` holds the pages already on the trail: a parent cycle stored
@@ -1086,7 +1074,8 @@ defmodule Brando.Pages do
   defp collect_ancestors(%Page{parent_id: nil}, acc, _seen), do: acc
 
   defp collect_ancestors(%Page{parent: %Ecto.Association.NotLoaded{}} = page, acc, seen) do
-    page = Brando.Repo.preload(page, [:parent])
+    query = from p in Page, select: struct(p, [:id, :parent_id, :title, :uri, :deleted_at])
+    page = Brando.Repo.preload(page, parent: query)
     collect_ancestors(page, acc, seen)
   end
 
@@ -1098,30 +1087,65 @@ defmodule Brando.Pages do
     if MapSet.member?(seen, parent.id) do
       acc
     else
-      parent = Brando.Repo.preload(parent, [:parent])
       collect_ancestors(parent, if(parent.deleted_at, do: acc, else: [parent | acc]), MapSet.put(seen, parent.id))
     end
   end
 
-  # A deleted child keeps its stored trail, but the walk goes through it: the
-  # live pages under it have trails too. `seen` holds the pages the walk came
-  # down through, so a parent cycle ends it.
-  defp update_descendant_breadcrumbs(%Page{} = page, seen \\ MapSet.new()) do
-    if MapSet.member?(seen, page.id) do
-      :ok
-    else
-      seen = MapSet.put(seen, page.id)
+  # Read the saved row once for its children. A changeset can have been
+  # built before a change to the page's title, uri or parent. All siblings
+  # share that path, even when their languages or stored trails differ.
+  defp update_descendant_breadcrumbs(%Page{id: id}) do
+    case breadcrumb_children([id]) do
+      [] ->
+        :ok
 
-      Page
-      |> where([p], p.parent_id == ^page.id)
-      |> Brando.Repo.all()
-      |> Enum.each(&update_trail(&1, seen))
+      [first | _] = children ->
+        ancestors = collect_ancestors(first, [], MapSet.new())
+        update_breadcrumb_level(children, %{id => ancestors}, MapSet.new([id]))
     end
   end
 
-  defp update_trail(page, seen \\ MapSet.new())
-  defp update_trail(%Page{deleted_at: nil} = page, seen), do: update_breadcrumbs(page, seen)
-  defp update_trail(page, seen), do: update_descendant_breadcrumbs(page, seen)
+  defp breadcrumb_children(ids) do
+    Brando.Repo.all(
+      from p in Page,
+        where: p.parent_id in ^ids,
+        select: struct(p, [:id, :parent_id, :title, :uri, :language, :is_homepage, :deleted_at, :breadcrumbs])
+    )
+  end
+
+  # Only carry paths for the current level. Keep all visited ids so that
+  # the walk stops when a stored parent cycle brings it back to the start.
+  defp update_breadcrumb_level(children, paths, seen) do
+    next =
+      children
+      |> Enum.reject(&MapSet.member?(seen, &1.id))
+      |> Enum.reduce(%{}, fn page, acc ->
+        ancestors = Map.fetch!(paths, page.parent_id)
+        update_child_trail(page, ancestors, acc)
+      end)
+
+    if map_size(next) > 0 do
+      ids = Map.keys(next)
+      update_breadcrumb_level(breadcrumb_children(ids), next, MapSet.union(seen, MapSet.new(ids)))
+    end
+  end
+
+  # A deleted child keeps its own trail. Its live children go past it.
+  defp update_child_trail(%Page{id: id, deleted_at: deleted_at}, ancestors, paths) when not is_nil(deleted_at),
+    do: Map.put(paths, id, ancestors)
+
+  defp update_child_trail(page, ancestors, paths) do
+    # In a stored cycle the child is also the parent's furthest ancestor.
+    path = Enum.drop_while(ancestors, &(&1.id == page.id)) ++ [page]
+
+    case write_breadcrumbs(page, path) do
+      {:ok, _} -> Map.put(paths, page.id, path)
+      {:error, _} -> paths
+    end
+  end
+
+  defp update_trail(%Page{deleted_at: nil} = page), do: update_breadcrumbs(page)
+  defp update_trail(page), do: update_descendant_breadcrumbs(page)
 
   @doc """
   Called by the trash purge (`Brando.SoftDelete.Query.clean_up_soft_deletions/0`)

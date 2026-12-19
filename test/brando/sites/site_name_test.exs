@@ -118,6 +118,36 @@ defmodule Brando.Sites.SiteNameTest do
   end
 
   describe "the breadcrumbs' home title in :multi" do
+    test "descendants use their own language and include a homepage with an empty trail" do
+      on_site(:multi, %{"en" => %{name: "English"}, "no" => %{name: "Norsk"}})
+      root = Brando.Repo.insert!(%Page{title: "Root", uri: "root", language: :en, template: "default.html"})
+
+      home =
+        Brando.Repo.insert!(%Page{
+          title: "Home",
+          uri: "index",
+          language: :en,
+          template: "default.html",
+          is_homepage: true,
+          parent_id: root.id,
+          breadcrumbs: [%{"title" => "Stale"}]
+        })
+
+      child =
+        Brando.Repo.insert!(%Page{title: "Om", uri: "om", language: :no, template: "default.html", parent_id: home.id})
+
+      assert {:ok, updated} = Pages.update_breadcrumbs(root)
+      assert [%{"title" => "English"} | _] = updated.breadcrumbs
+      assert Brando.Repo.get!(Page, home.id).breadcrumbs == []
+
+      assert Brando.Repo.get!(Page, child.id).breadcrumbs == [
+               %{"title" => "Norsk", "uri" => "/"},
+               %{"title" => "Root", "uri" => "/root"},
+               %{"title" => "Home", "uri" => "/index"},
+               %{"title" => "Om", "uri" => "/om"}
+             ]
+    end
+
     test "is the identity's name for the page's language" do
       on_site(:multi, %{"en" => %{name: "Acme Identity"}})
       assert home_title() == "Acme Identity"
