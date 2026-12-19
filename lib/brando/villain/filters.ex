@@ -1163,98 +1163,16 @@ defmodule Brando.Villain.Filters do
   TODO: Remove before 1.0
   """
   @deprecated "Use `|size:\"large\"` instead"
-  def large(%Brando.Images.Image{} = img, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: :large,
-        prefix: Brando.Utils.media_url()
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
-
-  @deprecated "Use `|size:\"large\"` instead"
-  def large(img, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: :large
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
+  def large(img, context), do: size(img, :large, context)
 
   @deprecated "Use `|size:\"xlarge\"` instead"
-  def xlarge(%Brando.Images.Image{} = img, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: :xlarge,
-        prefix: Brando.Utils.media_url()
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
-
-  @deprecated "Use `|size:\"xlarge\"` instead"
-  def xlarge(img, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: :xlarge
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
+  def xlarge(img, context), do: size(img, :xlarge, context)
 
   @doc """
   Get sized version of image
   """
-  def size(%Brando.Images.Image{} = img, size, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: size,
-        prefix: Brando.Utils.media_url()
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
-
-  def size(img, size, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        key: size
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
-  end
+  def size(%Brando.Images.Image{} = img, size, _), do: picture(img, key: size, prefix: Utils.media_url())
+  def size(img, size, _), do: picture(img, key: size)
 
   @doc """
   Get srcset picture of image
@@ -1263,34 +1181,14 @@ defmodule Brando.Villain.Filters do
       {{ entry.cover|srcset:"Attivo.Team.Employee:cover.listing_crop" }}
 
   """
-  def srcset(%struct_type{} = img, srcset, _)
-      when struct_type in [Brando.Images.Image] do
-    assigns = %{
-      src: img,
-      opts: [
-        placeholder: :svg,
-        lazyload: true,
-        srcset: srcset,
-        prefix: Brando.Utils.media_url(),
-        cache: img.updated_at
-      ]
-    }
-
-    ~H"""
-    <Brando.HTML.picture src={@src} opts={@opts} />
-    """
-    |> Phoenix.LiveViewTest.rendered_to_string()
+  def srcset(%Brando.Images.Image{} = img, srcset, _) do
+    picture(img, placeholder: :svg, lazyload: true, srcset: srcset, prefix: Utils.media_url(), cache: img.updated_at)
   end
 
-  def srcset(img, srcset, _) do
-    assigns = %{
-      src: img,
-      opts: [
-        placeholder: :svg,
-        lazyload: true,
-        srcset: srcset
-      ]
-    }
+  def srcset(img, srcset, _), do: picture(img, placeholder: :svg, lazyload: true, srcset: srcset)
+
+  defp picture(img, opts) do
+    assigns = %{src: img, opts: opts}
 
     ~H"""
     <Brando.HTML.picture src={@src} opts={@opts} />

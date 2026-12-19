@@ -5,7 +5,8 @@ defmodule Brando.Villain.LiquexTest do
   use ExUnit.Case, async: false
   use Brando.ConnCase
   alias Brando.Factory
-  doctest Brando.Villain.Filters
+  alias Brando.Villain.Filters
+  doctest Filters
 
   setup do
     preserve_cache(:globals)
@@ -190,6 +191,20 @@ defmodule Brando.Villain.LiquexTest do
     context = Brando.Villain.get_base_context(entry)
     {result, _} = Liquex.Render.render!([], parsed_tpl, context)
     assert Enum.join(result) == "the route is /project/the-uri/500"
+  end
+
+  test "picture filters add the media prefix and srcset timestamp only to direct images" do
+    image = Factory.build(:image, updated_at: ~U[1970-01-01 00:00:42Z], alt: "A & B")
+    gallery_object = %Brando.Galleries.GalleryObject{image: image}
+
+    for {src, prefix, cache} <- [{image, "/media/", "?42"}, {gallery_object, "", ""}] do
+      assert Filters.size(src, "medium", %{}) =~ ~s(src="#{prefix}image/medium/1.jpg")
+
+      html = Filters.srcset(src, [{"small", "1x"}], %{})
+      assert html =~ ~s(data-srcset="#{prefix}image/small/1.jpg#{cache} 1x")
+      assert html =~ ~s( src="data:image/svg+xml)
+      assert html =~ ~s(alt="A &amp; B")
+    end
   end
 
   test "picture tag renders the image of a gallery object" do
