@@ -1,0 +1,1 @@
+- Plain image and video captions render faster on the public site and in gallery previews.
