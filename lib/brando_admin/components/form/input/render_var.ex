@@ -78,15 +78,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     # Handle upload_complete events directly (no DB lookups needed)
     upload_results = Enum.map(upload_events, &apply_upload_complete/1)
 
-    # Handle normal var updates with batched DB lookups
-    var_results =
-      if var_updates != [] do
-        asset_ids = collect_asset_ids(var_updates)
-        lookups = build_asset_lookups(asset_ids)
-        Enum.map(var_updates, &assemble_socket(&1, lookups))
-      else
-        []
-      end
+    lookups = batch_lookups(var_updates)
+    var_results = Enum.map(var_updates, &assemble_socket(&1, lookups))
 
     results =
       Map.new(
@@ -235,100 +228,66 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     end
   end
 
-  defp collect_asset_ids(assigns_sockets) do
-    Enum.reduce(assigns_sockets, %{images: [], files: [], videos: [], galleries: [], identifiers: []}, fn
-      {%{id: id, var: %{source: changeset}}, _socket}, acc ->
-        collect_asset_id_for_type(get_field(changeset, :type), changeset, id, acc)
+  @media_types [:image, :file, :video, :gallery]
+
+  defp batch_lookups(updates) do
+    updates
+    |> Enum.reduce(%{}, &collect_lookup/2)
+    |> Map.new(fn
+      {:form, _} ->
+        {:form, form_options()}
+
+      {type, ids} ->
+        {:ok, assets} = fetch_assets(type, Enum.uniq(ids))
+        {type, Map.new(assets, &{&1.id, &1})}
     end)
   end
 
-  defp collect_asset_id_for_type(:image, changeset, id, acc) do
-    image_id = get_field(changeset, :image_id)
-    %{acc | images: [{id, image_id} | acc.images]}
-  end
+  defp collect_lookup({%{var: %{source: changeset}}, socket}, batch) do
+    case get_field(changeset, :type) do
+      :form ->
+        if socket.assigns[:form_options_loaded?], do: batch, else: Map.put(batch, :form, true)
 
-  defp collect_asset_id_for_type(:file, changeset, id, acc) do
-    file_id = get_field(changeset, :file_id)
-    %{acc | files: [{id, file_id} | acc.files]}
-  end
+      :link ->
+        collect_id(batch, :identifier, get_field(changeset, :identifier_id))
 
-  defp collect_asset_id_for_type(:video, changeset, id, acc) do
-    video_id = get_field(changeset, :video_id)
-    %{acc | videos: [{id, video_id} | acc.videos]}
-  end
+      type when type in @media_types ->
+        id = extract_value(type, changeset)
+        if showing?(socket, type, id), do: batch, else: collect_id(batch, type, id)
 
-  defp collect_asset_id_for_type(:gallery, changeset, id, acc) do
-    gallery_id = get_field(changeset, :gallery_id)
-    %{acc | galleries: [{id, gallery_id} | acc.galleries]}
-  end
-
-  defp collect_asset_id_for_type(:link, changeset, id, acc) do
-    case get_field(changeset, :identifier_id) do
-      nil -> acc
-      identifier_id -> %{acc | identifiers: [{id, identifier_id} | acc.identifiers]}
+      _ ->
+        batch
     end
   end
 
-  defp collect_asset_id_for_type(_type, _changeset, _id, acc), do: acc
+  defp collect_id(batch, _type, nil), do: batch
+  defp collect_id(batch, type, id), do: Map.update(batch, type, [id], &[id | &1])
 
-  defp build_asset_lookups(asset_ids) do
-    %{
-      images: fetch_and_map_assets(asset_ids.images, &fetch_images/1),
-      files: fetch_and_map_assets(asset_ids.files, &fetch_files/1),
-      videos: fetch_and_map_assets(asset_ids.videos, &fetch_videos/1),
-      galleries: fetch_and_map_assets(asset_ids.galleries, &fetch_galleries/1),
-      identifiers: fetch_and_map_assets(asset_ids.identifiers, &fetch_identifiers/1)
-    }
-  end
-
-  defp fetch_and_map_assets([], _fetch_fn), do: {%{}, %{}}
-
-  defp fetch_and_map_assets(component_id_pairs, fetch_fn) do
-    ids = Enum.map(component_id_pairs, &elem(&1, 1))
-    {:ok, assets} = fetch_fn.(ids)
-    asset_map = Map.new(assets, &{&1.id, &1})
-    component_map = Map.new(component_id_pairs)
-    {asset_map, component_map}
-  end
-
-  defp fetch_images(ids) do
+  defp fetch_assets(:image, ids) do
     Brando.Images.list_images(%{filter: %{ids: ids}, cache: {:ttl, :timer.minutes(5)}})
   end
 
-  defp fetch_files(ids) do
+  defp fetch_assets(:file, ids) do
     Brando.Files.list_files(%{filter: %{ids: ids}, cache: {:ttl, :timer.minutes(5)}})
   end
 
-  defp fetch_videos(ids) do
+  defp fetch_assets(:video, ids) do
     Brando.Videos.list_videos(%{filter: %{ids: ids}, preload: [:thumbnail, :file]})
   end
 
-  defp fetch_galleries(ids) do
+  defp fetch_assets(:gallery, ids) do
     Brando.Galleries.list_galleries(%{
       filter: %{ids: ids},
       preload: [gallery_objects: [:image, video: [:thumbnail, :file]]]
     })
   end
 
-  defp fetch_identifiers(ids) do
+  defp fetch_assets(:identifier, ids) do
     Brando.Content.list_identifiers(%{
       filter: %{ids: ids},
       cache: {:ttl, :timer.minutes(5)},
       order: {:array_position, ids}
     })
-  end
-
-  defp assemble_socket({assigns, socket}, lookups) do
-    was_locked? = socket.assigns[:source_locked] == true
-
-    socket
-    |> refresh_asset_assign(:image, :image_id, lookups.images, assigns)
-    |> refresh_asset_assign(:file, :file_id, lookups.files, assigns)
-    |> refresh_asset_assign(:video, :video_id, lookups.videos, assigns)
-    |> refresh_asset_assign(:gallery, :gallery_id, lookups.galleries, assigns)
-    |> assign(:identifier, lookup_asset(lookups.identifiers, assigns.id))
-    |> assign_var_fields(assigns)
-    |> take_own_gallery(was_locked?)
   end
 
   # Made independent, a translation gets its own copy of each gallery it
@@ -464,37 +423,40 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp contents_of(gallery),
     do: gallery |> gallery_objects() |> Enum.map(&{&1.image_id, &1.video_id, &1.config})
 
-  # Keep @image/@file in sync with the changeset FK. `assign_new` would strand a
-  # stale nil after an upload/select changed the FK (blank card); a plain `assign`
-  # would re-fetch a fresh struct every render and loop. So only (re)assign when
-  # the changeset's *_id differs from the currently-displayed asset — this refreshes
-  # the card on an actual change and stays stable (no re-fetch, no loop) otherwise.
-  defp refresh_asset_assign(socket, key, fk_field, lookup, assigns) do
-    changeset_id = get_field(assigns.var.source, fk_field)
-    current = Map.get(socket.assigns, key, :unset)
-    current_id = if is_struct(current), do: current.id, else: nil
-
-    if current != :unset and changeset_id == current_id do
-      socket
-    else
-      assign(socket, key, changeset_id && lookup_asset(lookup, assigns.id))
+  # The displayed struct decides whether to reload. A missing asset still has
+  # a foreign key, and a processed one can be newer than the database.
+  defp showing?(socket, key, id) do
+    case Map.fetch(socket.assigns, key) do
+      {:ok, %_{id: shown}} -> shown == id
+      {:ok, _} -> is_nil(id)
+      :error -> false
     end
   end
 
-  defp lookup_asset({asset_map, component_map}, component_id) do
-    with asset_id when not is_nil(asset_id) <- Map.get(component_map, component_id) do
-      Map.get(asset_map, asset_id)
-    end
+  defp refresh_media(socket, type, changeset, lookups) do
+    Enum.reduce(@media_types, socket, fn key, socket ->
+      id = extract_value(key, changeset)
+
+      cond do
+        showing?(socket, key, id) -> socket
+        type == key -> assign(socket, key, lookups[key][id])
+        true -> assign(socket, key, nil)
+      end
+    end)
   end
 
-  defp assign_var_fields(socket, assigns) do
+  defp assemble_socket({assigns, socket}, lookups) do
+    was_locked? = socket.assigns[:source_locked] == true
     var = assigns.var
     changeset = var.source
     type = get_field(changeset, :type)
+    identifier_id = get_field(changeset, :identifier_id)
     placement = get_field(changeset, :placement) || :content
     value = type |> extract_value(changeset) |> then(&control_value(type, &1))
 
     socket
+    |> refresh_media(type, changeset, lookups)
+    |> assign(:identifier, if(type == :link, do: lookups[:identifier][identifier_id]))
     |> assign(assigns)
     |> assign_new(:visible, fn -> Map.get(assigns, :initially_open, false) end)
     |> assign(:id, assigns.id)
@@ -537,13 +499,14 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> assign_new(:source_locked, fn -> false end)
     |> assign(:value_id, value)
     |> assign_media_ids(type, value)
-    |> assign_form_options(type)
-    |> assign(:identifier_id, get_field(changeset, :identifier_id))
+    |> assign_form_options(type, lookups[:form])
+    |> assign(:identifier_id, identifier_id)
     |> assign(:instructions, I18nString.localized(get_field(changeset, :instructions)))
     |> assign(:placeholder, get_field(changeset, :placeholder))
     |> assign(:palette_colors, if(type == :color, do: Input.palette_colors(get_field(changeset, :palette_id))))
     |> assign(:var, var)
     |> assign_provider_hook(type, var)
+    |> take_own_gallery(was_locked?)
   end
 
   # Only the link definition's schema picker needs to scan the application's modules.
@@ -642,15 +605,15 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
 
   # A form var's choices load once per component, also when its type changes
   # to `:form` in the module editor after it mounted as another type.
-  defp assign_form_options(%{assigns: %{form_options_loaded?: true}} = socket, :form), do: socket
+  defp assign_form_options(%{assigns: %{form_options_loaded?: true}} = socket, :form, _options), do: socket
 
-  defp assign_form_options(socket, :form) do
+  defp assign_form_options(socket, :form, options) do
     socket
     |> assign(:form_options_loaded?, true)
-    |> assign(:form_options, form_options())
+    |> assign(:form_options, options)
   end
 
-  defp assign_form_options(socket, _type), do: assign_new(socket, :form_options, fn -> [] end)
+  defp assign_form_options(socket, _type, _options), do: assign_new(socket, :form_options, fn -> [] end)
 
   # A form var chooses a form by key; each key is listed once, in the
   # language its first version was made in, since rendering resolves the
@@ -1140,7 +1103,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   attr(:id, :any)
   attr(:type, :any)
   attr(:palette_colors, :string, default: nil)
-  # A form var's choices: `assign_form_options/2` loads them in `update/2`
+  # A form var's choices load in update_many/1
   attr(:form_options, :list, default: [])
   attr(:var, :any)
   attr(:identifier, :any)
