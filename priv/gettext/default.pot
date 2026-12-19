@@ -7022,17 +7022,17 @@ msgstr ""
 msgid "Customized"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} files"
 msgstr ""
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} images"
 msgstr ""
 
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Cut %{count} videos"
 msgstr ""
@@ -13402,12 +13402,12 @@ msgid_plural "Moved %{count} files back"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} files"
 msgstr ""
 
-#: lib/brando_admin/live/files/file_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} files to %{folder}"
 msgstr ""
@@ -13420,12 +13420,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/brando_admin/components/image_picker.ex
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} images"
 msgstr ""
 
-#: lib/brando_admin/live/images/image_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} images to %{folder}"
 msgstr ""
@@ -13438,12 +13438,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/brando_admin/components/video_picker.ex
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} videos"
 msgstr ""
 
-#: lib/brando_admin/live/videos/video_list_live.ex
+#: lib/brando_admin/live_view/asset_list_events.ex
 #, elixir-autogen, elixir-format
 msgid "Moved %{count} videos to %{folder}"
 msgstr ""

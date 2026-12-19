@@ -190,6 +190,14 @@ defmodule BrandoAdmin.LiveView.AssetListHelpers do
     end
   end
 
+  @doc "A library folder relative to its upload root, or the root itself."
+  def folder_label(folder, upload_root) do
+    case FolderBrowser.relative_folder(folder, upload_root) do
+      "" -> "Root"
+      relative -> relative
+    end
+  end
+
   @doc "Parses selected entry IDs from various input formats."
   def parse_selected_ids(ids) when is_list(ids) do
     ids
