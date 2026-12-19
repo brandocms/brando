@@ -228,6 +228,28 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
     assert socket.assigns.open
   end
 
+  test "MultiSelect checks and clears missing choices against the refreshed provider" do
+    var = %Brando.Content.Var{link_identifier_schemas: ["one", "two"]}
+    field = to_form(Changeset.change(var), as: "var")[:link_identifier_schemas]
+
+    provider = fn _, _ ->
+      other = for i <- 1..50, do: %{label: "Choice #{i}", value: i}
+      [Process.get(:choice) | other]
+    end
+
+    props = %{id: "multi", field: field, opts: [options: provider]}
+    Process.put(:choice, %{label: "One", value: "one"})
+    {:ok, socket} = MultiSelect.mount(%Phoenix.LiveView.Socket{})
+    {:ok, socket} = MultiSelect.update(props, socket)
+    assert socket.assigns.invalid_options == [%{title: "two"}]
+
+    Process.put(:choice, %{label: "Two", value: "two"})
+    {:ok, socket} = MultiSelect.update(%{action: :force_refresh_options}, socket)
+    assert socket.assigns.invalid_options == [%{title: "one"}]
+    {:noreply, socket} = MultiSelect.handle_event("clear_invalid_options", %{}, socket)
+    assert socket.assigns.selected_options == ["two"]
+  end
+
   test "Select updates its label and parent options while preserving local open state" do
     field = to_form(Changeset.change(%Brando.Pages.Page{title: "one"}), as: "entry")[:title]
     props = %{id: "select", field: field, opts: [options: [%{label: "Old", value: "one"}], inline: false], inline: true}

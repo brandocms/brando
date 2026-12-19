@@ -59,7 +59,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         compact={@compact}
         locked={@locked}
       >
-        <:value>{selected_text(@selected_options, @input_options, @relation_key, @relation_type)}</:value>
+        <:value>{selected_text(@selected_options, @option_lookup, @relation_key, @relation_type)}</:value>
         <.invalid_options_warning
           :if={@invalid_options != []}
           invalid_options={@invalid_options}
@@ -71,7 +71,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             relation_fields={@relation_fields}
             relation_type={@relation_type}
             relation_key={@relation_key}
-            input_options={@input_options}
+            input_options={@option_lookup}
             wrapped_labels={@wrapped_labels}
             sequenced?={@sequenced?}
             field={@field}
@@ -219,10 +219,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
                     {gettext("Currently selected")}
                     <span :if={@selected_options != []} class="badge badge--count" data-testid="multiselect-count">{@count_label}</span>
                   </h2>
-                  <.chosen_rows
+                  <.render_chosen_rows
                     id_prefix={"#{@field.id}-chosen"}
                     selected_options={@selected_options}
-                    input_options={@input_options}
+                    option_lookup={@option_lookup}
                     relation_type={@relation_type}
                     relation_key={@relation_key}
                     relation={@relation}
@@ -290,7 +290,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   def update(%{event: "apply_remote_selections", selected_ids: selected_ids}, socket) do
     relation_key = socket.assigns.relation_key
     relation = socket.assigns.relation
-    input_options = socket.assigns.input_options
+    option_lookup = socket.assigns.option_lookup
     field = socket.assigns.field
     sequenced? = socket.assigns.sequenced?
 
@@ -309,7 +309,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
           |> Map.put(:action, :insert)
           |> maybe_change_sequence?(idx, sequenced?)
 
-        assoc_data = find_option_entry(input_options, id)
+        assoc_data = find_option_entry(option_lookup, id)
 
         struct =
           new_rel
@@ -557,13 +557,32 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     Changeset.get_embed(changeset, field.field, :struct)
   end
 
-  def assign_input_options(socket) do
-    Options.assign_options(socket, &get_input_options/2)
+  def assign_input_options(socket, force? \\ false) do
+    updated = Options.assign_options(socket, &get_input_options/2, force?)
+    options = updated.assigns.input_options
+
+    # An empty, closed field has nothing to look up. Keep an existing
+    # index across selection changes until the options themselves change.
+    case socket.assigns do
+      %{input_options: ^options, option_lookup: %{}} -> updated
+      %{selected_options: [], open: false} -> assign(updated, :option_lookup, options)
+      _ -> assign(updated, :option_lookup, index_options(options))
+    end
+  end
+
+  # Short lists are cheap to scan. Keep the picker in its original order,
+  # reversing only the input to Map.new so the first duplicate wins.
+  defp index_options(options) do
+    if Enum.drop(options, 32) == [] do
+      options
+    else
+      options |> Enum.reverse() |> Map.new(&{option_value(&1), &1})
+    end
   end
 
   def update_input_options(socket) do
     socket
-    |> Options.assign_options(&get_input_options/2, true)
+    |> assign_input_options(true)
     |> assign_invalid_options()
     |> assign_label()
   end
@@ -619,10 +638,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   # Resolve the raw entry for an option value — used for relation data on
   # newly built association changesets (live preview needs the full struct).
-  defp find_option_entry(input_options, value) do
-    value = to_string(value)
-
-    case Enum.find(input_options, &(option_value(&1) == value)) do
+  defp find_option_entry(option_lookup, value) do
+    case lookup_option(option_lookup, to_string(value)) do
       %{entry: entry} -> entry
       other -> other
     end
@@ -661,35 +678,23 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp assign_invalid_options(socket) do
     %{
       selected_options: selected_options,
-      input_options: input_options,
+      option_lookup: option_lookup,
       relation_key: relation_key,
       relation_type: relation_type,
       relation: relation
     } = socket.assigns
 
     invalid_options =
-      find_invalid_options(selected_options, input_options, relation_key, relation_type, relation)
+      for opt <- selected_options,
+          not marked_as_deleted?(opt),
+          is_nil(get_opt(opt, option_lookup, relation_key, relation_type)) do
+        %{title: get_invalid_option_title(opt, relation)}
+      end
 
     assign(socket, :invalid_options, invalid_options)
   end
 
-  defp find_invalid_options(selected_options, input_options, relation_key, relation_type, relation)
-       when relation_type in [:has_many, {:subform, :has_many}] do
-    selected_options
-    |> Enum.reject(&(Changeset.get_change(&1, :marked_as_deleted) == true))
-    |> Enum.filter(&is_nil(get_opt(&1, input_options, relation_key, relation_type)))
-    |> Enum.map(fn changeset ->
-      %{title: get_invalid_option_title(changeset, relation)}
-    end)
-  end
-
-  defp find_invalid_options(selected_options, input_options, relation_key, relation_type, _relation) do
-    selected_options
-    |> Enum.filter(&is_nil(get_opt(&1, input_options, relation_key, relation_type)))
-    |> Enum.map(fn opt -> %{title: to_string(opt)} end)
-  end
-
-  defp get_invalid_option_title(changeset, relation) when is_atom(relation) and not is_nil(relation) do
+  defp get_invalid_option_title(%Changeset{} = changeset, relation) when is_atom(relation) and not is_nil(relation) do
     related = Map.get(changeset.data, relation)
 
     case related do
@@ -699,7 +704,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     end
   end
 
-  defp get_invalid_option_title(_changeset, _relation), do: nil
+  defp get_invalid_option_title(%Changeset{}, _relation), do: nil
+  defp get_invalid_option_title(opt, _relation), do: to_string(opt)
 
   defp extract_identifier_title(struct) do
     identifier = struct.__struct__.__identifier__(struct, skip_cover: true)
@@ -824,8 +830,14 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   attr :relation, :atom, default: nil
   attr :target, :any, required: true
 
-  # The selection, in its order, as the same rows with a remove button.
   def chosen_rows(assigns) do
+    assigns
+    |> assign(:option_lookup, index_options(assigns.input_options))
+    |> render_chosen_rows()
+  end
+
+  # The selection, in its order, as the same rows with a remove button.
+  defp render_chosen_rows(assigns) do
     assigns =
       assign(
         assigns,
@@ -835,7 +847,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         |> Enum.map(fn opt ->
           view =
             opt
-            |> get_opt(assigns.input_options, assigns.relation_key, assigns.relation_type)
+            |> get_opt(assigns.option_lookup, assigns.relation_key, assigns.relation_type)
             |> option_view(assigns.id_prefix)
 
           # A selected value whose option is gone still needs its own value
@@ -1013,22 +1025,12 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp get_opt(%{id: _id} = opt, _opts, _relation_key, _relation_type), do: opt
 
-  defp get_opt(changeset, opts, relation_key, relation_type)
-       when relation_type in [:has_many, {:subform, :has_many}] do
-    wanted_id = to_string(Changeset.get_field(changeset, relation_key))
-    Enum.find(opts, &(option_value(&1) == wanted_id))
+  defp get_opt(opt, options, relation_key, relation_type) do
+    lookup_option(options, selected_value(opt, relation_key, relation_type))
   end
 
-  # An `{:array, Ecto.Enum}` field holds atoms, and the options' values are
-  # strings by now (`ensure_string_values/1`), so both sides compare as text.
-  defp get_opt(opt, opts, _relation_key, _) do
-    wanted = to_string(opt)
-
-    Enum.find(opts, fn
-      %{value: value} -> to_string(value) == wanted
-      %{id: value} -> to_string(value) == wanted
-    end)
-  end
+  defp lookup_option(options, value) when is_list(options), do: Enum.find(options, &(option_value(&1) == value))
+  defp lookup_option(index, value), do: Map.get(index, value)
 
   # A has_many join whose related entry is loaded keeps that entry's title,
   # with "Missing option" as its secondary line, so each unavailable row says
@@ -1050,7 +1052,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     to_string(Changeset.get_field(changeset, relation_key))
   end
 
-  defp selected_value(opt, _relation_key, _relation_type), do: to_string(extract_value(opt))
+  defp selected_value(%{id: _} = opt, _relation_key, _relation_type), do: option_value(opt)
+  defp selected_value(opt, _relation_key, _relation_type), do: to_string(opt)
 
   defp extract_value(%{value: value}), do: value
   defp extract_value(%{id: value}), do: value
@@ -1059,10 +1062,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   # The selected options' labels as text, for the field's value read out
   # while it is locked (`Primitives.field_base/1`'s `:value`), as `labels/1`
   # shows them
-  defp selected_text(selected_options, input_options, relation_key, relation_type) do
+  defp selected_text(selected_options, option_lookup, relation_key, relation_type) do
     selected_options
-    |> Enum.reject(&match?(%Changeset{changes: %{marked_as_deleted: true}}, &1))
-    |> Enum.map(&value_label(get_opt(&1, input_options, relation_key, relation_type)))
+    |> Enum.reject(&marked_as_deleted?/1)
+    |> Enum.map(&value_label(get_opt(&1, option_lookup, relation_key, relation_type)))
     |> case do
       [] -> gettext("None selected")
       labels -> Enum.join(labels, ", ")
@@ -1200,7 +1203,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         socket = update_input_options(socket)
         id = to_string(entry.id)
 
-        if Enum.any?(socket.assigns.input_options, &(option_value(&1) == id)) do
+        if lookup_option(socket.assigns.option_lookup, id) do
           CreateEntry.notify_created(socket, :selected)
           handle_event("select_option", %{"value" => id}, socket)
         else
@@ -1323,8 +1326,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
           |> Map.put(:action, :insert)
           |> maybe_change_sequence?(sequence_count, sequenced?)
 
-        input_options = socket.assigns.input_options
-        assoc_data = find_option_entry(input_options, value)
+        assoc_data = find_option_entry(socket.assigns.option_lookup, value)
 
         selected_option_struct =
           new_rel
@@ -1341,7 +1343,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def handle_event("clear_invalid_options", _, %{assigns: %{relation_type: rt}} = socket)
       when rt in [:has_many, {:subform, :has_many}] do
-    %{field: field, input_options: opts, relation_key: rk, relation_type: rt} = socket.assigns
+    %{field: field, option_lookup: opts, relation_key: rk, relation_type: rt} = socket.assigns
     selected = get_selected_options(field.form.source, field, rt)
 
     {updated, updated_structs} =
@@ -1367,7 +1369,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   def handle_event("clear_invalid_options", _, socket) do
-    %{selected_options: selected, input_options: opts, relation_key: rk, relation_type: rt} = socket.assigns
+    %{selected_options: selected, option_lookup: opts, relation_key: rk, relation_type: rt} = socket.assigns
     updated = Enum.filter(selected, &(not is_nil(get_opt(&1, opts, rk, rt))))
 
     {:noreply,
