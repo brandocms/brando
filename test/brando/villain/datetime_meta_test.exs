@@ -41,9 +41,10 @@ defmodule Brando.Villain.DatetimeMetaTest do
     {:ok, %{user: user, page: page, identifier: identifier}}
   end
 
-  defp render(c, code, value) do
+  defp render(c, code, value, type \\ :liquid) do
     params =
       Factory.params_for(:module, %{
+        type: type,
         code: code,
         datasource: true,
         datasource_type: :selection,
@@ -69,11 +70,17 @@ defmodule Brando.Villain.DatetimeMetaTest do
 
   @each ~s({% for item in entries_with_meta %})
 
-  test "a template gets the stored value", c do
+  test "a Liquid template gets the stored value", c do
     code = ~s(#{@each}<p>{{ item.meta.starts_at }}</p>{% endfor %})
 
     assert render(c, code, "2026-12-01T09:30:00.000Z") =~ "<p>2026-12-01T09:30:00.000Z</p>"
     assert render(c, code, "2026-12-01") =~ "<p>2026-12-01</p>"
+  end
+
+  test "a HEEx template gets the stored value", c do
+    code = ~S(<p :for={item <- @entries_with_meta}>{item.meta["starts_at"]}</p>)
+
+    assert render(c, code, "2026-12-01T09:30:00.000Z", :heex) =~ "<p>2026-12-01T09:30:00.000Z</p>"
   end
 
   test "the date filter formats a date and time in the site's time zone", c do

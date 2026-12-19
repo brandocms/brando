@@ -1696,23 +1696,23 @@ defmodule Brando.Villain.Parser do
     """
   end
 
-  def add_meta_to_entries(entries, block) do
-    # do we have any meta?
+  def add_meta_to_entries([], _block), do: []
+
+  def add_meta_to_entries(entries, %{identifier_metas: metas}) when metas in [nil, false, %{}] do
+    Enum.map(entries, &%{entry: &1, meta: nil})
+  end
+
+  def add_meta_to_entries(entries, %{identifier_metas: metas}) when is_map(metas) and not is_struct(metas) do
     Enum.map(entries, fn entry ->
-      entry_schema = entry.__struct__
-      entry_id = entry.id
-      meta = get_meta(block.identifier_metas || [], entry_schema, entry_id)
-      %{entry: entry, meta: meta}
+      key = "#{inspect(entry.__struct__)}_#{entry.id}"
+      %{entry: entry, meta: Map.get(metas, key)}
     end)
   end
 
-  defp get_meta(identifier_metas, schema, id) do
-    identifier_metas
-    |> Enum.find(fn {existing_id, _meta} -> "#{inspect(schema)}_#{id}" == existing_id end)
-    |> case do
-      nil -> nil
-      {_, meta} -> meta
-    end
+  # Stored blocks hold a map. For callers supplying pairs, keep the first match for each key.
+  def add_meta_to_entries(entries, %{identifier_metas: pairs}) do
+    metas = Enum.reduce(pairs, %{}, fn {key, meta}, acc -> Map.put_new(acc, key, meta) end)
+    add_meta_to_entries(entries, %{identifier_metas: metas})
   end
 
   @doc """

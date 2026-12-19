@@ -1,0 +1,1 @@
+- HEEx and Liquid templates spend less time matching metadata to entries in large selections.
