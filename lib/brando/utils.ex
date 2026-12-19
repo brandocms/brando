@@ -1412,33 +1412,45 @@ defmodule Brando.Utils do
     nil
   end
 
+  def apply_changes_recursively(%Ecto.Changeset{changes: changes, data: data}) when changes == %{} do
+    data
+  end
+
   def apply_changes_recursively(%Ecto.Changeset{} = changeset) do
     changeset
+    |> prepare_nested_changes()
     |> Ecto.Changeset.apply_changes()
-    |> apply_associations(changeset)
   end
 
-  def apply_changes_recursively(value) do
-    value
+  def apply_changes_recursively(value), do: value
+
+  # Apply lists and invalid polymorphic refs once, even under a single
+  # association like an entry block's :block. Ecto applies the single
+  # relations and propagates belongs_to keys.
+  defp prepare_nested_changes(%{action: action} = changeset) when action in [:replace, :delete], do: changeset
+
+  defp prepare_nested_changes(changeset) do
+    Enum.reduce(changeset.changes, changeset, &prepare_nested_change/2)
   end
 
-  defp apply_associations(struct, %Ecto.Changeset{changes: changes}) do
-    Enum.reduce(changes, struct, fn
-      {key, %Ecto.Changeset{} = assoc_changeset}, acc ->
-        updated_assoc = apply_changes_recursively(assoc_changeset)
-        Map.put(acc, key, updated_assoc)
+  defp prepare_nested_change({key, items}, changeset) when is_list(items) do
+    values = for item <- items, not is_nil(value = apply_changes_recursively(item)), do: value
+    put_plain_change(changeset, key, values)
+  end
 
-      {key, assoc_changesets}, acc when is_list(assoc_changesets) ->
-        updated_assoc =
-          assoc_changesets
-          |> Enum.map(&apply_changes_recursively/1)
-          |> Enum.reject(&is_nil/1)
+  defp prepare_nested_change({key, %Ecto.Changeset{} = child}, changeset) do
+    case Map.get(changeset.types, key) do
+      {tag, _} when tag in [:assoc, :embed] -> put_in(changeset.changes[key], prepare_nested_changes(child))
+      _ -> put_plain_change(changeset, key, apply_changes_recursively(child))
+    end
+  end
 
-        Map.put(acc, key, updated_assoc)
+  defp prepare_nested_change(_, changeset), do: changeset
 
-      _, acc ->
-        acc
-    end)
+  # Treat the applied value as a plain field for this call. Removing the
+  # key can reorder an association and an explicit foreign key in a large map.
+  defp put_plain_change(changeset, key, value) do
+    %{changeset | changes: Map.put(changeset.changes, key, value), types: Map.put(changeset.types, key, :any)}
   end
 
   @doc """
