@@ -16,7 +16,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       socket =
         socket
         |> assign(:socket_connected, true)
-        |> set_admin_locale()
+        |> BrandoAdmin.Hooks.set_admin_locale()
         |> assign_action(:update)
         |> assign_schema(schema)
         |> assign_entry_id(entry_id)
@@ -32,7 +32,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       # The dead render gets a title too, so the tab isn't "Admin" first, and
       # the form as a skeleton for the layout to show until LiveView connects
       # and the entry has loaded (a reload, a link from elsewhere).
-      socket = if socket.assigns[:current_user], do: set_admin_locale(socket), else: socket
+      socket = if socket.assigns[:current_user], do: BrandoAdmin.Hooks.set_admin_locale(socket), else: socket
 
       {:cont,
        socket
@@ -47,7 +47,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       socket =
         socket
         |> assign(:socket_connected, true)
-        |> set_admin_locale()
+        |> BrandoAdmin.Hooks.set_admin_locale()
         |> assign_action(:create)
         |> assign_schema(schema)
         |> assign_entry_id(nil)
@@ -1720,14 +1720,6 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     BrandoAdmin.Components.Form.EntrySkeleton.describe(schema)
   rescue
     _ -> nil
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
   end
 
   defp assign_action(socket, action) do

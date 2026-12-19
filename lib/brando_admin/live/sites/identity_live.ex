@@ -10,7 +10,7 @@ defmodule BrandoAdmin.Sites.IdentityLive do
   def mount(_params, %{"user_token" => token}, socket) do
     {:ok,
      socket
-     |> assign_current_user(token)
+     |> BrandoAdmin.Hooks.assign_current_user(token)
      |> assign_entry_id()
      # One identity per language: the tab says what it is, not "[#New]".
      |> assign(:page_title, gettext("Identity"))}
@@ -36,12 +36,6 @@ defmodule BrandoAdmin.Sites.IdentityLive do
       />
     </div>
     """
-  end
-
-  defp assign_current_user(socket, token) do
-    assign_new(socket, :current_user, fn ->
-      Brando.Users.get_user_by_session_token(token)
-    end)
   end
 
   defp assign_entry_id(%{assigns: %{current_user: %{config: %{content_language: content_language}}}} = socket) do

@@ -47,7 +47,7 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
          |> assign_current_user(token)
          |> assign_form()
          |> assign_stripped_refs()
-         |> set_admin_locale()
+         |> BrandoAdmin.Hooks.set_admin_locale()
          |> maybe_use_public_library_context()}
 
       true ->
@@ -658,14 +658,6 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
     updated_form = to_form(updated_changeset, [])
 
     {:noreply, assign(socket, :form, updated_form)}
-  end
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language
-    |> to_string()
-    |> Gettext.put_locale()
-
-    socket
   end
 
   defp assign_current_user(socket, token) do

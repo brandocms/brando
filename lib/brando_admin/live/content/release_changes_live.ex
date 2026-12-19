@@ -46,7 +46,7 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
          |> assign(:socket_connected, true)
          |> assign(:current_user, user)
          |> assign(:page_title, gettext("Release changes"))
-         |> set_admin_locale()
+         |> BrandoAdmin.Hooks.set_admin_locale()
          |> assign(
            selected: nil,
            choices: %{},
@@ -574,11 +574,6 @@ defmodule BrandoAdmin.Content.ReleaseChangesLive do
   end
 
   ## Helpers
-
-  defp set_admin_locale(%{assigns: %{current_user: current_user}} = socket) do
-    current_user.language |> to_string() |> Gettext.put_locale()
-    socket
-  end
 
   defp current_choice?(socket, uid, status, version) do
     Enum.any?(socket.assigns.rows, &(&1.uid == uid and &1.status == status and &1.choice_version == version))
