@@ -65,6 +65,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   def mount(socket) do
     socket
     |> assign(:block_initialized, false)
+    # A block can own several ref configs. Only the open one renders its modal.
+    |> assign(:config_open, nil)
+    |> assign(:config_options, [])
     |> assign(:container_not_found, false)
     |> assign(:fragment_not_found, false)
     |> assign(:module_not_found, false)
@@ -745,23 +748,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_new(:parent_id, fn -> Changeset.get_field(block_cs, :parent_id) end)
     |> assign_new(:parent_module_id, fn -> nil end)
     |> assign_new(:parent_module_origin, fn -> nil end)
-    # Both lists come out of an ETS-cached query, and an ETS read copies the
-    # whole term onto the reading process's heap — so assigning them everywhere
-    # would mean one copy per block component, all inside the single LiveView
-    # process. Scope them to the
-    # blocks that actually render the markup:
-    #
-    #   * `@fragments` only reaches `fragment_block` / `fragment_config`
-    #     (`block/render.ex:278,408`), i.e. fragment blocks;
-    #   * `@containers` reaches `container_block` (`:209`) and `container_config`
-    #     (`:526`). Both sit inside `container/1` (`:451`), whose only call site
-    #     is `render(%{type: :container})` (`:197,200`) — so container blocks
-    #     and nothing else. `belongs_to == :root` is NOT a reader: a root
-    #     `:module` or `:fragment` block never reaches either template.
-    #
-    # Any other block would carry a list it has no template for.
-    |> assign_new(:containers, &block_containers/1)
-    |> assign_new(:fragments, &block_fragments/1)
     |> assign_new(:collapsed, fn -> Changeset.get_field(changeset, :collapsed) end)
     |> assign_new(:module_id, fn -> Changeset.get_field(block_cs, :module_id) end)
     |> assign_new(:module_origin, fn -> Changeset.get_field(block_cs, :module_origin) || :local end)
@@ -778,10 +764,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_new(:module_picker_id, fn ->
       "block-field-#{assigns.block_field}-module-picker"
     end)
-    # uid of the block or ref whose config modal is open, or nil. A block can
-    # own several ref configs, so this is an id rather than a boolean. Config
-    # chrome renders only for the open one — see `Render.module_config/1`.
-    |> assign_new(:config_open, fn -> nil end)
     |> assign_focus()
     |> maybe_assign_children()
     |> maybe_assign_module()
@@ -865,23 +847,24 @@ defmodule BrandoAdmin.Components.Form.Block do
     _ -> false
   end
 
-  defp block_containers(%{type: :container}) do
-    library_entries(:container, %{
-      order: "desc namespace, asc sequence",
-      cache: {:ttl, :infinite}
-    })
+  # Even a cache hit copies the entire list onto the LiveView heap. Keep it
+  # only while this block's own settings are open.
+  def set_config_open(%{assigns: %{config_open: uid}} = socket, uid), do: socket
+
+  def set_config_open(%{assigns: %{type: type, uid: block_uid}} = socket, uid) when type in [:container, :fragment] do
+    options = if is_binary(uid) and uid == block_uid, do: config_options(type), else: []
+    assign(socket, config_open: uid, config_options: options)
   end
 
-  defp block_containers(_assigns), do: []
+  def set_config_open(socket, uid), do: assign(socket, :config_open, uid)
 
-  defp block_fragments(%{type: :fragment}) do
-    Brando.Pages.list_fragments!(%{
-      order: "asc language, asc title",
-      cache: {:ttl, :infinite}
-    })
+  defp config_options(:container) do
+    library_entries(:container, %{order: "desc namespace, asc sequence", cache: {:ttl, :infinite}})
   end
 
-  defp block_fragments(_assigns), do: []
+  defp config_options(:fragment) do
+    Brando.Pages.list_fragments!(%{order: "asc language, asc title", cache: {:ttl, :infinite}})
+  end
 
   defp loaded_block_identifiers(%Ecto.Association.NotLoaded{}), do: []
   defp loaded_block_identifiers(nil), do: []
@@ -1487,14 +1470,10 @@ defmodule BrandoAdmin.Components.Form.Block do
     )
   end
 
-  # Same scoping as `:containers` in `update/2`, and for the same reason: the
-  # palette select lives in `container_config` (`block/render.ex:526`), which is
-  # only ever reached through `container/1` from `render(%{type: :container})`.
-  # Every other block was copying the whole palette list off ETS for a template
-  # it never reaches.
+  # Only a container renders a palette select.
   defp renders_palette_options?(%{type: type}), do: type == :container
 
-  # `nil`, not `[]`. `container_config` (`block/render.ex:1173`) branches on
+  # `nil`, not `[]`. `container_config` branches on
   # `if @palette_options` to decide select-vs-hidden-input, and `[]` is truthy —
   # returning it renders a `<select>` with no options, which submits nothing for
   # `block[palette_id]` and drops an already-set palette on the next validate.

@@ -1,9 +1,6 @@
 defmodule BrandoAdmin.BlockConfigPersistenceTest do
-  # A block's config modal holds inputs for its refs' `data` embeds and for
-  # its config vars. Both are rebuilt from the params each `validate_block`
-  # posts, so their values must be posted with the modal closed too: a ref
-  # type sends the fields its `carried_config` lists (`Block.Render.block/1`),
-  # a config or hidden var its carried inputs. Each test starts from a block
+  # Every `validate_block` must post the block's choices, ref data and vars
+  # even when their config modal is closed. Each test starts from a block
   # just inserted, unsaved, as an editor adds one.
   use Brando.LiveCase, async: true
 
@@ -14,6 +11,48 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
 
   setup %{current_user: user} do
     {:ok, page: Factory.insert(:page, creator: user, title: "Config page")}
+  end
+
+  for {type, field} <- [fragment: :fragment_id, container: :container_id] do
+    test "a #{type} block loads choices on open and keeps the selection through close, reopen and save", c do
+      type = unquote(type)
+      field = unquote(field)
+      {view, uid} = insert_new(c, type)
+
+      # A choice added after the block mounted must be available on first open.
+      choice = create_choice(type, c.current_user)
+      path = ["entry_block", "block", to_string(field)]
+      select = ~s(#block-#{uid}_config [data-select-input$="_#{field}"])
+
+      open_config(view, uid)
+      view |> element("#{select} .button-edit") |> render_click()
+      view |> element(~s(#{select} .options-option[value="#{choice.id}"])) |> render_click()
+
+      # The select's JS dispatches a change on its hidden input.
+      value = get_in(params(view, uid), path)
+      assert value == to_string(choice.id)
+      change(view, uid, path, value)
+      close_config(view)
+      refute has_element?(view, select)
+      assert get_in(params(view, uid), path) == value
+
+      change(view, uid, ["entry_block", "block", "collapsed"], "true")
+      open_config(view, uid)
+      assert has_element?(view, "#{select} .select-label", "New choice")
+      close_config(view)
+      save(view)
+      assert Map.fetch!(saved_block(c.page), field) == choice.id
+    end
+  end
+
+  defp create_choice(:fragment, user),
+    do: Factory.insert(:fragment, creator: user, title: "New choice", rendered_blocks: "<p>Embedded content</p>")
+
+  defp create_choice(:container, user) do
+    {:ok, container} =
+      Brando.Content.create_container(%{name: "New choice", namespace: "general", code: "<div>{{ content }}</div>"}, user)
+
+    container
   end
 
   # What a block posts must not depend on whether its ref's config is open.
@@ -151,15 +190,18 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     view
   end
 
-  # The module picked from "All modules" on the empty page: an unsaved block
-  defp insert_new(c, module) do
+  # A block picked from "All modules" on the empty page, still unsaved
+  defp insert_new(c, block) do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
     await_selector(view, ~s([data-testid="all-modules"]))
     view |> element(~s([data-testid="all-modules"])) |> render_click()
-    view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])) |> render_click()
+    view |> element(insert_button(block)) |> render_click()
     [uid] = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^=entry_block_form-]", "id")
     {view, String.replace_prefix(uid, "entry_block_form-", "")}
   end
+
+  defp insert_button(%{id: id}), do: ~s(button[phx-click*="insert_module"][phx-value-module-id$="#{id}"])
+  defp insert_button(type), do: ~s(button[phx-click*="insert_#{type}"])
 
   defp ref_uid(view, uid) do
     view

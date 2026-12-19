@@ -280,11 +280,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # server round trip rather than a pure-client `show_modal/1`.
   # `Content.modal show={true}` makes it visible on arrival — no follow-up JS.
   def handle_block_event("open_block_config", %{"uid" => uid}, socket) do
-    {:halt, assign(socket, :config_open, uid)}
+    {:halt, Block.set_config_open(socket, uid)}
   end
 
   def handle_block_event("close_block_config", _, socket) do
-    {:halt, assign(socket, :config_open, nil)}
+    {:halt, Block.set_config_open(socket, nil)}
   end
 
   def handle_block_event("collapse_block", _, socket) do
