@@ -335,6 +335,14 @@ defmodule Brando.HTMLTest do
     assert active(conn, "/some/other/link") == ""
   end
 
+  defp render_picture(image, opts) do
+    assigns = %{image: image, opts: opts}
+
+    rendered_to_string(~H"""
+    <.picture src={@image} opts={@opts} />
+    """)
+  end
+
   describe "picture/1 with an image's translated texts" do
     setup do
       image = %Brando.Images.Image{
@@ -348,14 +356,6 @@ defmodule Brando.HTMLTest do
       }
 
       {:ok, image: image}
-    end
-
-    defp render_picture(image, opts) do
-      assigns = %{image: image, opts: opts}
-
-      Phoenix.LiveViewTest.rendered_to_string(~H"""
-      <Brando.HTML.Images.picture src={@image} opts={@opts} />
-      """)
     end
 
     test "renders the language it is given", %{image: image} do
@@ -730,793 +730,375 @@ defmodule Brando.HTMLTest do
     end
   end
 
-  test "picture_tag" do
+  describe "picture/1" do
+    alias Brando.BlueprintTest.Project
+
+    defp picture_doc(image, opts \\ []) do
+      image |> render_picture(picture_opts(opts)) |> Floki.parse_document!()
+    end
+
+    defp picture_opts(overrides) do
+      defaults = [
+        srcset: {Brando.Users.User, :avatar},
+        prefix: media_url(),
+        key: :small,
+        picture_class: "avatar",
+        img_class: "img-fluid"
+      ]
+
+      Keyword.merge(defaults, overrides)
+    end
+
     # An original larger than every size, so the srcset is as declared.
-    user = Factory.build(:user)
-    user = %{user | avatar: %{user.avatar | width: 3000, height: 2000}}
-    srcset = {Brando.Users.User, :avatar}
-
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("figure")
-           |> assert_attr("data-orientation", ["landscape"])
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-orientation", ["landscape"])
-           |> assert_attr("class", ["avatar"])
-
-    assert doc
-           |> Floki.find("source")
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-           |> assert_attr("type", ["image/jpeg"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("class", ["img-fluid"])
-           |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-           |> assert_attr("alt", [""])
-
-    assert doc
-           |> Floki.find("noscript > img")
-           |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{avatar: Map.put(user.avatar, :formats, [:jpg, :webp]), opts: opts}
-
-    comp = ~H"""
-    <.picture src={@avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    [source_webp, source_jpeg] = Floki.find(doc, "source")
-
-    assert source_webp
-           |> assert_attr("type", ["image/webp"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.webp 300w, /media/images/avatars/medium/27i97a.webp 500w, /media/images/avatars/large/27i97a.webp 700w"
-           ])
-
-    assert source_jpeg
-           |> assert_attr("type", ["image/jpeg"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{avatar: Map.put(user.avatar, :formats, [:jpg, :webp, :avif]), opts: opts}
-
-    comp = ~H"""
-    <.picture src={@avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    [source_avif, source_webp, source_jpeg] = Floki.find(doc, "source")
-
-    assert source_avif
-           |> assert_attr("type", ["image/avif"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.avif 300w, /media/images/avatars/medium/27i97a.avif 500w, /media/images/avatars/large/27i97a.avif 700w"
-           ])
-
-    assert source_webp
-           |> assert_attr("type", ["image/webp"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.webp 300w, /media/images/avatars/medium/27i97a.webp 500w, /media/images/avatars/large/27i97a.webp 700w"
-           ])
-
-    assert source_jpeg
-           |> assert_attr("type", ["image/jpeg"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      caption: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert Floki.find(doc, "figcaption") == [{"figcaption", [], ["Title!"]}]
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      caption: "A custom caption",
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert Floki.find(doc, "figcaption") == [{"figcaption", [], ["A custom caption"]}]
-
-    # An empty caption, as a picture block with no title or credits passes, is no caption.
-    assigns = %{user: user, opts: Keyword.put(opts, :caption, "")}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    refute rendered_to_string(comp) =~ "figcaption"
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      height: true,
-      width: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("height", ["2000"])
-           |> assert_attr("width", ["3000"])
-           |> assert_attr("alt", [""])
-
-    assert doc
-           |> Floki.find("figure")
-           |> assert_attr("data-orientation", ["landscape"])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      height: 200,
-      width: 200,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("height", ["200"])
-           |> assert_attr("width", ["200"])
-           |> assert_attr("alt", [""])
-
-    assert doc
-           |> Floki.find("figure")
-           |> assert_attr("data-orientation", ["landscape"])
-
-    # ---
-    opts = [
-      lightbox: true,
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      height: 200,
-      width: 200,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("a")
-           |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
-           |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    # ---
-    opts = [
-      lightbox: true,
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      placeholder: :svg,
-      lazyload: true,
-      height: 200,
-      width: 200,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("a")
-           |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
-           |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
-           |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
-           |> assert_attr("data-src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-           |> assert_attr("src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-
-    # ---
-    opts = [
-      lightbox: true,
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      placeholder: :svg,
-      lazyload: true,
-      height: 200,
-      width: 200,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{avatar: Map.put(user.avatar, :formats, [:jpg, :webp]), opts: opts}
-
-    comp = ~H"""
-    <.picture src={@avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("a")
-           |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
-           |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
-           |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
-           |> assert_attr("data-src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-           |> assert_attr("src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-
-    [source_webp, source_jpeg] = Floki.find(doc, "source")
-
-    assert source_webp
-           |> assert_attr("type", ["image/webp"])
-           |> assert_attr("data-srcset", [
-             "/media/images/avatars/small/27i97a.webp 300w, /media/images/avatars/medium/27i97a.webp 500w, /media/images/avatars/large/27i97a.webp 700w"
-           ])
-
-    assert source_jpeg
-           |> assert_attr("type", ["image/jpeg"])
-           |> assert_attr("data-srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid",
-      lazyload: true,
-      placeholder: :micro
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
-           |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
-           |> assert_attr("data-src", ["/media/images/avatars/small/27i97a.jpeg"])
-           |> assert_attr("src", ["/media/images/avatars/micro/27i97a.jpeg"])
-
-    # ---
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid",
-      placeholder: :svg,
-      lazyload: true
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
-           |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
-           |> assert_attr("data-src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-           |> assert_attr("src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
-           ])
-
-    # ---
-
-    project_cover = %Brando.Images.Image{
-      alt: nil,
-      cdn: false,
-      config_target: "image:Brando.BlueprintTest.Project:cover",
-      credits: nil,
-      deleted_at: nil,
-      dominant_color: "#080808",
-      focal: %Brando.Images.Focal{x: 50, y: 50},
-      formats: [:jpg],
-      height: 2000,
-      id: 30,
-      inserted_at: ~N[2022-02-28 16:41:22],
-      path: "projects/covers/1qn45539cgnh.png",
-      sizes: %{
-        "large" => "projects/covers/large/1qn45539cgnh.jpg",
-        "medium" => "projects/covers/medium/1qn45539cgnh.jpg",
-        "micro" => "projects/covers/micro/1qn45539cgnh.jpg",
-        "small" => "projects/covers/small/1qn45539cgnh.jpg",
-        "thumb" => "projects/covers/thumb/1qn45539cgnh.jpg",
-        "xlarge" => "projects/covers/xlarge/1qn45539cgnh.jpg",
-        "crop_small" => "projects/covers/crop_small/1qn45539cgnh.jpg",
-        "crop_medium" => "projects/covers/crop_medium/1qn45539cgnh.jpg"
-      },
-      status: :processed,
-      title: nil,
-      updated_at: ~N[2022-02-28 16:41:24],
-      width: 1000
-    }
-
-    opts = [
-      srcset: {Brando.BlueprintTest.Project, :cover, :cropped},
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid",
-      placeholder: :dominant_color,
-      lazyload: true
-    ]
-
-    assigns = %{project_cover: project_cover, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("figure")
-           |> assert_attr("data-placeholder", ["dominant_color"])
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("class", ["avatar"])
-           |> assert_attr("style", ["background-color: #080808"])
-           |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
-           |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["1000"])
-           |> assert_attr("data-src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%271000%27%20height%3D%271000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0%29%27%2F%3E"
-           ])
-           |> assert_attr("src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%271000%27%20height%3D%271000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0%29%27%2F%3E"
-           ])
-
-    # default cropped srcset
-    opts = [
-      srcset: {Brando.BlueprintTest.Project, :cover, :default},
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid",
-      placeholder: :dominant_color,
-      lazyload: true
-    ]
-
-    assigns = %{project_cover: project_cover, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["1000"])
-           |> assert_attr("data-src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%271000%27%20height%3D%271000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0%29%27%2F%3E"
-           ])
-           |> assert_attr("src", [
-             "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%271000%27%20height%3D%271000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0%29%27%2F%3E"
-           ])
-
-    # ---
-    media_queries = [
-      {"(min-width: 0px) and (max-width: 760px)", [{"mobile", "700w"}]}
-    ]
-
-    opts = [
-      srcset: srcset,
-      media_queries: media_queries,
-      prefix: media_url(),
-      key: :small,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    [source_mq, source_jpeg] = Floki.find(doc, "source")
-
-    assert source_mq
-           |> assert_attr("media", ["(min-width: 0px) and (max-width: 760px)"])
-           |> assert_attr("srcset", ["/media/images/avatars/mobile/27i97a.jpeg 700w"])
-
-    assert source_jpeg
-           |> assert_attr("type", ["image/jpeg"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-
-    # ---
-    opts = [
-      alt: "hepp!",
-      srcset: srcset,
-      media_queries: media_queries,
-      prefix: media_url(),
-      key: :small,
-      picture_attrs: [data_test: true, data_test_params: "hepp"],
-      img_attrs: [data_test2: true, data_test2_params: "hepp"],
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{user: user, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@user.avatar} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    [source_mq, source_jpeg] = Floki.find(doc, "source")
-
-    assert source_mq
-           |> assert_attr("media", ["(min-width: 0px) and (max-width: 760px)"])
-           |> assert_attr("srcset", ["/media/images/avatars/mobile/27i97a.jpeg 700w"])
-
-    assert source_jpeg
-           |> assert_attr("type", ["image/jpeg"])
-           |> assert_attr("srcset", [
-             "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
-           ])
-
-    assert doc
-           |> Floki.find("picture")
-           |> assert_attr("data-test-params", ["hepp"])
-           |> assert_attr("data-test", ["data-test"])
-           |> assert_attr("data-orientation", ["landscape"])
-
-    assert doc
-           |> Floki.find("picture > img")
-           |> assert_attr("data-test2-params", ["hepp"])
-           |> assert_attr("data-test2", ["data-test2"])
-           |> assert_attr("alt", ["hepp!"])
-
-    assert doc
-           |> Floki.find("noscript > img")
-           |> assert_attr("alt", ["hepp!"])
-
-    # width height srcsets
-
-    srcset = {Brando.BlueprintTest.Project, :cover_cdn}
-
-    project_cover_cdn = %Brando.Images.Image{
-      alt: nil,
-      cdn: false,
-      config_target: "image:Brando.BlueprintTest.Project:cover_cdn",
-      credits: nil,
-      deleted_at: nil,
-      dominant_color: "#080808",
-      focal: %Brando.Images.Focal{x: 50, y: 50},
-      formats: [:jpg],
-      height: 2000,
-      id: 30,
-      inserted_at: ~N[2022-02-28 16:41:22],
-      path: "projects/covers/1qn45539cgnh.png",
-      sizes: %{
-        "xlarge" => "projects/covers/xlarge/1qn45539cgnh.jpg",
-        "crop_xlarge" => "projects/covers/crop_xlarge/1qn45539cgnh.jpg"
-      },
-      status: :processed,
-      title: nil,
-      updated_at: ~N[2022-02-28 16:41:24],
-      width: 1000
-    }
-
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :xlarge,
-      lazyload: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{project_cover_cdn: project_cover_cdn, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover_cdn} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("img")
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["2000"])
-
-    # with cropped srcset
-    srcset = {Brando.BlueprintTest.Project, :cover_cdn, :cropped}
-
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :xlarge,
-      lazyload: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{project_cover_cdn: project_cover_cdn, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover_cdn} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("img")
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["500"])
-
-    srcset = "Brando.BlueprintTest.Project:cover_cdn.cropped"
-
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :xlarge,
-      lazyload: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{project_cover_cdn: project_cover_cdn, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover_cdn} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("img")
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["500"])
-
-    # with default cropped srcset!
-    srcset = {Brando.BlueprintTest.Project, :cover}
-
-    opts = [
-      srcset: srcset,
-      prefix: media_url(),
-      key: :xlarge,
-      lazyload: true,
-      picture_class: "avatar",
-      img_class: "img-fluid"
-    ]
-
-    assigns = %{project_cover: project_cover, opts: opts}
-
-    comp = ~H"""
-    <.picture src={@project_cover} opts={@opts} />
-    """
-
-    doc =
-      comp
-      |> rendered_to_string()
-      |> Floki.parse_document!()
-
-    assert doc
-           |> Floki.find("img")
-           |> assert_attr("width", ["1000"])
-           |> assert_attr("height", ["1000"])
+    defp large_avatar do
+      avatar = Factory.build(:user).avatar
+      %{avatar | width: 3000, height: 2000}
+    end
+
+    @jpeg_srcset "/media/images/avatars/small/27i97a.jpeg 300w, /media/images/avatars/medium/27i97a.jpeg 500w, /media/images/avatars/large/27i97a.jpeg 700w"
+    @webp_srcset "/media/images/avatars/small/27i97a.webp 300w, /media/images/avatars/medium/27i97a.webp 500w, /media/images/avatars/large/27i97a.webp 700w"
+    @avif_srcset "/media/images/avatars/small/27i97a.avif 300w, /media/images/avatars/medium/27i97a.avif 500w, /media/images/avatars/large/27i97a.avif 700w"
+
+    test "renders the avatar srcset, orientation, classes and noscript fallback" do
+      doc = picture_doc(large_avatar())
+
+      assert doc
+             |> Floki.find("figure")
+             |> assert_attr("data-orientation", ["landscape"])
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-orientation", ["landscape"])
+             |> assert_attr("class", ["avatar"])
+
+      assert doc
+             |> Floki.find("source")
+             |> assert_attr("srcset", [@jpeg_srcset])
+             |> assert_attr("type", ["image/jpeg"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("class", ["img-fluid"])
+             |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
+             |> assert_attr("srcset", [@jpeg_srcset])
+             |> assert_attr("alt", [""])
+
+      assert doc
+             |> Floki.find("noscript > img")
+             |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
+    end
+
+    test "prefers AVIF, then WebP, with a JPEG fallback" do
+      avatar = large_avatar()
+      doc = picture_doc(%{avatar | formats: [:jpg, :webp]})
+
+      [source_webp, source_jpeg] = Floki.find(doc, "source")
+
+      assert source_webp
+             |> assert_attr("type", ["image/webp"])
+             |> assert_attr("srcset", [@webp_srcset])
+
+      assert source_jpeg
+             |> assert_attr("type", ["image/jpeg"])
+             |> assert_attr("srcset", [@jpeg_srcset])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
+
+      doc = picture_doc(%{avatar | formats: [:jpg, :webp, :avif]})
+
+      [source_avif, source_webp, source_jpeg] = Floki.find(doc, "source")
+
+      assert source_avif
+             |> assert_attr("type", ["image/avif"])
+             |> assert_attr("srcset", [@avif_srcset])
+
+      assert source_webp
+             |> assert_attr("type", ["image/webp"])
+             |> assert_attr("srcset", [@webp_srcset])
+
+      assert source_jpeg
+             |> assert_attr("type", ["image/jpeg"])
+             |> assert_attr("srcset", [@jpeg_srcset])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("src", ["/media/images/avatars/small/27i97a.jpeg"])
+    end
+
+    test "uses the image title or a custom caption and omits a blank caption" do
+      avatar = large_avatar()
+
+      doc = picture_doc(avatar, caption: true)
+      assert Floki.find(doc, "figcaption") == [{"figcaption", [], ["Title!"]}]
+
+      doc = picture_doc(avatar, caption: "A custom caption")
+      assert Floki.find(doc, "figcaption") == [{"figcaption", [], ["A custom caption"]}]
+
+      # An empty caption, as a picture block with no title or credits passes, is no caption.
+      refute render_picture(avatar, picture_opts(caption: "")) =~ "figcaption"
+    end
+
+    test "uses original or explicit dimensions and keeps the original orientation" do
+      avatar = large_avatar()
+
+      doc = picture_doc(avatar, height: true, width: true)
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("height", ["2000"])
+             |> assert_attr("width", ["3000"])
+             |> assert_attr("alt", [""])
+
+      assert doc
+             |> Floki.find("figure")
+             |> assert_attr("data-orientation", ["landscape"])
+
+      doc = picture_doc(avatar, height: 200, width: 200)
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("height", ["200"])
+             |> assert_attr("width", ["200"])
+             |> assert_attr("alt", [""])
+
+      assert doc
+             |> Floki.find("figure")
+             |> assert_attr("data-orientation", ["landscape"])
+    end
+
+    @avatar_svg "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%273000%27%20height%3D%272000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0.05%29%27%2F%3E"
+
+    test "links to the image in a lightbox with or without lazy loading" do
+      avatar = large_avatar()
+      doc = picture_doc(avatar, lightbox: true, height: 200, width: 200)
+
+      assert doc
+             |> Floki.find("a")
+             |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
+             |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
+
+      lazy_opts = [lightbox: true, placeholder: :svg, lazyload: true, height: 200, width: 200]
+      doc = picture_doc(avatar, lazy_opts)
+
+      assert doc
+             |> Floki.find("a")
+             |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
+             |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
+             |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
+             |> assert_attr("data-src", [@avatar_svg])
+             |> assert_attr("src", [@avatar_svg])
+
+      doc = picture_doc(%{avatar | formats: [:jpg, :webp]}, lazy_opts)
+
+      assert doc
+             |> Floki.find("a")
+             |> assert_attr("href", ["/media/images/avatars/small/27i97a.jpeg"])
+             |> assert_attr("data-lightbox", ["/media/images/avatars/small/27i97a.jpeg"])
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
+             |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
+             |> assert_attr("data-src", [@avatar_svg])
+             |> assert_attr("src", [@avatar_svg])
+
+      [source_webp, source_jpeg] = Floki.find(doc, "source")
+
+      assert source_webp
+             |> assert_attr("type", ["image/webp"])
+             |> assert_attr("data-srcset", [@webp_srcset])
+
+      assert source_jpeg
+             |> assert_attr("type", ["image/jpeg"])
+             |> assert_attr("data-srcset", [@jpeg_srcset])
+    end
+
+    test "supports micro images and SVG placeholders when lazy loading" do
+      avatar = large_avatar()
+
+      doc = picture_doc(avatar, lazyload: true, placeholder: :micro)
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
+             |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
+             |> assert_attr("data-src", ["/media/images/avatars/small/27i97a.jpeg"])
+             |> assert_attr("src", ["/media/images/avatars/micro/27i97a.jpeg"])
+
+      doc = picture_doc(avatar, lazyload: true, placeholder: :svg)
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
+             |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
+             |> assert_attr("data-src", [@avatar_svg])
+             |> assert_attr("src", [@avatar_svg])
+    end
+
+    defp project_cover(field) do
+      sizes =
+        case field do
+          :cover -> ~w(large medium micro small thumb xlarge crop_small crop_medium)
+          :cover_cdn -> ~w(xlarge crop_xlarge)
+        end
+
+      %Brando.Images.Image{
+        config_target: "image:Brando.BlueprintTest.Project:#{field}",
+        dominant_color: "#080808",
+        focal: %Brando.Images.Focal{x: 50, y: 50},
+        formats: [:jpg],
+        height: 2000,
+        id: 30,
+        inserted_at: ~N[2022-02-28 16:41:22],
+        path: "projects/covers/1qn45539cgnh.png",
+        sizes: Map.new(sizes, &{&1, "projects/covers/#{&1}/1qn45539cgnh.jpg"}),
+        status: :processed,
+        updated_at: ~N[2022-02-28 16:41:24],
+        width: 1000
+      }
+    end
+
+    test "sizes the dominant color placeholder to the named and default crops" do
+      cover = project_cover(:cover)
+
+      square_svg =
+        "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%271000%27%20height%3D%271000%27%20style%3D%27background%3Argba%280%2C0%2C0%2C0%29%27%2F%3E"
+
+      doc = picture_doc(cover, srcset: {Project, :cover, :cropped}, placeholder: :dominant_color, lazyload: true)
+
+      assert doc
+             |> Floki.find("figure")
+             |> assert_attr("data-placeholder", ["dominant_color"])
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("class", ["avatar"])
+             |> assert_attr("style", ["background-color: #080808"])
+             |> assert_attr("data-ll-srcset", ["data-ll-srcset"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-ll-placeholder", ["data-ll-placeholder"])
+             |> assert_attr("data-ll-srcset-image", ["data-ll-srcset-image"])
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["1000"])
+             |> assert_attr("data-src", [square_svg])
+             |> assert_attr("src", [square_svg])
+
+      doc = picture_doc(cover, srcset: {Project, :cover, :default}, placeholder: :dominant_color, lazyload: true)
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["1000"])
+             |> assert_attr("data-src", [square_svg])
+             |> assert_attr("src", [square_svg])
+    end
+
+    test "puts media query sources first and forwards custom picture and image attributes" do
+      avatar = large_avatar()
+      media_queries = [{"(min-width: 0px) and (max-width: 760px)", [{"mobile", "700w"}]}]
+
+      doc = picture_doc(avatar, media_queries: media_queries)
+
+      [source_mq, source_jpeg] = Floki.find(doc, "source")
+
+      assert source_mq
+             |> assert_attr("media", ["(min-width: 0px) and (max-width: 760px)"])
+             |> assert_attr("srcset", ["/media/images/avatars/mobile/27i97a.jpeg 700w"])
+
+      assert source_jpeg
+             |> assert_attr("type", ["image/jpeg"])
+             |> assert_attr("srcset", [@jpeg_srcset])
+
+      doc =
+        picture_doc(avatar,
+          alt: "hepp!",
+          media_queries: media_queries,
+          picture_attrs: [data_test: true, data_test_params: "hepp"],
+          img_attrs: [data_test2: true, data_test2_params: "hepp"]
+        )
+
+      [source_mq, source_jpeg] = Floki.find(doc, "source")
+
+      assert source_mq
+             |> assert_attr("media", ["(min-width: 0px) and (max-width: 760px)"])
+             |> assert_attr("srcset", ["/media/images/avatars/mobile/27i97a.jpeg 700w"])
+
+      assert source_jpeg
+             |> assert_attr("type", ["image/jpeg"])
+             |> assert_attr("srcset", [@jpeg_srcset])
+
+      assert doc
+             |> Floki.find("picture")
+             |> assert_attr("data-test-params", ["hepp"])
+             |> assert_attr("data-test", ["data-test"])
+             |> assert_attr("data-orientation", ["landscape"])
+
+      assert doc
+             |> Floki.find("picture > img")
+             |> assert_attr("data-test2-params", ["hepp"])
+             |> assert_attr("data-test2", ["data-test2"])
+             |> assert_attr("alt", ["hepp!"])
+
+      assert doc
+             |> Floki.find("noscript > img")
+             |> assert_attr("alt", ["hepp!"])
+    end
+
+    test "uses the selected srcset's crop ratio for the image dimensions" do
+      cdn_cover = project_cover(:cover_cdn)
+
+      doc = picture_doc(cdn_cover, srcset: {Project, :cover_cdn}, key: :xlarge, lazyload: true)
+
+      assert doc
+             |> Floki.find("img")
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["2000"])
+
+      doc = picture_doc(cdn_cover, srcset: {Project, :cover_cdn, :cropped}, key: :xlarge, lazyload: true)
+
+      assert doc
+             |> Floki.find("img")
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["500"])
+
+      doc = picture_doc(cdn_cover, srcset: "Brando.BlueprintTest.Project:cover_cdn.cropped", key: :xlarge, lazyload: true)
+
+      assert doc
+             |> Floki.find("img")
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["500"])
+
+      doc = picture_doc(project_cover(:cover), srcset: {Project, :cover}, key: :xlarge, lazyload: true)
+
+      assert doc
+             |> Floki.find("img")
+             |> assert_attr("width", ["1000"])
+             |> assert_attr("height", ["1000"])
+    end
   end
 
   test "picture_tag falls back to original while image is unprocessed" do
