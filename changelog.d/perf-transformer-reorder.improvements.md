@@ -1,0 +1,1 @@
+- Dragging entries into a new order is faster in large transformer subforms.
