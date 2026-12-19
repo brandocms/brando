@@ -894,16 +894,7 @@ defmodule BrandoAdmin.Components.ImagePicker do
     |> assign_new(:form_id, fn -> nil end)
     |> assign_new(:upload_target, fn -> nil end)
     |> assign_new(:upload_in_form?, fn -> false end)
-    |> assign_new(:folders, fn -> [""] end)
-    |> assign_new(:custom_folders, fn -> [] end)
-    |> assign_new(:child_folders, fn -> [] end)
-    |> assign_new(:breadcrumbs, fn -> [%{label: "Root", folder: ""}] end)
-    |> assign_new(:current_folder, fn -> "" end)
-    |> assign_new(:new_folder, fn -> "" end)
-    |> assign_new(:show_new_folder_form, fn -> false end)
-    |> assign_new(:upload_root, fn -> "images/default" end)
-    |> assign_new(:recent_folders, fn -> [] end)
-    |> assign_new(:recent_folders_for_root, fn -> [] end)
+    |> PickerFolders.assign_defaults("images/default")
     |> assign_new(:organize_selected, fn -> [] end)
     |> assign_new(:last_organize_selected_id, fn -> nil end)
     |> assign_new(:image_count, fn -> 0 end)
@@ -917,52 +908,16 @@ defmodule BrandoAdmin.Components.ImagePicker do
     upload_root = picker_upload_root(if scope == :library, do: :all, else: socket.assigns.config_target)
     images = list_images(socket.assigns.config_target, scope)
 
-    folders =
-      FolderBrowser.folders_from_entries(images, upload_root)
-      |> Kernel.++(socket.assigns.custom_folders)
-      |> Enum.map(&(FolderBrowser.normalize_folder(&1) || ""))
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    requested_relative =
-      case requested_folder do
-        nil ->
-          socket.assigns.current_folder
-
-        folder ->
-          FolderBrowser.relative_folder(folder, upload_root)
-      end
-
-    current_folder =
-      if requested_relative in folders do
-        requested_relative
-      else
-        ""
-      end
-
-    visible_images =
-      images
-      |> FolderBrowser.entries_in_folder(current_folder, upload_root)
-      |> filter_by_search(socket.assigns[:search])
-
-    child_folders = FolderBrowser.child_folders(folders, current_folder)
-    breadcrumbs = FolderBrowser.breadcrumbs(current_folder)
-
-    recent_folders_for_root =
-      PickerFolders.recent_folders_for_root(socket.assigns.recent_folders, upload_root, &folder_under_root?/2)
+    {socket, entries} = PickerFolders.assign_folder(socket, images, upload_root, requested_folder, :image)
+    ids = entries |> filter_by_search(socket.assigns.search) |> Enum.map(& &1.id)
+    page_ids = Enum.take(ids, @page_size)
 
     socket
-    |> assign(:upload_root, upload_root)
-    |> assign(:folders, folders)
-    |> assign(:current_folder, current_folder)
-    |> assign(:image_count, length(visible_images))
-    |> assign(:visible_item_ids, Enum.map(visible_images, & &1.id))
-    |> assign(:rendered_count, min(@page_size, length(visible_images)))
-    |> stream(:visible_images, load_page(Enum.take(visible_images, @page_size)), reset: true)
-    |> assign(:child_folders, child_folders)
-    |> assign(:breadcrumbs, breadcrumbs)
-    |> assign(:recent_folders_for_root, recent_folders_for_root)
-    |> assign(:upload_target, upload_target(socket, upload_root, current_folder))
+    |> assign(:image_count, length(ids))
+    |> assign(:visible_item_ids, ids)
+    |> assign(:rendered_count, length(page_ids))
+    |> stream(:visible_images, load_page(page_ids), reset: true)
+    |> assign(:upload_target, upload_target(socket, upload_root, socket.assigns.current_folder))
   end
 
   # Matches the file name and the title in any language, ignoring case.
@@ -995,17 +950,13 @@ defmodule BrandoAdmin.Components.ImagePicker do
 
   defp stream_next_page(socket), do: socket
 
-  # The rows of `images_or_ids`, in their order
+  # The rows in the order of the requested IDs.
   defp load_page([]), do: []
 
-  defp load_page(images_or_ids) do
-    ids = Enum.map(images_or_ids, &item_id/1)
+  defp load_page(ids) do
     by_id = ids |> load_images() |> Map.new(&{&1.id, &1})
     for id <- ids, image = by_id[id], do: image
   end
-
-  defp item_id(%{id: id}), do: id
-  defp item_id(id), do: id
 
   defp load_images(ids) do
     import Ecto.Query, only: [from: 2]

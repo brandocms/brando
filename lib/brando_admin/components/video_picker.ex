@@ -237,16 +237,7 @@ defmodule BrandoAdmin.Components.VideoPicker do
     |> assign_new(:playing_video, fn -> nil end)
     |> assign_new(:editing_video_id, fn -> nil end)
     # Folder state
-    |> assign_new(:folders, fn -> [""] end)
-    |> assign_new(:custom_folders, fn -> [] end)
-    |> assign_new(:child_folders, fn -> [] end)
-    |> assign_new(:breadcrumbs, fn -> [%{label: "Root", folder: ""}] end)
-    |> assign_new(:current_folder, fn -> "" end)
-    |> assign_new(:new_folder, fn -> "" end)
-    |> assign_new(:show_new_folder_form, fn -> false end)
-    |> assign_new(:upload_root, fn -> "videos/default" end)
-    |> assign_new(:recent_folders, fn -> [] end)
-    |> assign_new(:recent_folders_for_root, fn -> [] end)
+    |> PickerFolders.assign_defaults("videos/default")
     # Organize state
     |> assign_new(:organize_selected, fn -> [] end)
     |> assign_new(:last_organize_selected_id, fn -> nil end)
@@ -275,78 +266,18 @@ defmodule BrandoAdmin.Components.VideoPicker do
     upload_root =
       if socket.assigns.scope == :library, do: @library_root, else: video_upload_root(socket.assigns.config_target)
 
-    entries = folder_entries(socket.assigns.videos)
+    {socket, videos} = PickerFolders.assign_folder(socket, socket.assigns.videos, upload_root, requested_folder, :video)
 
-    folders =
-      FolderBrowser.folders_from_entries(entries, upload_root)
-      |> Kernel.++(socket.assigns.custom_folders)
-      |> Enum.map(&(FolderBrowser.normalize_folder(&1) || ""))
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    requested_relative =
-      case requested_folder do
-        nil ->
-          socket.assigns.current_folder
-
-        folder ->
-          FolderBrowser.relative_folder(folder, upload_root)
-      end
-
-    current_folder =
-      if requested_relative in folders do
-        requested_relative
-      else
-        ""
-      end
-
-    # The root also lists the videos with no folder, or one outside the root:
-    # a field's own video moved elsewhere in the library stays in reach.
-    outside_root = if current_folder == "", do: FolderBrowser.entries_outside_root(entries, upload_root), else: []
-
-    visible_ids =
-      entries
-      |> FolderBrowser.entries_in_folder(current_folder, upload_root)
-      |> Kernel.++(outside_root)
-      |> MapSet.new(& &1.id)
-
-    visible_video_structs =
-      socket.assigns.videos
-      |> Enum.filter(&(&1.id in visible_ids))
+    visible_videos =
+      videos
       |> filter_by_search(socket.assigns.search)
       |> Enum.sort_by(& &1.id, :desc)
 
-    child_folders = FolderBrowser.child_folders(folders, current_folder)
-    breadcrumbs = FolderBrowser.breadcrumbs(current_folder)
-
-    recent_folders_for_root =
-      PickerFolders.recent_folders_for_root(socket.assigns.recent_folders, upload_root, &folder_under_root?/2)
-
     socket
-    |> assign(:upload_root, upload_root)
-    |> assign(:folders, folders)
-    |> assign(:current_folder, current_folder)
-    |> assign(:video_count, length(visible_video_structs))
-    |> assign(:visible_item_ids, Enum.map(visible_video_structs, & &1.id))
-    |> stream(:visible_videos, visible_video_structs, reset: true)
-    |> assign(:child_folders, child_folders)
-    |> assign(:breadcrumbs, breadcrumbs)
-    |> assign(:recent_folders_for_root, recent_folders_for_root)
+    |> assign(:video_count, length(visible_videos))
+    |> assign(:visible_item_ids, Enum.map(visible_videos, & &1.id))
+    |> stream(:visible_videos, visible_videos, reset: true)
   end
-
-  defp folder_entries(videos) do
-    Enum.map(videos, fn video ->
-      %{
-        id: video.id,
-        folder_id: video.folder_id,
-        config_target: video.config_target,
-        path: folder_entry_path(video)
-      }
-    end)
-  end
-
-  defp folder_entry_path(%{type: :upload, remote_id: rid}) when is_binary(rid), do: rid
-  defp folder_entry_path(_), do: nil
 
   # Matches the title, the source URL, the provider's id and an uploaded
   # file's name, ignoring case. In memory, as in the image picker: the

@@ -3,16 +3,55 @@ defmodule BrandoAdmin.Components.PickerFolders do
   Folder state shared by the image, video and file pickers.
   """
 
+  import Phoenix.Component, only: [assign: 2, assign_new: 3]
+
   alias BrandoAdmin.Images.FolderBrowser
 
   @max_recent_folders_for_root 5
+
+  def assign_defaults(socket, upload_root) do
+    socket
+    |> assign_new(:folders, fn -> [""] end)
+    |> assign_new(:custom_folders, fn -> [] end)
+    |> assign_new(:child_folders, fn -> [] end)
+    |> assign_new(:breadcrumbs, fn -> [%{label: "Root", folder: ""}] end)
+    |> assign_new(:current_folder, fn -> "" end)
+    |> assign_new(:new_folder, fn -> "" end)
+    |> assign_new(:show_new_folder_form, fn -> false end)
+    |> assign_new(:upload_root, fn -> upload_root end)
+    |> assign_new(:recent_folders, fn -> [] end)
+    |> assign_new(:recent_folders_for_root, fn -> [] end)
+  end
+
+  def assign_folder(socket, entries, upload_root, requested_folder, kind) do
+    requested =
+      case requested_folder do
+        nil -> socket.assigns.current_folder
+        folder -> FolderBrowser.relative_folder(folder, upload_root)
+      end
+
+    {folders, current, visible} =
+      FolderBrowser.browse(entries, upload_root, requested, socket.assigns.custom_folders, kind)
+
+    socket =
+      assign(socket,
+        upload_root: upload_root,
+        folders: folders,
+        current_folder: current,
+        child_folders: FolderBrowser.child_folders(folders, current),
+        breadcrumbs: FolderBrowser.breadcrumbs(current),
+        recent_folders_for_root:
+          recent_folders_for_root(socket.assigns.recent_folders, upload_root, &folder_under_root?/2)
+      )
+
+    {socket, visible}
+  end
 
   @doc """
   Returns up to five recently used folders that sit below `upload_root`,
   normalised and excluding the root itself.
 
-  `under_root?` decides whether a folder belongs to the root. Each picker
-  passes `folder_under_root?/2`, so the rule stays defined in one place.
+  `under_root?` decides whether a folder belongs to the root.
   """
   def recent_folders_for_root(recent_folders, upload_root, under_root?) do
     recent_folders

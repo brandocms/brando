@@ -1,0 +1,1 @@
+- The image, file and video pickers open folders faster in libraries with many assets sharing a folder.
