@@ -103,6 +103,7 @@ defmodule Brando.Notifications.Routing do
   alias Brando.Activity
   alias Brando.Authorization.Boundary
   alias Brando.ContentEvents.Event
+  alias Brando.Environments.DeliveryLifecycle
   alias Brando.Notifications.Delivery
   alias Brando.Notifications.Digest
   alias Brando.Notifications.Route
@@ -113,8 +114,6 @@ defmodule Brando.Notifications.Routing do
   require Logger
 
   @behaviour Brando.ContentEvents.Subscriber
-
-  @batch_size 500
 
   ## Configuration
 
@@ -814,57 +813,14 @@ defmodule Brando.Notifications.Routing do
   log that came along is cleared, so the copy sends nothing. Routes paused
   for another reason stay as they are.
   """
-  def after_environment_copy(prefix, actor \\ :system) do
-    if tables?(prefix), do: pause_copied(prefix, actor), else: :ok
-  end
+  def after_environment_copy(prefix, actor \\ :system),
+    do: DeliveryLifecycle.after_environment_copy(Route, Delivery, prefix, actor)
 
   @doc """
   After the environment at `prefix` became the live one: its routes paused
   because it was a copy resume. Returns how many.
   """
-  def after_going_live(prefix, actor \\ :system) do
-    if tables?(prefix), do: resume_copied(prefix, actor), else: 0
-  end
-
-  defp tables?(prefix) do
-    %{rows: [[table]]} = Repo.repo().query!("SELECT to_regclass($1)::text", [~s("#{prefix}".notification_routes)])
-    not is_nil(table)
-  end
-
-  defp pause_copied(prefix, actor) do
-    now = DateTime.utc_now()
-
-    {_count, paused} =
-      Repo.update_all(
-        from(r in Route, where: r.active == true, select: r),
-        [set: [active: false, paused_reason: :environment_copy, paused_at: now]],
-        prefix: prefix
-      )
-
-    Repo.delete_all(Delivery, prefix: prefix)
-    record_lifecycle(prefix, paused, actor, %{"route" => "paused", "reason" => "environment_copy"})
-    :ok
-  rescue
-    error ->
-      Logger.error("[Brando.Notifications] Could not pause the routes of #{prefix}: " <> Exception.message(error))
-      {:error, :notification_routes_not_paused}
-  end
-
-  defp resume_copied(prefix, actor) do
-    {count, resumed} =
-      Repo.update_all(
-        from(r in Route, where: r.active == false and r.paused_reason == :environment_copy, select: r),
-        [set: [active: true, paused_reason: nil, paused_at: nil, failing_since: nil]],
-        prefix: prefix
-      )
-
-    record_lifecycle(prefix, resumed, actor, %{"route" => "resumed", "reason" => "went_live"})
-    count
-  rescue
-    error ->
-      Logger.error("[Brando.Notifications] Could not resume the routes of #{prefix}: " <> Exception.message(error))
-      0
-  end
+  def after_going_live(prefix, actor \\ :system), do: DeliveryLifecycle.after_going_live(Route, prefix, actor)
 
   ## A database from another installation
 
@@ -877,33 +833,7 @@ defmodule Brando.Notifications.Routing do
   name of the first `named`.
   """
   @spec pause_active(String.t() | nil, term(), non_neg_integer()) :: %{count: non_neg_integer(), named: [map()]}
-  def pause_active(prefix, actor, named) do
-    if tables?(schema(prefix)),
-      do: pause_active_batches(prefix, actor, named, %{count: 0, named: []}),
-      else: %{count: 0, named: []}
-  end
-
-  defp pause_active_batches(prefix, actor, named, acc) do
-    batch =
-      from(r in Route,
-        where: r.active == true or r.paused_reason == :environment_copy,
-        select: r.id,
-        limit: @batch_size
-      )
-
-    {count, paused} =
-      Repo.update_all(
-        from(r in Route, where: r.id in subquery(Ecto.Query.put_query_prefix(batch, schema(prefix))), select: r),
-        [set: [active: false, paused_reason: :manual, paused_at: DateTime.utc_now()]],
-        prefix: schema(prefix)
-      )
-
-    record_lifecycle(prefix, paused, actor, %{"route" => "paused", "reason" => "manual"})
-    names = paused |> Enum.sort_by(& &1.id) |> Enum.map(&%{"id" => &1.id, "name" => &1.name})
-    acc = %{count: acc.count + count, named: Enum.take(acc.named ++ names, named)}
-
-    if count < @batch_size, do: acc, else: pause_active_batches(prefix, actor, named, acc)
-  end
+  def pause_active(prefix, actor, named), do: DeliveryLifecycle.pause_active(Route, prefix, actor, named)
 
   @doc """
   How many Slack and Teams routes of the environment at `prefix` (nil for
@@ -913,11 +843,7 @@ defmodule Brando.Notifications.Routing do
   counted. Read in batches.
   """
   @spec count_unreadable(String.t() | nil) :: non_neg_integer()
-  def count_unreadable(prefix) do
-    if tables?(schema(prefix)),
-      do: reduce_unreadable(prefix, 0, 0, fn _route, count -> count + 1 end),
-      else: 0
-  end
+  def count_unreadable(prefix), do: DeliveryLifecycle.count_unreadable(Route, prefix)
 
   @doc """
   Pauses by hand (`:manual`) the routes `count_unreadable/1` counts, keeping
@@ -926,16 +852,7 @@ defmodule Brando.Notifications.Routing do
   longer resumes when the environment goes live. Returns how many.
   """
   @spec pause_unreadable(String.t() | nil, term()) :: non_neg_integer()
-  def pause_unreadable(prefix, actor) do
-    if tables?(schema(prefix)) do
-      reduce_unreadable(prefix, 0, 0, &count_paused(prefix, &1, &2, actor))
-    else
-      0
-    end
-  end
-
-  defp count_paused(prefix, route, count, actor),
-    do: if(pause_unreadable_one(prefix, route, actor), do: count + 1, else: count)
+  def pause_unreadable(prefix, actor), do: DeliveryLifecycle.pause_unreadable(Route, prefix, actor)
 
   @doc """
   Pauses `route` by hand while its stored URL is still the one `route` holds,
@@ -943,60 +860,8 @@ defmodule Brando.Notifications.Routing do
   `pause_unreadable/2` does for each. Returns whether it did.
   """
   @spec pause_unreadable_one(String.t() | nil, Route.t(), term()) :: boolean()
-  def pause_unreadable_one(prefix, %Route{} = route, actor) do
-    {paused, rows} =
-      Repo.update_all(
-        from(r in Route,
-          where: r.id == ^route.id and r.url_ciphertext == ^route.url_ciphertext,
-          where: r.active == true or r.paused_reason == :environment_copy,
-          select: r
-        ),
-        [set: [active: false, paused_reason: :manual, paused_at: DateTime.utc_now()]],
-        prefix: schema(prefix)
-      )
-
-    record_lifecycle(prefix, rows, actor, %{"route" => "paused", "reason" => "manual"})
-    paused == 1
-  end
-
-  defp reduce_unreadable(prefix, after_id, acc, fun) do
-    batch =
-      Repo.all(
-        from(r in Route,
-          where: r.id > ^after_id and (r.active == true or r.paused_reason == :environment_copy),
-          where: not is_nil(r.url_ciphertext),
-          order_by: r.id,
-          limit: @batch_size,
-          select: struct(r, [:id, :url_ciphertext])
-        ),
-        prefix: schema(prefix)
-      )
-
-    acc = batch |> Enum.filter(&(url(&1) == {:error, :url_unreadable})) |> Enum.reduce(acc, fun)
-
-    case batch do
-      [] -> acc
-      _ -> reduce_unreadable(prefix, batch |> Enum.map(& &1.id) |> Enum.max(), acc, fun)
-    end
-  end
-
-  defp schema(nil), do: "public"
-  defp schema(prefix), do: prefix
-
-  defp in_schema(nil, fun), do: Brando.Tenant.with_public(fun)
-  defp in_schema(prefix, fun), do: Brando.Tenant.with_prefix(prefix, fun)
-
-  defp record_lifecycle(_prefix, [], _actor, _details), do: :ok
-
-  defp record_lifecycle(prefix, routes, actor, details) do
-    in_schema(prefix, fn ->
-      Enum.each(routes, fn route ->
-        Activity.setting_changed(:updated, route, route.name, actor, fields: ["active"], details: details)
-      end)
-
-      broadcast(:changed)
-    end)
-  end
+  def pause_unreadable_one(prefix, %Route{} = route, actor),
+    do: DeliveryLifecycle.pause_unreadable_one(prefix, route, actor)
 
   ## Updates for the admin
 

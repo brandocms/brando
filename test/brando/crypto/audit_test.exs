@@ -120,6 +120,16 @@ defmodule Brando.Crypto.AuditTest do
       assert %{notification_routes: 2} = Audit.run()
     end
 
+    test "an empty webhook secret is skipped, but an empty stored route URL is unreadable" do
+      hook = Repo.insert!(%Webhook{name: "Hook", url: "https://hooks.example.com/", secret_ciphertext: ""})
+      route = Repo.insert!(%Route{name: "Slack", kind: :slack, url_ciphertext: ""})
+
+      assert %{webhooks: 0, notification_routes: 1} = Audit.run()
+      assert {:ok, %{webhooks: 0, notification_routes: 1, failed: []}} = Audit.forget(:system)
+      assert Repo.reload!(hook).active
+      assert Repo.reload!(route).paused_reason == :manual
+    end
+
     test "reads in batches past the first" do
       for _ <- 1..501, do: ForeignSecret.webhook!(nil, false)
 
@@ -365,6 +375,14 @@ defmodule Brando.Crypto.AuditTest do
                Repo.reload(setting)
 
       assert client_id == setting.figma_client_id and access == setting.figma_oauth_access_token
+    end
+
+    test "a pause after failures that happened during the scan keeps its reason" do
+      route = ForeignSecret.route!(nil, :teams, false)
+      Repo.update_all(from(r in Route, where: r.id == ^route.id), set: [active: false, paused_reason: :failures])
+
+      refute Routing.pause_unreadable_one(nil, route, :system)
+      assert Repo.reload!(route).paused_reason == :failures
     end
 
     test "does not undo what was written meanwhile" do

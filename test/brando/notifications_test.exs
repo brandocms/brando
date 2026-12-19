@@ -1212,7 +1212,7 @@ defmodule Brando.NotificationsTest do
       prefix = "tenant_notify-a_staging"
       Repo.query!(~s|CREATE SCHEMA "#{prefix}"|)
 
-      for table <- ~w(notification_routes notification_deliveries) do
+      for table <- ~w(notification_routes notification_deliveries activity_events) do
         Repo.query!(~s|CREATE TABLE "#{prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)|)
       end
 
@@ -1247,15 +1247,25 @@ defmodule Brando.NotificationsTest do
           {route, manual}
         end)
 
-      assert :ok = Routing.after_environment_copy(prefix)
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Routing.topic(prefix))
+      assert :ok = Routing.after_environment_copy(prefix, user)
+      assert_received {Routing, :changed}
 
       Brando.Tenant.with_prefix(prefix, fn ->
         assert {:ok, %Route{active: false, paused_reason: :environment_copy}} = Routing.get_route(route.id)
         assert {:ok, %Route{paused_reason: :manual}} = Routing.get_route(manual.id)
         assert Routing.list_all_deliveries() == []
+
+        event = Brando.Repo.get_by!(Activity.Event, schema: to_string(Route), entry_id: route.id, action: :updated)
+        assert event.user_id == user.id
+        assert event.fields == ["active"]
+        assert event.details == %{"route" => "paused", "reason" => "environment_copy"}
       end)
 
       assert Routing.after_going_live(prefix) == 1
+      assert_received {Routing, :changed}
+      assert Routing.after_going_live(prefix) == 0
+      refute_received {Routing, :changed}
 
       Brando.Tenant.with_prefix(prefix, fn ->
         assert {:ok, %Route{active: true}} = Routing.get_route(route.id)
@@ -1263,9 +1273,42 @@ defmodule Brando.NotificationsTest do
       end)
     end
 
+    test "pausing public email routes from a tenant counts every batch and limits names", %{prefix: prefix} do
+      now = DateTime.utc_now()
+
+      routes =
+        for n <- 1..501, do: %{name: "Email #{n}", kind: :email, inserted_at: now, updated_at: now}
+
+      Repo.insert_all(Route, routes, prefix: "public")
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Routing.topic(nil))
+
+      Brando.Tenant.with_prefix(prefix, fn ->
+        assert %{count: 501, named: [first, second]} = Routing.pause_active(nil, :system, 2)
+        assert first["id"] < second["id"]
+        assert first["name"] == Repo.get!(Route, first["id"], prefix: "public").name
+        assert Brando.Tenant.current_prefix() == prefix
+        assert %{count: 0, named: []} = Routing.pause_active(nil, :system, 2)
+      end)
+
+      assert_received {Routing, :changed}
+      assert_received {Routing, :changed}
+      refute_received {Routing, :changed}
+    end
+
     test "an environment without the tables is left alone" do
       assert :ok = Routing.after_environment_copy("tenant_none_staging")
       assert Routing.after_going_live("tenant_none_staging") == 0
+      assert Routing.pause_active("tenant_none_staging", :system, 2) == %{count: 0, named: []}
+      assert Routing.count_unreadable("tenant_none_staging") == 0
+      assert Routing.pause_unreadable("tenant_none_staging", :system) == 0
+    end
+
+    test "a copy fails if the routes exist but their delivery log cannot be cleared", %{prefix: prefix} do
+      Repo.query!(~s|DROP TABLE "#{prefix}".notification_deliveries|)
+
+      {result, log} = with_log(fn -> Routing.after_environment_copy(prefix) end)
+      assert result == {:error, :notification_routes_not_paused}
+      assert log =~ "[Brando.Notifications] Could not pause the routes of #{prefix}"
     end
   end
 
