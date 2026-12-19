@@ -569,27 +569,31 @@ defmodule Brando.Cache.ClusterRefreshTest do
       fragments = Fragment.__schema__(:source)
       prefix = "tenant_acme_production"
 
-      keys = [
-        {:list, pages, "a"},
-        {:single, pages, "b", 1},
-        {:list, fragments, "c"},
-        {:tenant, prefix, {:list, pages, "d"}},
-        {:tenant, prefix, {:single, pages, "e", 2}},
-        {:tenant, "tenant_other_production", {:list, pages, "f"}}
-      ]
+      unprefixed = {:list, pages, "a"}
+      page = {:single, pages, "b"}
+      scoped = {:tenant, prefix, unprefixed}
+      first = {:tenant, prefix, page}
+      second = {:tenant, prefix, {:single, pages, "c"}}
+      other = [{:list, fragments, "d"}, {:tenant, "tenant_other_production", {:list, pages, "e"}}]
 
       # `preserve_query_cache/1` in setup puts the sources' entries back
-      for key <- keys, do: Cachex.put(:query, key, :cached)
+      for key <- [unprefixed, scoped | other], do: QueryCache.put(key, :cached)
+      QueryCache.put(page, :cached, :infinite, 1)
+      QueryCache.put(first, :cached, :infinite, 1)
+      QueryCache.put(second, :cached, :infinite, 2)
+      assert cached([page, first, second]) == [true, true, true]
 
       remote_refresh({:batch, [{QueryCache, {prefix, pages}}]})
-      assert cached(keys) == [true, true, true, false, false, true]
+      assert cached([scoped, first, second]) == [false, false, false]
+      assert cached([unprefixed, page | other]) == [true, true, true, true]
 
       remote_refresh({:batch, [{QueryCache, {nil, pages}}, {:unknown, :refresh}]})
-      assert cached(keys) == [false, false, true, false, false, true]
+      assert cached([unprefixed, page]) == [false, false]
+      assert cached(other) == [true, true]
     end
   end
 
-  defp cached(keys), do: Enum.map(keys, &match?({:ok, :cached}, Cachex.get(:query, &1)))
+  defp cached(keys), do: Enum.map(keys, &(QueryCache.get(&1) == :cached))
 
   defp receive_batches(acc \\ []) do
     receive do

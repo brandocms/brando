@@ -52,8 +52,14 @@ defmodule Brando.Cache.ClearContentTest do
       pages = Page.__schema__(:source)
       fragments = Fragment.__schema__(:source)
       modules = Module.__schema__(:source)
-      keys = [{:list, pages, "a"}, {:single, pages, "b", 1}, {:list, fragments, "c"}, {:single, modules, "d", 2}]
-      for key <- keys, do: Cachex.put(:query, key, :cached)
+      lists = [{:list, pages, "a"}, {:list, fragments, "c"}]
+      page = {:single, pages, "b"}
+      mod = {:single, modules, "d"}
+      for key <- lists, do: QueryCache.put(key, :cached)
+      QueryCache.put(page, :cached, :infinite, 1)
+      QueryCache.put(mod, :cached, :infinite, 2)
+      keys = [page, mod | lists]
+      assert cached(keys) == [true, true, true, true]
 
       assert {:ok, %{query_entries: count, scope: :site}} = Cache.clear_content()
 
@@ -97,14 +103,16 @@ defmodule Brando.Cache.ClearContentTest do
       pages = Page.__schema__(:source)
       here = "tenant_acme_production"
 
-      keys = [
+      lists = [
         {:tenant, here, {:list, pages, "a"}},
-        {:tenant, here, {:single, pages, "b", 1}},
         {:tenant, "tenant_other_production", {:list, pages, "c"}},
         {:list, pages, "d"}
       ]
 
-      for key <- keys, do: Cachex.put(:query, key, :cached)
+      page = {:tenant, here, {:single, pages, "b"}}
+      for key <- lists, do: QueryCache.put(key, :cached)
+      QueryCache.put(page, :cached, :infinite, 1)
+      keys = [page | lists]
       on_exit(fn -> Brando.TenantCaches.clear([here]) end)
 
       # The query cache alone: the site caches would read tables this test
@@ -460,7 +468,7 @@ defmodule Brando.Cache.ClearContentTest do
   defp stale_globals?,
     do: Enum.map(@prefixes, fn prefix -> Brando.Tenant.with_prefix(prefix, fn -> Cache.get(:globals) == :stale end) end)
 
-  defp cached(keys), do: Enum.map(keys, &match?({:ok, :cached}, Cachex.get(:query, &1)))
+  defp cached(keys), do: Enum.map(keys, &(QueryCache.get(&1) == :cached))
 
   defp send_remote(origin, refresh) do
     Phoenix.PubSub.broadcast(Brando.pubsub(), CacheSync.topic(), {:brando_cache_sync, origin, refresh})

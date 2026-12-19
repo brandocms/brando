@@ -3,6 +3,7 @@ defmodule E2eProject.RichTextIdentifierTest do
   # evicts it
   use E2eProject.DataCase, async: false
   use Oban.Testing, repo: E2eProject.Repo
+  alias Brando.Cache.Query, as: QueryCache
   alias Brando.Content.{Block, Ref}
   alias Brando.Villain.Blocks.TextBlock
   alias E2eProject.Projects.{Client, Project}
@@ -62,8 +63,10 @@ defmodule E2eProject.RichTextIdentifierTest do
       })
 
     assert block.id in Brando.Content.Blocks.list_block_ids_with_identifier_in_refs(identifier.id)
-    key = {:single, Project.__schema__(:source), "rich-text-test", owner.id}
-    Cachex.put(:query, key, owner)
+    key = QueryCache.hash_query({:single, Project.__schema__(:source), {:rich_text, owner.id}})
+    on_exit(fn -> Cachex.del(:query, key) end)
+    QueryCache.put(key, owner, :infinite, owner.id)
+    assert QueryCache.get(key) == owner
 
     Oban.Testing.with_testing_mode(:manual, fn ->
       assert {:ok, _} = E2eProject.Projects.update_project(destination, %{slug: "editor-test-renamed"}, user)
@@ -71,7 +74,7 @@ defmodule E2eProject.RichTextIdentifierTest do
       assert rewritten =~ ~s(href="/project/editor-test-renamed")
       assert rewritten =~ "Our wording &amp; more"
       refute rewritten =~ "editor-test-destination"
-      assert {:ok, nil} = Cachex.get(:query, key)
+      assert QueryCache.get(key) == nil
 
       assert_enqueued(
         worker: Brando.Worker.EntryRenderer,

@@ -280,7 +280,6 @@ defmodule Brando.Test.Support do
 
   defp query_source({:tenant, _prefix, key}), do: query_source(key)
   defp query_source({type, source, _hash}) when type in [:list, :single], do: source
-  defp query_source({:single, source, _hash, _id}), do: source
   defp query_source(_key), do: nil
 
   @doc """

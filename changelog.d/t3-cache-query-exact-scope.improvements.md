@@ -1,0 +1,1 @@
+- Cached pages and other single entries load in one lookup and stop being served as soon as their cache entries expire.
