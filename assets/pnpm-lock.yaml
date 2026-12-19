@@ -250,8 +250,8 @@ importers:
         specifier: ^4.6.13
         version: 4.6.13
       hls.js:
-        specifier: ^1.7.4
-        version: 1.7.4
+        specifier: ^1.7.5
+        version: 1.7.5
       lodash:
         specifier: ^4.18.1
         version: 4.18.1
@@ -787,8 +787,8 @@ packages:
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
 
-  hls.js@1.7.4:
-    resolution: {integrity: sha512-3GlxGdPvT2YHvQYOt+yOzT/DEior/qJVNIylHA77kgeoBTdQQqi70GwefNEUmHQeNGyjC8U62+bruqW/Tpm+tg==}
+  hls.js@1.7.5:
+    resolution: {integrity: sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g==}
 
   is-function@1.0.2:
     resolution: {integrity: sha512-lw7DUp0aWXYg+CBCN+JKkcE0Q2RayZnSvnZBlwgxHBQhqt5pZNVy4Ri7H9GmmXkdu7LUthszM+Tor1u/2iBcpQ==}
@@ -1152,7 +1152,7 @@ snapshots:
 
   '@brandocms/jupiter@5.0.0-beta.24':
     dependencies:
-      hls.js: 1.7.4
+      hls.js: 1.7.5
       lodash.defaultsdeep: 4.6.1
       motion: 12.43.0
       motion-dom: 12.43.0
@@ -1651,7 +1651,7 @@ snapshots:
 
   graceful-fs@4.2.11: {}
 
-  hls.js@1.7.4: {}
+  hls.js@1.7.5: {}
 
   is-function@1.0.2: {}
 
