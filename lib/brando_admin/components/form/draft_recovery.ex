@@ -167,6 +167,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                   label={gettext("Copy text")}
                 />
                 <a
+                  id={"#{@id}-download"}
+                  phx-hook="Brando.DraftPayload"
                   class="btn btn--sm"
                   download="entry-recovery.json"
                   href={"data:application/json;base64," <> Base.encode64(Jason.encode!(@state.selected.payload, pretty: true))}
@@ -192,7 +194,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                   label={gettext("Copy JSON")}
                 />
               </div>
-              <pre id={"#{@id}-payload"} class="draft-payload" tabindex="0">{Jason.encode!(@state.selected.payload, pretty: true)}</pre>
+              <pre id={"#{@id}-payload"} class="draft-payload" tabindex="0" phx-update="ignore"></pre>
             </details>
 
             <article :for={{issue, index} <- Enum.with_index(@state.issues)} class="draft-block-issue">

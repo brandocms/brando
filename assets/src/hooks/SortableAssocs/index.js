@@ -1,14 +1,10 @@
 import Sortable from 'sortablejs'
+import { destroySortable } from '../shared/destroySortable'
 import { detachFallback } from '../shared/sortableFallback'
 
 export default (app) => ({
   mounted() {
-    this.target = this.el.dataset.target
     this.sortableSelector = this.el.dataset.sortableSelector
-    this.handle = this.el.dataset.sortableHandle
-    this.sortableId = this.el.dataset.sortableId
-    this.sortableParams = this.el.dataset.sortableParams
-    this.sortableBinaryKeys = this.el.dataset.sortableBinaryKeys
     this.sortableDispatchEvent = this.el.dataset.sortableDispatchEvent
     this.sortableDispatchEventTargetId =
       this.el.dataset.sortableDispatchEventTargetId
@@ -16,13 +12,13 @@ export default (app) => ({
     this.sortableFilter =
       this.el.dataset.sortableFilter || '[data-sortable-filter]'
 
-    let sorter = new Sortable(this.el, {
-      group: this.sortableId,
+    this.sortable = new Sortable(this.el, {
+      group: this.el.dataset.sortableId,
       animation: 150,
       dragClass: 'drag-item',
       draggable: this.sortableSelector || '.draggable',
       ghostClass: 'is-sorting',
-      handle: this.handle,
+      handle: this.el.dataset.sortableHandle,
       // Nothing is sorted in a synchronized translation: its order follows
       // the source, and the server refuses a new one.
       filter: (evt) =>
@@ -71,5 +67,9 @@ export default (app) => ({
         }
       },
     })
+  },
+
+  destroyed() {
+    destroySortable(this.sortable)
   },
 })

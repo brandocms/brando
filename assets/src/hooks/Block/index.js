@@ -77,8 +77,15 @@ export default app => ({
   },
 
   autosizeElements() {
-    this.autosized = this.el.querySelectorAll('[data-autosize]')
-    Array.from(this.autosized).forEach(el => autosize(el))
+    // Each nested block owns its own textareas. Autosize keeps a map and a
+    // window resize listener even when a patch removes just the textarea.
+    const elements = Array.from(this.el.querySelectorAll('[data-autosize]')).filter(
+      el => el.closest('[phx-hook="Brando.Block"]') === this.el
+    )
+    this.autosized?.forEach(el => {
+      if (!elements.includes(el)) autosize.destroy(el)
+    })
+    this.autosized = autosize(elements)
   },
 
   updated() {
@@ -86,6 +93,7 @@ export default app => ({
   },
 
   destroyed() {
+    autosize.destroy(this.autosized)
     pending.went(this.el, this._uid)
 
     if (this._handleBlockPresence) {

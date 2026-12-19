@@ -1,4 +1,5 @@
 import Sortable from 'sortablejs'
+import { destroySortable } from '../shared/destroySortable'
 import { isEqual } from 'lodash'
 
 export default app => ({
@@ -9,10 +10,7 @@ export default app => ({
     this.sortableId = this.el.dataset.sortableId
     this.sortableParams = this.el.dataset.sortableParams
     this.sortableBinaryKeys = this.el.dataset.sortableBinaryKeys
-    this.bindSortable()
-  },
 
-  bindSortable() {
     this.sortable = new Sortable(this.el, {
       group: this.sortableId,
       animation: 150,
@@ -25,6 +23,10 @@ export default app => ({
         set: this.setOrder.bind(this)
       }
     })
+  },
+
+  destroyed() {
+    destroySortable(this.sortable)
   },
 
   getOrder() {

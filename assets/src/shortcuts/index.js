@@ -121,12 +121,12 @@ let lastBlockField = null
 
 function noteBlockField(event) {
   const field = event.target?.closest?.('[data-undo]')
-  if (field) lastBlockField = field
+  if (field && field !== lastBlockField?.deref()) lastBlockField = new WeakRef(field)
 }
 
 function blockUndoTarget() {
-  const field = lastBlockField
-  if (!field || !field.isConnected) return null
+  const field = lastBlockField?.deref()
+  if (!field?.isConnected) return null
   const shows = typeof field.checkVisibility === 'function' ? field.checkVisibility() : field.offsetParent !== null
   return shows ? field : null
 }

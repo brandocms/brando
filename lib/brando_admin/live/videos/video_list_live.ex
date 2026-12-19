@@ -9,11 +9,10 @@ defmodule BrandoAdmin.Videos.VideoListLive do
   alias Brando.Videos
   alias Brando.Videos.Video
   alias Brando.Worker.VideoMetadataSweep
-  alias BrandoAdmin.Components.Assets.FileBrowser
+  alias BrandoAdmin.Components.Assets.Library
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Assets.ProviderLibraryPanel
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
-  alias BrandoAdmin.Components.Assets.SortByUse
   alias BrandoAdmin.Components.Assets.VideoFromURL
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.VideoPlayer
@@ -435,168 +434,91 @@ defmodule BrandoAdmin.Videos.VideoListLive do
         </div>
       </Content.modal>
 
-      <.live_component
-        module={FileBrowser}
-        id="assets-video-browser"
-        mode={:inline}
+      <Library.listing
+        asset_type={:video}
+        schema={@schema}
+        current_user={@current_user}
+        uri={@uri}
+        params={@params}
         root_name={gettext("Videos")}
+        empty_title={gettext("No videos in this view")}
+        extra_selection_actions={[%{event: "fetch_selected_metadata", label: gettext("Fetch details")}]}
         upload_root={@upload_root}
+        root_folder_ids={@root_folder_ids}
         current_folder={@current_folder}
         breadcrumbs={@breadcrumbs}
         recent_folders={@recent_folders}
         child_folders={@child_folders}
         show_new_folder_form={@show_new_folder_form}
         new_folder={@new_folder}
-        go_root_event="assets_go_root"
-        go_folder_event="assets_go_folder"
-        go_parent_event="assets_go_parent"
-        go_recent_event="assets_go_recent"
-        enable_folder_drop={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        allow_new_folder={BrandoAdmin.Authorization.allowed?(:update, @schema)}
-        folder_drop_event="assets_move_selected_to_folder"
-        show_new_folder_event="assets_show_new_folder_form"
-        cancel_new_folder_event="assets_cancel_new_folder_form"
-        create_folder_event="assets_create_folder"
-        main_id="assets-video-browser-main"
+        all_folders?={@all_folders?}
+        visible_count={@visible_video_count}
+        clipboard_ids={@clipboard_ids}
+        sweep={@sweep}
+        sweep_result={@sweep_result}
+        unused_count={@unused_count}
+        deleting_unused?={@deleting_unused?}
       >
-        <:main_header>
-          <div class="image-picker-main-header">
-            <h3>
-              {cond do
-                @all_folders? -> gettext("All folders")
-                @current_folder == "" -> gettext("Library root")
-                true -> Path.basename(@current_folder)
-              end}
-            </h3>
-            <div class="image-picker-main-actions">
-              <span>
-                {ngettext("%{count} video", "%{count} videos", @visible_video_count, count: @visible_video_count)}
-              </span>
-              <span :if={@clipboard_ids != []} class="clipboard-status">
-                {gettext("Cut queue")}: {length(@clipboard_ids)}
-              </span>
-              <%!-- Into the folder in view; at the root, the default config's
-                    folder, which the root is. --%>
-              <div
-                :if={
-                  @video_upload_available? and @upload_strategy in [:local, :s3] and
-                    BrandoAdmin.Authorization.allowed?(:create, @schema)
-                }
-                id="library-video-upload"
-                phx-hook="Brando.UploadTrigger"
-                data-kind="asset_library"
-                data-component-id="assets-video-browser"
-                data-asset-type="video"
-                data-deliver-topic={@deliver_topic}
-                data-config-target="default"
-                data-folder={@current_folder_abs}
-                data-folder-id={@current_folder_id}
-                data-click-mode="trigger"
-                data-accept=".mp4,.webm,.mov,.avi,.ogv"
-                class="library-upload-trigger"
-              >
-                <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{gettext("Upload")}</button>
-                <input type="file" class="file-input" accept="video/*" multiple aria-label={gettext("Upload videos")} />
-              </div>
-              <div
-                :if={
-                  @video_upload_available? and @upload_strategy not in [:local, :s3] and
-                    BrandoAdmin.Authorization.allowed?(:create, @schema)
-                }
-                id="library-video-provider-upload"
-                phx-hook={MediaField.video_uploader_hook(@upload_strategy)}
-                data-ref={@current_folder_id}
-                class="library-upload-trigger"
-              >
-                <button
-                  type="button"
-                  class="folder-action"
-                  onclick="this.closest('[phx-hook]').querySelector('.file-input').click()"
-                ><.icon name="upload" />{gettext("Upload")}</button>
-                <input type="file" class="file-input" accept="video/*" multiple aria-label={gettext("Upload videos")} />
-              </div>
-              <button
-                :if={@allow_external_urls? and BrandoAdmin.Authorization.allowed?(:create, @schema)}
-                type="button"
-                class="folder-action"
-                aria-haspopup="dialog"
-                phx-click="open_url_add"
-              >
-                <.icon name="link" />{gettext("Add from URL")}
-              </button>
-              <button
-                :for={provider <- @library_providers}
-                type="button"
-                class="folder-action"
-                aria-haspopup="dialog"
-                phx-click="open_library"
-                phx-value-strategy={provider.strategy}
-              >
-                <.icon name="cloud-download" />{gettext("Add from %{provider}", provider: provider.label)}
-              </button>
-              <SortByUse.sort_button
-                :if={
-                  @visible_video_count > 0 and AssetListHelpers.folder_listed?(@params, @current_folder) and
-                    !AssetListHelpers.unused_filter?(@params) and
-                    !AssetListHelpers.search_active?(@params, @schema) and
-                    BrandoAdmin.Authorization.allowed?(:update, @schema)
-                }
-                asset_type={:video}
-              />
-              <SortByUse.delete_unused_button
-                :if={
-                  AssetListHelpers.unused_filter?(@params) and @unused_count > 0 and
-                    BrandoAdmin.Authorization.allowed?(:delete, @schema)
-                }
-                asset_type={:video}
-                count={@unused_count}
-                busy={@deleting_unused?}
-              />
-              <button
-                :if={@clipboard_ids != [] and BrandoAdmin.Authorization.allowed?(:update, @schema)}
-                type="button"
-                class="folder-action"
-                phx-click="assets_paste_selected"
-              >
-                {gettext("Paste")}
-              </button>
-              <button
-                :if={@clipboard_ids != []}
-                type="button"
-                class="folder-action"
-                phx-click="assets_clear_clipboard"
-              >
-                {gettext("Clear")}
-              </button>
-            </div>
-          </div>
-        </:main_header>
-
-        <SortByUse.result :if={@sweep_result} asset_type={:video} result={@sweep_result} />
-        <SortByUse.modal :if={@sweep} sweep={@sweep} />
-
-        <.live_component
-          module={Content.List}
-          id={"content_listing_#{@schema}_default"}
-          schema={@schema}
-          current_user={@current_user}
-          uri={@uri}
-          params={AssetListHelpers.list_params(@params, @root_folder_ids)}
-          listing={:default}
-          saved_views={false}
-          hidden_filters={[:folder_id, :folder_path]}
-          empty_title={gettext("No videos in this view")}
-          empty_description={gettext("Choose a folder or adjust your search.")}
-          extra_selection_actions={
-            if BrandoAdmin.Authorization.allowed?(:update, @schema),
-              do: [
-                %{event: "assets_cut_selected", label: gettext("Cut selected")},
-                %{event: "fetch_selected_metadata", label: gettext("Fetch details")}
-              ],
-              else: []
+        <%!-- Into the folder in view; at the root, the default config's
+              folder, which the root is. --%>
+        <div
+          :if={
+            @video_upload_available? and @upload_strategy in [:local, :s3] and
+              BrandoAdmin.Authorization.allowed?(:create, @schema)
           }
-        />
-      </.live_component>
+          id="library-video-upload"
+          phx-hook="Brando.UploadTrigger"
+          data-kind="asset_library"
+          data-component-id="assets-video-browser"
+          data-asset-type="video"
+          data-deliver-topic={@deliver_topic}
+          data-config-target="default"
+          data-folder={@current_folder_abs}
+          data-folder-id={@current_folder_id}
+          data-click-mode="trigger"
+          data-accept=".mp4,.webm,.mov,.avi,.ogv"
+          class="library-upload-trigger"
+        >
+          <button type="button" class="folder-action upload-trigger"><.icon name="upload" />{gettext("Upload")}</button>
+          <input type="file" class="file-input" accept="video/*" multiple aria-label={gettext("Upload videos")} />
+        </div>
+        <div
+          :if={
+            @video_upload_available? and @upload_strategy not in [:local, :s3] and
+              BrandoAdmin.Authorization.allowed?(:create, @schema)
+          }
+          id="library-video-provider-upload"
+          phx-hook={MediaField.video_uploader_hook(@upload_strategy)}
+          data-ref={@current_folder_id}
+          class="library-upload-trigger"
+        >
+          <button
+            type="button"
+            class="folder-action"
+            onclick="this.closest('[phx-hook]').querySelector('.file-input').click()"
+          ><.icon name="upload" />{gettext("Upload")}</button>
+          <input type="file" class="file-input" accept="video/*" multiple aria-label={gettext("Upload videos")} />
+        </div>
+        <button
+          :if={@allow_external_urls? and BrandoAdmin.Authorization.allowed?(:create, @schema)}
+          type="button"
+          class="folder-action"
+          aria-haspopup="dialog"
+          phx-click="open_url_add"
+        >
+          <.icon name="link" />{gettext("Add from URL")}
+        </button>
+        <button
+          :for={provider <- @library_providers}
+          type="button"
+          class="folder-action"
+          aria-haspopup="dialog"
+          phx-click="open_library"
+          phx-value-strategy={provider.strategy}
+        >
+          <.icon name="cloud-download" />{gettext("Add from %{provider}", provider: provider.label)}
+        </button>
+      </Library.listing>
     </div>
     """
   end

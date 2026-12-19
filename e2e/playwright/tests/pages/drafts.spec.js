@@ -4,7 +4,7 @@ import { syncLV } from '../../utils'
 test.describe('Entry recovery copies', () => {
   test.setTimeout(90000)
 
-  const createDraft = async page => {
+  const createDraft = async (page, heading = 'A new season of ideas') => {
     await page.setViewportSize({ width: 1440, height: 1800 })
     await page.goto('/admin/pages/create')
     await syncLV(page)
@@ -16,7 +16,7 @@ test.describe('Entry recovery copies', () => {
     await page.getByRole('button', { name: 'Styled Header' }).click()
     await syncLV(page)
     const input = page.locator('.header-block textarea')
-    await input.fill('A new season of ideas')
+    await input.fill(heading)
     await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
     await expect(input).toBeFocused()
   }
@@ -33,7 +33,7 @@ test.describe('Entry recovery copies', () => {
   // draft_recovery_live_test.exs.
 
   test('browses a recovery table and keeps inspected content open across autosave patches', async ({ page }, testInfo) => {
-    await createDraft(page)
+    await createDraft(page, 'A new season of ideas — høst 🍂 <em> & "')
     expect((await page.request.post('/e2e/drafts/history')).ok()).toBeTruthy()
     await review(page)
     const panel = page.getByTestId('draft-panel')
@@ -41,6 +41,7 @@ test.describe('Entry recovery copies', () => {
     const preview = panel.locator('.draft-content-preview')
     const showUnchanged = preview.getByRole('checkbox', { name: 'Show unchanged content', exact: true })
     const inspector = panel.locator('.draft-raw-content')
+    const payload = inspector.locator('pre')
     await expect(table.locator('tbody tr')).toHaveCount(11)
     await expect(preview).toContainText('A new season of ideas')
     await expect(showUnchanged).not.toBeChecked()
@@ -48,13 +49,17 @@ test.describe('Entry recovery copies', () => {
     await showUnchanged.press('Space')
     await expect(showUnchanged).toBeChecked()
     await expect(preview.locator('.text-diff-line.is-eq:visible').first()).toBeVisible()
-    await inspector.locator('summary').click()
+    await inspector.locator('summary').press('Enter')
     await expect(inspector).toHaveAttribute('open', '')
+    const first = await payload.textContent()
+    expect(JSON.parse(first).main.title).toBe('Autumn campaign')
+    expect(first).toContain('høst 🍂 <em> &')
 
     // A real edit behind the panel must patch @draft without closing inspection.
     await page.getByLabel('Title', { exact: true }).fill('Editing behind the recovery panel')
     await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 20000 })
     await expect(inspector).toHaveAttribute('open', '')
+    expect(await payload.textContent()).toBe(first)
     await expect(panel).toBeVisible()
     await expect(showUnchanged).toBeChecked()
     await expect(preview.locator('.text-diff-line.is-eq:visible').first()).toBeVisible()
@@ -66,7 +71,7 @@ test.describe('Entry recovery copies', () => {
     await expect(otherCopy).toHaveAttribute('aria-pressed', 'true')
     await expect(preview).toContainText('Autumn campaign 1')
     await expect(inspector).toHaveAttribute('open', '')
-    await expect(inspector.locator('pre')).toContainText('Autumn campaign 1')
+    await expect(payload).toContainText('Autumn campaign 1')
     await expect(showUnchanged).toBeChecked()
 
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -74,6 +79,7 @@ test.describe('Entry recovery copies', () => {
     await expect(inspector.getByRole('status')).toHaveText('Copied')
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     expect(JSON.parse(copied).main.title).toBe('Autumn campaign 1')
+    expect(copied).toBe(await payload.textContent())
     await panel.getByRole('button', { name: 'Copy text', exact: true }).click()
     await expect(panel.getByRole('button', { name: 'Copy text', exact: true })).toHaveAttribute('data-copy-state', 'copied')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('A new season of ideas')
@@ -83,16 +89,19 @@ test.describe('Entry recovery copies', () => {
     expect(download.suggestedFilename()).toBe('entry-recovery.json')
     const chunks = []
     for await (const chunk of await download.createReadStream()) chunks.push(chunk)
-    expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(JSON.parse(copied))
+    expect(Buffer.concat(chunks).toString()).toBe(copied)
 
     await inspector.locator('summary').click()
     await expect(inspector).not.toHaveAttribute('open', '')
-    await table.getByRole('button', { name: 'Autumn campaign', exact: true }).click()
+    const firstCopy = table.getByRole('button', { name: 'Autumn campaign', exact: true })
+    await firstCopy.click()
+    await expect(firstCopy).toHaveAttribute('aria-pressed', 'true')
     await expect(inspector).not.toHaveAttribute('open', '')
     await showUnchanged.uncheck()
     await expect(preview.locator('.text-diff-line.is-eq:not(.is-change-heading):visible')).toHaveCount(0)
     await panel.screenshot({ path: testInfo.outputPath('recovery-table.png'), animations: 'disabled' })
     await inspector.locator('summary').click()
+    expect(await payload.textContent()).toBe(first)
     await panel.screenshot({ path: testInfo.outputPath('recovery-inspector.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 1800 })
     await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)

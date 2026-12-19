@@ -106,6 +106,35 @@ test.describe('Block editor: work in a block that mounts again', () => {
     await expect.poll(() => names(rows(page).nth(1))).toEqual(['Carol', 'Bobby'])
   })
 
+  test('a drag finishes when another editor deletes an unrelated row', async ({ page, secondUserPage }) => {
+    await createPage(page, 'Move during delete')
+    await addRow(page, 'COPY PASTE TEST', 'Team Section')
+    await saveAndContinue(page)
+    const third = rows(page).nth(2).locator('.block-children')
+    const removed = await third.evaluateHandle(el => window.liveSocket.main.getHook(el).sortable)
+
+    const other = secondUserPage
+    await other.goto(page.url())
+    await syncLV(other)
+    await expect(rows(other)).toHaveCount(3)
+    const menu = other.locator('.entry-block').nth(2).locator('.block-action-dropdown').first()
+    await menu.getByRole('button', { name: 'More actions', exact: true }).click()
+
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    await pickUpAndHold(page, entries(first).nth(1), second)
+    await expect(second.locator('.block-children > .is-sorting')).toHaveCount(1)
+    await menu.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(rows(page)).toHaveCount(2)
+    await page.mouse.up()
+    await syncLV(page)
+
+    await expect(page.locator('.sortable-fallback')).toHaveCount(0)
+    await expect.poll(() => names(first)).toEqual(['Alice'])
+    await expect.poll(() => names(second)).toEqual(['Carol', 'Bob'])
+    await expect.poll(() => names(rows(other).nth(1))).toEqual(['Carol', 'Bob'])
+    await expect.poll(() => removed.evaluate(sortable => sortable.el === null)).toBe(true)
+  })
+
   test('text typed in an entry another editor moves to another row goes with it', async ({ page, secondUserPage }) => {
     const title = 'Remount typed other move'
     await createPage(page, title)

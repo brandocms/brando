@@ -25,6 +25,8 @@ test('switches preview views with unsaved content and restores the selected view
 
   await trigger.click()
   await chooser.getByRole('button', { name: 'Page Full page with its layout and content', exact: true }).click()
+  await expect(chooser).toBeHidden()
+  await expect(trigger).toBeFocused()
   await waitForPreviewReady(page)
   const frame = getPreviewFrame(page)
   await expect(frame.locator('header[b-tpl="styled-header"] h1')).toContainText('Header Text')
@@ -36,6 +38,8 @@ test('switches preview views with unsaved content and restores the selected view
 
   await trigger.click()
   await chooser.getByRole('button', { name: 'Page listing Your edited page alongside published pages', exact: true }).click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toBeFocused()
   await expect(frame.getByRole('heading', { name: 'Pages & stories', exact: true })).toBeVisible()
   await expect(frame.locator('[data-edited="true"] h2')).toHaveText('A story in progress')
   expect(await frame.locator('[data-edited="false"]').count()).toBeGreaterThan(0)

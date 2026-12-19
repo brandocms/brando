@@ -98,7 +98,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form" => [
       read:
-        ~w(blur browse_video_thumbnail change_preview_target close_preview_targets commit_tiptap draft_open draft_review focus keep_own_relation load_session_version noop open_block_upload_folder_browser open_footnote open_image_editor open_own_image_editor push_submit push_submit_minor push_submit_new push_submit_redirect recover_drawer_state recover_form reset_file_field reset_image_field reset_video_field save_redirect_target select_tab set_video_aspect_ratio skip_permalink_redirect take_saved_relation tiptap_ai_cancel tiptap_link_dialog tiptap_link_result toggle_preview_targets toggle_revisions_drawer_status validate validate_file validate_image validate_video video_preview_dimensions),
+        ~w(blur browse_video_thumbnail change_preview_target commit_tiptap draft_open draft_review focus keep_own_relation load_session_version noop open_block_upload_folder_browser open_footnote open_image_editor open_own_image_editor push_submit push_submit_minor push_submit_new push_submit_redirect recover_drawer_state recover_form reset_file_field reset_image_field reset_video_field save_redirect_target select_tab set_video_aspect_ratio skip_permalink_redirect take_saved_relation tiptap_ai_cancel tiptap_link_dialog tiptap_link_result toggle_revisions_drawer_status validate validate_file validate_image validate_video video_preview_dimensions),
       own:
         ~w(draft_capture draft_clean draft_discard draft_dismiss draft_restore draft_restore_compatible open_live_preview open_live_preview_standalone recover_live_preview_state refresh_live_preview select_preview_target),
       checked: ~w(save save_form),
@@ -174,10 +174,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read:
         ~w(close_config_modal close_text_editor edit_image focus open_config_modal open_image_editor open_text_editor open_video_picker remove_object reposition save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result)
     ],
-    "BrandoAdmin.Components.Form.Input.Gallery.ImageConfig" => [
-      read: ~w(cancel_config focus reset_override save_config tiptap_link_dialog tiptap_link_result)
-    ],
-    "BrandoAdmin.Components.Form.Input.Gallery.VideoConfig" => [
+    "BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig" => [
       read:
         ~w(cancel_config change_config focus reset_override reset_override_group save_config tiptap_link_dialog tiptap_link_result toggle_override)
     ],
@@ -227,6 +224,9 @@ defmodule BrandoAdmin.Authorization.Events do
     "BrandoAdmin.Components.Form.NotesDrawer" => [
       read: ~w(cancel_compose compose new_note search tab toggle_thread),
       write: ~w(create reopen reply resolve)
+    ],
+    "BrandoAdmin.Components.Form.PreviewChooser" => [
+      read: ~w(close_preview_targets toggle_preview_targets)
     ],
     "BrandoAdmin.Components.Form.RevisionsDrawer" => [
       read: ~w(activity_more close_compare compare fetch_revisions load_more select_revision show_publish_at tab),
