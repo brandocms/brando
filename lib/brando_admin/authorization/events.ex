@@ -174,10 +174,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read:
         ~w(close_config_modal close_text_editor edit_image focus open_config_modal open_image_editor open_text_editor open_video_picker remove_object reposition save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result)
     ],
-    "BrandoAdmin.Components.Form.Input.Gallery.ImageConfig" => [
-      read: ~w(cancel_config focus reset_override save_config tiptap_link_dialog tiptap_link_result)
-    ],
-    "BrandoAdmin.Components.Form.Input.Gallery.VideoConfig" => [
+    "BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig" => [
       read:
         ~w(cancel_config change_config focus reset_override reset_override_group save_config tiptap_link_dialog tiptap_link_result toggle_override)
     ],
