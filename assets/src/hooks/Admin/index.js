@@ -43,20 +43,13 @@ export default app => ({
     // A toast for this tab only; `userChannel`'s reach every tab of the user
     this.handleEvent('b:toast', ({ level, message }) => app.toast.notification(level, message))
 
-    // watch navigation scroll
-    const $navigation = Dom.find('#navigation')
-    if ($navigation) {
-      // stash scroll top
-      $navigation.addEventListener('scroll', e => {
-        // consider debouncing
-        localStorage.setItem('stickyNavScrollTop', $navigation.scrollTop)
-      })
-
-      // restore scroll top
-      let scrollTop = localStorage.getItem('stickyNavScrollTop')
-      if (scrollTop) {
-        $navigation.scrollTop = scrollTop
-      }
+    // The sticky sidebar outlives this page's Admin hook.
+    this.navigation = Dom.find('#navigation')
+    if (this.navigation) {
+      this.saveScroll = () => localStorage.setItem('stickyNavScrollTop', this.navigation.scrollTop)
+      this.navigation.addEventListener('scroll', this.saveScroll)
+      const scrollTop = localStorage.getItem('stickyNavScrollTop')
+      if (scrollTop) this.navigation.scrollTop = scrollTop
     }
 
     // A standalone preview has no reference back to this page
@@ -149,6 +142,7 @@ export default app => ({
 
   destroyed() {
     console.log('(!) Brando.Admin destroyed')
+    this.navigation?.removeEventListener('scroll', this.saveScroll)
     clearTimeout(this.scrollTimer)
     this.destroyTippys()
   }

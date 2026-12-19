@@ -1,12 +1,12 @@
 import Sortable from 'sortablejs'
-import { Dom } from '@brandocms/jupiter'
+import { destroySortable } from '../shared/destroySortable'
 
 export default app => ({
   mounted() {
     this.awaitValidation = false
     this.embeds = this.el.dataset.embeds
 
-    new Sortable(this.el, {
+    this.sortable = new Sortable(this.el, {
       animation: 350,
       ghostClass: 'is-sorting',
       swapThreshold: 0.5,
@@ -17,6 +17,10 @@ export default app => ({
         set: this.setOrder.bind(this)
       }
     })
+  },
+
+  destroyed() {
+    destroySortable(this.sortable)
   },
 
   updated() {

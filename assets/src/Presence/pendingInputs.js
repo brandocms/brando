@@ -72,13 +72,14 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   const clear = () => {
     for (const uid of carried.keys()) forget(uid)
     focusedEl = null
-    blurred = { el: null, at: -Infinity }
+    blurred = null
   }
   // The element with the focus, as focus events last said, and the one
   // that last lost it: a browser takes the focus from an element as it
   // takes the element out of the page, or does not, and sends no focusout.
+  // Remember their identity during a move without keeping a departed page alive.
   let focusedEl = null
-  let blurred = { el: null, at: -Infinity }
+  let blurred = null
 
   // This editor typed into `input`.
   const typed = input => {
@@ -172,7 +173,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
         value: serverValue.get(input)?.value ?? input.value,
         server: rendered.has(input) ? rendered.get(input) : input.type === 'hidden' ? undefined : input.defaultValue,
         typed: typedValues.get(input) || [],
-        focus: input === focusedEl || (input === blurred.el && now() - blurred.at < REMOVAL_BLUR_MS),
+        focus: input === focusedEl?.deref() || (input === blurred?.el.deref() && now() - blurred.at < REMOVAL_BLUR_MS),
       }))
     if (inputs.length) {
       forget(uid)
@@ -213,12 +214,12 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   }
 
   const focused = el => {
-    focusedEl = el
+    focusedEl = new WeakRef(el)
   }
 
   const unfocused = el => {
     focusedEl = null
-    blurred = { el, at: now() }
+    blurred = { el: new WeakRef(el), at: now() }
   }
 
   return { typed, patching, keepsRichText, left, went, came, focused, unfocused, clear }

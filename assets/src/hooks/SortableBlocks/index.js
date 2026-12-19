@@ -1,16 +1,14 @@
 import Sortable from 'sortablejs'
+import { destroySortable } from '../shared/destroySortable'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 
 export default app => ({
   mounted() {
-    this.bindSortable()
-  },
-
-  bindSortable() {
     let group = this.el.dataset.blocksWrapperType
     let handle = this.el.dataset.sortableHandle || '.sort-handle'
     let isDragging = false
-    this.el.addEventListener('focusout', e => isDragging && e.stopImmediatePropagation())
+    this.onFocusOut = e => isDragging && e.stopImmediatePropagation()
+    this.el.addEventListener('focusout', this.onFocusOut)
     this.sortable = new Sortable(this.el, {
       group: group ? { name: group, pull: true, put: [group] } : undefined,
       animation: 150,
@@ -57,6 +55,11 @@ export default app => ({
         renumberFootnotes(this.el)
       }
     })
+  },
+
+  destroyed() {
+    this.el.removeEventListener('focusout', this.onFocusOut)
+    destroySortable(this.sortable)
   },
 
   // The other lists of this list's group, which take what is dragged from it.
