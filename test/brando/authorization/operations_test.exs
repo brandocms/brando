@@ -1,6 +1,7 @@
 defmodule Brando.Authorization.OperationsTest do
   use Brando.ConnCase, async: true, group: :shared_locks
-  alias Brando.Authorization.{Boundary, Catalog, Media, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Groups, Media, Migration, Scope}
+  alias Brando.Content
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -105,18 +106,46 @@ defmodule Brando.Authorization.OperationsTest do
   end
 
   test "identifier searches honor source permissions before returning metadata", c do
-    {:ok, _} = Brando.Content.create_identifier(Page, c.page)
+    {:ok, page} = Content.create_identifier(Page, c.page)
+    profile = Repo.insert!(%Content.Identifier{schema: Brando.Users.User, entry_id: c.user.id})
 
     Boundary.with_scope(Scope.standalone(c.user), fn ->
-      assert {:ok, []} = Brando.Content.list_identifiers(Page, %{})
-      assert {:ok, []} = Brando.Content.list_identifiers(%{})
+      assert {:ok, []} = Content.list_identifiers(Page, %{})
+      assert {:ok, []} = Content.list_identifiers(%{})
     end)
 
-    grant(c, ["brando.admin.access", "brando.pages.read"])
+    group = grant(c, ~w(brando.admin.access brando.pages.read brando.profile.read))
 
     Boundary.with_scope(Scope.standalone(c.user), fn ->
-      assert {:ok, [identifier]} = Brando.Content.list_identifiers(Page, %{})
-      assert identifier.entry_id == c.page.id
+      assert {:ok, [^page]} = Content.list_identifiers(Page, %{})
+      assert {:ok, [^page]} = Content.list_identifiers([Brando.Users.User, Page], %{})
+      assert {:ok, [^page]} = Content.list_identifiers([profile.id, page.id])
+
+      # A revocation between the two checks must reach the final query.
+      revoke = fn query ->
+        assert {:ok, :ok} = Groups.remove_member(c.scope, group.id, c.user.id)
+        query
+      end
+
+      assert {:ok, []} = Content.list_identifiers(Page, %{order: revoke})
+    end)
+  end
+
+  test "only scoped group reads exclude identifiers outside the catalog", c do
+    grant(c, ~w(brando.admin.access brando.pages.read))
+    stale = Repo.insert!(%Content.Identifier{schema: __MODULE__, entry_id: c.page.id})
+    {:ok, page} = Content.create_identifier(Page, c.page)
+    assert {:ok, [^stale]} = Content.list_identifiers(__MODULE__, %{})
+
+    Boundary.with_scope(Scope.standalone(c.user), fn ->
+      assert {:ok, []} = Content.list_identifiers([], %{})
+      assert {:ok, []} = Content.list_identifiers(__MODULE__, %{})
+      assert {:ok, [^page]} = Content.list_identifiers([__MODULE__, Page, Page], %{})
+      assert_raise ArgumentError, fn -> Content.list_identifiers(nil, %{}) end
+      assert_raise Ecto.Query.CastError, fn -> Content.list_identifiers(["Missing.Schema"], %{}) end
+
+      put_test_env(:authorization_mode, :legacy)
+      assert {:ok, [^stale]} = Content.list_identifiers([__MODULE__], %{})
     end)
   end
 

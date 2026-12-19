@@ -76,6 +76,25 @@ defmodule Brando.Authorization.SiteContextTest do
     end)
   end
 
+  test "identifier pickers require a readable source in the same environment", c do
+    for scope <- [c.live, c.staging, c.beta_scope] do
+      Repo.insert!(%Brando.Content.Identifier{schema: Page, entry_id: c.page.id}, prefix: scope.prefix)
+    end
+
+    # Only staging has a stale identifier. The same page still exists in public.
+    Repo.delete!(c.page, prefix: c.staging.prefix)
+
+    for scope <- [c.live, c.staging, c.beta_scope] do
+      Tenant.with_prefix(scope.prefix, fn ->
+        Boundary.with_scope(scope, fn ->
+          assert {:ok, identifiers} = Brando.Content.list_identifiers(Page, %{})
+          expected = if scope == c.live, do: [c.live.prefix], else: []
+          assert Enum.map(identifiers, & &1.__meta__.prefix) == expected
+        end)
+      end)
+    end
+  end
+
   test "a scoped context update cannot change public content or another environment", c do
     assert {:ok, updated} = Pages.update_page(c.page.id, %{title: "Scoped update"}, c.live)
     assert updated.__meta__.prefix == c.live.prefix

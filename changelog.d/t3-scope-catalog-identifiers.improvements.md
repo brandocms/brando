@@ -1,0 +1,1 @@
+- In groups mode, entry pickers load faster by checking read permissions only for the entry types they list.
