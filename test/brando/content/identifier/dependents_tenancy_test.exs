@@ -10,6 +10,7 @@ defmodule Brando.Content.Identifier.DependentsTenancyTest do
 
   alias Brando.BlueprintTest.Project
   alias Brando.Content
+  alias Brando.Content.Identifier.Queries
   alias Brando.DependentIdentifiersTest, as: Dependents
   alias Brando.DependentIdentifiersTest.Chapter
   alias Brando.DependentIdentifiersTest.Section
@@ -70,6 +71,27 @@ defmodule Brando.Content.Identifier.DependentsTenancyTest do
     for job <- all_enqueued(worker: worker), job.args["schema"] == to_string(schema) do
       :ok = perform_job(worker, job.args)
       job.args["tenant_prefix"]
+    end
+  end
+
+  test "identifier lists resolve the same section id separately in each environment" do
+    chapter = %Chapter{id: @entry_id, title: "Setup", slug: "setup", parent_id: @section_id}
+
+    [production, staging] =
+      for {prefix, title} <- [{@production, "Guides"}, {@staging, "Drafts"}] do
+        Brando.Repo.insert!(%Section{id: @section_id, title: title, slug: "section"}, prefix: prefix)
+        Ecto.put_meta(chapter, prefix: prefix)
+      end
+
+    Tenant.with_prefix(@staging, fn ->
+      entries = [production, staging, production, chapter, staging]
+
+      assert Enum.map(Queries.identifiers_for!(entries), & &1.title) ==
+               ["Setup (Guides)", "Setup (Drafts)", "Setup (Guides)", "Setup (Drafts)", "Setup (Drafts)"]
+    end)
+
+    assert_raise Brando.Exception.MissingTenantError, fn ->
+      Queries.identifiers_for!([production, chapter])
     end
   end
 

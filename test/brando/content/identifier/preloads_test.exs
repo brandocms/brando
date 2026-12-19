@@ -7,6 +7,8 @@ defmodule Brando.Content.Identifier.PreloadsTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Identifier.Queries
+  alias Brando.DependentIdentifiersTest.Note
   alias Brando.IdentifierPreloadsTest, as: Music
   alias Brando.IdentifierPreloadsTest.Track
   alias Brando.SyncCategoryTest.Category
@@ -128,6 +130,58 @@ defmodule Brando.Content.Identifier.PreloadsTest do
 
       assert {%{title: "About Us"}, 0} =
                counting_queries(fn -> Brando.Content.Identifier.Queries.identifier_for(page) end)
+    end
+  end
+
+  describe "identifiers_for/1 and identifiers_for!/1" do
+    test "read the albums for 100 tracks in one query", %{album: album, other_album: other_album} do
+      tracks =
+        for i <- 1..50, category <- [album, other_album] do
+          %Track{title: "Track #{i}", category_id: category.id}
+        end
+
+      assert {identifiers, 1} = counting_queries(fn -> Queries.identifiers_for!(tracks) end)
+
+      assert Enum.map(identifiers, & &1.title) ==
+               for(i <- 1..50, category <- [album, other_album], do: "Track #{i} (#{category.title})")
+    end
+
+    test "batch each schema across intervening entries, keeping duplicates and nil results", %{
+      album: album,
+      other_album: other_album
+    } do
+      intro = %Track{title: "Intro", category_id: album.id}
+      outro = %Track{title: "Outro", category_id: other_album.id}
+      parent = Brando.Repo.insert!(%Note{title: "Parent"})
+      note = %Note{title: "Note", parent_id: parent.id}
+      unsupported = %{__struct__: Brando.Content.Block, id: 1}
+      entries = [intro, note, unsupported, outro, note, intro]
+      expected = Enum.map(entries, &Queries.identifier_for/1)
+
+      assert {{:ok, ^expected}, 2} = counting_queries(fn -> Queries.identifiers_for(entries) end)
+      assert {^expected, 2} = counting_queries(fn -> Queries.identifiers_for!(entries) end)
+    end
+
+    test "entries sharing a foreign key keep their own loaded values, including nil" do
+      parent = Brando.Repo.insert!(%Note{title: "Saved"})
+      note = %Note{title: "Note", parent_id: parent.id}
+      edited = %{note | parent: %{parent | title: "Edited"}}
+      cleared = %{note | parent: nil}
+
+      assert {[%{title: "Note (Edited)"}, %{title: "Note ()"}], 0} =
+               counting_queries(fn -> Queries.identifiers_for!([edited, cleared]) end)
+
+      entries = [note, edited, cleared, %Note{title: "Root"}, note]
+      expected = Enum.map(entries, &Queries.identifier_for/1)
+      assert {^expected, 1} = counting_queries(fn -> Queries.identifiers_for!(entries) end)
+    end
+
+    test "no queries for an empty list or entries whose identifiers need no associations", %{album: album} do
+      warm_site_caches()
+      assert {{:ok, []}, 0} = counting_queries(fn -> Queries.identifiers_for([]) end)
+
+      assert {[%{title: "First Album"}, %{title: "First Album"}], 0} =
+               counting_queries(fn -> Queries.identifiers_for!([album, album]) end)
     end
   end
 

@@ -10,6 +10,7 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
   import ExUnit.CaptureIO
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Identifier.Queries
   alias Brando.NestedIdentifierTest, as: Music
   alias Brando.NestedIdentifierTest.Album
   alias Brando.NestedIdentifierTest.Artist
@@ -192,6 +193,26 @@ defmodule Brando.Content.Identifier.NestedPreloadsTest do
       assert {:ok, bootleg} = Music.create_bootleg(%{title: "Live", status: :published, album_id: album.id}, user)
 
       assert identifier_url(Bootleg, bootleg) == nil
+    end
+
+    test "identifier lists batch the URL's associations and finish a partially loaded album separately", %{
+      album: album,
+      other_album: other_album
+    } do
+      live = %Bootleg{title: "Live", album_id: album.id}
+      encore = %Bootleg{title: "Encore", album_id: other_album.id}
+      edited = %{live | album: %{album | artist_id: other_album.artist_id}}
+      entries = [live, edited, encore]
+      expected = Enum.map(entries, &Queries.identifier_for/1)
+
+      # Two queries for the unloaded entries, one for the edited album's artist.
+      assert {^expected, 3} = count_queries(fn -> Queries.identifiers_for!(entries) end)
+
+      assert Enum.map(expected, & &1.url) == [
+               "/bootlegs/The Band/Live",
+               "/bootlegs/The Other Band/Live",
+               "/bootlegs/The Other Band/Encore"
+             ]
     end
 
     test "a list is loaded with one query per association", %{album: album, other_album: other_album} do

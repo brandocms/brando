@@ -5,6 +5,7 @@ defmodule Brando.Content.Identifier.Queries do
   Provides functions for listing, fetching, and generating identifiers.
   """
 
+  alias Brando.Content
   alias Brando.Content.Identifier
 
   @doc """
@@ -95,7 +96,9 @@ defmodule Brando.Content.Identifier.Queries do
   end
 
   @doc """
-  Generates identifiers for a list of entries.
+  Generates identifiers in input order. Entries of the same schema and
+  prefix share a preload when their identifier and URL associations are
+  unloaded. An entry without an identifier gives `nil` in its position.
 
   ## Examples
 
@@ -104,7 +107,7 @@ defmodule Brando.Content.Identifier.Queries do
   """
   @spec identifiers_for([map()]) :: {:ok, [Identifier.t() | nil]}
   def identifiers_for(entries) do
-    {:ok, Enum.map(entries, &identifier_for/1)}
+    {:ok, identifiers_for!(entries)}
   end
 
   @doc """
@@ -116,8 +119,55 @@ defmodule Brando.Content.Identifier.Queries do
       [%Identifier{}, %Identifier{}]
   """
   @spec identifiers_for!([map()]) :: [Identifier.t() | nil]
+  def identifiers_for!([]), do: []
+  def identifiers_for!([entry]), do: [identifier_for(entry)]
+
   def identifiers_for!(entries) do
-    Enum.map(entries, &identifier_for/1)
+    indexed = Enum.with_index(entries)
+
+    loaded =
+      indexed
+      |> Enum.group_by(&batch_key/1)
+      |> Map.delete(nil)
+      |> Enum.flat_map(&preload_batch/1)
+      |> Map.new()
+
+    Enum.map(indexed, fn {entry, position} ->
+      case loaded do
+        %{^position => %schema{} = preloaded} -> schema.__identifier__(preloaded, [])
+        _ -> identifier_for(entry)
+      end
+    end)
+  end
+
+  # The first entry supplies the prefix and, for unscoped reads, the
+  # source Brando.Repo checks against the shared tables.
+  defp batch_key({%schema{__meta__: %{prefix: prefix, source: source}}, _position}) do
+    if function_exported?(schema, :__identifier__, 1), do: {schema, prefix, source}
+  end
+
+  defp batch_key(_entry), do: nil
+
+  # Ecto assigns one value per association key across a preload. Keep any
+  # in-memory value (including nil) out of that map, even when another
+  # entry pointing at the same row still needs to fetch it.
+  defp preload_batch({{schema, _prefix, _source}, group}) do
+    preloads = schema.__identifier_preloads__() ++ schema.__absolute_url_preloads__()
+
+    {batch, positions} =
+      group
+      |> Enum.filter(fn {entry, _} -> Enum.all?(preloads, &unloaded?(entry, &1)) end)
+      |> Enum.unzip()
+
+    Enum.zip(positions, Content.preload_identifier(schema, batch))
+  end
+
+  defp unloaded?(entry, {field, _nested}), do: unloaded?(entry, field)
+
+  defp unloaded?(%schema{} = entry, field) do
+    # A through association can have a loaded join even if the field is unloaded.
+    not Ecto.assoc_loaded?(Map.fetch!(entry, field)) and
+      not match?(%{through: _}, schema.__schema__(:association, field))
   end
 
   @doc """
