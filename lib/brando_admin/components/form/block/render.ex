@@ -3296,15 +3296,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           remember_scroll_position
           narrow
         >
-          <Entries.entry_picker id={"block-#{@uid}-entries"}>
-            <Entries.block_identifier
-              :for={identifier <- @available_identifiers}
-              identifier={identifier}
-              select={JS.push("select_identifier", value: %{id: identifier.id}, target: @target)}
-              available_identifiers={@available_identifiers}
-              block_identifiers={@block_identifiers}
-            />
-          </Entries.entry_picker>
+          <Entries.entry_picker
+            id={"block-#{@uid}-entries"}
+            field={@block_identifiers}
+            identifiers={@available_identifiers}
+            target={@target}
+          />
         </Content.modal>
 
         <div

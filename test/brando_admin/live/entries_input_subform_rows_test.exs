@@ -187,6 +187,32 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       assert row_links(view) == []
     end
 
+    test "each open picker marks only its own selections across patches", %{conn: conn} = c do
+      Repo.insert!(%ArticleItem{article_id: c.article.id, label: "Second", sequence: 1})
+      view = open(conn, c.article, "item_entries")
+
+      for index <- 0..1 do
+        view
+        |> element("#article_items_#{index}_related_entries-field-wrapper button", "Select entries")
+        |> render_click()
+      end
+
+      first = "#article_items_0_related_entries-entries-options button[data-id='#{c.linked.id}']"
+      second = "#article_items_1_related_entries-entries-options button[data-id='#{c.linked.id}']"
+      assert has_element?(view, first <> ".selected[aria-pressed=true]")
+      assert has_element?(view, second <> "[aria-pressed=false]")
+
+      view |> element(second) |> render_click()
+      assert has_element?(view, second <> ".selected[aria-pressed=true] .identifier-check [data-icon]")
+
+      view |> element(first) |> render_click()
+      assert has_element?(view, first <> "[aria-pressed=false]")
+      assert has_element?(view, second <> ".selected[aria-pressed=true]")
+
+      view |> element(first) |> render_click()
+      assert has_element?(view, first <> ".selected[aria-pressed=true]")
+    end
+
     # The row's input is named by its position: once the row above it goes,
     # the picker that stayed open serves another row
     test "a pick from a picker whose row moved is dropped", %{conn: conn} = c do
