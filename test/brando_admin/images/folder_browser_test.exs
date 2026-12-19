@@ -10,6 +10,22 @@ defmodule BrandoAdmin.Images.FolderBrowserTest do
   alias BrandoAdmin.Images.FolderBrowser
   alias BrandoAdmin.LiveView.AssetListHelpers
 
+  test "repeated folder IDs and legacy paths list each folder and shared parent once" do
+    launch = Brando.Repo.insert!(%Folder{scope: "images", name: "launch", path: "site/press/events/launch"})
+    Brando.Repo.insert!(%Folder{scope: "images", name: "empty", path: "site/empty"})
+
+    entries = [
+      %{folder_id: launch.id, path: "images/site/old/a.jpg"},
+      %{folder_id: launch.id, path: "images/site/old/b.jpg"},
+      %{path: "images/site/press/archive/a.jpg"},
+      %{path: "press/archive/b.jpg"},
+      %{folder_id: nil, path: "images/site/press/logos/c.jpg"}
+    ]
+
+    assert FolderBrowser.folders_from_entries(entries, "images/site") ==
+             ["", "empty", "press", "press/archive", "press/events", "press/events/launch", "press/logos"]
+  end
+
   test "a folder that is the upload root itself lists its videos at the root" do
     root = Brando.Repo.insert!(%Folder{scope: "videos", name: "default", path: "default"})
     below = Brando.Repo.insert!(%Folder{scope: "videos", name: "cases", path: "default/cases"})

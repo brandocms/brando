@@ -97,6 +97,7 @@ defmodule BrandoAdmin.Images.FolderBrowser do
     folders_from_entries =
       images
       |> Enum.map(&entry_folder_absolute(&1, folder_paths_by_id, normalized_root))
+      |> Enum.uniq()
       |> Enum.reject(&is_nil/1)
       |> Enum.map(&normalize_folder/1)
       |> Enum.reject(&is_nil/1)
@@ -104,7 +105,6 @@ defmodule BrandoAdmin.Images.FolderBrowser do
       |> Enum.flat_map(&folder_prefixes(&1, normalized_root))
       |> Enum.map(&relative_folder(&1, normalized_root))
       |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
 
     folders =
       folders_from_database(normalized_root)

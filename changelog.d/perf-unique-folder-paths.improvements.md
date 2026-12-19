@@ -1,0 +1,1 @@
+- Media libraries and pickers build their folder lists faster when many assets share a folder.
