@@ -50,13 +50,6 @@ defmodule Brando.Tenant.SeederTest do
   @seeded_modules ~w(hero steps cards tips terminal closing footer)
   @prefixes ~w(tenant_acme_production tenant_acme_staging)
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   # A seeder that adds to the default one, and then fails
   defmodule FailingAfterDefault do
     @behaviour Brando.Tenant.Seeder
@@ -107,9 +100,7 @@ defmodule Brando.Tenant.SeederTest do
 
     put_test_env(:media_path, Path.join(root, "media"))
     put_test_env(:sites_path, Path.join(root, "sites"))
-    put_test_env(:tenant_migrator, Migrator)
-    put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+    stub_tenant_migrations_and_cloning()
     Tenant.put_prefix(nil)
     Tenant.Cache.clear()
 

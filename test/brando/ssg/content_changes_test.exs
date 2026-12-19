@@ -20,13 +20,6 @@ defmodule Brando.SSG.ContentChangesTest do
   alias Brando.Tenant.Registry
   alias Brando.Worker.SSGBuild
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule SuccessfulBuilder do
     def build(_site, _environment, opts) do
       File.mkdir_p!(opts[:output_path])
@@ -68,9 +61,7 @@ defmodule Brando.SSG.ContentChangesTest do
     put_test_env(:authorization_mode, :legacy)
     put_test_env(:sites_path, Path.join(root, "sites"))
     put_test_env(:media_path, Path.join(root, "media"))
-    put_test_env(:tenant_migrator, Migrator)
-    put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+    stub_tenant_migrations_and_cloning()
     Tenant.put_prefix(nil)
     Tenant.Cache.clear()
 

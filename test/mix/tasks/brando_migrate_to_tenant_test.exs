@@ -19,13 +19,6 @@ defmodule Mix.Tasks.BrandoMigrateToTenantTest do
     end
   end
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule SchemaCloner do
     @behaviour Brando.Environments.SchemaCloner
 
@@ -180,7 +173,7 @@ defmodule Mix.Tasks.BrandoMigrateToTenantTest do
     setup do
       root = Path.join(System.tmp_dir!(), "brando-migrate-task-#{System.unique_integer([:positive])}")
       put_test_env(:tenancy_mode, :multi)
-      put_test_env(:tenant_migrator, Migrator)
+      put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
       put_test_env(:tenant_structure_cloner, StructureCloner)
       put_test_env(:environment_schema_cloner, SchemaCloner)
       put_test_env(:tenant_public_data_migrator, PublicMigrator)

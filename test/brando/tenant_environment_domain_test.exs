@@ -18,13 +18,6 @@ defmodule Brando.TenantEnvironmentDomainTest do
     def url, do: raise(ArgumentError, "not started")
   end
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule SchemaCloner do
     @behaviour Brando.Environments.SchemaCloner
 
@@ -41,7 +34,7 @@ defmodule Brando.TenantEnvironmentDomainTest do
 
   setup do
     put_test_env(:tenancy_mode, :multi)
-    put_test_env(:tenant_migrator, Migrator)
+    put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
     put_test_env(:tenant_structure_cloner, StructureCloner)
     put_test_env(:environment_schema_cloner, SchemaCloner)
     Cache.clear()

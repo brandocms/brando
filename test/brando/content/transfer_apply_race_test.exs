@@ -33,13 +33,6 @@ defmodule Brando.Content.TransferApplyRaceTest do
   @site "transfer3923"
   @prefix "tenant_transfer3923_production"
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   for prefix <- [nil, @prefix] do
     describe "in #{prefix || "public"}" do
       @describetag prefix: prefix
@@ -136,9 +129,7 @@ defmodule Brando.Content.TransferApplyRaceTest do
     if prefix do
       put_test_env(:media_path, Path.join(path, "media"))
       put_test_env(:sites_path, Path.join(path, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       put_test_env(:tenancy_mode, :multi, global: true)
       Tenant.put_prefix(nil)
     end

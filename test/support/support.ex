@@ -28,6 +28,17 @@ defmodule Brando.Test.Support do
   end
 
   @doc """
+  Skips tenant migrations and uses `Brando.TenantCloners` to copy tables
+  inside the sandbox. These settings are node-wide until the test exits,
+  so the test must run synchronously.
+  """
+  def stub_tenant_migrations_and_cloning do
+    put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
+    put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
+    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+  end
+
+  @doc """
   A new environment of `site` keyed `key`, with its schema: every table of
   `public` that is not shared, copied with its rows
   (`Brando.TenantCloners.clone_schema/2`), or empty with `rows: false`. Other
