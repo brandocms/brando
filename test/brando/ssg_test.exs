@@ -204,7 +204,9 @@ defmodule Brando.SSGTest do
                fetcher: fn _url, _opts -> {:ok, %{status: 200, body: "ok"}} end
              )
 
-    assert linked_path == Path.join(context.static_path, "linked-secret.txt")
+    # The build may name the static directory by its resolved path (macOS
+    # keeps the temporary directory under /private/var, linked from /var).
+    assert String.ends_with?(linked_path, Path.join(["", "static", "linked-secret.txt"]))
     refute File.exists?(Path.join(context.output_path, "linked-secret.txt"))
   end
 

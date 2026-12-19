@@ -1,0 +1,1 @@
+- The `geo` of a LocalBusiness identity is emitted as numbers in its JSON-LD, not as the fields of a `Decimal` (`{"coef":…,"exp":…,"sign":…}`), and other decimals, dates and times in a JSON-LD node keep the encoding Jason gives them.

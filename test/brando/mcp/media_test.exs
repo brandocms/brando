@@ -366,7 +366,8 @@ defmodule Brando.MCP.MediaTest do
     test "the default directory is the application's own", %{tenant: tenant, token: token} do
       mcp_env(upload_dir: nil)
       assert Path.basename(Uploads.root()) == "brando-mcp-uploads-#{Brando.otp_app()}"
-      assert Path.dirname(Uploads.root()) == System.tmp_dir!()
+      # System.tmp_dir!/0 keeps TMPDIR's trailing slash (macOS sets one)
+      assert Path.dirname(Uploads.root()) == Path.expand(System.tmp_dir!())
       {id, _url} = prepare!(tenant, token)
       Uploads.discard(id)
     end

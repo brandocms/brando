@@ -58,8 +58,9 @@ defmodule Brando.JSONLD.Schema.IdentityTypeFieldsTest do
       built = unquote(mod).build({identity(unquote(type), config), seo()})
 
       assert built.priceRange == "$$$"
-      assert built.geo[:"@type"] == "GeoCoordinates"
-      assert built.geo.latitude == Decimal.new("59.9226")
+
+      assert %{"@graph" => [%{"geo" => geo}]} = [built] |> Brando.JSONLD.to_graph_json() |> Jason.decode!()
+      assert geo == %{"@type" => "GeoCoordinates", "latitude" => 59.9226, "longitude" => 10.7589}
     end
 
     test "#{type} omits the LocalBusiness fields when unconfigured" do
