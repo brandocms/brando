@@ -32,10 +32,8 @@ defmodule BrandoAdmin.Work.Registry do
 
   @doc "The work under `{user_id, prefix, key}`, or nil."
   def get(table_key) do
-    case :ets.lookup(@table, table_key) do
-      [{_key, work, _version}] -> work
-      [] -> nil
-    end
+    {work, _timer} = lookup(table_key)
+    work
   rescue
     ArgumentError -> nil
   end
@@ -65,7 +63,7 @@ defmodule BrandoAdmin.Work.Registry do
 
   @impl true
   def handle_info({:brando_work, {op, table_key, attrs, at}}, state) do
-    current = get(table_key)
+    {current, timer} = lookup(table_key)
     if op == :start, do: :ets.delete(@table, {:ended, table_key})
     # It just ended: the resume was read before
     held_back? = op == :resume and is_nil(current) and ended?(table_key)
@@ -77,12 +75,9 @@ defmodule BrandoAdmin.Work.Registry do
       _work when held_back? ->
         :ok
 
-      # Nothing to show for: only the timeout starts again
-      work when op == :touch ->
-        store(table_key, work)
-
       work ->
-        store_and_tell(table_key, work)
+        if is_reference(timer), do: Process.cancel_timer(timer, async: true, info: false)
+        store(op, table_key, work)
         remember_end(op, table_key, work)
     end
 
@@ -94,10 +89,16 @@ defmodule BrandoAdmin.Work.Registry do
     {:noreply, state}
   end
 
-  def handle_info({:timeout, table_key, version}, state) do
-    case :ets.lookup(@table, table_key) do
-      [{_key, %Work{status: :running} = work, ^version}] ->
-        store_and_tell(table_key, %{work | status: :failed, timed_out: true, message: nil, updated_at: DateTime.utc_now()})
+  # A code reload can leave an integer version and its old timeout in flight.
+  def handle_info({:timeout, table_key, version}, state) when is_tuple(table_key) and is_integer(version),
+    do: handle_info({:timeout, version, table_key}, state)
+
+  def handle_info({:timeout, timer, table_key}, state) do
+    # Cancelling a timer cannot recall a message already sent.
+    case lookup(table_key) do
+      {%Work{status: :running} = work, ^timer} ->
+        failed = %{work | status: :failed, timed_out: true, message: nil, updated_at: DateTime.utc_now()}
+        store(:timeout, table_key, failed)
 
       _ ->
         :ok
@@ -248,21 +249,25 @@ defmodule BrandoAdmin.Work.Registry do
 
   defp remember_end(_op, _table_key, _work), do: :ok
 
-  defp store(table_key, %Work{} = work) do
-    if work.status == :running do
-      version = System.unique_integer([:monotonic])
-      :ets.insert(@table, {table_key, work, version})
-      Process.send_after(self(), {:timeout, table_key, version}, work.timeout)
-    else
-      :ets.delete(@table, table_key)
+  defp lookup(table_key) do
+    case :ets.lookup(@table, table_key) do
+      [{_key, work, timer}] -> {work, timer}
+      [] -> {nil, nil}
     end
   end
 
-  defp store_and_tell({user_id, _prefix, key} = table_key, %Work{} = work) do
-    store(table_key, work)
+  defp store(op, {user_id, _prefix, key} = table_key, %Work{} = work) do
+    if work.status == :running do
+      timer = :erlang.start_timer(work.timeout, self(), table_key)
+      :ets.insert(@table, {table_key, work, timer})
+    else
+      :ets.delete(@table, table_key)
+    end
 
-    Phoenix.PubSub.local_broadcast(Brando.pubsub(), Work.user_topic(user_id), {:work, key, work.status, work})
-    push(user_id, work)
+    unless op == :touch do
+      Phoenix.PubSub.local_broadcast(Brando.pubsub(), Work.user_topic(user_id), {:work, key, work.status, work})
+      push(user_id, work)
+    end
   end
 
   defp push(user_id, work) do

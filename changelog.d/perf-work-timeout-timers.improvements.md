@@ -1,0 +1,1 @@
+- Each server keeps one timeout per running background task, reducing memory use and delayed messages for tasks that report progress often.
