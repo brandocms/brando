@@ -310,6 +310,8 @@ defmodule Brando.Authorization.GroupsTest do
   end
 
   defp site(name, key) do
+    on_exit(:clear_tenant_cache, &Brando.Tenant.Cache.clear/0)
+
     {:ok, site} =
       Registry.create_site(%{
         name: name,
