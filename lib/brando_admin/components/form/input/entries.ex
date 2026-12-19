@@ -355,15 +355,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
             </button>
           </div>
           <%= if @selected_schema do %>
-            <.entry_picker id={"#{@field.id}-entries"}>
-              <.assoc_identifier
-                :for={identifier <- @available_identifiers}
-                identifier={identifier}
-                select={JS.push("select_identifier", value: %{id: identifier.id}, target: @myself)}
-                available_identifiers={@available_identifiers}
-                assoc_identifiers={@field}
-              />
-            </.entry_picker>
+            <.entry_picker id={"#{@field.id}-entries"} field={@field} identifiers={@available_identifiers} target={@myself} />
           <% end %>
         </Content.modal>
       </Primitives.field_base>
@@ -372,7 +364,9 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   end
 
   attr :id, :string, required: true
-  slot :inner_block, required: true
+  attr :field, :any, required: true
+  attr :identifiers, :list, required: true
+  attr :target, :any, required: true
 
   def entry_picker(assigns) do
     ~H"""
@@ -401,10 +395,38 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       <h2 class="titlecase">{gettext("Available entries")}</h2>
       <div id={"#{@id}-options"} class="entry-picker-options identifier-list">
         <div class="no-results" role="status">{gettext("No matching entries")}</div>
-        {render_slot(@inner_block)}
+        <button
+          :for={{identifier, selected} <- picker_options(@identifiers, @field)}
+          type="button"
+          aria-pressed={to_string(selected)}
+          data-id={identifier.id}
+          data-label={Brando.Content.Identifier.title_text(identifier)}
+          class={["identifier", "selectable", selected && "selected"]}
+          phx-click={JS.push("select_identifier", value: %{id: identifier.id}, target: @target)}
+          phx-value-param={identifier.id}
+        >
+          <IdentifierRow.content identifier={identifier} selectable selected={selected}>
+            <%!-- Keep the space after the check. An empty remove slot is hidden by :empty. --%>
+            <:delete>{" "}</:delete>
+          </IdentifierRow.content>
+        </button>
       </div>
     </div>
     """
+  end
+
+  defp picker_options([], _field), do: []
+
+  defp picker_options(identifiers, field) do
+    rows = if field not in [nil, []], do: Changeset.get_assoc(field.form.source, field.field)
+
+    # Like the toggle handler, use the first match even when it was removed.
+    selected =
+      Enum.reduce(rows || [], %{}, fn row, acc ->
+        Map.put_new(acc, Changeset.get_field(row, :identifier_id), row.action != :replace)
+      end)
+
+    for identifier <- identifiers, do: {identifier, Map.get(selected, identifier.id, false)}
   end
 
   def handle_event("clear_all", _, socket) do
@@ -573,9 +595,6 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
 
   attr :block_identifier, :any
   attr :draggable, :boolean, default: true
-  attr :identifier, :any
-  attr :block_identifiers, :list, default: nil
-  attr :identifier_id, :integer
   attr :available_identifiers, :list, default: []
   attr :select, :any, default: false
   slot :inner_block
@@ -634,47 +653,6 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     """
   end
 
-  def block_identifier(%{identifier: identifier, block_identifiers: block_identifiers} = assigns)
-      when not is_nil(block_identifiers) do
-    block_identifiers_changesets =
-      Changeset.get_assoc(block_identifiers.form.source, :block_identifiers)
-
-    selected =
-      Enum.find(
-        block_identifiers_changesets,
-        &(Changeset.get_field(&1, :identifier_id) == identifier.id)
-      )
-
-    assigns =
-      assigns
-      |> assign(:identifier, identifier)
-      |> assign(:has_cover?, Map.has_key?(identifier, :cover))
-      |> assign(:selected, selected != nil && selected.action != :replace)
-
-    ~H"""
-    <button
-      type="button"
-      aria-pressed={to_string(@selected)}
-      data-id={@identifier.id}
-      data-label={Brando.Content.Identifier.title_text(@identifier)}
-      class={[
-        "identifier",
-        "selectable",
-        @selected && "selected"
-      ]}
-      phx-click={@select}
-      phx-value-param={@identifier.id}
-    >
-      <.identifier_content selectable selected={@selected} has_cover?={@has_cover?} identifier={@identifier}>
-        <:delete>
-          {render_slot(@delete)}
-        </:delete>
-        {render_slot(@inner_block)}
-      </.identifier_content>
-    </button>
-    """
-  end
-
   attr :identifier_id, :integer
   attr :available_identifiers, :list, default: []
   attr :selected_identifiers, :list, default: []
@@ -724,9 +702,6 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   end
 
   attr :assoc_identifier, :any
-  attr :identifier, :any
-  attr :assoc_identifiers, :list, default: nil
-  attr :identifier_id, :integer
   attr :available_identifiers, :list, default: []
   attr :select, :any, default: false
   slot :inner_block
@@ -775,47 +750,6 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
         </IdentifierRow.masked>
       <% end %>
     </article>
-    """
-  end
-
-  def assoc_identifier(%{identifier: identifier, assoc_identifiers: assoc_identifiers} = assigns)
-      when not is_nil(assoc_identifiers) do
-    assoc_identifiers_changesets =
-      Changeset.get_assoc(assoc_identifiers.form.source, assoc_identifiers.field)
-
-    selected =
-      Enum.find(
-        assoc_identifiers_changesets,
-        &(Changeset.get_field(&1, :identifier_id) == identifier.id)
-      )
-
-    assigns =
-      assigns
-      |> assign(:identifier, identifier)
-      |> assign(:has_cover?, Map.has_key?(identifier, :cover))
-      |> assign(:selected, selected != nil && selected.action != :replace)
-
-    ~H"""
-    <button
-      type="button"
-      aria-pressed={to_string(@selected)}
-      data-id={@identifier.id}
-      data-label={Brando.Content.Identifier.title_text(@identifier)}
-      class={[
-        "identifier",
-        "selectable",
-        @selected && "selected"
-      ]}
-      phx-click={@select}
-      phx-value-param={@identifier.id}
-    >
-      <.identifier_content selectable selected={@selected} has_cover?={@has_cover?} identifier={@identifier}>
-        <:delete>
-          {render_slot(@delete)}
-        </:delete>
-        {render_slot(@inner_block)}
-      </.identifier_content>
-    </button>
     """
   end
 
