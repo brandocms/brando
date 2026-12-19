@@ -31,6 +31,7 @@ defmodule Brando.Blueprint.Identifier.DSL do
       persist_identifier false
   """
 
+  alias Brando.Blueprint.Identifier.Template
   alias Brando.Blueprint.TemplateParser
   alias Brando.Exception.BlueprintError
 
@@ -82,7 +83,7 @@ defmodule Brando.Blueprint.Identifier.DSL do
       identifier nil
   """
   defmacro identifier(tpl) when is_binary(tpl) do
-    parsed_identifier = TemplateParser.parse!(tpl, :identifier)
+    parsed_identifier = tpl |> TemplateParser.parse!(:identifier) |> Template.prepare()
 
     quote location: :keep do
       if @data_layer == :embedded do

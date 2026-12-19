@@ -6,6 +6,7 @@ defmodule Brando.Blueprint.Identifier.Generator do
   structs from entry data using parsed Liquex templates.
   """
 
+  alias Brando.Blueprint.Identifier.Template
   alias Brando.Content.Identifier
   alias Brando.Utils
   alias Brando.Villain
@@ -29,11 +30,24 @@ defmodule Brando.Blueprint.Identifier.Generator do
         ...
       }
   """
-  @spec generate(module(), map(), list() | String.t(), keyword()) :: Identifier.t()
+  @spec generate(module(), map(), Template.prepared() | Liquex.document_t() | String.t(), keyword()) :: Identifier.t()
   def generate(module, entry, parsed_identifier, opts \\ [])
 
   def generate(module, entry, parsed_identifier, opts) when is_list(parsed_identifier) do
-    context = Villain.plain_context(entry)
+    generate(module, entry, Template.prepare(parsed_identifier), opts)
+  end
+
+  def generate(module, entry, {scope, parsed_identifier}, opts) do
+    context =
+      if scope == :entry_only and not Liquex.Drop.drop?(entry) do
+        %{}
+        |> Villain.create_context()
+        |> Liquex.Context.assign("entry", entry)
+        |> Villain.Markdown.put_template_flag(true)
+      else
+        Villain.plain_context(entry)
+      end
+
     {result, _} = Liquex.Render.render!([], parsed_identifier, context)
     generate(module, entry, Enum.join(result), opts)
   end

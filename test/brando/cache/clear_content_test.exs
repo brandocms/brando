@@ -74,8 +74,10 @@ defmodule Brando.Cache.ClearContentTest do
         Brando.Navigation.create_menu(%{status: :published, title: "Old", key: "main", language: "en", items: []}, c.user)
 
       {:ok, palette} = Brando.Content.create_palette(palette("old"), c.user)
-      {:ok, identity} = Brando.Sites.get_identity(%{matches: %{language: "en"}})
-      {:ok, seo} = Brando.Sites.get_seo(%{matches: %{language: "en"}})
+
+      # Warm the caches before the script writes so a cold read cannot pass for a rebuild.
+      identity = Cache.Identity.get("en")
+      seo = Cache.SEO.get("en")
 
       # A script writes them with the repo
       set.vars |> hd() |> Ecto.Changeset.change(value: "New") |> Repo.update!()
@@ -86,6 +88,7 @@ defmodule Brando.Cache.ClearContentTest do
 
       assert Brando.Sites.global("en", "system", "text").value == "Old"
       assert Cache.Identity.get("en").name != "New name"
+      assert Cache.SEO.get("en").fallback_meta_title != "New title"
 
       assert {:ok, %{site_caches: caches}} = Cache.clear_content()
       assert Enum.sort(caches) == Enum.sort(@site_caches)

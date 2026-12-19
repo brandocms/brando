@@ -1,15 +1,29 @@
 defmodule Brando.Blueprint.Identifier.Template do
   @moduledoc """
-  Backwards-compatible extraction of direct and one-level field references from
-  Liquid identifier templates.
+  Prepares parsed Liquid identifier templates for rendering.
 
   Blueprint compilation uses its internal DSL verifier for preload extraction; that
-  path supports arbitrary nesting and resolves only declared relations. This
-  module retains the older public return shape without creating atoms or raising
+  path supports arbitrary nesting and resolves only declared relations.
+  `extract_fields/1` retains the older return shape without creating atoms or raising
   on unknown/deep paths.
   """
 
   @field_pattern ~r/\bentry((?:\.[a-zA-Z0-9_]+)+)/
+
+  @type prepared :: {:entry_only | :full, Liquex.document_t()}
+
+  @doc false
+  # Only direct reads are independent of the site. A nested lookup can
+  # traverse a Liquex.Drop that reads other variables from the context.
+  @spec prepare(Liquex.document_t()) :: prepared()
+  def prepare(document) do
+    scope = if Enum.all?(document, &entry_only?/1), do: :entry_only, else: :full
+    {scope, document}
+  end
+
+  defp entry_only?({:text, text}), do: is_binary(text)
+  defp entry_only?({{:tag, Liquex.Tag.ObjectTag}, [field: [key: "entry", key: field], filters: []]}), do: is_binary(field)
+  defp entry_only?(_), do: false
 
   @doc """
   Extracts field references from a Liquex template string.

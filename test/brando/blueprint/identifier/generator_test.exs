@@ -4,8 +4,67 @@ defmodule Brando.Blueprint.Identifier.GeneratorTest do
   use Brando.ConnCase, async: true
 
   alias Brando.Blueprint.Identifier.Generator
+  alias Brando.Blueprint.TemplateParser
+  alias Brando.Cache
+  alias Brando.Content.Palette
   alias Brando.MigrationTest.ProjectUpdate1
   alias Brando.Pages.Page
+
+  defmodule LocalizedEntry do
+    use Liquex.Drop
+
+    defstruct [:id, :language]
+
+    defliquid(title(_entry, context), do: context["language"])
+  end
+
+  describe "Liquid identifier context" do
+    test "entry fields and literal text leave the site's caches cold" do
+      entry = %Page{
+        id: 1,
+        title: "  R&D <b>{{ example }}</b>\n",
+        language: :en,
+        uri: "research",
+        meta_image: %Brando.Images.Image{path: "/cover.jpg", sizes: %{"thumb" => "/thumb/cover.jpg"}}
+      }
+
+      identifier = Page.__identifier__(entry)
+      assert identifier.title == "R&D <b>{{ example }}</b>"
+      assert identifier.url == "/en/research"
+      assert identifier.cover == "/media/thumb/cover.jpg"
+      assert Page.__identifier__(entry, skip_cover: true).cover == nil
+
+      palette = %Palette{id: 2, namespace: "site", name: "Light & dark"}
+      assert Palette.__identifier__(palette).title == "[site] Light & dark"
+
+      refute Cache.get(:identity)
+      refute Cache.get(:globals)
+      refute Cache.get(:navigation)
+    end
+
+    test "site data, filters, dynamic keys and tags still see the entry's language" do
+      put_site_cache(:globals, %{"no" => %{"footer" => %{"label" => %{value: "Kontakt"}}}})
+      entry = %Page{id: 1, language: :no, title: "Om", uri: "om", meta_image: nil}
+      entry = Map.put(entry, :labels, %{"no" => "Norsk", "en" => "English"})
+
+      for {template, expected} <- [
+            {"{{ entry.title }} / {{ globals.footer.label }}", "Om / Kontakt"},
+            {"{{ entry.labels | i18n }}", "Norsk"},
+            {"{{ entry.labels[language] }}", "Norsk"},
+            {"{% t no 'Norsk' %}", "Norsk"}
+          ] do
+        assert Generator.generate(Page, entry, TemplateParser.parse!(template)).title == expected
+      end
+    end
+
+    test "a Drop can read the site context at the root or along a nested path" do
+      drop = %LocalizedEntry{id: 1, language: :no}
+      page = %Page{id: 2, parent: drop, language: :en, uri: "nested", meta_image: nil}
+
+      assert Generator.generate(Page, drop, TemplateParser.parse!("{{ entry.title }}"), skip_cover: true).title == "no"
+      assert Generator.generate(Page, page, TemplateParser.parse!("{{ entry.parent.title }}")).title == "en"
+    end
+  end
 
   describe "extract_cover/2" do
     test "returns nil when field is nil" do

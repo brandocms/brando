@@ -1,0 +1,1 @@
+- Liquid identifiers that read only direct entry fields render faster, especially on sites with rich-text globals.
