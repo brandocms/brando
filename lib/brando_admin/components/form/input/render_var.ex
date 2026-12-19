@@ -518,10 +518,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> assign(:type, type)
     |> assign(:value, value)
     |> assign_new(:width_options, fn -> width_options() end)
-    |> assign_new(:blueprint_schema_opts, fn ->
-      schemas = Brando.Blueprint.list_blueprints()
-      Enum.map(schemas, &%{label: &1.__naming__().singular, value: &1})
-    end)
+    |> assign_link_schema_options()
     |> assign_new(:form_id, fn -> nil end)
     |> assign_new(:current_user_id, fn -> get_field(changeset, :creator_id) end)
     |> assign_new(:on_change, fn -> nil end)
@@ -547,6 +544,17 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> assign(:palette_colors, if(type == :color, do: Input.palette_colors(get_field(changeset, :palette_id))))
     |> assign(:var, var)
     |> assign_provider_hook(type, var)
+  end
+
+  # Only the link definition's schema picker needs to scan the application's modules.
+  defp assign_link_schema_options(%{assigns: assigns} = socket) do
+    if assigns.should_render? && assigns.edit && assigns.type == :link do
+      assign_new(socket, :blueprint_schema_opts, fn ->
+        Enum.map(Brando.Blueprint.list_blueprints(), &%{label: &1.__naming__().singular, value: &1})
+      end)
+    else
+      socket
+    end
   end
 
   defp assign_media_ids(socket, type, value) do

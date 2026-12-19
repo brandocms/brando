@@ -18,9 +18,8 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
       key = :"#{type}_id"
       user = Factory.insert(:random_user)
       assets = [insert_asset(type, user), insert_asset(type, user)]
-      socket = Component.assign(%Phoenix.LiveView.Socket{}, :blueprint_schema_opts, [])
 
-      Enum.reduce([nil | assets] ++ [nil], socket, fn asset, socket ->
+      Enum.reduce([nil | assets] ++ [nil], %Phoenix.LiveView.Socket{}, fn asset, socket ->
         id = asset && asset.id
         var = struct(Brando.Content.Var, %{key => id, :type => type, :key => "media", :creator_id => user.id})
         form = to_form(Changeset.change(var), as: "var")
@@ -32,6 +31,42 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
         updated
       end)
     end
+  end
+
+  test "schema choices load once, when a variable first renders a link definition" do
+    var = %Brando.Content.Var{type: :string, key: "cta"}
+    string = to_form(Changeset.change(var), as: "var")
+    link = to_form(Changeset.change(var, type: :link), as: "var")
+    editor = %{id: "cta", var: link, edit: true, render: :content}
+
+    for initial <- [%{editor | var: string}, %{editor | edit: false}, %{editor | render: :config}] do
+      [socket] = RenderVar.update_many([{initial, %Phoenix.LiveView.Socket{}}])
+      refute Map.has_key?(socket.assigns, :blueprint_schema_opts)
+
+      [socket] = RenderVar.update_many([{editor, socket}])
+      assert %{label: "page", value: Brando.Pages.Page} in socket.assigns.blueprint_schema_opts
+
+      # A distinct list makes a second lookup visible.
+      socket = Component.assign(socket, :blueprint_schema_opts, [])
+      [socket] = RenderVar.update_many([{initial, socket}])
+      [socket] = RenderVar.update_many([{editor, socket}])
+      assert socket.assigns.blueprint_schema_opts == []
+    end
+  end
+
+  test "a truthy edit flag renders the selected schema even for a hidden link definition" do
+    var = %Brando.Content.Var{
+      type: :link,
+      key: "cta",
+      placement: :hidden,
+      link_identifier_schemas: [to_string(Brando.Pages.Page)]
+    }
+
+    form = to_form(Changeset.change(var), as: "var")
+    html = Phoenix.LiveViewTest.render_component(RenderVar, id: "cta", var: form, edit: "true")
+
+    selected = html |> LazyHTML.from_fragment() |> LazyHTML.query("#var_link_identifier_schemas-selected-rows")
+    assert LazyHTML.text(selected) =~ "page"
   end
 
   test "color vars carry their resolved palette through both editor modes" do
