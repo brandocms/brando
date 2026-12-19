@@ -179,7 +179,9 @@ defmodule BrandoAdmin.Components.Form.ModuleProps do
   defp with_issue(field, _other_field, _issue, _key), do: field
 
   def assign_available_parents(socket) do
-    {:ok, available_parents} = Brando.Content.list_modules(%{filter: %{parent_id: nil}})
+    {:ok, available_parents} =
+      Brando.Content.list_modules(%{filter: %{parent_id: nil}, select: {:struct, [:id, :name, :namespace]}})
+
     assign(socket, :available_parents, available_parents)
   end
 
