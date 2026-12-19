@@ -29,14 +29,6 @@ defmodule Brando.Videos.VideoTopicTest do
   @staging "tenant_videotopic_staging"
   @row_clip ~s(input[name="article[items][0][clip_id]"])
 
-  defmodule Migrator do
-    @moduledoc false
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   test "without tenancy the topic is the one it has always been" do
     assert Videos.video_topic(42) == "brando:video:42"
   end
@@ -47,9 +39,7 @@ defmodule Brando.Videos.VideoTopicTest do
     setup %{tmp_dir: dir, current_user: user} do
       put_test_env(:media_path, Path.join(dir, "media"))
       put_test_env(:sites_path, Path.join(dir, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       put_test_env(:tenancy_mode, :multi)
       Tenant.put_prefix(nil)
       Tenant.Cache.clear()
@@ -184,9 +174,7 @@ defmodule Brando.Videos.VideoTopicTest do
     setup %{tmp_dir: dir, conn: conn, current_user: user} do
       put_test_env(:media_path, Path.join(dir, "media"))
       put_test_env(:sites_path, Path.join(dir, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       put_test_env(:tenancy_mode, :multi)
       put_test_env(:default_video_upload_strategy, :bunny)
       put_test_env(Bunny, api_key: "key", library_id: "77", req_options: [plug: {Req.Test, Bunny}])

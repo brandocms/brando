@@ -7,7 +7,7 @@ defmodule Brando.Setup.RemoveDefaultsTest do
   use Brando.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Brando.Test.Support, only: [put_test_env: 2]
+  import Brando.Test.Support, only: [put_test_env: 2, stub_tenant_migrations_and_cloning: 0]
   import ExUnit.CaptureIO, only: [capture_io: 1]
 
   alias Brando.Content
@@ -301,22 +301,13 @@ defmodule Brando.Setup.RemoveDefaultsTest do
   describe "with tenancy" do
     @prefixes ~w(tenant_acme_production tenant_acme_staging tenant_beta_production tenant_beta_staging)
 
-    defmodule Migrator do
-      @behaviour Brando.Environments.Migrator
-
-      @impl true
-      def migrate(_site, _environment), do: {:ok, []}
-    end
-
     setup do
       root = Path.join(System.tmp_dir!(), "brando-remove-defaults-#{System.unique_integer([:positive])}")
 
       put_test_env(:tenancy_mode, :multi)
       put_test_env(:media_path, Path.join(root, "media"))
       put_test_env(:sites_path, Path.join(root, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       Brando.Tenant.put_prefix(nil)
       Brando.Tenant.Cache.clear()
 

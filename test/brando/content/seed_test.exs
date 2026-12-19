@@ -399,22 +399,13 @@ defmodule Brando.Content.SeedTest do
   end
 
   describe "on a multi-site install" do
-    defmodule Migrator do
-      @behaviour Brando.Environments.Migrator
-
-      @impl true
-      def migrate(_site, _environment), do: {:ok, []}
-    end
-
     @prefix "tenant_acme_production"
 
     setup %{user: user} do
       root = Path.join(System.tmp_dir!(), "brando-seed-#{System.unique_integer([:positive])}")
       put_test_env(:media_path, Path.join(root, "media"))
       put_test_env(:sites_path, Path.join(root, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       put_test_env(:tenancy_mode, :multi, global: true)
       Brando.Tenant.put_prefix(nil)
       Brando.Tenant.Cache.clear()

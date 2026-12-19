@@ -38,14 +38,6 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
     def clone_schema(source, target), do: Brando.MigrationTemplates.copy_schema(source, target)
   end
 
-  defmodule NoTenantMigrations do
-    @moduledoc false
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule RaisingSchemaCloner do
     @moduledoc false
     @behaviour Brando.Environments.SchemaCloner
@@ -166,7 +158,7 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
     on_exit(fn -> File.rm_rf!(directory) end)
 
     put_test_env(:tenancy_mode, :multi)
-    put_test_env(:tenant_migrator, NoTenantMigrations)
+    put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
     put_test_env(:environment_schema_cloner, SqlSchemaCloner)
     put_test_env(:public_migrations_path, directory)
     put_test_env(:archive_upgrade_migrator, Brando.MigrationTemplates.InProcessMigrator)

@@ -16,13 +16,6 @@ defmodule Brando.Tenant.RedirectHostsTest do
   alias Brando.Tenant.Origins
   alias Brando.Tenant.Registry
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule SchemaCloner do
     @behaviour Brando.Environments.SchemaCloner
 
@@ -36,7 +29,7 @@ defmodule Brando.Tenant.RedirectHostsTest do
 
   setup do
     put_test_env(:tenancy_mode, :multi)
-    put_test_env(:tenant_migrator, Migrator)
+    put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
     put_test_env(:environment_schema_cloner, SchemaCloner)
     Cache.clear()
     on_exit(&Cache.clear/0)

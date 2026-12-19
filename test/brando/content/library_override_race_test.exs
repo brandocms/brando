@@ -22,13 +22,6 @@ defmodule Brando.Content.LibraryOverrideRaceTest do
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   @key "race3902"
   @prefix "tenant_race3902_production"
 
@@ -36,9 +29,7 @@ defmodule Brando.Content.LibraryOverrideRaceTest do
     root = Path.join(System.tmp_dir!(), "brando-library-race-#{System.unique_integer([:positive])}")
     put_test_env(:media_path, Path.join(root, "media"))
     put_test_env(:sites_path, Path.join(root, "sites"))
-    put_test_env(:tenant_migrator, Migrator)
-    put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+    stub_tenant_migrations_and_cloning()
     put_test_env(:tenancy_mode, :multi, global: true)
     Tenant.put_prefix(nil)
     remove_site()

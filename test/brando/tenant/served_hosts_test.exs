@@ -20,13 +20,6 @@ defmodule Brando.Tenant.ServedHostsTest do
   @here_v6 "2001:db8::10"
   @elsewhere "198.51.100.7"
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule SchemaCloner do
     @behaviour Brando.Environments.SchemaCloner
 
@@ -65,7 +58,7 @@ defmodule Brando.Tenant.ServedHostsTest do
 
   setup %{tmp_dir: tmp_dir} do
     put_test_env(:tenancy_mode, :multi)
-    put_test_env(:tenant_migrator, Migrator)
+    put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
     put_test_env(:tenant_structure_cloner, StructureCloner)
     put_test_env(:environment_schema_cloner, SchemaCloner)
     file = Path.join(tmp_dir, "served_hosts")

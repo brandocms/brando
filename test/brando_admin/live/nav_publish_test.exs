@@ -14,13 +14,6 @@ defmodule BrandoAdmin.NavPublishTest do
   alias Brando.Tenant
   alias Brando.Tenant.Registry
 
-  defmodule Migrator do
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   defmodule Builder do
     def build(_site, _environment, opts) do
       File.mkdir_p!(opts[:output_path])
@@ -38,9 +31,7 @@ defmodule BrandoAdmin.NavPublishTest do
     put_test_env(:tenancy_mode, :multi)
     put_test_env(:sites_path, Path.join(root, "sites"))
     put_test_env(:media_path, Path.join(root, "media"))
-    put_test_env(:tenant_migrator, Migrator)
-    put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+    stub_tenant_migrations_and_cloning()
     put_test_env(:ssg_builder, Builder)
     Tenant.put_prefix(nil)
     Tenant.Cache.clear()

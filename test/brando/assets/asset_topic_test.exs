@@ -24,14 +24,6 @@ defmodule Brando.Assets.AssetTopicTest do
   @fixture Path.expand("../../fixtures/sample.jpg", __DIR__)
   @queue_form "form#brando-upload-manager-queue-form"
 
-  defmodule Migrator do
-    @moduledoc false
-    @behaviour Brando.Environments.Migrator
-
-    @impl true
-    def migrate(_site, _environment), do: {:ok, []}
-  end
-
   test "without tenancy the topics are the ones they have always been" do
     assert Images.image_topic(42) == "brando:image:42"
     assert Files.file_topic(42) == "brando:file:42"
@@ -43,9 +35,7 @@ defmodule Brando.Assets.AssetTopicTest do
     setup %{tmp_dir: dir, current_user: user} do
       put_test_env(:media_path, Path.join(dir, "media"))
       put_test_env(:sites_path, Path.join(dir, "sites"))
-      put_test_env(:tenant_migrator, Migrator)
-      put_test_env(:tenant_structure_cloner, Brando.TenantCloners)
-      put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+      stub_tenant_migrations_and_cloning()
       put_test_env(:tenancy_mode, :multi)
       Tenant.put_prefix(nil)
       Tenant.Cache.clear()

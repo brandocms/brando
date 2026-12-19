@@ -707,18 +707,12 @@ defmodule Brando.WebhooksTest do
       end
     end
 
-    defmodule NoMigrator do
-      @behaviour Brando.Environments.Migrator
-      @impl true
-      def migrate(_site, _environment), do: {:ok, []}
-    end
-
     setup %{user: user} do
       alias Brando.Tenant.Registry
 
       put_test_env(:tenancy_mode, :multi)
       put_test_env(:environment_schema_cloner, CopyingCloner)
-      put_test_env(:tenant_migrator, NoMigrator)
+      put_test_env(:tenant_migrator, Brando.Test.NoTenantMigrations)
       put_test_env(:sites_path, Path.join(System.tmp_dir!(), "brando-webhooks-#{System.unique_integer([:positive])}"))
       Brando.Tenant.Cache.clear()
       on_exit(fn -> Brando.Tenant.Cache.clear() end)
