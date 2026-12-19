@@ -1,0 +1,1 @@
+- Reviewing a recovery copy transfers its JSON only once, even when you open the full data.
