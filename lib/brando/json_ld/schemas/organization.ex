@@ -3,28 +3,10 @@ defmodule Brando.JSONLD.Schema.Organization do
   Organization schema
   """
 
-  @derive Jason.Encoder
-  defstruct "@context": "https://schema.org",
-            "@id": "https://default/#identity",
-            "@type": "Organization",
-            address: nil,
-            alternateName: nil,
-            description: nil,
-            email: nil,
-            telephone: nil,
-            image: nil,
-            logo: nil,
-            name: nil,
-            vatID: nil,
-            legalName: nil,
-            sameAs: nil,
-            url: nil,
-            foundingDate: nil,
-            areaServed: nil,
-            knowsAbout: nil,
-            numberOfEmployees: nil
+  alias Brando.JSONLD.Schema.{IdentitySchema, OrganizationFields}
 
-  def build(args) do
-    struct(__MODULE__, Brando.JSONLD.Schema.IdentitySchema.build_base(args))
-  end
+  @derive Jason.Encoder
+  defstruct OrganizationFields.fields("Organization", ~w(foundingDate areaServed knowsAbout numberOfEmployees)a)
+
+  def build(args), do: struct(__MODULE__, IdentitySchema.build_base(args))
 end
