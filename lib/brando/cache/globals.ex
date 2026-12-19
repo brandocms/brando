@@ -7,6 +7,7 @@ defmodule Brando.Cache.Globals do
   use Brando.Tracing.Decorator
 
   alias Brando.Cache
+  alias Brando.Repo
   alias Brando.Sites
   alias Brando.Utils
 
@@ -56,47 +57,37 @@ defmodule Brando.Cache.Globals do
   end
 
   defp process_globals(global_sets) do
-    Enum.reduce(global_sets, %{}, fn
-      %{language: language, vars: vars} = set, acc when vars in [nil, []] ->
-        put_in(
-          acc,
-          [
-            Utils.access_map(to_string(language)),
-            Utils.access_map(set.key)
-          ],
-          []
-        )
+    preloaded = preload_vars(global_sets)
 
-      %{language: language, vars: vars} = set, acc ->
-        set_globals =
-          vars
-          |> Enum.map(&preload_images/1)
-          |> Map.new(&{&1.key, &1})
-
-        put_in(
-          acc,
-          [
-            Utils.access_map(to_string(language)),
-            Utils.access_map(set.key)
-          ],
-          set_globals
-        )
+    Enum.reduce(global_sets, %{}, fn set, acc ->
+      path = [Utils.access_map(to_string(set.language)), Utils.access_map(set.key)]
+      put_in(acc, path, vars_by_key(set.vars, preloaded))
     end)
   end
 
-  defp preload_images(%Brando.Content.Var{type: :image} = image_var), do: Brando.Repo.preload(image_var, :image)
+  defp vars_by_key(vars, _preloaded) when vars in [nil, []], do: []
 
-  defp preload_images(%Brando.Content.Var{type: :video} = video_var),
-    do: Brando.Repo.preload(video_var, video: [:thumbnail, :file])
+  # Keep the set's sequence and id order so the last var with a given key wins.
+  defp vars_by_key(vars, preloaded) do
+    Map.new(vars, fn var -> {var.key, Map.get(preloaded, var.id, var)} end)
+  end
 
-  defp preload_images(%Brando.Content.Var{type: :gallery} = gallery_var),
-    do: Brando.Repo.preload(gallery_var, gallery: [gallery_objects: [:image, video: [:thumbnail, :file]]])
+  @preloads %{
+    image: :image,
+    video: [video: [:thumbnail, :file]],
+    gallery: [gallery: [gallery_objects: [:image, video: [:thumbnail, :file]]]],
+    form: :form,
+    # An entry link's URL and default text follow the identifier
+    # (Brando.Sites.refresh_globals_for_identifier/1).
+    link: :identifier
+  }
 
-  defp preload_images(%Brando.Content.Var{type: :form} = form_var), do: Brando.Repo.preload(form_var, :form)
+  defp preload_vars(global_sets) do
+    vars = for set <- global_sets, var <- set.vars || [], is_map_key(@preloads, var.type), do: var
 
-  # A link to an entry takes its URL and default text from the identifier
-  # (`Brando.Sites.refresh_globals_for_identifier/1` keeps it current)
-  defp preload_images(%Brando.Content.Var{type: :link} = link_var), do: Brando.Repo.preload(link_var, :identifier)
-
-  defp preload_images(var), do: var
+    for {type, group} <- Enum.group_by(vars, & &1.type),
+        var <- Repo.preload(group, Map.fetch!(@preloads, type)),
+        into: %{},
+        do: {var.id, var}
+  end
 end

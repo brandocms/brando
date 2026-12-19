@@ -1,0 +1,1 @@
+- Rebuilding the globals cache makes fewer database queries when several globals use images, videos, galleries, forms or links to entries.
