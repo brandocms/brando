@@ -175,6 +175,13 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     assert view |> element("[data-testid=draft-panel] [role=alert]") |> render() =~ "unsupported format"
     refute has_element?(view, "button[phx-click=draft_restore_compatible]")
 
+    # Even for an unsupported format, the download carries the original JSON
+    # and the browser fills the inspector from that one copy.
+    panel = view |> element("[data-testid=draft-panel]") |> render() |> Floki.parse_fragment!()
+    assert ["data:application/json;base64," <> encoded] = Floki.attribute(panel, "a[download]", "href")
+    assert Base.decode64!(encoded) == Jason.encode!(copy.payload, pretty: true)
+    assert [{"pre", _, []}] = Floki.find(panel, ".draft-raw-content pre")
+
     # Tried once, it does not ask again
     view = mount(conn)
     refute has_element?(view, "[data-testid=draft-panel]")

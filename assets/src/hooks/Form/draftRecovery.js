@@ -1,3 +1,15 @@
+// The download already contains the full, formatted JSON. Mirror its UTF-8
+// bytes as text whenever the link changes, including while the inspector is open.
+function showDraftPayload() {
+  const payload = this.el.closest('.draft-selected-content').querySelector('.draft-raw-content pre')
+  const binary = atob(this.el.getAttribute('href').split(',')[1])
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  payload.textContent = new TextDecoder().decode(bytes)
+}
+
+export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
+
 // Recovery storage is server-owned. The browser sends the currently visible raw
 // values so a debounce or failed cast cannot make an acknowledged copy incomplete.
 export default function draftRecovery(hook) {

@@ -24,6 +24,7 @@ import FocalPointHook from './hooks/FocalPoint'
 import ImageEditorHook from './hooks/ImageEditor'
 import ImagePickerGridHook from './hooks/ImagePickerGrid'
 import FormHook from './hooks/Form'
+import { DraftPayload } from './hooks/Form/draftRecovery'
 import GalleryTextEditorHook from './hooks/GalleryTextEditor'
 import GalleryViewHook from './hooks/GalleryView'
 import FrontendEditBridgeHook from './hooks/FrontendEditBridge'
@@ -107,6 +108,7 @@ export default (app) => {
     'Brando.FloatingDropdown': FloatingDropdownHook(app),
     'Brando.FocalPoint': FocalPointHook(app),
     'Brando.Form': FormHook(app),
+    'Brando.DraftPayload': DraftPayload,
     'Brando.GalleryTextEditor': GalleryTextEditorHook(app),
     'Brando.GalleryView': GalleryViewHook(app),
     'Brando.ImageEditor': ImageEditorHook(app),
