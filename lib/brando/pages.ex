@@ -1055,12 +1055,13 @@ defmodule Brando.Pages do
       )
   end
 
-  defp write_breadcrumbs(page, path \\ nil) do
+  defp write_breadcrumbs(page) do
     page
-    |> Changeset.change(breadcrumbs: build_breadcrumbs(page, path))
+    |> Changeset.change(breadcrumbs: build_breadcrumbs(page))
     |> Brando.Repo.update()
   end
 
+  defp build_breadcrumbs(page, path \\ nil)
   defp build_breadcrumbs(%Page{is_homepage: true}, _path), do: []
 
   defp build_breadcrumbs(%Page{} = page, path) do
@@ -1092,7 +1093,7 @@ defmodule Brando.Pages do
   end
 
   defp update_descendant_breadcrumbs(%Page{id: id}) do
-    by_parent = id |> breadcrumb_descendants() |> Enum.group_by(& &1.parent_id)
+    by_parent = id |> breadcrumb_descendants() |> Enum.group_by(fn {page, _} -> page.parent_id end)
 
     # In a stored cycle the starting page is itself a descendant. Repair
     # its freshly read row too, but don't descend from it a second time.
@@ -1100,7 +1101,7 @@ defmodule Brando.Pages do
       {nil, _} ->
         :ok
 
-      {[first | _] = children, rest} ->
+      {[{first, _} | _] = children, rest} ->
         # The saved struct may predate a change to its title, uri or parent.
         # Read its persisted path once, only if it has children.
         ancestors = collect_ancestors(first, [], MapSet.new())
@@ -1122,7 +1123,9 @@ defmodule Brando.Pages do
     from(p in Page,
       join: tree in "breadcrumb_tree",
       on: p.id == tree.id,
-      select: struct(p, [:id, :parent_id, :title, :uri, :language, :is_homepage, :deleted_at, :breadcrumbs])
+      select:
+        {struct(p, [:id, :parent_id, :title, :uri, :language, :is_homepage, :deleted_at, :breadcrumbs]),
+         fragment("?.ctid", p)}
     )
     |> recursive_ctes(true)
     |> with_cte("breadcrumb_tree", as: ^union(children, ^descendants))
@@ -1130,23 +1133,38 @@ defmodule Brando.Pages do
   end
 
   defp update_child_trails(children, ancestors, by_parent) do
-    Enum.each(children, fn page ->
-      with {:ok, path} <- update_child_trail(page, ancestors) do
-        update_child_trails(Map.get(by_parent, page.id, []), path, by_parent)
+    Enum.each(children, fn {page, version} ->
+      case update_child_trail(page, version, ancestors) do
+        {:ok, path} -> update_child_trails(Map.get(by_parent, page.id, []), path, by_parent)
+        :stale -> update_trail(Brando.Repo.get(Page, page.id))
       end
     end)
   end
 
   # A deleted child keeps its own trail. Its live children go past it.
-  defp update_child_trail(%Page{deleted_at: deleted_at}, ancestors) when not is_nil(deleted_at), do: {:ok, ancestors}
+  defp update_child_trail(%Page{deleted_at: deleted_at}, _version, ancestors) when not is_nil(deleted_at),
+    do: {:ok, ancestors}
 
-  defp update_child_trail(page, ancestors) do
+  defp update_child_trail(page, version, ancestors) do
     # In a stored cycle the child is also the parent's furthest ancestor.
     path = Enum.drop_while(ancestors, &(&1.id == page.id)) ++ [page]
+    breadcrumbs = build_breadcrumbs(page, path)
 
-    with {:ok, _} <- write_breadcrumbs(page, path), do: {:ok, path}
+    if page.breadcrumbs == breadcrumbs do
+      {:ok, path}
+    else
+      # PostgreSQL gives an updated row a new ctid. If another save got
+      # there first, recompute that branch from its current rows instead.
+      query = from p in Page, where: p.id == ^page.id and fragment("?.ctid = ?", p, ^version)
+
+      case Brando.Repo.update_all(query, set: [breadcrumbs: breadcrumbs, updated_at: NaiveDateTime.utc_now(:second)]) do
+        {1, _} -> {:ok, path}
+        {0, _} -> :stale
+      end
+    end
   end
 
+  defp update_trail(nil), do: :ok
   defp update_trail(%Page{deleted_at: nil} = page), do: update_breadcrumbs(page)
   defp update_trail(page), do: update_descendant_breadcrumbs(page)
 

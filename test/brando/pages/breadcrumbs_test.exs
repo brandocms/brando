@@ -100,36 +100,50 @@ defmodule Brando.Pages.BreadcrumbsTest do
     assert trail(leaf) == [Brando.config(:app_name), "Above", "Current", "Leaf"]
   end
 
-  test "a concurrent section rename does not lose its children's new trails" do
-    put_test_env(:tenancy_mode, :none)
-    user = Factory.insert(:random_user)
-    root = Factory.insert(:page, creator: user, title: "Store")
-    section = Factory.insert(:page, creator: user, title: "Old", parent_id: root.id)
-    leaf = Factory.insert(:page, creator: user, title: "Leaf", parent_id: section.id)
-    {:ok, root} = Pages.update_breadcrumbs(root)
+  describe "a save after the walk reads the section" do
+    setup do
+      put_test_env(:tenancy_mode, :none)
+      user = Factory.insert(:random_user)
+      root = Factory.insert(:page, creator: user, title: "Store")
+      section = Factory.insert(:page, creator: user, title: "Section", parent_id: root.id)
+      leaf = Factory.insert(:page, creator: user, title: "Leaf", parent_id: section.id)
+      {:ok, root} = Pages.update_breadcrumbs(root)
+      %{root: root, section: section, leaf: leaf, app: Brando.config(:app_name)}
+    end
 
-    # Simulate the other save right after the walk reads the section.
+    test "an unchanged root leaves the section's new title in child trails", c do
+      update_while_renaming(c.root, c.section)
+      assert trail(c.leaf) == [c.app, "Store", "New", "Leaf"]
+    end
+
+    test "a root rename does not overwrite a newer leaf trail", c do
+      root = c.root |> Ecto.Changeset.change(title: "Shop") |> Repo.update!()
+      update_while_renaming(root, c.leaf)
+      assert trail(c.leaf) == [c.app, "Shop", "Section", "New"]
+    end
+  end
+
+  defp update_while_renaming(root, page) do
     handler = make_ref()
     event = Repo.config()[:telemetry_prefix] ++ [:query]
-    :ok = :telemetry.attach(handler, event, &__MODULE__.rename_section/4, {self(), handler, section})
+    :ok = :telemetry.attach(handler, event, &__MODULE__.rename_page/4, {self(), handler, page})
 
     try do
       assert {:ok, _} = Pages.update_breadcrumbs(root)
       assert_received :renamed
-      assert trail(leaf) == [Brando.config(:app_name), "Store", "New", "Leaf"]
     after
       :telemetry.detach(handler)
     end
   end
 
-  def rename_section(_event, _measurements, %{source: "pages"}, {owner, handler, section}) when owner == self() do
+  def rename_page(_event, _measurements, %{query: "WITH RECURSIVE " <> _}, {owner, handler, page}) when owner == self() do
     :telemetry.detach(handler)
-    updated = section |> Ecto.Changeset.change(title: "New") |> Repo.update!()
+    updated = page |> Ecto.Changeset.change(title: "New") |> Repo.update!()
     {:ok, _} = Pages.update_breadcrumbs(updated)
     send(owner, :renamed)
   end
 
-  def rename_section(_, _, _, _), do: :ok
+  def rename_page(_, _, _, _), do: :ok
 
   defp trash_and_restore(user) do
     about_uri = "about-#{System.unique_integer([:positive])}"
