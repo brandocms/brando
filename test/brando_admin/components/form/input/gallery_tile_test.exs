@@ -10,10 +10,10 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
   alias Brando.Galleries.GalleryObject
   alias Brando.MigrationTest.ProjectUpdate1
   alias BrandoAdmin.Components.Form
+  alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery
-  alias BrandoAdmin.Components.Form.Input.Gallery.ImageConfig
+  alias BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
-  alias BrandoAdmin.Components.Form.Input.Gallery.VideoConfig
   alias Ecto.Changeset
   alias Phoenix.Component
 
@@ -220,74 +220,102 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       {:noreply, ^socket} = Gallery.handle_event("set_gallery_view", %{"view" => "tiles"}, socket)
       refute_receive {:phoenix, :send_update, _}
     end
+  end
 
-    test "the configuration modal stores its caption as rich text", ctx do
-      socket =
-        %Phoenix.LiveView.Socket{}
-        |> Component.assign(:gallery_component, Gallery)
-        |> Component.assign(:gallery_component_id, "project_photos")
-        |> Component.assign(:gallery_object_index, 0)
-        |> Component.assign(:image, ctx.image)
+  describe "gallery object configuration" do
+    test "only video sends changes to the detached form's component", ctx do
+      [image, video] =
+        for index <- [0, 1] do
+          doc = render_component(ObjectConfig, config_assigns(ctx, index)) |> Floki.parse_fragment!()
+          [form] = Floki.find(doc, ~s|form[phx-hook="Brando.DetachedForm"][data-submit-event="save_config"]|)
+          form
+        end
 
-      ImageConfig.handle_event(
-        "save_config",
-        %{"config" => %{"title" => ~s|<p onclick="x()"><em>A</em></p>|, "alt" => "Alt", "credits" => ""}},
-        socket
-      )
+      assert Floki.attribute(image, "phx-change") == []
+      assert Floki.attribute(image, "phx-target") == []
+      assert Floki.attribute(video, "phx-change") == ["change_config"]
+      assert [target] = Floki.attribute(video, "phx-target")
+      assert [^target] = Floki.attribute(video, ~s|[phx-hook="Brando.TipTap"]|, "phx-target")
+    end
+
+    test "the caption's link dialog uses the editor's content language", ctx do
+      assigns = %{config_assigns(ctx, 1) | current_user: %{config: %{content_language: "no"}}}
+      {:ok, socket} = ObjectConfig.update(assigns, %Phoenix.LiveView.Socket{})
+      ObjectConfig.handle_event("tiptap_link_dialog", %{"request_id" => "link"}, socket)
 
       assert_receive {:phoenix, :send_update,
-                      {{Gallery, "project_photos"}, %{event: "update_object_config", config: config}}}
+                      {{TipTapLinkDialog, "tiptap-link-dialog"}, %{language: "no", request_id: "link"}}}
 
-      assert config == %{"title" => "<p><em>A</em></p>", "alt" => "Alt"}
+      ObjectConfig.handle_event("tiptap_link_result", %{"request_id" => "link", "applied" => true}, socket)
 
-      ImageConfig.handle_event("save_config", %{"config" => %{"title" => "<p></p>"}}, socket)
-      assert_receive {:phoenix, :send_update, {{Gallery, "project_photos"}, %{config: config}}}
-      assert config == %{}
+      assert_receive {:phoenix, :send_update,
+                      {{TipTapLinkDialog, "tiptap-link-dialog"}, %{event: :applied, applied: true}}}
+    end
+
+    test "an image ignores video events and stores its caption as rich text in title", ctx do
+      {:ok, socket} = ObjectConfig.update(config_assigns(ctx, 0), %Phoenix.LiveView.Socket{})
+
+      for {event, params} <- [
+            {"change_config", %{"config" => %{"title" => "Other"}}},
+            {"toggle_override", %{"field" => "loop", "default" => "false"}},
+            {"reset_override_group", %{"fields" => "credits"}}
+          ] do
+        assert {:noreply, ^socket} = ObjectConfig.handle_event(event, params, socket)
+      end
+
+      params = %{"title" => ~s|<p onclick="x()"><em>A</em></p>|, "alt" => "Alt", "credits" => "", "loop" => "true"}
+      assert save_config(socket, 0, params) == %{"title" => "<p><em>A</em></p>", "alt" => "Alt"}
+      assert save_config(socket, 0, %{"title" => "<p></p>"}) == %{}
+    end
+
+    test "video toggles keep edits, distinguish false from inherited and reset individually", ctx do
+      {:ok, socket} = ObjectConfig.update(config_assigns(ctx, 1), %Phoenix.LiveView.Socket{})
+      edits = %{"title" => "<Title>", "caption" => ~s|<p onclick="x()">Film</p>|, "quality" => "mp4_720"}
+      params = Map.put(edits, "autoplay", "true")
+      {:noreply, socket} = ObjectConfig.handle_event("change_config", %{"config" => params}, socket)
+      assert socket.assigns.form[:autoplay].value == true
+
+      {:noreply, socket} =
+        ObjectConfig.handle_event("toggle_override", %{"field" => "autoplay", "default" => "true"}, socket)
+
+      assert socket.assigns.form[:autoplay].value == false
+      assert Map.take(socket.assigns.form.source, Map.keys(edits)) == edits
+
+      assert save_config(socket, 1, Map.merge(edits, %{"autoplay" => "false", "loop" => "true", "alt" => "Alt"})) ==
+               %{
+                 "title" => "<Title>",
+                 "caption" => "<p>Film</p>",
+                 "quality" => "mp4_720",
+                 "autoplay" => false,
+                 "loop" => true
+               }
+
+      {:noreply, socket} = ObjectConfig.handle_event("reset_override", %{"field" => "autoplay"}, socket)
+      assert socket.assigns.form[:autoplay].value == nil
+      assert save_config(socket, 1, %{"quality" => "", "caption" => "<p></p>"}) == %{}
     end
   end
 
-  describe "a video's configuration" do
-    setup do
-      video = %Brando.Videos.Video{
-        id: 1,
-        type: :bunny,
-        status: :ready,
-        meta: %{"bunny" => %{"video_guid" => "g", "has_mp4_fallback" => true, "available_resolutions" => "720p"}}
-      }
+  defp config_assigns(ctx, index) do
+    {:noreply, socket} = Gallery.handle_event("open_config_modal", %{"index" => index}, gallery_socket(ctx))
+    object = socket.assigns.config_modal
 
-      {:ok, socket} =
-        VideoConfig.update(
-          %{
-            id: "project_photos-video-config",
-            config: %{},
-            video: video,
-            gallery_component: Gallery,
-            gallery_component_id: "project_photos",
-            gallery_object_index: 0
-          },
-          %Phoenix.LiveView.Socket{}
-        )
+    %{
+      id: "project_photos-#{object.type}-config-#{index}",
+      object: object,
+      gallery_id: "project_photos",
+      current_user: ctx.user
+    }
+  end
 
-      {:ok, socket: socket}
-    end
+  defp save_config(socket, index, params) do
+    ObjectConfig.handle_event("save_config", %{"config" => params}, socket)
 
-    # A toggle rebuilds the form: the quality picked before it stays
-    test "keeps the quality picked before a toggle, and saves it", %{socket: socket} do
-      {:noreply, socket} = VideoConfig.handle_event("change_config", %{"config" => %{"quality" => "mp4_720"}}, socket)
+    assert_receive {:phoenix, :send_update,
+                    {{Gallery, "project_photos"},
+                     %{event: "update_object_config", gallery_object_index: ^index, config: config}}}
 
-      {:noreply, socket} =
-        VideoConfig.handle_event("toggle_override", %{"field" => "autoplay", "default" => "false"}, socket)
-
-      assert socket.assigns.form[:quality].value == "mp4_720"
-
-      VideoConfig.handle_event("save_config", %{"config" => %{"quality" => "mp4_720", "autoplay" => "true"}}, socket)
-      assert_receive {:phoenix, :send_update, {{Gallery, "project_photos"}, %{config: config}}}
-      assert config == %{"quality" => "mp4_720", "autoplay" => true}
-
-      VideoConfig.handle_event("save_config", %{"config" => %{"quality" => ""}}, socket)
-      assert_receive {:phoenix, :send_update, {{Gallery, "project_photos"}, %{config: config}}}
-      assert config == %{}
-    end
+    config
   end
 
   defp gallery_socket(ctx) do

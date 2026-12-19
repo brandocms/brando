@@ -1,10 +1,93 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { seededMedia } from '../../test-support/seededMedia'
 import { syncLV, dragAndDrop, fillSlugSource, keepDuplicateUploads, setEntryStatus } from '../../utils'
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
   expect(response.ok(), await response.text()).toBeTruthy()
+  return response.json()
 }
+
+test('image and video settings stay with their gallery item across resets, cancel and save', async ({ page }) => {
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Gallery', slug: 'gallery', status: 'published', language: 'en' })
+  const schema = 'E2eProject.Projects.Project'
+  const project = await factory(page, schema, {
+    title: 'Gallery', slug: 'gallery', client_id: client.id, introduction: '<p>Intro</p>', status: 'published', language: 'en',
+  })
+  const target = `gallery:${schema}:project_gallery`
+  await seededMedia(page, 'gallery', target, ['image.jpg'], { schema, id: project.id })
+  const video = await factory(page, 'Brando.Videos.Video', {
+    title: 'Film', type: 'bunny', status: 'ready', config_target: target, autoplay: true,
+  })
+  const url = `/admin/projects/projects/update/${project.id}`
+  await page.goto(url)
+  await syncLV(page)
+  const gallery = page.locator('.gallery-input')
+  await gallery.getByRole('button', { name: 'Velg videoer' }).click()
+  const picker = page.locator('#video-picker')
+  await picker.locator(`.video-picker__video[data-id="${video.id}"]`).click()
+  await expect(gallery.locator('.gallery-object')).toHaveCount(2)
+  await picker.getByRole('button', { name: 'Lukk', exact: true }).click()
+  await expect(picker).toBeHidden()
+
+  const form = gallery.locator('form.gallery-object-config')
+  const open = async index => {
+    await gallery.locator('.gallery-object').nth(index).getByRole('button', { name: 'Konfigurer' }).click()
+    await expect(form).toBeVisible()
+  }
+  const close = async name => {
+    await form.getByRole('button', { name, exact: true }).click()
+    await expect(form).toHaveCount(0)
+  }
+  const caption = form.locator('.ProseMirror')
+  const alt = form.getByRole('textbox', { name: 'Alternativ tekst' })
+  await open(0)
+  await expect(form).toHaveAttribute('id', /-image-config-0-form$/)
+  await caption.pressSequentially('Bilde')
+  await alt.fill('Utsikt')
+  await close('Lagre')
+  await open(0)
+  await expect(caption).toHaveText('Bilde')
+  await form.locator('.tiptap-wrapper').getByRole('button', { name: 'Tilbakestill til standard' }).click()
+  await expect(caption).toHaveText('')
+  await close('Lagre')
+
+  const title = form.getByRole('textbox', { name: 'Tittel' })
+  const quality = form.getByRole('combobox', { name: 'Kvalitet' })
+  const autoplay = form.getByRole('switch', { name: 'Spill av automatisk' })
+  await open(1)
+  await expect(form).toHaveAttribute('id', /-video-config-1-form$/)
+  await expect(autoplay).toBeChecked()
+  await title.fill('Opptak')
+  await caption.pressSequentially('Kveld')
+  await quality.selectOption('hls')
+  await syncLV(page)
+  await autoplay.click()
+  await expect(autoplay).not.toBeChecked()
+  await expect(title).toHaveValue('Opptak')
+  await expect(caption).toHaveText('Kveld')
+  await expect(quality).toHaveValue('hls')
+  await close('Lagre')
+  await open(1)
+  await form.getByRole('button', { name: 'Tilbakestill alle til standard' }).click()
+  await expect(autoplay).toBeChecked()
+  await close('Avbryt')
+
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL('/admin/projects/projects')
+  await page.goto(url)
+  await syncLV(page)
+  await open(1)
+  await expect(autoplay).not.toBeChecked()
+  await expect(title).toHaveValue('Opptak')
+  await expect(caption).toHaveText('Kveld')
+  await expect(quality).toHaveValue('hls')
+  await close('Avbryt')
+  await open(0)
+  await expect(caption).toHaveText('')
+  await expect(alt).toHaveValue('Utsikt')
+})
 
 test('creates project', async ({ page }, testInfo) => {
   test.setTimeout(120000)

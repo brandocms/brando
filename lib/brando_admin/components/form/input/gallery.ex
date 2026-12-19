@@ -14,11 +14,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
-  alias BrandoAdmin.Components.Form.Input.Gallery.ImageConfig
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
+  alias BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig
   alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
-  alias BrandoAdmin.Components.Form.Input.Gallery.VideoConfig
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.ImagePicker
   alias BrandoAdmin.Components.VideoPicker
@@ -346,32 +345,14 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
             narrow
             close={hide_modal("##{@id}-object-config-modal") |> JS.push("close_config_modal", target: @myself)}
           >
-            <%= if @config_modal do %>
-              <%= case @config_modal.type do %>
-                <% :image -> %>
-                  <.live_component
-                    module={ImageConfig}
-                    id={"#{@id}-image-config-#{@config_modal.index}"}
-                    image={@config_modal.media}
-                    config={@config_modal.config}
-                    gallery_object_index={@config_modal.index}
-                    gallery_component={__MODULE__}
-                    gallery_component_id={@id}
-                    current_user={@current_user}
-                  />
-                <% :video -> %>
-                  <.live_component
-                    module={VideoConfig}
-                    id={"#{@id}-video-config-#{@config_modal.index}"}
-                    video={@config_modal.media}
-                    config={@config_modal.config}
-                    gallery_object_index={@config_modal.index}
-                    gallery_component={__MODULE__}
-                    gallery_component_id={@id}
-                    current_user={@current_user}
-                  />
-              <% end %>
-            <% end %>
+            <.live_component
+              :if={@config_modal}
+              module={ObjectConfig}
+              id={"#{@id}-#{@config_modal.type}-config-#{@config_modal.index}"}
+              object={@config_modal}
+              gallery_id={@id}
+              current_user={@current_user}
+            />
           </Content.modal>
         </div>
       </Primitives.field_base>

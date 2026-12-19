@@ -3170,7 +3170,7 @@ msgstr ""
 #: lib/brando_admin/components/form/alt_text_suggestion.ex
 #: lib/brando_admin/components/form/image_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
 msgid "Alternative text"
 msgstr ""
@@ -3913,7 +3913,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -4613,9 +4613,8 @@ msgstr ""
 #: lib/brando_admin/components/form/image_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #: lib/brando_admin/components/form/input/create_entry.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/components/form/transformer.ex
@@ -4732,9 +4731,8 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -6240,7 +6238,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
 msgid "Controls"
 msgstr ""
@@ -6897,7 +6895,7 @@ msgstr ""
 #: lib/brando_admin/components/form/image_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #, elixir-autogen, elixir-format
 msgid "Credits"
@@ -7009,12 +7007,12 @@ msgid "Customize"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/picture_block.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
 msgid "Customize this use of the image. Empty text overrides use the library values."
 msgstr ""
 
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
 msgid "Customize this use of the video. Empty text overrides use the library values."
 msgstr ""
@@ -11981,7 +11979,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -12669,7 +12667,7 @@ msgstr[1] ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -13488,7 +13486,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -19283,9 +19281,8 @@ msgstr ""
 #: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/components/form/input/create_entry.ex
-#: lib/brando_admin/components/form/input/gallery/image_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/input/gallery/tile.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
 #: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
@@ -24461,7 +24458,7 @@ msgstr ""
 #: lib/brando_admin/components/form/file_drawer.ex
 #: lib/brando_admin/components/form/input/blocks/file_block.ex
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Title"
@@ -25184,7 +25181,7 @@ msgstr ""
 
 #: lib/brando_admin/components/assets/media_field.ex
 #: lib/brando_admin/components/assets/provider_library_panel.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #, elixir-autogen, elixir-format
@@ -25916,7 +25913,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
-#: lib/brando_admin/components/form/input/gallery/video_config.ex
+#: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
 msgid "Video playback"
 msgstr ""
