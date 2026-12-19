@@ -1143,18 +1143,16 @@ defmodule BrandoAdmin.Components.Form.Transformer do
      |> notify_relation_change()}
   end
 
-  def handle_event("sequenced_subform", %{"ids" => order_indices}, socket) do
+  def handle_event("sequenced_subform", %{"ids" => ids}, socket) do
     items = socket.assigns.items
 
-    ordered =
-      order_indices
-      |> Enum.map(fn dom_id -> Enum.find(items, &(&1.dom_id == dom_id)) end)
-      |> Enum.reject(&is_nil/1)
+    # Each ID names the first matching row, even when the client repeats it.
+    by_id = Enum.reduce(items, %{}, &Map.put_new(&2, &1.dom_id, &1))
+    ordered = for id <- ids, item = by_id[id], do: item
 
-    # Anything the client did not name keeps its place at the end rather than
-    # being dropped. A reorder is a reorder — an id that fails to match must
-    # never be able to delete an entry, let alone all of them.
-    unnamed = Enum.reject(items, &(&1 in ordered))
+    # Keep omitted rows in order, including any distinct row sharing a named ID.
+    named = Map.new(ordered, &{&1.dom_id, &1})
+    unnamed = Enum.reject(items, &(named[&1.dom_id] === &1))
     reordered = ordered ++ unnamed
 
     {:noreply,

@@ -75,9 +75,9 @@ defmodule BrandoAdmin.Components.Form.TransformerTest do
     end
   end
 
-  defp recovery_socket(item) do
+  defp recovery_socket(items) do
     %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
-    |> Component.assign(:items, [item])
+    |> Component.assign(:items, List.wrap(items))
     |> Component.assign(:dropped_refs, MapSet.new())
     |> Component.assign(:form_id, "collection_form")
     |> Component.assign(:relation_key, :items)
@@ -100,6 +100,45 @@ defmodule BrandoAdmin.Components.Form.TransformerTest do
   end
 
   defp input(name, type), do: %Brando.Blueprint.Forms.Input{name: name, type: type}
+
+  describe "sequenced_subform" do
+    test "streams the requested order with omitted rows last and skips pending uploads in the preview" do
+      first = Transformer.new_item("first", %{title: "First"})
+      second = Transformer.new_item("second", %{title: "Second"})
+      third = Transformer.new_item("third", %{title: "Third"})
+      file = %{"ref" => "upload-1", "filename" => "photo.jpg"}
+      pending = Transformer.build_placeholder(file, %Subform{}, MediaItem, %{})
+      socket = recovery_socket([first, second, pending, third])
+      ids = ["third", "missing", pending.dom_id]
+
+      {:noreply, socket} = Transformer.handle_event("sequenced_subform", %{"ids" => ids}, socket)
+
+      expected = [third, pending, first, second]
+      assert socket.assigns.items == expected
+      stream = socket.assigns.streams.transformer_items
+      assert stream.reset?
+      assert Enum.map(stream.inserts, &elem(&1, 2).item) == Enum.reverse(expected)
+
+      assert_receive {:phoenix, :send_update,
+                      {{BrandoAdmin.Components.Form, "collection_form"},
+                       %{event: "update_entry_relation", path: [:items], draft_dirty: true, updated_relation: rows}}}
+
+      assert Enum.map(rows, &{&1.title, &1.sequence}) == [{"Third", 0}, {"First", 1}, {"Second", 2}]
+    end
+
+    test "each occurrence of an id selects the first match and preserves other rows with that id" do
+      first = Transformer.new_item("shared", %{title: "First"})
+      other = Transformer.new_item("other", %{title: "Other"})
+      edited = %{first | changes: %{title: "Edited"}}
+      items = [other, first, edited]
+      socket = recovery_socket(items)
+
+      for {ids, expected} <- [{[], items}, {["missing"], items}, {["shared", "shared"], [first, first, other, edited]}] do
+        {:noreply, updated} = Transformer.handle_event("sequenced_subform", %{"ids" => ids}, socket)
+        assert updated.assigns.items == expected
+      end
+    end
+  end
 
   test "editing a transformer field notifies recovery with its current content" do
     item = Transformer.new_item("item-1", %{title: "Before", cover_id: nil})
