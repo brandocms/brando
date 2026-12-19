@@ -128,8 +128,13 @@ defmodule Brando.Villain.Parser do
       def input(%{value: value}, _), do: Brando.Villain.Parser.escape_var_value(value)
       defoverridable input: 2
 
+      # A site's own module/2 clauses may read the entire opts.modules list,
+      # whether they appear before or after `use Brando.Villain.Parser`.
+      Module.register_attribute(__MODULE__, :brando_default_module, persist: true)
+      @brando_default_module not Module.defines?(__MODULE__, {:module, 2})
       def module(data, opts), do: Brando.Villain.Parser.module(data, opts)
       defoverridable module: 2
+      @on_definition Brando.Villain.Parser
 
       def blocks(data, opts), do: Brando.Villain.Parser.blocks(data, opts)
       defoverridable blocks: 2
@@ -246,6 +251,14 @@ defmodule Brando.Villain.Parser do
       defoverridable fragment: 2
     end
   end
+
+  @doc "Removes the default callback marker when a site defines its own module renderer."
+  def __on_definition__(env, :def, :module, _, _, _), do: Module.delete_attribute(env.module, :brando_default_module)
+  def __on_definition__(_, _, _, _, _, _), do: :ok
+
+  @doc "Whether the parser uses Brando's default `module/2` callback."
+  def default_module_callback?(__MODULE__), do: true
+  def default_module_callback?(parser), do: parser.module_info(:attributes)[:brando_default_module] == [true]
 
   use Phoenix.Component
   import Brando.HTML

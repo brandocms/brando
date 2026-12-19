@@ -9,8 +9,11 @@ defmodule Brando.Villain.RenderScope do
 
   @key {__MODULE__, :inputs}
 
+  @doc "Whether the caller is already inside a render with shared inputs."
+  def active?, do: Process.get(@key) != nil
+
   def run(fun) do
-    if Process.get(@key) do
+    if active?() do
       fun.()
     else
       Process.put(@key, %{})

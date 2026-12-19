@@ -174,7 +174,8 @@ defmodule Brando.Villain do
   def render_block(%{__struct__: block_module} = block, entry, opts) when block_module == @block_module do
     check_opts!(opts)
     annotate? = opts[:annotate_blocks] == true
-    render_scope(annotate?, fn -> do_render_block(block, entry, opts) end)
+    standalone? = not RenderScope.active?()
+    render_scope(annotate?, fn -> do_render_block(block, entry, opts, standalone?) end)
   end
 
   def render_block(%{block: block} = _entry_block, entry, opts) do
@@ -197,7 +198,7 @@ defmodule Brando.Villain do
     end
   end
 
-  defp do_render_block(block, entry, opts) do
+  defp do_render_block(block, entry, opts, standalone?) do
     opts_map = Enum.into(opts, %{})
     parser = RuntimeConfig.get(Brando.Villain)[:parser]
 
@@ -213,7 +214,7 @@ defmodule Brando.Villain do
       opts_map
       |> Map.put(:context, context)
       |> Map.put(:parser_module, parser)
-      |> put_render_sources(block)
+      |> put_render_sources(block, standalone?)
 
     RenderFailures.with_block(block, opts_map, fn ->
       parser
@@ -311,14 +312,22 @@ defmodule Brando.Villain do
 
   @doc "The module definitions renders read, with the refs and vars they render."
   @spec render_modules(map() | keyword()) :: [struct()]
-  def render_modules(opts \\ %{}) do
+  def render_modules(opts \\ %{}), do: render_modules(opts, nil)
+
+  defp render_modules(opts, module_id) do
     case opts[:modules] || Process.get(@modules_override) do
       modules when is_list(modules) ->
         modules
 
       nil ->
-        {:ok, modules} = RenderSourceQuery.list_modules(cached(%{preload: @module_preloads}))
-        modules
+        query = cached(%{preload: @module_preloads})
+
+        if module_id && query[:cache] do
+          List.wrap(RenderSourceQuery.get_module(module_id, query))
+        else
+          {:ok, modules} = RenderSourceQuery.list_modules(query)
+          modules
+        end
     end
   end
 
@@ -337,19 +346,20 @@ defmodule Brando.Villain do
   # consumes: modules for module rendering (incl. multi children), containers +
   # palettes for container blocks, fragments for fragment blocks. The
   # `{% fragment %}` liquid tag fetches its own fragment and does not use opts.
-  defp put_render_sources(opts_map, %{type: type}) when type in [:module, :module_entry] do
-    modules = render_modules(opts_map)
+  defp put_render_sources(opts_map, %{type: type} = block, standalone?) when type in [:module, :module_entry] do
+    module_id = if standalone?, do: leaf_module_id(block, opts_map.parser_module)
+    modules = render_modules(opts_map, module_id)
 
     Map.merge(opts_map, %{modules: modules, containers: [], palettes: [], fragments: []})
   end
 
-  defp put_render_sources(opts_map, %{type: :fragment}) do
+  defp put_render_sources(opts_map, %{type: :fragment}, _) do
     {:ok, fragments} = FragmentQuery.list_for_rendering(cached(%{}))
 
     Map.merge(opts_map, %{modules: [], containers: [], palettes: [], fragments: fragments})
   end
 
-  defp put_render_sources(opts_map, _block) do
+  defp put_render_sources(opts_map, _block, _) do
     modules = render_modules(opts_map)
     {:ok, containers} = RenderSourceQuery.list_containers(cached(%{preload: [:palette]}))
     {:ok, palettes} = RenderSourceQuery.list_palettes(cached(%{}))
@@ -362,6 +372,15 @@ defmodule Brando.Villain do
       fragments: fragments
     })
   end
+
+  # Nested renders share the outer library snapshot. Even skip_children: true
+  # can render footnotes, and tenant libraries resolve by origin as well as id.
+  defp leaf_module_id(%{type: :module, multi: false, module_origin: :local, module_id: id, children: []}, parser)
+       when is_integer(id) do
+    if not Brando.Tenant.enabled?() and Parser.default_module_callback?(parser), do: id
+  end
+
+  defp leaf_module_id(_block, _parser), do: nil
 
   defp add_request_to_context(ctx, %{conn: conn}) do
     request = %{
