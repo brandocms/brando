@@ -1,0 +1,1 @@
+- Previews apply unsaved edits faster on entries with deeply nested blocks.
