@@ -1,0 +1,1 @@
+- Editing entries with media and form variables takes fewer database queries.
