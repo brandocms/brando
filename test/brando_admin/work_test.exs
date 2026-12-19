@@ -5,6 +5,7 @@ defmodule BrandoAdmin.WorkTest do
   use Brando.ConnCase
 
   alias BrandoAdmin.Work
+  alias BrandoAdmin.Work.Registry
   alias Phoenix.Socket.Broadcast
 
   defmodule DoneWorker do
@@ -205,18 +206,60 @@ defmodule BrandoAdmin.WorkTest do
     assert Work.get(user_id, "slow") == nil
   end
 
-  test "news keeps work from timing out", %{user_id: user_id} do
-    # News halfway to the timeout, then watching until halfway between the
-    # first deadline and the one the news set: a quarter of the timeout on
-    # either side of each, for a slow CI runner.
-    Work.start(user_id, "slow", "Working", timeout: 600)
-    Process.sleep(300)
+  test "progress and a silent touch replace the timeout, even if the old message is in flight", %{user_id: user_id} do
+    key = {user_id, Brando.Tenant.current_prefix(), "slow"}
+    Work.start(user_id, "slow", "Working", total: 2)
+    assert_receive {:work, "slow", :running, %Work{done: 0}}
+    first = timer(key)
+
     Work.update(user_id, "slow", "Still working")
     assert_receive {:work, "slow", :running, %Work{message: "Still working"}}
-    refute_receive {:work, "slow", :failed, _}, 450
+    assert_cancelled(first)
+    updated = timer(key)
+
+    Work.advance(user_id, "slow")
+    assert_receive {:work, "slow", :running, %Work{done: 1}}
+    assert_cancelled(updated)
+    advanced = timer(key)
+
+    Work.report(user_id, "slow", :touch, %{})
+    Registry.sync()
+    assert_cancelled(advanced)
+    touched = timer(key)
+
+    send(Registry, {:timeout, advanced, key})
+    Registry.sync()
+    refute_received {:work, "slow", _, _}
+    assert timer(key) == touched
+    assert %Work{done: 1, message: "Still working"} = Work.get(user_id, "slow")
+
     Work.finish(user_id, "slow")
     assert_receive {:work, "slow", :finished, %Work{message: nil} = work}
     assert Work.fallback_message(work) == "Done"
+    assert_cancelled(touched)
+  end
+
+  test "the timeout of finished work cannot fail a new run under the same key", %{user_id: user_id} do
+    key = {user_id, Brando.Tenant.current_prefix(), "again"}
+    Work.start(user_id, "again", "First", total: 1)
+    assert_receive {:work, "again", :running, _}
+    first = timer(key)
+
+    Work.advance(user_id, "again")
+    assert_receive {:work, "again", :finished, _}
+    assert_cancelled(first)
+
+    Work.start(user_id, "again", "Second")
+    assert_receive {:work, "again", :running, _}
+    second = timer(key)
+    send(Registry, {:timeout, first, key})
+    Registry.sync()
+    refute_received {:work, "again", :failed, _}
+    assert timer(key) == second
+
+    Work.fail(user_id, "again")
+    assert_receive {:work, "again", :failed, %Work{timed_out: false}}
+    assert_cancelled(second)
   end
 
   test "ending work that is not running reports nothing", %{user_id: user_id} do
@@ -239,6 +282,23 @@ defmodule BrandoAdmin.WorkTest do
 
     assert %{"id" => "batch", "status" => "running", "percent" => 25, "done" => 1, "total" => 4, "toast" => "auto"} =
              work |> Work.to_payload() |> Jason.encode!() |> Jason.decode!()
+  end
+
+  defp timer(key) do
+    ref = :ets.lookup_element(Registry, key, 3)
+    assert is_reference(ref)
+    assert is_integer(Process.read_timer(ref))
+    ref
+  end
+
+  # Cancellation is asynchronous, even after the registry has applied the report.
+  defp assert_cancelled(ref, tries \\ 100) do
+    if tries > 0 and Process.read_timer(ref) != false do
+      Process.sleep(10)
+      assert_cancelled(ref, tries - 1)
+    else
+      refute Process.read_timer(ref)
+    end
   end
 
   describe "tracked Oban jobs" do
