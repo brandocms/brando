@@ -17,13 +17,17 @@ defmodule Brando.Worker.EnvironmentSetLive do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args} = job) do
+    if Map.has_key?(args, "reviewed_environment_id") or Map.has_key?(args, "review") do
+      Environments.run_reviewed_switch(job, fn -> perform_switch(job, true) end)
+    else
+      perform_switch(job, false)
+    end
+  end
+
+  defp perform_switch(%{args: args} = job, reviewed?) do
     environment = Registry.get_environment(target_id(job))
-    reviewed? = Map.has_key?(args, "reviewed_environment_id") or Map.has_key?(args, "review")
 
     cond do
-      reviewed? and Environments.review_committed?(job) ->
-        :ok
-
       reviewed? and not reviewed_target?(environment, args) ->
         Environments.cancel_review(job, :stale_review)
 

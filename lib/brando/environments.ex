@@ -601,20 +601,55 @@ defmodule Brando.Environments do
   @committed_job_key "committed_review_job_id"
 
   @doc """
-  Whether this exact job committed its reviewed switch before Oban could
-  acknowledge it. A second job for the same review still needs a fresh check.
+  Runs a reviewed switch under the site lock. If another attempt at the
+  same job already committed the switch, finishes its post-commit work.
   """
-  def review_committed?(%Oban.Job{id: nil}), do: false
+  def run_reviewed_switch(%Oban.Job{args: %{"site_id" => id}} = job, run) when is_integer(id) do
+    # Lifeline may start another attempt while the first is still archiving.
+    # Hold the lock from the marker read through any cancellation. set_live/2
+    # takes the same session lock reentrantly.
+    with_site_lock(%{id: id}, fn ->
+      meta = job.id && Repo.one(from(j in Oban.Job, where: j.id == ^job.id, select: j.meta), @public_opts)
 
-  def review_committed?(%Oban.Job{id: id}) do
-    meta = Repo.one(from(j in Oban.Job, where: j.id == ^id, select: j.meta), @public_opts)
-    meta[@committed_job_key] == id
+      if meta && meta[@committed_job_key] == job.id do
+        recover_review(id, EnvironmentSetLive.target_id(job), meta["review_operation_id"])
+      else
+        run.()
+      end
+    end)
   end
 
-  defp mark_review_committed(id) do
-    marker = %{@committed_job_key => id}
+  def run_reviewed_switch(_job, _run), do: {:cancel, :stale_review}
 
-    from(j in Oban.Job, where: j.id == ^id, update: [set: [meta: fragment("? || ?::jsonb", j.meta, ^marker)]])
+  # The switch committed but the worker may have died before refreshing
+  # the hosts or resuming copied deliveries. Even a still-live target can
+  # now hold another copy whose deliveries must stay paused.
+  defp recover_review(site_id, target_id, operation_id) do
+    Cache.invalidate()
+
+    with %Site{} = site <- Registry.get_site(site_id),
+         %Environment{} = live <- Enum.find(site.environments, &(&1.live and &1.id == target_id)),
+         ^operation_id <- last_delivery_operation(site_id, target_id) do
+      after_going_live(site, live, [])
+    end
+
+    announce(site_id)
+    :ok
+  end
+
+  defp last_delivery_operation(site_id, target_id) do
+    from(log in OperationLog,
+      where: log.site_id == ^site_id and is_nil(log.cancelled_reason),
+      where: log.operation == :set_live or (log.operation == :copy and log.target_environment_id == ^target_id),
+      order_by: [desc: log.id],
+      select: log.id,
+      limit: 1
+    )
+    |> Repo.one(@public_opts)
+  end
+
+  defp merge_job_meta(id, meta) do
+    from(j in Oban.Job, where: j.id == ^id, update: [set: [meta: fragment("? || ?::jsonb", j.meta, ^meta)]])
     |> Repo.update_all([], @public_opts)
   end
 
@@ -674,10 +709,10 @@ defmodule Brando.Environments do
         %Environment{} = target -> {nil, target}
       end
 
-    log_operation!(target.site_id, operation, %{
+    log_cancellation(target.site_id, operation, %{
       source_environment_id: source && source.id,
       target_environment_id: target.id,
-      creator_id: existing_user_id(job.args["creator_id"]),
+      creator_id: job.args["creator_id"],
       note: job.args["note"],
       cancelled_reason: reason
     })
@@ -692,16 +727,34 @@ defmodule Brando.Environments do
     # after; until then it would still show as pending. A job run outside a
     # queue (`perform_job/2`) has no row.
     if job.id do
-      meta =
-        (job.meta || %{})
-        |> Map.put(@cancel_reason_key, to_string(reason))
-        |> Map.put(@cancel_attempt_key, job.attempt)
-
-      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: [meta: meta]], @public_opts)
+      merge_job_meta(job.id, %{@cancel_reason_key => to_string(reason), @cancel_attempt_key => job.attempt})
     end
 
     announce(target.site_id)
     {:cancel, reason}
+  end
+
+  # The same row that blocked the switch can block the log's foreign key
+  # check. Reserve each optional reference we can keep until the insert.
+  defp log_cancellation(site_id, :set_live, %{cancelled_reason: :review_busy} = attrs) do
+    {:ok, _} =
+      Repo.transaction(fn ->
+        log_operation!(site_id, :set_live, %{
+          attrs
+          | target_environment_id: available_reference(Environment, attrs.target_environment_id),
+            creator_id: available_reference(User, attrs.creator_id)
+        })
+      end)
+  end
+
+  defp log_cancellation(site_id, operation, attrs) do
+    log_operation!(site_id, operation, %{attrs | creator_id: existing_user_id(attrs.creator_id)})
+  end
+
+  defp available_reference(_schema, nil), do: nil
+
+  defp available_reference(schema, id) do
+    Repo.one(from(row in schema, where: row.id == ^id, select: row.id, lock: "FOR KEY SHARE SKIP LOCKED"), @public_opts)
   end
 
   # A deleted account's id would break the log's reference to it
@@ -736,13 +789,17 @@ defmodule Brando.Environments do
          {:ok, archive_prefix} <- archive_live_environment(site, environment.id),
          {:ok, live_environment} <-
            switch_with_archive(site, environment, archive_prefix, opts) do
-      # Committed: webhooks paused because this environment was a copy now
-      # call their endpoints. Those paused for another reason stay paused.
-      Brando.Webhooks.after_going_live(Tenant.prefix(site, live_environment), opts[:creator] || :system)
-      Brando.Notifications.Routing.after_going_live(Tenant.prefix(site, live_environment), opts[:creator] || :system)
-      prune_archives_under_lock(site, opts[:keep_archives] || @default_archive_keep)
+      after_going_live(site, live_environment, opts)
       {:ok, live_environment}
     end
+  end
+
+  # Only deliveries paused by a copy resume, so recovery can repeat this.
+  defp after_going_live(site, live_environment, opts) do
+    prefix = Tenant.prefix(site, live_environment)
+    Brando.Webhooks.after_going_live(prefix, opts[:creator] || :system)
+    Brando.Notifications.Routing.after_going_live(prefix, opts[:creator] || :system)
+    prune_archives_under_lock(site, opts[:keep_archives] || @default_archive_keep)
   end
 
   # Still inside with_site_lock. Only an explicit rollback tells us the
@@ -799,14 +856,19 @@ defmodule Brando.Environments do
     |> Repo.update(@public_opts)
     |> case do
       {:ok, live_environment} ->
-        log_operation!(live_environment.site_id, :set_live,
-          target_environment_id: live_environment.id,
-          creator_id: creator_id(opts),
-          archive_schema: archive_prefix,
-          note: opts[:note]
-        )
+        log =
+          log_operation!(live_environment.site_id, :set_live,
+            target_environment_id: live_environment.id,
+            creator_id: creator_id(opts),
+            archive_schema: archive_prefix,
+            note: opts[:note]
+          )
 
-        if opts[:review] && opts[:review_job_id], do: mark_review_committed(opts[:review_job_id])
+        if opts[:review] && opts[:review_job_id] do
+          id = opts[:review_job_id]
+          merge_job_meta(id, %{@committed_job_key => id, "review_operation_id" => log.id})
+        end
+
         live_environment
 
       {:error, changeset} ->

@@ -1891,6 +1891,14 @@ links, metadata and assets. Only that page runs the templates. It needs a
 frontend and assets. The review flags different frontend modules, effective
 asset sets or Vite manifests.
 
+**Rolling upgrades.** Before confirming a switch from a review, drain the
+old workers on the `environment_operations` queue and the old admin nodes
+and sessions that read the operation log. Older workers cannot run a
+reviewed job. Older readers raise an error when they load a cancellation
+with `stale_review` or `review_busy`, even after the job has been pruned.
+Ordinary **Set live** and scheduled switches remain available during the
+rollout.
+
 ### What the reviewed switch checks
 
 Confirm **Set live** in the review to queue that comparison. Brando checks
@@ -1918,11 +1926,16 @@ writes to the compared entry tables, shared content, identifiers and activity
 log. Visitors can still read pages. A conflicting writer makes the job retry
 within its three attempts. Each attempt checks access and the comparison
 again. If the comparison changed or the last attempt was blocked, the job
-is cancelled. The operation log shows which happened. Review the changes
-again before retrying. A rolled-back switch discards its unused archive
-copy before releasing the site lock. A successful switch keeps the usual
-archive and rollback options. The ordinary **Set live** and scheduled
-switches remain available independently.
+is cancelled. The operation log shows which happened. A busy cancellation
+can omit the environment or the reviewer if a writer locks that row.
+Review the changes again before retrying.
+
+A rolled-back switch discards its unused archive copy before releasing the
+site lock. A successful switch keeps the usual archive and rollback options.
+If the worker stops after the switch commits, another attempt refreshes the
+host registry without switching again. It resumes webhooks and notification
+routes paused by the copy only if the same environment is still live and
+no later switch or copy has replaced it.
 
 ## Switch live, rollback, and delete
 

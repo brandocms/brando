@@ -8,10 +8,12 @@ defmodule Brando.Environments.ReviewSwitchTest do
   alias Brando.Environments
   alias Brando.Environments.Schema
   alias Brando.Impact.Environments, as: Impact
+  alias Brando.Notifications.Route
   alias Brando.Tenant
   alias Brando.Tenant.Registry
   alias Brando.Test.Committed
   alias Brando.Test.Committed.Repo
+  alias Brando.Webhooks.Webhook
   alias Brando.Worker.EnvironmentSetLive
 
   @moduletag :tmp_dir
@@ -182,6 +184,114 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert Environments.list_archives(site) == []
   end
 
+  for locked <- [:target, :creator] do
+    @tag locked: locked
+    test "a busy last attempt keeps its history while the #{locked} is locked for update",
+         %{site: site, staging: staging, user: user, job: job, locked: locked} do
+      job = %{queued(job) | attempt: 3, max_attempts: 3}
+      {table, id} = if locked == :target, do: {"environments", staging.id}, else: {"users", user.id}
+
+      Repo.transaction(fn ->
+        Repo.query!("SELECT id FROM public.#{table} WHERE id = $1 FOR UPDATE", [id])
+        attempt = Task.async(fn -> EnvironmentSetLive.perform(job) end)
+        assert {:cancel, :review_busy} = Task.await(attempt, 5_000)
+
+        assert [%{cancelled_reason: :review_busy} = log] = Environments.list_operation_logs(site)
+        assert log.target_environment_id == if(locked == :target, do: nil, else: staging.id)
+        assert log.creator_id == if(locked == :creator, do: nil, else: user.id)
+        assert Repo.reload!(job).meta["cancelled_because"] == "review_busy"
+      end)
+    end
+  end
+
+  @tag :capture_log
+  test "a retry after commit refreshes host routing and resumes only deliveries paused by the copy",
+       %{site: site, live: live, staging: staging, job: job, prefix: prefix} do
+    job = queued(job)
+    hook = %Webhook{name: "Deploy", url: "https://deploy.test", secret_ciphertext: "test", active: false}
+    hook = Repo.insert!(%{hook | paused_reason: :environment_copy}, prefix: prefix)
+    route = %Route{name: "Updates", kind: :email, active: false}
+    copied = Repo.insert!(%{route | paused_reason: :environment_copy}, prefix: prefix)
+    manual = Repo.insert!(%{route | paused_reason: :manual}, prefix: prefix)
+    Tenant.Cache.warm()
+
+    switch = pause_switch(job, :commit)
+    Task.shutdown(switch, :brutal_kill)
+    assert Registry.get_environment(staging.id).live
+    assert Tenant.Cache.get_live_env(site.key).id == live.id
+    refute Repo.reload!(hook).active
+    refute Repo.reload!(copied).active
+
+    :ok = Phoenix.PubSub.subscribe(Brando.pubsub(), Environments.topic(site.id))
+    assert :ok = EnvironmentSetLive.perform(job)
+    assert {_, %{id: target}} = Tenant.Cache.get_env_by_domain(live.domain)
+    assert target == staging.id
+    assert Repo.reload!(hook).active
+    assert Repo.reload!(copied).active
+    refute Repo.reload!(manual).active
+    assert_receive {:environments_updated, _}
+    assert [%{operation: :set_live, cancelled_reason: nil}] = Environments.list_operation_logs(site)
+
+    assert {:ok, _} = Environments.set_live(live)
+    replaced = Repo.insert!(%{route | paused_reason: :environment_copy}, prefix: prefix)
+    assert :ok = EnvironmentSetLive.perform(job)
+    refute Repo.reload!(replaced).active
+    assert Tenant.Cache.get_live_env(site.key).id == live.id
+  end
+
+  test "a retry leaves a newer copy into the live target paused", %{
+    site: site,
+    staging: staging,
+    job: job,
+    prefix: prefix
+  } do
+    job = queued(job)
+    assert :ok = EnvironmentSetLive.perform(job)
+    Repo.insert!(%Environments.OperationLog{site_id: site.id, operation: :copy, target_environment_id: staging.id})
+
+    route =
+      Repo.insert!(%Route{name: "New copy", kind: :email, active: false, paused_reason: :environment_copy},
+        prefix: prefix
+      )
+
+    assert :ok = EnvironmentSetLive.perform(job)
+    refute Repo.reload!(route).active
+  end
+
+  test "an overlapping attempt acknowledges the commit made while it waited for the site lock",
+       %{job: job, site: site} do
+    job = queued(job)
+
+    retry =
+      during_switch(job, fn ->
+        retry = Task.async(fn -> EnvironmentSetLive.perform(job) end)
+        wait_for_site_lock(500)
+        retry
+      end)
+
+    assert :ok = Task.await(retry, 10_000)
+    assert Repo.reload!(job).meta["committed_review_job_id"] == job.id
+    assert [%{operation: :set_live, cancelled_reason: nil}] = Environments.list_operation_logs(site)
+    assert [_] = Environments.list_archives(site)
+  end
+
+  defp queued(job), do: job.args |> EnvironmentSetLive.new() |> Repo.insert!() |> Repo.reload!()
+
+  defp wait_for_site_lock(0), do: flunk("the second attempt never waited for the site lock")
+
+  defp wait_for_site_lock(tries) do
+    waiting =
+      Repo.query!("""
+      SELECT pid FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event = 'advisory'
+      """)
+
+    if waiting.rows == [] do
+      Process.sleep(10)
+      wait_for_site_lock(tries - 1)
+    end
+  end
+
   test "a recovered job acknowledges only its own committed switch",
        %{site: site, staging: staging, user: user, job: job} do
     [first, second] =
@@ -205,7 +315,7 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
   test "the job marker and the live switch commit together",
        %{site: site, live: live, job: job} do
-    queued = job.args |> EnvironmentSetLive.new() |> Repo.insert!() |> Repo.reload!()
+    queued = queued(job)
     Repo.query!("ALTER TABLE public.oban_jobs ADD CONSTRAINT keep_meta CHECK (meta = '{}'::jsonb) NOT VALID")
 
     assert_raise Postgrex.Error, fn -> EnvironmentSetLive.perform(queued) end
@@ -288,6 +398,17 @@ defmodule Brando.Environments.ReviewSwitchTest do
   end
 
   defp during_switch(job, check) do
+    switch = pause_switch(job, :update)
+
+    try do
+      check.()
+    after
+      send(switch.pid, :resume)
+      assert :ok = Task.await(switch, 10_000)
+    end
+  end
+
+  defp pause_switch(job, point) do
     id = make_ref()
     event = Repo.config()[:telemetry_prefix] ++ [:query]
     :ok = :telemetry.attach(id, event, &__MODULE__.pause/4, self())
@@ -295,22 +416,21 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
     switch =
       Task.async(fn ->
-        Process.put(:pause_switch, true)
+        Process.put(:pause_switch, point)
         EnvironmentSetLive.perform(job)
       end)
 
-    assert_receive {:switching, pid}, 10_000
-
-    try do
-      check.()
-    after
-      send(pid, :resume)
-      assert :ok = Task.await(switch, 10_000)
-    end
+    assert_receive {:switching, _pid}, 10_000
+    switch
   end
 
-  def pause(_, _, %{source: "environments", query: "UPDATE " <> _}, parent) do
-    if Process.delete(:pause_switch) do
+  def pause(_, _, %{source: "environments", query: "UPDATE " <> _}, parent), do: pause_at(:update, parent)
+  def pause(_, _, %{query: "commit"}, parent), do: pause_at(:commit, parent)
+  def pause(_, _, _, _), do: :ok
+
+  defp pause_at(point, parent) do
+    if Process.get(:pause_switch) == point do
+      Process.delete(:pause_switch)
       send(parent, {:switching, self()})
 
       receive do
@@ -320,8 +440,6 @@ defmodule Brando.Environments.ReviewSwitchTest do
       end
     end
   end
-
-  def pause(_, _, _, _), do: :ok
 
   defp refused(fun) do
     error =
