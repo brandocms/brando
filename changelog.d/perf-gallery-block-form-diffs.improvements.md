@@ -1,0 +1,1 @@
+- Large gallery blocks open faster and respond more quickly when you edit a caption or alt text.

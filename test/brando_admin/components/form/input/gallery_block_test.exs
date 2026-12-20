@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
   alias BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object
   alias Ecto.Changeset
   alias Phoenix.Component
+  alias Phoenix.LiveView.Diff
 
   setup do
     user = Factory.insert(:random_user)
@@ -65,7 +66,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
         |> Changeset.change()
         |> to_form(as: "data")
 
-      {:ok, socket} = GalleryBlock.mount(%Phoenix.LiveView.Socket{})
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: %Phoenix.LiveComponent.CID{cid: 1}}}
+      {:ok, socket} = GalleryBlock.mount(socket)
       update_gallery_block(socket, ref_form, block_form)
     end
 
@@ -85,8 +87,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
                {{:video, id}, "Video caption"}
              ]
 
-      assert socket.assigns.override_data[{:image, id, nil}].current_title == "Image caption"
-      assert socket.assigns.override_data[{:video, id, nil}].current_title == "Video caption"
+      assert socket.assigns.overrides[{:image, id, nil}].title == "Image caption"
+      assert socket.assigns.overrides[{:video, id, nil}].title == "Video caption"
     end
 
     test "gives an override stored without a type the type of its media", ctx do
@@ -106,21 +108,17 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       ~H"""
       <.inputs_for :let={block_data} field={@block[:data]}>
         <.inputs_for :let={gallery_form} field={@ref_form[:gallery]}>
-          <.inputs_for :let={gallery_object_form} field={gallery_form[:gallery_objects]} skip_hidden>
-            <Object.render
-              gallery_object_form={gallery_object_form}
-              gallery_objects={@gallery_objects}
-              placements={@placements}
-              display={@display}
-              text_editor={assigns[:text_editor]}
-              myself={@myself}
-              uid={@uid}
-              gallery_form={gallery_form}
-              override_data={@override_data}
-              block_data={block_data}
-              form_id={@form_id}
-            />
-          </.inputs_for>
+          <Object.rows
+            gallery_form={gallery_form}
+            block_data={block_data}
+            gallery_objects={@gallery_objects}
+            placements={@placements}
+            overrides={@overrides}
+            display={@display}
+            text_editor={@text_editor}
+            myself={@myself}
+            uid={@uid}
+          />
         </.inputs_for>
       </.inputs_for>
       """
@@ -129,11 +127,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
     test "renders one override form per object with its own caption", ctx do
       socket = update_gallery_block(ctx.gallery, ctx.overrides)
 
-      html =
-        render_component(
-          &render_objects/1,
-          Map.put(socket.assigns, :myself, %Phoenix.LiveComponent.CID{cid: 1})
-        )
+      html = render_component(&render_objects/1, socket.assigns)
 
       [image_object, video_object] = ctx.gallery.gallery_objects
       assert html =~ ~s(id="gallery-object-galleryref-#{image_object.id}")
@@ -144,11 +138,23 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert length(Regex.scan(~r/name="[^"]*\[object_type\]"[^>]*value="video"/, html)) == 1
     end
 
+    test "a missing media record leaves a placeholder without taking the next object's override", ctx do
+      [image, video] = ctx.gallery.gallery_objects
+      gallery = %{ctx.gallery | gallery_objects: [%{image | image_id: nil, image: nil}, video]}
+      socket = update_gallery_block(gallery, ctx.overrides)
+      doc = render_component(&render_objects/1, socket.assigns) |> Floki.parse_fragment!()
+      [empty, video] = Floki.find(doc, ".gallery-object")
+
+      assert [_] = Floki.find(empty, ".gallery-tile-placeholder")
+      assert Floki.find(empty, "input[name*='[gallery_object_overrides]']") == []
+      assert Floki.attribute(video, "input[name$='[object_type]']", "value") == ["video"]
+      assert Floki.attribute(video, "input[name$='[title]']", "value") == ["Video caption"]
+    end
+
     test "list display renders joined rows, grid renders the contact sheet", ctx do
       socket = update_gallery_block(ctx.gallery, ctx.overrides)
-      assigns = Map.put(socket.assigns, :myself, %Phoenix.LiveComponent.CID{cid: 1})
 
-      list_html = render_component(&render_objects/1, Map.put(assigns, :display, :list))
+      list_html = render_component(&render_objects/1, Map.put(socket.assigns, :display, :list))
 
       assert list_html =~ ~s(class="gallery-block-list-title">Image caption<)
       assert list_html =~ ~s(class="gallery-block-list-title">Video caption<)
@@ -157,7 +163,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       refute list_html =~ "media-type-badge"
       assert length(Regex.scan(~r/class="gallery-object-actions"/, list_html)) == 2
 
-      grid_html = render_component(&render_objects/1, Map.put(assigns, :display, :grid))
+      grid_html = render_component(&render_objects/1, Map.put(socket.assigns, :display, :grid))
 
       refute grid_html =~ "<figcaption"
       refute grid_html =~ "media-type-badge"
@@ -174,7 +180,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       video_override = struct(override(ctx.shared_id, :video, "Video caption"), playback)
       socket = update_gallery_block(ctx.gallery, [hd(ctx.overrides), video_override])
 
-      render_component(&render_objects/1, Map.put(socket.assigns, :myself, %Phoenix.LiveComponent.CID{cid: 1}))
+      render_component(&render_objects/1, socket.assigns)
     end
 
     # What the video override's form posts: each checked choice and the marker
@@ -274,7 +280,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       assigns =
         socket.assigns
-        |> Map.put(:myself, %Phoenix.LiveComponent.CID{cid: 1})
         |> Map.put(:display, :grid)
         |> Map.put(:text_editor, %{type: :image, id: id, placement: nil, kind: :alt})
 
@@ -289,6 +294,57 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert html =~ "Image caption"
       assert length(Floki.find(doc, "button.delete-x")) == 2
       assert [_] = Floki.find(doc, "button.edit-image-btn")
+    end
+
+    test "opening the alt editor skips the other tile and its hidden fields", ctx do
+      socket = block_socket_for(ctx)
+
+      {full, prints, components} =
+        Diff.render(socket, render_objects(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
+
+      socket = %{socket | assigns: %{socket.assigns | __changed__: %{}}}
+      params = %{"type" => "image", "id" => to_string(ctx.shared_id), "kind" => "alt"}
+      {:noreply, socket} = GalleryBlock.handle_event("open_text_editor", params, socket)
+      {patch, _, _} = Diff.render(socket, render_objects(socket.assigns), prints, components)
+      full = Jason.encode!(full)
+      patch = Jason.encode!(patch)
+
+      assert patch =~ "gallery-tile-galleryref-0-alt-editor"
+
+      for marker <- ["gallery-tile-galleryref-1", "Video caption", "[gallery_objects][1][creator_id]"] do
+        assert full =~ marker
+        refute patch =~ marker
+      end
+    end
+
+    test "a hidden creator can clear without redrawing the unchanged preview", ctx do
+      [image, video] = ctx.gallery.gallery_objects
+      gallery = %{ctx.gallery | gallery_objects: [%{image | creator_id: ctx.user.id}, video]}
+
+      socket = update_gallery_block(gallery, ctx.overrides)
+
+      {full, prints, components} =
+        Diff.render(socket, render_objects(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
+
+      socket = %{socket | assigns: %{socket.assigns | __changed__: %{}}}
+      gallery = %{gallery | gallery_objects: [%{image | creator_id: nil}, video]}
+      ref = %{socket.assigns.ref_form.data | gallery: gallery}
+      socket = update_gallery_block(socket, to_form(Changeset.change(ref), as: "ref"), socket.assigns.block)
+      {patch, _, _} = Diff.render(socket, render_objects(socket.assigns), prints, components)
+
+      before = Phoenix.LiveViewTest.Diff.merge_diff(%{}, full)
+      after_patch = Phoenix.LiveViewTest.Diff.merge_diff(before, patch)
+      assert creator_id(before) == to_string(ctx.user.id)
+      assert creator_id(after_patch) == ""
+      refute Jason.encode!(patch) =~ "gallery-tile-galleryref-0"
+    end
+
+    defp creator_id(diff) do
+      diff
+      |> Diff.to_iodata()
+      |> IO.iodata_to_binary()
+      |> Brando.LiveCase.form_params(".gallery-object")
+      |> get_in(["ref", "gallery", "gallery_objects", "0", "creator_id"])
     end
 
     test "saving a caption writes the override the settings dialog edits", ctx do
@@ -383,8 +439,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       assert captions(socket) == [{0, "Shared"}, {1, "Shared"}]
       id = to_string(ctx.repeated_image.id)
-      assert socket.assigns.override_data[{:image, id, 0}].current_title == "Shared"
-      assert socket.assigns.override_data[{:image, id, 1}].current_title == "Shared"
+      assert socket.assigns.overrides[{:image, id, 0}].title == "Shared"
+      assert socket.assigns.overrides[{:image, id, 1}].title == "Shared"
     end
 
     # The edit session names each override by its uid, so two editors'
@@ -447,17 +503,45 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       assert Enum.sort(captions(socket)) == [{0, "First"}, {1, "Second"}]
 
-      html =
-        render_component(
-          &render_objects/1,
-          socket.assigns |> Map.put(:myself, %Phoenix.LiveComponent.CID{cid: 1}) |> Map.put(:display, :list)
-        )
+      html = render_component(&render_objects/1, Map.put(socket.assigns, :display, :list))
 
       assert html |> Floki.parse_fragment!() |> Floki.find(".gallery-block-list-title") |> Enum.map(&Floki.text/1) ==
                ["First", "Second"]
 
       # One override form per object, each with its own placement
       assert Regex.scan(~r/name="[^"]*\[placement\]"[^>]*value="(\d)"/, html, capture: :all_but_first) == [["0"], ["1"]]
+    end
+
+    test "each placement posts just its stored override, with the persistent id of its inputs", ctx do
+      overrides = [placed(ctx.repeated_image, 1, "Second"), placed(ctx.repeated_image, 0, "First")]
+      socket = update_gallery_block(ctx.repeated, overrides)
+
+      # The first stored override kept its persistent id after a deletion.
+      # The new one needs its own id even though its index is now 1.
+      [second, first] = socket.assigns.initialized_overrides
+      rows = [Changeset.cast(second, %{"_persistent_id" => "1"}, []), Changeset.change(first)]
+      data = Changeset.put_embed(Changeset.change(%GalleryBlockData.Data{}), :gallery_object_overrides, rows)
+
+      block =
+        %GalleryBlockData{}
+        |> Changeset.change()
+        |> Changeset.put_embed(:data, data)
+        |> to_form(as: "data")
+
+      assigns = %{socket.assigns | block: block}
+      doc = render_component(&render_objects/1, assigns) |> Floki.parse_fragment!()
+      [first, second] = Floki.find(doc, ".gallery-object")
+
+      for {object, index, persistent_id, title} <- [{first, 1, "2", "First"}, {second, 0, "1", "Second"}] do
+        prefix = "data[data][gallery_object_overrides][#{index}]"
+        [hidden] = Floki.find(object, "input[name*='[gallery_object_overrides]'][name$='[_persistent_id]']")
+        assert Floki.attribute(hidden, "name") == ["#{prefix}[_persistent_id]"]
+        assert Floki.attribute(hidden, "value") == [persistent_id]
+        assert Floki.attribute(object, "input[name='#{prefix}[title]']", "value") == [title]
+
+        assert Floki.attribute(object, "input[name='#{prefix}[object_id]']", "id") ==
+                 ["data_data_0_gallery_object_overrides_#{persistent_id}_object_id"]
+      end
     end
 
     # Another editor reorders the repeats while this one has a caption open: the

@@ -77,7 +77,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
       {:ok,
        socket
        |> assign(:gallery_objects, gallery_objects)
-       |> assign(:indexed_objects, Enum.with_index(gallery_objects))
        |> assign(:has_objects?, !Enum.empty?(gallery_objects))}
     else
       # The image isn't in our local list yet — processing finished before the
@@ -114,7 +113,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     |> Block.commit_ref_data([ref_data: new_block_data] ++ [gallery_action])
     |> assign(:gallery_objects, updated_gallery_objects)
     |> assign(:placements, placement_keys(updated_gallery_objects))
-    |> assign(:indexed_objects, Enum.with_index(updated_gallery_objects))
     |> assign(:has_objects?, !Enum.empty?(updated_gallery_objects))
     |> then(&{:ok, &1})
   end
@@ -152,7 +150,13 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     initialized_overrides = initialize_gallery_overrides(gallery_objects, placements, block_data_cs)
 
     updated_block = update_block_with_overrides(assigns.block, initialized_overrides)
-    updated_block_data_cs = Block.get_block_data_changeset(updated_block)
+
+    overrides =
+      updated_block
+      |> Block.get_block_data_changeset()
+      |> Changeset.get_field(:gallery_object_overrides, [])
+      |> GalleryObjectOverride.index()
+
     gallery_config_target = gallery && Map.get(gallery, :config_target)
 
     uid = assigns.ref_form[:uid].value
@@ -167,11 +171,10 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
      |> assign(:gallery_objects, gallery_objects)
      |> assign(:placements, placements)
      |> assign(:text_editor, follow_text_editor(socket.assigns[:text_editor], gallery_objects, placements))
-     |> assign(:indexed_objects, Enum.with_index(gallery_objects))
      |> assign(:upload_formats, upload_formats)
      |> assign(:display, Changeset.get_field(block_data_cs, :display))
      |> assign(:view, socket.assigns[:view] || initial_view(Changeset.get_field(block_data_cs, :display)))
-     |> assign(:sheet_counts, sheet_counts(gallery_objects, placements, updated_block_data_cs))
+     |> assign(:sheet_counts, sheet_counts(gallery_objects, placements, overrides))
      |> assign(:selected_ids, selected_ids)
      |> assign(:has_objects?, !Enum.empty?(gallery_objects))
      |> assign(:block, updated_block)
@@ -187,7 +190,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
          compatible_gallery_target(gallery_config_target, :video)
      )
      |> assign(:allowed_types, Changeset.get_field(block_data_cs, :allowed_types) || [:image, :video])
-     |> assign(:override_data, precompute_override_data(gallery_objects, placements, updated_block_data_cs))}
+     |> assign(:overrides, overrides)}
   end
 
   defp put_processed_image(obj, image) do
@@ -338,25 +341,17 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
                   data-sortable-selector=".gallery-object"
                   data-sortable-dispatch-event="true"
                 >
-                  <.inputs_for
-                    :let={gallery_object_form}
-                    field={gallery_form[:gallery_objects]}
-                    skip_hidden
-                  >
-                    <Object.render
-                      gallery_object_form={gallery_object_form}
-                      gallery_objects={@gallery_objects}
-                      placements={@placements}
-                      display={@view}
-                      text_editor={@text_editor}
-                      myself={@myself}
-                      uid={@uid}
-                      gallery_form={gallery_form}
-                      override_data={@override_data}
-                      block_data={block_data}
-                      form_id={@form_id}
-                    />
-                  </.inputs_for>
+                  <Object.rows
+                    gallery_form={gallery_form}
+                    block_data={block_data}
+                    gallery_objects={@gallery_objects}
+                    placements={@placements}
+                    overrides={@overrides}
+                    display={@view}
+                    text_editor={@text_editor}
+                    myself={@myself}
+                    uid={@uid}
+                  />
                 </div>
                 <input type="hidden" name={"#{gallery_form.name}[drop_gallery_object_ids][]"} />
               </.inputs_for>
@@ -451,7 +446,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     placement = GalleryObjectOverride.to_placement(params["placement"])
     key = {type, id, placement}
 
-    if Map.has_key?(socket.assigns.override_data, key) and not (type == :video and kind == :alt) do
+    if Map.has_key?(socket.assigns.overrides, key) and not (type == :video and kind == :alt) do
       object = placed_object_id(socket.assigns.gallery_objects, socket.assigns.placements, key)
       {:noreply, assign(socket, :text_editor, %{type: type, id: id, placement: placement, kind: kind, object: object})}
     else
@@ -472,7 +467,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     field = override_text_field(type, kind)
     key = save_key(socket.assigns.text_editor, type, id, kind, params["placement"])
 
-    if field && Map.has_key?(socket.assigns.override_data, key) do
+    if field && Map.has_key?(socket.assigns.overrides, key) do
       text = override_text(kind, value)
 
       socket
@@ -706,12 +701,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   # Images and how many have no alt text, neither for this block nor in the
   # library. Videos have no alt text and are not counted.
-  defp sheet_counts(gallery_objects, placements, block_data_cs) do
-    overrides =
-      block_data_cs
-      |> Changeset.get_field(:gallery_object_overrides, [])
-      |> GalleryObjectOverride.index()
-
+  defp sheet_counts(gallery_objects, placements, overrides) do
     images =
       gallery_objects
       |> Enum.zip(placements)
@@ -765,6 +755,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   defp initialize_gallery_overrides(gallery_objects, placements, block_data_cs) do
     stored = Changeset.get_field(block_data_cs, :gallery_object_overrides, [])
     existing_overrides = GalleryObjectOverride.index(stored)
+    # As with a first-match search, identical stored overrides take the first position.
+    positions = stored |> Enum.with_index() |> Enum.reverse() |> Map.new()
     placed = gallery_objects |> Enum.zip(placements) |> Enum.with_index()
 
     # The object each uid names, when one object gives it (`settle/1` moves
@@ -798,7 +790,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     |> Enum.zip(kept)
     |> Enum.map_reduce(taken, fn {{obj, _index, found, override}, uid}, taken ->
       uid = uid || GalleryObjectOverride.unique_uid(obj, taken)
-      {{put_uid(override, uid), found && Enum.find_index(stored, &(&1 == found))}, MapSet.put(taken, uid)}
+      {{put_uid(override, uid), Map.get(positions, found)}, MapSet.put(taken, uid)}
     end)
     |> elem(0)
     |> in_stored_order()
@@ -1006,121 +998,4 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   defp refetch_image?(assoc_field, assoc, media_map, media_id),
     do: assoc_field == :image && Map.get(assoc, :status) != :processed && Map.has_key?(media_map, media_id)
-
-  # Keyed by `{object_type, object_id, placement}`: an image and a video may
-  # share an id, and a gallery may hold one media more than once.
-  defp precompute_override_data(gallery_objects, placements, block_data_cs) do
-    overrides =
-      block_data_cs
-      |> Changeset.get_field(:gallery_object_overrides, [])
-      |> GalleryObjectOverride.index()
-
-    # Gallery objects should already have media loaded via batch_load_media
-    gallery_objects
-    |> Enum.zip(placements)
-    |> Enum.reduce(%{}, fn
-      {obj, {object_type, object_id_str, placement} = key}, acc ->
-        {_type, _id, media_object} = gallery_object_media(obj)
-
-        override_info =
-          build_override_info(
-            object_id_str,
-            object_type,
-            media_object,
-            GalleryObjectOverride.lookup(overrides, object_type, object_id_str, placement)
-          )
-
-        Map.put(acc, key, override_info)
-
-      {_obj, nil}, acc ->
-        acc
-    end)
-  end
-
-  defp build_override_info(object_id_str, object_type, media_object, object_override) do
-    # An image's own texts are language maps; show the default language's.
-    media_object = Brando.Images.resolve_texts(media_object, nil)
-    default_title = media_object.title || ""
-    default_credits = Map.get(media_object, :credits) || ""
-    default_alt = if object_type == :image, do: media_object.alt || "", else: ""
-    defaults = {default_title, default_credits, default_alt}
-
-    {use_default_title, use_default_credits, use_default_alt, current_title, current_credits, current_alt} =
-      if object_override do
-        object_override |> override_values() |> current_texts(defaults)
-      else
-        {true, true, true, default_title, default_credits, default_alt}
-      end
-
-    base = %{
-      object_id: object_id_str,
-      object_type: object_type,
-      default_title: default_title,
-      default_credits: default_credits,
-      default_alt: default_alt,
-      use_default_title: use_default_title,
-      use_default_credits: use_default_credits,
-      use_default_alt: use_default_alt,
-      current_title: current_title,
-      current_credits: current_credits,
-      current_alt: current_alt,
-      override_exists: object_override != nil
-    }
-
-    Map.merge(base, video_defaults(object_type, media_object))
-  end
-
-  # Video playback defaults
-  defp video_defaults(object_type, media_object) do
-    if object_type == :video do
-      %{
-        default_autoplay: Map.get(media_object, :autoplay) || false,
-        default_loop: Map.get(media_object, :loop) || false,
-        default_muted: Map.get(media_object, :muted) || false,
-        default_controls: Map.get(media_object, :controls) || false,
-        default_preload: Map.get(media_object, :preload) || false,
-        quality_choices: Brando.Videos.Playback.choices(media_object),
-        quality_inherit: BrandoAdmin.Components.Form.Input.VideoQuality.inherit_label(media_object)
-      }
-    else
-      %{}
-    end
-  end
-
-  defp override_values(object_override) do
-    case object_override do
-      %Changeset{} ->
-        %{
-          use_default_title: Changeset.get_field(object_override, :use_default_title),
-          use_default_credits: Changeset.get_field(object_override, :use_default_credits),
-          use_default_alt: Changeset.get_field(object_override, :use_default_alt),
-          title: Changeset.get_field(object_override, :title),
-          credits: Changeset.get_field(object_override, :credits),
-          alt: Changeset.get_field(object_override, :alt)
-        }
-
-      _ ->
-        %{
-          use_default_title: Map.get(object_override, :use_default_title, true),
-          use_default_credits: Map.get(object_override, :use_default_credits, true),
-          use_default_alt: Map.get(object_override, :use_default_alt, true),
-          title: Map.get(object_override, :title),
-          credits: Map.get(object_override, :credits),
-          alt: Map.get(object_override, :alt)
-        }
-    end
-  end
-
-  defp current_texts(values, {default_title, default_credits, default_alt}) do
-    {
-      values.use_default_title,
-      values.use_default_credits,
-      values.use_default_alt,
-      current_text(values.use_default_title, default_title, values.title),
-      current_text(values.use_default_credits, default_credits, values.credits),
-      current_text(values.use_default_alt, default_alt, values.alt)
-    }
-  end
-
-  defp current_text(use_default, default, value), do: if(use_default, do: default, else: value || "")
 end
