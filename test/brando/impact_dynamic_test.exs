@@ -80,6 +80,9 @@ defmodule Brando.Impact.DynamicTest do
     footer = Factory.insert(:fragment, creator: user, key: "footer")
     Fixtures.attach(Fragment.Blocks, footer, [Fixtures.fragment_block(inner, user, Fragment.Blocks)])
     {:ok, footer} = Brando.Content.Blocks.render_entry(Fragment, footer.id)
+    sidebar = Factory.insert(:fragment, creator: user, key: "sidebar")
+    Fixtures.attach(Fragment.Blocks, sidebar, [Fixtures.fragment_block(inner, user, Fragment.Blocks)])
+    {:ok, sidebar} = Brando.Content.Blocks.render_entry(Fragment, sidebar.id)
     {:ok, saved} = Dynamic.load(Fragment, inner.id, user)
     [join] = saved.entry_blocks
     [ref] = join.block.refs
@@ -92,6 +95,12 @@ defmodule Brando.Impact.DynamicTest do
     assert result.proposed.html =~ "Proposed footer"
     refute result.proposed.html =~ "Shared footer text"
     assert Repo.reload!(footer).rendered_blocks == footer.rendered_blocks
+
+    # Both fragments use the edit, but this page only renders the footer.
+    Repo.update!(Ecto.Changeset.change(sidebar, title: "Changed sidebar"))
+    assert Dependencies.compare(pair, key, user, nil, :blocks).fingerprint == result.fingerprint
+    Repo.update!(Ecto.Changeset.change(footer, title: "Changed footer"))
+    refute Dependencies.compare(pair, key, user, nil, :blocks).fingerprint == result.fingerprint
 
     Repo.update!(Ecto.Changeset.change(footer, status: :draft))
     result = Dependencies.compare(pair, key, user, nil, :blocks)
@@ -207,6 +216,20 @@ defmodule Brando.Impact.DynamicTest do
         raise "failed"
       end)
     end
+
+    assert Overrides.fragment(%{id: 1}) == %{id: 1}
+  end
+
+  test "a nested render keeps its own fragment reads and restores the outer ones" do
+    overrides = %{{:fragment, 1} => :footer, {:fragment, 2} => :sidebar}
+
+    assert {:footer, [1]} =
+             Overrides.with_fragment_reads(overrides, fn ->
+               footer = Overrides.fragment(%{id: 1})
+               assert {:sidebar, [2]} = Overrides.with_fragment_reads(overrides, fn -> Overrides.fragment(%{id: 2}) end)
+               assert Overrides.fragment(%{id: 3}) == %{id: 3}
+               footer
+             end)
 
     assert Overrides.fragment(%{id: 1}) == %{id: 1}
   end

@@ -95,11 +95,11 @@ defmodule Brando.Impact.Dependencies do
          {:ok, page} <- Dynamic.load(schema, id, user) do
       photos = Photos.new(origin, user)
       fragments = fragments(page, graph, pair.proposed, user, target)
-      {before, photos} = preview(page, pair.before, fragments, photos, target)
-      {proposed, _} = preview(page, pair.proposed, fragments, photos, target)
+      {before, photos, old_reads} = preview(page, pair.before, fragments, photos, target)
+      {proposed, _, new_reads} = preview(page, pair.proposed, fragments, photos, target)
       # The layers come from the rendered page before signing photo URLs.
       # Include the loaded rows as well, including the assets they preload.
-      fingerprint = Page.fingerprint({page, fragments, before.layers, proposed.layers})
+      fingerprint = Page.fingerprint({page, old_reads, new_reads, before.layers, proposed.layers})
       %{before: before, proposed: proposed, fingerprint: fingerprint}
     else
       _ -> nil
@@ -107,12 +107,22 @@ defmodule Brando.Impact.Dependencies do
   end
 
   defp preview(page, entry, fragments, photos, target) do
-    overrides =
-      Enum.reduce(fragments, overrides(entry), fn fragment, acc ->
-        Overrides.run(acc, fn -> Map.merge(acc, overrides(fragment)) end)
+    # A declared layout can use any parent of the edited fragment. Carry
+    # nested reads into each parent's digest, but keep only the parents
+    # the selected page actually renders.
+    {overrides, digests} =
+      Enum.reduce(fragments, {overrides(entry), %{}}, fn fragment, {acc, digests} ->
+        {next, reads} = Overrides.with_fragment_reads(acc, fn -> overrides(fragment) end)
+        digest = Page.fingerprint({fragment, Map.take(digests, reads)})
+        {Map.merge(acc, next), Map.put(digests, fragment.id, digest)}
       end)
 
-    Overrides.run(overrides, fn -> Dynamic.frame(page, target, photos, [{entry.__struct__, entry.id}]) end)
+    {{frame, photos}, reads} =
+      Overrides.with_fragment_reads(overrides, fn ->
+        Dynamic.frame(page, target, photos, [{entry.__struct__, entry.id}])
+      end)
+
+    {frame, photos, Map.take(digests, reads)}
   end
 
   # Load each readable fragment once for both sides and render innermost

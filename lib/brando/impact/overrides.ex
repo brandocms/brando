@@ -24,7 +24,28 @@ defmodule Brando.Impact.Overrides do
     end
   end
 
-  def fragment(%{id: id} = fragment), do: get({:fragment, id}, fragment)
+  @doc "Return the render result and the fragment overrides it consulted."
+  def with_fragment_reads(overrides, fun) do
+    run(Map.put(overrides, :fragment_reads, []), fn ->
+      result = fun.()
+      {result, get(:fragment_reads, [])}
+    end)
+  end
+
+  def fragment(%{id: id} = fragment) do
+    case get({:fragment, id}, nil) do
+      nil ->
+        fragment
+
+      replacement ->
+        if reads = get(:fragment_reads, nil) do
+          {prefix, overrides} = Process.get(__MODULE__)
+          Process.put(__MODULE__, {prefix, %{overrides | fragment_reads: [id | reads]}})
+        end
+
+        replacement
+    end
+  end
 
   # Apply substitutions only after a query has passed its authorization,
   # filtering, pagination and cache write. Never add an entry to its result.
