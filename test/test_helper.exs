@@ -192,6 +192,9 @@ defmodule BrandoIntegrationWeb.Layouts do
       <head></head>
       <body>
         {@inner_content}
+        <footer :if={match?(%{uri: "review-footer"}, assigns[:entry])}>
+          {Brando.Pages.render_fragment("index", "footer", :en)}
+        </footer>
       </body>
     </html>
     """
@@ -302,6 +305,7 @@ defmodule BrandoIntegrationWeb.LivePreview do
 
   preview_target Brando.Pages.Page do
     name :blocks
+    depends_on([Brando.Pages.Fragment])
     label "Blocks"
     description "The page's rendered blocks"
     template {BrandoIntegrationWeb.PageHTML, "blocks"}

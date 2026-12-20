@@ -35,7 +35,11 @@ defmodule Brando.Impact.Dependencies do
         do: %{key: key, path: row.url, target: view.name}
   end
 
-  defp graph(%Fragment{id: id}), do: Sources.consumers([id])
+  defp graph(%Fragment{id: id}) do
+    {embedded, graph} = Sources.consumers([id])
+    declared = LivePreview.all_targets() |> declared_targets(Fragment) |> candidates() |> Boundary.readable_entries()
+    {embedded ++ MapSet.to_list(declared), graph}
+  end
 
   # Every layout can read these, even when the entry contains no blocks.
   # Offer candidates for inspection, without claiming their output changed.
@@ -67,9 +71,11 @@ defmodule Brando.Impact.Dependencies do
     Repo.all(from i in Identifier, where: i.schema in ^schemas and not is_nil(i.url), select: {i.schema, i.entry_id})
   end
 
+  defp declared_targets(targets, schema), do: for(t <- targets, schema in t.depends_on, uniq: true, do: t.schema)
+
   defp related(schema, id) do
     targets = LivePreview.all_targets()
-    declared = for t <- targets, schema in t.depends_on, uniq: true, do: t.schema
+    declared = declared_targets(targets, schema)
 
     references =
       for module <- Enum.uniq(Enum.map(targets, & &1.schema)) -- declared,

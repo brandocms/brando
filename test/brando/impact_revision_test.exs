@@ -5,6 +5,28 @@ defmodule Brando.Impact.RevisionTest do
   alias Brando.Pages.Page
   alias Brando.Revisions
 
+  test "visual comparison follows a revision's selected or cleared image", %{current_user: user} do
+    current = Factory.insert(:image, creator: user, path: "current.jpg")
+    old = Factory.insert(:image, creator: user, path: "old.jpg")
+    var = Factory.build(:var_text, creator: user, value: "Current")
+    page = Factory.insert(:page, creator: user, meta_image_id: current.id, vars: [var])
+    [var] = page.vars
+    previous = %{page | meta_image_id: old.id, vars: [%{var | value: "Earlier"}]}
+    {:ok, with_image} = Revisions.create_revision(previous, user, false)
+    {:ok, without_image} = Revisions.create_revision(%{page | meta_image_id: nil}, user, false)
+    request = %{scope: Resources.scope(), entry: page, blueprint: Page.__form__(:default), revisioned?: true}
+
+    {:ok, pair} = Dynamic.versions(request, "saved", to_string(with_image.revision), user)
+    assert [%{value: "Earlier"}] = pair.proposed.vars
+    visual = Dynamic.compare(pair, :listing, user, nil)
+    assert visual.before.html =~ "current.jpg"
+    assert visual.proposed.html =~ "old.jpg"
+    refute visual.proposed.html =~ "current.jpg"
+
+    {:ok, pair} = Dynamic.versions(request, "saved", to_string(without_image.revision), user)
+    refute Dynamic.compare(pair, :listing, user, nil).proposed.html =~ "current.jpg"
+  end
+
   test "comparing a scheduled revision with a working copy leaves the publication and the job alone",
        %{current_user: user} do
     {:ok, page} = Brando.Pages.create_page(Factory.params_for(:page, title: "Scheduled story", vars: []), user)

@@ -2,7 +2,7 @@ defmodule Brando.Impact.DynamicTest do
   # Not async: warms the shared navigation and globals caches.
   use Brando.LiveCase, async: false
 
-  alias Brando.Authorization.{Catalog, Scope}
+  alias Brando.Authorization.{Boundary, Catalog, Scope}
   alias Brando.FrontendEditFixtures, as: Fixtures
   alias Brando.Impact.{Dependencies, Dynamic, Overrides, Resources}
   alias Brando.Navigation.Menu
@@ -43,6 +43,34 @@ defmodule Brando.Impact.DynamicTest do
     refute result.proposed.html =~ "Shared footer text"
     assert Brando.Repo.get!(Page, page.id).rendered_blocks == page.rendered_blocks
     assert Overrides.fragment(inner) == inner
+  end
+
+  test "a layout can declare a fragment dependency without embedding a block", %{current_user: user} do
+    page = Factory.insert(:page, creator: user, uri: "review-footer")
+    {:ok, _} = Brando.Content.create_identifier(Page, page)
+    module = Fixtures.text_module(user)
+    %{fragment: footer} = Fixtures.fragment_with_block(user, module)
+    Repo.update!(Ecto.Changeset.change(footer, key: "footer"))
+    {:ok, saved} = Dynamic.load(Fragment, footer.id, user)
+    [join] = saved.entry_blocks
+    [ref] = join.block.refs
+    changed = put_in(join.block.refs, [put_in(ref.data.data.text, "Proposed footer")])
+    pair = %{before: saved, proposed: %{saved | entry_blocks: [changed]}}
+    key = {Page, page.id}
+    assert [%{key: ^key, target: :blocks}] = Dependencies.list(saved)
+    result = Dependencies.compare(pair, key, user, nil, :blocks)
+    assert result.before.html =~ "Shared footer text"
+    assert result.proposed.html =~ "Proposed footer"
+
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    reader = Factory.insert(:random_user, role: :user)
+    join_group!(Scope.standalone(user), reader, [Catalog.get(:access, :backend).key, Catalog.get(:read, Fragment).key])
+
+    Boundary.with_scope(Scope.standalone(reader), fn ->
+      assert Dependencies.list(saved) == []
+      refute Dependencies.compare(pair, key, reader, nil, :blocks)
+    end)
   end
 
   test "globals and menus reach the page through nested fragments", %{current_user: user} do

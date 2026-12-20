@@ -90,6 +90,9 @@ editor stays available.
 
 Choose **Find affected pages** and select a path. For a shared fragment,
 Brando follows references in blocks, including through other fragments.
+If a layout calls `Brando.Pages.render_fragment/3` directly, declare
+`depends_on [Brando.Pages.Fragment]` on its preview target to include
+those pages in the list.
 For a menu or a global set, any layout might read the value, so the list
 offers all readable addresses with a preview target. On **Globals**, review
 the current tab's values and return to the tab to save. Its conflict checks

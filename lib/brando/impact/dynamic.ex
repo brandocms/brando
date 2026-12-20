@@ -13,14 +13,14 @@ defmodule Brando.Impact.Dynamic do
     with :ok <- Boundary.authorize_record(user, :read, schema, id),
          %{} = entry <- Repo.get(schema, id),
          nil <- Map.get(entry, :deleted_at) do
-      preloads =
-        if schema == Brando.Navigation.Menu, do: schema.preloads_for(), else: Brando.Blueprint.preloads_for(schema)
-
-      {:ok, Repo.preload(entry, preloads)}
+      {:ok, Repo.preload(entry, preloads(schema))}
     else
       _ -> :error
     end
   end
+
+  defp preloads(Brando.Navigation.Menu), do: Brando.Navigation.Menu.preloads_for()
+  defp preloads(schema), do: Brando.Blueprint.preloads_for(schema)
 
   def working(changeset, assocs) do
     changeset |> Brando.Utils.apply_changes_recursively() |> Map.merge(assocs)
@@ -58,7 +58,7 @@ defmodule Brando.Impact.Dynamic do
          {:ok, {_, {^n, snapshot}}} <- Revisions.get_revision(schema, id, n) do
       {snapshot, _} = Brando.Color.clear_invalid(snapshot)
       params = Revisions.restore_params(snapshot, saved, user, form)
-      entry = saved |> schema.changeset(params, user) |> Brando.Utils.apply_changes_recursively()
+      entry = saved |> schema.changeset(params, user) |> Brando.Utils.apply_changes_recursively() |> reload_references()
       # As in the editor's working copy, block trees belong to the revision.
       entry =
         Enum.reduce(form.blocks, entry, fn %{name: name}, acc ->
@@ -71,6 +71,21 @@ defmodule Brando.Impact.Dynamic do
   end
 
   defp version(_, _, _, _, _, _), do: :error
+
+  # Casting a revision changes foreign keys but leaves the saved entry's
+  # loaded associations in place. Only reset references with a different
+  # key, so preloading keeps the revision's edits to owned rows.
+  defp reload_references(%schema{} = entry) do
+    stale =
+      for name <- schema.__schema__(:associations),
+          %Ecto.Association.BelongsTo{owner_key: key, related_key: related} <- [schema.__schema__(:association, name)],
+          held <- [Map.get(entry, name)],
+          Ecto.assoc_loaded?(held),
+          Map.get(held || %{}, related) != Map.get(entry, key),
+          do: name
+
+    if stale == [], do: entry, else: entry |> Ecto.reset_fields(stale) |> Repo.preload(preloads(schema))
+  end
 
   def fingerprint(nil), do: nil
 

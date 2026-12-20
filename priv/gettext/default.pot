@@ -2421,6 +2421,7 @@ msgid "Activated revision #%{revision}, as scheduled"
 msgstr ""
 
 #: lib/brando_admin/components/form/block/render.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/notifications_live.ex
@@ -12967,6 +12968,7 @@ msgstr ""
 msgid "Mentions"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview_structure.ex
 #: lib/brando_admin/live/nav.ex
 #, elixir-autogen, elixir-format
 msgid "Menu"
@@ -13841,6 +13843,7 @@ msgstr ""
 
 #: lib/brando/content/stale_blocks.ex
 #: lib/brando/forms/display.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex
@@ -26683,6 +26686,7 @@ msgstr ""
 
 #: lib/brando/content/stale_blocks.ex
 #: lib/brando/forms/display.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex

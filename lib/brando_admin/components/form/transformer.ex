@@ -103,10 +103,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       tag: tag
     )
 
-    {:ok,
-     socket
-     |> assign(:sent_dom_ids, Enum.map(ready, & &1.dom_id))
-     |> maybe_warn_about_pending(pending)}
+    # A comparison may collect a different set of rows while a save
+    # waits for the browser. Keep the IDs of the rows the save received.
+    socket = if match?({:impact, _}, tag), do: socket, else: assign(socket, :sent_dom_ids, Enum.map(ready, & &1.dom_id))
+    {:ok, maybe_warn_about_pending(socket, pending)}
   end
 
   # A save that stays on the form wrote the rows this transformer sent last,

@@ -190,7 +190,14 @@ defmodule BrandoAdmin.Components.EntryReview do
       before = payload.(pair.before)
       proposed = payload.(pair.proposed)
       {references, stamp} = References.review([before, proposed], schema)
-      sections = DraftPreview.comparisons(before, proposed, schema: schema, blueprint: blueprint, references: references)
+
+      sections =
+        DraftPreview.comparisons(before, proposed,
+          schema: schema,
+          blueprint: blueprint,
+          references: references,
+          review: true
+        )
 
       consumers = if request.lookup, do: Dependencies.list(request.entry)
       page = if request.page in (consumers || []), do: request.page

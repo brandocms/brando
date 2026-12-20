@@ -34,6 +34,19 @@ defmodule BrandoAdmin.MenuReviewTest do
     assert has_element?(view, "#menu_form-impact-content", "/after")
   end
 
+  test "Content shows an item reorder even when both keys stay the same", %{conn: conn, menu: menu, current_user: user} do
+    item = Menu.default_item(nil, user)
+    link = %{item.link | creator_id: user.id, value: "/second"}
+    Repo.insert!(%{item | menu_id: menu.id, creator_id: user.id, key: "second", link: link, sequence: 1})
+    {view, _} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
+    params = view |> render() |> form_params("#menu_form_form") |> put_in(["menu", "sort_items_ids"], ["1", "0"])
+    view |> element("#menu_form_form") |> render_change(Map.put(params, "_target", ["menu", "sort_items_ids"]))
+    view |> element("button[phx-click*='review_entry']") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#menu_form-impact-content .draft-order-item", "second")
+    assert has_element?(view, "#menu_form-impact-content [aria-label='Moved from position 2 to 1']")
+  end
+
   test "an abandoned review submit does not guard a later ordinary link save", %{menu: menu, conn: conn} do
     {view, _} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
     view |> element("button[phx-click*='review_entry']") |> render_click()
