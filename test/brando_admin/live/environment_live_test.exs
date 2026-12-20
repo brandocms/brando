@@ -552,7 +552,14 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
       html = render_async(view)
       refute html =~ "/restricted"
       assert has_element?(view, "#environment-review", "entire environment")
-      assert has_element?(view, "#environment-review .badge", "Added · 0")
+      assert has_element?(view, "#environment-review dt", "Added")
+
+      assert ["0", "0", "0", "0"] =
+               html
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#environment-review dd")
+               |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
       Brando.Repo.update!(Ecto.Changeset.change(page, title: "Change"), prefix: prefix)
       assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
       {:ok, :ok} = Groups.remove_member(scope, group.id, user.id)

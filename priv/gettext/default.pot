@@ -5738,6 +5738,11 @@ msgstr ""
 msgid "Compare revisions"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Compare revisions without changing your work. Select a revision number to load it and replace unsaved edits."
+msgstr ""
+
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen
 msgid "Compare the saved entry with this recovery copy before restoring."
@@ -12433,11 +12438,6 @@ msgstr ""
 msgid "Live, the block keeps the HTML it has now until the template or its content is fixed."
 msgstr ""
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Load a revision into the editor to inspect or reuse it. Loading replaces unsaved editor changes, but does not update the saved entry until you save or activate it."
-msgstr ""
-
 #: lib/brando_admin/live/ai/guidance_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -15722,6 +15722,11 @@ msgstr ""
 msgid "Only people who may configure the assistant can change it."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Only published pages you can read are listed. Shared layouts and menus can affect unchanged pages too."
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only site administrators and superusers can publish static builds."
@@ -17165,11 +17170,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published entries of every content type with a JSON-LD mapping, checked against what Google requires (errors) and recommends (warnings). Language: %{language}."
-msgstr ""
-
-#: lib/brando_admin/components/environment_review.ex
-#, elixir-autogen, elixir-format
-msgid "Published entries with a page address you can read. A shared layout or menu can also change pages whose entries are unchanged."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -19082,6 +19082,7 @@ msgid "Revision #%{from} → revision #%{to}"
 msgstr ""
 
 #: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{number}"
 msgstr ""
@@ -19943,8 +19944,6 @@ msgstr ""
 msgid "Search modules"
 msgstr ""
 
-#: lib/brando_admin/components/entry_review.ex
-#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Search paths"
@@ -26804,11 +26803,6 @@ msgstr ""
 #: lib/brando_admin/live/user_logout_live.ex
 #, elixir-autogen, elixir-format
 msgid "You are signed in as %{email}. Signing out ends your session in this browser; your other devices stay signed in."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "You can also store the editor's current state as an inactive revision for later previewing or scheduled publishing."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex

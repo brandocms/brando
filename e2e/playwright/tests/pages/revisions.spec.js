@@ -169,6 +169,15 @@ test('a menu editor selects a candidate page and inspects the comparison with th
   const pair = review.getByRole('button', { name: 'Side ved side' })
   await pair.press('Space')
   await expect(pair).toHaveAttribute('aria-pressed', 'true')
+  const preview = review.locator('.impact-visual')
+  const bounds = await preview.boundingBox()
+  for (const side of ['before', 'after']) {
+    const caption = await preview.locator(`[data-version="${side}"]`).boundingBox()
+    const frame = await preview.locator(`[data-side="${side}"]`).boundingBox()
+    expect(Math.abs(caption.x - frame.x)).toBeLessThan(1)
+    expect(frame.x).toBeGreaterThan(bounds.x + 1)
+    expect(frame.x + frame.width).toBeLessThan(bounds.x + bounds.width - 1)
+  }
   await review.getByRole('button', { name: 'Lagre endringer' }).press('Enter')
   await expect(review).toBeHidden()
   await expect(page.getByTestId('draft-status')).toHaveText('Ingen ulagrede endringer i dette redigeringsvinduet')
