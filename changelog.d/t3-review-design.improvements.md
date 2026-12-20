@@ -1,0 +1,1 @@
+- Review changes gives page previews more space, aligns the page picker and path search with their controls, and groups Compare with the other actions in Entry history.

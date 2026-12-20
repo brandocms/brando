@@ -134,6 +134,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     text = &(doc |> LazyHTML.query(&1) |> Enum.map(fn node -> node |> LazyHTML.text() |> String.trim() end))
 
     assert text.("#revision-line-1.active .modal-person strong") == ["Anne-Kristine Søndergaard"]
+    assert text.(~s(#revision-line-1 .revision-actions button[aria-describedby="preview-revision-1"])) == ["Compare"]
 
     assert [_] =
              Enum.to_list(

@@ -9,6 +9,7 @@ defmodule Brando.Impact.Visual do
   alias Brando.Impact.Links
   alias Brando.Impact.Manifest
   alias Brando.Impact.Photos
+  alias Brando.Impact.Resources
   alias Brando.Impact.Sources
   alias Brando.Impact.Srcset
   alias Brando.SSG.BuildPath
@@ -60,6 +61,16 @@ defmodule Brando.Impact.Visual do
       {nodes, remaining} = render(document, context, budget)
       {:ok, %{html: Tree.to_html(nodes), sources: sources, limited: remaining.limited}, remaining.photos}
     end
+  end
+
+  @doc "Prepare an in-memory preview with the same restrictions as a retained page."
+  def preview(html, url, index, photos) when byte_size(html) <= @max_html do
+    document = html |> Tree.parse_document() |> Sources.clear()
+    base = document |> Tree.find(&match?({"base", _, _}, &1)) |> List.first() |> Tree.attr("href")
+    context = {index, Links.base(index, url, base)}
+    budget = %{bytes: @budget, repeats: @budget, media: %{}, limited: false, photos: photos, build: nil}
+    {nodes, remaining} = render(document, context, budget)
+    {%{html: Tree.to_html(nodes), sources: [], limited: remaining.limited}, remaining.photos}
   end
 
   defp render(nodes, context, budget) do
@@ -216,7 +227,7 @@ defmodule Brando.Impact.Visual do
     with {_, {:file, file}} <- Links.resolve(index, base, ref),
          true <- String.downcase(Path.extname(file)) in @media do
       if left.photos && Photos.raster?(file) do
-        {url, photos} = Photos.url(left.photos, left.build, file)
+        {url, photos} = photo(index, left, file)
         {url, %{left | photos: photos}}
       else
         embed(index, file, left)
@@ -226,6 +237,9 @@ defmodule Brando.Impact.Visual do
       _ -> {@omitted, limited(left)}
     end
   end
+
+  defp photo(%{dynamic: context}, left, file), do: Resources.url(left.photos, context, file)
+  defp photo(_, left, file), do: Photos.url(left.photos, left.build, file)
 
   # Read and encode each file once. Repeated data URLs still take space
   # in srcdoc, so cap their encoded bytes separately from new files.
@@ -248,7 +262,7 @@ defmodule Brando.Impact.Visual do
   defp limited(left), do: %{left | limited: true}
 
   defp read(index, file, left) do
-    path = Manifest.checked_path!(index.root, file)
+    path = if Map.has_key?(index, :dynamic), do: Resources.path(file), else: Manifest.checked_path!(index.root, file)
     size = File.stat!(path).size
     if size <= left.bytes, do: {:ok, File.read!(path), %{left | bytes: left.bytes - size}}, else: :error
   end

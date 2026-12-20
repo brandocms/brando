@@ -4,6 +4,9 @@ const elements = 'h1,h2,h3,h4,h5,h6,p,a,img,button,label,li,blockquote,figcaptio
 const rect = node => node.getBoundingClientRect()
 const clipped = value => value === 'hidden' || value === 'clip'
 const omitted = value => value?.includes('data:,impact-omitted')
+// Dynamic photo URLs carry a comparison-local file number and a token for
+// this environment. Keep each file number, including in layered backgrounds.
+const mediaIdentity = value => value?.replace(/(\/review-image\/d-\d+)\.[\w.-]+/g, '$1')
 
 export function visible(node, box = node && rect(node)) {
   if (!node || box.width <= 0 || box.height <= 0) return false
@@ -34,7 +37,7 @@ function measure(node, width, style, name) {
     node, box, visible: isVisible, issues, name, skipped,
     key: node.id ? '#' + node.id : node.localName + ' ' + name,
     group: node.localName + '.' + node.className,
-    media: [node.currentSrc, node.getAttribute('poster'), style.backgroundImage],
+    media: [node.currentSrc, node.getAttribute('poster'), style.backgroundImage].map(mediaIdentity),
     style: appearance
   }
 }

@@ -17,7 +17,12 @@ defmodule BrandoAdmin.Components.GlobalTabs do
 
   # A tab switch patches the address. Keep every set's draft.
   def update(assigns, socket) do
-    socket = assign(socket, assigns)
+    socket =
+      socket
+      |> assign_new(:impact_scope, &Brando.Impact.Resources.scope/0)
+      |> assign(:impact_review, nil)
+      |> assign(assigns)
+
     language = socket.assigns.current_user.config.content_language
 
     if socket.assigns[:language] == language do
@@ -39,6 +44,16 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       <% else %>
         <div class="global-tabs">
           <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} />
+          <.live_component
+            :if={@impact_review}
+            module={BrandoAdmin.Components.EntryReview}
+            id="global-impact"
+            request={@impact_review}
+            form_id={nil}
+            user={@current_user}
+            form_cid={@myself}
+            origin={@impact_review.origin}
+          />
           <nav class="pill-tabs global-set-tabs" aria-label={gettext("Global sets")}>
             <button
               :for={%{set: set} <- @drafts}
@@ -111,6 +126,9 @@ defmodule BrandoAdmin.Components.GlobalTabs do
       </.inputs_for>
 
       <div :if={@editable} class="global-save-actions">
+        <button type="button" class="btn" phx-click="review_globals" phx-target={@target} disabled={@draft.conflicts != %{}}>
+          {gettext("Review changes")}
+        </button>
         <button class="btn btn--primary" disabled={@draft.conflicts != %{}}>{gettext("Save")}</button>
       </div>
     </.form>
@@ -176,6 +194,31 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   defp display(value), do: value |> Map.delete("id") |> Map.values() |> hd() |> reference()
   defp reference(""), do: gettext("Empty")
   defp reference(id), do: "##{id}"
+
+  def handle_event("close_entry_review", _, socket), do: {:noreply, assign(socket, :impact_review, nil)}
+
+  def handle_event("review_globals", _, socket) do
+    user = socket.assigns.current_user
+
+    with %{conflicts: conflicts} = draft when map_size(conflicts) == 0 <- active(socket),
+         :ok <- Brando.Authorization.Boundary.authorize(user, :update_values, draft.set) do
+      request = %{
+        id: System.unique_integer([:positive]),
+        entry: draft |> changeset(user) |> Brando.Impact.Dynamic.working(%{}),
+        blueprint: GlobalSet.__form__(:default),
+        scope: socket.assigns.impact_scope,
+        origin: socket.host_uri,
+        target: nil,
+        revision: nil,
+        revisioned?: false,
+        values_only: true
+      }
+
+      {:noreply, assign(socket, :impact_review, request)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
 
   def handle_event("focus", _, socket), do: {:noreply, socket}
   def handle_event("blur", _, socket), do: {:noreply, socket}

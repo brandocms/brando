@@ -1591,6 +1591,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp session_ops(socket), do: socket.assigns.block_ops
 
+  defp session_ops_for(socket, {:save, _}), do: session_ops_for(socket, :save)
+
   defp session_ops_for(%{assigns: %{edit_session: %Replica{session: session}}} = socket, :save) do
     case EditSession.fetch(session, socket.assigns.block_field, purpose: :save) do
       {:ok, %{state: %Ops{} = state, rev: rev}} -> {state, assign(socket, :save_rev, rev)}
@@ -4041,6 +4043,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         <div
           id={"block-field-#{@block_field}"}
           phx-hook="Brando.SortableBlocks"
+          data-root-order={:erlang.phash2(@root_order)}
           data-sortable-id="sortable-blocks"
           data-sortable-handle=".sort-handle"
           data-sortable-selector=".block"

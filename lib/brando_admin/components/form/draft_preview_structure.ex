@@ -9,7 +9,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
   # original positions are retained separately for the movement summary.
   defstruct items: []
 
-  def compare(saved, recovered) do
+  def compare(saved, recovered, review \\ nil) do
     block_fields = keys(saved["blocks"], recovered["blocks"])
 
     blocks =
@@ -27,8 +27,19 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
         content(label(field), get_in(saved, ["transformers", field]), get_in(recovered, ["transformers", field]))
       end)
 
-    blocks ++ entry ++ related
+    blocks ++ menu_order(saved["main"], recovered["main"], review) ++ entry ++ related
   end
+
+  defp menu_order(before, after_rows, Brando.Navigation.Menu) do
+    old = indexed(before["items"] || [], &menu_key/2)
+    new = indexed(after_rows["items"] || [], &menu_key/2)
+    order(gettext("Menu"), old, new, :menu)
+  end
+
+  defp menu_order(_, _, _), do: []
+
+  defp menu_key(%{"id" => id}, _) when id not in [nil, ""], do: {:id, to_string(id)}
+  defp menu_key(item, index), do: named_key(item, index)
 
   defp blocks([], [], _path), do: []
 
@@ -242,6 +253,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.Structure do
       []
     end
   end
+
+  defp move_title(item, _, _, :menu), do: item.value["key"] || item_label(item)
 
   defp move_title(item, old, reference, kind) do
     if kind == :block,

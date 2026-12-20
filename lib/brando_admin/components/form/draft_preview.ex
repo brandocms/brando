@@ -13,16 +13,17 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
       if opts == [], do: {saved, recovered}, else: References.prepare(saved, recovered, opts)
 
     labels = field_labels(opts[:schema], opts[:blueprint])
+    review = if opts[:review], do: opts[:schema]
 
     saved
-    |> Structure.compare(recovered)
+    |> Structure.compare(recovered, review)
     |> Enum.flat_map(fn
       %{kind: :order} = order ->
         [order]
 
       comparison ->
-        before = lines(comparison.before, labels)
-        after_lines = if comparison.before === comparison.after, do: before, else: lines(comparison.after, labels)
+        before = lines(comparison.before, labels, review)
+        after_lines = if comparison.before === comparison.after, do: before, else: lines(comparison.after, labels, review)
 
         if before == [] and after_lines == [],
           do: [],
@@ -30,10 +31,10 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end)
   end
 
-  defp lines(content, labels) do
-    content
-    |> rows([])
-    |> Enum.flat_map(fn row ->
+  defp lines(content, labels, review) do
+    rows = review_rows(content, review) ++ rows(content, [])
+
+    Enum.flat_map(rows, fn row ->
       field = translate_field(row.field, labels)
       key = row[:key] || field
       [%{text: field, key: {key, :label}, type: :heading} | value_lines(row.value, key)]
@@ -165,6 +166,17 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   end
 
   defp section(title, content), do: %{title: title, rows: rows(content, [])}
+
+  # An entry review also compares the page hierarchy and block visibility.
+  # Recovery copies keep their existing presentation of structural metadata.
+  defp review_rows(%{"uri" => _, "parent_id" => id}, Brando.Pages.Page), do: rows(id, [label("parent_id")])
+
+  defp review_rows(%{"type" => type, "refs" => _, "active" => active}, review)
+       when not is_nil(review) and type in ["module", "module_entry", "container"] do
+    rows(if(active, do: gettext("Yes"), else: gettext("No")), [gettext("Active")])
+  end
+
+  defp review_rows(_, _), do: []
 
   defp rows(%Structure{items: items}, path) do
     Enum.flat_map(items, fn item ->

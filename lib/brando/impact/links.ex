@@ -51,6 +51,8 @@ defmodule Brando.Impact.Links do
     end
   end
 
+  defp lookup(%{dynamic: _}, _uri, segments, _visited), do: Brando.Impact.Resources.lookup(segments)
+
   defp lookup(index, uri, segments, visited) do
     case BuildPath.relative(segments) do
       {:ok, file} ->

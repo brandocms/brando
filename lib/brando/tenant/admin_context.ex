@@ -48,7 +48,8 @@ defmodule Brando.Tenant.AdminContext do
     end
   end
 
-  defp allowed?(site, user) do
+  @doc "Whether this user can enter a pinned site under the installation's tenancy mode."
+  def allowed?(site, user) do
     case Tenant.mode() do
       :single ->
         site.key == Brando.config(:site_key) and (not Brando.Authorization.enabled?() or Access.can_access?(user, site))

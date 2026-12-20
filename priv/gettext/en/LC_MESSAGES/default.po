@@ -2423,6 +2423,7 @@ msgid "Activated revision #%{revision}, as scheduled"
 msgstr ""
 
 #: lib/brando_admin/components/form/block/render.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/asset_live.ex
 #: lib/brando_admin/live/sites/notifications_live.ex
@@ -2723,6 +2724,7 @@ msgstr ""
 msgid "Add webhook"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -2839,6 +2841,7 @@ msgstr "Administrator"
 msgid "Advanced"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -2992,6 +2995,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "All modules…"
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "All pages"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -3236,6 +3244,16 @@ msgstr ""
 msgid "An entry you cannot open"
 msgstr ""
 
+#: lib/brando_admin/live/sites/environment_live.ex
+#, elixir-autogen, elixir-format
+msgid "An environment changed after review."
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "An environment or your access changed. Close this review and start again."
+msgstr ""
+
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
 msgid "An environment with a build of its own serves it on its host, in place of the site's build. The build stays with its environment when it goes live."
@@ -3403,6 +3421,11 @@ msgstr ""
 #: lib/brando/tenant/registry.ex
 #, elixir-autogen, elixir-format
 msgid "Another environment already uses this host."
+msgstr ""
+
+#: lib/brando_admin/live/sites/environment_live.ex
+#, elixir-autogen, elixir-format
+msgid "Another operation blocked the live switch. Review the changes and try again."
 msgstr ""
 
 #: lib/brando_admin/components/form/saved_elsewhere.ex
@@ -3667,6 +3690,7 @@ msgstr ""
 msgid "Archive restored as %{name}."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Archive the current live environment and promote %{name}?"
@@ -3789,6 +3813,7 @@ msgstr ""
 msgid "Aspect ratio override"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/menu.ex
@@ -4000,6 +4025,7 @@ msgstr ""
 msgid "Basic"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -4287,6 +4313,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "Bot probes"
+msgstr ""
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Both previews use current templates. Scripts, embedded pages and external resources are excluded."
 msgstr ""
 
 #: lib/brando_admin/components/definition_file.ex
@@ -4818,6 +4849,11 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Change upload folder"
 msgstr "Change upload folder"
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Changed"
+msgstr ""
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -5509,6 +5545,7 @@ msgstr ""
 #: lib/brando_admin/components/children_button.ex
 #: lib/brando_admin/components/content.ex
 #: lib/brando_admin/components/content/list.ex
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field/module_picker.ex
 #: lib/brando_admin/components/form/input/multi_select.ex
@@ -5687,6 +5724,7 @@ msgstr ""
 msgid "Common Crawl's open dataset, widely used for training"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Compare"
@@ -5700,6 +5738,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Compare revisions"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Compare revisions without changing your work. Select a revision number to load it and replace unsaved edits."
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -5720,6 +5763,11 @@ msgstr ""
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Comparison mode"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Comparison view"
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex
@@ -6078,6 +6126,8 @@ msgstr ""
 msgid "Containers"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -6207,6 +6257,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Continue"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Continue editing"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -6365,6 +6420,11 @@ msgstr ""
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #, elixir-autogen, elixir-format
 msgid "Could not check which sites use these videos. Try again in a moment."
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Could not compare these environments."
 msgstr ""
 
 #: lib/brando_admin/live/content/release_changes_live.ex
@@ -7753,6 +7813,11 @@ msgstr ""
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Details fetched"
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Different frontend or assets"
 msgstr ""
 
 #: lib/brando_admin/components/definition_file.ex
@@ -9816,6 +9881,11 @@ msgstr ""
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Find a resource or action…"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Find affected pages"
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -12233,6 +12303,7 @@ msgstr ""
 msgid "Linked to an entry"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -12367,11 +12438,6 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Live, the block keeps the HTML it has now until the template or its content is fixed."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Load a revision into the editor to inspect or reuse it. Loading replaces unsaved editor changes, but does not update the saved entry until you save or activate it."
 msgstr ""
 
 #: lib/brando_admin/live/ai/guidance_live.ex
@@ -12945,6 +13011,7 @@ msgstr ""
 msgid "Mentions"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview_structure.ex
 #: lib/brando_admin/live/nav.ex
 #, elixir-autogen, elixir-format
 msgid "Menu"
@@ -13019,6 +13086,7 @@ msgstr ""
 msgid "Meta title length"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -13650,6 +13718,7 @@ msgstr ""
 msgid "New draft"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "New entry"
@@ -13818,6 +13887,7 @@ msgstr ""
 
 #: lib/brando/content/stale_blocks.ex
 #: lib/brando/forms/display.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex
@@ -13923,6 +13993,11 @@ msgstr ""
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen
 msgid "No content changes in this preview."
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No content changes."
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -14264,6 +14339,11 @@ msgstr ""
 msgid "No options found"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No other previewable pages found."
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "No other site is in this group yet."
@@ -14277,6 +14357,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "No page changes."
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "No pages found."
 msgstr ""
 
 #: lib/brando_admin/live/pages/page_list_live.ex
@@ -14575,6 +14660,11 @@ msgstr ""
 #: lib/brando_admin/components/video_picker.ex
 #, elixir-autogen, elixir-format
 msgid "No videos match “%{query}”."
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No visual preview is available for this comparison."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
@@ -15634,6 +15724,11 @@ msgstr ""
 msgid "Only people who may configure the assistant can change it."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Only published pages you can read are listed. Shared layouts and menus can affect unchanged pages too."
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only site administrators and superusers can publish static builds."
@@ -16159,6 +16254,11 @@ msgstr ""
 #: lib/brando/seo/crawlers.ex
 #, elixir-autogen, elixir-format
 msgid "Pages a Perplexity user asks for. Usually ignores robots.txt"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Pages to check"
 msgstr ""
 
 #: lib/brando_admin/components/impact_visual.ex
@@ -16690,6 +16790,13 @@ msgstr ""
 msgid "Preparing review…"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Preparing the comparison…"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Preparing the visual comparison…"
@@ -16729,6 +16836,7 @@ msgstr ""
 msgid "Preview a version before selecting it."
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Preview as"
@@ -17969,6 +18077,7 @@ msgstr ""
 msgid "Remove the redirect hosts first, or keep a domain: they redirect to it."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -18839,9 +18948,14 @@ msgstr ""
 msgid "Review and edit group permissions and memberships before enabling group authorization."
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/environment_review.ex
+#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #: lib/brando_admin/live/nav.ex
+#: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #: lib/brando_admin/live/sites/publishing_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -18967,6 +19081,12 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{from} → revision #%{to}"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Revision #%{number}"
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -19320,6 +19440,7 @@ msgstr ""
 msgid "Save as new copy"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/image_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Save changes"
@@ -19477,6 +19598,7 @@ msgstr ""
 msgid "Saved elsewhere"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Saved entry"
@@ -19625,6 +19747,7 @@ msgstr ""
 msgid "Schedule version"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
@@ -20400,6 +20523,7 @@ msgstr ""
 msgid "Set it up, make new recovery codes and see recent logins on your security page."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set live"
@@ -20455,6 +20579,11 @@ msgstr ""
 msgid "Set your password"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Setting live promotes the entire environment, including entries outside this review."
+msgstr ""
+
 #: lib/brando_admin/command_palette.ex
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -20486,6 +20615,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Several lines, such as a message"
+msgstr ""
+
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "Several published entries share a page address. Resolve the duplicate addresses and review again."
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -20674,6 +20808,8 @@ msgstr ""
 msgid "Show keys"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/live/forms/submissions_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -21320,6 +21456,11 @@ msgstr ""
 msgid "Storage"
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Store as revision"
+msgstr ""
+
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Store current editor state"
@@ -21738,6 +21879,7 @@ msgstr ""
 msgid "Testing…"
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/input/blocks/html_params.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -22392,6 +22534,12 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "The entry cannot be saved until these fields are fixed: %{fields}"
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The entry changed during review. Review the changes again."
 msgstr ""
 
 #: lib/brando_admin/live/calendar_live.ex
@@ -23587,6 +23735,11 @@ msgstr ""
 msgid "These hosts were changed elsewhere, so what you typed here was not saved."
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "These pages may use this content. Choose a page to check its layout."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "These permissions are no longer registered and grant no access."
@@ -23889,6 +24042,7 @@ msgstr[1] ""
 msgid "This email was sent by %{site}."
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
 msgid "This entry"
@@ -24142,6 +24296,11 @@ msgstr ""
 msgid "This page cannot be previewed."
 msgstr ""
 
+#: lib/brando_admin/components/environment_review.ex
+#, elixir-autogen, elixir-format
+msgid "This page could not be previewed."
+msgstr ""
+
 #: lib/brando/frontend_edit/text.ex
 #, elixir-autogen, elixir-format
 msgid "This page has no blocks to edit here"
@@ -24360,6 +24519,11 @@ msgstr ""
 #: lib/brando_admin/live/users/user_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "This user has no content to transfer."
+msgstr ""
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "This version is no longer available. Reopen the comparison."
 msgstr ""
 
 #: lib/brando_admin/components/video_player.ex
@@ -24945,6 +25109,7 @@ msgid "Unavailable options: %{titles}"
 msgstr ""
 
 #: lib/brando_admin/components/authorization_tools.ex
+#: lib/brando_admin/components/environment_review.ex
 #: lib/brando_admin/components/module_files.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -25098,6 +25263,7 @@ msgid "Unreferenced footnote"
 msgstr ""
 
 #: lib/brando/frontend_edit/text.ex
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -26083,6 +26249,7 @@ msgstr ""
 msgid "Visitors to %{domain} stop getting published build %{build} and get pages Phoenix renders from the live environment, so content changed since that build becomes public at once. The build is no longer published: switching back to static serves nothing from the installation until the next deploy. Publishing leaves the site’s menu."
 msgstr ""
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Visual"
@@ -26601,6 +26768,7 @@ msgstr ""
 
 #: lib/brando/content/stale_blocks.ex
 #: lib/brando/forms/display.ex
+#: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/global_tabs.ex
@@ -26637,11 +26805,6 @@ msgstr ""
 #: lib/brando_admin/live/user_logout_live.ex
 #, elixir-autogen, elixir-format
 msgid "You are signed in as %{email}. Signing out ends your session in this browser; your other devices stay signed in."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "You can also store the editor's current state as an inactive revision for later previewing or scheduled publishing."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex

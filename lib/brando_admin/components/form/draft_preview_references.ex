@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
   @moduledoc false
   use Gettext, backend: Brando.Gettext
   import Ecto.Query, only: [from: 2]
+  alias Brando.Authorization.{Boundary, Engine}
   alias Brando.Repo
 
   defstruct [:kind, :id, :title, :detail, :thumbnail]
@@ -20,14 +21,27 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
     "identifier_id" => :entry
   }
 
-  # Resolve both sides together: one query per kind, within the current tenant.
+  # Resolve both sides together, with the viewer's read permissions for each kind.
   # The recovery payload itself is never changed, including missing references.
   def prepare(saved, recovered, opts) do
     schema = opts[:schema]
     fields = if schema, do: asset_fields(schema), else: @fields
-    index = Keyword.get_lazy(opts, :references, fn -> load([saved, recovered], fields) end)
+    index = Keyword.get_lazy(opts, :references, fn -> [saved, recovered] |> group(fields) |> load() |> previews() end)
     {decorate(saved, fields, index), decorate(recovered, fields, index)}
   end
+
+  # The comparison and its freshness check must see exactly the same
+  # authorized rows. An edit to an image need not log an entry event.
+  def review(payloads, schema) do
+    grouped = group(payloads, asset_fields(schema))
+    records = load(grouped)
+    {previews(records), if(map_size(grouped) > 0, do: {grouped, Brando.Impact.Page.fingerprint(records)})}
+  end
+
+  def current?(nil), do: true
+  def current?({grouped, stamp}), do: Brando.Impact.Page.fingerprint(load(grouped)) == stamp
+
+  defp previews(records), do: Map.new(records, fn {{kind, _} = key, record} -> {key, preview(kind, record)} end)
 
   defp asset_fields(schema) do
     schema
@@ -37,19 +51,32 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
     |> then(&Map.merge(@fields, &1))
   end
 
-  defp load(payloads, fields) do
+  defp group(payloads, fields) do
     payloads
     |> references(fields)
     |> Enum.uniq()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.flat_map(fn {kind, ids} ->
-      schema = Map.fetch!(@schemas, kind)
-      query = from record in schema, where: record.id in ^ids
-      records = Repo.all(query)
-      records = if kind == :video, do: Repo.preload(records, [:file, :thumbnail]), else: records
-      Enum.map(records, &{{kind, &1.id}, preview(kind, &1)})
+  end
+
+  defp load(grouped) do
+    Engine.with_snapshots(fn ->
+      for {kind, ids} <- grouped, record <- records(kind, ids), into: %{} do
+        {{kind, record.id}, record}
+      end
     end)
-    |> Map.new()
+  end
+
+  defp records(kind, ids) do
+    records = Repo.all(from record in readable(kind), where: record.id in ^ids)
+
+    if kind == :video,
+      do: Repo.preload(records, file: readable(:file), thumbnail: readable(:image)),
+      else: records
+  end
+
+  defp readable(kind) do
+    schema = Map.fetch!(@schemas, kind)
+    Boundary.query(Ecto.Queryable.to_query(schema), schema)
   end
 
   defp references(%{"object_id" => value, "object_type" => type} = map, fields)

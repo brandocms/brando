@@ -34,7 +34,7 @@ defmodule Brando.Environments.OperationLog do
     field :operation, Ecto.Enum, values: @operations
     field :archive_schema, :string
     field :note, :string
-    field :cancelled_reason, Ecto.Enum, values: [:scheduler_not_authorized]
+    field :cancelled_reason, Ecto.Enum, values: [:scheduler_not_authorized, :stale_review, :review_busy]
 
     timestamps()
   end

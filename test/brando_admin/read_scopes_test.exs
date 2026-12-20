@@ -50,12 +50,14 @@ defmodule BrandoAdmin.ReadScopesTest do
   alias Brando.Content.Proposals.Tools.Context
   alias Brando.Content.Usage
   alias Brando.Images.Image
+  alias Brando.Navigation.Menu
   alias Brando.Pages.Page
   alias Brando.Repo
   alias Brando.SyncTest.Article
   alias Brando.Tenant
   alias Brando.Users.User
   alias BrandoAdmin.Components.Content.SelectIdentifier
+  alias BrandoAdmin.Components.Form.DraftPreview.References
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Images.FolderBrowser
   alias BrandoAdmin.Images.Sweep
@@ -110,6 +112,79 @@ defmodule BrandoAdmin.ReadScopesTest do
       :counters.get(counter, 1)
     after
       :telemetry.detach(id)
+    end
+  end
+
+  describe "references in a review" do
+    test "removing a menu link names the page and shows its cover only to a page reader", c do
+      Repo.update!(Ecto.Changeset.change(c.identifier, cover: "/secret-cover.jpg"))
+      item = Menu.default_item(nil, c.current_user)
+
+      link = %{
+        item.link
+        | creator_id: c.current_user.id,
+          link_type: :identifier,
+          identifier_id: c.identifier.id,
+          value: nil
+      }
+
+      item = %{item | creator_id: c.current_user.id, key: "manual", link: link, sequence: 0}
+
+      menu =
+        Repo.insert!(%Menu{
+          creator_id: c.current_user.id,
+          key: "review_#{System.unique_integer([:positive])}",
+          status: :draft,
+          language: :en,
+          title: "Review menu",
+          items: [item]
+        })
+
+      review = fn extra ->
+        grants = ~w(brando.navigation_menus.read brando.navigation_menus.update) ++ extra
+        {conn, _} = log_in_as(build_conn(), permissions: grants)
+        {view, _html} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
+        view |> element("#menu_form_form") |> render_change(%{"menu" => %{"drop_items_ids" => ["0"]}})
+        view |> element("button[phx-click*='review_entry']") |> render_click()
+        render_async(view)
+        view |> element("#menu_form-impact-content") |> render()
+      end
+
+      hidden = review.([])
+      refute hidden =~ @secret
+      refute hidden =~ "/secret-cover.jpg"
+      assert hidden =~ "Unavailable Related entry"
+      assert hidden =~ "Reference ##{c.identifier.id}"
+
+      visible = review.(@page_read)
+      assert visible =~ @secret
+      assert visible =~ "/secret-cover.jpg"
+    end
+
+    test "each media type needs its own read grant, including a video's file and thumbnail" do
+      image = Factory.insert(:image, path: "images/private.jpg")
+      file = Repo.insert!(%Brando.Files.File{filename: "private.mp4", filesize: 1, config_target: "default"})
+      video = Factory.insert(:upload_video, title: "Film", file_id: file.id, thumbnail_id: image.id)
+      payload = %{"image_id" => image.id, "file_id" => file.id, "video_id" => video.id}
+
+      as(insert_user(permissions: ~w(brando.admin.access brando.videos.read)))
+      {preview, _} = References.prepare(payload, %{}, [])
+      assert preview["image"].title == "Unavailable Image"
+      assert preview["file"].title == "Unavailable File"
+      assert preview["video"].title == "Film"
+      refute preview["video"].detail =~ file.filename
+      assert preview["video"].thumbnail == nil
+
+      as(insert_user(permissions: ~w(brando.admin.access brando.images.read brando.files.read)))
+      {preview, _} = References.prepare(payload, %{}, [])
+      assert preview["image"].title == "private.jpg"
+      assert preview["file"].title == file.filename
+      assert preview["video"].title == "Unavailable Video"
+
+      put_test_env(:authorization_mode, :legacy)
+      {preview, _} = References.prepare(payload, %{}, [])
+      assert preview["video"].detail =~ file.filename
+      assert preview["video"].thumbnail =~ image.path
     end
   end
 

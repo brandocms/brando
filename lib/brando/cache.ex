@@ -40,6 +40,10 @@ defmodule Brando.Cache do
   whatever `public`'s copy put under the unprefixed key.
   """
   @spec get_site(any) :: any
+  def get_site(key) when key in [:navigation, :globals] do
+    unless Tenant.outside_site?(), do: Brando.Impact.Overrides.get(key, get(key))
+  end
+
   def get_site(key), do: if(Tenant.outside_site?(), do: nil, else: get(key))
 
   @spec get(any, atom) :: any
@@ -359,7 +363,12 @@ defmodule Brando.Cache do
   # groups a menu they may not read would leave every visitor's pages
   # without it until the next save.
   defp store(cache, generation) do
-    values = Boundary.with_scope(nil, fn -> Map.fetch!(@site_caches, cache).load() end)
+    # A cold cache filled from inside an impact preview must only see persisted data.
+    values =
+      Brando.Impact.Overrides.run(%{}, fn ->
+        Boundary.with_scope(nil, fn -> Map.fetch!(@site_caches, cache).load() end)
+      end)
+
     if get(generation_key(cache)) == generation, do: keep(cache, values, generation), else: withdraw(values)
     values
   end

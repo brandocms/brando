@@ -9,6 +9,37 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 
+test('compares the same dynamic path in two environments before a live switch', async ({ page }) => {
+  expect((await page.request.post('/e2e/setup_fixtures/multi-site-review')).ok()).toBe(true)
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  await page.goto('/admin/config/environments')
+  await syncLV(page)
+  await page.locator('tr[id^="environment-"]').filter({ hasText: 'Staging' }).getByRole('button', { name: 'Gjennomgå endringer' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Gjennomgå endringer' })
+  const search = dialog.getByRole('searchbox', { name: 'Søk i stier' })
+  const otherPage = dialog.getByRole('button', { name: /test-project-alpha/ })
+  await expect(otherPage).toBeVisible()
+  await search.fill('COLLEC')
+  await expect(otherPage).toHaveCount(0)
+  await dialog.getByRole('button', { name: /collections/ }).click()
+  await expect(dialog.frameLocator('[data-side="before"] iframe').locator('main h1')).toHaveText('Spring collection')
+  await expect(dialog.frameLocator('[data-side="after"] iframe').locator('main h1')).toHaveText('Summer collection')
+  await dialog.getByText('Innhold', { exact: true }).click()
+  await expect(dialog).toContainText('Summer')
+  const summary = dialog.locator('summary').filter({ hasText: 'Innhold' })
+  expect(await summary.evaluate(el => el.offsetWidth <= el.parentElement.clientWidth)).toBe(true)
+  await dialog.getByRole('button', { name: 'Alle sider' }).click()
+  await expect(dialog.getByRole('button', { name: /collections/ })).toBeVisible()
+  await expect(search).toHaveValue('COLLEC')
+  await search.clear()
+  await expect(otherPage).toBeVisible()
+  await dialog.getByRole('button', { name: 'Sett live' }).click()
+  const confirmation = page.locator('dialog.admin-dialog')
+  await expect(confirmation.getByRole('button', { name: 'Sett live' })).toBeVisible()
+  await confirmation.getByRole('button', { name: 'Avbryt' }).click()
+  await expect(dialog).toBeVisible()
+})
+
 test('publishes the changes from the panel, and says published', async ({ page }) => {
   expect((await page.request.post('/e2e/setup_fixtures/multi-site-static')).ok()).toBe(true)
   await page.goto('/admin')

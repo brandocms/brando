@@ -1,3 +1,4 @@
 <main data-preview="listing">
   <h1>{@entry.title}</h1><p :for={employee <- @employees}>{employee.name}</p>
+  <p :if={match?(%Brando.Images.Image{}, @entry.meta_image)}>{@entry.meta_image.path}</p>
 </main>

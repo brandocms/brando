@@ -13,6 +13,19 @@ defmodule BrandoAdmin.Components.Form.DraftPreviewTest do
              DraftPreview.comparisons(saved, recovered)
   end
 
+  test "only Review includes unchanged block visibility and page hierarchy" do
+    block = %{"type" => "module", "refs" => [], "active" => false}
+    saved = %{"main" => %{"uri" => "story", "parent_id" => 17}, "blocks" => %{"blocks" => [block]}}
+    opts = [schema: Brando.Pages.Page, references: %{}]
+
+    assert [%{before: visibility, after: visibility}, %{before: page, after: page}] =
+             DraftPreview.comparisons(saved, saved, [review: true] ++ opts)
+
+    assert Enum.map(visibility, & &1.text) == ["Active", "No"]
+    assert Enum.map(page, & &1.text) == ["Parent ID", "17", "Uri", "story"]
+    assert [%{before: [%{text: "Uri"}, %{text: "story"}]}] = DraftPreview.comparisons(saved, saved, opts)
+  end
+
   test "compares multiline content against saved values without ref editor configuration" do
     ref = %{
       "name" => "text",

@@ -511,6 +511,14 @@ defmodule Brando.Tenant.Registry do
     :ok
   end
 
+  @doc "Takes the hosts trigger's transaction lock without waiting for a competing writer."
+  @spec try_lock_hosts() :: boolean()
+  def try_lock_hosts do
+    sql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    %{rows: [[locked?]]} = Ecto.Adapters.SQL.query!(Repo.repo(), sql, [@hosts_lock_key])
+    locked?
+  end
+
   # Outside `Repo.transaction/2` (a data migration, a task) this runs at once,
   # in the caller's transaction, where a raise would roll the write back
   defp announce(site_id) do
