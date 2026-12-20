@@ -64,6 +64,8 @@ defmodule Brando.Worker.EnvironmentSetLive do
         Environments.cancel_review(job, :stale_review)
 
       {:error, :job_cancelled} ->
+        # A refresh at cancellation may have shown the now-discarded archive.
+        Environments.announce(environment.site_id)
         {:cancel, :job_cancelled}
 
       {:error, :review_busy} when job.attempt >= job.max_attempts ->

@@ -610,17 +610,33 @@ defmodule Brando.Environments do
     # Hold the lock from the marker read through any cancellation. set_live/2
     # takes the same session lock reentrantly.
     with_site_lock(%{id: id}, fn ->
-      meta = job.id && Repo.one(from(j in Oban.Job, where: j.id == ^job.id, select: j.meta), @public_opts)
-
-      if meta && meta[@committed_job_key] == job.id do
-        recover_review(id, EnvironmentSetLive.target_id(job), meta)
-      else
-        run.()
+      case review_job_status(job.id) do
+        {:committed, meta} -> recover_review(id, EnvironmentSetLive.target_id(job), meta)
+        :active -> run.()
+        :cancelled -> {:cancel, :job_cancelled}
       end
     end)
   end
 
   def run_reviewed_switch(_job, _run), do: {:cancel, :stale_review}
+
+  # Cancellation can land while waiting for the site lock. Skip the copy
+  # in that case and check again under the row lock before the switch.
+  defp review_job_status(nil), do: :active
+
+  defp review_job_status(id) do
+    query =
+      from(j in Oban.Job,
+        where: j.id == ^id,
+        select: {j.meta, j.state in @active_job_states and is_nil(j.cancelled_at)}
+      )
+
+    case Repo.one(query, @public_opts) do
+      {%{@committed_job_key => ^id} = meta, _} -> {:committed, meta}
+      {_, true} -> :active
+      _ -> :cancelled
+    end
+  end
 
   # The switch committed but the worker may have died before refreshing
   # the hosts or resuming copied deliveries. Even a still-live target can

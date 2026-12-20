@@ -408,10 +408,33 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert Environments.list_archives(site) == []
   end
 
+  test "a switch cancelled while waiting for the site lock skips the archive", %{site: site, job: job} do
+    job = fetch(queued(job))
+    parent = self()
+
+    worker =
+      Environments.with_site_lock(site, fn ->
+        worker =
+          Task.async(fn ->
+            Process.put(:after_archive, fn -> send(parent, :archive_created) end)
+            EnvironmentSetLive.perform(job)
+          end)
+
+        wait_for_site_lock(500)
+        assert :ok = cancel(site, job)
+        worker
+      end)
+
+    assert {:cancel, :job_cancelled} = Task.await(worker)
+    refute_received :archive_created
+    assert Environments.list_operation_logs(site) == []
+  end
+
   test "a cancellation during archiving stops the switch without killing the worker",
        %{site: site, live: live, job: job} do
     job = fetch(queued(job))
     id = job.id
+    site_id = site.id
     watch_signals()
 
     Process.put(:after_archive, fn ->
@@ -420,10 +443,15 @@ defmodule Brando.Environments.ReviewSwitchTest do
         assert :ok = Task.async(fn -> cancel(site, job) end) |> Task.await(5_000)
         assert Repo.reload!(job).state == "cancelled"
       end)
+
+      # The screen's refresh on cancellation can still see the in-progress copy.
+      assert [_] = Environments.list_archives(site)
+      :ok = Phoenix.PubSub.subscribe(Brando.pubsub(), Environments.topic(site_id))
     end)
 
     assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(job)
     refute_received {:pkill, ^id}
+    assert_receive {:environments_updated, ^site_id}
     assert Registry.get_environment(live.id).live
     assert Environments.list_operation_logs(site) == []
     assert Environments.list_archives(site) == []
