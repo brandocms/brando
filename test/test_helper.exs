@@ -197,6 +197,17 @@ defmodule BrandoIntegrationWeb.Layouts do
     """
   end
 
+  def blocks(%{entry: %{uri: "review-footer"}} = assigns) do
+    content = ~H"""
+    {@inner_content}
+    <footer>{Brando.Pages.render_fragment("index", "footer", :en)}</footer>
+    """
+
+    app(%{assigns | inner_content: content})
+  end
+
+  def blocks(assigns), do: app(assigns)
+
   def localized(assigns) do
     ~H"""
     <html>
@@ -280,20 +291,33 @@ defmodule BrandoIntegrationWeb.LivePreview do
 
   preview_target Brando.Pages.Page do
     name :listing
+    depends_on([Brando.Pages.Page, Brando.Navigation.Menu, Brando.Sites.GlobalSet])
     label "Listing"
     description "The edited page among other pages"
     template {BrandoIntegrationWeb.PageHTML, "listing"}
     layout {BrandoIntegrationWeb.Layouts, "app"}
     reassign_on_change [{:employees, [:title]}]
-    assign :employees, fn entry -> [%{id: entry.id, name: entry.title}] end
+
+    assign :employees, fn entry ->
+      if entry.uri == "impact-listing" do
+        {:ok, pages} = Brando.Pages.list_pages(%{filter: %{uri: "impact-"}})
+        menu = Brando.Cache.Navigation.get("main", "en")
+        text = get_in(Brando.Cache.Globals.get("en"), ["settings", "tagline", Access.key(:value)])
+        rows = Enum.map(pages, &%{name: [&1.title, Phoenix.HTML.raw(&1.rendered_blocks)]})
+        [%{name: menu && menu.title}, %{name: text} | rows]
+      else
+        [%{id: entry.id, name: entry.title}]
+      end
+    end
   end
 
   preview_target Brando.Pages.Page do
     name :blocks
+    depends_on([Brando.Pages.Fragment])
     label "Blocks"
     description "The page's rendered blocks"
     template {BrandoIntegrationWeb.PageHTML, "blocks"}
-    layout {BrandoIntegrationWeb.Layouts, "app"}
+    layout {BrandoIntegrationWeb.Layouts, "blocks"}
   end
 
   preview_target Brando.Pages.Page do

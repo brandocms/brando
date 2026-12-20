@@ -17,7 +17,7 @@ defmodule Brando.Impact.Photos do
     admin = if function_exported?(router, :__brando_admin_path__, 0), do: router.__brando_admin_path__(), else: "/admin"
     path = Path.join(admin, "config/publishing/review-image") <> "/"
     base = URI.to_string(%URI{scheme: scheme, host: host, port: origin.port, path: path})
-    %{user: id, base: base, urls: %{}}
+    %{user: id, base: base, urls: %{}, file_ids: %{}}
   end
 
   def new(_, _), do: nil
@@ -42,6 +42,8 @@ defmodule Brando.Impact.Photos do
 
     {url, %{photos | urls: Map.put(photos.urls, file, url)}}
   end
+
+  def resolve("d-" <> token, user, _selected), do: Brando.Impact.Resources.resolve(token, user)
 
   # Another tab can switch the session's site while this comparison is
   # open. In Multi the signed site determines which access to check.

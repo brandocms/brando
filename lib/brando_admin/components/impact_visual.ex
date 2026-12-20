@@ -47,6 +47,7 @@ defmodule BrandoAdmin.Components.ImpactVisual do
   attr :id, :string, required: true
   attr :path, :string, required: true
   attr :versions, :map, required: true
+  attr :dynamic, :boolean, default: false
   attr :pages, :list, required: true
 
   def viewer(%{visual: {:loading, _}} = assigns) do
@@ -118,7 +119,7 @@ defmodule BrandoAdmin.Components.ImpactVisual do
           </div>
           <div :if={@before} class="visual-window" data-side="before">
             <iframe
-              title={gettext("Before publishing")}
+              title={if @dynamic, do: @versions.before, else: gettext("Before publishing")}
               sandbox="allow-same-origin"
               referrerpolicy="no-referrer"
               srcdoc={@before.html}
@@ -126,7 +127,7 @@ defmodule BrandoAdmin.Components.ImpactVisual do
           </div>
           <div :if={@proposed} class="visual-window" data-side="after">
             <iframe
-              title={gettext("After publishing")}
+              title={if @dynamic, do: @versions.proposed, else: gettext("After publishing")}
               sandbox="allow-same-origin"
               referrerpolicy="no-referrer"
               srcdoc={@proposed.html}
@@ -190,7 +191,10 @@ defmodule BrandoAdmin.Components.ImpactVisual do
           </div>
         </div>
         <p class="dim">
-          {gettext("This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded.")}
+          {if @dynamic,
+            do: gettext("Both previews use current templates. Scripts, embedded pages and external resources are excluded."),
+            else:
+              gettext("This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded.")}
         </p>
         <p :if={(@before && @before.limited) || (@proposed && @proposed.limited)} class="dim">
           {gettext("Some media or styles were unavailable or exceeded the size limit. Check the preview before publishing.")}

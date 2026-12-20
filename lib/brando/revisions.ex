@@ -79,6 +79,19 @@ defmodule Brando.Revisions do
     end
   end
 
+  @doc "Revision numbers and scheduling flags for the comparison selectors, without snapshots or creator data."
+  def comparison_options(schema, entry_id) do
+    type = to_string(schema)
+    id = normalize_entry_id(entry_id)
+
+    Revision
+    |> where([r], r.entry_type == ^type and r.entry_id == ^id)
+    |> order_by([r], desc: r.revision)
+    |> select([r], map(r, [:revision, :scheduled]))
+    |> Brando.Authorization.Boundary.subject_query(schema, id)
+    |> Repo.all()
+  end
+
   @doc """
   List revision metadata without loading snapshot blobs.
 
@@ -111,19 +124,21 @@ defmodule Brando.Revisions do
 
   Loaded associations are preserved exactly as supplied. Missing associations
   are preloaded without reloading scalar fields, which allows callers to store
-  a validated, unsaved form state intentionally.
+  a validated, unsaved form state intentionally. The optional check runs
+  under the entry lock before writing anything.
   """
-  @spec create_revision(map(), user(), revision_active()) :: {:ok, revision()} | {:error, term()}
-  def create_revision(entry, user, set_active \\ true)
+  @spec create_revision(map(), user(), revision_active(), (-> boolean())) :: {:ok, revision()} | {:error, term()}
+  def create_revision(entry, user, set_active \\ true, current? \\ fn -> true end)
 
   @decorate span("brando.revisions.create", schema: :entry_type, entry_id: :entry_id, revision_active: :set_active)
-  def create_revision(%{__struct__: entry_type, id: entry_id} = entry, user, set_active)
+  def create_revision(%{__struct__: entry_type, id: entry_id} = entry, user, set_active, current?)
       when not is_nil(entry_id) do
     entry_type_binary = to_string(entry_type)
     user_id = user_id(user)
 
     Repo.transaction(fn ->
       lock_entry!(entry_type, entry_id)
+      unless current?.(), do: Repo.rollback(:stale_review)
 
       if set_active do
         deactivate_all_revisions(entry_type_binary, entry_id)
@@ -151,7 +166,7 @@ defmodule Brando.Revisions do
     end)
   end
 
-  def create_revision(%{id: nil}, _user, _set_active), do: {:error, {:entry, :not_persisted}}
+  def create_revision(%{id: nil}, _user, _set_active, _current?), do: {:error, {:entry, :not_persisted}}
 
   @doc """
   `create_revision/3` for many stored entries at once, with `description`

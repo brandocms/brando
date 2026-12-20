@@ -107,7 +107,7 @@ defmodule Brando.LivePreview do
     # template prop receive a fully preloaded entry. `mutate_data` is still applied
     # further down, after `process_assigns`, to preserve the existing semantics where
     # value_fns see un-mutated data.
-    entry = maybe_preload(entry, opts.schema_preloads)
+    entry = entry |> maybe_preload(opts.schema_preloads) |> Brando.Impact.Overrides.project()
 
     # A snapshot renders once: its assigns are not kept for a next render
     assigns_key = if Keyword.get(render_opts, :cache_assigns, true), do: cache_key
@@ -551,7 +551,7 @@ defmodule Brando.LivePreview do
     |> Enum.each(&Cachex.del(:cache, &1))
   end
 
-  @doc false
+  @doc "Send a preview event to subscribers after checking the preview's authorization."
   def broadcast(cache_key, event, payload) do
     with :ok <- Brando.Authorization.Preview.authorize_broadcast(cache_key) do
       payload = if event == "update_block", do: count_patch(cache_key, payload), else: payload
@@ -795,12 +795,11 @@ defmodule Brando.LivePreview do
     Cachex.del(:cache, "#{cache_key}__VAR__#{key}")
   end
 
+  @doc "All declared preview targets in declaration order."
+  def all_targets, do: Spark.Dsl.Extension.get_entities(Brando.live_preview(), [:live_preview])
+
   @doc "All configured views for a schema, in declaration order."
-  def get_targets(schema_module) do
-    Brando.live_preview()
-    |> Spark.Dsl.Extension.get_entities([:live_preview])
-    |> Enum.filter(&(&1.schema == schema_module))
-  end
+  def get_targets(schema_module), do: Enum.filter(all_targets(), &(&1.schema == schema_module))
 
   @doc "Resolve a declared target safely from its atom or browser string name."
   def get_target_config(schema_module, name \\ nil) do

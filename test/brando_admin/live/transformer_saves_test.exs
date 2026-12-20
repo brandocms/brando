@@ -78,6 +78,21 @@ defmodule BrandoAdmin.TransformerSavesTest do
     )
   end
 
+  test "collecting a review leaves the rows sent by a pending save intact", %{conn: conn, article: article} do
+    form = open(conn, article, "with blocks")
+    add_row(form, "Saving")
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "stay" => true})
+    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
+    sent = transformer(form).sent_dom_ids
+    add_row(form, "Later")
+    form |> form_target() |> render_hook("review_entry", %{})
+    Brando.Test.await_selector(form.view, "#article_form-impact")
+    assert transformer(form).sent_dom_ids == sent
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "token" => token})
+    settle(form.view)
+    assert [{_, "A", _}, {_, "Saving", _}] = rows(article)
+  end
+
   for kind <- ["with blocks", "without blocks"] do
     describe "a row added in the transformer, #{kind}" do
       test "is inserted once, then updated, left alone and deleted", %{conn: conn, article: article, stored: stored} do

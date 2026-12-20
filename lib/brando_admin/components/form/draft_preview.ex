@@ -13,16 +13,17 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
       if opts == [], do: {saved, recovered}, else: References.prepare(saved, recovered, opts)
 
     labels = field_labels(opts[:schema], opts[:blueprint])
+    review = if opts[:review], do: opts[:schema]
 
     saved
-    |> Structure.compare(recovered)
+    |> Structure.compare(recovered, review)
     |> Enum.flat_map(fn
       %{kind: :order} = order ->
         [order]
 
       comparison ->
         [before, after_section] =
-          [section(comparison.title, comparison.before), section(comparison.title, comparison.after)]
+          [section(comparison.title, comparison.before, review), section(comparison.title, comparison.after, review)]
           |> translate_fields(labels)
 
         if before.rows == [] && after_section.rows == [],
@@ -172,7 +173,20 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end
   end
 
-  defp section(title, content), do: %{title: title, rows: rows(content, [])}
+  defp section(title, content, review \\ nil) do
+    %{title: title, rows: review_rows(content, review) ++ rows(content, [])}
+  end
+
+  # An entry review also compares the page hierarchy and block visibility.
+  # Recovery copies keep their existing presentation of structural metadata.
+  defp review_rows(%{"uri" => _, "parent_id" => id}, Brando.Pages.Page), do: rows(id, [label("parent_id")])
+
+  defp review_rows(%{"type" => type, "refs" => _, "active" => active}, review)
+       when not is_nil(review) and type in ["module", "module_entry", "container"] do
+    rows(if(active, do: gettext("Yes"), else: gettext("No")), [gettext("Active")])
+  end
+
+  defp review_rows(_, _), do: []
 
   defp rows(%Structure{items: items}, path) do
     Enum.flat_map(items, fn item ->

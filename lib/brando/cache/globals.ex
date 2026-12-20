@@ -49,12 +49,14 @@ defmodule Brando.Cache.Globals do
 
   def update({:error, changeset}), do: {:error, changeset}
 
-  @doc false
-  # What `Brando.Cache` stores for the cache
+  @doc "Load the stored global variables for the site cache."
   def load do
     {:ok, global_sets} = Sites.list_global_sets()
     [globals: process_globals(global_sets)]
   end
+
+  @doc "Resolve the proposed values of one set without updating the site cache."
+  def preview(set), do: process_globals([set]) |> get_in([to_string(set.language), set.key])
 
   defp process_globals(global_sets) do
     preloaded = preload_vars(global_sets)

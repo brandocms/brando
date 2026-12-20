@@ -43,6 +43,20 @@ loaded as a working copy, whatever the snapshot holds; the rest of the revision 
 Ordinary successful context saves capture revisions synchronously. There is one active revision per entry; storing
 an inactive working copy leaves the active marker where it was.
 
+## Compare versions
+
+In **History → Revisions**, choose **Compare** on a revision. The saved
+entry and that revision open side by side in the
+[review dialog](live_preview.md#review-an-edit-before-saving). Use **Before**
+and **After** to compare any two revisions, your unsaved changes, or the
+saved entry. Scheduled revisions carry a **Scheduled** label. Changing the
+selection leaves the form, the active revision and the schedule intact.
+
+Brando renders the stored revision with today's preview template, styles
+and associated assets. The comparison cannot recreate a past frontend
+release or simulate what publishing will do at a future date. Return to
+**Revisions** to load the chosen version into the editor or activate it.
+
 ## Work with a numbered snapshot
 
 Use metadata listing for history screens rather than loading every snapshot blob:

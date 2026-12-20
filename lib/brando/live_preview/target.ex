@@ -12,6 +12,7 @@ defmodule Brando.LivePreview.Target do
             rerender_on_change: [],
             reassign_on_change: [],
             schema_preloads: [],
+            depends_on: [],
             template_prop: nil,
             template_section: nil,
             template_css_classes: nil,
@@ -73,6 +74,11 @@ defmodule Brando.LivePreview.Target do
       required: false,
       default: [],
       doc: "Reassign on change"
+    ],
+    depends_on: [
+      type: {:list, :atom},
+      default: [],
+      doc: "Entry schemas read by this preview, for example through a custom listing or related-entry query"
     ],
     schema_preloads: [
       type: {:list, :any},

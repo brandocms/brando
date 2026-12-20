@@ -666,6 +666,7 @@ defmodule Brando.Query.Runtime do
             list_entries(query, pagination_meta)
         end
     end
+    |> Brando.Impact.Overrides.query_result(module)
   end
 
   defp list_entries(query, pagination_meta) do
@@ -738,6 +739,7 @@ defmodule Brando.Query.Runtime do
     context
     |> do_handle_single_query(query_key, args, module, block, schema_atom)
     |> Brando.FrontendEdit.annotate_query_result(args)
+    |> Brando.Impact.Overrides.query_result(module)
   end
 
   defp do_handle_single_query(context, query_key, args, module, block, schema_atom) do

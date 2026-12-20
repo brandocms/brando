@@ -89,6 +89,15 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
   defp await_mode(view, mode), do: await(fn -> mode(view) == mode end, div(@presence_wait, 20))
 
+  @tag :capture_log
+  test "Edit here closes a comparison in the tab that stopped editing", c do
+    b = open(c.conn, c.path, "tab-b")
+    c.a |> element("button[phx-click*='review_entry']") |> render_click()
+    Brando.Test.await_selector(c.a, "#page_form-impact [phx-value-mode=push_submit]")
+    take_over(b, c.a)
+    refute has_element?(c.a, "#page_form-impact")
+  end
+
   test "a tab opened alone edits", c do
     assert mode(c.a) == :editing
     refute has_element?(c.a, ~s([data-testid="tab-notice"]))
