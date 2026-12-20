@@ -85,9 +85,15 @@ test.describe('Multi-select reordering', () => {
     const sourceBox = await categoryC.boundingBox()
     const targetBox = await categoryA.boundingBox()
     await page.mouse.down()
-    await page.mouse.move(sourceBox.x + sourceBox.width / 2 + 10, sourceBox.y + sourceBox.height / 2, { steps: 4 })
-    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 10 })
-    await page.mouse.up()
+    try {
+      await page.mouse.move(sourceBox.x + sourceBox.width / 2 + 10, sourceBox.y + sourceBox.height / 2, { steps: 4 })
+      await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 10 })
+      // Sortable samples the pointer on a timer. Wait until its placeholder
+      // reaches the first slot before dropping the label.
+      await expect(selectedLabels.first()).toHaveClass(/\bis-sorting\b/)
+    } finally {
+      await page.mouse.up()
+    }
     await syncLV(page)
 
     // Verify new order after drag: C, A, B
