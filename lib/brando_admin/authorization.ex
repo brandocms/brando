@@ -377,6 +377,12 @@ defmodule BrandoAdmin.Authorization do
 
   defp event_action(:environments, event) do
     case event do
+      "close_environment_review" ->
+        :read
+
+      value when value in ~w(review_environment review_environment_page set_reviewed_live filter_environment_pages) ->
+        :promote
+
       "create_environment" ->
         :create
 

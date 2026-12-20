@@ -246,6 +246,14 @@ defmodule Brando.Authorization.Groups do
     Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_advisory_xact_lock($1)", [@lock_id])
   end
 
+  @doc "Holds grants and memberships stable through commit, returning false if an administrator is writing."
+  def try_lock_shared do
+    %{rows: [[locked?]]} =
+      Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_try_advisory_xact_lock_shared($1)", [@lock_id])
+
+    locked?
+  end
+
   @doc """
   Rolls back the current transaction with `:last_superuser` when deactivating or deleting `user_id` would
   remove the last installation Superuser. Returns `:ok` otherwise.

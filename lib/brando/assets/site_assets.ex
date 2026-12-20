@@ -140,6 +140,8 @@ defmodule Brando.Assets.SiteAssets do
   @spec deactivate(scope()) :: :ok | {:error, term()}
   def deactivate(site \\ nil) do
     case Repo.transaction(fn ->
+           lock_selection(site)
+
            site
            |> scope_query()
            |> Repo.update_all([set: [active: false]], @public_opts)
@@ -287,8 +289,10 @@ defmodule Brando.Assets.SiteAssets do
     end
   end
 
-  @doc "Runs `fun` with `asset_set` as the process-local manifest and file source."
-  @spec with_set(SiteAssetSet.t(), (-> result)) :: {:ok, result} | {:error, term()} when result: var
+  @doc "Runs `fun` with the given asset set, or the release files for nil, as its manifest and file source."
+  @spec with_set(SiteAssetSet.t() | nil, (-> result)) :: {:ok, result} | {:error, term()} when result: var
+  def with_set(nil, fun) when is_function(fun, 0), do: with_override(@release_override, fun)
+
   def with_set(%SiteAssetSet{} = asset_set, fun) when is_function(fun, 0) do
     with {:ok, cached} <- set_cache(asset_set), do: with_override(cached, fun)
   end
@@ -566,6 +570,24 @@ defmodule Brando.Assets.SiteAssets do
       :standalone -> "site-assets:standalone"
       {:site_id, site_id} -> "site-assets:#{site_id}"
     end
+  end
+
+  # Holds the scope's active set selection until the transaction commits or
+  # rolls back, even when no set is registered yet. Separate from the session
+  # lock for capture and pruning, which can be held while writing an environment.
+  defp lock_selection(scope) do
+    key = lock_key(scope) <> ":selection"
+    Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key])
+    :ok
+  end
+
+  @doc "Tries to hold the active selection for this scope until the transaction ends."
+  @spec try_lock_selection(scope()) :: boolean()
+  def try_lock_selection(scope) do
+    key = lock_key(scope) <> ":selection"
+    sql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+    %{rows: [[locked?]]} = Ecto.Adapters.SQL.query!(Repo.repo(), sql, [key])
+    locked?
   end
 
   @doc "Lists every output file a Vite manifest references: entries, chunks, CSS, and assets."
@@ -1203,6 +1225,8 @@ defmodule Brando.Assets.SiteAssets do
 
   defp persist_activation(asset_set) do
     Repo.transaction(fn ->
+      lock_selection(asset_set)
+
       asset_set
       |> scope_query_for_set()
       |> Repo.update_all([set: [active: false]], @public_opts)

@@ -13,13 +13,14 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
   on_mount(
     {BrandoAdmin.Reauth,
      events:
-       ~w(delete_environment queue_set_live schedule_set_live prune_archives queue_copy schedule_copy update_domain create_environment rollback cancel_operation)}
+       ~w(delete_environment set_reviewed_live queue_set_live schedule_set_live prune_archives queue_copy schedule_copy update_domain create_environment rollback cancel_operation)}
   )
 
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Environments
   alias Brando.Environments.Environment
+  alias Brando.Impact.Environments, as: Impact
   alias Brando.Repo
   alias Brando.Tenant
   alias Brando.Tenant.Access
@@ -47,6 +48,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
         |> assign(:tenancy_enabled?, Tenant.enabled?())
         |> assign(:default_scheduled_at, default_scheduled_at())
         |> assign(:restoring, nil)
+        |> assign(:environment_review, nil)
         |> assign(:host_drafts, %{})
         |> assign(:hosts_changed_elsewhere, MapSet.new())
         |> assign_served_hosts()
@@ -63,7 +65,10 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
   # After an authorization change (`BrandoAdmin.Authorization`): who may bind
   # hosts also decides who sees the served hosts file's error in detail
   def refresh_authorization(%{assigns: %{socket_connected: true}} = socket) do
-    assign(socket, :can_bind_hosts?, Brando.Authorization.Boundary.superuser?(socket.assigns.current_user))
+    socket
+    |> invalidate_review()
+    |> assign(:can_manage?, can_manage?(socket.assigns.current_user, socket.assigns[:current_site]))
+    |> assign(:can_bind_hosts?, Brando.Authorization.Boundary.superuser?(socket.assigns.current_user))
   end
 
   def refresh_authorization(socket), do: socket
@@ -98,6 +103,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
         </button>
       </Content.header>
 
+      <BrandoAdmin.Components.EnvironmentReview.dialog :if={@environment_review} review={@environment_review} />
       <div class="environment-management-live">
         <div :if={!@tenancy_enabled?} class="environment-notice warning">
           {gettext("Tenancy is disabled. Set tenancy_mode to single or multi before managing environments.")}
@@ -300,6 +306,17 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
                       </dl>
                     </td>
                     <td class={["environment-actions", environment.live && "environment-actions--none"]}>
+                      <button
+                        :if={
+                          !environment.live && @site.status == :active && @site.delivery_mode == :dynamic &&
+                            Enum.any?(@environments, & &1.live)
+                        }
+                        type="button"
+                        class="btn btn--sm"
+                        disabled={!@can_manage? || !BrandoAdmin.Authorization.allowed?(:promote, :environments)}
+                        phx-click="review_environment"
+                        phx-value-id={environment.id}
+                      >{gettext("Review changes")}</button>
                       <button
                         :if={!environment.live}
                         type="button"
@@ -853,7 +870,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
   end
 
   def handle_info({:environments_updated, _site_id}, socket) do
-    {:noreply, refresh_data(socket)}
+    {:noreply, socket |> invalidate_review() |> refresh_data()}
   end
 
   def handle_info({ref, result}, %{assigns: %{restoring: ref}} = socket) do
@@ -994,6 +1011,87 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
     end
   end
 
+  def handle_event("review_environment", %{"id" => id}, socket) do
+    with :ok <- authorize(socket),
+         {:ok, env} <- environment_for_site(socket, id) do
+      user = socket.assigns.current_user
+
+      review = %{
+        token: Ecto.UUID.generate(),
+        state: :loading,
+        path: nil,
+        visual: nil,
+        report: nil,
+        query: "",
+        limit: 40,
+        serial: 0
+      }
+
+      {:noreply, load_review(socket, review, fn -> Impact.review(env.site_id, env.id, user) end)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_environment_review", _, socket) do
+    {:noreply, socket |> cancel_async(:environment_review) |> assign(:environment_review, nil)}
+  end
+
+  def handle_event(
+        "filter_environment_pages",
+        params,
+        %{assigns: %{environment_review: %{state: :ready} = review}} = socket
+      ) do
+    next =
+      case params do
+        %{"query" => query} when is_binary(query) -> %{review | query: String.slice(query, 0, 200), limit: 40}
+        %{"more" => "true"} -> %{review | limit: review.limit + 40}
+        _ -> review
+      end
+
+    {:noreply, assign(socket, :environment_review, next)}
+  end
+
+  def handle_event(
+        "review_environment_page",
+        params,
+        %{assigns: %{environment_review: %{state: :ready} = review}} = socket
+      ) do
+    user = socket.assigns.current_user
+    origin = socket.host_uri
+    report = review.report
+
+    case params do
+      %{"path" => path} when is_binary(path) ->
+        next = %{review | path: path, visual: :loading, serial: review.serial + 1}
+        {:noreply, load_review(socket, next, fn -> Impact.compare(report, path, user, origin) end)}
+
+      _ ->
+        {:noreply,
+         socket |> cancel_async(:environment_review) |> assign(:environment_review, %{review | path: nil, visual: nil})}
+    end
+  end
+
+  def handle_event(
+        "set_reviewed_live",
+        %{"review" => token},
+        %{assigns: %{environment_review: %{state: :ready, token: token, report: report}}} = socket
+      ) do
+    user = socket.assigns.current_user
+
+    with :ok <- authorize(socket),
+         {:ok, env} <- environment_for_site(socket, report.proposed.id),
+         :ok <- Impact.check(env, user.id, report.fingerprint),
+         {:ok, _} <- Environments.schedule_set_live(env, DateTime.utc_now(), creator: user, review: report.fingerprint) do
+      {:noreply, socket |> assign(:environment_review, nil) |> notify(gettext("Live switch queued.")) |> refresh_data()}
+    else
+      _ -> {:noreply, assign(socket, :environment_review, %{state: :stale, visual: nil})}
+    end
+  end
+
+  def handle_event(event, _, socket) when event in ~w(review_environment_page set_reviewed_live filter_environment_pages),
+    do: {:noreply, socket}
+
   def handle_event("queue_set_live", %{"id" => id}, socket) do
     with :ok <- authorize(socket),
          {:ok, environment} <- environment_for_site(socket, id),
@@ -1109,8 +1207,47 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
     |> assign(:bound_hosts, MapSet.new(Brando.Tenant.Cache.bound_hosts()))
   end
 
-  # Scheduled copies and live switches complete in Oban workers, so the screen
-  # only learns about them through the site's environment topic.
+  defp invalidate_review(%{assigns: %{environment_review: nil}} = socket), do: socket
+
+  defp invalidate_review(socket) do
+    socket |> cancel_async(:environment_review) |> assign(:environment_review, %{state: :stale, visual: nil})
+  end
+
+  defp load_review(socket, review, fun) do
+    locale = Gettext.get_locale(Brando.Gettext)
+    task = fn -> Gettext.with_locale(Brando.Gettext, locale, fun) end
+    socket = socket |> cancel_async(:environment_review) |> assign(:environment_review, review)
+
+    if Application.get_env(Brando.config(:otp_app), :sql_sandbox) do
+      review_result(socket, task.())
+    else
+      start_async(socket, :environment_review, task)
+    end
+  end
+
+  @impl true
+  def handle_async(:environment_review, {:ok, result}, socket), do: {:noreply, review_result(socket, result)}
+  def handle_async(:environment_review, {:exit, _}, socket), do: {:noreply, review_result(socket, :error)}
+
+  defp review_result(socket, result) do
+    review = socket.assigns.environment_review
+
+    next =
+      case {review, result} do
+        {nil, _} -> nil
+        {%{state: state, visual: visual}, _} when :loading not in [state, visual] -> review
+        {_, {:error, :ambiguous_path}} -> %{state: :ambiguous, visual: nil}
+        {_, {:error, :stale_review}} -> %{state: :stale, visual: nil}
+        {%{state: :loading}, {:ok, report}} -> %{review | state: :ready, report: report}
+        {%{visual: :loading}, {:ok, visual}} -> %{review | visual: visual}
+        {%{visual: :loading}, _} -> %{review | visual: :error}
+        _ -> %{state: :error, visual: nil}
+      end
+
+    assign(socket, :environment_review, next)
+  end
+
+  # Copies and live switches complete in Oban workers.
   defp subscribe_to_environments(%{id: site_id}) do
     Phoenix.PubSub.subscribe(Brando.pubsub(), Environments.topic(site_id))
   end
@@ -1325,13 +1462,18 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
         gettext("Copy %{source} → %{target}", source: source, target: target)
 
       job.worker == Oban.Worker.to_string(EnvironmentSetLive) ->
-        environment = environment_name(environments, job.args["environment_id"])
+        environment = environment_name(environments, EnvironmentSetLive.target_id(job))
         gettext("Set %{environment} live", environment: environment)
 
       true ->
         job.worker
     end
   end
+
+  defp cancel_reason(%{cancelled_reason: :stale_review}), do: gettext("An environment changed after review.")
+
+  defp cancel_reason(%{cancelled_reason: :review_busy}),
+    do: gettext("Another operation blocked the live switch. Review the changes and try again.")
 
   defp cancel_reason(%{cancelled_reason: :scheduler_not_authorized, creator: %{name: name}}),
     do:

@@ -855,6 +855,11 @@ sender first, before the first compile.
   again; planning reads the cleared value as unchanged, so that release is an
   update, not a conflict. Run it once, as `brando_254`. Run
   `mix brando.gen.migrations` for it, then `mix brando.migrate`.
+- **Reviewed environment switches.** Before confirming a switch from
+  [a dynamic environment review](tenancy_and_environments.md#review-a-dynamic-environment),
+  drain old `environment_operations` workers and old admin sessions and
+  nodes that read the operation log. Older readers cannot load the new
+  `stale_review` and `review_busy` cancellation reasons.
 - **Markup in option labels.** A select, multi-select or radio shows its
   option labels as text, so a label written as HTML (a swatch, an icon) shows
   its tags. Pass such a label built in code as `Phoenix.HTML.raw(html)`, with

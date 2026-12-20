@@ -1863,6 +1863,90 @@ of a video, Brando never deletes that video at the provider: remove it there
 yourself, in the provider's dashboard, once no archive you may roll back to
 needs it.
 
+## Review a dynamic environment
+
+On **Environments**, choose **Review changes** beside **Set live** on a
+non-live environment. The site must be active, use dynamic delivery and
+already have a live environment. You need permission to promote environments
+on that site. This works in both `:single` and `:multi` mode. Static sites
+have a separate [build review](#review-a-static-build-before-publishing).
+
+**Setting live promotes the entire environment**, including entries outside
+the review. The list and its counts cover only the published entries you can
+read on each side. Brando uses identifiers with a page address and an
+installed, persistent blueprint. It skips deleted, draft and future-dated
+entries, missing records and retired blueprints. It needs the tenant tables
+behind the identifiers on each side.
+
+Brando matches paths after decoding URL escapes and removing trailing
+slashes. Moving a page appears as a removal and an addition. If several
+readable entries share a normalized path on one side, resolve the duplicate
+addresses before reviewing. **Changed** compares stored entry fields and
+rendered blocks. A layout, menu or frontend change can affect a page listed as
+**Unchanged**.
+
+Search for a path and open it to compare the rendered pages, including text,
+links, metadata and assets. Only that page runs the templates. It needs a
+[preview target](live_preview.md). Each side uses its environment's current
+frontend and assets. The review flags different frontend modules, effective
+asset sets or Vite manifests.
+
+**Rolling upgrades.** Before confirming a switch from a review, drain the
+old workers on the `environment_operations` queue and the old admin nodes
+and sessions that read the operation log. Older workers cannot run a
+reviewed job. Older readers raise an error when they load a cancellation
+with `stale_review` or `review_busy`, even after the job has been pruned.
+Ordinary **Set live** and scheduled switches remain available during the
+rollout.
+
+### What the reviewed switch checks
+
+Confirm **Set live** in the review to queue that comparison. Brando checks
+your access, the site, both environments, their hosts, the published URL
+inventories and the frontend selections again before copying the archive
+and inside the final switch. The check includes published entries outside
+your view, shared menus and their items and links, globals and their values,
+published fragments, site identities and SEO settings. For menu and global
+links to entries, it also checks the destination and default link text,
+including links to an external address. It checks these rows even when
+activity logging is disabled. Logged edits to those entries
+also count. Notes and account activity alone do not invalidate a review.
+
+The check cannot detect every change to external data or related records.
+An association-only edit needs to change a checked row, its rendered blocks
+or its recorded activity to be detected. A review uses the current release
+on the node serving it. During a rollout, code or files can change under the
+same module, asset set or manifest. Wait until the rollout finishes and
+review again if the frontend is changing.
+
+During the final check Brando locks your account, the grants or site
+assignment that allow the switch, delivery settings, environment rows
+and the asset selection, including the first activation. It briefly holds
+writes to the compared entry tables, shared content, identifiers and activity
+log. Visitors can still read pages. A conflicting writer makes the job retry
+within its three attempts. Each attempt checks access and the comparison
+again. If the comparison changed or the last attempt was blocked, the job
+is cancelled. Review the changes again before retrying.
+
+The operation log records the reason for cancellation. It can omit the
+environment or reviewer if a writer locks that row. If a lock on the site
+itself prevents the log entry, Brando writes a warning with the reason and
+keeps it in the job's `cancelled_because` metadata until Oban prunes the job.
+
+If you cancel a reviewed switch while it waits for the site lock, the worker
+skips the archive copy. If copying has begun, the worker finishes the copy,
+drops the unused archive and refreshes the archive list. You can leave the
+screen while this happens. The worker also drops the copy if Oban discards
+the job during archiving or the switch rolls back. Once the final check
+locks the job, cancellation is unavailable.
+
+A committed switch leaves the pending list and keeps the usual archive and
+rollback options. If the worker stops after commit, another attempt refreshes
+the host registry without switching again. It resumes webhooks and notification
+routes paused by the copy only if the same environment and schema are still
+live. Replacing that schema keeps the new copy paused even if the copy
+stopped before writing its log entry.
+
 ## Switch live, rollback, and delete
 
 Any environment can become the live environment:
