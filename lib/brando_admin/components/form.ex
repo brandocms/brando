@@ -143,6 +143,10 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:unsent_clocks, %{})
      |> assign(:blocks_detached?, false)
      |> assign(:working_copy, nil)
+     |> assign(:impact_scope, Brando.Impact.Resources.scope())
+     |> assign(:impact_review, nil)
+     |> assign(:review_guard, nil)
+     |> assign(:impact_collection, nil)
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
@@ -402,8 +406,14 @@ defmodule BrandoAdmin.Components.Form do
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
-  def update(%{event: "recheck_reads"}, socket),
-    do: {:ok, assign(socket, :read_generation, Brando.Authorization.Boundary.read_generation())}
+  def update(%{event: "recheck_reads"}, socket) do
+    {:ok,
+     assign(socket,
+       read_generation: Brando.Authorization.Boundary.read_generation(),
+       impact_review: nil,
+       impact_collection: nil
+     )}
+  end
 
   def update(%{action: :image_processed, image_id: id}, socket) do
     {:ok, update(socket, :processing_images, &Enum.reject(&1, fn proc_id -> proc_id == id end))}
@@ -1053,6 +1063,29 @@ defmodule BrandoAdmin.Components.Form do
      |> assign_block_map()
      |> assign_entry_for_blocks()}
   end
+
+  def update(%{event: "provide_root_blocks", tag: {:impact, ref}, block_field: field, root_changesets: roots}, socket) do
+    rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
+    {:ok, impact_part(socket, ref, {:block, field}, rows)}
+  end
+
+  def update(
+        %{event: "provide_transformer_data", tag: {:impact, ref}, transformer_field: field, transformer_data: data},
+        socket
+      ) do
+    {:ok, impact_part(socket, ref, {:transformer, field}, data)}
+  end
+
+  def update(
+        %{action: :accept_review, id: _, request_id: id, mode: mode, baseline: baseline},
+        %{assigns: %{impact_review: %{id: id} = review, tab_editing?: true}} = socket
+      ) do
+    socket = assign(socket, impact_review: nil, review_guard: {review, baseline})
+    {:noreply, socket} = handle_event(mode, %{}, socket)
+    {:ok, socket}
+  end
+
+  def update(%{action: :accept_review}, socket), do: {:ok, socket}
 
   # got all root changesets for the block field
   def update(
@@ -1798,7 +1831,7 @@ defmodule BrandoAdmin.Components.Form do
   # Events that wait for a heavy entry's blocks (`handle_event/3`)
   @wait_for_blocks ~w(save save_form push_submit push_submit_redirect push_submit_new push_submit_minor
                       open_live_preview open_live_preview_standalone select_preview_target
-                      share_link store_revision)
+                      share_link store_revision review_entry)
 
   # Events a tab that edits no more still takes (`handle_event/3`)
   @read_only_events ~w(blur noop draft_capture select_tab open_live_preview open_live_preview_standalone
@@ -5177,7 +5210,8 @@ defmodule BrandoAdmin.Components.Form do
         |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
 
       socket
-      |> store_revision(changeset, put_again)
+      |> store_revision(guard_review(socket, changeset, :store), put_again)
+      |> assign(:review_guard, nil)
       |> clear_blocks_root_changesets()
       |> reset_transformer_changesets()
     else
@@ -5768,6 +5802,10 @@ defmodule BrandoAdmin.Components.Form do
                 id={@id}
                 target={@myself}
                 languages?={@has_alternates?}
+                review?={
+                  @impact_scope != :unavailable and
+                    (@has_live_preview? or @has_revisioning? or @schema in [Brando.Navigation.Menu, Brando.Sites.GlobalSet])
+                }
                 share?={@has_live_preview? && BrandoAdmin.Authorization.allowed?(:export, @schema)}
                 sharing?={@sharing_preview?}
                 disabled={!@blocks_ready? or !@tab_editing?}
@@ -5964,6 +6002,17 @@ defmodule BrandoAdmin.Components.Form do
             />
           </.form>
 
+          <.live_component
+            :if={@impact_review}
+            module={BrandoAdmin.Components.EntryReview}
+            id={"#{@id}-impact"}
+            request={@impact_review}
+            form_id={@id}
+            user={@current_user}
+            form_cid={@myself}
+            origin={@impact_review.origin}
+          />
+
           <.drawer_recovery_form
             id={@id}
             myself={@myself}
@@ -6080,6 +6129,7 @@ defmodule BrandoAdmin.Components.Form do
   attr :id, :string, required: true
   attr :target, :any, required: true
   attr :languages?, :any, required: true
+  attr :review?, :boolean, required: true
   attr :share?, :any, required: true
   attr :sharing?, :boolean, required: true
   attr :disabled, :boolean, default: false
@@ -6092,7 +6142,7 @@ defmodule BrandoAdmin.Components.Form do
   defp toolbar_more(assigns) do
     ~H"""
     <div
-      :if={@languages? || @share?}
+      :if={@languages? || @share? || @review?}
       id={"#{@id}-more"}
       class="form-tool-more"
       phx-hook="Brando.FloatingDropdown"
@@ -6124,6 +6174,10 @@ defmodule BrandoAdmin.Components.Form do
         >
           <.icon name="languages" />
           <span>{gettext("Languages")}</span>
+        </button>
+        <button :if={@review?} type="button" class="menu-item" phx-click={JS.push("review_entry", target: @target)}>
+          <.icon name="copy" />
+          <span>{gettext("Review changes")}</span>
         </button>
         <button
           :if={@share?}
@@ -6801,6 +6855,8 @@ defmodule BrandoAdmin.Components.Form do
       |> lock_rows(socket, superuser?)
       |> Brando.Trait.Creator.stamp_if_edited(schema, current_user)
 
+    new_changeset = guard_review(socket, new_changeset, :save)
+    socket = assign(socket, :review_guard, nil)
     fence = Blocks.render_fence(new_changeset)
 
     send(self(), {:progress_popup, "Rendering blocks for entry..."})
@@ -6898,6 +6954,9 @@ defmodule BrandoAdmin.Components.Form do
       entry_or_default: entry_or_default,
       changeset: changeset
     }
+
+    changeset = guard_review(socket, changeset, :save)
+    socket = assign(socket, :review_guard, nil)
 
     case save_entry(socket, context, mutation_type, singular, changeset) do
       {:ok, entry} ->
@@ -7670,6 +7729,14 @@ defmodule BrandoAdmin.Components.Form do
     send(self(), {:toast, gettext("Gathering blocks for sharing...")})
     socket = assign(socket, :sharing_preview?, true)
     {:noreply, fetch_root_blocks(socket, :share, 500)}
+  end
+
+  def handle_event("close_entry_review", _, socket) do
+    {:noreply, assign(socket, impact_review: nil, impact_collection: nil)}
+  end
+
+  def handle_event("review_entry", params, socket) do
+    {:noreply, collect_impact(socket, params["revision"])}
   end
 
   def handle_event("store_revision", _, socket) do
@@ -9343,6 +9410,65 @@ defmodule BrandoAdmin.Components.Form do
         valid?: errors == [] and Enum.all?(Map.values(changes), &valid_change?/1)
     }
   end
+
+  # Keep preview, review and save responses separate. A second review
+  # supersedes the first even when the last transformer has yet to answer.
+  defp collect_impact(socket, revision) do
+    ref = make_ref()
+    blocks = Map.keys(socket.assigns.block_changesets)
+    transformers = Map.keys(socket.assigns.transformer_changesets)
+    pending = %{ref: ref, count: length(blocks) + length(transformers), parts: %{}, revision: revision}
+    socket = assign(socket, impact_collection: pending)
+
+    fetch_transformer_data(socket, {:impact, ref})
+
+    for field <- blocks do
+      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: {:impact, ref})
+    end
+
+    finish_impact(socket, pending)
+  end
+
+  defp impact_part(%{assigns: %{impact_collection: %{ref: ref} = pending}} = socket, ref, key, rows) do
+    pending = %{pending | parts: Map.put(pending.parts, key, rows)}
+    finish_impact(assign(socket, impact_collection: pending), pending)
+  end
+
+  defp impact_part(socket, _, _, _), do: socket
+
+  defp finish_impact(socket, %{parts: parts, count: count}) when map_size(parts) < count, do: socket
+
+  defp finish_impact(socket, %{parts: parts, revision: revision}) do
+    assigns = socket.assigns
+    blocks = for {{:block, field}, rows} <- parts, into: %{}, do: {field, rows}
+    transformers = for {{:transformer, field}, rows} <- parts, into: %{}, do: {field, rows}
+    fields = Enum.map(Map.keys(blocks), &:"entry_#{&1}") ++ Map.keys(transformers)
+
+    changeset =
+      blocks
+      |> assoc_all_block_fields(without_rows(assigns.form.source, fields))
+      |> assoc_all_transformer_fields(transformers, assigns.form_blueprint)
+      |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
+
+    request = %{
+      id: System.unique_integer([:positive]),
+      entry: Brando.Impact.Dynamic.working(changeset, assigns.updated_entry_assocs),
+      blueprint: assigns.form_blueprint,
+      target: assigns.live_preview_schema_target,
+      scope: assigns.impact_scope,
+      origin: socket.host_uri,
+      revision: revision,
+      revisioned?: assigns.has_revisioning?
+    }
+
+    assign(socket, impact_collection: nil, impact_review: request)
+  end
+
+  defp guard_review(%{assigns: %{review_guard: {review, baseline}} = assigns}, changeset, mode) do
+    BrandoAdmin.Components.EntryReview.guard(changeset, review, baseline, assigns.current_user, mode)
+  end
+
+  defp guard_review(_, changeset, _), do: changeset
 
   defp store_revision(socket, changeset, put_again) do
     result =

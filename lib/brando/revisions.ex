@@ -79,6 +79,19 @@ defmodule Brando.Revisions do
     end
   end
 
+  @doc "Revision numbers and scheduling flags for the comparison selectors, without snapshots or creator data."
+  def comparison_options(schema, entry_id) do
+    type = to_string(schema)
+    id = normalize_entry_id(entry_id)
+
+    Revision
+    |> where([r], r.entry_type == ^type and r.entry_id == ^id)
+    |> order_by([r], desc: r.revision)
+    |> select([r], map(r, [:revision, :scheduled]))
+    |> Brando.Authorization.Boundary.subject_query(schema, id)
+    |> Repo.all()
+  end
+
   @doc """
   List revision metadata without loading snapshot blobs.
 

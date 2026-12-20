@@ -55,6 +55,75 @@ renders that site's frontend. With nothing configured,
 `Brando.Site.Frontend.root_layout/1` returns the layout it is given. A site
 with no registered frontend cannot be previewed.
 
+### Review an edit before saving
+
+Open **More → Review changes** in the editor. **Before** starts with the saved
+entry. **After** shows the fields, blocks and nested rows in the editor when
+you opened the comparison. For a new entry only the proposed side has a
+preview. **Preview as** switches between the site's configured views, such as
+a case study and the same case in a listing. The selectors also offer
+[revisions](../guides/revisions.md#compare-versions), including scheduled ones.
+
+Use the divider, side-by-side view or a single side. Switch width to inspect
+a different layout, and move between changes with **Previous change** and
+**Next change**. Layout checks apply to the page and width you are inspecting.
+**Content** compares the edited fields and blocks, including when a template
+fails or the entry has no preview target.
+
+The two sides render separately with current templates and fresh preview
+assigns. They use the editor's current site and environment in a tenant
+installation. The comparison runs in the editor's browser, with scripts
+disabled. Brando reads styles, fonts and images from local frontend assets
+and public media. It excludes external resources and embedded pages.
+Photographs load on demand through signed links that expire after an hour.
+Reopen the comparison to renew them. Check script-driven interactions
+separately in Live Preview.
+
+Choose **Continue editing** to return to the form. While comparing the saved
+entry with the editor you can also **Save changes** or, on a saved entry
+with revisioning, **Store as revision**. These actions use the form's
+validation and permissions. If the entry or your edits changed during the
+review, open it again before applying the changes. Saving directly from the
+editor stays available.
+
+#### Check shared content on another page
+
+Choose **Find affected pages** and select a path. For a shared fragment,
+Brando follows references in blocks, including through other fragments.
+For a menu or a global set, any layout might read the value, so the list
+offers all readable addresses with a preview target. On **Globals**, review
+the current tab's values and return to the tab to save. Its conflict checks
+still apply.
+
+Brando also checks block data sources, identifier references and direct
+`belongs_to` relations. A matching page is a candidate. Brando renders it
+only when you select it, substituting the edited item for that render.
+Shared caches and saved HTML stay unchanged. The **Content** tab continues
+to describe the edited entry. Further activity in the environment can
+invalidate a review that inspected dependencies.
+
+Declare additional dependencies on the view that reads them. For example,
+a project index can list cases from a custom query.
+
+```elixir
+preview_target MyApp.Projects.Index do
+  depends_on [MyApp.Projects.Case]
+  layout {MyAppWeb.Layouts, "app"}
+  template {MyAppWeb.ProjectHTML, "index"}
+  assign :cases, fn _index -> MyApp.Projects.list_cases!(%{status: :published}) end
+end
+```
+
+Brando's ordinary single and list queries substitute matching entries
+after filtering and pagination. A custom query that returns schema structs
+can pipe its result through `Brando.Impact.Overrides.project/1` in the preview
+assign. Outside the comparison it returns its input. The preview keeps the
+query's existing membership and order. To show a newly added case, or a
+change to the sort order or publication status, define a listing view on
+the case itself that computes that list from the proposed entry.
+Arbitrary application queries and external data sources need explicit
+integration.
+
 ### Preloads, assigns, and refresh behavior
 
 - `schema_preloads` is passed to `Repo.preload/2` before assign callbacks. Include

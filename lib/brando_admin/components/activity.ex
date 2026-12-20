@@ -970,14 +970,15 @@ defmodule BrandoAdmin.Components.Activity do
     assigns =
       assign(assigns,
         result: result,
-        description: gettext("Revision #%{from} → revision #%{to}", from: result.from, to: result.to),
+        description:
+          result[:description] || gettext("Revision #%{from} → revision #%{to}", from: result.from, to: result.to),
         changed: Enum.reject(result.sections, &(&1[:kind] != :order and &1.before == &1.after))
       )
 
     ~H"""
     <div id={@id} class="activity-compare">
       <p :if={@changed == []} class="activity-compare-empty">
-        {gettext("These revisions have the same content.")}
+        {@result[:empty] || gettext("These revisions have the same content.")}
       </p>
       <%= for {section, index} <- Enum.with_index(@changed) do %>
         <section :if={section[:kind] == :order} class="draft-order-diff" aria-labelledby={"#{@id}-order-#{index}"}>

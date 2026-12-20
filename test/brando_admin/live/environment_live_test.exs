@@ -70,6 +70,40 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
     %{site: site, production: production}
   end
 
+  @tag :tmp_dir
+  test "review photos keep the signed site across tabs, check access again and stay in public media",
+       %{tmp_dir: root, site: site, production: env, current_user: other} do
+    alias Brando.Impact.{Photos, Resources}
+    put_test_env(:media_path, root)
+    editor = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    {:ok, _} = Access.grant(editor, site, :editor)
+    dir = Path.join(root, site.key)
+    File.mkdir_p!(Path.join(dir, "brando-private"))
+    file = Path.join(dir, "photo.jpg")
+    File.write!(file, "photo")
+    File.ln_s!(file, Path.join(dir, "alias.jpg"))
+    File.write!(Path.join(dir, "brando-private/private.jpg"), "private")
+    photos = Photos.new(URI.parse("https://admin.test"), editor)
+
+    token =
+      Tenant.with_prefix(Tenant.prefix(site, env), fn ->
+        assert Resources.path("media/alias.jpg") == nil
+        assert Resources.path("media/brando-private/private.jpg") == nil
+        assert Resources.path("media/../other/photo.jpg") == nil
+        context = {Resources.scope(), [{Brando.Pages.Page, 1}]}
+        {url, _} = Resources.url(photos, context, "media/photo.jpg")
+        Path.basename(url)
+      end)
+
+    Tenant.with_prefix("tenant_elsewhere_live", fn ->
+      assert {:ok, ^file} = Photos.resolve(token, editor, %{id: -1})
+      assert Tenant.current_prefix() == "tenant_elsewhere_live"
+      assert :error = Photos.resolve(token, other, site)
+      :ok = Access.revoke(editor, site)
+      assert :error = Photos.resolve(token, editor, site)
+    end)
+  end
+
   test "lists the live environment first, then the others by name", %{conn: conn, site: site, production: production} do
     {:ok, staging} = Environments.create_environment(site, %{name: "Staging", key: "staging"}, creator: :system)
     {:ok, preview} = Environments.create_environment(site, %{name: "Preview", key: "preview"}, creator: :system)

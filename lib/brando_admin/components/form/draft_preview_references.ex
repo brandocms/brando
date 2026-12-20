@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
   @moduledoc false
   use Gettext, backend: Brando.Gettext
   import Ecto.Query, only: [from: 2]
+  alias Brando.Authorization.{Boundary, Engine}
   alias Brando.Repo
 
   defstruct [:kind, :id, :title, :detail, :thumbnail]
@@ -20,7 +21,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
     "identifier_id" => :entry
   }
 
-  # Resolve both sides together: one query per kind, within the current tenant.
+  # Resolve both sides together, with the viewer's read permissions for each kind.
   # The recovery payload itself is never changed, including missing references.
   def prepare(saved, recovered, opts) do
     schema = opts[:schema]
@@ -38,18 +39,30 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
   end
 
   defp load(payloads, fields) do
-    payloads
-    |> references(fields)
-    |> Enum.uniq()
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.flat_map(fn {kind, ids} ->
-      schema = Map.fetch!(@schemas, kind)
-      query = from record in schema, where: record.id in ^ids
-      records = Repo.all(query)
-      records = if kind == :video, do: Repo.preload(records, [:file, :thumbnail]), else: records
-      Enum.map(records, &{{kind, &1.id}, preview(kind, &1)})
+    grouped =
+      payloads
+      |> references(fields)
+      |> Enum.uniq()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    Engine.with_snapshots(fn ->
+      for {kind, ids} <- grouped, record <- records(kind, ids), into: %{} do
+        {{kind, record.id}, preview(kind, record)}
+      end
     end)
-    |> Map.new()
+  end
+
+  defp records(kind, ids) do
+    records = Repo.all(from record in readable(kind), where: record.id in ^ids)
+
+    if kind == :video,
+      do: Repo.preload(records, file: readable(:file), thumbnail: readable(:image)),
+      else: records
+  end
+
+  defp readable(kind) do
+    schema = Map.fetch!(@schemas, kind)
+    Boundary.query(Ecto.Queryable.to_query(schema), schema)
   end
 
   defp references(%{"object_id" => value, "object_type" => type} = map, fields)

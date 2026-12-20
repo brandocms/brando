@@ -195,6 +195,13 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                       >
                         #{revision.revision}
                       </button>
+                      <button
+                        type="button"
+                        class="btn btn--sm"
+                        phx-click={JS.push("review_entry", value: %{revision: revision.revision}, target: @form_cid)}
+                      >
+                        {gettext("Compare")}
+                      </button>
                       <span :if={revision.schema_version} class="revision-schema">{gettext("Schema")} v{revision.schema_version}</span>
                     </td>
                     <td class="status">

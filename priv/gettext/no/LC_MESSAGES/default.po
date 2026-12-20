@@ -2839,6 +2839,7 @@ msgstr "Administrator"
 msgid "Advanced"
 msgstr "Avansert"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -4000,6 +4001,7 @@ msgstr "Feil i spørringen."
 msgid "Basic"
 msgstr "Enkel"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
@@ -4288,6 +4290,11 @@ msgstr "Boolsk verdi"
 #, elixir-autogen, elixir-format
 msgid "Bot probes"
 msgstr "Botforsøk"
+
+#: lib/brando_admin/components/impact_visual.ex
+#, elixir-autogen, elixir-format
+msgid "Both previews use current templates. Scripts, embedded pages and external resources are excluded."
+msgstr "Begge forhåndsvisningene bruker dagens maler. Skript, innebygde sider og eksterne ressurser er utelatt."
 
 #: lib/brando_admin/components/definition_file.ex
 #, elixir-autogen, elixir-format
@@ -5687,6 +5694,7 @@ msgstr "Kommentar — vises ikke i frontend"
 msgid "Common Crawl's open dataset, widely used for training"
 msgstr "Common Crawls åpne datasett, mye brukt til trening"
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Compare"
@@ -5721,6 +5729,11 @@ msgstr "Skillelinje for sammenligning"
 #, elixir-autogen, elixir-format
 msgid "Comparison mode"
 msgstr "Visningsmodus"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Comparison view"
+msgstr "Sammenligningsvisning"
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
@@ -6078,6 +6091,7 @@ msgstr "Seksjonsmal"
 msgid "Containers"
 msgstr "Seksjoner"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -6208,6 +6222,11 @@ msgstr "Innhold du har tilgang til, vises her når det er redigert."
 #, elixir-autogen, elixir-format
 msgid "Continue"
 msgstr "Fortsett"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Continue editing"
+msgstr "Fortsett å redigere"
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
@@ -9817,6 +9836,11 @@ msgstr "Finn en person"
 #, elixir-autogen, elixir-format
 msgid "Find a resource or action…"
 msgstr "Finn en ressurs eller handling…"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Find affected pages"
+msgstr "Finn berørte sider"
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
@@ -13650,6 +13674,7 @@ msgstr "Ny samtale"
 msgid "New draft"
 msgstr "Nytt utkast"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "New entry"
@@ -13924,6 +13949,11 @@ msgstr "Ingen tilkoblinger"
 #, elixir-autogen
 msgid "No content changes in this preview."
 msgstr "Ingen innholdsendringer i denne forhåndsvisningen."
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No content changes."
+msgstr "Ingen endringer i innholdet."
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
@@ -14264,6 +14294,11 @@ msgstr "Ingen operasjoner er registrert for dette nettstedet."
 msgid "No options found"
 msgstr "Ingen valg fantes"
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No other previewable pages found."
+msgstr "Fant ingen andre sider som kan forhåndsvises."
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "No other site is in this group yet."
@@ -14576,6 +14611,11 @@ msgstr "Ingen videoer i denne visningen"
 #, elixir-autogen, elixir-format
 msgid "No videos match “%{query}”."
 msgstr "Ingen videoer samsvarer med «%{query}»."
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "No visual preview is available for this comparison."
+msgstr "Ingen visuell forhåndsvisning er tilgjengelig for denne sammenligningen."
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
@@ -16161,6 +16201,11 @@ msgstr "Sider en Claude-bruker ber om"
 msgid "Pages a Perplexity user asks for. Usually ignores robots.txt"
 msgstr "Sider en Perplexity-bruker ber om. Ser som regel bort fra robots.txt"
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Pages to check"
+msgstr "Sider å sjekke"
+
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Pages using this fragment"
@@ -16690,6 +16735,7 @@ msgstr "Klargjør for gruppetilgang"
 msgid "Preparing review…"
 msgstr "Klargjør gjennomgang…"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Preparing the visual comparison…"
@@ -16729,6 +16775,7 @@ msgstr "Forhåndsvis en versjon"
 msgid "Preview a version before selecting it."
 msgstr "Forhåndsvis en versjon før du velger den."
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/preview_chooser.ex
 #, elixir-autogen, elixir-format
 msgid "Preview as"
@@ -18839,6 +18886,9 @@ msgstr "Gjennomgang"
 msgid "Review and edit group permissions and memberships before enabling group authorization."
 msgstr "Gjennomgå og rediger gruppetillatelser og medlemskap før du aktiverer gruppebasert tilgangsstyring."
 
+#: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/global_tabs.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #: lib/brando_admin/live/nav.ex
@@ -18968,6 +19018,11 @@ msgstr "Revisjon"
 #, elixir-autogen, elixir-format
 msgid "Revision #%{from} → revision #%{to}"
 msgstr "Versjon #%{from} → versjon #%{to}"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Revision #%{number}"
+msgstr "Revisjon nr. %{number}"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
@@ -19320,6 +19375,7 @@ msgstr "Lagre app"
 msgid "Save as new copy"
 msgstr "Lagre som ny kopi"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/image_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Save changes"
@@ -19477,6 +19533,7 @@ msgstr "Lagret før live-bytte"
 msgid "Saved elsewhere"
 msgstr "Lagret et annet sted"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Saved entry"
@@ -19625,6 +19682,7 @@ msgstr "Planlegg live-bytte"
 msgid "Schedule version"
 msgstr "Planlegg versjon"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/environment_live.ex
 #: lib/brando_admin/live/sites/scheduled_publishing_live.ex
@@ -19823,6 +19881,7 @@ msgstr "Søk er ikke satt opp her"
 msgid "Search modules"
 msgstr "Søk i moduler"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Search paths"
@@ -20674,6 +20733,7 @@ msgstr "Vis hurtigtaster"
 msgid "Show keys"
 msgstr "Vis nøkler"
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live/forms/submissions_live.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -21319,6 +21379,11 @@ msgstr "Stopper alle varsler på den og fjerner leveringsloggen."
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "Lagring"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "Store as revision"
+msgstr "Lagre som revisjon"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -22393,6 +22458,11 @@ msgstr "E-posten kunne ikke lages eller sendes"
 #, elixir-autogen, elixir-format
 msgid "The entry cannot be saved until these fields are fixed: %{fields}"
 msgstr "Oppføringen kan ikke lagres før disse feltene er rettet: %{fields}"
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "The entry changed during review. Review the changes again."
+msgstr "Oppføringen ble endret under gjennomgangen. Se gjennom endringene på nytt."
 
 #: lib/brando_admin/live/calendar_live.ex
 #, elixir-autogen, elixir-format
@@ -23589,6 +23659,11 @@ msgstr "Disse filene er endret på flere sider. Velg en sti for å se gjennom si
 msgid "These hosts were changed elsewhere, so what you typed here was not saved."
 msgstr "Vertene ble endret et annet sted, så det du skrev her, ble ikke lagret."
 
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "These pages may use this content. Choose a page to check its layout."
+msgstr "Disse sidene kan bruke innholdet. Velg en side for å sjekke utformingen."
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "These permissions are no longer registered and grant no access."
@@ -23891,6 +23966,7 @@ msgstr[1] "Dette kobler fra %{count} tilkoblede apper. Personene kan koble dem t
 msgid "This email was sent by %{site}."
 msgstr "Denne e-posten ble sendt av %{site}."
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
 msgid "This entry"
@@ -24363,6 +24439,11 @@ msgstr "Dette opplastede bygget leverer frontend-filene nå."
 #, elixir-autogen, elixir-format
 msgid "This user has no content to transfer."
 msgstr "Denne brukeren har ikke noe innhold å overføre."
+
+#: lib/brando_admin/components/entry_review.ex
+#, elixir-autogen, elixir-format
+msgid "This version is no longer available. Reopen the comparison."
+msgstr "Denne versjonen er ikke lenger tilgjengelig. Åpne sammenligningen på nytt."
 
 #: lib/brando_admin/components/video_player.ex
 #, elixir-autogen, elixir-format
@@ -25100,6 +25181,7 @@ msgid "Unreferenced footnote"
 msgstr "Fotnote uten referanse"
 
 #: lib/brando/frontend_edit/text.ex
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -26085,6 +26167,7 @@ msgstr "Besøkende per oppføring, i innholds-SEO. En utvikler setter det opp i 
 msgid "Visitors to %{domain} stop getting published build %{build} and get pages Phoenix renders from the live environment, so content changed since that build becomes public at once. The build is no longer published: switching back to static serves nothing from the installation until the next deploy. Publishing leaves the site’s menu."
 msgstr "Besøkende på %{domain} får ikke lenger publisert bygg %{build}, men sider Phoenix lager fra livemiljøet, så innhold endret siden det bygget blir offentlig med en gang. Bygget er ikke lenger publisert: bytter du tilbake til statisk, leverer installasjonen ingenting før neste publisering. Publisering forsvinner fra nettstedets meny."
 
+#: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Visual"

@@ -60,6 +60,27 @@ defmodule BrandoAdmin.GlobalValuesPermissionTest do
     %{"global_set" => Map.merge(params, %{"id" => set.id, "vars" => vars})}
   end
 
+  test "review a global value on a consuming page without changing public cache", %{conn: conn, owner: owner, set: set} do
+    page = Factory.insert(:page, uri: "impact-listing", creator: owner)
+    {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
+    view = open_globals(conn)
+    params = browser_params(set, %{"vars" => %{"0" => %{"id" => var_id(set, "tagline"), "value" => "Changed tagline"}}})
+    view |> element("[id^='set-'] form") |> render_change(params)
+    view |> element("[phx-click=review_globals]") |> render_click()
+    render_async(view)
+    view |> element("#global-impact [phx-click=review_consumers]") |> render_click()
+    render_async(view)
+    view |> element("#global-impact-consumer") |> render_change(%{"page" => identifier.url})
+    render_async(view)
+    html = render(view)
+    assert html =~ "Changed tagline"
+    assert has_element?(view, "#global-impact iframe[srcdoc*='Changed tagline']")
+    assert has_element?(view, "#global-impact iframe[srcdoc*='Hello']")
+    refute has_element?(view, "#global-impact [phx-click=accept_review]")
+    assert Brando.Cache.Globals.get("en")["settings"]["tagline"].value == "Hello"
+    assert saved_var(set, "tagline").value == "Hello"
+  end
+
   defp submit_globals(view, set, params) do
     view |> element("[id^='set-'] form") |> render_submit(browser_params(set, params))
   end

@@ -22,8 +22,10 @@ defmodule Brando.Impact.Sources do
   @marker ~r/^ \[\+:B<([^>]+)>\] $/
   @attribute "data-impact-source"
 
+  def clear(document), do: Tree.map(document, &clear_source/1)
+
   def annotate(document, body, path, site, build, user) do
-    clean = Tree.map(document, &clear_source/1)
+    clean = clear(document)
 
     if user && current_environment?(site, build) do
       Boundary.with_scope(Boundary.actor_scope(user), fn -> match_entry(clean, body, path, user, pin(site, build)) end)
@@ -229,6 +231,13 @@ defmodule Brando.Impact.Sources do
 
   # Visit each layer of embedding fragments in a batch. An unreadable
   # fragment must not expose either its contents or its consumers.
+  @doc "Readable direct and transitive consumers, including the fragment edges for a preview render."
+  def consumers(ids) do
+    deps = Enum.map(ids, &{:fragment, &1})
+    graph = uses(deps, %{})
+    {pages(deps, graph, MapSet.new(), []) |> Enum.uniq(), graph}
+  end
+
   defp uses([], graph), do: graph
 
   defp uses(deps, graph) do

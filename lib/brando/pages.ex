@@ -754,7 +754,7 @@ defmodule Brando.Pages do
     |> Enum.find(&(&1.id == id))
     |> case do
       nil -> {:error, {:fragment, :not_found, id}}
-      mod -> {:ok, mod}
+      mod -> {:ok, Brando.Impact.Overrides.fragment(mod)}
     end
   end
 
@@ -995,10 +995,12 @@ defmodule Brando.Pages do
 
   # rendered_blocks is pre-rendered CMS content from our own rendering pipeline
   # nosec
-  defp fragment_html(%Fragment{status: :published} = fragment),
-    do: fragment |> Brando.FrontendEdit.rendered_html(:blocks) |> Phoenix.HTML.raw()
-
-  defp fragment_html(%Fragment{}), do: {:safe, ""}
+  defp fragment_html(%Fragment{} = original) do
+    case Brando.Impact.Overrides.fragment(original) do
+      %{status: :published} = fragment -> fragment |> Brando.FrontendEdit.rendered_html(:blocks) |> Phoenix.HTML.raw()
+      _ -> {:safe, ""}
+    end
+  end
 
   @doc """
   Compute and store breadcrumbs for a page and its descendants.
