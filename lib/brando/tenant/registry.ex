@@ -511,7 +511,7 @@ defmodule Brando.Tenant.Registry do
     :ok
   end
 
-  @doc false
+  @doc "Takes the hosts trigger's transaction lock without waiting for a competing writer."
   @spec try_lock_hosts() :: boolean()
   def try_lock_hosts do
     sql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"

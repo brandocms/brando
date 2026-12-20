@@ -73,7 +73,7 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
     args = %{
       "site_id" => site.id,
-      "environment_id" => staging.id,
+      "reviewed_environment_id" => staging.id,
       "creator_id" => user.id,
       "review" => report.fingerprint
     }
@@ -164,6 +164,54 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert Registry.get_environment(staging.id).live
     assert [%{operation: :set_live}, _, _] = Environments.list_archives(site)
     assert Enum.all?(previous, &Schema.exists?/1)
+  end
+
+  test "a busy last attempt records why the reviewed switch was cancelled",
+       %{site: site, staging: staging, prefix: prefix, job: job} do
+    job = %{job | attempt: 3, max_attempts: 3}
+
+    assert {:ok, {:cancel, :review_busy}} =
+             Repo.transaction(fn ->
+               Repo.query!(~s|UPDATE "#{prefix}".content_identifiers SET url = NULL WHERE false|)
+               Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(10_000)
+             end)
+
+    assert [%{cancelled_reason: :review_busy, target_environment_id: target}] = Environments.list_operation_logs(site)
+    assert target == staging.id
+    refute Registry.get_environment(staging.id).live
+    assert Environments.list_archives(site) == []
+  end
+
+  test "a recovered job acknowledges only its own committed switch",
+       %{site: site, staging: staging, user: user, job: job} do
+    [first, second] =
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        for _ <- 1..2 do
+          {:ok, queued} =
+            Environments.schedule_set_live(staging, DateTime.utc_now(), creator: user, review: job.args["review"])
+
+          Repo.reload!(queued)
+        end
+      end)
+
+    assert :ok = EnvironmentSetLive.perform(first)
+    assert :ok = EnvironmentSetLive.perform(Repo.reload!(first))
+    assert :ok = EnvironmentSetLive.perform(first)
+    assert [%{operation: :set_live, cancelled_reason: nil}] = Environments.list_operation_logs(site)
+    assert {:cancel, :stale_review} = EnvironmentSetLive.perform(second)
+    assert [%{cancelled_reason: :stale_review}, %{cancelled_reason: nil}] = Environments.list_operation_logs(site)
+    assert [_] = Environments.list_archives(site)
+  end
+
+  test "the job marker and the live switch commit together",
+       %{site: site, live: live, job: job} do
+    queued = job.args |> EnvironmentSetLive.new() |> Repo.insert!() |> Repo.reload!()
+    Repo.query!("ALTER TABLE public.oban_jobs ADD CONSTRAINT keep_meta CHECK (meta = '{}'::jsonb) NOT VALID")
+
+    assert_raise Postgrex.Error, fn -> EnvironmentSetLive.perform(queued) end
+    assert Registry.get_environment(live.id).live
+    assert Environments.list_operation_logs(site) == []
+    assert Environments.list_archives(site) == []
   end
 
   test "an edit committed during the copy cancels the job and drops only the unused archive",

@@ -3421,6 +3421,11 @@ msgstr ""
 msgid "Another environment already uses this host."
 msgstr ""
 
+#: lib/brando_admin/live/sites/environment_live.ex
+#, elixir-autogen, elixir-format
+msgid "Another operation blocked the live switch. Review the changes and try again."
+msgstr ""
+
 #: lib/brando_admin/components/form/saved_elsewhere.ex
 #, elixir-autogen, elixir-format
 msgid "Another tab or editor saved %{field}"

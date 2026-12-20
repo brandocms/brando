@@ -11,13 +11,21 @@ defmodule Brando.Worker.EnvironmentSetLive do
   alias Brando.Environments
   alias Brando.Tenant.Registry
 
+  @doc false
+  def target_id(%Oban.Job{args: %{"reviewed_environment_id" => id}}), do: id
+  def target_id(%Oban.Job{args: %{"environment_id" => id}}), do: id
+
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"environment_id" => environment_id} = args} = job) do
-    environment = Registry.get_environment(environment_id)
+  def perform(%Oban.Job{args: args} = job) do
+    environment = Registry.get_environment(target_id(job))
+    reviewed? = Map.has_key?(args, "reviewed_environment_id") or Map.has_key?(args, "review")
 
     cond do
-      Map.has_key?(args, "review") and not reviewed_target?(environment, args) ->
-        Environments.cancel_stale_review(job)
+      reviewed? and Environments.review_committed?(job) ->
+        :ok
+
+      reviewed? and not reviewed_target?(environment, args) ->
+        Environments.cancel_review(job, :stale_review)
 
       is_nil(environment) ->
         {:cancel, :environment_not_found}
@@ -36,7 +44,7 @@ defmodule Brando.Worker.EnvironmentSetLive do
   defp reviewed_target?(_, _), do: false
 
   defp switch(%{args: args} = job, environment) do
-    opts = [creator_id: args["creator_id"], note: args["note"], review: args["review"]]
+    opts = [creator_id: args["creator_id"], note: args["note"], review: args["review"], review_job_id: job.id]
 
     case Environments.set_live(environment, opts) do
       {:ok, _} ->
@@ -45,11 +53,11 @@ defmodule Brando.Worker.EnvironmentSetLive do
       {:error, :forbidden} when is_map_key(args, "review") ->
         Environments.cancel_unauthorized(job, :set_live, environment)
 
-      {:error, :stale_review} ->
-        Environments.cancel_stale_review(job)
+      {:error, reason} when reason in [:stale_review, :environment_not_found] and is_map_key(args, "review") ->
+        Environments.cancel_review(job, :stale_review)
 
-      {:error, :environment_not_found} when is_map_key(args, "review") ->
-        Environments.cancel_stale_review(job)
+      {:error, :review_busy} when job.attempt >= job.max_attempts ->
+        Environments.cancel_review(job, :review_busy)
 
       # A busy review consumes one of the existing attempts. Oban runs
       # perform/1 from the start and rechecks the actor and review.

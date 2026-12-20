@@ -547,13 +547,17 @@ defmodule Brando.Environments do
     do: {:error, {:invalid_scheduled_at, scheduled_at}}
 
   defp do_schedule_set_live(%Environment{} = environment, %DateTime{} = scheduled_at, opts) do
+    # A worker from before reviews accepts any job with environment_id
+    # and would switch without checking the fingerprint.
+    target = if is_nil(opts[:review]), do: :environment_id, else: :reviewed_environment_id
+
     %{
       site_id: environment.site_id,
-      environment_id: environment.id,
       creator_id: creator_id(opts),
       note: opts[:note],
       review: opts[:review]
     }
+    |> Map.put(target, environment.id)
     |> compact_job_args()
     |> EnvironmentSetLive.new(scheduled_at: scheduled_at, tags: ["environment-operation"])
     |> Oban.insert()
@@ -594,6 +598,25 @@ defmodule Brando.Environments do
   # attempt it was cancelled in
   @cancel_reason_key "cancelled_because"
   @cancel_attempt_key "cancelled_attempt"
+  @committed_job_key "committed_review_job_id"
+
+  @doc """
+  Whether this exact job committed its reviewed switch before Oban could
+  acknowledge it. A second job for the same review still needs a fresh check.
+  """
+  def review_committed?(%Oban.Job{id: nil}), do: false
+
+  def review_committed?(%Oban.Job{id: id}) do
+    meta = Repo.one(from(j in Oban.Job, where: j.id == ^id, select: j.meta), @public_opts)
+    meta[@committed_job_key] == id
+  end
+
+  defp mark_review_committed(id) do
+    marker = %{@committed_job_key => id}
+
+    from(j in Oban.Job, where: j.id == ^id, update: [set: [meta: fragment("? || ?::jsonb", j.meta, ^marker)]])
+    |> Repo.update_all([], @public_opts)
+  end
 
   @doc "Lists pending copy/live-switch jobs for a site."
   @spec list_scheduled_operations(Site.t()) :: [Oban.Job.t()]
@@ -634,13 +657,13 @@ defmodule Brando.Environments do
 
   # The reviewed environment may have been deleted. Record the refusal on
   # the original site, without pointing at a missing or foreign target.
-  def cancel_stale_review(%Oban.Job{args: args} = job) do
+  def cancel_review(%Oban.Job{args: args} = job, reason) when reason in [:stale_review, :review_busy] do
     with id when is_integer(id) <- args["site_id"],
          %Site{} = site <- Registry.get_site(id) do
-      target = Enum.find(site.environments, &(&1.id == args["environment_id"]))
-      cancel_operation(job, :set_live, target || %Environment{site_id: id}, :stale_review)
+      target = Enum.find(site.environments, &(&1.id == EnvironmentSetLive.target_id(job)))
+      cancel_operation(job, :set_live, target || %Environment{site_id: id}, reason)
     else
-      _ -> {:cancel, :stale_review}
+      _ -> {:cancel, reason}
     end
   end
 
@@ -783,6 +806,7 @@ defmodule Brando.Environments do
           note: opts[:note]
         )
 
+        if opts[:review] && opts[:review_job_id], do: mark_review_committed(opts[:review_job_id])
         live_environment
 
       {:error, changeset} ->
@@ -858,11 +882,7 @@ defmodule Brando.Environments do
       # Taken here, as the trigger takes nothing for the release below: a
       # write binding the released domain would otherwise take the host lock
       # first and wait for this transaction at the unique index on `domain`
-      if review do
-        if not Registry.try_lock_hosts(), do: Repo.rollback(:review_busy)
-      else
-        Registry.lock_hosts()
-      end
+      if review, do: Registry.try_lock_hosts() || Repo.rollback(:review_busy), else: Registry.lock_hosts()
 
       # The unique index on `domain` and the trigger binding each host once
       # are not deferred: release the outgoing hosts first

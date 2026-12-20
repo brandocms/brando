@@ -1900,8 +1900,8 @@ and inside the final switch. The check includes published entries outside
 your view, shared menus and their items and links, globals and their values,
 published fragments, site identities and SEO settings. For menu and global
 links to entries, it also checks the destination and default link text,
-including links to an external address. It checks these
-rows even when activity logging is disabled. Logged edits to those entries
+including links to an external address. It checks these rows even when
+activity logging is disabled. Logged edits to those entries
 also count. Notes and account activity alone do not invalidate a review.
 
 The check cannot detect every change to external data or related records.
@@ -1917,11 +1917,12 @@ and the asset selection, including the first activation. It briefly holds
 writes to the compared entry tables, shared content, identifiers and activity
 log. Visitors can still read pages. A conflicting writer makes the job retry
 within its three attempts. Each attempt checks access and the comparison
-again. A changed comparison cancels the job and the operation log records
-why. A rolled-back switch discards its unused archive copy before releasing
-the site lock. A successful switch keeps the usual archive and rollback
-options. The ordinary **Set live** and scheduled switches remain available
-independently.
+again. If the comparison changed or the last attempt was blocked, the job
+is cancelled. The operation log shows which happened. Review the changes
+again before retrying. A rolled-back switch discards its unused archive
+copy before releasing the site lock. A successful switch keeps the usual
+archive and rollback options. The ordinary **Set live** and scheduled
+switches remain available independently.
 
 ## Switch live, rollback, and delete
 

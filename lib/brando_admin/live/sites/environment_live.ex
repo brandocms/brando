@@ -1235,7 +1235,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
     next =
       case {review, result} do
         {nil, _} -> nil
-        {%{state: state, visual: visual}, _} when state != :loading and visual != :loading -> review
+        {%{state: state, visual: visual}, _} when :loading not in [state, visual] -> review
         {_, {:error, :ambiguous_path}} -> %{state: :ambiguous, visual: nil}
         {_, {:error, :stale_review}} -> %{state: :stale, visual: nil}
         {%{state: :loading}, {:ok, report}} -> %{review | state: :ready, report: report}
@@ -1462,7 +1462,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
         gettext("Copy %{source} → %{target}", source: source, target: target)
 
       job.worker == Oban.Worker.to_string(EnvironmentSetLive) ->
-        environment = environment_name(environments, job.args["environment_id"])
+        environment = environment_name(environments, EnvironmentSetLive.target_id(job))
         gettext("Set %{environment} live", environment: environment)
 
       true ->
@@ -1471,6 +1471,9 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
   end
 
   defp cancel_reason(%{cancelled_reason: :stale_review}), do: gettext("An environment changed after review.")
+
+  defp cancel_reason(%{cancelled_reason: :review_busy}),
+    do: gettext("Another operation blocked the live switch. Review the changes and try again.")
 
   defp cancel_reason(%{cancelled_reason: :scheduler_not_authorized, creator: %{name: name}}),
     do:

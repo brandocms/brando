@@ -134,7 +134,10 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
     job = Brando.Repo.one!(from j in Oban.Job, where: j.worker == "Brando.Worker.EnvironmentSetLive")
     assert job.args["review"] == report.fingerprint
     assert job.args["creator_id"] == user.id
-    assert job.args["environment_id"] == staging.id
+    # Earlier workers accept any job with this key and ignore its review.
+    refute match?(%Oban.Job{args: %{"environment_id" => _}}, job)
+    assert job.args["reviewed_environment_id"] == staging.id
+    assert has_element?(view, "#environment-job-#{job.id}", "Set Staging live")
 
     view |> element("#environment-#{staging.id} [phx-click=review_environment]") |> render_click()
     render_async(view)
