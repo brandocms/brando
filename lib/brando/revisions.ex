@@ -754,49 +754,67 @@ defmodule Brando.Revisions do
   # it relinked any.
   defp restore_missing_block_links!(entry_schema, entry_id, target_entry) do
     function_exported?(entry_schema, :__blocks_fields__, 0) and
-      entry_schema.__blocks_fields__()
-      |> Enum.map(&restore_missing_block_field_links!(entry_schema, entry_id, target_entry, &1))
-      |> Enum.any?()
+      Enum.sum_by(entry_schema.__blocks_fields__(), fn field ->
+        assoc = :"entry_#{field.name}"
+        schema = entry_schema.__schema__(:association, assoc).related
+
+        target_entry
+        |> Map.get(assoc, [])
+        |> Enum.reject(&is_nil(Map.get(&1, :id)))
+        |> link_batches()
+        |> Enum.sum_by(&restore_block_links!(schema, entry_id, &1))
+      end) > 0
   end
 
-  defp restore_missing_block_field_links!(entry_schema, entry_id, target_entry, block_field) do
-    association_name = :"entry_#{block_field.name}"
-    entry_block_schema = entry_schema.__schema__(:association, association_name).related
-    block_schema = entry_block_schema.__schema__(:association, :block).related
+  # Bound the four parameters per inserted link. Start a new batch at a
+  # repeated id so its lookup sees whether the earlier insert succeeded
+  # or was skipped on conflict.
+  defp link_batches([]), do: []
 
-    target_entry
-    |> Map.get(association_name, [])
-    |> Enum.map(&restore_missing_block_link!(entry_block_schema, block_schema, entry_id, &1))
-    |> Enum.any?()
+  defp link_batches(links) do
+    Enum.chunk_while(
+      links,
+      {[], MapSet.new()},
+      fn link, {batch, ids} ->
+        if MapSet.size(ids) == 1_000 or MapSet.member?(ids, link.id) do
+          {:cont, Enum.reverse(batch), {[link], MapSet.new([link.id])}}
+        else
+          {:cont, {[link | batch], MapSet.put(ids, link.id)}}
+        end
+      end,
+      fn {batch, _} = acc -> {:cont, Enum.reverse(batch), acc} end
+    )
   end
 
-  defp restore_missing_block_link!(_entry_block_schema, _block_schema, _entry_id, %{id: nil}), do: false
+  defp restore_block_links!(schema, entry_id, links) do
+    present = existing_ids(schema, Enum.map(links, & &1.id))
 
-  defp restore_missing_block_link!(entry_block_schema, block_schema, entry_id, entry_block) do
-    cond do
-      Repo.get(entry_block_schema, entry_block.id) ->
-        false
+    rows =
+      for link <- links, not MapSet.member?(present, link.id) do
+        %{id: link.id, entry_id: entry_id, block_id: Map.get(link, :block_id), sequence: Map.get(link, :sequence)}
+      end
 
-      Repo.get(block_schema, entry_block.block_id) ->
-        {count, _} =
-          Repo.insert_all(
-            entry_block_schema,
-            [
-              %{
-                id: entry_block.id,
-                entry_id: entry_id,
-                block_id: entry_block.block_id,
-                sequence: entry_block.sequence
-              }
-            ],
-            on_conflict: :nothing
-          )
+    insert_block_links!(schema, rows)
+  end
 
-        count > 0
+  defp insert_block_links!(_schema, []), do: 0
 
-      true ->
-        Repo.rollback({:revision, {:missing_block, entry_block.block_id}})
+  defp insert_block_links!(schema, rows) do
+    block_schema = schema.__schema__(:association, :block).related
+    blocks = existing_ids(block_schema, Enum.map(rows, & &1.block_id))
+
+    if missing = Enum.find(rows, &(not MapSet.member?(blocks, &1.block_id))) do
+      Repo.rollback({:revision, {:missing_block, missing.block_id}})
     end
+
+    {count, _} = Repo.insert_all(schema, rows, on_conflict: :nothing)
+    count
+  end
+
+  defp existing_ids(schema, ids) do
+    from(row in schema, where: row.id in ^ids, select: row.id)
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   defp maybe_put_existing(params, key, value) do
