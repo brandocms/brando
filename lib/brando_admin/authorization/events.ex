@@ -389,9 +389,10 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(apply_import install_definitions restore retry_refresh)
     ],
     "BrandoAdmin.Sites.EnvironmentLive" => [
-      read: ~w(draft_hosts refresh),
+      read:
+        ~w(draft_hosts refresh review_environment close_environment_review review_environment_page filter_environment_pages),
       write:
-        ~w(cancel_operation create_environment delete_environment prune_archives queue_copy queue_set_live rollback schedule_copy schedule_set_live update_domain)
+        ~w(cancel_operation create_environment delete_environment prune_archives queue_copy set_reviewed_live queue_set_live rollback schedule_copy schedule_set_live update_domain)
     ],
     "BrandoAdmin.Sites.GlobalSetFormLive" => [
       read: ~w(add_select_var_option)

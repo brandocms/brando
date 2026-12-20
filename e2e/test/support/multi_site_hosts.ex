@@ -224,8 +224,29 @@ defmodule E2E.MultiSiteHosts do
     if opts[:queued], do: queue(acme, acme_live, acme_staging, admin)
     # Both switcher scenarios enter a working environment.
     if opts[:many_sites] || opts[:publish] == :ready, do: create_schema(acme_staging)
+    if opts[:review], do: review_pages(acme, acme_live, acme_staging, admin)
     if opts[:many_sites], do: many_sites(admin)
     if opts[:usage], do: usage(acme, acme_live, admin)
+  end
+
+  defp review_pages(site, live, staging, admin) do
+    create_schema(staging)
+
+    for {environment, title} <- [{live, "Spring collection"}, {staging, "Summer collection"}] do
+      Tenant.with_prefix(Tenant.prefix(site, environment), fn ->
+        {:ok, _} =
+          Brando.Pages.create_page(
+            %{
+              title: title,
+              uri: "collections",
+              language: "en",
+              template: "frontend_edit.html",
+              status: :published
+            },
+            admin
+          )
+      end)
+    end
   end
 
   @doc """

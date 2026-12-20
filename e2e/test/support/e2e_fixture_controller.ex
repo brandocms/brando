@@ -428,6 +428,10 @@ defmodule E2EFixtureController do
     MultiSiteHosts.setup(get_admin_user(), unwritable: true)
   end
 
+  defp build_scenario("multi-site-review") do
+    MultiSiteHosts.setup(get_admin_user(), review: true)
+  end
+
   defp build_scenario("multi-site-visual") do
     MultiSiteHosts.setup(get_admin_user(), published: true, publish: :visual)
   end

@@ -276,7 +276,7 @@ defmodule Brando.Environments do
         {:error, :environment_not_found}
 
       %Environment{live: true} = current_environment ->
-        {:ok, current_environment}
+        if opts[:review], do: {:error, :stale_review}, else: {:ok, current_environment}
 
       %Environment{} = current_environment ->
         current_environment.site_id
@@ -304,7 +304,7 @@ defmodule Brando.Environments do
   defp set_live_for_site(nil, _environment, _opts), do: {:error, :site_not_found}
 
   # The site's public base URL is its live environment's domain
-  # (`Brando.Utils.public_hostname/0`). Where the domains swap (`carry_host/2`)
+  # (`Brando.Utils.public_hostname/0`). Where the domains swap (`carry_host/3`)
   # it stays; on other static delivery it is the incoming environment's.
   defp public_domain_moved?(%Site{environments: environments}, live_environment) do
     previous = Enum.find(environments, & &1.live)
@@ -551,7 +551,8 @@ defmodule Brando.Environments do
       site_id: environment.site_id,
       environment_id: environment.id,
       creator_id: creator_id(opts),
-      note: opts[:note]
+      note: opts[:note],
+      review: opts[:review]
     }
     |> compact_job_args()
     |> EnvironmentSetLive.new(scheduled_at: scheduled_at, tags: ["environment-operation"])
@@ -638,7 +639,22 @@ defmodule Brando.Environments do
   """
   @spec cancel_unauthorized(Oban.Job.t(), :copy | :set_live, {Environment.t(), Environment.t()} | Environment.t()) ::
           {:cancel, :scheduler_not_authorized}
-  def cancel_unauthorized(%Oban.Job{} = job, operation, environments) do
+  def cancel_unauthorized(%Oban.Job{} = job, operation, environments),
+    do: cancel_operation(job, operation, environments, :scheduler_not_authorized)
+
+  # The reviewed environment may have been deleted. Record the refusal on
+  # the original site, without pointing at a missing or foreign target.
+  def cancel_stale_review(%Oban.Job{args: args} = job) do
+    with id when is_integer(id) <- args["site_id"],
+         %Site{} = site <- Registry.get_site(id) do
+      target = Enum.find(site.environments, &(&1.id == args["environment_id"]))
+      cancel_operation(job, :set_live, target || %Environment{site_id: id}, :stale_review)
+    else
+      _ -> {:cancel, :stale_review}
+    end
+  end
+
+  defp cancel_operation(job, operation, environments, reason) do
     {source, target} =
       case environments do
         {%Environment{} = source, %Environment{} = target} -> {source, target}
@@ -650,7 +666,7 @@ defmodule Brando.Environments do
       target_environment_id: target.id,
       creator_id: existing_user_id(job.args["creator_id"]),
       note: job.args["note"],
-      cancelled_reason: :scheduler_not_authorized
+      cancelled_reason: reason
     })
 
     # Oban marks the job cancelled after this returns, and may prune it soon
@@ -659,14 +675,14 @@ defmodule Brando.Environments do
     if job.id do
       meta =
         (job.meta || %{})
-        |> Map.put(@cancel_reason_key, "scheduler_not_authorized")
+        |> Map.put(@cancel_reason_key, to_string(reason))
         |> Map.put(@cancel_attempt_key, job.attempt)
 
       Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: [meta: meta]], @public_opts)
     end
 
     announce(target.site_id)
-    {:cancel, :scheduler_not_authorized}
+    {:cancel, reason}
   end
 
   # A deleted account's id would break the log's reference to it
@@ -697,9 +713,10 @@ defmodule Brando.Environments do
   end
 
   defp set_current_environment_live(site, environment, opts) do
-    with {:ok, archive_prefix} <- archive_live_environment(site, environment.id),
+    with :ok <- Brando.Impact.Environments.check(environment, creator_id(opts), opts[:review]),
+         {:ok, archive_prefix} <- archive_live_environment(site, environment.id),
          {:ok, live_environment} <-
-           persist_live_switch(site, environment, archive_prefix, opts) do
+           switch_with_archive(site, environment, archive_prefix, opts) do
       # Committed: webhooks paused because this environment was a copy now
       # call their endpoints. Those paused for another reason stay paused.
       Brando.Webhooks.after_going_live(Tenant.prefix(site, live_environment), opts[:creator] || :system)
@@ -709,32 +726,81 @@ defmodule Brando.Environments do
     end
   end
 
+  # Still inside with_site_lock. Only an explicit rollback tells us the
+  # completed copy is unused. A lost connection during COMMIT or a failure
+  # after commit must leave the archive available for recovery.
+  defp switch_with_archive(site, environment, archive, opts) do
+    switch = fn -> persist_live_switch(site, environment, archive, opts) end
+
+    if opts[:review], do: reviewed_transaction(switch, archive), else: Repo.transaction(switch)
+  end
+
+  defp reviewed_transaction(switch, archive) do
+    case Repo.transaction(fn -> reviewed_switch(switch) end) do
+      {:error, reason} = error ->
+        if archive, do: remove_unused_archive(archive)
+
+        case reason do
+          {:switch_exception, exception, stack} -> reraise exception, stack
+          _ -> error
+        end
+
+      success ->
+        success
+    end
+  end
+
+  # Convert errors raised inside the callback to explicit rollbacks. Never
+  # rescue around the transaction itself, where commit can be ambiguous.
+  defp reviewed_switch(switch) do
+    switch.()
+  rescue
+    error -> Repo.rollback({:switch_exception, error, __STACKTRACE__})
+  end
+
+  defp remove_unused_archive(archive) do
+    case Schema.drop(archive) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[Brando.Environments] Could not remove unused review archive #{archive}: #{inspect(reason)}")
+    end
+  end
+
   defp persist_live_switch(site, environment, archive_prefix, opts) do
-    Repo.transaction(fn ->
-      locked_ids = carry_host(site, environment)
+    locked_ids = carry_host(site, environment, opts)
 
-      environment.site_id
-      |> site_environments(locked_ids)
-      |> Repo.update_all([set: [live: false]], @public_opts)
+    environment.site_id
+    |> site_environments(locked_ids)
+    |> Repo.update_all([set: [live: false]], @public_opts)
 
-      Registry.get_environment(environment.id)
-      |> Environment.changeset(%{live: true})
-      |> Repo.update(@public_opts)
-      |> case do
-        {:ok, live_environment} ->
-          log_operation!(live_environment.site_id, :set_live,
-            target_environment_id: live_environment.id,
-            creator_id: creator_id(opts),
-            archive_schema: archive_prefix,
-            note: opts[:note]
-          )
+    Registry.get_environment(environment.id)
+    |> Environment.changeset(%{live: true})
+    |> Repo.update(@public_opts)
+    |> case do
+      {:ok, live_environment} ->
+        log_operation!(live_environment.site_id, :set_live,
+          target_environment_id: live_environment.id,
+          creator_id: creator_id(opts),
+          archive_schema: archive_prefix,
+          note: opts[:note]
+        )
 
-          live_environment
+        live_environment
 
-        {:error, changeset} ->
-          Repo.rollback(changeset)
-      end
-    end)
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
+  end
+
+  # Delivery can change independently of the environment-operation lock.
+  # Hold the site's current mode from the host decision through the commit.
+  defp lock_reviewed_site!(site_id) do
+    case Repo.one(from(s in Site, where: s.id == ^site_id, lock: "FOR SHARE NOWAIT"), @public_opts) do
+      %Site{delivery_mode: :dynamic, status: :active} = site -> site
+      _ -> Repo.rollback(:stale_review)
+    end
   end
 
   # On dynamic delivery, and on static delivery the installation serves
@@ -752,24 +818,44 @@ defmodule Brando.Environments do
   # Returns the ids of the rows it locked, which are the only rows the switch
   # may write after it: a row committed later can be held by a hosts save
   # waiting for the host lock this transaction holds. Nil when it locks none.
-  defp carry_host(%Site{} = site, %Environment{} = environment) do
-    if site.delivery_mode == :dynamic or Site.local_delivery?(site),
-      do: swap_hosts(environment),
-      else: nil
+  defp carry_host(site, environment, opts) do
+    if opts[:review] || site.delivery_mode == :dynamic || Site.local_delivery?(site) do
+      rows = if opts[:review], do: reviewed_rows!(site, environment, opts), else: lock_environments(site.id, false)
+      swap_hosts(rows, environment.id)
+      Enum.map(rows, & &1.id)
+    end
   end
 
-  defp swap_hosts(%Environment{id: id, site_id: site_id}) do
-    # Every row of the site, in id order, before the host lock: the switch
-    # then writes them all (`live: false`), and a hosts save holds its row
-    # before it takes the host lock
-    rows =
-      from(candidate in Environment,
-        where: candidate.site_id == ^site_id,
-        order_by: candidate.id,
-        lock: "FOR UPDATE"
-      )
-      |> Repo.all(@public_opts)
+  # A writer may be holding a conflicting lock. Translate that error only
+  # while acquiring the guard, before the first write and inside the transaction.
+  defp reviewed_rows!(site, environment, opts) do
+    site = lock_reviewed_site!(site.id)
+    rows = lock_environments(site.id, true)
+    Brando.Impact.Environments.guard_switch!(site, environment, creator_id(opts), opts[:review])
+    rows
+  rescue
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: :lock_not_available} ->
+          Repo.rollback(:review_busy)
 
+        %{code: code} when code in [:undefined_table, :undefined_column, :invalid_schema_name] ->
+          Repo.rollback(:stale_review)
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
+  end
+
+  defp lock_environments(site_id, reviewed?) do
+    # Every row of the site, in id order, before the host lock: the switch
+    # then writes them all, and a hosts save holds its row before the lock.
+    query = from candidate in Environment, where: candidate.site_id == ^site_id, order_by: candidate.id
+    locked = if reviewed?, do: from(e in query, lock: "FOR UPDATE NOWAIT"), else: from(e in query, lock: "FOR UPDATE")
+    Repo.all(locked, @public_opts)
+  end
+
+  defp swap_hosts(rows, id) do
     with %Environment{} = outgoing <- Enum.find(rows, &(&1.live and &1.id != id)),
          %Environment{} = incoming <- Enum.find(rows, &(&1.id == id)),
          false <- is_nil(outgoing.domain) and is_nil(incoming.domain) do
@@ -784,8 +870,6 @@ defmodule Brando.Environments do
       put_hosts(incoming, outgoing.domain, outgoing.redirect_hosts)
       put_hosts(outgoing, incoming.domain, incoming.redirect_hosts)
     end
-
-    Enum.map(rows, & &1.id)
   end
 
   defp site_environments(site_id, nil), do: from(candidate in Environment, where: candidate.site_id == ^site_id)

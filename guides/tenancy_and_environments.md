@@ -1863,6 +1863,63 @@ of a video, Brando never deletes that video at the provider: remove it there
 yourself, in the provider's dashboard, once no archive you may roll back to
 needs it.
 
+## Review a dynamic environment
+
+On **Environments**, choose **Review changes** beside **Set live** on a
+non-live environment. The site must be active, use dynamic delivery and
+already have a live environment. You need permission to promote environments
+on that site. This works in both `:single` and `:multi` mode. Static sites
+have a separate [build review](#review-a-static-build-before-publishing).
+
+**Setting live promotes the entire environment**, including entries outside
+the review. The list and its counts cover only the published entries you can
+read on each side. Brando uses identifiers with a page address and an
+installed, persistent blueprint. It skips deleted, draft and future-dated
+entries, missing records and retired blueprints. It needs the tenant tables
+behind the identifiers on each side.
+
+Brando matches paths after decoding URL escapes and removing trailing
+slashes. Moving a page appears as a removal and an addition. If several
+readable entries share a normalized path on one side, resolve the duplicate
+addresses before reviewing. **Changed** compares stored entry fields and
+rendered blocks. A layout, menu or frontend change can affect a page listed as
+**Unchanged**.
+
+Search for a path and open it to compare the rendered pages, including text,
+links, metadata and assets. Only that page runs the templates. It needs a
+[preview target](live_preview.md). Each side uses its environment's current
+frontend and assets. The review flags different frontend modules, effective
+asset sets or Vite manifests.
+
+### What the reviewed switch checks
+
+Confirm **Set live** in the review to queue that comparison. Brando checks
+your access, the site, both environments, their hosts, the published URL
+inventories and the frontend selections again before copying the archive
+and inside the final switch. The check includes published entries outside
+your view, shared menus and their items and links, globals and their values,
+published fragments, site identities and SEO settings. It checks these
+rows even when activity logging is disabled. Logged edits to those entries
+also count. Notes and account activity alone do not invalidate a review.
+
+The check cannot detect every change to external data or related records.
+An association-only edit needs to change a checked row, its rendered blocks
+or its recorded activity to be detected. A review uses the current release
+on the node serving it. During a rollout, code or files can change under the
+same module, asset set or manifest. Wait until the rollout finishes and
+review again if the frontend is changing.
+
+During the final check Brando locks delivery settings, environment rows
+and the asset selection, including the first activation. It briefly holds
+writes to the compared entry tables, shared content, identifiers and activity
+log. Visitors can still read pages. A conflicting writer makes the job retry
+within its three attempts. Each attempt checks access and the comparison
+again. A changed comparison cancels the job and the operation log records
+why. A rolled-back switch discards its unused archive copy before releasing
+the site lock. A successful switch keeps the usual archive and rollback
+options. The ordinary **Set live** and scheduled switches remain available
+independently.
+
 ## Switch live, rollback, and delete
 
 Any environment can become the live environment:

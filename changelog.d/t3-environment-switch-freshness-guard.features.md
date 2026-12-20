@@ -1,0 +1,1 @@
+- Review a dynamic environment against live before switching and cancel a reviewed promotion if the comparison has changed.

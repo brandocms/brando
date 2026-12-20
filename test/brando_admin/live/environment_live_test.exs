@@ -70,6 +70,429 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
     %{site: site, production: production}
   end
 
+  test "reviewing the live switch pairs by path, excludes drafts and refuses changes after queueing",
+       %{conn: conn, site: site, production: production, current_user: user} do
+    alias Brando.Impact.Environments, as: Impact
+    alias Brando.Pages.Page
+    {:ok, staging} = Environments.create_environment(site, %{name: "Staging", key: "staging"}, creator: :system)
+
+    for env <- [production, staging] do
+      prefix = Tenant.prefix(site, env)
+      :ok = Brando.TenantCloners.clone_structure("public", prefix)
+
+      Tenant.with_prefix(prefix, fn ->
+        for {uri, status} <- [{"about", :published}, {env.key, :published}, {"secret", :draft}] do
+          page = Factory.build(:page, creator: user, uri: uri, status: status, title: env.name) |> Brando.Repo.insert!()
+          Brando.Repo.insert!(%Brando.Content.Identifier{entry_id: page.id, schema: Page, url: "/" <> uri})
+        end
+      end)
+    end
+
+    Tenant.with_prefix(Tenant.prefix(site, staging), fn ->
+      Brando.Impact.Overrides.run(%{navigation: :staging}, fn ->
+        assert Brando.Impact.Overrides.get(:navigation, nil) == :staging
+
+        refute Tenant.with_prefix(Tenant.prefix(site, production), fn -> Brando.Impact.Overrides.get(:navigation, nil) end)
+      end)
+    end)
+
+    {:ok, report} = Impact.review(site.id, staging.id, user)
+
+    assert Enum.map(report.rows, &{&1.path, &1.state}) == [
+             {"/about", :changed},
+             {"/production", :removed},
+             {"/staging", :added}
+           ]
+
+    assert {:ok, visual} = Impact.compare(report, "/about", user, nil, :listing)
+    assert visual.before.html =~ production.name
+    assert visual.proposed.html =~ staging.name
+    assert {:ok, %{before: nil}} = Impact.compare(report, "/staging", user, nil, :listing)
+    assert :ok = Impact.check(staging, user.id, report.fingerprint)
+    assert {:error, :stale_review} = Impact.review(site.id, production.id, user)
+
+    {:ok, view, _} = live(conn, "/admin/config/environments")
+    view |> element("#environment-#{staging.id} [phx-click=review_environment]") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#environment-review code", "/about")
+    refute has_element?(view, "#environment-review code", "/secret")
+    view |> element("#environment-filter") |> render_change(%{"query" => "about"})
+    refute has_element?(view, "#environment-review code", "/production")
+
+    # Oban checks the inserting process as well as its callers. Hold the
+    # job until the other editor has changed staging.
+    :sys.replace_state(view.pid, fn state ->
+      Process.put(:oban_testing, :manual)
+      state
+    end)
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      view |> element("#environment-review [phx-click=set_reviewed_live]") |> render_click()
+    end)
+
+    refute has_element?(view, "#environment-review [phx-click=set_reviewed_live]")
+    job = Brando.Repo.one!(from j in Oban.Job, where: j.worker == "Brando.Worker.EnvironmentSetLive")
+    assert job.args["review"] == report.fingerprint
+    assert job.args["creator_id"] == user.id
+    assert job.args["environment_id"] == staging.id
+
+    view |> element("#environment-#{staging.id} [phx-click=review_environment]") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#environment-review [phx-click=set_reviewed_live]")
+
+    Tenant.with_prefix(Tenant.prefix(site, staging), fn ->
+      page = Brando.Repo.get_by!(Page, uri: "about")
+      Brando.Repo.update!(Ecto.Changeset.change(page, title: "Updated during review"))
+    end)
+
+    assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+    assert {:cancel, :stale_review} = Brando.Worker.EnvironmentSetLive.perform(job)
+    assert Registry.get_environment(production.id).live
+    assert {:error, :stale_review} = Impact.compare(report, "/about", user, nil)
+    assert has_element?(view, "#environment-review [role=alert]")
+    refute has_element?(view, "#environment-review [phx-click=set_reviewed_live]")
+  end
+
+  @tag :tmp_dir
+  test "replacing a manifestless asset set invalidates a reviewed live switch", %{
+    site: site,
+    production: production,
+    current_user: user,
+    tmp_dir: root
+  } do
+    alias Brando.Assets.SiteAssets
+    alias Brando.Impact.Environments, as: Impact
+    put_test_env(:sites_path, Path.join(root, "sites"))
+    SiteAssets.invalidate_cache()
+    on_exit(&SiteAssets.invalidate_cache/0)
+    staging = review_environments(site, production)
+
+    [first, second] =
+      for name <- ["first", "second"] do
+        dir = Path.join(SiteAssets.sets_root(site), name)
+        File.mkdir_p!(Path.join(dir, "assets"))
+        File.write!(Path.join(dir, "assets/site.css"), ".#{name} {}")
+        {:ok, set} = SiteAssets.register_set(site, dir, %{})
+        set
+      end
+
+    {:ok, _} = SiteAssets.activate_set(first.id)
+    {:ok, report} = Impact.review(site.id, staging.id, user)
+    refute report.assets_changed
+    {:ok, _} = SiteAssets.activate_environment_set(second.id, staging)
+    assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+    {:ok, revised} = Impact.review(site.id, staging.id, user)
+    assert revised.assets_changed
+    {:ok, _} = SiteAssets.activate_set(second.id)
+    assert {:error, :stale_review} = Impact.check(staging, user.id, revised.fingerprint)
+  end
+
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "review and promotion skip identifiers for removed or embedded blueprints in #{mode} mode",
+         %{site: site, production: production, current_user: user, mode: mode} do
+      put_test_env(:authorization_mode, mode)
+      if mode == :groups, do: {:ok, _} = Migration.run()
+      staging = review_environments(site, production)
+
+      for schema <- [RemovedBlueprint, Brando.Sites.Link] do
+        Brando.Repo.insert!(
+          %Brando.Content.Identifier{entry_id: System.unique_integer([:positive]), schema: schema, url: "/retired"},
+          prefix: Tenant.prefix(site, staging)
+        )
+      end
+
+      assert {:ok, %{rows: []} = report} = Brando.Impact.Environments.review(site.id, staging.id, user)
+      assert {:ok, %{live: true}} = Environments.set_live(staging, creator: user, review: report.fingerprint)
+    end
+  end
+
+  for mode <- [:single, :multi] do
+    @tag tmp_dir: true, mode: mode
+    test "a reviewed switch locks delivery, hosts, content and the first asset selection in #{mode} mode",
+         %{site: site, production: production, current_user: user, tmp_dir: root, mode: mode} do
+      alias Brando.Assets.SiteAssets
+      put_test_env(:tenancy_mode, mode)
+      put_test_env(:site_key, site.key)
+      put_test_env(:sites_path, Path.join(root, "sites"))
+      put_test_env(:site_assets_path, Path.join(root, "standalone"))
+      SiteAssets.invalidate_cache()
+      on_exit(&SiteAssets.invalidate_cache/0)
+
+      staging = review_environments(site, production)
+      scope = if mode == :multi, do: site
+      assert SiteAssets.list_sets(scope) == []
+      {:ok, report} = Brando.Impact.Environments.review(site.id, staging.id, user)
+      selection = {:locked_selection, SiteAssets.lock_key(scope) <> ":selection"}
+      id = make_ref()
+      :ok = :telemetry.attach(id, [:brando_integration, :repo, :query], &trace_switch/4, {self(), id})
+
+      try do
+        assert {:ok, %{live: true}} = Environments.set_live(staging, creator: user, review: report.fingerprint)
+
+        assert_events(id, [
+          :checked,
+          :checked,
+          :locked_site,
+          :locked_hosts,
+          selection,
+          :locked_entries,
+          :checked,
+          :locked_entries,
+          :checked
+        ])
+
+        path = Brando.SiteAssetsFixtures.create_set(scope, "first", "first", "first.css")
+        {:ok, set} = SiteAssets.register_set(scope, path, %{})
+        refute_received {^id, ^selection}
+        assert {:ok, _} = SiteAssets.activate_set(set.id)
+        assert_events(id, [selection, :asset_write, :asset_write])
+        assert :ok = SiteAssets.deactivate(scope)
+        assert_events(id, [selection, :asset_write])
+      after
+        :telemetry.detach(id)
+      end
+    end
+  end
+
+  defp assert_events(id, events) do
+    for expected <- events do
+      assert_received {^id, event}
+      assert event == expected
+    end
+  end
+
+  defp trace_switch(_, _, metadata, {test, id}) when test == self() do
+    if event = switch_event(metadata), do: send(test, {id, event})
+  end
+
+  defp trace_switch(_, _, _, _), do: :ok
+
+  defp switch_event(%{query: "SELECT pg_advisory_xact_lock(" <> _, params: ["site-assets:" <> _ = key]}),
+    do: {:locked_selection, key}
+
+  defp switch_event(%{query: "SELECT pg_try_advisory_xact_lock(" <> _, params: ["site-assets:" <> _ = key]}),
+    do: {:locked_selection, key}
+
+  defp switch_event(%{query: "UPDATE " <> _, source: "site_asset_sets"}), do: :asset_write
+  defp switch_event(%{query: "LOCK TABLE " <> tables}), do: if(tables =~ "content_identifiers", do: :locked_entries)
+  defp switch_event(%{source: "sites", query: query}), do: if(query =~ "FOR SHARE", do: :locked_site)
+  defp switch_event(%{source: "environments", query: query}), do: if(query =~ "FOR UPDATE", do: :locked_hosts)
+  defp switch_event(%{source: "activity_events"}), do: :checked
+  defp switch_event(_), do: nil
+
+  defp review_environments(site, production) do
+    {:ok, staging} = Environments.create_environment(site, %{name: "Staging", key: "staging"}, creator: :system)
+
+    for env <- [production, staging] do
+      :ok = Brando.TenantCloners.clone_structure("public", Tenant.prefix(site, env))
+    end
+
+    staging
+  end
+
+  describe "reviewing a dynamic environment" do
+    alias Brando.Activity.Event
+    alias Brando.Content.Identifier
+    alias Brando.Impact.Environments, as: Impact
+    alias Brando.Pages.Page
+
+    setup %{site: site, production: production} do
+      staging = review_environments(site, production)
+      %{staging: staging, prefix: Tenant.prefix(site, staging)}
+    end
+
+    defp add_page(prefix, user, path, attrs \\ []) do
+      Tenant.with_prefix(prefix, fn ->
+        page =
+          Factory.build(:page, Keyword.merge([creator: user, uri: String.trim(URI.decode(path), "/")], attrs))
+          |> Brando.Repo.insert!()
+
+        Brando.Repo.insert!(%Identifier{entry_id: page.id, schema: Page, url: path})
+        page
+      end)
+    end
+
+    test "a single-site review is bound to the configured site",
+         %{site: site, staging: staging, current_user: user} do
+      put_test_env(:tenancy_mode, :single)
+      put_test_env(:site_key, "another-site")
+      assert {:error, :stale_review} = Impact.review(site.id, staging.id, user)
+    end
+
+    test "a queued review cannot switch a different site or silently succeed for an already live target",
+         %{site: site, production: production, staging: staging, current_user: user} do
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+
+      args = %{
+        "site_id" => site.id,
+        "creator_id" => user.id,
+        "environment_id" => staging.id,
+        "review" => report.fingerprint
+      }
+
+      assert {:cancel, :stale_review} =
+               Brando.Worker.EnvironmentSetLive.perform(%Oban.Job{args: %{args | "site_id" => -1}})
+
+      assert Registry.get_environment(production.id).live
+      assert {:ok, %{live: true}} = Environments.set_live(staging, creator: user)
+      assert {:cancel, :stale_review} = Brando.Worker.EnvironmentSetLive.perform(%Oban.Job{args: args})
+      assert [%{operation: :set_live}] = Environments.list_archives(site)
+    end
+
+    test "deleting a reviewed target cancels and leaves a record on the site",
+         %{site: site, staging: staging, current_user: user} do
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+
+      args = %{
+        "site_id" => site.id,
+        "creator_id" => user.id,
+        "environment_id" => staging.id,
+        "review" => report.fingerprint
+      }
+
+      {:ok, _} = Registry.delete_environment(staging)
+      assert {:cancel, :stale_review} = Brando.Worker.EnvironmentSetLive.perform(%Oban.Job{args: args})
+
+      assert Enum.any?(
+               Environments.list_operation_logs(site),
+               &(&1.cancelled_reason == :stale_review and is_nil(&1.target_environment_id))
+             )
+    end
+
+    test "the reviewed button queues a working job without exposing the guard to the browser",
+         %{site: site, production: production, staging: staging, current_user: user, conn: conn} do
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+      {:ok, view, _} = live(conn, "/admin/config/environments")
+      view |> element("#environment-#{staging.id} [phx-click=review_environment]") |> render_click()
+      refute render_async(view) =~ report.fingerprint
+      render_click(view, "set_reviewed_live", %{"review" => "stale confirmation"})
+      assert Registry.get_environment(production.id).live
+      view |> element("#environment-review [phx-click=set_reviewed_live]") |> render_click()
+      assert Registry.get_environment(staging.id).live
+      assert [%{operation: :set_live}] = Environments.list_archives(site)
+    end
+
+    test "a static site offers only the ordinary switch",
+         %{site: site, staging: staging, current_user: user, conn: conn} do
+      Repo.update!(Ecto.Changeset.change(site, delivery_mode: :static))
+      {:ok, view, _} = live(conn, "/admin/config/environments")
+      refute has_element?(view, "[phx-click=review_environment]")
+      assert has_element?(view, "#environment-#{staging.id} [phx-click=queue_set_live]")
+      assert {:error, :stale_review} = Impact.review(site.id, staging.id, user)
+    end
+
+    test "only published entries count and a normalized path can match different IDs",
+         %{site: site, production: live, staging: staging, prefix: prefix, current_user: user} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      add_page(prefix, user, "/later", publish_at: DateTime.add(now, 3600))
+      add_page(prefix, user, "/gone", deleted_at: now)
+      add_page(prefix, user, "/%61bout/")
+      add_page(Tenant.prefix(site, live), user, "/about")
+      Brando.Repo.insert!(%Identifier{entry_id: -1, schema: Page, url: "/orphan"}, prefix: prefix)
+      assert {:ok, %{rows: [%{path: "/about", state: :unchanged}]}} = Impact.review(site.id, staging.id, user)
+    end
+
+    test "two entries at the same normalized path cannot be reviewed as one",
+         %{site: site, staging: staging, prefix: prefix, current_user: user} do
+      add_page(prefix, user, "/about")
+      add_page(prefix, user, "/%61bout/", uri: "alias")
+      assert {:error, :ambiguous_path} = Impact.review(site.id, staging.id, user)
+    end
+
+    test "a missing table for an identified entry blocks review and invalidates a queued switch",
+         %{site: site, staging: staging, prefix: prefix, current_user: user} do
+      add_page(prefix, user, "/about")
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+      Repo.query!(~s|DROP TABLE "#{prefix}".pages|)
+      assert {:error, :unavailable} = Impact.review(site.id, staging.id, user)
+      assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+    end
+
+    test "only the environment with a URL for the blueprint needs its table",
+         %{site: site, production: live, staging: staging, prefix: prefix, current_user: user} do
+      add_page(prefix, user, "/about")
+      Repo.query!(~s|DROP TABLE "#{Tenant.prefix(site, live)}".pages|)
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+      assert {:ok, %{live: true}} = Environments.set_live(staging, creator: user, review: report.fingerprint)
+    end
+
+    test "notes and account events leave review valid, but content activity counts",
+         %{site: site, staging: staging, prefix: prefix, current_user: user} do
+      page = add_page(prefix, user, "/about")
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+
+      for {schema, action} <- [{Page, :note_added}, {Brando.Users.User, :updated}] do
+        Brando.Repo.insert!(%Event{schema: to_string(schema), entry_id: page.id, action: action}, prefix: prefix)
+      end
+
+      assert :ok = Impact.check(staging, user.id, report.fingerprint)
+      Brando.Repo.insert!(%Event{schema: to_string(Page), entry_id: page.id, action: :updated}, prefix: prefix)
+      assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+    end
+
+    test "shared content invalidates review even without an activity event",
+         %{site: site, staging: staging, prefix: prefix, current_user: user} do
+      alias Brando.Navigation.Menu
+      alias Brando.Sites.GlobalSet
+      put_test_env(Brando.Activity, ignore: [Menu, GlobalSet, Brando.Pages.Fragment])
+      menu = %Menu{title: "Main", key: "main", status: :published, language: :en, creator_id: user.id}
+      globals = %GlobalSet{key: "contact", label: "Contact", language: :en, creator_id: user.id}
+      set = Brando.Repo.insert!(globals, prefix: prefix)
+
+      for row <- [
+            menu,
+            Factory.build(:fragment, creator: user),
+            Factory.build(:var_text, creator: user, global_set_id: set.id)
+          ] do
+        {:ok, report} = Impact.review(site.id, staging.id, user)
+        Brando.Repo.insert!(row, prefix: prefix)
+        assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+      end
+    end
+
+    test "a promoter sees no restricted paths or counts but those entries still guard the switch",
+         %{site: site, production: production, staging: staging, prefix: prefix, current_user: owner} do
+      put_test_env(:authorization_mode, :groups)
+      {:ok, _} = Migration.run()
+      user = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+      scope = Scope.site(owner, site, production)
+
+      {:ok, group} =
+        Groups.create(scope, %{name: "Promote"}, [
+          "brando.admin.access",
+          "brando.environments.read",
+          "brando.environments.promote"
+        ])
+
+      {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+      page = add_page(prefix, owner, "/restricted")
+      {:ok, %{rows: []} = report} = Impact.review(site.id, staging.id, user)
+      assert {:error, :stale_review} = Impact.compare(report, "/restricted", user, nil)
+      {:ok, view, _} = live(log_in_user(build_conn(), user), "/admin/config/environments")
+      view |> element("#environment-#{staging.id} [phx-click=review_environment]") |> render_click()
+      html = render_async(view)
+      refute html =~ "/restricted"
+      assert has_element?(view, "#environment-review", "entire environment")
+      assert has_element?(view, "#environment-review .badge", "Added · 0")
+      Brando.Repo.update!(Ecto.Changeset.change(page, title: "Change"), prefix: prefix)
+      assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+      {:ok, :ok} = Groups.remove_member(scope, group.id, user.id)
+      assert {:error, :stale_review} = Impact.review(site.id, staging.id, user)
+
+      job = %Oban.Job{
+        args: %{
+          "creator_id" => user.id,
+          "environment_id" => staging.id,
+          "site_id" => site.id,
+          "review" => report.fingerprint
+        }
+      }
+
+      assert {:cancel, :scheduler_not_authorized} = Brando.Worker.EnvironmentSetLive.perform(job)
+    end
+  end
+
   @tag :tmp_dir
   test "review photos keep the signed site across tabs, check access again and stay in public media",
        %{tmp_dir: root, site: site, production: env, current_user: other} do

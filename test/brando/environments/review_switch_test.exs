@@ -1,0 +1,213 @@
+defmodule Brando.Environments.ReviewSwitchTest do
+  # Not async: swaps the repo and tenant settings to exercise real transactions.
+  use ExUnit.Case, async: false
+
+  import Brando.Test.Support, only: [put_test_env: 2]
+  alias Brando.Assets.SiteAssets
+  alias Brando.Environments
+  alias Brando.Environments.Schema
+  alias Brando.Impact.Environments, as: Impact
+  alias Brando.Tenant
+  alias Brando.Tenant.Registry
+  alias Brando.Test.Committed
+  alias Brando.Test.Committed.Repo
+  alias Brando.Worker.EnvironmentSetLive
+
+  @moduletag :tmp_dir
+
+  defmodule Cloner do
+    @behaviour Brando.Environments.SchemaCloner
+    @impl true
+    def clone_schema(_source, target) do
+      :ok = Schema.create(target)
+      if fun = Process.get(:after_archive), do: fun.()
+      :ok
+    end
+  end
+
+  setup_all do
+    Committed.template()
+  end
+
+  setup tags do
+    :ok = Committed.start(tags.template)
+    put_test_env(:sites_path, Path.join(tags.tmp_dir, "sites"))
+    put_test_env(:authorization_mode, :legacy)
+    put_test_env(:tenancy_mode, :multi)
+    put_test_env(:environment_schema_cloner, Cloner)
+    Tenant.Cache.clear()
+    Tenant.put_prefix(nil)
+
+    on_exit(fn ->
+      Tenant.Cache.clear()
+      Tenant.put_prefix(nil)
+      SiteAssets.invalidate_cache()
+    end)
+
+    {:ok, site} =
+      Registry.create_site(%{
+        name: "Review",
+        key: "review",
+        languages: ["en"],
+        default_language: "en",
+        status: :active,
+        delivery_mode: :dynamic
+      })
+
+    [live, staging] =
+      for key <- ["live", "staging"] do
+        {:ok, env} =
+          Registry.create_environment(site, %{name: key, key: key, live: key == "live", domain: key <> ".review.test"},
+            actor: :system
+          )
+
+        prefix = Tenant.prefix(site, env)
+        :ok = Schema.create(prefix)
+        :ok = Brando.TenantCloners.clone_structure("public", prefix)
+        env
+      end
+
+    user = Brando.Factory.insert(:random_user, role: :superuser)
+    {:ok, report} = Impact.review(site.id, staging.id, user)
+
+    args = %{
+      "site_id" => site.id,
+      "environment_id" => staging.id,
+      "creator_id" => user.id,
+      "review" => report.fingerprint
+    }
+
+    %{site: site, live: live, staging: staging, prefix: Tenant.prefix(site, staging), job: %Oban.Job{args: args}}
+  end
+
+  test "a busy job preserves archive slots and succeeds after the writer leaves",
+       %{site: site, staging: staging, live: live, job: job, prefix: prefix} do
+    previous =
+      for year <- [2024, 2025] do
+        archive = Environments.archive_prefix(Tenant.prefix(site, live), "#{year}0101000000")
+        :ok = Schema.create(archive)
+        archive
+      end
+
+    assert {:ok, {:error, :review_busy}} =
+             Repo.transaction(fn ->
+               Repo.query!(~s|UPDATE "#{prefix}".content_identifiers SET url = NULL WHERE false|)
+               Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(10_000)
+             end)
+
+    assert Registry.get_environment(live.id).live
+    assert Enum.map(Environments.list_archives(site), & &1.schema) == Enum.reverse(previous)
+    assert Environments.list_operation_logs(site) == []
+
+    assert :ok = EnvironmentSetLive.perform(job)
+    assert Registry.get_environment(staging.id).domain == live.domain
+    assert Registry.get_environment(staging.id).live
+    assert [%{operation: :set_live}, _, _] = Environments.list_archives(site)
+    assert Enum.all?(previous, &Schema.exists?/1)
+  end
+
+  test "an edit committed during the copy cancels the job and drops only the unused archive",
+       %{site: site, live: live, staging: staging, job: job} do
+    old = Environments.archive_prefix(Tenant.prefix(site, live), "20250101000000")
+    :ok = Schema.create(old)
+
+    Process.put(:after_archive, fn ->
+      {:ok, _} = Registry.update_environment(staging, %{domain: "changed.review.test"}, actor: :system)
+    end)
+
+    assert {:cancel, :stale_review} = EnvironmentSetLive.perform(job)
+    assert [%{cancelled_reason: :stale_review}] = Environments.list_operation_logs(site)
+    assert [%{schema: ^old}] = Environments.list_archives(site)
+    assert Registry.get_environment(live.id).live
+  end
+
+  test "a database error before commit rolls back the hosts and discards the unused archive",
+       %{site: site, live: live, job: job} do
+    Repo.query!(
+      "ALTER TABLE public.environment_operation_logs ADD CONSTRAINT refuse_switch CHECK (operation <> 'set_live')"
+    )
+
+    assert_raise Ecto.ConstraintError, fn -> EnvironmentSetLive.perform(job) end
+    assert Registry.get_environment(live.id).live
+    assert Registry.get_environment(live.id).domain == live.domain
+    assert Environments.list_archives(site) == []
+  end
+
+  test "a retry checks a concurrent writer's committed change before taking another archive",
+       %{site: site, live: live, prefix: prefix, job: job} do
+    assert {:ok, {:error, :review_busy}} =
+             Repo.transaction(fn ->
+               Repo.insert!(%Brando.Navigation.Menu{title: "Main", key: "main", status: :published, language: :en},
+                 prefix: prefix
+               )
+
+               Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(10_000)
+             end)
+
+    assert {:cancel, :stale_review} = EnvironmentSetLive.perform(job)
+    assert [%{cancelled_reason: :stale_review}] = Environments.list_operation_logs(site)
+    assert Registry.get_environment(live.id).live
+    assert Environments.list_archives(site) == []
+  end
+
+  test "visitors can read while the switch excludes a second writer and first asset activation",
+       %{site: site, live: live, staging: staging, prefix: prefix, job: job} do
+    id = make_ref()
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(id, event, &__MODULE__.pause/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    switch =
+      Task.async(fn ->
+        Process.put(:pause_switch, true)
+        EnvironmentSetLive.perform(job)
+      end)
+
+    assert_receive {:switching, pid}, 10_000
+
+    try do
+      assert Registry.get_environment(live.id).live
+      assert Repo.query!(~s|SELECT count(*) FROM "#{prefix}".content_identifiers|).rows == [[0]]
+      refused(fn -> Repo.query!("UPDATE public.sites SET delivery_mode='static' WHERE id=$1", [site.id]) end)
+      refused(fn -> Repo.query!("UPDATE public.environments SET domain=NULL WHERE id=$1", [staging.id]) end)
+      refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".content_identifiers SET url=NULL WHERE false|) end)
+      refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".navigation_menus SET title=NULL WHERE false|) end)
+      path = Brando.SiteAssetsFixtures.create_set(site, "first", "first", "first.css")
+      {:ok, set} = SiteAssets.register_set(site, path, %{})
+      refused(fn -> SiteAssets.activate_set(set.id) end)
+      assert SiteAssets.active_set(site) == nil
+      send(pid, :resume)
+      assert :ok = Task.await(switch, 10_000)
+      assert {:ok, %{active: true}} = SiteAssets.activate_set(set.id)
+    after
+      send(pid, :resume)
+    end
+  end
+
+  def pause(_, _, %{source: "environments", query: "UPDATE " <> _}, parent) do
+    if Process.delete(:pause_switch) do
+      send(parent, {:switching, self()})
+
+      receive do
+        :resume -> :ok
+      after
+        10_000 -> raise "switch was never released"
+      end
+    end
+  end
+
+  def pause(_, _, _, _), do: :ok
+
+  defp refused(fun) do
+    error =
+      assert_raise Postgrex.Error, fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL lock_timeout = '150ms'")
+          fun.()
+          Repo.rollback(:unexpected_success)
+        end)
+      end
+
+    assert error.postgres.code == :lock_not_available
+  end
+end
