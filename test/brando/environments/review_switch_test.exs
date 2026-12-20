@@ -358,9 +358,61 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert Environments.list_scheduled_operations(site) == []
   end
 
-  test "a cancellation during archiving stops the switch without waiting for the clone",
+  test "a due job restaged after cancellation cannot switch live", %{site: site, live: live, job: job} do
+    due = DateTime.add(DateTime.utc_now(), -60, :second)
+    job = Repo.update!(Ecto.Changeset.change(queued(job), state: "scheduled", scheduled_at: due))
+    conf = Oban.config()
+
+    # The stager sees the due row before the cancellation commits. Its
+    # update by id then waits for our lock and leaves cancelled_at intact.
+    {:ok, stager} =
+      Repo.transaction(fn ->
+        assert :ok = cancel(site, job)
+        task = Task.async(fn -> conf.engine.stage_jobs(conf, Oban.Job, limit: 1) end)
+        wait_for_stager(500)
+        task
+      end)
+
+    assert {:ok, [_]} = Task.await(stager)
+    fetched = fetch(job)
+    assert fetched.cancelled_at
+    assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(fetched)
+    assert Registry.get_environment(live.id).live
+    assert Environments.list_operation_logs(site) == []
+    assert Environments.list_archives(site) == []
+  end
+
+  defp wait_for_stager(0), do: flunk("the stager never waited for the cancellation")
+
+  defp wait_for_stager(tries) do
+    waiting = Repo.query!("SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))")
+
+    if waiting.rows == [] do
+      Process.sleep(10)
+      wait_for_stager(tries - 1)
+    end
+  end
+
+  test "Lifeline discarding the final attempt during the archive stops the switch",
        %{site: site, live: live, job: job} do
-    job = queued(job)
+    job = fetch(Repo.update!(Ecto.Changeset.change(queued(job), attempt: 2)))
+
+    Process.put(:after_archive, fn ->
+      conf = Oban.config()
+      assert {:ok, [%{state: "discarded"}]} = conf.engine.rescue_jobs(conf, Oban.Job, rescue_after: 0)
+    end)
+
+    assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(job)
+    assert Registry.get_environment(live.id).live
+    assert Environments.list_operation_logs(site) == []
+    assert Environments.list_archives(site) == []
+  end
+
+  test "a cancellation during archiving stops the switch without killing the worker",
+       %{site: site, live: live, job: job} do
+    job = fetch(queued(job))
+    id = job.id
+    watch_signals()
 
     Process.put(:after_archive, fn ->
       # Oban checks the testing mode of both the task and its caller.
@@ -371,9 +423,44 @@ defmodule Brando.Environments.ReviewSwitchTest do
     end)
 
     assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(job)
+    refute_received {:pkill, ^id}
     assert Registry.get_environment(live.id).live
     assert Environments.list_operation_logs(site) == []
     assert Environments.list_archives(site) == []
+
+    # Unlike the stager, an explicit retry clears the cancellation.
+    Process.delete(:after_archive)
+    :ok = Oban.Testing.with_testing_mode(:manual, fn -> Oban.retry_job(id) end)
+    assert :ok = EnvironmentSetLive.perform(fetch(job))
+  end
+
+  test "cancelling an executing ordinary switch still signals its worker", %{site: site, staging: staging} do
+    job = fetch(queued(%Oban.Job{args: %{"site_id" => site.id, "environment_id" => staging.id}}))
+    id = job.id
+    watch_signals()
+    assert :ok = cancel(site, job)
+    assert_received {:pkill, ^id}
+  end
+
+  defp watch_signals do
+    id = make_ref()
+    :ok = :telemetry.attach(id, [:oban, :notifier, :notify, :stop], &__MODULE__.signal/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  def signal(_, _, %{channel: :signal, payload: payload}, parent) do
+    for %{action: :pkill, job_id: id} <- payload, do: send(parent, {:pkill, id})
+  end
+
+  def signal(_, _, _, _), do: :ok
+
+  defp fetch(job) do
+    conf = Oban.config()
+    {:ok, meta} = conf.engine.init(conf, queue: job.queue, limit: 1)
+    {:ok, {_, [fetched]}} = conf.engine.fetch_jobs(conf, meta, %{})
+    assert fetched.id == job.id
+    assert fetched.state == "executing"
+    fetched
   end
 
   defp cancel(site, job) do

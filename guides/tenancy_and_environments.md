@@ -1933,9 +1933,12 @@ environment or reviewer if a writer locks that row. If a lock on the site
 itself prevents the log entry, Brando writes a warning with the reason and
 keeps it in the job's `cancelled_because` metadata until Oban prunes the job.
 
-You can cancel a reviewed switch while the archive is being copied. Once
-the final check locks the job, cancellation is unavailable. A rolled-back
-switch discards its unused archive copy before releasing the site lock.
+You can cancel a reviewed switch without waiting for the archive copy to
+finish. The worker finishes copying, then drops the unused archive before
+releasing the site lock. It also drops the copy if Oban discards the job
+during archiving or the switch rolls back. Once the final check locks the
+job, cancellation is unavailable.
+
 A committed switch leaves the pending list and keeps the usual archive and
 rollback options. If the worker stops after commit, another attempt refreshes
 the host registry without switching again. It resumes webhooks and notification

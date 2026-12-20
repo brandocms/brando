@@ -599,6 +599,7 @@ defmodule Brando.Environments do
   @cancel_reason_key "cancelled_because"
   @cancel_attempt_key "cancelled_attempt"
   @committed_job_key "committed_review_job_id"
+  @active_job_states ~w(available scheduled retryable executing)
 
   @doc """
   Runs a reviewed switch under the site lock. If another attempt at the
@@ -671,7 +672,6 @@ defmodule Brando.Environments do
 
   defp pending_operations(site) do
     workers = [Oban.Worker.to_string(EnvironmentCopy), Oban.Worker.to_string(EnvironmentSetLive)]
-    states = ["available", "scheduled", "retryable", "executing"]
     site_id = to_string(site.id)
 
     # One cancelled as it ran is no longer pending, though Oban may not have
@@ -679,7 +679,7 @@ defmodule Brando.Environments do
     # hand), in a later attempt, it is.
     from(job in Oban.Job,
       where:
-        job.worker in ^workers and job.state in ^states and
+        job.worker in ^workers and job.state in @active_job_states and
           fragment("?->>'site_id' = ?", job.args, ^site_id) and
           fragment("?->>? IS DISTINCT FROM ?::text", job.meta, @committed_job_key, job.id) and
           not (job.state == "executing" and
@@ -791,14 +791,31 @@ defmodule Brando.Environments do
     end)
   end
 
-  # Lock the matching job in Oban's cancellation query. Once the switch
-  # holds it through commit, a stale screen cannot cancel its recovery.
+  # Hold the row while choosing how to cancel it. Once the switch holds
+  # it through commit, a stale screen cannot cancel its recovery.
   defp do_cancel_scheduled_operation(site, job_id) do
     query = from(job in pending_operations(site), where: job.id == ^job_id, lock: "FOR UPDATE SKIP LOCKED")
 
-    case Oban.cancel_all_jobs(query) do
-      {:ok, 1} -> :ok
-      {:ok, 0} -> {:error, :job_not_found}
+    {:ok, count} =
+      Repo.transaction(fn ->
+        case Repo.one(query, @public_opts) do
+          nil -> 0
+          job -> cancel_pending_job(job, query)
+        end
+      end)
+
+    if count == 1, do: :ok, else: {:error, :job_not_found}
+  end
+
+  # Oban.cancel_all_jobs/1 also sends :pkill to executing jobs. A reviewed
+  # switch must finish the clone and drop its unused archive under the site lock.
+  defp cancel_pending_job(job, query) do
+    if job.worker == Oban.Worker.to_string(EnvironmentSetLive) and EnvironmentSetLive.reviewed?(job) do
+      {:ok, jobs} = Oban.Engine.cancel_all_jobs(Oban.config(), query)
+      length(jobs)
+    else
+      {:ok, count} = Oban.cancel_all_jobs(query)
+      count
     end
   end
 
@@ -931,12 +948,19 @@ defmodule Brando.Environments do
     end
   end
 
-  # Allow cancellation throughout the archive copy. A worker can reach
-  # this point before Oban delivers the signal to stop it.
+  # Lifeline can discard the last attempt during the copy. A concurrent
+  # stager can also make a cancelled job available again by id, but only
+  # an explicit retry clears cancelled_at.
   defp lock_reviewed_job!(nil), do: :ok
 
   defp lock_reviewed_job!(id) do
-    query = from(j in Oban.Job, where: j.id == ^id and j.state != "cancelled", select: j.id, lock: "FOR UPDATE NOWAIT")
+    query =
+      from(j in Oban.Job,
+        where: j.id == ^id and j.state in @active_job_states and is_nil(j.cancelled_at),
+        select: j.id,
+        lock: "FOR UPDATE NOWAIT"
+      )
+
     if is_nil(Repo.one(query, @public_opts)), do: Repo.rollback(:job_cancelled)
   end
 
