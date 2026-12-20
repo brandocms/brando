@@ -304,7 +304,10 @@ defmodule BrandoAdmin.Components.EntryReview do
   end
 
   defp stale(cs),
-    do: Ecto.Changeset.add_error(cs, :base, gettext("The entry changed during review. Review the changes again."))
+    do:
+      Ecto.Changeset.add_error(cs, :base, gettext("The entry changed during review. Review the changes again."),
+        validation: :stale_review
+      )
 
   defp pages(assigns) do
     filtered =

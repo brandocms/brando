@@ -76,6 +76,18 @@ defmodule Brando.Impact.Dynamic do
   # loaded associations in place. Only reset references with a different
   # key, so preloading keeps the revision's edits to owned rows.
   defp reload_references(%schema{} = entry) do
+    {entry, stale} = reset_references(entry)
+    if stale == [], do: entry, else: Repo.preload(entry, preloads(schema) ++ stale)
+  end
+
+  # Give Ecto the nested paths together so it can fetch each reference
+  # across all rows of the subform in one query.
+  defp reset_references(rows) when is_list(rows) do
+    {rows, fields} = rows |> Enum.map(&reset_references/1) |> Enum.unzip()
+    {rows, fields |> List.flatten() |> Enum.uniq()}
+  end
+
+  defp reset_references(%schema{} = entry) do
     stale =
       for name <- schema.__schema__(:associations),
           %Ecto.Association.BelongsTo{owner_key: key, related_key: related} <- [schema.__schema__(:association, name)],
@@ -84,7 +96,15 @@ defmodule Brando.Impact.Dynamic do
           Map.get(held || %{}, related) != Map.get(entry, key),
           do: name
 
-    if stale == [], do: entry, else: entry |> Ecto.reset_fields(stale) |> Repo.preload(preloads(schema))
+    entry = Ecto.reset_fields(entry, stale)
+    owned = for {name, _, _} <- EntryCodec.owned(schema), Brando.Utils.loaded_assoc?(entry, name), do: name
+
+    Enum.reduce(owned, {entry, stale}, fn name, {entry, fields} ->
+      case reset_references(Map.fetch!(entry, name)) do
+        {_, []} -> {entry, fields}
+        {rows, nested} -> {Map.put(entry, name, rows), [{name, nested} | fields]}
+      end
+    end)
   end
 
   def fingerprint(nil), do: nil

@@ -73,6 +73,32 @@ defmodule Brando.Impact.DynamicTest do
     end)
   end
 
+  test "a declared layout renders a nested fragment through its footer", %{current_user: user} do
+    page = Factory.insert(:page, creator: user, uri: "review-footer")
+    {:ok, _} = Brando.Content.create_identifier(Page, page)
+    %{fragment: inner} = Fixtures.fragment_with_block(user, Fixtures.text_module(user))
+    footer = Factory.insert(:fragment, creator: user, key: "footer")
+    Fixtures.attach(Fragment.Blocks, footer, [Fixtures.fragment_block(inner, user, Fragment.Blocks)])
+    {:ok, footer} = Brando.Content.Blocks.render_entry(Fragment, footer.id)
+    {:ok, saved} = Dynamic.load(Fragment, inner.id, user)
+    [join] = saved.entry_blocks
+    [ref] = join.block.refs
+    changed = put_in(join.block.refs, [put_in(ref.data.data.text, "Proposed footer")])
+    pair = %{before: saved, proposed: %{saved | entry_blocks: [changed]}}
+    key = {Page, page.id}
+    assert [%{key: ^key, target: :blocks}] = Dependencies.list(saved)
+    result = Dependencies.compare(pair, key, user, nil, :blocks)
+    assert result.before.html =~ "Shared footer text"
+    assert result.proposed.html =~ "Proposed footer"
+    refute result.proposed.html =~ "Shared footer text"
+    assert Repo.reload!(footer).rendered_blocks == footer.rendered_blocks
+
+    Repo.update!(Ecto.Changeset.change(footer, status: :draft))
+    result = Dependencies.compare(pair, key, user, nil, :blocks)
+    refute result.before.html =~ "Shared footer text"
+    refute result.proposed.html =~ "Proposed footer"
+  end
+
   test "globals and menus reach the page through nested fragments", %{current_user: user} do
     preserve_cache([:navigation, :globals])
     var = Factory.build(:var_text, key: "text", value: "Stored global", creator: user)

@@ -27,6 +27,25 @@ defmodule Brando.Impact.RevisionTest do
     refute Dynamic.compare(pair, :listing, user, nil).proposed.html =~ "current.jpg"
   end
 
+  test "a revision's image variable uses the selected image or clears it", %{current_user: user} do
+    current = Factory.insert(:image, creator: user, path: "current.jpg")
+    old = Factory.insert(:image, creator: user, path: "old.jpg")
+    image = Factory.build(:var_text, creator: user, key: "hero", type: :image, image_id: current.id)
+    page = Factory.insert(:page, creator: user, vars: [image])
+    [var] = page.vars
+    request = %{scope: Resources.scope(), entry: page, blueprint: Page.__form__(:default), revisioned?: true}
+
+    for image_id <- [old.id, nil] do
+      previous = %{page | vars: [%{var | label: %{"en" => "Earlier"}, image_id: image_id}]}
+      {:ok, revision} = Revisions.create_revision(previous, user, false)
+      {:ok, pair} = Dynamic.versions(request, "saved", to_string(revision.revision), user)
+      assert [%{label: %{"en" => "Earlier"}, image_id: ^image_id}] = pair.proposed.vars
+      assert Brando.Pages.get_var(pair.before, "hero").id == current.id
+      image = Brando.Pages.get_var(pair.proposed, "hero")
+      assert (image && image.id) == image_id
+    end
+  end
+
   test "comparing a scheduled revision with a working copy leaves the publication and the job alone",
        %{current_user: user} do
     {:ok, page} = Brando.Pages.create_page(Factory.params_for(:page, title: "Scheduled story", vars: []), user)

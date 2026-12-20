@@ -86,25 +86,37 @@ defmodule BrandoAdmin.EntryReviewTest do
     assert has_element?(view, "#page_form-impact-content", "Old title")
   end
 
-  test "a new review can store the same edits after a selected page changed", %{conn: conn, current_user: user} do
-    page = Factory.insert(:page, creator: user, uri: "impact-source")
-    listing = Factory.insert(:page, creator: user, uri: "impact-listing")
-    {:ok, identifier} = Brando.Content.create_identifier(Page, listing)
-    options = Revisions.comparison_options(Page, page.id)
-    view = edit(conn, page)
-    review(view)
-    choose_page(view, identifier.url)
-    Repo.update!(Ecto.Changeset.change(listing, title: "Changed listing"))
-    view |> element("#page_form-impact [phx-value-mode=store_revision]") |> render_click()
-    assert_push_event(view, "b:alert", _, 5000)
-    assert Revisions.comparison_options(Page, page.id) == options
-    review(view)
-    choose_page(view, identifier.url)
-    view |> element("#page_form-impact [phx-value-mode=store_revision]") |> render_click()
-    settle(view)
-    assert [%{revision: revision} | ^options] = Revisions.comparison_options(Page, page.id)
-    assert {:ok, {_, {_, %{title: "Reviewed title"}}}} = Revisions.get_revision(Page, page.id, revision)
-    assert Repo.reload!(page).title == page.title
+  for action <- [:store, :save] do
+    @tag action: action
+    test "a new review can store the same edits after a selected page changed before #{action}", %{
+      conn: conn,
+      current_user: user,
+      action: action
+    } do
+      page = Factory.insert(:page, creator: user, uri: "impact-source")
+      listing = Factory.insert(:page, creator: user, uri: "impact-listing")
+      {:ok, identifier} = Brando.Content.create_identifier(Page, listing)
+      options = Revisions.comparison_options(Page, page.id)
+      view = edit(conn, page)
+      review(view)
+      choose_page(view, identifier.url)
+      Repo.update!(Ecto.Changeset.change(listing, title: "Changed listing"))
+
+      case action do
+        :save -> save(view, accept(view))
+        :store -> view |> element("#page_form-impact [phx-value-mode=store_revision]") |> render_click()
+      end
+
+      assert_push_event(view, "b:alert", _, 5000)
+      assert Revisions.comparison_options(Page, page.id) == options
+      review(view)
+      choose_page(view, identifier.url)
+      view |> element("#page_form-impact [phx-value-mode=store_revision]") |> render_click()
+      settle(view)
+      assert [%{revision: revision} | ^options] = Revisions.comparison_options(Page, page.id)
+      assert {:ok, {_, {_, %{title: "Reviewed title"}}}} = Revisions.get_revision(Page, page.id, revision)
+      assert Repo.reload!(page).title == page.title
+    end
   end
 
   # Drive the Form messages directly so a tab handoff can land exactly
@@ -137,6 +149,28 @@ defmodule BrandoAdmin.EntryReviewTest do
     {:noreply, socket} = Form.handle_event("save_form", %{"form" => "", "token" => socket.assigns[:save_token]}, socket)
     assert socket.assigns.processing
     assert is_nil(socket.assigns.review_guard)
+  end
+
+  test "a stale frontend rejects a reviewed continuation and drops its collected blocks", %{
+    conn: conn,
+    current_user: user
+  } do
+    page = Factory.insert(:page, creator: user)
+    socket = conn |> edit(page) |> reviewed_socket() |> accept_review("push_submit")
+    {:noreply, socket} = Form.handle_event("save_form", %{"form" => "", "token" => socket.assigns.save_token}, socket)
+    {review, _} = socket.assigns.review_guard
+
+    {:ok, socket} =
+      Form.update(
+        %{event: "provide_root_blocks", tag: {:save, review.id}, block_field: :blocks, root_changesets: []},
+        socket
+      )
+
+    assert socket.assigns.all_blocks_received?
+    socket = Phoenix.Component.assign(socket, frontend_edit: %{}, frontend_status: %{stale: %{name: "Other editor"}})
+    {:noreply, socket} = Form.handle_event("save_form", %{"form" => "", "token" => socket.assigns.save_token}, socket)
+    refute socket.assigns.all_blocks_received?
+    assert is_nil(socket.assigns.block_changesets.blocks)
   end
 
   test "a reviewed save loses its continuation when another tab takes over", %{conn: conn, current_user: user} do

@@ -1465,6 +1465,43 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert {saved.year, saved.title, hd(texts(saved))} == {2030, "Tittel", "Typed paragraph"}
     end
 
+    test "a reviewed submit refused after the session advances releases its blocks for the next save",
+         %{conn: conn} = c do
+      view = open(conn, c.target.id)
+      uid = first_block_uid(c)
+      type_title(view, "Typed title")
+      view |> element("button[phx-click*='review_entry']") |> render_click()
+      accept = "#article_form-impact [phx-value-mode=push_submit]"
+      await_selector(view, accept)
+      view |> element(accept) |> render_click()
+      assert_push_event(view, "b:submit", %{token: token})
+      submit_review(view, token)
+      assert_push_event(view, "b:submit", %{token: continuation})
+
+      # Let another editor's version notice reach the form before any block reload.
+      version = change_year(c, 2030)
+      session = Brando.EditSession.ref(Article, c.target.id, "en")
+      assert {:load, _} = Brando.EditSession.take_version(session, version.id, saved: true)
+      await_selector(view, "#translation-panel [data-translation-behind]")
+      assert form_assigns(view).all_blocks_received?
+      submit_review(view, continuation)
+      assert_push_event(view, "b:alert", %{type: "error"})
+      load_session_version(view)
+      await_selector(view, "input[name='article[year]'][value='2030']")
+      Brando.EditSessionEditors.type(view, uid, "After catching up")
+
+      view |> element(".form-tool-save-button") |> render_click()
+      assert_push_event(view, "b:submit", %{})
+      save(view)
+      saved = load(c.target.id)
+      assert {saved.year, hd(texts(saved))} == {2030, "After catching up"}
+    end
+
+    defp submit_review(view, token) do
+      form = view |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
+      view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("save_form", %{form: form, token: token})
+    end
+
     defp shown_quotes(view) do
       rows = view |> render() |> form_params("#article_form_form") |> get_in(["article", "quotes"])
       for {_, row} <- Enum.sort_by(rows || %{}, &String.to_integer(elem(&1, 0))), do: row["text"]

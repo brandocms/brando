@@ -1097,7 +1097,7 @@ defmodule BrandoAdmin.Components.Form do
 
         {:ok,
          socket
-         |> assign(save_redirect_target: :self, save_token: token, review_guard: guard)
+         |> assign(save_token: token, review_guard: guard)
          |> push_event("b:submit", %{token: token})}
 
       "store_revision" ->
@@ -1557,6 +1557,11 @@ defmodule BrandoAdmin.Components.Form do
     do: assign(socket, :save_redirect_target, :self)
 
   defp assign_settings_save_target(socket), do: socket
+
+  # Stay only for the reviewed write. If it stops before writing, the next
+  # ordinary save still has its own destination.
+  defp save_target(%{assigns: %{review_guard: {_, _}}}), do: :self
+  defp save_target(socket), do: socket.assigns.save_redirect_target
 
   defp default_save_target(%{assigns: %{layout: :settings}}), do: :self
   defp default_save_target(socket), do: FrontendEditor.save_target(socket)
@@ -6586,7 +6591,12 @@ defmodule BrandoAdmin.Components.Form do
         # leaves it in place, so release all the rows that submit collected.
         params = Plug.Conn.Query.decode(form)
         {:noreply, result} = handle_event("save", params, assign(socket, :save_token, :review))
-        {:noreply, if(result.assigns[:save_token] == :review, do: discard_review_submit(result), else: result)}
+
+        # A stale frontend or translation clears processing on refusal.
+        # The incoming socket tells us whether this submit collected rows.
+        if result.assigns[:save_token] == :review,
+          do: {:noreply, discard_review_submit(result, socket.assigns.processing)},
+          else: {:noreply, result}
 
       true ->
         handle_event("save", Plug.Conn.Query.decode(form), socket)
@@ -6864,7 +6874,7 @@ defmodule BrandoAdmin.Components.Form do
     current_user = socket.assigns.current_user
     singular = socket.assigns.singular
     form_blueprint = socket.assigns.form_blueprint
-    save_redirect_target = socket.assigns.save_redirect_target
+    save_redirect_target = save_target(socket)
     block_changesets = socket.assigns.block_changesets
     block_map = socket.assigns.block_map
 
@@ -6965,7 +6975,7 @@ defmodule BrandoAdmin.Components.Form do
     current_user = socket.assigns.current_user
     singular = socket.assigns.singular
     form_blueprint = socket.assigns.form_blueprint
-    save_redirect_target = socket.assigns.save_redirect_target
+    save_redirect_target = save_target(socket)
 
     {entry_params, _listed_rows} =
       PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
@@ -8832,10 +8842,12 @@ defmodule BrandoAdmin.Components.Form do
     if socket.assigns[:review_guard], do: discard_review_submit(socket), else: socket
   end
 
-  defp discard_review_submit(socket) do
+  defp discard_review_submit(socket), do: discard_review_submit(socket, socket.assigns.processing)
+
+  defp discard_review_submit(socket, collected?) do
     socket = assign(socket, save_token: nil, review_guard: nil)
 
-    if socket.assigns.processing do
+    if collected? do
       if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
 
       socket
@@ -9473,7 +9485,13 @@ defmodule BrandoAdmin.Components.Form do
   # send now, so they no longer decide whether it is valid.
   defp without_rows(changeset, fields) do
     changes = Map.drop(changeset.changes, fields)
-    errors = Keyword.drop(changeset.errors, fields)
+
+    # A stale comparison only refused the previous save. Keep other
+    # :base errors and the validations on fields the editor hasn't changed.
+    errors =
+      changeset.errors
+      |> Keyword.drop(fields)
+      |> Enum.reject(fn {field, {_, opts}} -> field == :base and opts[:validation] == :stale_review end)
 
     %{
       changeset

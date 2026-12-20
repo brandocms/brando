@@ -94,7 +94,7 @@ defmodule Brando.Impact.Dependencies do
     with true <- key in owners,
          {:ok, page} <- Dynamic.load(schema, id, user) do
       photos = Photos.new(origin, user)
-      fragments = fragments(page, graph, pair.proposed, user)
+      fragments = fragments(page, graph, pair.proposed, user, target)
       {before, photos} = preview(page, pair.before, fragments, photos, target)
       {proposed, _} = preview(page, pair.proposed, fragments, photos, target)
       # The layers come from the rendered page before signing photo URLs.
@@ -117,17 +117,27 @@ defmodule Brando.Impact.Dependencies do
 
   # Load each readable fragment once for both sides and render innermost
   # first. The edited fragment already has its own snapshot.
-  defp fragments(page, graph, source, user) do
+  defp fragments(page, graph, source, user, target) do
     seen = if is_struct(source, Fragment), do: MapSet.new([source.id]), else: MapSet.new()
-    {_, fragments} = collect_fragments(page, graph, user, {seen, []})
+
+    # A layout can call render_fragment/3 without a block connecting it
+    # to the page. Any ancestor of the edited fragment can be that call.
+    roots =
+      if is_struct(source, Fragment) and Fragment in LivePreview.get_target_config(page.__struct__, target).depends_on do
+        for {_, owners} <- graph, {Fragment, id} <- owners, uniq: true, do: id
+      else
+        embedded(graph, page)
+      end
+
+    {_, fragments} = collect_fragments(roots, graph, user, {seen, []})
     Enum.reverse(fragments)
   end
 
-  defp collect_fragments(entry, graph, user, acc) do
-    Enum.reduce(embedded(graph, entry), acc, fn id, {seen, fragments} ->
+  defp collect_fragments(ids, graph, user, acc) do
+    Enum.reduce(ids, acc, fn id, {seen, fragments} ->
       with false <- MapSet.member?(seen, id),
            {:ok, %{status: :published} = fragment} <- Dynamic.load(Fragment, id, user) do
-        {seen, fragments} = collect_fragments(fragment, graph, user, {MapSet.put(seen, id), fragments})
+        {seen, fragments} = collect_fragments(embedded(graph, fragment), graph, user, {MapSet.put(seen, id), fragments})
         {seen, [fragment | fragments]}
       else
         _ -> {MapSet.put(seen, id), fragments}
