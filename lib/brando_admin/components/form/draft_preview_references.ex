@@ -26,9 +26,22 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
   def prepare(saved, recovered, opts) do
     schema = opts[:schema]
     fields = if schema, do: asset_fields(schema), else: @fields
-    index = Keyword.get_lazy(opts, :references, fn -> load([saved, recovered], fields) end)
+    index = Keyword.get_lazy(opts, :references, fn -> [saved, recovered] |> group(fields) |> load() |> previews() end)
     {decorate(saved, fields, index), decorate(recovered, fields, index)}
   end
+
+  # The comparison and its freshness check must see exactly the same
+  # authorized rows. An edit to an image need not log an entry event.
+  def review(payloads, schema) do
+    grouped = group(payloads, asset_fields(schema))
+    records = load(grouped)
+    {previews(records), if(map_size(grouped) > 0, do: {grouped, Brando.Impact.Page.fingerprint(records)})}
+  end
+
+  def current?(nil), do: true
+  def current?({grouped, stamp}), do: Brando.Impact.Page.fingerprint(load(grouped)) == stamp
+
+  defp previews(records), do: Map.new(records, fn {{kind, _} = key, record} -> {key, preview(kind, record)} end)
 
   defp asset_fields(schema) do
     schema
@@ -38,16 +51,17 @@ defmodule BrandoAdmin.Components.Form.DraftPreview.References do
     |> then(&Map.merge(@fields, &1))
   end
 
-  defp load(payloads, fields) do
-    grouped =
-      payloads
-      |> references(fields)
-      |> Enum.uniq()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  defp group(payloads, fields) do
+    payloads
+    |> references(fields)
+    |> Enum.uniq()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
 
+  defp load(grouped) do
     Engine.with_snapshots(fn ->
       for {kind, ids} <- grouped, record <- records(kind, ids), into: %{} do
-        {{kind, record.id}, preview(kind, record)}
+        {{kind, record.id}, record}
       end
     end)
   end

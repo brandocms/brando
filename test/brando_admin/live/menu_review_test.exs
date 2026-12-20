@@ -34,6 +34,23 @@ defmodule BrandoAdmin.MenuReviewTest do
     assert has_element?(view, "#menu_form-impact-content", "/after")
   end
 
+  test "an abandoned review submit does not guard a later ordinary link save", %{menu: menu, conn: conn} do
+    {view, _} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
+    view |> element("button[phx-click*='review_entry']") |> render_click()
+    Brando.Test.await_selector(view, "#menu_form-impact [phx-value-mode=push_submit]")
+    view |> element("#menu_form-impact [phx-value-mode=push_submit]") |> render_click()
+    assert_push_event(view, "b:submit", _)
+    # This submit never arrived. The next one originates in the editor.
+    params =
+      view |> render() |> form_params("#menu_form_form") |> put_in(["menu", "items", "0", "link", "value"], "/later")
+
+    view |> element("#menu_form_form") |> render_change(params)
+    target = with_target(view, cid_of(view, "#menu_form-el"))
+    render_hook(target, "save_form", %{"form" => Plug.Conn.Query.encode(params), "stay" => true})
+    [item] = menu.items
+    assert Repo.reload!(item.link).value == "/later"
+  end
+
   test "a second URL edit after review invalidates the submission", %{menu: menu, current_user: user} do
     {reviewed, request, baseline} = review(menu, user)
     submitted = change_url(menu, "/another", user)
@@ -59,7 +76,7 @@ defmodule BrandoAdmin.MenuReviewTest do
     reviewed = change_url(menu, "/reviewed", user)
     request = %{scope: Resources.scope(), entry: Dynamic.working(reviewed, %{}), blueprint: Menu.__form__(:default)}
     {:ok, pair} = Dynamic.versions(request, "saved", "working", user)
-    {reviewed, request, {pair.baseline, :unchecked}}
+    {reviewed, request, {pair.baseline, %{references: nil, consumer: nil}}}
   end
 
   defp change_url(menu, value, user) do

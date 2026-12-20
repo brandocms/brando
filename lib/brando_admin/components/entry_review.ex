@@ -8,6 +8,7 @@ defmodule BrandoAdmin.Components.EntryReview do
   alias Brando.LivePreview
   alias BrandoAdmin.Components.{Activity, Content, ImpactVisual}
   alias BrandoAdmin.Components.Form.{DraftPreview, Drafts}
+  alias BrandoAdmin.Components.Form.DraftPreview.References
   alias Phoenix.LiveView.JS
 
   def update(%{request: %{id: id}} = assigns, %{assigns: %{request: %{id: id}}} = socket) do
@@ -46,8 +47,7 @@ defmodule BrandoAdmin.Components.EntryReview do
        query: "",
        limit: 40,
        page: nil,
-       baseline: :new,
-       activity: :unchecked
+       baseline: :new
      )
      |> compare("saved", to, target)}
   end
@@ -78,7 +78,7 @@ defmodule BrandoAdmin.Components.EntryReview do
   def handle_event(
         "accept_review",
         %{"mode" => mode},
-        %{assigns: %{from: "saved", to: "working", result: %{baseline: baseline}} = assigns} = socket
+        %{assigns: %{from: "saved", to: "working", result: %{baseline: baseline, checks: checks}} = assigns} = socket
       )
       when mode in ["push_submit", "store_revision"] do
     if assigns[:form_id] && (mode == "push_submit" or (assigns.request.revisioned? && assigns.request.entry.id != nil)) do
@@ -87,7 +87,7 @@ defmodule BrandoAdmin.Components.EntryReview do
         action: :accept_review,
         request_id: assigns.request.id,
         mode: mode,
-        baseline: {baseline, assigns.activity}
+        baseline: {baseline, checks}
       )
     end
 
@@ -127,7 +127,6 @@ defmodule BrandoAdmin.Components.EntryReview do
       Map.merge(request, %{
         lookup: socket.assigns.consumers != nil,
         page: socket.assigns.page,
-        activity: socket.assigns.activity,
         baseline: socket.assigns.baseline
       })
 
@@ -169,7 +168,6 @@ defmodule BrandoAdmin.Components.EntryReview do
     assign(socket,
       result: result,
       baseline: baseline,
-      activity: result.activity,
       consumers: result.consumers,
       page: result.page,
       view: if(result.visual, do: socket.assigns.view, else: "content")
@@ -183,27 +181,29 @@ defmodule BrandoAdmin.Components.EntryReview do
   end
 
   defp prepare(request, user, {from, to}, target, origin) do
-    activity = if request.lookup, do: Dependencies.version(), else: :unchecked
-
-    with true <- request.activity in [:unchecked, activity],
-         {:ok, pair} <- Dynamic.versions(request, from, to, user),
+    with {:ok, pair} <- Dynamic.versions(request, from, to, user),
          true <- request.baseline in [:new, pair.baseline] do
       schema = request.entry.__struct__
       blueprint = request.blueprint
       payload = fn entry -> review_payload(entry || struct(schema), blueprint, user) end
 
-      sections =
-        DraftPreview.comparisons(payload.(pair.before), payload.(pair.proposed), schema: schema, blueprint: blueprint)
+      before = payload.(pair.before)
+      proposed = payload.(pair.proposed)
+      {references, stamp} = References.review([before, proposed], schema)
+      sections = DraftPreview.comparisons(before, proposed, schema: schema, blueprint: blueprint, references: references)
 
       consumers = if request.lookup, do: Dependencies.list(request.entry)
       page = if request.page in (consumers || []), do: request.page
       target = if page, do: {:consumer, page}, else: target
 
+      visual = visual(pair, target, user, origin)
+      consumer = if page && visual, do: {page, visual.fingerprint}
+
       %{
-        visual: visual(pair, target, user, origin),
+        visual: visual,
         sections: sections,
         baseline: pair.baseline,
-        activity: activity,
+        checks: %{consumer: consumer, references: stamp},
         consumers: consumers,
         page: page
       }
@@ -248,28 +248,51 @@ defmodule BrandoAdmin.Components.EntryReview do
       payload.(request.entry) != payload.(submitted) ->
         stale(changeset)
 
+      not current_consumer?(request, baseline, user) ->
+        stale(changeset)
+
       is_nil(id) ->
-        changeset
+        check_current(changeset, request, baseline, user)
 
       mode == :store ->
-        check_baseline(changeset, schema, id, user, baseline)
+        # Revisions checks the saved side under the insert's lock.
+        changeset
 
       true ->
         Ecto.Changeset.prepare_changes(changeset, fn cs ->
           import Ecto.Query, only: [from: 2]
           Brando.Repo.one(from e in schema, where: e.id == ^id, lock: "FOR UPDATE", select: e.id)
-          check_baseline(cs, schema, id, user, baseline)
+          check_current(cs, request, baseline, user)
         end)
     end
   end
 
-  defp check_baseline(cs, schema, id, user, {baseline, activity}) do
-    with true <- activity == :unchecked or activity == Dependencies.version(),
-         {:ok, saved} <- Dynamic.load(schema, id, user),
-         ^baseline <- Dynamic.fingerprint(saved) do
-      cs
+  # Re-render only the selected consumer, before taking the write lock.
+  # This catches changes to projected query results and shared layout content
+  # without running application templates inside a database transaction.
+  defp current_consumer?(_, {_, %{consumer: nil}}, _), do: true
+
+  defp current_consumer?(request, {_, %{consumer: {page, fingerprint}}}, user) do
+    with {:ok, pair} <- Dynamic.versions(request, "saved", "working", user),
+         %{fingerprint: ^fingerprint} <- visual(pair, {:consumer, page}, user, request.origin) do
+      true
     else
-      _ -> stale(cs)
+      _ -> false
+    end
+  end
+
+  defp check_current(changeset, request, baseline, user) do
+    if current?({request, baseline}, user), do: changeset, else: stale(changeset)
+  end
+
+  def current?({%{entry: %{id: nil}}, {nil, checks}}, _user), do: References.current?(checks.references)
+
+  def current?({%{entry: %schema{id: id}}, {baseline, checks}}, user) do
+    with {:ok, saved} <- Dynamic.load(schema, id, user),
+         ^baseline <- Dynamic.fingerprint(saved) do
+      References.current?(checks.references)
+    else
+      _ -> false
     end
   end
 

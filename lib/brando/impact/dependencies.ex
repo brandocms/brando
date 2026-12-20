@@ -6,16 +6,12 @@ defmodule Brando.Impact.Dependencies do
   import Ecto.Query, only: [from: 2]
   alias Brando.Authorization.Boundary
   alias Brando.Content.{BlockReferences, Identifier}
-  alias Brando.Impact.{Dynamic, Overrides, Photos, Sources}
+  alias Brando.Impact.{Dynamic, Overrides, Page, Photos, Sources}
   alias Brando.LivePreview
   alias Brando.Navigation.Menu
   alias Brando.Pages.Fragment
   alias Brando.Repo
   alias Brando.Sites.GlobalSet
-
-  # A comparison that reads other entries is valid only while the environment's
-  # activity log is unchanged. Ordinary one-entry reviews just check that row.
-  def version, do: Repo.one(from e in Brando.Activity.Event, select: max(e.id))
 
   def list(%{id: nil}), do: []
 
@@ -95,7 +91,10 @@ defmodule Brando.Impact.Dependencies do
       fragments = fragments(page, graph, pair.proposed, user)
       {before, photos} = preview(page, pair.before, fragments, photos, target)
       {proposed, _} = preview(page, pair.proposed, fragments, photos, target)
-      %{before: before, proposed: proposed}
+      # The layers come from the rendered page before signing photo URLs.
+      # Include the loaded rows as well, including the assets they preload.
+      fingerprint = Page.fingerprint({page, fragments, before.layers, proposed.layers})
+      %{before: before, proposed: proposed, fingerprint: fingerprint}
     else
       _ -> nil
     end

@@ -162,8 +162,17 @@ Brando also checks block data sources, identifier references and direct
 `belongs_to` relations. A matching page is a candidate. Brando renders it
 only when you select it, substituting the edited item for that render.
 Shared caches and saved HTML stay unchanged. The **Content** tab continues
-to describe the edited entry. Further activity in the environment can
-invalidate a review that inspected dependencies.
+to describe the edited entry. Brando follows only fragments you can read.
+A page can still include the stored public output of a restricted fragment.
+The comparison cannot project your edit through that fragment.
+
+When you save from a comparison, Brando checks the entry and the readable
+media and entry references in the content comparison. If you selected a
+page with a visual preview, Brando renders it again to check its content,
+readable nested fragments and the output of the preview queries. Opening
+the list alone does not make those pages part of the check. A changing
+template or external input can change the result between renders. Brando
+does not lock other pages, external data or files during the save.
 
 Declare additional dependencies on the view that reads them. For example,
 a project index can list cases from a custom query.
@@ -184,8 +193,9 @@ assign. Outside the comparison it returns its input. The preview keeps the
 query's existing membership and order. To show a newly added case, or a
 change to the sort order or publication status, define a listing view on
 the case itself that computes that list from the proposed entry.
-Arbitrary application queries and external data sources need explicit
-integration.
+For application queries and external data sources, declare the candidates
+and supply the projection in the target. Brando can only compare what the
+target renders. It cannot discover every page that reads a value.
 
 ## Preloads, assigns, and refresh behavior
 

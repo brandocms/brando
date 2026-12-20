@@ -162,7 +162,7 @@ defmodule Brando.Impact.DynamicTest do
     {:ok, saved} = Dynamic.load(Page, page.id, user)
     changeset = Page.changeset(saved, %{title: "Proposed"}, user)
     request = %{scope: Resources.scope(), entry: Dynamic.working(changeset, %{}), blueprint: Page.__form__(:default)}
-    baseline = {Dynamic.fingerprint(saved), :unchecked}
+    baseline = {Dynamic.fingerprint(saved), %{references: nil, consumer: nil}}
     changed = Page.changeset(saved, %{title: "Another edit"}, user)
     refute EntryReview.guard(changed, request, baseline, user, :save).valid?
     guarded = EntryReview.guard(changeset, request, baseline, user, :save)

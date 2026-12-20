@@ -22460,6 +22460,7 @@ msgid "The entry cannot be saved until these fields are fixed: %{fields}"
 msgstr "Oppføringen kan ikke lagres før disse feltene er rettet: %{fields}"
 
 #: lib/brando_admin/components/entry_review.ex
+#: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The entry changed during review. Review the changes again."
 msgstr "Oppføringen ble endret under gjennomgangen. Se gjennom endringene på nytt."
