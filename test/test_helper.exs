@@ -192,13 +192,21 @@ defmodule BrandoIntegrationWeb.Layouts do
       <head></head>
       <body>
         {@inner_content}
-        <footer :if={match?(%{uri: "review-footer"}, assigns[:entry])}>
-          {Brando.Pages.render_fragment("index", "footer", :en)}
-        </footer>
       </body>
     </html>
     """
   end
+
+  def blocks(%{entry: %{uri: "review-footer"}} = assigns) do
+    content = ~H"""
+    {@inner_content}
+    <footer>{Brando.Pages.render_fragment("index", "footer", :en)}</footer>
+    """
+
+    app(%{assigns | inner_content: content})
+  end
+
+  def blocks(assigns), do: app(assigns)
 
   def localized(assigns) do
     ~H"""
@@ -309,7 +317,7 @@ defmodule BrandoIntegrationWeb.LivePreview do
     label "Blocks"
     description "The page's rendered blocks"
     template {BrandoIntegrationWeb.PageHTML, "blocks"}
-    layout {BrandoIntegrationWeb.Layouts, "app"}
+    layout {BrandoIntegrationWeb.Layouts, "blocks"}
   end
 
   preview_target Brando.Pages.Page do
