@@ -22,22 +22,30 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.OverrideForm do
   @caption_opts [extensions: ~w(p bold italic link)]
 
   def update(assigns, socket) do
-    {:ok, socket |> assign(assigns) |> assign(:caption_opts, @caption_opts)}
+    # Library texts on an image are language maps. Show the default language.
+    defaults = Brando.Images.resolve_texts(assigns.media, nil)
+    {:ok, socket |> assign(assigns) |> assign(defaults: defaults, caption_opts: @caption_opts)}
   end
 
-  def render(%{variant: :modal} = assigns) do
+  def render(assigns) do
     ~H"""
     <div>
+      <input
+        :for={{field, value} <- @form.hidden}
+        type="hidden"
+        name={Phoenix.HTML.Form.input_name(@form, field)}
+        value={value}
+      />
       <Input.input type={:hidden} field={@form[:object_id]} />
       <Input.input type={:hidden} field={@form[:object_type]} />
       <Input.input type={:hidden} field={@form[:placement]} />
       <Input.input type={:hidden} field={@form[:uid]} />
 
-      <%= if @override_info.object_type == :image do %>
+      <%= if @object_type == :image do %>
         <Input.rich_text
           field={@form[:title]}
           label={gettext("Caption")}
-          default_value={Brando.Captions.library_html(@override_info.default_title)}
+          default_value={Brando.Captions.library_html(@defaults.title || "")}
           reset
           opts={@caption_opts}
         />
@@ -45,12 +53,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.OverrideForm do
         <Input.override_text
           field={@form[:title]}
           label={gettext("Title")}
-          default_value={@override_info.default_title}
+          default_value={@defaults.title || ""}
         />
         <Input.rich_text
           field={@form[:caption]}
           label={gettext("Caption")}
-          default_value={Brando.Captions.library_html(@override_info.default_title)}
+          default_value={Brando.Captions.library_html(@defaults.title || "")}
           reset
           opts={@caption_opts}
         />
@@ -59,83 +67,23 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.OverrideForm do
       <Input.override_text
         field={@form[:credits]}
         label={gettext("Credits")}
-        default_value={@override_info.default_credits}
+        default_value={Map.get(@defaults, :credits) || ""}
       />
 
-      <%= if @override_info.object_type == :image do %>
+      <%= if @object_type == :image do %>
         <Input.override_text
           field={@form[:alt]}
           label={gettext("Alt text")}
-          default_value={@override_info.default_alt}
+          default_value={@defaults.alt || ""}
         />
       <% end %>
 
-      <%= if @override_info.object_type == :video do %>
-        <div class="video-config-section">
-          <h4>{gettext("Video playback")}</h4>
-          <.playback_flags form={@form} />
-          <VideoQuality.select
-            field={@form[:quality]}
-            choices={Map.get(@override_info, :quality_choices, [])}
-            inherit={Map.get(@override_info, :quality_inherit, "")}
-          />
-        </div>
-      <% end %>
-    </div>
-    """
-  end
-
-  def render(%{variant: :inline} = assigns) do
-    ~H"""
-    <div>
-      <Input.input type={:hidden} field={@form[:object_id]} />
-      <Input.input type={:hidden} field={@form[:object_type]} />
-      <Input.input type={:hidden} field={@form[:placement]} />
-      <Input.input type={:hidden} field={@form[:uid]} />
-
-      <%= if @override_info.object_type == :image do %>
-        <Input.rich_text
-          field={@form[:title]}
-          label={gettext("Caption")}
-          default_value={Brando.Captions.library_html(@override_info.default_title)}
-          reset
-          opts={@caption_opts}
-        />
-      <% else %>
-        <Input.override_text
-          field={@form[:title]}
-          label={gettext("Title")}
-          default_value={@override_info.default_title}
-        />
-        <Input.rich_text
-          field={@form[:caption]}
-          label={gettext("Caption")}
-          default_value={Brando.Captions.library_html(@override_info.default_title)}
-          reset
-          opts={@caption_opts}
-        />
-      <% end %>
-
-      <Input.override_text
-        field={@form[:credits]}
-        label={gettext("Credits")}
-        default_value={@override_info.default_credits}
-      />
-
-      <%= if @override_info.object_type == :image do %>
-        <Input.override_text
-          field={@form[:alt]}
-          label={gettext("Alt text")}
-          default_value={@override_info.default_alt}
-        />
-      <% end %>
-
-      <%= if @override_info.object_type == :video do %>
+      <%= if @object_type == :video do %>
         <.playback_flags form={@form} />
         <VideoQuality.select
           field={@form[:quality]}
-          choices={Map.get(@override_info, :quality_choices, [])}
-          inherit={Map.get(@override_info, :quality_inherit, "")}
+          choices={Brando.Videos.Playback.choices(@media)}
+          inherit={VideoQuality.inherit_label(@media)}
         />
       <% end %>
     </div>

@@ -26063,7 +26063,6 @@ msgstr ""
 msgid "Video in %{place}"
 msgstr ""
 
-#: lib/brando_admin/components/form/input/blocks/gallery_block/override_form.ex
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
 #: lib/brando_admin/components/form/input/gallery/object_config.ex
 #, elixir-autogen, elixir-format
