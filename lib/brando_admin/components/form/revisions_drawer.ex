@@ -42,25 +42,35 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     <div>
       <Content.drawer id={@id} title={gettext("Entry history")} close={@close} icon="clock" workspace editor>
         <:info>
-          <div class="pill-tabs pill-tabs--small activity-tabs" role="tablist" aria-label={gettext("Entry history")}>
+          <div class="history-toolbar">
+            <div class="pill-tabs pill-tabs--small activity-tabs" role="tablist" aria-label={gettext("Entry history")}>
+              <button
+                type="button"
+                role="tab"
+                id={"#{@id}-tab-activity"}
+                aria-selected={to_string(@tab == :activity)}
+                phx-click={JS.push("tab", value: %{tab: "activity"}, target: @myself)}
+              >
+                {gettext("Activity")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id={"#{@id}-tab-revisions"}
+                aria-selected={to_string(@tab == :revisions)}
+                phx-click={JS.push("tab", value: %{tab: "revisions"}, target: @myself)}
+              >
+                {gettext("Revisions")}
+                <span :if={revision_count(@revision_data)} class="pill-tabs-count">{revision_count(@revision_data)}</span>
+              </button>
+            </div>
             <button
+              :if={@tab == :revisions}
               type="button"
-              role="tab"
-              id={"#{@id}-tab-activity"}
-              aria-selected={to_string(@tab == :activity)}
-              phx-click={JS.push("tab", value: %{tab: "activity"}, target: @myself)}
+              class="btn btn--primary"
+              phx-click={JS.push("store_revision", target: @form_cid)}
             >
-              {gettext("Activity")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id={"#{@id}-tab-revisions"}
-              aria-selected={to_string(@tab == :revisions)}
-              phx-click={JS.push("tab", value: %{tab: "revisions"}, target: @myself)}
-            >
-              {gettext("Revisions")}
-              <span :if={revision_count(@revision_data)} class="pill-tabs-count">{revision_count(@revision_data)}</span>
+              <.icon name="bookmark-plus" /> {gettext("Store current editor state")}
             </button>
           </div>
           <p :if={@tab == :activity}>
@@ -70,36 +80,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           </p>
           <p :if={@tab == :revisions}>
             {gettext(
-              "Load a revision into the editor to inspect or reuse it. Loading replaces unsaved editor changes, but does not update the saved entry until you save or activate it."
+              "Compare revisions without changing your work. Select a revision number to load it and replace unsaved edits."
             )}
           </p>
-          <p :if={@tab == :revisions}>
-            {gettext(
-              "You can also store the editor's current state as an inactive revision for later previewing or scheduled publishing."
-            )}
-          </p>
-          <div :if={@tab == :revisions} class="button-group">
-            <button
-              type="button"
-              class="btn"
-              phx-click={JS.push("store_revision", target: @form_cid)}
-            >
-              {gettext("Store current editor state")}
-            </button>
-
-            <button
-              type="button"
-              class="btn"
-              id="revisions-drawer-confirm-purge"
-              phx-hook="Brando.ConfirmClick"
-              phx-confirm-click-message={
-                gettext("Purge every inactive revision that is not protected or scheduled? This cannot be undone.")
-              }
-              phx-confirm-click={JS.push("purge_inactive_revisions", target: @myself)}
-            >
-              {gettext("Purge inactive versions")}
-            </button>
-          </div>
         </:info>
 
         <.activity
@@ -143,10 +126,6 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                 </button>
               </div>
             </:failed>
-
-            <div class="current-schema-version">
-              {gettext("Current schema version")}: <span class="version">v{@schema_version}</span>
-            </div>
 
             <div :if={data.revisions == []} class="revisions-empty">
               {gettext("No revisions have been stored yet.")}
@@ -193,23 +172,20 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                           )
                         }
                       >
-                        #{revision.revision}
+                        {gettext("Revision #%{number}", number: revision.revision)}
                       </button>
-                      <button
-                        type="button"
-                        class="btn btn--sm"
-                        phx-click={JS.push("review_entry", value: %{revision: revision.revision}, target: @form_cid)}
-                      >
-                        {gettext("Compare")}
-                      </button>
-                      <span :if={revision.schema_version} class="revision-schema">{gettext("Schema")} v{revision.schema_version}</span>
+                      <span
+                        :if={revision.schema_version && revision.schema_version != @schema_version}
+                        class="revision-schema"
+                      >{gettext("Schema")} v{revision.schema_version}</span>
                     </td>
                     <td class="status">
                       <div class="revision-statuses">
-                        <span class={["revision-status", revision.active && "is-active"]}>
+                        <span class={["badge revision-status", revision.active && "is-active badge--success"]}>
+                          <span class="badge-dot"></span>
                           {if revision.active, do: gettext("Active"), else: gettext("Inactive")}
                         </span>
-                        <span :if={revision.scheduled} class="revision-status is-scheduled">
+                        <span :if={revision.scheduled} class="badge badge--attention revision-status is-scheduled">
                           <.icon name="calendar-days" />{gettext("Scheduled")}
                         </span>
                         <span :if={revision.protected} class="revision-protection">
@@ -217,7 +193,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         </span>
                       </div>
                     </td>
-                    <td class="date" data-label={gettext("Created")}>
+                    <td class="date">
                       <time
                         datetime={revision_datetime(revision.inserted_at)}
                         title={BrandoAdmin.Dates.full(revision.inserted_at)}
@@ -226,96 +202,109 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         <span class="revision-time">{Brando.Utils.Datetime.format_datetime(revision.inserted_at, "%H:%M")}</span>
                       </time>
                     </td>
-                    <td class="user" data-label={gettext("Author")}>
+                    <td class="user">
                       <Content.modal_person
                         :if={revision.creator}
                         user={%{revision.creator | name: creator_name(revision)}}
                         compact
                       />
-                      <span :if={!revision.creator}>{gettext("System")}</span>
+                      <span :if={!revision.creator} class="modal-person modal-person--compact">
+                        <span class="modal-person-avatar"><.icon name="settings" /></span>
+                        <span class="person-copy"><strong>{gettext("System")}</strong></span>
+                      </span>
                     </td>
                     <td class="activate">
-                      <CircleDropdown.render id={"revision-dropdown-#{revision.revision}"}>
-                        <Button.dropdown
-                          :if={!revision.active}
-                          confirm={activation_confirmation(revision, @schema_version)}
-                          value={revision.revision}
-                          event={
-                            JS.push("activate_revision",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
+                      <div class="revision-actions">
+                        <button
+                          type="button"
+                          class="btn btn--quiet revision-compare"
+                          aria-describedby={"preview-revision-#{revision.revision}"}
+                          phx-click={JS.push("review_entry", value: %{revision: revision.revision}, target: @form_cid)}
                         >
-                          {gettext("Activate revision")}
-                        </Button.dropdown>
+                          <.icon name="columns-2" /> {gettext("Compare")}
+                        </button>
+                        <CircleDropdown.render id={"revision-dropdown-#{revision.revision}"}>
+                          <Button.dropdown
+                            :if={!revision.active}
+                            confirm={activation_confirmation(revision, @schema_version)}
+                            value={revision.revision}
+                            event={
+                              JS.push("activate_revision",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                          >
+                            {gettext("Activate revision")}
+                          </Button.dropdown>
 
-                        <Button.dropdown
-                          :if={revision.protected}
-                          event={
-                            JS.push("unprotect_revision",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
-                          value={revision.revision}
-                        >
-                          {gettext("Unprotect version")}
-                        </Button.dropdown>
-                        <Button.dropdown
-                          :if={!revision.protected}
-                          event={
-                            JS.push("protect_revision",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
-                          value={revision.revision}
-                        >
-                          {gettext("Protect version")}
-                        </Button.dropdown>
+                          <Button.dropdown
+                            :if={revision.protected}
+                            event={
+                              JS.push("unprotect_revision",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                            value={revision.revision}
+                          >
+                            {gettext("Unprotect version")}
+                          </Button.dropdown>
+                          <Button.dropdown
+                            :if={!revision.protected}
+                            event={
+                              JS.push("protect_revision",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                            value={revision.revision}
+                          >
+                            {gettext("Protect version")}
+                          </Button.dropdown>
 
-                        <Button.dropdown
-                          :if={!revision.active && !revision.scheduled}
-                          event={
-                            JS.push("show_publish_at",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
-                          value={revision.revision}
-                        >
-                          {gettext("Schedule version")}
-                        </Button.dropdown>
-                        <Button.dropdown
-                          :if={revision.scheduled}
-                          confirm={gettext("Cancel scheduled publishing for this revision?")}
-                          event={
-                            JS.push("cancel_scheduled_revision",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
-                          value={revision.revision}
-                        >
-                          {gettext("Cancel schedule")}
-                        </Button.dropdown>
+                          <Button.dropdown
+                            :if={!revision.active && !revision.scheduled}
+                            event={
+                              JS.push("show_publish_at",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                            value={revision.revision}
+                          >
+                            {gettext("Schedule version")}
+                          </Button.dropdown>
+                          <Button.dropdown
+                            :if={revision.scheduled}
+                            confirm={gettext("Cancel scheduled publishing for this revision?")}
+                            event={
+                              JS.push("cancel_scheduled_revision",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                            value={revision.revision}
+                          >
+                            {gettext("Cancel schedule")}
+                          </Button.dropdown>
 
-                        <Button.dropdown
-                          :if={!revision.protected && !revision.active && !revision.scheduled}
-                          confirm={gettext("Delete this revision permanently?")}
-                          danger
-                          event={
-                            JS.push("delete_revision",
-                              target: @myself,
-                              value: %{value: revision.revision}
-                            )
-                          }
-                          value={revision.revision}
-                        >
-                          {gettext("Delete version")}
-                        </Button.dropdown>
-                      </CircleDropdown.render>
+                          <Button.dropdown
+                            :if={!revision.protected && !revision.active && !revision.scheduled}
+                            confirm={gettext("Delete this revision permanently?")}
+                            danger
+                            event={
+                              JS.push("delete_revision",
+                                target: @myself,
+                                value: %{value: revision.revision}
+                              )
+                            }
+                            value={revision.revision}
+                          >
+                            {gettext("Delete version")}
+                          </Button.dropdown>
+                        </CircleDropdown.render>
+                      </div>
                     </td>
                   </tr>
 
@@ -335,7 +324,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                               <input type="hidden" class="flatpickr" />
                             </div>
                           </div>
-                          <button type="button">{gettext("Schedule")}</button>
+                          <button type="button" class="btn">{gettext("Schedule")}</button>
                         </div>
                       </div>
                     </td>
@@ -357,6 +346,24 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
             >
               {gettext("Load more revisions")}
             </button>
+            <div class="revisions-footer">
+              <div class="current-schema-version">
+                {gettext("Current schema version")}: <span class="version">v{@schema_version}</span>
+              </div>
+
+              <button
+                type="button"
+                class="btn btn--quiet btn--danger"
+                id="revisions-drawer-confirm-purge"
+                phx-hook="Brando.ConfirmClick"
+                phx-confirm-click-message={
+                  gettext("Purge every inactive revision that is not protected or scheduled? This cannot be undone.")
+                }
+                phx-confirm-click={JS.push("purge_inactive_revisions", target: @myself)}
+              >
+                <.icon name="trash" /> {gettext("Purge inactive versions")}
+              </button>
+            </div>
           </.async_result>
         <% end %>
       </Content.drawer>

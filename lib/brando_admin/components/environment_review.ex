@@ -16,7 +16,7 @@ defmodule BrandoAdmin.Components.EnvironmentReview do
         title={gettext("Review changes")}
         wide
         show
-        icon="copy"
+        icon="columns-2"
         close={JS.push("close_environment_review")}
       >
         <div class="entry-review">
@@ -29,12 +29,21 @@ defmodule BrandoAdmin.Components.EnvironmentReview do
           </p>
           <p :if={@review.state == :error} role="alert">{gettext("Could not compare these environments.")}</p>
           <%= if @review.state == :ready do %>
-            <h3>{@review.report.before.name} → {@review.report.proposed.name}</h3>
-            <p>{scope_notice()}</p>
-            <p :if={@review.report.assets_changed} class="badge">{gettext("Different frontend or assets")}</p>
+            <div class="review-environments">
+              <h3>
+                <span>{@review.report.before.name}</span>
+                <.icon name="arrow-right" />
+                <span>{@review.report.proposed.name}</span>
+              </h3>
+              <span :if={@review.report.assets_changed} class="badge badge--attention">{gettext(
+                "Different frontend or assets"
+              )}</span>
+            </div>
             <.inventory :if={is_nil(@review.path)} review={@review} />
-            <div :if={@review.path} class="review-options">
-              <button type="button" class="btn" phx-click="review_environment_page">{gettext("All pages")}</button>
+            <div :if={@review.path} class="review-breadcrumb">
+              <button type="button" class="btn" phx-click="review_environment_page"><.icon name="arrow-left" /> {gettext(
+                "All pages"
+              )}</button>
               <code>{@review.path}</code>
             </div>
             <p :if={@review.visual == :loading} role="status">{gettext("Preparing the visual comparison…")}</p>
@@ -43,6 +52,9 @@ defmodule BrandoAdmin.Components.EnvironmentReview do
           <% end %>
         </div>
         <:footer>
+          <p :if={@review.state == :ready} class="review-scope">
+            <.icon name="info" /> {scope_notice()}
+          </p>
           <button type="button" class="btn" phx-click="close_environment_review">{gettext("Close")}</button>
           <button
             :if={@review.state == :ready}
@@ -80,41 +92,47 @@ defmodule BrandoAdmin.Components.EnvironmentReview do
       )
 
     ~H"""
-    <p>
-      {gettext(
-        "Published entries with a page address you can read. A shared layout or menu can also change pages whose entries are unchanged."
-      )}
+    <p class="review-description">
+      {gettext("Only published pages you can read are listed. Shared layouts and menus can affect unchanged pages too.")}
     </p>
-    <div class="review-options">
-      <span :for={key <- [:added, :changed, :removed, :unchanged]} class="badge">{label(key)} · {Map.get(@counts, key, 0)}</span>
-      <form id="environment-filter" phx-change="filter_environment_pages" phx-submit="filter_environment_pages">
-        <input
-          type="search"
-          name="query"
-          value={@review.query}
-          placeholder={gettext("Search paths")}
-          aria-label={gettext("Search paths")}
-          phx-debounce="200"
-        />
-      </form>
-    </div>
-    <div class="impact-list">
-      <button
-        :for={row <- @rows}
-        class="impact-row"
-        type="button"
-        phx-click="review_environment_page"
-        phx-value-path={row.path}
-      >
-        <.icon name="chevron-right" /><code>{row.path}</code><small>{label(row.state)}</small>
-      </button>
-      <p :if={@rows == []}>{gettext("No pages found.")}</p>
+    <div class="review-inventory">
+      <div class="review-toolbar">
+        <dl class="review-totals">
+          <div :for={key <- [:added, :changed, :removed, :unchanged]}>
+            <dt>{label(key)}</dt>
+            <dd class={["badge badge--count", Map.has_key?(@counts, key) && state_badge(key)]}>
+              {Map.get(@counts, key, 0)}
+            </dd>
+          </div>
+        </dl>
+        <ImpactVisual.path_search id="environment-filter" event="filter_environment_pages" query={@review.query} />
+      </div>
+      <div class="impact-list">
+        <button
+          :for={row <- @rows}
+          class="impact-row"
+          type="button"
+          phx-click="review_environment_page"
+          phx-value-path={row.path}
+        >
+          <.icon name="file-text" />
+          <code>{row.path}</code>
+          <span class={["badge", state_badge(row.state)]}>{label(row.state)}</span>
+          <.icon name="chevron-right" />
+        </button>
+        <p :if={@rows == []} role="status">{gettext("No pages found.")}</p>
+      </div>
     </div>
     <button :if={@more} type="button" class="btn" phx-click="filter_environment_pages" phx-value-more="true">{gettext(
       "Show more"
     )}</button>
     """
   end
+
+  defp state_badge(:added), do: "badge--success"
+  defp state_badge(:changed), do: "badge--attention"
+  defp state_badge(:removed), do: "badge--error"
+  defp state_badge(:unchanged), do: nil
 
   defp label(:added), do: gettext("Added")
   defp label(:removed), do: gettext("Removed")

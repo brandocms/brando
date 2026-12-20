@@ -9,6 +9,27 @@ defmodule BrandoAdmin.Components.ImpactVisual do
   @usage_limit 8
   @page_size 20
 
+  attr :id, :string, required: true
+  attr :event, :string, required: true
+  attr :target, :any, default: nil
+  attr :query, :string, required: true
+
+  def path_search(assigns) do
+    ~H"""
+    <form id={@id} class="review-search" phx-change={@event} phx-submit={@event} phx-target={@target}>
+      <.icon name="search" />
+      <input
+        type="search"
+        name="query"
+        value={@query}
+        placeholder={gettext("Search paths")}
+        aria-label={gettext("Search paths")}
+        phx-debounce="200"
+      />
+    </form>
+    """
+  end
+
   attr :groups, :list, required: true
 
   def dependencies(assigns) do
@@ -106,35 +127,43 @@ defmodule BrandoAdmin.Components.ImpactVisual do
         </nav>
         <strong :if={!@before || !@proposed}>{if @before, do: gettext("Removed page"), else: gettext("Added page")}</strong>
         <nav class="pill-tabs pill-tabs--small" aria-label={gettext("Preview size")}>
-          <button type="button" data-device="desktop" aria-pressed="true">{gettext("Desktop")}</button>
-          <button type="button" data-device="tablet" aria-pressed="false">{gettext("Tablet")}</button>
-          <button type="button" data-device="mobile" aria-pressed="false">{gettext("Mobile")}</button>
+          <button type="button" data-device="desktop" aria-pressed="true"><.icon name="monitor" />{gettext("Desktop")}</button>
+          <button type="button" data-device="tablet" aria-pressed="false"><.icon name="tablet" />{gettext("Tablet")}</button>
+          <button type="button" data-device="mobile" aria-pressed="false"><.icon name="smartphone" />{gettext("Mobile")}</button>
         </nav>
       </div>
-      <div class="visual-canvas">
-        <div class="visual-stage">
-          <div class="visual-key" aria-hidden="true">
-            <span :if={@before} data-version="before">{gettext("Before")} · {@versions.before}</span>
-            <span :if={@proposed} data-version="after">{gettext("After")} · {@versions.proposed}</span>
-          </div>
-          <div :if={@before} class="visual-window" data-side="before">
-            <iframe
-              title={if @dynamic, do: @versions.before, else: gettext("Before publishing")}
-              sandbox="allow-same-origin"
-              referrerpolicy="no-referrer"
-              srcdoc={@before.html}
-            ></iframe>
-          </div>
-          <div :if={@proposed} class="visual-window" data-side="after">
-            <iframe
-              title={if @dynamic, do: @versions.proposed, else: gettext("After publishing")}
-              sandbox="allow-same-origin"
-              referrerpolicy="no-referrer"
-              srcdoc={@proposed.html}
-            ></iframe>
-          </div>
-          <div :if={@before && @proposed} class="visual-handle">
-            <input type="range" min="0" max="100" value="50" aria-label={gettext("Comparison divider")} />
+      <div class="visual-surface">
+        <div class="visual-canvas">
+          <div class="visual-stage">
+            <div class="visual-key" aria-hidden="true">
+              <span :if={@before} data-version="before">
+                <strong>{gettext("Before")}</strong>
+                <span>{@versions.before}</span>
+              </span>
+              <span :if={@proposed} data-version="after">
+                <strong>{gettext("After")}</strong>
+                <span>{@versions.proposed}</span>
+              </span>
+            </div>
+            <div :if={@before} class="visual-window" data-side="before">
+              <iframe
+                title={if @dynamic, do: @versions.before, else: gettext("Before publishing")}
+                sandbox="allow-same-origin"
+                referrerpolicy="no-referrer"
+                srcdoc={@before.html}
+              ></iframe>
+            </div>
+            <div :if={@proposed} class="visual-window" data-side="after">
+              <iframe
+                title={if @dynamic, do: @versions.proposed, else: gettext("After publishing")}
+                sandbox="allow-same-origin"
+                referrerpolicy="no-referrer"
+                srcdoc={@proposed.html}
+              ></iframe>
+            </div>
+            <div :if={@before && @proposed} class="visual-handle">
+              <input type="range" min="0" max="100" value="50" aria-label={gettext("Comparison divider")} />
+            </div>
           </div>
         </div>
       </div>

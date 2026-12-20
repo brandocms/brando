@@ -321,36 +321,38 @@ defmodule BrandoAdmin.Components.EntryReview do
     assigns = assign(assigns, rows: rows, more: length(filtered) > assigns.limit)
 
     ~H"""
-    <p class="dim">{gettext("These pages may use this content. Choose a page to check its layout.")}</p>
-    <div class="review-options">
-      <form
+    <div class={["review-pages", length(@consumers) > 40 && "is-searchable"]}>
+      <ImpactVisual.path_search
         :if={length(@consumers) > 40}
         id={"#{@id}-search"}
-        phx-target={@myself}
-        phx-change="filter_consumers"
-        phx-submit="filter_consumers"
-      >
-        <input
-          type="search"
-          name="query"
-          value={@query}
-          placeholder={gettext("Search paths")}
-          aria-label={gettext("Search paths")}
-          phx-debounce="200"
-        />
-      </form>
+        target={@myself}
+        event="filter_consumers"
+        query={@query}
+      />
       <form id={"#{@id}-consumer"} phx-change="review_consumers" phx-target={@myself}>
-        <label>
-          {gettext("Pages to check")} ({length(@consumers)})
-          <select name="page" class="admin-select">
+        <label for={"#{@id}-page"}>
+          {gettext("Pages to check")} <span class="badge badge--count">{length(@consumers)}</span>
+        </label>
+        <div class="review-path">
+          <.icon name="file-text" />
+          <select
+            id={"#{@id}-page"}
+            name="page"
+            class="admin-select"
+            aria-describedby={"#{@id}-page-hint"}
+            title={@page && @page.path}
+          >
             <option value="" selected={is_nil(@page)}>{gettext("This entry")}</option>
             <option :for={row <- @rows} value={row.path} selected={@page == row}>{row.path}</option>
           </select>
-        </label>
+        </div>
       </form>
       <button :if={@more} type="button" class="btn" phx-click="filter_consumers" phx-target={@myself} phx-value-more="true">{gettext(
         "Show more"
       )}</button>
+      <p id={"#{@id}-page-hint"} class={if @show_hint, do: "dim", else: "sr-only"}>
+        {gettext("These pages may use this content. Choose a page to check its layout.")}
+      </p>
     </div>
     """
   end
@@ -363,17 +365,20 @@ defmodule BrandoAdmin.Components.EntryReview do
         title={gettext("Review changes")}
         wide
         show
-        icon="copy"
+        icon="columns-2"
         close={JS.push("close_entry_review", target: @form_cid)}
       >
         <div class="entry-review">
           <form id={"#{@id}-options"} class="review-options" phx-change="compare_entries" phx-target={@myself}>
-            <label :for={{name, label, selected} <- [{"from", gettext("Before"), @from}, {"to", gettext("After"), @to}]}>
-              {label}
-              <select name={name} class="admin-select">
-                <option :for={{value, title} <- @versions} value={value} selected={selected == value}>{title}</option>
-              </select>
-            </label>
+            <%= for {name, label, selected} <- [{"from", gettext("Before"), @from}, {"to", gettext("After"), @to}] do %>
+              <.icon :if={name == "to"} name="arrow-right" />
+              <label>
+                {label}
+                <select name={name} class="admin-select">
+                  <option :for={{value, title} <- @versions} value={value} selected={selected == value}>{title}</option>
+                </select>
+              </label>
+            <% end %>
             <label :if={@targets != [] and is_nil(@page)}>
               {gettext("Preview as")}
               <select name="target" class="admin-select">
@@ -383,35 +388,44 @@ defmodule BrandoAdmin.Components.EntryReview do
               </select>
             </label>
           </form>
-          <div :if={is_map(@result) && @request.entry.id} class="review-options">
-            <button :if={is_nil(@consumers)} type="button" class="btn" phx-click="review_consumers" phx-target={@myself}>
-              {gettext("Find affected pages")}
-            </button>
-            <span :if={@consumers == []}>{gettext("No other previewable pages found.")}</span>
-            <.pages
-              :if={@consumers && @consumers != []}
-              id={@id}
-              consumers={@consumers}
-              page={@page}
-              query={@query}
-              limit={@limit}
-              myself={@myself}
-            />
-          </div>
           <p :if={@result == :loading} role="status">{gettext("Preparing the visual comparison…")}</p>
           <p :if={@result == :error} role="alert">{gettext("This version is no longer available. Reopen the comparison.")}</p>
           <%= if is_map(@result) do %>
-            <nav :if={@result.visual} class="pill-tabs pill-tabs--small" aria-label={gettext("Comparison view")}>
+            <div class="review-toolbar">
+              <nav :if={@result.visual} class="pill-tabs pill-tabs--small" aria-label={gettext("Comparison view")}>
+                <button
+                  :for={{key, label} <- [{"visual", gettext("Visual")}, {"content", gettext("Content")}]}
+                  type="button"
+                  aria-pressed={to_string(@view == key)}
+                  phx-target={@myself}
+                  phx-click="review_view"
+                  phx-value-view={key}
+                >{label}</button>
+              </nav>
+              <p :if={!@result.visual && (@page || @consumers in [nil, []])} class="dim">
+                {gettext("No visual preview is available for this comparison.")}
+              </p>
               <button
-                :for={{key, label} <- [{"visual", gettext("Visual")}, {"content", gettext("Content")}]}
+                :if={@request.entry.id && is_nil(@consumers)}
                 type="button"
-                aria-pressed={to_string(@view == key)}
+                class="btn"
+                phx-click="review_consumers"
                 phx-target={@myself}
-                phx-click="review_view"
-                phx-value-view={key}
-              >{label}</button>
-            </nav>
-            <p :if={!@result.visual} class="dim">{gettext("No visual preview is available for this comparison.")}</p>
+              >
+                <.icon name="files" /> {gettext("Find affected pages")}
+              </button>
+              <span :if={@consumers == []} class="dim">{gettext("No other previewable pages found.")}</span>
+              <.pages
+                :if={@consumers && @consumers != []}
+                id={@id}
+                consumers={@consumers}
+                page={@page}
+                show_hint={!@result.visual && is_nil(@page)}
+                query={@query}
+                limit={@limit}
+                myself={@myself}
+              />
+            </div>
             <div :if={@result.visual} hidden={@view != "visual"}>
               <ImpactVisual.viewer
                 id={"#{@id}-#{@serial}"}

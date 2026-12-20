@@ -52,51 +52,110 @@
   .alternates-section .identifier-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
   .button-group { display: flex; flex-wrap: wrap; width: auto; gap: 8px; margin: 0; padding-top: 16px; }
   .button-group button { flex: 0 1 auto; margin: 0; border-radius: 5px; }
-  .revision-preview-notice, .revisions-empty { border: 1px solid var(--workspace-line); border-radius: 6px; background: var(--brando-surface-tint); color: var(--workspace-ink); padding: 12px; margin: 0 0 16px; }
-  .current-schema-version { color: var(--workspace-muted); font: var(--brando-text-sm)/20px var(--brando-font-sans); padding-bottom: 12px; }
-  .current-schema-version .version { background: var(--brando-surface-selected); color: var(--workspace-accent); border-radius: 3px; padding: 2px 6px; }
-  .revisions-table { margin: 0; table-layout: fixed; }
-  .revisions-table .revision-column { width: 15%; }
-  .revisions-table .status-column { width: 30%; }
-  .revisions-table .created-column { width: 22%; }
-  .revisions-table .actions-column { width: 44px; }
-  .revisions-table th { padding: 10px; border: 0; border-bottom: 1px solid var(--workspace-line); background: var(--brando-surface-shaded); color: var(--workspace-muted); font: var(--brando-text-sm)/18px var(--brando-font-sans); text-transform: none; }
-  .revisions-table .revisions-line td { padding: 14px 10px; border: 0; border-bottom: 1px solid var(--workspace-line); background: var(--brando-surface); color: var(--workspace-ink); font: var(--brando-text-md)/20px var(--brando-font-sans); text-align: left; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
-  .revisions-table .revisions-line.active td { background: var(--brando-surface-selected); color: var(--workspace-accent); }
-  .revisions-table .revisions-line .revision-preview-button { padding: 0; font-weight: 500; }
-  .revision-schema, .revision-time { display: block; margin-top: 3px; color: var(--workspace-muted); font-size: var(--brando-text-sm); line-height: 18px; }
-  .revision-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .revision-status { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--brando-line); border-radius: 5px; background: var(--brando-badge-bg); color: var(--brando-muted); font: var(--brando-text-sm)/18px var(--brando-font-sans); white-space: nowrap; }
-  .revision-status.is-active { background: var(--brando-success); border-color: var(--brando-success-line); color: var(--brando-success-ink); }
-  .revision-status.is-scheduled { background: var(--brando-attention); border-color: var(--brando-attention-line); color: var(--brando-attention-ink); }
-  .revision-protection { display: inline-flex; align-items: center; gap: 4px; color: var(--workspace-muted); font-size: var(--brando-text-sm); white-space: nowrap; }
-  .revision-statuses [data-icon] { width: 13px; height: 13px; flex-shrink: 0; }
-  .revisions-table .revisions-line svg path:nth-of-type(2) { fill: currentColor; }
-  .revisions-table .revisions-line .circle-dropdown {
-    width: 24px; margin: 0;
-    .circle-dropdown-button { width: 24px; height: 24px; padding: 0; }
+  .history-toolbar, .revisions-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
   }
-  .revisions-table .revisions-line td.revision-description { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
-  .revisions-table .revisions-line td.revision-publish_at .datepicker-and-button { gap: 8px; }
-  .revisions-table .revisions-line td.revision-publish_at .datepicker-and-button button { border: 1px solid var(--workspace-line) !important; border-radius: 5px; margin: 0; color: var(--workspace-accent); }
+  .history-toolbar { margin-bottom: 12px; }
+  .history-toolbar .activity-tabs { margin: 0; }
+  .revisions-footer { margin-top: 16px; }
+  .current-schema-version { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
+  .current-schema-version .version { font-family: var(--brando-font-mono); color: var(--workspace-ink); }
+  .revision-preview-notice, .revisions-empty {
+    background: var(--brando-surface-tint);
+    border-radius: var(--brando-radius-md);
+    color: var(--workspace-ink);
+    font-size: var(--brando-text-md);
+    padding: 12px;
+    margin-bottom: 16px;
+  }
+
+  .revisions-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+
+    .revision-column { width: 18%; }
+    .status-column { width: 22%; }
+    .created-column { width: 15%; }
+    .actions-column { width: 170px; }
+    th, td {
+      padding: 14px 10px;
+      border-bottom: 1px solid var(--workspace-line);
+      text-align: left;
+      vertical-align: middle;
+      overflow-wrap: anywhere;
+      font: var(--brando-text-md)/1.5 var(--brando-font-sans);
+    }
+    th {
+      padding-block: 9px;
+      background: var(--brando-surface-shaded);
+      color: var(--workspace-muted);
+      font-size: var(--brando-text-sm);
+      font-weight: 500;
+    }
+    .revision-preview-button {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--workspace-ink);
+      font-weight: 500;
+      text-decoration: underline;
+      text-decoration-color: var(--brando-line-strong);
+      text-underline-offset: 3px;
+      cursor: pointer;
+      &:hover, &:focus-visible {
+        color: var(--workspace-accent);
+        text-decoration-color: currentColor;
+      }
+    }
+    .revision-time, .revision-description { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
+    .revision-time, .revision-schema { display: block; }
+    .revision-schema { color: var(--brando-attention-ink); font-size: var(--brando-text-sm); }
+    .revision-statuses, .revision-protection, .revision-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .revision-statuses { flex-wrap: wrap; }
+    .revision-protection { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
+    .revision-protection [data-icon] { width: 13px; height: 13px; }
+    .modal-person-avatar [data-icon] { width: 14px; height: 14px; }
+    .revision-actions { justify-content: flex-end; }
+    .revision-compare { color: var(--workspace-accent); font-weight: 500; }
+    .circle-dropdown { width: var(--brando-control-md); margin: 0; }
+    .circle-dropdown-button { width: var(--brando-control-md); height: var(--brando-control-md); padding: 0; }
+    .revision-publish_at label { display: block; margin-bottom: 8px; }
+    .datepicker-and-button { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .datetime-wrapper { flex: 1 1 240px; min-width: 0; }
+  }
   .revisions-load-more { margin-top: 16px; }
   @media (max-width: 760px) {
     .revisions-table, .revisions-table tbody { display: block; }
     .revisions-table colgroup { display: none; }
     .revisions-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .revisions-table .revisions-line {
-      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 24px; gap: 12px;
-      padding: 16px 12px; border: 1px solid var(--workspace-line); border-radius: 6px; margin-bottom: 12px;
-      &.active { background: var(--brando-surface-selected); }
-      td { display: block; padding: 0; border: 0; background: transparent; }
-      &.active td { background: transparent; }
-      .revision-number { grid-column: 1 / 3; grid-row: 1; }
-      .activate { grid-column: 3; grid-row: 1; }
-      .status { grid-column: 1 / -1; grid-row: 2; }
-      .date { grid-column: 1; grid-row: 3; }
-      .user { grid-column: 2 / -1; grid-row: 3; }
-      [data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--workspace-muted); font-size: var(--brando-text-xs); }
-      .revision-publish_at, .revision-description { grid-column: 1 / -1; }
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px 12px;
+      padding-block: 14px;
+      border-bottom: 1px solid var(--workspace-line);
+
+      &:first-child { padding-top: 0; }
+      td { display: block; padding: 0; border: 0; min-width: 0; }
+      .activate { grid-column: 2; grid-row: 1; }
+      .status, .revision-publish_at, .revision-description { grid-column: 1 / -1; }
+      .date { grid-column: 2; grid-row: 3; text-align: right; white-space: nowrap; font-size: var(--brando-text-sm); }
+      .revision-time { display: inline; }
+      .user { grid-column: 1; grid-row: 3; }
+      .revision-actions { gap: 0; }
+      .revision-compare { padding-inline: 6px; }
     }
   }
   @media (max-width: 600px) {
