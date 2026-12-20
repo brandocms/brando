@@ -121,6 +121,15 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert Registry.get_environment(live.id).live
   end
 
+  test "a missing column invalidates confirmation and cancels the job before archiving",
+       %{site: site, staging: staging, prefix: prefix, job: job} do
+    Repo.query!(~s|ALTER TABLE "#{prefix}".navigation_menus DROP COLUMN title|)
+    assert {:error, :stale_review} = Impact.check(staging, job.args["creator_id"], job.args["review"])
+    assert {:cancel, :stale_review} = EnvironmentSetLive.perform(job)
+    assert [%{cancelled_reason: :stale_review}] = Environments.list_operation_logs(site)
+    assert Environments.list_archives(site) == []
+  end
+
   test "a database error before commit rolls back the hosts and discards the unused archive",
        %{site: site, live: live, job: job} do
     Repo.query!(

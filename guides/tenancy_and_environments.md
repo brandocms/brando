@@ -1898,7 +1898,9 @@ your access, the site, both environments, their hosts, the published URL
 inventories and the frontend selections again before copying the archive
 and inside the final switch. The check includes published entries outside
 your view, shared menus and their items and links, globals and their values,
-published fragments, site identities and SEO settings. It checks these
+published fragments, site identities and SEO settings. For menu and global
+links to entries, it also checks the destination and default link text,
+including links to an external address. It checks these
 rows even when activity logging is disabled. Logged edits to those entries
 also count. Notes and account activity alone do not invalidate a review.
 

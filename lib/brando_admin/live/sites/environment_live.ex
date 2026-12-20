@@ -1235,6 +1235,7 @@ defmodule BrandoAdmin.Sites.EnvironmentLive do
     next =
       case {review, result} do
         {nil, _} -> nil
+        {%{state: state, visual: visual}, _} when state != :loading and visual != :loading -> review
         {_, {:error, :ambiguous_path}} -> %{state: :ambiguous, visual: nil}
         {_, {:error, :stale_review}} -> %{state: :stale, visual: nil}
         {%{state: :loading}, {:ok, report}} -> %{review | state: :ready, report: report}

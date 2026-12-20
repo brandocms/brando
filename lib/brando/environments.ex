@@ -569,22 +569,12 @@ defmodule Brando.Environments do
   def scheduler_authorized?(nil, _site_id), do: true
 
   def scheduler_authorized?(creator_id, site_id) do
-    authorized? =
-      with %User{active: true, deleted_at: nil} = user <- Repo.get(User, creator_id, prefix: "public"),
-           %Site{} = site <- Registry.get_site(site_id) do
-        may_promote?(user, site)
-      else
-        _ -> false
-      end
-
-    # The job ends cancelled, which the operation log records
-    if not authorized?,
-      do:
-        Logger.warning(
-          "[Brando.Environments] A scheduled operation on site ##{site_id} was cancelled: user ##{creator_id}, who scheduled it, may no longer promote its environments"
-        )
-
-    authorized?
+    with %User{active: true, deleted_at: nil} = user <- Repo.get(User, creator_id, prefix: "public"),
+         %Site{} = site <- Registry.get_site(site_id) do
+      may_promote?(user, site)
+    else
+      _ -> false
+    end
   end
 
   defp may_promote?(user, site) do
@@ -668,6 +658,12 @@ defmodule Brando.Environments do
       note: job.args["note"],
       cancelled_reason: reason
     })
+
+    if reason == :scheduler_not_authorized do
+      Logger.warning(
+        "[Brando.Environments] A scheduled operation on site ##{target.site_id} was cancelled: user ##{job.args["creator_id"]}, who scheduled it, may no longer promote its environments"
+      )
+    end
 
     # Oban marks the job cancelled after this returns, and may prune it soon
     # after; until then it would still show as pending. A job run outside a

@@ -153,6 +153,16 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
     refute has_element?(view, "#environment-review [phx-click=set_reviewed_live]")
   end
 
+  test "a cancelled page comparison cannot replace the page list or an invalidated review" do
+    alias BrandoAdmin.Sites.EnvironmentLive
+
+    for review <- [%{state: :ready, path: nil, visual: nil}, %{state: :stale, visual: nil}],
+        result <- [{:exit, :cancelled}, {:ok, {:ok, %{before: nil, proposed: nil}}}, {:ok, {:error, :stale_review}}] do
+      socket = Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, :environment_review, review)
+      assert {:noreply, ^socket} = EnvironmentLive.handle_async(:environment_review, result, socket)
+    end
+  end
+
   @tag :tmp_dir
   test "replacing a manifestless asset set invalidates a reviewed live switch", %{
     site: site,
@@ -417,6 +427,33 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
       assert {:ok, %{live: true}} = Environments.set_live(staging, creator: user, review: report.fingerprint)
     end
 
+    test "losing access during an interactive review logs no scheduled cancellation",
+         %{site: site, staging: staging, current_user: user} do
+      put_test_env(:authorization_mode, :legacy)
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+      Repo.update!(Ecto.Changeset.change(user, active: false))
+
+      level = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: level) end)
+
+      log =
+        Brando.Test.OwnLog.capture(fn ->
+          assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+        end)
+
+      refute log =~ "was cancelled"
+
+      job = %Oban.Job{args: %{"environment_id" => staging.id, "creator_id" => user.id}}
+
+      log =
+        Brando.Test.OwnLog.capture(fn ->
+          assert {:cancel, :scheduler_not_authorized} = Brando.Worker.EnvironmentSetLive.perform(job)
+        end)
+
+      assert log =~ "was cancelled"
+    end
+
     test "notes and account events leave review valid, but content activity counts",
          %{site: site, staging: staging, prefix: prefix, current_user: user} do
       page = add_page(prefix, user, "/about")
@@ -447,6 +484,44 @@ defmodule BrandoAdmin.Sites.EnvironmentLiveTest do
           ] do
         {:ok, report} = Impact.review(site.id, staging.id, user)
         Brando.Repo.insert!(row, prefix: prefix)
+        assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
+      end
+    end
+
+    test "a linked identifier guards its external destination and fallback title without listing either",
+         %{site: site, staging: staging, prefix: prefix, current_user: user} do
+      alias Brando.Content.Var
+      alias Brando.Sites.GlobalSet
+      set = %GlobalSet{key: "contact", label: "Contact", language: :en, creator_id: user.id}
+      set = Repo.insert!(set, prefix: prefix)
+
+      identifier =
+        Repo.insert!(
+          %Identifier{
+            schema: Page,
+            entry_id: System.unique_integer([:positive]),
+            external_url: "https://example.org",
+            title: "Private destination"
+          },
+          prefix: prefix
+        )
+
+      Repo.insert!(
+        %Var{
+          key: "destination",
+          type: :link,
+          link_type: :identifier,
+          identifier_id: identifier.id,
+          global_set_id: set.id
+        },
+        prefix: prefix
+      )
+
+      for attrs <- [[external_url: "https://changed.example.org"], [title: "New title"]] do
+        {:ok, %{rows: []} = report} = Impact.review(site.id, staging.id, user)
+        refute inspect(report) =~ "Private destination"
+        refute inspect(report) =~ "example.org"
+        Repo.update!(Ecto.Changeset.change(identifier, attrs), prefix: prefix)
         assert {:error, :stale_review} = Impact.check(staging, user.id, report.fingerprint)
       end
     end

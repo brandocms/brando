@@ -110,15 +110,27 @@ defmodule Brando.Impact.EnvironmentSnapshot do
     parent_ids = Enum.map(items, & &1.id)
     children = Repo.all(from i in Item, where: i.status == :published and i.parent_id in ^parent_ids)
     item_ids = Enum.map(items ++ children, & &1.id)
-    vars = Repo.all(from v in Var, where: not is_nil(v.global_set_id) or v.menu_item_id in ^item_ids)
+
+    vars =
+      Repo.all(from v in Var, where: not is_nil(v.global_set_id) or v.menu_item_id in ^item_ids, preload: [:identifier])
+
     fragments = Repo.all(from f in Fragment, where: f.status == :published and is_nil(f.deleted_at))
 
     for %schema{id: id} = entry <-
           menus ++ items ++ children ++ vars ++ fragments ++ Repo.all(GlobalSet) ++ Repo.all(Identity) ++ Repo.all(SEO),
         Markdown.published?(entry),
         into: %{},
-        do: {{schema, id}, Page.fingerprint(Map.take(entry, schema.__schema__(:fields)))}
+        do: {{schema, id}, Page.fingerprint(shared_fields(entry))}
   end
+
+  # Menu and global links also follow identifiers with only an external
+  # destination. Keep the resolved link in the guard, outside the page list.
+  defp shared_fields(%Var{type: :link, link_type: :identifier} = var) do
+    {Map.take(var, Var.__schema__(:fields)), Identifier.link_url(var.identifier),
+     var.link_text || Identifier.title_text(var.identifier)}
+  end
+
+  defp shared_fields(%schema{} = entry), do: Map.take(entry, schema.__schema__(:fields))
 
   # Include logged changes to these entries (including association edits).
   # A note, a tool invocation or an account change is not a publishing change.

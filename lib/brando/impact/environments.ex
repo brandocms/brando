@@ -106,7 +106,16 @@ defmodule Brando.Impact.Environments do
   end
 
   def check(_env, _user_id, nil), do: :ok
-  def check(env, user_id, expected), do: check(env, user_id, expected, false)
+
+  def check(env, user_id, expected) do
+    check(env, user_id, expected, false)
+  rescue
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: code} when code in [:undefined_table, :undefined_column, :invalid_schema_name] -> {:error, :stale_review}
+        _ -> reraise error, __STACKTRACE__
+      end
+  end
 
   defp check(env, user_id, expected, lock?) do
     with true <- is_integer(user_id),
