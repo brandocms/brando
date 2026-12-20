@@ -1,0 +1,1 @@
+- Saving a module or restoring a revision skips database writes for unchanged block refs and vars.

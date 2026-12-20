@@ -334,23 +334,27 @@ defmodule Brando.Content.ModuleSyncTest do
   end
 
   describe "a clean migration" do
-    test "stamps the block with the module's current version" do
-      module = module(refs: [ref("h2", header_data("From module"))])
-      block = block(refs: [ref("h2", header_data("Editor text"), id: 1)])
+    test "stamps the version without rewriting matching refs or select options" do
+      option = %Var.Option{label: %{"en" => "Left"}, value: "left"}
+      var = %Var{key: "alignment", type: :select, options: [option]}
+      module = module(refs: [ref("h2", header_data())], vars: [var])
+      saved = %{var | id: 2, value: "left", inserted_at: ~N[2025-01-01 00:00:00], updated_at: ~N[2025-02-01 00:00:00]}
+      block = block(refs: [ref("h2", header_data("Editor text"), id: 1)], vars: [saved])
 
-      changeset = Blocks.sync_module(block, module)
-
-      assert Changeset.get_change(changeset, :module_version) == 2
+      assert Blocks.sync_module(block, module).changes == %{module_version: 2}
+      assert Blocks.sync_module(%{block | module_version: 2}, module).changes == %{}
     end
 
     test "instantiates refs the block is missing" do
       module = module(refs: [ref("h2", header_data()), ref("added", header_data("Default"))])
       block = block(refs: [ref("h2", header_data("Editor text"), id: 1)])
 
-      refs = block |> Blocks.sync_module(module) |> synced_refs()
+      [existing, added] = block |> Blocks.sync_module(module) |> Changeset.get_assoc(:refs, :struct)
 
-      assert Map.has_key?(refs, "added")
-      assert refs["added"].data.text == "Default"
+      assert existing.uid == "uid-h2"
+      assert added.name == "added"
+      assert added.data.data.text == "Default"
+      assert is_binary(added.uid) and added.uid != "uid-added"
     end
 
     test "instantiating a new ref still stamps the version" do
@@ -362,19 +366,12 @@ defmodule Brando.Content.ModuleSyncTest do
 
     test "preserves the editor's ref content while reapplying template settings" do
       module = module(refs: [ref("h2", header_data("Module placeholder"), description: "from module")])
-      block = block(refs: [ref("h2", header_data("Editor text"), id: 1, description: "stale")])
+      block = block(module_version: 2, refs: [ref("h2", header_data("Editor text"), id: 1, description: "stale")])
 
-      changeset = Blocks.sync_module(block, module)
+      [h2] = block |> Blocks.sync_module(module) |> Changeset.get_assoc(:refs)
 
-      h2 =
-        changeset
-        |> Changeset.get_assoc(:refs)
-        |> Enum.find(&(Changeset.get_field(&1, :name) == "h2"))
-
-      assert Changeset.get_field(h2, :description) == "from module"
-      # `text` is not a protected attr on HeaderBlock, so the module owns it —
-      # the point here is that the ref survives as the same row rather than
-      # being deleted and reinserted.
+      assert h2.changes == %{description: "from module"}
+      assert Changeset.get_field(h2, :data).data.text == "Editor text"
       assert Changeset.get_field(h2, :uid) == "uid-h2"
     end
 
@@ -387,6 +384,21 @@ defmodule Brando.Content.ModuleSyncTest do
   end
 
   describe "vars" do
+    test "updates, reorders and removes select options at the same version, keeping the editor's value" do
+      left = %Var.Option{label: %{"en" => "Left"}, value: "left"}
+      right = %Var.Option{label: %{"en" => "Right"}, value: "right"}
+      var = %Var{key: "alignment", type: :select, options: [left, right]}
+      block = block(module_version: 2, vars: [%{var | id: 1, value: "left"}])
+
+      for options <- [[%{left | label: %{"en" => "Start"}}, right], [right, left], [left], []] do
+        module = module(vars: [%{var | options: options}])
+        [synced] = block |> Blocks.sync_module(module) |> Changeset.get_assoc(:vars, :struct)
+
+        assert synced.options == options
+        assert synced.value == "left"
+      end
+    end
+
     test "the module no longer defines are retained and hold the block behind" do
       module = module(vars: [%Var{key: "title", type: :string, label: "Title"}])
 
