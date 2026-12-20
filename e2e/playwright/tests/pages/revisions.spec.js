@@ -170,6 +170,8 @@ test('a menu editor selects a candidate page and inspects the comparison with th
   await pair.press('Space')
   await expect(pair).toHaveAttribute('aria-pressed', 'true')
   const preview = review.locator('.impact-visual')
+  // The button changes state before the captions and frames finish moving side by side.
+  await preview.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(a => a.finished)))
   const bounds = await preview.boundingBox()
   for (const side of ['before', 'after']) {
     const caption = await preview.locator(`[data-version="${side}"]`).boundingBox()
