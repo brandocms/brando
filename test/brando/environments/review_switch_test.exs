@@ -204,6 +204,53 @@ defmodule Brando.Environments.ReviewSwitchTest do
     end
   end
 
+  test "a busy last attempt records the cancellation on the job when the site row is locked",
+       %{site: site, job: job} do
+    job = %{queued(job) | attempt: 3, max_attempts: 3}
+
+    previous = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: previous) end)
+
+    {result, warning} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SELECT id FROM public.sites WHERE id = $1 FOR UPDATE", [site.id])
+          Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(5_000)
+        end)
+      end)
+
+    assert {:ok, {:cancel, :review_busy}} = result
+    assert %{"cancelled_because" => "review_busy", "cancelled_attempt" => 3} = Repo.reload!(job).meta
+    assert warning =~ "site ##{site.id}"
+    assert warning =~ "review_busy"
+    assert warning =~ "operation log"
+    assert Environments.list_operation_logs(site) == []
+  end
+
+  for reason <- [:stale_review, :scheduler_not_authorized] do
+    @tag reason: reason, capture_log: true
+    test "a #{reason} cancellation skips locked references",
+         %{site: site, staging: staging, user: user, job: job, reason: reason} do
+      job = queued(%{job | args: %{job.args | "review" => "stale"}})
+
+      if reason == :scheduler_not_authorized do
+        Repo.update!(Ecto.Changeset.change(user, active: false))
+      end
+
+      Repo.transaction(fn ->
+        Repo.query!("SELECT id FROM public.environments WHERE id = $1 FOR UPDATE", [staging.id])
+        Repo.query!("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [user.id])
+        assert {:cancel, ^reason} = Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(5_000)
+
+        assert [%{cancelled_reason: ^reason, target_environment_id: nil, creator_id: nil}] =
+                 Environments.list_operation_logs(site)
+
+        assert Repo.reload!(job).meta["cancelled_because"] == to_string(reason)
+      end)
+    end
+  end
+
   @tag :capture_log
   test "a retry after commit refreshes host routing and resumes only deliveries paused by the copy",
        %{site: site, live: live, staging: staging, job: job, prefix: prefix} do
@@ -256,6 +303,83 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
     assert :ok = EnvironmentSetLive.perform(job)
     refute Repo.reload!(route).active
+  end
+
+  @tag :capture_log
+  test "a retry refreshes hosts but leaves a replacement schema paused even before the copy is logged",
+       %{site: site, live: live, staging: staging, prefix: prefix, job: job} do
+    job = queued(job)
+    Tenant.Cache.warm()
+    switch = pause_switch(job, :commit)
+    Task.shutdown(switch, :brutal_kill)
+    assert Tenant.Cache.get_live_env(site.key).id == live.id
+
+    put_test_env(:environment_schema_cloner, Brando.TenantCloners)
+    source = Tenant.prefix(site, live)
+    hook = %Webhook{name: "Deploy", url: "https://deploy.test", secret_ciphertext: "test", active: true}
+    Repo.insert!(hook, prefix: source)
+    Repo.insert!(%Route{name: "Updates", kind: :email, active: true}, prefix: source)
+
+    Repo.query!("ALTER TABLE public.environment_operation_logs ADD CONSTRAINT refuse_copy CHECK (operation <> 'copy')")
+
+    assert_raise Ecto.ConstraintError, fn -> Environments.copy_environment(live, staging) end
+    assert [%{operation: :set_live}] = Environments.list_operation_logs(site)
+    assert %{paused_reason: :environment_copy} = copied_hook = Repo.one!(Webhook, prefix: prefix)
+    assert %{paused_reason: :environment_copy} = copied_route = Repo.one!(Route, prefix: prefix)
+
+    assert :ok = EnvironmentSetLive.perform(job)
+    assert Tenant.Cache.get_live_env(site.key).id == staging.id
+    refute Repo.reload!(copied_hook).active
+    refute Repo.reload!(copied_route).active
+  end
+
+  @tag :capture_log
+  test "a committed job awaiting recovery is neither pending nor cancellable from a stale screen",
+       %{site: site, job: job} do
+    job = queued(job)
+    assert [pending] = Environments.list_scheduled_operations(site)
+    switch = pause_switch(job, :commit)
+    Task.shutdown(switch, :brutal_kill)
+
+    assert {:error, :job_not_found} = cancel(site, pending)
+    assert Environments.list_scheduled_operations(site) == []
+    assert Repo.reload!(job).state == "available"
+    assert :ok = EnvironmentSetLive.perform(job)
+  end
+
+  test "a cancellation racing the final switch cannot cancel recovery", %{site: site, job: job} do
+    job = queued(job)
+
+    during_switch(job, fn ->
+      assert {:error, :job_not_found} = cancel(site, job)
+    end)
+
+    assert Repo.reload!(job).state == "available"
+    assert Environments.list_scheduled_operations(site) == []
+  end
+
+  test "a cancellation during archiving stops the switch without waiting for the clone",
+       %{site: site, live: live, job: job} do
+    job = queued(job)
+
+    Process.put(:after_archive, fn ->
+      # Oban checks the testing mode of both the task and its caller.
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = Task.async(fn -> cancel(site, job) end) |> Task.await(5_000)
+        assert Repo.reload!(job).state == "cancelled"
+      end)
+    end)
+
+    assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(job)
+    assert Registry.get_environment(live.id).live
+    assert Environments.list_operation_logs(site) == []
+    assert Environments.list_archives(site) == []
+  end
+
+  defp cancel(site, job) do
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      Environments.cancel_scheduled_operation(site, job.id)
+    end)
   end
 
   test "an overlapping attempt acknowledges the commit made while it waited for the site lock",

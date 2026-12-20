@@ -1926,16 +1926,22 @@ writes to the compared entry tables, shared content, identifiers and activity
 log. Visitors can still read pages. A conflicting writer makes the job retry
 within its three attempts. Each attempt checks access and the comparison
 again. If the comparison changed or the last attempt was blocked, the job
-is cancelled. The operation log shows which happened. A busy cancellation
-can omit the environment or the reviewer if a writer locks that row.
-Review the changes again before retrying.
+is cancelled. Review the changes again before retrying.
 
-A rolled-back switch discards its unused archive copy before releasing the
-site lock. A successful switch keeps the usual archive and rollback options.
-If the worker stops after the switch commits, another attempt refreshes the
-host registry without switching again. It resumes webhooks and notification
-routes paused by the copy only if the same environment is still live and
-no later switch or copy has replaced it.
+The operation log records the reason for cancellation. It can omit the
+environment or reviewer if a writer locks that row. If a lock on the site
+itself prevents the log entry, Brando writes a warning with the reason and
+keeps it in the job's `cancelled_because` metadata until Oban prunes the job.
+
+You can cancel a reviewed switch while the archive is being copied. Once
+the final check locks the job, cancellation is unavailable. A rolled-back
+switch discards its unused archive copy before releasing the site lock.
+A committed switch leaves the pending list and keeps the usual archive and
+rollback options. If the worker stops after commit, another attempt refreshes
+the host registry without switching again. It resumes webhooks and notification
+routes paused by the copy only if the same environment and schema are still
+live. Replacing that schema keeps the new copy paused even if the copy
+stopped before writing its log entry.
 
 ## Switch live, rollback, and delete
 

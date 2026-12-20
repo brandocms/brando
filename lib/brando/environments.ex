@@ -612,7 +612,7 @@ defmodule Brando.Environments do
       meta = job.id && Repo.one(from(j in Oban.Job, where: j.id == ^job.id, select: j.meta), @public_opts)
 
       if meta && meta[@committed_job_key] == job.id do
-        recover_review(id, EnvironmentSetLive.target_id(job), meta["review_operation_id"])
+        recover_review(id, EnvironmentSetLive.target_id(job), meta)
       else
         run.()
       end
@@ -624,17 +624,26 @@ defmodule Brando.Environments do
   # The switch committed but the worker may have died before refreshing
   # the hosts or resuming copied deliveries. Even a still-live target can
   # now hold another copy whose deliveries must stay paused.
-  defp recover_review(site_id, target_id, operation_id) do
+  defp recover_review(site_id, target_id, meta) do
     Cache.invalidate()
 
-    with %Site{} = site <- Registry.get_site(site_id),
+    with operation_id when is_integer(operation_id) <- meta["review_operation_id"],
+         oid when is_integer(oid) <- meta["review_schema_oid"],
+         %Site{} = site <- Registry.get_site(site_id),
          %Environment{} = live <- Enum.find(site.environments, &(&1.live and &1.id == target_id)),
-         ^operation_id <- last_delivery_operation(site_id, target_id) do
+         ^operation_id <- last_delivery_operation(site_id, target_id),
+         ^oid <- schema_oid(site, live) do
       after_going_live(site, live, [])
     end
 
     announce(site_id)
     :ok
+  end
+
+  # A copy drops and recreates the schema before it writes its log entry.
+  defp schema_oid(site, environment) do
+    prefix = Tenant.prefix(site, environment)
+    Repo.one(from(n in "pg_namespace", where: n.nspname == ^prefix, select: n.oid), prefix: "pg_catalog")
   end
 
   defp last_delivery_operation(site_id, target_id) do
@@ -656,6 +665,11 @@ defmodule Brando.Environments do
   @doc "Lists pending copy/live-switch jobs for a site."
   @spec list_scheduled_operations(Site.t()) :: [Oban.Job.t()]
   def list_scheduled_operations(%Site{} = site) do
+    from(job in pending_operations(site), order_by: [asc: job.scheduled_at, asc: job.id])
+    |> Repo.all(@public_opts)
+  end
+
+  defp pending_operations(site) do
     workers = [Oban.Worker.to_string(EnvironmentCopy), Oban.Worker.to_string(EnvironmentSetLive)]
     states = ["available", "scheduled", "retryable", "executing"]
     site_id = to_string(site.id)
@@ -667,11 +681,10 @@ defmodule Brando.Environments do
       where:
         job.worker in ^workers and job.state in ^states and
           fragment("?->>'site_id' = ?", job.args, ^site_id) and
+          fragment("?->>? IS DISTINCT FROM ?::text", job.meta, @committed_job_key, job.id) and
           not (job.state == "executing" and
-                 fragment("coalesce((?->>?)::int = ?, false)", job.meta, @cancel_attempt_key, job.attempt)),
-      order_by: [asc: job.scheduled_at, asc: job.id]
+                 fragment("coalesce((?->>?)::int = ?, false)", job.meta, @cancel_attempt_key, job.attempt))
     )
-    |> Repo.all(@public_opts)
   end
 
   @doc """
@@ -709,7 +722,7 @@ defmodule Brando.Environments do
         %Environment{} = target -> {nil, target}
       end
 
-    log_cancellation(target.site_id, operation, %{
+    log_cancellation(job, target.site_id, operation, %{
       source_environment_id: source && source.id,
       target_environment_id: target.id,
       creator_id: job.args["creator_id"],
@@ -734,21 +747,29 @@ defmodule Brando.Environments do
     {:cancel, reason}
   end
 
-  # The same row that blocked the switch can block the log's foreign key
-  # check. Reserve each optional reference we can keep until the insert.
-  defp log_cancellation(site_id, :set_live, %{cancelled_reason: :review_busy} = attrs) do
-    {:ok, _} =
-      Repo.transaction(fn ->
-        log_operation!(site_id, :set_live, %{
-          attrs
-          | target_environment_id: available_reference(Environment, attrs.target_environment_id),
-            creator_id: available_reference(User, attrs.creator_id)
-        })
-      end)
+  defp log_cancellation(job, site_id, operation, attrs) do
+    if operation == :set_live and EnvironmentSetLive.reviewed?(job) do
+      {:ok, _} = Repo.transaction(fn -> log_review_cancellation(job.id, site_id, attrs) end)
+    else
+      log_operation!(site_id, operation, %{attrs | creator_id: existing_user_id(attrs.creator_id)})
+    end
   end
 
-  defp log_cancellation(site_id, operation, attrs) do
-    log_operation!(site_id, operation, %{attrs | creator_id: existing_user_id(attrs.creator_id)})
+  # A writer can block a foreign key check even after the switch rolls
+  # back. Reserve the required site and each available optional reference.
+  defp log_review_cancellation(job_id, site_id, attrs) do
+    if available_reference(Site, site_id) do
+      log_operation!(site_id, :set_live, %{
+        attrs
+        | target_environment_id: available_reference(Environment, attrs.target_environment_id),
+          creator_id: available_reference(User, attrs.creator_id)
+      })
+    else
+      Logger.warning(
+        "[Brando.Environments] Reviewed switch job ##{job_id} on site ##{site_id} cancelled (#{attrs.cancelled_reason}). " <>
+          "The site row is locked or missing, so the operation log cannot record this cancellation."
+      )
+    end
   end
 
   defp available_reference(_schema, nil), do: nil
@@ -770,17 +791,14 @@ defmodule Brando.Environments do
     end)
   end
 
+  # Lock the matching job in Oban's cancellation query. Once the switch
+  # holds it through commit, a stale screen cannot cancel its recovery.
   defp do_cancel_scheduled_operation(site, job_id) do
-    case Repo.get(Oban.Job, job_id, @public_opts) do
-      %Oban.Job{} = job ->
-        if scheduled_environment_job?(job, site.id) do
-          Oban.cancel_job(job)
-        else
-          {:error, :job_not_found}
-        end
+    query = from(job in pending_operations(site), where: job.id == ^job_id, lock: "FOR UPDATE SKIP LOCKED")
 
-      nil ->
-        {:error, :job_not_found}
+    case Oban.cancel_all_jobs(query) do
+      {:ok, 1} -> :ok
+      {:ok, 0} -> {:error, :job_not_found}
     end
   end
 
@@ -866,7 +884,12 @@ defmodule Brando.Environments do
 
         if opts[:review] && opts[:review_job_id] do
           id = opts[:review_job_id]
-          merge_job_meta(id, %{@committed_job_key => id, "review_operation_id" => log.id})
+
+          merge_job_meta(id, %{
+            @committed_job_key => id,
+            "review_operation_id" => log.id,
+            "review_schema_oid" => schema_oid(site, live_environment)
+          })
         end
 
         live_environment
@@ -908,9 +931,19 @@ defmodule Brando.Environments do
     end
   end
 
+  # Allow cancellation throughout the archive copy. A worker can reach
+  # this point before Oban delivers the signal to stop it.
+  defp lock_reviewed_job!(nil), do: :ok
+
+  defp lock_reviewed_job!(id) do
+    query = from(j in Oban.Job, where: j.id == ^id and j.state != "cancelled", select: j.id, lock: "FOR UPDATE NOWAIT")
+    if is_nil(Repo.one(query, @public_opts)), do: Repo.rollback(:job_cancelled)
+  end
+
   # A writer may be holding a conflicting lock. Translate that error only
   # while acquiring the guard, before the first write and inside the transaction.
   defp reviewed_rows!(site, environment, opts) do
+    lock_reviewed_job!(opts[:review_job_id])
     site = lock_reviewed_site!(site.id)
     rows = lock_environments(site.id, true)
     Brando.Impact.Environments.guard_switch!(site, environment, creator_id(opts), opts[:review])
@@ -1310,15 +1343,6 @@ defmodule Brando.Environments do
 
   defp compact_job_args(args) do
     Map.reject(args, fn {_key, value} -> is_nil(value) end)
-  end
-
-  defp scheduled_environment_job?(job, site_id) do
-    job.worker in [
-      Oban.Worker.to_string(EnvironmentCopy),
-      Oban.Worker.to_string(EnvironmentSetLive)
-    ] and
-      to_string(job.args["site_id"]) == to_string(site_id) and
-      job.state in ["available", "scheduled", "retryable", "executing"]
   end
 
   defp create_schema_or_compensate(environment, prefix) do

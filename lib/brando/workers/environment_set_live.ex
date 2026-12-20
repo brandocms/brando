@@ -11,13 +11,16 @@ defmodule Brando.Worker.EnvironmentSetLive do
   alias Brando.Environments
   alias Brando.Tenant.Registry
 
-  @doc false
+  @doc "The environment to promote in a reviewed or ordinary switch."
   def target_id(%Oban.Job{args: %{"reviewed_environment_id" => id}}), do: id
   def target_id(%Oban.Job{args: %{"environment_id" => id}}), do: id
 
+  @doc "Whether the job requires the review checks, even if its review is incomplete."
+  def reviewed?(%Oban.Job{args: args}), do: Map.has_key?(args, "reviewed_environment_id") or Map.has_key?(args, "review")
+
   @impl Oban.Worker
-  def perform(%Oban.Job{args: args} = job) do
-    if Map.has_key?(args, "reviewed_environment_id") or Map.has_key?(args, "review") do
+  def perform(%Oban.Job{} = job) do
+    if reviewed?(job) do
       Environments.run_reviewed_switch(job, fn -> perform_switch(job, true) end)
     else
       perform_switch(job, false)
@@ -59,6 +62,9 @@ defmodule Brando.Worker.EnvironmentSetLive do
 
       {:error, reason} when reason in [:stale_review, :environment_not_found] and is_map_key(args, "review") ->
         Environments.cancel_review(job, :stale_review)
+
+      {:error, :job_cancelled} ->
+        {:cancel, :job_cancelled}
 
       {:error, :review_busy} when job.attempt >= job.max_attempts ->
         Environments.cancel_review(job, :review_busy)
