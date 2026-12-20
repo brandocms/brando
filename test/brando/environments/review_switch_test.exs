@@ -4,6 +4,7 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
   import Brando.Test.Support, only: [put_test_env: 2]
   alias Brando.Assets.SiteAssets
+  alias Brando.Authorization.{Groups, Migration, Scope}
   alias Brando.Environments
   alias Brando.Environments.Schema
   alias Brando.Impact.Environments, as: Impact
@@ -77,7 +78,66 @@ defmodule Brando.Environments.ReviewSwitchTest do
       "review" => report.fingerprint
     }
 
-    %{site: site, live: live, staging: staging, prefix: Tenant.prefix(site, staging), job: %Oban.Job{args: args}}
+    %{
+      site: site,
+      live: live,
+      staging: staging,
+      prefix: Tenant.prefix(site, staging),
+      job: %Oban.Job{args: args},
+      user: user
+    }
+  end
+
+  for mode <- [:groups, :legacy] do
+    @tag mode: mode
+    test "promotion and revocation serialize through commit in #{mode} mode",
+         %{site: site, staging: staging, job: job, user: owner, mode: mode} do
+      user = Brando.Factory.insert(:random_user, role: :editor)
+      revoke = grant_promotion(mode, site, owner, user)
+      {:ok, report} = Impact.review(site.id, staging.id, user)
+      job = %{job | args: %{job.args | "creator_id" => user.id, "review" => report.fingerprint}}
+
+      assert {:error, {:error, :review_busy}} =
+               Repo.transaction(fn ->
+                 revoke.()
+                 result = Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(10_000)
+                 Repo.rollback(result)
+               end)
+
+      refute Registry.get_environment(staging.id).live
+      assert Environments.list_operation_logs(site) == []
+
+      during_switch(job, fn ->
+        refused(revoke)
+        refused(fn -> Repo.update!(Ecto.Changeset.change(user, active: false)) end)
+      end)
+
+      assert Registry.get_environment(staging.id).live
+      revoke.()
+      refute Environments.scheduler_authorized?(user.id, site.id)
+    end
+  end
+
+  defp grant_promotion(:groups, site, owner, user) do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Migration.run()
+    scope = Scope.site(owner, site)
+    {:ok, group} = Groups.create(scope, %{name: "Promote"}, ["brando.admin.access", "brando.environments.promote"])
+    {:ok, :ok} = Groups.add_member(scope, group.id, user.id)
+    fn -> {:ok, :ok} = Groups.remove_member(scope, group.id, user.id) end
+  end
+
+  defp grant_promotion(:legacy, site, _owner, user) do
+    {:ok, _} = Tenant.Access.grant(user, site, :admin)
+    fn -> :ok = Tenant.Access.revoke(user, site) end
+  end
+
+  test "a busy host registry cannot keep the promotion waiting with authorization locks held", %{job: job} do
+    assert {:ok, {:error, :review_busy}} =
+             Repo.transaction(fn ->
+               Registry.lock_hosts()
+               Task.async(fn -> EnvironmentSetLive.perform(job) end) |> Task.await(10_000)
+             end)
   end
 
   test "a busy job preserves archive slots and succeeds after the writer leaves",
@@ -161,6 +221,25 @@ defmodule Brando.Environments.ReviewSwitchTest do
 
   test "visitors can read while the switch excludes a second writer and first asset activation",
        %{site: site, live: live, staging: staging, prefix: prefix, job: job} do
+    set =
+      during_switch(job, fn ->
+        assert Registry.get_environment(live.id).live
+        assert Repo.query!(~s|SELECT count(*) FROM "#{prefix}".content_identifiers|).rows == [[0]]
+        refused(fn -> Repo.query!("UPDATE public.sites SET delivery_mode='static' WHERE id=$1", [site.id]) end)
+        refused(fn -> Repo.query!("UPDATE public.environments SET domain=NULL WHERE id=$1", [staging.id]) end)
+        refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".content_identifiers SET url=NULL WHERE false|) end)
+        refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".navigation_menus SET title=NULL WHERE false|) end)
+        path = Brando.SiteAssetsFixtures.create_set(site, "first", "first", "first.css")
+        {:ok, set} = SiteAssets.register_set(site, path, %{})
+        refused(fn -> SiteAssets.activate_set(set.id) end)
+        assert SiteAssets.active_set(site) == nil
+        set
+      end)
+
+    assert {:ok, %{active: true}} = SiteAssets.activate_set(set.id)
+  end
+
+  defp during_switch(job, check) do
     id = make_ref()
     event = Repo.config()[:telemetry_prefix] ++ [:query]
     :ok = :telemetry.attach(id, event, &__MODULE__.pause/4, self())
@@ -175,21 +254,10 @@ defmodule Brando.Environments.ReviewSwitchTest do
     assert_receive {:switching, pid}, 10_000
 
     try do
-      assert Registry.get_environment(live.id).live
-      assert Repo.query!(~s|SELECT count(*) FROM "#{prefix}".content_identifiers|).rows == [[0]]
-      refused(fn -> Repo.query!("UPDATE public.sites SET delivery_mode='static' WHERE id=$1", [site.id]) end)
-      refused(fn -> Repo.query!("UPDATE public.environments SET domain=NULL WHERE id=$1", [staging.id]) end)
-      refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".content_identifiers SET url=NULL WHERE false|) end)
-      refused(fn -> Repo.query!(~s|UPDATE "#{prefix}".navigation_menus SET title=NULL WHERE false|) end)
-      path = Brando.SiteAssetsFixtures.create_set(site, "first", "first", "first.css")
-      {:ok, set} = SiteAssets.register_set(site, path, %{})
-      refused(fn -> SiteAssets.activate_set(set.id) end)
-      assert SiteAssets.active_set(site) == nil
-      send(pid, :resume)
-      assert :ok = Task.await(switch, 10_000)
-      assert {:ok, %{active: true}} = SiteAssets.activate_set(set.id)
+      check.()
     after
       send(pid, :resume)
+      assert :ok = Task.await(switch, 10_000)
     end
   end
 

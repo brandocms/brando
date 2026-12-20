@@ -1911,7 +1911,8 @@ on the node serving it. During a rollout, code or files can change under the
 same module, asset set or manifest. Wait until the rollout finishes and
 review again if the frontend is changing.
 
-During the final check Brando locks delivery settings, environment rows
+During the final check Brando locks your account, the grants or site
+assignment that allow the switch, delivery settings, environment rows
 and the asset selection, including the first activation. It briefly holds
 writes to the compared entry tables, shared content, identifiers and activity
 log. Visitors can still read pages. A conflicting writer makes the job retry

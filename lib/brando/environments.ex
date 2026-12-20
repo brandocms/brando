@@ -817,7 +817,7 @@ defmodule Brando.Environments do
   defp carry_host(site, environment, opts) do
     if opts[:review] || site.delivery_mode == :dynamic || Site.local_delivery?(site) do
       rows = if opts[:review], do: reviewed_rows!(site, environment, opts), else: lock_environments(site.id, false)
-      swap_hosts(rows, environment.id)
+      swap_hosts(rows, environment.id, opts[:review])
       Enum.map(rows, & &1.id)
     end
   end
@@ -851,14 +851,18 @@ defmodule Brando.Environments do
     Repo.all(locked, @public_opts)
   end
 
-  defp swap_hosts(rows, id) do
+  defp swap_hosts(rows, id, review) do
     with %Environment{} = outgoing <- Enum.find(rows, &(&1.live and &1.id != id)),
          %Environment{} = incoming <- Enum.find(rows, &(&1.id == id)),
          false <- is_nil(outgoing.domain) and is_nil(incoming.domain) do
       # Taken here, as the trigger takes nothing for the release below: a
       # write binding the released domain would otherwise take the host lock
       # first and wait for this transaction at the unique index on `domain`
-      Registry.lock_hosts()
+      if review do
+        if not Registry.try_lock_hosts(), do: Repo.rollback(:review_busy)
+      else
+        Registry.lock_hosts()
+      end
 
       # The unique index on `domain` and the trigger binding each host once
       # are not deferred: release the outgoing hosts first

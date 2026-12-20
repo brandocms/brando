@@ -6,12 +6,12 @@ defmodule Brando.Impact.Environments do
   import Ecto.Query, only: [dynamic: 2, from: 2]
 
   alias Brando.Assets.{SiteAssets, SiteAssetSet, Vite}
-  alias Brando.Authorization.{Boundary, Scope}
+  alias Brando.Authorization.{Boundary, Groups, Scope}
   alias Brando.Impact.{Dynamic, EnvironmentSnapshot, Page, Photos}
   alias Brando.Repo
   alias Brando.Tenant
   alias Brando.Tenant.Registry
-  alias Brando.Users.User
+  alias Brando.Users.{User, UserSite}
 
   def review(site_id, target_id, user), do: review(site_id, target_id, user, false)
 
@@ -119,12 +119,32 @@ defmodule Brando.Impact.Environments do
 
   defp check(env, user_id, expected, lock?) do
     with true <- is_integer(user_id),
-         %User{} = user <- Repo.get(User, user_id, prefix: "public"),
+         %User{} = user <- reviewer(user_id, env.site_id, lock?),
          {:ok, %{fingerprint: ^expected}} <- review(env.site_id, env.id, user, lock?) do
       :ok
     else
       _ -> {:error, :stale_review}
     end
+  end
+
+  defp reviewer(id, _site_id, false), do: Repo.get(User, id, prefix: "public")
+
+  # Hold the account and the source of its authority from the final check
+  # through commit. Never wait for a writer while holding the environment rows.
+  defp reviewer(id, site_id, true) do
+    groups? = Brando.Authorization.enabled?()
+    if groups? and not Groups.try_lock_shared(), do: Repo.rollback(:review_busy)
+
+    user = Repo.one(from(u in User, where: u.id == ^id, lock: "FOR SHARE NOWAIT"), prefix: "public")
+
+    if not groups? and Tenant.mode() == :multi and not match?(%User{role: :superuser}, user) do
+      assignment =
+        from a in UserSite, where: a.user_id == ^id and a.site_id == ^site_id, select: a.id, lock: "FOR SHARE NOWAIT"
+
+      if is_nil(Repo.one(assignment, prefix: "public")), do: Repo.rollback(:stale_review)
+    end
+
+    user
   end
 
   def compare(report, path, user, origin, target \\ nil) do
