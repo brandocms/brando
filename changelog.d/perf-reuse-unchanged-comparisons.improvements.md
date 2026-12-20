@@ -1,0 +1,1 @@
+- Editors can compare revisions in Activity and review recovery copies faster on entries with many unchanged blocks.
