@@ -625,7 +625,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
       thumb_url: Brando.Videos.Helpers.thumbnail_url(video),
       processing: false,
       filename: video.title || video.remote_id,
-      caption: Tile.caption_state(config["caption"], video.title),
+      caption: Tile.caption_state(config["caption"], video.caption),
       caption_override: config["caption"],
       alt: nil,
       alt_override: nil,
@@ -713,7 +713,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
       |> assign(:thumb_url, Brando.Videos.Helpers.thumbnail_url(video))
       |> assign(:display_filename, video.title || video.remote_id || "-")
       |> assign(:display_dir, video.source_url)
-      |> assign(:display_title, list_caption(obj, "caption", nil))
+      |> assign(:display_title, list_caption(obj, "caption", video.caption))
       |> assign(:display_alt, nil)
       |> assign(:display_dimensions, gettext("Video"))
       |> assign(:display_formats, "")

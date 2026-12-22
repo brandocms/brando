@@ -1,7 +1,6 @@
 defmodule Brando.HTML.RecordCaptionTest do
-  # `caption: true` has the library print a record's own text, which an editor
-  # wrote or a video provider supplied: it reaches the page as text or as
-  # sanitized rich text. A caption the template passes is the template's markup.
+  # `caption: true` prints the record's caption as text or sanitized rich text.
+  # A caption the template passes is the template's markup.
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
@@ -100,8 +99,10 @@ defmodule Brando.HTML.RecordCaptionTest do
       assert_inert_text(render_video(video(caption: @payload), caption: true), @payload)
     end
 
-    test "shows a title holding markup as text" do
-      assert_inert_text(render_video(video(caption: nil, title: @payload), caption: true), @payload)
+    test "omits the figcaption when only the title is set" do
+      for caption <- [nil, "", "<p></p>"] do
+        assert figcaption(render_video(video(caption: caption, title: "pierre-case-2"), caption: true)) == []
+      end
     end
 
     test "sanitizes a caption that is rich text" do
@@ -109,10 +110,6 @@ defmodule Brando.HTML.RecordCaptionTest do
 
       assert Floki.attribute(caption, "p", "onclick") == []
       assert Floki.find(caption, "em") != []
-    end
-
-    test "an emptied caption falls back to the title" do
-      assert_inert_text(render_video(video(caption: "<p></p>", title: "The title"), caption: true), "The title")
     end
 
     test "shows nothing for a record with no text" do
@@ -152,10 +149,10 @@ defmodule Brando.HTML.RecordCaptionTest do
       |> assert_inert_text(@payload)
     end
 
-    test "{% video %} with caption: true shows a title holding markup as text" do
-      "{% video video { caption: true } %}"
-      |> liquid(%{"video" => video(caption: nil, title: @payload)})
-      |> assert_inert_text(@payload)
+    test "{% video %} with caption: true leaves the title available as text only" do
+      html = liquid("{{ video.title }}{% video video { caption: true } %}", %{"video" => video(title: "pierre-case-2")})
+      assert html =~ "pierre-case-2"
+      assert figcaption(html) == []
     end
 
     test "a template's own caption keeps its markup" do

@@ -270,10 +270,15 @@ For Liquid, `Brando.Villain.map_images(images, language)` maps images with
 their texts resolved (the default language when `nil`).
 
 Use a meaningful caption only when it adds information. `caption: true` uses
-the image title, which prints as text, or, when it is rich text, as markup with
-only the elements and attributes the caption editor makes; the same holds for a video's caption or title. A string supplies an
-explicit caption and is printed as HTML, so pass only your own markup, with any
-stored value in it escaped.
+the image's title or the video's `caption`. Video refs and gallery videos use
+the caption written for that placement first, then the video's own caption.
+If both are empty, Brando omits the `<figcaption>`. The video's library title
+stays available as `video.title`.
+
+Brando escapes plain captions and keeps only the elements and attributes the
+caption editor makes in rich text. A string passed as `caption` supplies an
+explicit caption and is printed as HTML, so pass only your own markup, with
+any stored value in it escaped.
 A nil image renders nothing. An **unloaded** association renders a diagnostic:
 fix the preload rather than hiding it with a CSS rule.
 

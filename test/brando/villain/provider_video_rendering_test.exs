@@ -180,19 +180,19 @@ defmodule Brando.Villain.ProviderVideoRenderingTest do
     assert parsed =~ "--aspect-ratio-division: 1080/1350;"
   end
 
-  # The library title is plain text; the ref's own title is rich text
-  test "a video ref escapes the record's title, and keeps its own title's markup" do
-    parsed = render_video_ref(insert_bunny(title: "<img src=x onerror=alert(1)>"), %{})
+  test "a video ref escapes the record's plain caption and keeps the ref's own markup" do
+    parsed = render_video_ref(insert_bunny(caption: "<img src=x onerror=alert(1)>"), %{})
     refute parsed =~ "<img src=x"
     assert parsed =~ "<figcaption>&lt;img src=x onerror=alert(1)&gt;</figcaption>"
 
-    parsed = render_video_ref(insert_bunny(title: "Q&A <live>"), %{})
+    video = insert_bunny(title: "pierre-case-2", caption: "Q&A <live>")
+    parsed = render_video_ref(video, %{})
     assert parsed =~ "<figcaption>Q&amp;A &lt;live&gt;</figcaption>"
 
     upload = Factory.insert(:upload_video, creator: Factory.insert(:random_user), title: "Film & co")
-    assert render_video_ref(upload, %{}) =~ "<figcaption>Film &amp; co</figcaption>"
+    refute render_video_ref(upload, %{}) =~ "figcaption"
 
-    parsed = render_video_ref(insert_bunny(title: "Q&A <live>"), %{title: "<p><strong>Tour</strong> film</p>"})
+    parsed = render_video_ref(video, %{title: "<p><strong>Tour</strong> film</p>"})
     assert parsed =~ "<figcaption><p><strong>Tour</strong> film</p></figcaption>"
   end
 

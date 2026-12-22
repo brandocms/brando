@@ -726,7 +726,7 @@ defmodule Brando.HTMLTest do
       refute render_video(video, []) =~ "figcaption"
       assert render_video(video, caption: true) =~ "<figcaption>From the editor</figcaption>"
       assert render_video(video, caption: true, title: "From the tag") =~ "From the tag"
-      assert render_video(mux_video(caption: nil, title: "The title"), caption: true) =~ "The title"
+      refute render_video(mux_video(caption: nil, title: "The title"), caption: true) =~ "figcaption"
     end
   end
 

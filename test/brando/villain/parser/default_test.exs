@@ -367,6 +367,19 @@ defmodule Brando.Villain.ParserTest do
       refute html =~ "<script>"
     end
 
+    test "a gallery field uses a video's caption wherever the placement caption is empty" do
+      video = Brando.Factory.build(:upload_video, title: "pierre-case-2", caption: "A & B")
+
+      objects =
+        for caption <- [nil, "<p>Here</p>", "<p></p>"] do
+          %Brando.Galleries.GalleryObject{video: video, config: %{"title" => "Player title", "caption" => caption}}
+        end
+
+      html = gallery(%{type: :gallery, gallery: %Brando.Galleries.Gallery{gallery_objects: objects}}, [])
+      captions = html |> Floki.parse_fragment!() |> Floki.find("figcaption")
+      assert Enum.map(captions, &Floki.text/1) == ["A & B", "Here", "A & B"]
+    end
+
     test "the same image can carry different metadata in two placements" do
       image = Brando.Factory.build(:image, title: nil, alt: "shared", credits: nil)
 

@@ -1,0 +1,1 @@
+- A video's library title no longer appears as its caption.

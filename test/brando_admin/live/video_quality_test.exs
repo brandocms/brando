@@ -51,6 +51,22 @@ defmodule BrandoAdmin.VideoQualityTest do
     |> Enum.map(&{Floki.attribute(&1, "value") |> List.first(), Floki.text(&1) |> String.trim()})
   end
 
+  test "an empty ref caption shows the video's own caption", %{current_user: user} = ctx do
+    video = Factory.insert(:external_file_video, creator: user, title: "pierre-case-2", caption: "Q&A <live>")
+    {page, ref_uid} = page_with_video_ref(user, video, %{})
+    view = open_ref_config(ctx, page, ref_uid)
+
+    assert has_element?(view, ".video-block .tiptap-inherited-value", "Q&A <live>")
+  end
+
+  test "a video with only a title has no caption hint", %{current_user: user} = ctx do
+    {page, ref_uid} = page_with_video_ref(user, bunny(user, title: "pierre-case-2"), %{})
+    view = open_ref_config(ctx, page, ref_uid)
+
+    assert has_element?(view, ".video-block .media-config-fields .tiptap-wrapper")
+    refute has_element?(view, ".video-block .tiptap-inherited-value")
+  end
+
   test "a Bunny video's ref offers its qualities, under the video's own", %{current_user: user} = ctx do
     video = bunny(user, quality: :mp4_720)
     {page, ref_uid} = page_with_video_ref(user, video, %{"quality" => "hls"})

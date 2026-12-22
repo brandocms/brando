@@ -314,7 +314,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
                   <Input.rich_text
                     field={block_data[:title]}
                     label={gettext("Caption")}
-                    default_value={@video && @video.title}
+                    default_value={@video && Brando.Captions.caption_html(@video.caption)}
                     reset
                     opts={[]}
                   />

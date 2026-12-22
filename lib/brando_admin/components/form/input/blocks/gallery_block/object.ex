@@ -246,7 +246,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       thumb_url: Brando.Videos.Helpers.thumbnail_url(video),
       processing: false,
       filename: video.title || video.remote_id,
-      caption: Tile.caption_state(caption_override, video.title),
+      caption: Tile.caption_state(caption_override, video.caption),
       alt: nil,
       alt_library: nil
     }
@@ -285,8 +285,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     end
   end
 
-  # The list shows captions as plain text, with the filename as fallback.
-  # A video's caption falls back to its player title.
+  # The list identifies uncaptioned media by filename or player title.
   defp assign_list_row(%{object_type: nil} = assigns) do
     type = if assigns.image_id, do: :image, else: :video
     assign(assigns, list_row: %{media_type: type, title: "-", details: []}, alt: nil)
@@ -295,7 +294,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   defp assign_list_row(%{media: media, override: override, object_type: type} = assigns) do
     title = if type == :image, do: Images.text(media, :title, nil), else: media.title
     alt = if type == :image, do: Images.text(media, :alt, nil)
-    caption = plain_text(override_value(override, :caption)) || plain_text(list_value(override, :title, title))
+
+    caption =
+      plain_text(override_value(override, :caption)) || plain_text(Map.get(media, :caption)) ||
+        plain_text(list_value(override, :title, title))
+
     row = if type == :image, do: image_list_row(media, caption), else: video_list_row(media, caption)
     assign(assigns, list_row: row, alt: list_value(override, :alt, alt))
   end
