@@ -13,7 +13,7 @@ defmodule Brando.MCP.BodyLimit do
       plug Brando.MCP.BodyLimit
 
       plug Plug.Parsers,
-        parsers: [:urlencoded, {:multipart, length: 100_000_000}, :json],
+        parsers: [:urlencoded, {:multipart, file_length: 100_000_000}, :json],
         pass: ["*/*"],
         json_decoder: Phoenix.json_library()
 

@@ -9,14 +9,14 @@
   },
   "dependencies": {
     "@brandocms/brandojs": "link:../../../assets",
-    "@brandocms/jupiter": "5.0.0-beta.24"
+    "@brandocms/jupiter": "5.0.0-beta.26"
   },
   "devDependencies": {
     "@brandocms/europacss-cli": "0.1.0-beta.2",
     "@brandocms/vite-plugin-europacss": "0.1.0-beta.2",
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
-    "svelte": "^5.57.2",
-    "vite": "^8.3.3"
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "^5.57.3",
+    "vite": "^8.3.8"
   },
   "engines": {
     "node": ">=24.0.0"

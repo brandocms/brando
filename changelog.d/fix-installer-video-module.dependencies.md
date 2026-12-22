@@ -1,1 +1,1 @@
-- The two install templates pin `@brandocms/jupiter` 5.0.0-beta.24.
+- The two install templates pin `@brandocms/jupiter` 5.0.0-beta.26.
