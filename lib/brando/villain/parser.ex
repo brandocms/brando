@@ -979,16 +979,15 @@ defmodule Brando.Villain.Parser do
 
   def gallery_media(_gallery), do: []
 
-  # `gallery_media/1`, keeping each object's overrides alongside its media: a
-  # caption written for the placement is rich text and renders as markup, the
-  # record's own title is plain text and is escaped.
+  # Keep an image's overrides alongside it so the renderer can tell a
+  # placement caption from the image's plain title.
   defp gallery_render_media(%{gallery_objects: gallery_objects}) when is_list(gallery_objects) do
     Enum.flat_map(gallery_objects, fn
       %{image: %Brando.Images.Image{} = image} = object ->
         [{:image, apply_object_config(image, object), present_overrides(object)}]
 
       %{video: %Brando.Videos.Video{} = video} = object ->
-        [{:video, apply_object_config(video, object), present_overrides(object)}]
+        [{:video, apply_object_config(video, object)}]
 
       _ ->
         []
@@ -1035,6 +1034,9 @@ defmodule Brando.Villain.Parser do
   defp merge_overrides(record, config, keys) do
     Enum.reduce(keys, record, &merge_override(&2, config, &1))
   end
+
+  defp merge_override(%{caption: _} = video, %{"caption" => caption}, "caption"),
+    do: put_video_caption(video, caption)
 
   defp merge_override(record, config, key) do
     field = String.to_existing_atom(key)
@@ -1104,8 +1106,8 @@ defmodule Brando.Villain.Parser do
           wrapper
         )
 
-      {:video, video, overrides} ->
-        gallery_item({:video, video, video_caption(video, overrides)}, data, parser, wrapper)
+      {:video, video} ->
+        gallery_item({:video, video}, data, parser, wrapper)
     end)
     |> Enum.intersperse("\n")
   end
@@ -1154,8 +1156,9 @@ defmodule Brando.Villain.Parser do
   # block, but is handed the record rather than a bare URL — so the playback
   # settings the editor put on the video, and any per-object override merged
   # onto it, resolve through `setting/4` as usual.
-  defp gallery_item({:video, video, caption}, _data, parser, wrapper) do
+  defp gallery_item({:video, video}, _data, parser, wrapper) do
     orientation = gallery_video_orientation(video)
+    caption = Brando.Captions.caption_html(video.caption)
 
     assigns = %{
       video: video,
@@ -1179,22 +1182,6 @@ defmodule Brando.Villain.Parser do
     |> Map.put(:title, title)
     |> Map.put(:credits, Brando.Captions.library_html(Map.get(img, :credits)))
   end
-
-  # A video's figcaption is its caption for this placement, else its title.
-  defp video_caption(video, overrides) do
-    if Map.has_key?(overrides, "caption") and Brando.Captions.present?(video.caption),
-      do: rich_caption(video.caption),
-      else: library_title_caption(video)
-  end
-
-  # The record's own title as a figcaption, escaped. A video added by URL is
-  # titled with the URL's file name (`file.mp4%20%281080p%29` for a Vimeo
-  # file link), which is no caption (`Brando.Videos.placeholder_title?/1`).
-  defp library_title_caption(%Brando.Videos.Video{} = video) do
-    if Brando.Videos.placeholder_title?(video), do: nil, else: Brando.Captions.library_html(video.title)
-  end
-
-  defp library_title_caption(video), do: Brando.Captions.library_html(Map.get(video, :title))
 
   # A placement caption is stored normalized (`Brando.Captions.normalize/1`)
   # when the editor writes it; one that reached the ref another way is
@@ -2205,10 +2192,9 @@ defmodule Brando.Villain.Parser do
     # Merge into the video struct, nil values = use video default
     merged = Brando.Content.OverrideResolver.merge_overrides(video, override_attrs)
 
-    # The figcaption, in `caption` (`video_file_options/1`): the block's title
-    # is rich text, the record's own title plain text, escaped here. `title`
-    # stays as it was, for what reads it as text (Markdown, templates).
-    caption = rich_caption(override_attrs[:title]) || library_title_caption(video)
+    # The ref stores its caption in `title`. Only the video's own `caption`
+    # can supply a default. Markdown and templates still read the merged title.
+    caption = Brando.Captions.caption_html(override_attrs[:title] || video.caption)
 
     %{merged | caption: caption, cover_image: cover_image(Map.get(override_data, :cover_image_id))}
   end
@@ -2472,19 +2458,14 @@ defmodule Brando.Villain.Parser do
     |> maybe_apply_override(:alt, override.alt, override.use_default_alt)
   end
 
-  # A video's caption for this placement. Images have no `caption` field: an
-  # image's caption is its title.
-  defp apply_video_caption_override(video, %Changeset{} = override) do
-    maybe_apply_override(
-      video,
-      :caption,
-      Changeset.get_field(override, :caption),
-      Changeset.get_field(override, :use_default_caption)
-    )
+  defp apply_video_caption_override(video, override) do
+    {caption, use_default} = override_text(override, :caption)
+    if use_default == true, do: video, else: put_video_caption(video, caption)
   end
 
-  defp apply_video_caption_override(video, override) do
-    maybe_apply_override(video, :caption, Map.get(override, :caption), Map.get(override, :use_default_caption, true))
+  # A cleared editor can leave `<p></p>` in a gallery override or config.
+  defp put_video_caption(video, caption) do
+    if Brando.Captions.present?(caption), do: %{video | caption: caption}, else: video
   end
 
   # The texts the override replaced are also put in the object's `config`, the

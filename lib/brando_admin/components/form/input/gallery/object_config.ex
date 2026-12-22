@@ -141,7 +141,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig do
     <Input.rich_text
       field={@form[:caption]}
       label={gettext("Caption")}
-      default_value={Brando.Captions.library_html(@media.title)}
+      default_value={Brando.Captions.caption_html(@media.caption)}
       reset
       target={@target}
       opts={@caption_opts}

@@ -58,7 +58,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.OverrideForm do
         <Input.rich_text
           field={@form[:caption]}
           label={gettext("Caption")}
-          default_value={Brando.Captions.library_html(@defaults.title || "")}
+          default_value={Brando.Captions.caption_html(@defaults.caption)}
           reset
           opts={@caption_opts}
         />

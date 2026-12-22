@@ -138,6 +138,23 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert length(Regex.scan(~r/name="[^"]*\[object_type\]"[^>]*value="video"/, html)) == 1
     end
 
+    test "the video caption hint and grid preview inherit only the caption", ctx do
+      [image, object] = ctx.gallery.gallery_objects
+
+      for caption <- [nil, "Film & co"] do
+        video = %{object.video | caption: caption}
+        gallery = %{ctx.gallery | gallery_objects: [image, %{object | video: video}]}
+        socket = update_gallery_block(gallery, ctx.overrides)
+        doc = render_component(&render_objects/1, socket.assigns) |> Floki.parse_fragment!()
+        [_, video_row] = Floki.find(doc, ".gallery-object")
+
+        for selector <- [".tiptap-inherited-value", ".gallery-tile-peek-text"] do
+          assert video_row |> Floki.find(selector) |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+                   List.wrap(caption)
+        end
+      end
+    end
+
     test "a missing media record leaves a placeholder without taking the next object's override", ctx do
       [image, video] = ctx.gallery.gallery_objects
       gallery = %{ctx.gallery | gallery_objects: [%{image | image_id: nil, image: nil}, video]}
@@ -287,8 +304,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       doc = Floki.parse_fragment!(html)
 
       assert doc |> Floki.find(".gallery-tile-number") |> Enum.map(&Floki.text/1) == ["1", "2"]
-      # Both captions are overridden; only the image has alt text to miss.
-      assert length(Floki.find(doc, ".gallery-tile-icon.is-set[aria-label=Caption]")) == 2
+      # The video has a player title, but no caption.
+      assert [_] = Floki.find(doc, ".gallery-tile-icon.is-set[aria-label=Caption]")
+      assert [_] = Floki.find(doc, ".gallery-tile-icon.is-empty[aria-label=Caption]")
       assert [_] = Floki.find(doc, ".gallery-tile-icon.is-missing")
       assert [_] = Floki.find(doc, ".gallery-text-editor--alt")
       assert html =~ "Image caption"

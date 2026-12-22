@@ -298,6 +298,18 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
   end
 
   describe "gallery object configuration" do
+    test "the video caption hint inherits the caption and leaves the title to the title field", ctx do
+      for caption <- [nil, "A & B"] do
+        ctx = %{ctx | video: %{ctx.video | caption: caption}}
+        doc = render_component(ObjectConfig, config_assigns(ctx, 1)) |> Floki.parse_fragment!()
+
+        assert Floki.attribute(doc, "input[name='config[title]']", "placeholder") == [ctx.video.title]
+
+        assert doc |> Floki.find(".tiptap-inherited-value") |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+                 List.wrap(caption)
+      end
+    end
+
     test "only video sends changes to the detached form's component", ctx do
       [image, video] =
         for index <- [0, 1] do

@@ -356,20 +356,26 @@ defmodule Brando.Villain.RefRenderingTest do
       refute parsed =~ "iframe"
     end
 
-    # Adding a video by URL titles it with the URL's file name, which is no
-    # caption: a Vimeo file link rendered `file.mp4%20%281080p%29` under it.
-    test "a video ref leaves out a title that is only its URL's file name", %{user: user} do
+    test "a video ref omits the title both before and after the Vimeo lookup", %{user: user} do
       url =
         "https://player.vimeo.com/progressive_redirect/playback/1/rendition/1080p/file.mp4%20%281080p%29.mp4?loc=external"
 
       placeholder = Factory.insert(:external_file_video, creator: user, source_url: url, title: "file.mp4%20%281080p%29")
-      titled = Factory.insert(:external_file_video, creator: user, source_url: url, title: "The harbour")
+      titled = Factory.insert(:external_file_video, creator: user, source_url: url, title: "pierre-case-2")
 
       refute render_library_video_ref(user, placeholder) =~ "figcaption"
-      assert render_library_video_ref(user, titled) =~ "<figcaption>The harbour</figcaption>"
+      refute render_library_video_ref(user, titled) =~ "figcaption"
+    end
 
-      assert render_library_video_ref(user, placeholder, "<p>Written caption</p>") =~
-               "<figcaption><p>Written caption</p></figcaption>"
+    test "a video ref uses its own caption, then the video's caption", %{user: user} do
+      video = Factory.insert(:external_file_video, creator: user, title: "pierre-case-2", caption: "Film & co")
+
+      assert render_library_video_ref(user, video) =~ "<figcaption>Film &amp; co</figcaption>"
+      assert render_library_video_ref(user, video, "<p></p>") =~ "<figcaption>Film &amp; co</figcaption>"
+      assert render_library_video_ref(user, video, "A & B") =~ "<figcaption>A &amp; B</figcaption>"
+
+      assert render_library_video_ref(user, video, "<p>Written <em>here</em></p>") =~
+               "<figcaption><p>Written <em>here</em></p></figcaption>"
     end
 
     test "renders file refs with usage overrides", %{user: user} do
@@ -1295,29 +1301,47 @@ defmodule Brando.Villain.RefRenderingTest do
       assert html =~ "<figcaption>Image &lt;default&gt;"
     end
 
-    test "render a video's caption override, else its escaped title", %{user: user} do
-      video = Factory.insert(:upload_video, creator: user, title: "Film & co")
+    test "omit a video title even when the gallery overrides it", %{user: user} do
+      video = Factory.insert(:upload_video, creator: user, title: "pierre-case-2")
       gallery = gallery_with([{:video, video}])
 
-      html = render_gallery_ref(user, gallery, %Brando.Villain.Blocks.GalleryBlock.Data{type: :gallery})
-      assert html =~ "Film &amp; co</figcaption>"
+      data = %Brando.Villain.Blocks.GalleryBlock.Data{type: :gallery}
+      refute render_gallery_ref(user, gallery, data) =~ "figcaption"
 
-      overrides = [
-        %Brando.Villain.Blocks.GalleryObjectOverride{
-          object_id: to_string(video.id),
-          object_type: :video,
-          caption: "<p><strong>Tour</strong> film</p>",
-          use_default_caption: false
-        }
-      ]
+      override = %Brando.Villain.Blocks.GalleryObjectOverride{
+        object_id: to_string(video.id),
+        object_type: :video,
+        title: "Player title",
+        use_default_title: false
+      }
 
-      html =
-        render_gallery_ref(user, gallery, %Brando.Villain.Blocks.GalleryBlock.Data{
-          type: :gallery,
-          gallery_object_overrides: overrides
-        })
+      data = %{data | gallery_object_overrides: [override]}
+      refute render_gallery_ref(user, gallery, data) =~ "figcaption"
+      assert render_gallery_titles(user, gallery, data) =~ "[video:Player title]"
+    end
 
-      assert html =~ "<p><strong>Tour</strong> film</p></figcaption>"
+    test "render a video's caption override, else its own caption", %{user: user} do
+      video = Factory.insert(:upload_video, creator: user, title: "pierre-case-2", caption: "Film & co")
+      gallery = gallery_with([{:video, video}])
+      data = %Brando.Villain.Blocks.GalleryBlock.Data{type: :gallery}
+      assert render_gallery_ref(user, gallery, data) =~ "<figcaption>Film &amp; co</figcaption>"
+
+      for {caption, expected} <- [
+            {"A & B", "A &amp; B"},
+            {"<p><strong>Tour</strong> film</p>", "<p><strong>Tour</strong> film</p>"},
+            {"<p></p>", "Film &amp; co"}
+          ] do
+        override =
+          %Brando.Villain.Blocks.GalleryObjectOverride{
+            object_id: to_string(video.id),
+            object_type: :video,
+            caption: caption,
+            use_default_caption: false
+          }
+
+        html = render_gallery_ref(user, gallery, %{data | gallery_object_overrides: [override]})
+        assert html =~ "<figcaption>#{expected}</figcaption>"
+      end
     end
 
     test "a video's quality override applies to its placement, and nil inherits the video's", %{user: user} do
