@@ -17,7 +17,9 @@ defmodule Brando.MCP.BodyLimit do
         pass: ["*/*"],
         json_decoder: Phoenix.json_library()
 
-  Without it the MCP endpoint applies the same limit itself, from the same
+  `:file_length` needs Plug 1.21 or later; before that, use `:length`.
+
+  Without the plug the MCP endpoint applies the same limit itself, from the same
   header, but only after the parser has read up to its own `:length`. It
   answers the same way whether the endpoint is on or off, so it tells
   nobody which. With `tenancy_mode: :multi` it passes every request through

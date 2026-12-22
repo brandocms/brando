@@ -60,7 +60,9 @@ path to MCP in Brando: BrandoMCP's own transport is stdio, for development
      json_decoder: Phoenix.json_library()
    ```
 
-   Without it, the MCP endpoint applies the same limit from the same header
+   `:file_length` needs Plug 1.21 or later; before that, use `:length`.
+
+   Without the plug, the MCP endpoint applies the same limit from the same header
    itself, before it looks at the token, but after the parser has run.
 
    The plug also refuses a PUT to an upload URL (below) sent as JSON or a
