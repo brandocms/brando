@@ -1,0 +1,141 @@
+import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
+import { syncLV } from '../../utils'
+
+// Hold the actual replies in order. When the first one lands, the checkbox
+// has changed already and its own validation is still outstanding (#4355).
+test.beforeEach(async ({ page }) => {
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+})
+
+test('a module keeps Multi switched on while the class change is in flight', async ({ page }) => {
+  const socket = await replies(page)
+  await page.goto('/admin/config/content/modules')
+  await syncLV(page)
+  await page.getByRole('button', { name: 'Opprett ny' }).click()
+  await page.getByRole('tab', { name: 'Oversikt' }).click()
+  await syncLV(page)
+  const path = new URL(page.url()).pathname
+  const css = page.getByRole('textbox', { name: 'CSS-klasse', exact: true })
+  const multi = page.locator('#module_multi')
+  const name = page.locator('input[name="module[name][en]"]')
+  await expect(multi).not.toBeChecked()
+
+  socket.hold()
+  const sent = socket.sent(frame => frame.includes('"validate"') && frame.includes('module%5Bclass%5D=feature'))
+  await css.fill('feature')
+  await css.blur()
+  await sent
+  await page.locator('#module_multi-field-base .slider').click()
+  await name.fill('Feature')
+  await name.blur()
+  await expect(multi).toBeChecked()
+  socket.release()
+  await syncLV(page)
+  await expect(multi).toBeChecked()
+
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL('/admin/config/content/modules')
+  await page.goto(path)
+  await syncLV(page)
+  await page.getByRole('tab', { name: 'Oversikt' }).click()
+  await expect(name).toHaveValue('Feature')
+  await expect(css).toHaveValue('feature')
+  await expect(multi).toBeChecked()
+})
+
+test('inline rows keep their ticks while the title changes are in flight', async ({ page }) => {
+  const socket = await replies(page)
+  await page.goto('/admin/projects/clients/create')
+  await syncLV(page)
+  await page.getByRole('textbox', { name: 'Name' }).fill('Confirmed rows')
+  const tab = page.getByRole('button', { name: 'Inline fields' })
+  await tab.click()
+  await syncLV(page)
+  const table = page.locator('.subform--table')
+  const rows = table.locator('.subform-table-body > .subform-entry')
+  for (const count of [1, 2, 3]) {
+    await table.getByRole('button', { name: 'Ny rad' }).click()
+    await expect(rows).toHaveCount(count)
+    await syncLV(page)
+  }
+
+  const titles = ['First', 'Second', 'Third']
+  const checked = table.getByRole('checkbox', { name: 'Confirmed', checked: true })
+  socket.hold()
+  for (const [i, title] of titles.entries()) {
+    const row = rows.nth(i)
+    const input = row.locator('input[name$="[title]"]')
+    const sent = socket.sent(frame => frame.includes('"validate"') && frame.includes('%5Btitle%5D=' + title))
+    await input.fill(title)
+    await input.blur()
+    await sent
+    await row.getByRole('checkbox', { name: 'Confirmed' }).press('Space')
+  }
+  await expect(checked).toHaveCount(3)
+  socket.release()
+  await syncLV(page)
+  await expect(checked).toHaveCount(3)
+
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(page).toHaveURL(/\/admin\/projects\/clients\/update\/\d+/)
+  await syncLV(page)
+  await page.reload()
+  await syncLV(page)
+  await tab.click()
+  await expect(checked).toHaveCount(3)
+  for (const [i, title] of titles.entries()) await expect(rows.nth(i).locator('input[name$="[title]"]')).toHaveValue(title)
+})
+
+test('a toggle switched while a refused save is in flight stays switched', async ({ page }) => {
+  const socket = await replies(page)
+  await page.goto('/admin/projects/projects/create')
+  await syncLV(page)
+  const toggle = page.locator('#project_full_case')
+  await expect(toggle).not.toBeChecked()
+
+  // Required fields are empty. Wait for the save to leave the browser.
+  socket.hold()
+  const sent = socket.sent(frame => frame.includes('"save_form"'))
+  await page.keyboard.press('ControlOrMeta+s')
+  await sent
+  await page.locator('#project_full_case-field-base .slider').click()
+  await expect(toggle).toBeChecked()
+  socket.release()
+  await page.locator('dialog.admin-dialog').getByRole('button', { name: 'OK', exact: true }).click()
+  await syncLV(page)
+  await expect(toggle).toBeChecked()
+})
+
+test('leaving after a clean save gives no unsaved changes warning', async ({ page }) => {
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'E2eProject.Projects.Client', creator_id: 1, fields: ['id'],
+      attributes: {
+        name: 'Clean save', slug: 'clean-save', status: 'draft', language: 'en',
+        inline_rows: [{ title: 'First', sequence: 0, status: 'draft' }],
+      },
+    },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+  const { id } = await response.json()
+  await page.goto(`/admin/projects/clients/update/${id}`)
+  await syncLV(page)
+  const name = page.getByRole('textbox', { name: 'Name' })
+  await name.fill('Clean save edited')
+  await name.blur()
+  await syncLV(page)
+  await page.evaluate(() => {
+    window.addEventListener('phx:b:draft-reset', event => { window.cleanSave = event.detail.clean }, { once: true })
+  })
+  await page.keyboard.press('ControlOrMeta+s')
+  await page.waitForFunction(() => window.cleanSave)
+  await syncLV(page)
+
+  const dialogs = []
+  page.on('dialog', dialog => { dialogs.push(dialog.type()); return dialog.accept() })
+  await page.reload()
+  expect(dialogs).toEqual([])
+  await syncLV(page)
+  await expect(name).toHaveValue('Clean save edited')
+})
