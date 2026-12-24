@@ -29,67 +29,52 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   def resolve(_, _, _), do: :error
 
-  # A bound leaf follows the session's promotion even before the form's
-  # save notice. A first bind while the save is held uses the notice.
-  def session_key(socket, member, {field, key, leaf} = local) do
-    case binding(member, local) do
-      {_, saved} when saved != local -> saved
-      _ -> {field, Map.get(held_keys(socket, field), key, key), leaf}
-    end
+  # Compare the raw rows, without wrapping stored embeds in changesets
+  # on every patch. Ambiguous keys cannot identify shared text.
+  def keys(%Changeset{data: %schema{} = data, changes: changes}) do
+    for field <- lists(schema),
+        rows = Map.get(changes, field, Map.get(data, field)) || [],
+        {key, 1} <- rows |> Enum.reject(&removed?/1) |> Enum.frequencies_by(&SubformHelpers.row_key/1),
+        is_binary(key),
+        into: MapSet.new(),
+        do: {field, key}
   end
 
-  def local_key(socket, member, {field, id, leaf} = saved) do
-    key =
-      Enum.find_value(member[:temporary] || %{}, fn
-        {{^field, key, ^leaf}, {_, ^saved}} -> key
-        _ -> nil
-      end) || Enum.find_value(held_keys(socket, field), id, fn {key, value} -> if value == id, do: key end)
+  defp removed?(%Changeset{action: action}), do: action in [:replace, :delete]
+  defp removed?(_), do: false
 
-    {field, key, leaf}
+  defp lists(schema) do
+    for field <- schema.__schema__(:embeds),
+        %{cardinality: :many} <- [schema.__schema__(:embed, field)],
+        do: field
   end
 
-  def binding(member, local), do: Map.get(member[:temporary] || %{}, local)
-
-  def promote(bindings, moved) do
-    Map.new(bindings, fn {local, {name, _} = binding} ->
-      case moved[local] do
-        {^name, _} = promoted -> {local, promoted}
-        _ -> {local, binding}
-      end
-    end)
-  end
-
-  defp held_keys(socket, field), do: get_in(socket.assigns, [:held_remote, field, :keys]) || %{}
-
-  def current_bindings(source, bindings) do
-    rows =
-      Enum.reduce(bindings, %{}, fn {{field, _, _}, _}, acc ->
-        Map.put_new_lazy(acc, field, fn -> keyed_rows(source, field) end)
-      end)
-
-    Map.filter(bindings, fn {{field, key, _}, _} -> match?([_], rows[field][key]) end)
-  end
-
-  # A submitted row reusing a removed key isn't the row a peer's save
-  # promoted. Give it a fresh key before the cast, including while the
-  # original save is held until blur.
-  def fresh_keys(params, edits) do
-    for {field, %{removed: removed}} <- edits,
-        Enum.any?(removed, &SubformHelpers.new_key?/1),
+  # Only this form's existing rows may keep their temporary keys. A key
+  # supplied for an extra row might still name a peer's promoted row, or
+  # turn up in a delayed save notice after everyone took the saved list.
+  def fresh_keys(params, %schema{}, visible) do
+    for field <- lists(schema),
         name = Atom.to_string(field),
-        is_map(params[name]),
+        rows = params[name],
+        is_map(rows) or is_list(rows),
         reduce: params do
-      params ->
-        rows = Map.new(params[name], fn {index, row} -> {index, fresh_key(row, removed)} end)
-        Map.put(params, name, rows)
+      params -> Map.put(params, name, fresh_rows(rows, field, visible))
     end
   end
 
-  defp fresh_key(%{"_key" => "new-" <> _ = key} = row, removed) do
-    if MapSet.member?(removed, key), do: Map.put(row, "_key", SubformHelpers.generate_row_key()), else: row
+  defp fresh_rows(rows, field, visible) when is_list(rows),
+    do: Enum.map(rows, &fresh_key(&1, field, visible))
+
+  defp fresh_rows(rows, field, visible),
+    do: Map.new(rows, fn {index, row} -> {index, fresh_key(row, field, visible)} end)
+
+  defp fresh_key(%{"_key" => key} = row, field, visible) when is_binary(key) and key != "" do
+    if SubformHelpers.new_key?(key) and MapSet.member?(visible, {field, key}),
+      do: row,
+      else: Map.put(row, "_key", SubformHelpers.generate_row_key())
   end
 
-  defp fresh_key(row, _), do: row
+  defp fresh_key(row, _, _), do: row
 
   defp locate(%Changeset{} = row, [name]), do: {row, name}
 
@@ -162,7 +147,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
         replaced?(before[key], key, leaf, value, mode),
         {^leaf, _} <- [input(subform, row, to_string(leaf), member.user)],
         into: %{},
-        do: {session_key(socket, member, {field, key, leaf}), value}
+        do: {{field, key, leaf}, value}
   end
 
   # A local removal hides a persisted row from current_entries, but its

@@ -27,11 +27,22 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with true <- connected?(socket) and Brando.config(:collaborative_text) == true,
          {:ok, record} <- readable(%{entry: entry, user: user, ref: ref}),
          writable = Tabs.editing?() and Boundary.may_update?(user, record),
-         {:ok, pid, epoch, values} <- EditSession.join_text(ref, user_id: user.id, read_only: not writable) do
+         rows = Rows.keys(socket.assigns.form.source),
+         {:ok, pid, epoch, values} <- EditSession.join_text(ref, user_id: user.id, read_only: not writable, rows: rows) do
       id = socket.assigns.id
       if match?(%{pid: previous} when previous != pid, membership(socket)), do: detach(socket)
       monitor = monitor(id, pid)
-      member = %{pid: pid, monitor: monitor, user: user, entry: entry, ref: ref, form: socket.assigns.form_blueprint}
+
+      member = %{
+        pid: pid,
+        monitor: monitor,
+        user: user,
+        entry: entry,
+        ref: ref,
+        form: socket.assigns.form_blueprint,
+        rows: rows
+      }
+
       Process.put({__MODULE__, id}, member)
       socket = assign(socket, :text_session, if(writable, do: epoch, else: false))
       {socket, changes(socket, member, values)}
@@ -115,10 +126,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          true <- length(path) <= 12 and Enum.all?(path, &is_binary/1),
          true <- writable?(member),
          {:ok, key, kind, value, target} <- resolve(socket, member, path) do
-      address = address(socket, member, key)
-      reply = request(pid, address, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
-      remember_binding(socket, member, key, reply)
-      reply
+      request(pid, key, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
     else
       _ -> %{error: true}
     end
@@ -126,38 +134,98 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def event(_, _), do: %{error: true}
 
-  # A peer's first save may assign an id before this form receives the
-  # notice. Only a name returned by the session for this exact leaf can
-  # follow that promotion, never one supplied in the browser event.
-  defp address(socket, member, {:entry, {_, "new-" <> _, _} = local}) do
-    key = {:entry, Rows.session_key(socket, member, local)}
-
-    case Rows.binding(member, local) do
-      {name, _} -> {:bound, key, name}
-      nil -> key
+  # Tell the session only when the set of visible row identities changes.
+  # It must know about a new row even before the first field is opened.
+  def keep_row_bindings(%{assigns: %{text_session: epoch}} = socket, source, received) when not is_nil(epoch) do
+    with %{pid: pid, rows: previous} = member <- membership(socket),
+         rows = Rows.keys(source),
+         true <- rows != previous do
+      EditSession.text(pid, {:rows, rows})
+      removed = received_removals(member, rows, received)
+      Process.put({__MODULE__, socket.assigns.id}, Map.merge(member, %{rows: rows, removed: removed}))
     end
   end
 
-  defp address(_, _, key), do: key
+  def keep_row_bindings(_, _, _), do: :ok
 
-  defp remember_binding(socket, member, {:entry, {field, "new-" <> _, _} = local}, %{name: name}) do
-    if member.entry.__struct__.__schema__(:embed, field) do
-      temporary = Map.put(member[:temporary] || %{}, local, {name, Rows.session_key(socket, member, local)})
-      Process.put({__MODULE__, socket.assigns.id}, Map.put(member, :temporary, temporary))
+  # Only a list this form actually received can tell it that a peer
+  # discarded a temporary row. A save omitting an unseen addition can't.
+  defp received_removals(member, rows, fields) do
+    for {field, "new-" <> _ = key} = row <- member.rows,
+        field in fields,
+        not MapSet.member?(rows, row),
+        reduce: member[:removed] || %{} do
+      acc -> Map.update(acc, field, MapSet.new([key]), &MapSet.put(&1, key))
     end
   end
 
-  defp remember_binding(_, _, _, _), do: :ok
-
-  # Forget it as soon as the row disappears or takes its saved identity.
-  def keep_row_bindings(%{assigns: %{text_session: epoch}} = socket, source) when epoch not in [nil, false] do
-    with %{temporary: bindings} = member when map_size(bindings) > 0 <- membership(socket) do
-      kept = Rows.current_bindings(source, bindings)
-      if kept != bindings, do: Process.put({__MODULE__, socket.assigns.id}, %{member | temporary: kept})
+  def submitted_rows(socket, params, recovery?) when is_map(params) do
+    case membership(socket) do
+      nil -> params
+      member -> Rows.fresh_keys(params, member.entry, submitted_keys(socket, member, recovery?))
     end
   end
 
-  def keep_row_bindings(_, _), do: :ok
+  def submitted_rows(_, params, _), do: params
+
+  defp submitted_keys(_, member, false), do: member.rows
+
+  defp submitted_keys(socket, member, true) do
+    removed = removals(socket)
+    MapSet.reject(recoverable(member), fn {field, key} -> key in (removed[field] || []) end)
+  end
+
+  defp recoverable(member) do
+    case EditSession.text(member.pid, :recoverable_rows) do
+      %MapSet{} = rows -> rows
+      _ -> member.rows
+    end
+  end
+
+  def removals(socket) do
+    local = Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
+    received = membership(socket)[:removed] || %{}
+    Map.merge(local, received, fn _, a, b -> MapSet.union(a, b) end)
+  end
+
+  def saved_keys(socket, keys) do
+    # Once a save retires a document there is no deletion left for a
+    # future save by this form to report.
+    with %{removed: removed} = member when map_size(removed) > 0 <- membership(socket) do
+      pending = recoverable(member)
+
+      remaining =
+        for {field, deleted} <- removed,
+            keys = MapSet.filter(deleted, &MapSet.member?(pending, {field, &1})),
+            MapSet.size(keys) > 0,
+            into: %{},
+            do: {field, keys}
+
+      Process.put({__MODULE__, socket.assigns.id}, %{member | removed: remaining})
+    end
+
+    case promotions(socket) do
+      latest when map_size(latest) > 0 -> Map.merge(keys || %{}, latest, fn _, a, b -> Map.merge(a, b) end)
+      _ -> keys
+    end
+  end
+
+  def promotions(socket) do
+    with %{pid: pid} <- membership(socket),
+         %{} = keys <- EditSession.text(pid, :promotions) do
+      keys
+    else
+      _ -> %{}
+    end
+  end
+
+  # Form notices name new rows. Only the session can also identify an
+  # already saved ID that a second writer replaced.
+  def replaced_row?(nil), do: false
+
+  def replaced_row?(keys) do
+    Enum.any?(keys, fn {key, id} -> is_nil(id) or match?("id-" <> _, key) end)
+  end
 
   defp request(pid, key, kind, value, target, %{"bind" => true, user: user}) do
     case EditSession.text(pid, {:bind, key, kind, value, target}) do
@@ -302,9 +370,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     rows =
       for {key, value} <- rows,
-          local = Rows.local_key(socket, member, key),
-          Rows.permitted(socket.assigns.form.source, member, local),
-          do: {local, value}
+          Rows.permitted(socket.assigns.form.source, member, key),
+          do: {key, value}
 
     {rows, Enum.filter(fields, fn {key, _} -> Map.has_key?(inputs, path(key)) end)}
   end
@@ -315,12 +382,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions} <- EditSession.text(pid, :collect) do
-      params = Rows.fresh_keys(params, socket.assigns[:row_edits] || %{})
       {rows, fields} = permitted(socket, member, values)
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A save through a restricted form cannot settle edits to fields
       # it did not collect, even when their revision has not changed.
-      keys = Enum.map(rows, fn {key, _} -> Rows.session_key(socket, member, key) end) ++ Enum.map(fields, &elem(&1, 0))
+      keys = Enum.map(rows ++ fields, &elem(&1, 0))
       {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), Map.take(versions, keys)}
     else
       _ -> {params, [], %{}}
@@ -381,19 +447,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  defp deliver(socket, member, {:promoted, moved}) do
-    if bindings = member[:temporary] do
-      Process.put({__MODULE__, socket.assigns.id}, %{member | temporary: Rows.promote(bindings, moved)})
-    end
-
-    {socket, []}
-  end
-
   defp deliver(socket, member, {:cursor, key, payload, origin}) do
     visible =
       case key do
         {:entry, {_, _, _} = key} ->
-          Rows.permitted(socket.assigns.form.source, member, Rows.local_key(socket, member, key))
+          Rows.permitted(socket.assigns.form.source, member, key)
 
         {:entry, field} ->
           Map.has_key?(inputs(member), path(field))

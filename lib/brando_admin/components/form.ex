@@ -2762,6 +2762,15 @@ defmodule BrandoAdmin.Components.Form do
 
   defp pending_rows(socket), do: socket.assigns[:pending_rows] || %{}
 
+  # Ordinary browser submissions echo keys this form issued. Recovery
+  # rebuilds the previous form, whose keys are not on the new socket yet.
+  defp submitted_rows(socket, params, recovery? \\ false) do
+    {params, listed} =
+      if recovery?, do: {params, %{}}, else: PendingRows.correct(params, pending_rows(socket), socket.assigns.form.source)
+
+    {SharedText.submitted_rows(socket, params, recovery?), listed}
+  end
+
   # A save decides on the editor's superuser standing as stored now
   # (`save_superuser?/1`), for the entry's fields and its rows'. The rows'
   # locked inputs are cast as the server gives them, so the rows' own
@@ -3168,8 +3177,8 @@ defmodule BrandoAdmin.Components.Form do
   # `@form` in the template: `assign/3` only marks it changed when the list
   # does, so a keystroke doesn't re-render every block field. Hidden block
   # fields stay mounted, since saving waits for each one's changesets.
-  defp put_form(socket, form) do
-    SharedText.keep_row_bindings(socket, form.source)
+  defp put_form(socket, form, received \\ []) do
+    SharedText.keep_row_bindings(socket, form.source, received)
 
     hidden_block_fields =
       case socket.assigns do
@@ -4229,7 +4238,7 @@ defmodule BrandoAdmin.Components.Form do
     replaced_fields = fields -- for(%{field: field, rows?: true} <- changes, do: field)
 
     socket
-    |> put_form(to_form(changeset, []))
+    |> put_form(to_form(changeset, []), replaced_fields)
     |> assign(:replaced_values, replaced)
     |> assign(:unshipped_fields, MapSet.difference(unshipped_fields(socket), MapSet.new(fields)))
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
@@ -4384,7 +4393,8 @@ defmodule BrandoAdmin.Components.Form do
       |> Enum.split_with(&(not focused_field?(socket, &1.field) or (saving? and Map.has_key?(&1, :saved_rows))))
 
     unshipped = unshipped_fields(socket)
-    {saves, _changes} = Enum.split_with(left, &Map.has_key?(&1, :saved_rows))
+    saves = Enum.filter(left, &Map.has_key?(&1, :saved_rows))
+    saves = refresh_promoted_rows(socket, saves, saving?)
 
     socket =
       socket
@@ -4397,6 +4407,36 @@ defmodule BrandoAdmin.Components.Form do
       _ -> apply_remote(socket, SharedText.after_save(socket, Enum.map(saves, & &1.field)))
     end
   end
+
+  # A second save can replace the ID in a held notice before its own
+  # notice arrives. The first writer can also submit the retired ID.
+  # Read back only when the session knows a newer mapping, and take just
+  # those lists through the ordinary held-row merge.
+  defp refresh_promoted_rows(_, [], false), do: []
+
+  defp refresh_promoted_rows(socket, saves, saving?) do
+    held = Map.new(saves, &{&1.field, &1})
+
+    stale =
+      for {field, keys} <- SharedText.promotions(socket),
+          stale_promotion?(held[field], keys, saving?),
+          do: {field, Map.merge(held[field][:keys] || %{}, keys)}
+
+    with [_ | _] <- stale,
+         {:ok, entry} <- fetch_entry(entry_source(socket), skip_blocks: true) do
+      Enum.reduce(stale, held, fn {field, keys}, lists ->
+        Map.put(lists, field, %{field: field, saved_rows: Map.fetch!(entry, field), keys: keys, kept?: false})
+      end)
+      |> Map.values()
+    else
+      _ -> saves
+    end
+  end
+
+  defp stale_promotion?(nil, keys, saving?), do: saving? and SharedText.replaced_row?(keys)
+
+  defp stale_promotion?(held, keys, _),
+    do: Enum.any?(keys, fn {key, id} -> Map.fetch(held.keys || %{}, key) != {:ok, id} end)
 
   # The saved rows of a list the editor was in when the save came. A list
   # whose rows they changed (`RowEdits`) takes their edits on top of the
@@ -4423,7 +4463,7 @@ defmodule BrandoAdmin.Components.Form do
 
       {changeset, renamed} =
         cond do
-          RowEdits.any?(edits, field) ->
+          RowEdits.any?(edits, field) or SharedText.replaced_row?(held.keys) ->
             RelationRows.keep_list(saved, previous, field, RowEdits.get(edits, field), held.keys)
 
           held.kept? or MapSet.member?(unshipped_fields(socket), field) ->
@@ -4706,7 +4746,7 @@ defmodule BrandoAdmin.Components.Form do
     with true <- Brando.config(:collaborative_text),
          pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
       mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
-      removed = Map.new(row_edits(socket), fn {field, edits} -> {field, edits.removed} end)
+      removed = SharedText.removals(socket)
       EditSession.text(pid, {:saved, entry, mode, removed})
     end
 
@@ -4742,7 +4782,7 @@ defmodule BrandoAdmin.Components.Form do
     case fetch_entry(entry_source(socket), skip_blocks: true) do
       {:ok, entry} ->
         received = received_lists(socket)
-        opts = [keep: &(&1 not in received), keys: notice.keys, tabs: notice.tabs]
+        opts = [keep: &(&1 not in received), keys: SharedText.saved_keys(socket, notice.keys), tabs: notice.tabs]
 
         socket
         |> take_saved_entry(with_form_blocks(entry, socket.assigns.entry), opts)
@@ -4791,7 +4831,12 @@ defmodule BrandoAdmin.Components.Form do
     keyed? = &RelationRows.embedded_rows?(saved, previous, opened, &1)
 
     # The lists this editor changed rows of are theirs whoever sent them last
-    listed = for field <- embed_fields(socket), RowEdits.any?(edits, field), keyed?.(field), do: field
+    listed =
+      for field <- embed_fields(socket),
+          RowEdits.any?(edits, field) or SharedText.replaced_row?(keys[field]),
+          keyed?.(field),
+          do: field
+
     kept = socket |> unsaved_edits(previous, saved, fields, belongs_to, relations) |> Enum.filter(opts[:keep])
     kept = Enum.uniq(kept ++ listed)
     ones = Enum.filter(kept, &(&1 not in embed_fields(socket) and keyed?.(&1)))
@@ -6989,7 +7034,7 @@ defmodule BrandoAdmin.Components.Form do
     block_map = socket.assigns.block_map
 
     {entry_params, _listed_rows} =
-      PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
+      submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
@@ -7091,7 +7136,7 @@ defmodule BrandoAdmin.Components.Form do
     save_redirect_target = save_target(socket)
 
     {entry_params, _listed_rows} =
-      PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
+      submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
@@ -12113,10 +12158,7 @@ defmodule BrandoAdmin.Components.Form do
 
     # Rows added or removed since the browser last drew them (`PendingRows`).
     # Recovery is the browser's own rows, so nothing is pending after it.
-    {entry_params, listed_rows} =
-      if recovery?,
-        do: {Map.get(params, singular), %{}},
-        else: PendingRows.correct(Map.get(params, singular), pending_rows(socket), previous)
+    {entry_params, listed_rows} = submitted_rows(socket, Map.get(params, singular), recovery?)
 
     listed_rows = Map.drop(listed_rows, stale)
     entry_or_default = entry || struct(schema)

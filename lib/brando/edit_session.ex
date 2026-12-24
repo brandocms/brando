@@ -66,6 +66,7 @@ defmodule Brando.EditSession do
 
   alias Brando.EditSession.Data
   alias Brando.EditSession.Text
+  alias Brando.EditSession.Text.Rows, as: TextRows
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.PubSub
@@ -430,7 +431,9 @@ defmodule Brando.EditSession do
   def handle_call({:join_text, pid, opts}, _from, session) do
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
-    {:reply, {:ok, self(), session.data.epoch, Text.dirty(session.text)}, session}
+    clients = TextRows.track(session.clients, pid, opts[:rows] || [])
+    values = TextRows.values(clients[pid], Text.dirty(session.text))
+    {:reply, {:ok, self(), session.data.epoch, values}, %{session | clients: clients}}
   end
 
   def handle_call({:text, pid, request}, _from, session) do
@@ -576,10 +579,11 @@ defmodule Brando.EditSession do
       case session.clients do
         %{^pid => client} ->
           fields = MapSet.delete(client.fields, field)
+          client = if field == :shared_text, do: Map.delete(client, :text_rows), else: client
 
           if MapSet.size(fields) == 0,
             do: remove_client(session, pid),
-            else: put_in(session.clients[pid].fields, fields)
+            else: put_in(session.clients[pid], %{client | fields: fields})
 
         _ ->
           session
@@ -914,12 +918,31 @@ defmodule Brando.EditSession do
     }
   end
 
-  defp text_request(session, _pid, :collect) do
-    {:reply, {Text.values(session.text), Text.versions(session.text)}, session}
+  defp text_request(session, pid, :collect) do
+    client = session.clients[pid]
+    values = TextRows.values(client, Text.values(session.text))
+    versions = TextRows.values(client, Text.versions(session.text))
+    {:reply, {values, versions}, session}
   end
 
-  defp text_request(session, _pid, :values) do
-    {:reply, Text.values(session.text), session}
+  defp text_request(session, pid, :values) do
+    {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
+  end
+
+  defp text_request(session, pid, :promotions) do
+    {:reply, TextRows.promotions(session.clients[pid]), session}
+  end
+
+  defp text_request(session, pid, :recoverable_rows) do
+    if is_map(session.clients[pid][:text_rows]),
+      do: {:reply, TextRows.recoverable(session.clients, session.text), session},
+      else: {:reply, :error, session}
+  end
+
+  defp text_request(session, pid, {:rows, keys}) do
+    if is_map(session.clients[pid][:text_rows]),
+      do: {:reply, :ok, %{session | clients: TextRows.track(session.clients, pid, keys)}},
+      else: {:reply, :error, session}
   end
 
   defp text_request(session, _pid, {:block_values, field, uid}) do
@@ -929,10 +952,16 @@ defmodule Brando.EditSession do
   defp text_request(session, pid, {:saved, entry, mode}), do: text_request(session, pid, {:saved, entry, mode, %{}})
 
   defp text_request(session, _pid, {:saved, entry, mode, removed}) do
-    {names, text, moved} = Text.saved_with_promotions(session.text, entry, mode, removed)
-    # This process also sends deltas and resets, so the row identity
-    # reaches bound peers first, independently of the form's save notice.
-    if moved != %{}, do: tell_text(session, {:promoted, moved})
+    {clients, moves} = TextRows.saved(session.clients, entry, mode, removed)
+    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
+
+    cursors =
+      Map.new(session.cursors, fn
+        {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
+        other -> other
+      end)
+
+    session = %{session | clients: clients, cursors: cursors}
     if mode == :outside, do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
   end
@@ -946,8 +975,14 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp write_text(session, _pid, {:replace, replacements}) do
-    changes = Map.new(replacements, fn {key, value} -> {{:entry, key}, value} end)
+  defp write_text(session, pid, {:replace, replacements}) do
+    changes =
+      for {key, value} <- replacements,
+          {current, _} = TextRows.resolve(session.clients[pid], {:entry, key}, nil),
+          current != nil,
+          into: %{},
+          do: {current, value}
+
     {names, text} = Text.replace(session.text, changes)
     {:reply, :ok, replace_text(session, names, text)}
   end
@@ -957,7 +992,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
-    key = Text.current_key(session.text, key)
+    {key, value} = TextRows.resolve(session.clients[pid], key, value)
 
     if text_target?(session, pid, key),
       do: bind_text(session, pid, key, kind, value, target),
@@ -965,7 +1000,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
-    key = Text.current_key(session.text, key)
+    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
 
     with %{fields: %{^key => %{name: ^name, kind: :rich}}} <- session.text,
          true <- text_target?(session, pid, key) do
@@ -979,7 +1014,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:update, key, name, encoded, path}) do
-    key = Text.current_key(session.text, key)
+    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
 
     with true <- text_target?(session, pid, key),
          {:ok, field, text} <- Text.update(session.text, key, name, encoded),
@@ -1059,7 +1094,7 @@ defmodule Brando.EditSession do
 
   defp tell_text(session, message) do
     for {pid, client} <- session.clients, MapSet.member?(client.fields, :shared_text) do
-      send(pid, {:edit_text, self(), message})
+      send(pid, {:edit_text, self(), TextRows.message(client, message)})
     end
   end
 

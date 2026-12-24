@@ -134,13 +134,17 @@ the server adjusts a value, such as a URI that was already taken, both
 editors see the stored value unless a newer edit arrived.
 
 Shared text follows its row when you reorder a table or save a new
-subform row for the first time. You can keep typing in a new row while
-another editor saves it or updates other fields. A focused editor sees
-changes to the text immediately, even when the list waits until they
-leave the field to show a new order. Restoring a recovery copy also restores the
-text of rows you removed locally, including fields left empty in the copy.
-A translation fill replaces the text in the affected fields. Other rows
-keep their editing history.
+subform row. You can open another field in that row or keep typing while
+other editors save it, even when two saves overlap. Changes to the text
+appear immediately, though the list waits until you leave the field to
+show a new order. Saving a list after removing a row discards that row’s
+shared text. A save by someone who hasn’t seen the new row leaves its
+text alone.
+
+Restoring a recovery copy also restores the text of rows you removed
+locally, including fields left empty in the copy. A translation fill
+replaces the text in the affected fields. Other rows keep their editing
+history.
 
 When a note crosses the edge of a link, button or jump anchor, Brando
 keeps the link or anchor intact and marks both parts of the note with
@@ -178,10 +182,13 @@ needed. The ordinary editor opens no text document or extra connection.
 * Stored rich text that the shared editor cannot represent stays read-only.
   Saving other fields preserves the original HTML. To edit that content,
   open the form with sharing disabled.
-* The entry session seeds each field from the form on first use. It holds
-  one Yjs document in memory, scoped by tenant, entry and language. Browser
-  bindings receive only the field they open over the existing LiveView
-  connection. Block order and nesting stay in the ordered block store.
+* The entry session starts each field with the form’s text on first use.
+  If another editor has already saved a new row and your form is still
+  showing the temporary row, the field starts with the saved text.
+  The session holds one Yjs document in memory, scoped by tenant, entry
+  and language. Browser bindings receive only the field they open over
+  the existing LiveView connection. Block order and nesting stay in the
+  ordered block store.
   When the last editor leaves and the session's grace period expires, its
   text history goes away. The saved columns hold ordinary strings and HTML.
   When an editor reconnects with offline changes, Brando keeps the

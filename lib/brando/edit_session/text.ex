@@ -12,6 +12,7 @@ defmodule Brando.EditSession.Text do
   """
 
   alias Brando.EditSession.RichText
+  alias Brando.EditSession.Text.Rows
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
@@ -20,24 +21,6 @@ defmodule Brando.EditSession.Text do
   def new, do: %__MODULE__{doc: document()}
 
   defp document, do: Doc.with_options(%Doc.Options{offset_kind: :utf16})
-
-  # Until the save notice reaches a bound form, its local row is still
-  # temporary. Follow only the same root moved by that save. A reset or
-  # deletion retires the name along with the field.
-  def current_key(text, {:bound, key, name}) do
-    case text.fields[key] do
-      %{name: ^name} ->
-        key
-
-      other ->
-        Enum.find_value(text.fields, other && key, fn
-          {saved, %{name: ^name, promoted_from: ^key}} -> saved
-          _ -> nil
-        end)
-    end
-  end
-
-  def current_key(_, key), do: key
 
   def bind(text, key, kind, value) do
     case text.fields do
@@ -201,15 +184,11 @@ defmodule Brando.EditSession.Text do
 
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
-  def saved(text, entry, mode) do
-    {names, text, _} = saved_with_promotions(text, entry, mode, %{})
-    {names, text}
-  end
+  def saved(text, entry, mode, removed \\ %{}, moves \\ %{})
+  def saved(nil, _, _, _, _), do: {[], nil}
 
-  def saved_with_promotions(nil, _, _, _), do: {[], nil, %{}}
-
-  def saved_with_promotions(text, entry, mode, removed) do
-    {text, mode, moved} = promote(text, mode)
+  def saved(text, entry, mode, removed, moves) do
+    {text, mode} = promote(text, mode, moves)
 
     {fields, reset} =
       Enum.reduce(text.fields, {text.fields, %{}}, fn
@@ -221,41 +200,23 @@ defmodule Brando.EditSession.Text do
           acc
       end)
 
-    {names, text} = replace(%{text | fields: fields}, reset)
-    {names, text, moved}
+    replace(%{text | fields: fields}, reset)
   end
 
-  # Move each binding with its collected revision. A focused form may
-  # still have the temporary row when the next delta reaches it.
-  defp promote(text, {:save, versions, keys}) when map_size(keys) > 0 do
-    moved =
-      for {{:entry, key}, field} <- text.fields,
-          saved = written_key(key, keys),
-          saved != key,
-          into: %{},
-          do: {key, {field.name, saved}}
+  defp promote(text, {:save, versions, _}, moves) when moves == %{}, do: {text, {:save, versions}}
 
+  defp promote(text, {:save, versions, _}, moves) do
     fields =
-      Enum.reduce(moved, text.fields, fn {key, {_, saved}}, fields ->
-        {field, fields} = Map.pop!(fields, {:entry, key})
-        Map.put(fields, {:entry, saved}, Map.put(field, :promoted_from, {:entry, key}))
+      Map.new(text.fields, fn
+        {{:entry, key}, field} -> {{:entry, Rows.move(key, moves)}, field}
+        other -> other
       end)
 
-    versions = Map.new(versions, fn {key, version} -> {written_key(key, keys), version} end)
-    {%{text | fields: fields}, {:save, versions}, moved}
+    versions = Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)
+    {%{text | fields: fields}, {:save, versions}}
   end
 
-  defp promote(text, {:save, versions, _}), do: {text, {:save, versions}, %{}}
-  defp promote(text, mode), do: {text, mode, %{}}
-
-  defp written_key({field, "new-" <> _ = key, leaf}, keys) do
-    case get_in(keys, [field, key]) do
-      "id-" <> _ = id -> {field, id, leaf}
-      _ -> {field, key, leaf}
-    end
-  end
-
-  defp written_key(key, _), do: key
+  defp promote(text, mode, _), do: {text, mode}
 
   defp record_saved(acc, _, _, :unloaded, _), do: acc
   defp record_saved({fields, reset}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed)}
