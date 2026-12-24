@@ -250,23 +250,31 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   defp finish(code, [], acc), do: {:ok, Enum.reverse([code | acc])}
   defp finish(_code, [name | _], _acc), do: {:error, {:unclosed_tag, name}}
 
-  def translation_context(translations, vars, entry) when map_size(translations) > 0 do
-    processed = vars |> Enum.map(&Ecto.Changeset.apply_changes/1) |> Villain.Parser.process_vars(escape: true)
-    base = Villain.get_base_context(entry)
-    TemplateAdapter.Liquex.module_context(base, %{translations: translations}, processed)
+  def translation_context(assigns, changeset) do
+    module = %{translations: assigns.module_translations, class: assigns.module_class}
+    block = Ecto.Changeset.apply_changes(changeset)
+
+    assigns.entry
+    |> Villain.get_base_context()
+    |> TemplateAdapter.Liquex.preview_context(module, block)
+    |> add_forloop(assigns)
   rescue
     # An older module can lack both the current and the new default language.
     Liquex.Error -> nil
   end
 
-  def translation_context(_translations, _vars, _entry), do: nil
+  defp add_forloop(context, %{belongs_to: :multi, list_index: index, list_count: count}),
+    do: Liquex.Context.assign(context, "forloop", %{"index" => index + 1, "index0" => index, "count" => count})
+
+  defp add_forloop(context, _assigns), do: context
 
   # Only a direct translation and its named arguments. The editor never
   # executes the rest of a template's logic or a project's filters.
   defp translate(token, context) do
-    with true <- Regex.match?(~r/^\{\{-?\s*t\./, token),
-         {:ok, [{{:tag, Liquex.Tag.ObjectTag}, [field: [key: "t", key: _], filters: filters] = expression}]} <-
+    with true <- Regex.match?(~r/^\{\{-?\s*t[.\[]/, token),
+         {:ok, [{{:tag, Liquex.Tag.ObjectTag}, [field: [{:key, "t"}, key], filters: filters] = expression}]} <-
            Liquex.parse(token),
+         true <- match?({:key, _}, key) or match?({:accessor, {:literal, name}} when is_binary(name), key),
          true <- filters == [] or match?([filter: ["interpolate", {:arguments, _}]], filters) do
       {text, _} = Liquex.Tag.ObjectTag.render(expression, %{context | filter_module: Villain.Filters})
       text

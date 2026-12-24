@@ -45,6 +45,103 @@ defmodule Brando.Villain.TranslationTest do
     end
   end
 
+  test "missing and non-text interpolation inputs fail the checked render" do
+    for input <- ["t.greetng", "4"] do
+      code = "{{ #{input} | interpolate: name: entry.title }}"
+      module = %Module{id: 1, code: code, translations: %{"greeting" => @greeting}}
+
+      assert {:error, [%{kind: :render, message: message}]} =
+               Villain.parse_checked([%{block: block(1)}], %Page{language: :en, title: "Ada"}, modules: [module])
+
+      assert message =~ "interpolate expects a translation string"
+    end
+  end
+
+  defp assert_interpolation(argument, expected, block, children \\ []) do
+    output = "{{ t.label | interpolate: text: #{argument} }}"
+    code = ~s(<p title="#{output}">#{output}</p>)
+    code = if children == [], do: code, else: "{% for child in entries %}#{code}{% endfor %}"
+    module = %Module{id: 1, code: code, translations: %{"label" => %{"en" => "[%{text}]"}}}
+    page = %Page{language: :en}
+    assert {:ok, html} = Villain.parse_checked([%{block: block}], page, modules: [module | children])
+    paragraph = html |> LazyHTML.from_fragment() |> LazyHTML.query("p")
+    assert LazyHTML.attribute(paragraph, "title") == ["[#{expected}]"]
+    assert LazyHTML.text(paragraph) == "[#{expected}]"
+  end
+
+  for {argument, field} <- [{"cta.link_text", :link_text}, {"cta", :value}] do
+    test "interpolates #{argument} once in text and attributes" do
+      link = %Var{
+        key: "cta",
+        type: :link,
+        link_type: :url,
+        value: "/terms?a=1&b=2",
+        link_text: ~S(Terms & "conditions" {{ entry.title }} %{text} &amp;)
+      }
+
+      assert_interpolation(unquote(argument), Map.fetch!(link, unquote(field)), %{block(1) | vars: [link]})
+    end
+  end
+
+  for argument <- ["child.vars.title", "entries[0].vars.title"] do
+    test "interpolates #{argument} once in text and attributes" do
+      title = %Var{key: "title", type: :string, value: ~S(A & "B" {{ entry.title }} %{text} &amp;)}
+      child = %{block(2) | vars: [title], type: :module_entry}
+      parent = %{block(1) | multi: true, children: [child]}
+      assert_interpolation(unquote(argument), title.value, parent, [%Module{id: 2, code: "Child"}])
+    end
+  end
+
+  test "a record field keeps its printed characters, literal arguments and dictionary text stay literal" do
+    page = %Page{language: :en, title: "Kunnskaps&shy;banken &amp; &lt;more&gt;"}
+    code = "<i>{{ entry.title }}</i><p>{{ t.heading | interpolate: title: entry.title, label: '&shy;' }}</p>"
+    module = %Module{id: 1, code: code, translations: %{"heading" => %{"en" => "%{title} %{label} &amp;"}}}
+    assert {:ok, html} = Villain.parse_checked([%{block: block(1)}], page, modules: [module])
+    doc = LazyHTML.from_fragment(html)
+    direct = doc |> LazyHTML.query("i") |> LazyHTML.text()
+    assert direct == "Kunnskaps\u00ADbanken & <more>"
+    assert doc |> LazyHTML.query("p") |> LazyHTML.text() == direct <> " &shy; &amp;"
+  end
+
+  test "picture reads a translation as typed and prints it once" do
+    image = Brando.Factory.insert(:image, creator: Brando.Factory.insert(:random_user))
+    page = Map.put(%Page{language: :en}, :cover, image)
+    alt = ~S(Cats & dogs "quoted" &amp; {{ entry.title }})
+    translations = %{"alt" => %{"en" => alt}, "caption" => %{"en" => "Photo: %{name}"}}
+
+    for {prefix, argument, expected} <- [
+          {"", "t.alt", alt},
+          {"{% assign label = t.caption | interpolate: name: t.alt %}", "label", "Photo: " <> alt}
+        ] do
+      code = prefix <> "{% picture entry.cover { lazyload: false, alt: #{argument} } %}"
+      module = %Module{id: 1, code: code, translations: translations}
+      assert {:ok, html} = Villain.parse_checked([%{block: block(1)}], page, modules: [module])
+
+      assert html |> LazyHTML.from_fragment() |> LazyHTML.query("img") |> LazyHTML.attribute("alt") |> Enum.uniq() == [
+               expected
+             ]
+    end
+  end
+
+  test "route reads a fixed translation as typed" do
+    page = %Page{language: :en, title: "Cats & dogs"}
+    module = %Module{id: 1, code: "{% route page_path show { t.alt } %}", translations: %{"alt" => %{"en" => page.title}}}
+    reference = %{module | code: "{% route page_path show { entry.title } %}"}
+    assert {:ok, expected} = Villain.parse_checked([%{block: block(1)}], page, modules: [reference])
+    assert {:ok, ^expected} = Villain.parse_checked([%{block: block(1)}], page, modules: [module])
+  end
+
+  test "Markdown keeps fixed translations and interpolated text as typed" do
+    code = "{{ t.alt }} {{ t.caption | interpolate: name: entry.title }}"
+    translations = %{"alt" => %{"en" => "Cats & dogs"}, "caption" => %{"en" => "Photo: %{name}"}}
+
+    module =
+      Brando.Factory.insert(:module, code: code, markdown_code: code, translations: translations, vars: [], refs: [])
+
+    page = %Page{language: :en, title: "A &amp; B"}
+    assert Villain.Markdown.render([%{block: block(module.id)}], page) == "Cats & dogs Photo: A &amp; B"
+  end
+
   test "interpolates the identity, literal values and numbers as text" do
     preserve_cache(:identity)
     company = ~S(Books &amp; "Paper")
@@ -54,7 +151,7 @@ defmodule Brando.Villain.TranslationTest do
     translations = %{"info" => %{"en" => "%{company} < %{label} > %{count}"}}
     module = %Module{id: 1, code: code, translations: translations}
     assert {:ok, html} = Villain.parse_checked([%{block: block(1)}], %Page{language: :en}, modules: [module])
-    assert html |> LazyHTML.from_fragment() |> LazyHTML.text() == "#{company} < A &amp; B > 3"
+    assert html |> LazyHTML.from_fragment() |> LazyHTML.text() == "Books & \"Paper\" < A &amp; B > 3"
   end
 
   test "each multi module and child has its own scope, including an empty dictionary and a legacy t var" do

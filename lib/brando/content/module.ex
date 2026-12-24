@@ -431,13 +431,15 @@ defmodule Brando.Content.Module do
     translations = Changeset.get_field(changeset, :translations)
 
     cond do
+      type == :heex and translations not in [nil, %{}] ->
+        Changeset.add_error(changeset, :type, gettext("Translations need Liquid."))
+
       type == :heex ->
         validate_heex_keys(changeset)
 
-      translations not in [nil, %{}] ->
-        vars = Changeset.get_field(changeset, :vars)
-
-        if is_list(vars) and Enum.any?(vars, &(&1.key == "t")),
+      translations not in [nil, %{}] and
+          (Changeset.changed?(changeset, :translations) or Changeset.changed?(changeset, :vars)) ->
+        if Enum.any?(module_vars(changeset), &(&1.key == "t")),
           do:
             Changeset.add_error(changeset, :vars, gettext("A module with translations cannot have a variable named t.")),
           else: changeset
@@ -446,6 +448,13 @@ defmodule Brando.Content.Module do
         changeset
     end
   end
+
+  # Adding translations must check the stored vars even when the caller
+  # loaded only the module.
+  defp module_vars(%{data: %{id: id, vars: %Ecto.Association.NotLoaded{}} = module}) when not is_nil(id),
+    do: Brando.Repo.preload(module, :vars).vars
+
+  defp module_vars(changeset), do: Changeset.get_field(changeset, :vars) || []
 
   defp validate_heex_keys(changeset) do
     vars = Changeset.get_field(changeset, :vars) || []

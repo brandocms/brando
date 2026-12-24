@@ -82,8 +82,15 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
 
   # -- Context helpers --
 
-  @doc "Module vars and translations, shared with the block editor's inline preview."
-  def module_context(base, module, vars) do
+  @doc "Local data the inline editor can read without rendering slots or running a datasource."
+  def preview_context(base, module, block) do
+    base
+    |> module_context(module, Brando.Villain.Parser.process_vars(block.vars, escape: true))
+    |> add_refs_to_context(Brando.Villain.Parser.process_refs(block.refs))
+    |> add_block_to_context(module, block)
+  end
+
+  defp module_context(base, module, vars) do
     base |> add_vars_to_context(vars) |> Translation.assign(module, base)
   end
 

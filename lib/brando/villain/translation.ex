@@ -27,17 +27,21 @@ defmodule Brando.Villain.Translation do
         {key, value(key, selected, text, plain?)}
       end)
 
-    Context.assign(context, "t", dictionary)
+    if plain?,
+      do: Context.assign(context, "t", dictionary),
+      else: TemplateView.assign_dictionary(context, "t", dictionary)
   end
 
   def assign(context, _module, _base), do: context
 
   defp value(key, language, text, plain?) do
-    escaped = if plain?, do: text, else: Parser.escape_var_value(text)
-
     case names(text) do
-      [] -> escaped
-      required -> %__MODULE__{key: key, language: language, text: escaped, required: required}
+      [] ->
+        text
+
+      required ->
+        escaped = if plain?, do: text, else: Parser.escape_var_value(text)
+        %__MODULE__{key: key, language: language, text: escaped, required: required}
     end
   end
 
@@ -55,20 +59,15 @@ defmodule Brando.Villain.Translation do
     if plain?, do: result, else: Parser.escape_var_value(result)
   end
 
-  # A record's fields and literals can be read as typed. Plain vars and
-  # globals are already processed when the module puts them in the context.
-  defp argument_text({:field, [{:key, name} | _]} = argument, context, false) do
-    if TemplateView.view_mode(Context.get(context, name)) == :escape or not TemplateView.read?(argument, context) do
-      argument_text(argument, context, true)
-    else
-      case TemplateView.eval_markup(argument, context) do
-        nil -> nil
-        value -> value |> text() |> Parser.unescape_var_value()
-      end
-    end
+  # A field can cross several views (a child's processed vars, for
+  # example). Read it as Liquid prints it, then undo just the output
+  # escaping. A literal, including one assigned to a name, was never escaped.
+  defp argument_text(argument, context, false) do
+    value = argument |> TemplateView.eval_markup(context) |> text()
+    if value && TemplateView.read?(argument, context), do: Parser.unescape_var_value(value), else: value
   end
 
-  defp argument_text(argument, context, _plain?), do: argument |> TemplateView.eval_typed(context) |> text()
+  defp argument_text(argument, context, true), do: argument |> TemplateView.eval_typed(context) |> text()
 
   defp text(nil), do: nil
   defp text(value), do: Liquex.Render.to_output_string(value)

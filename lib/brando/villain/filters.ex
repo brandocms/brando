@@ -111,8 +111,9 @@ defmodule Brando.Villain.Filters do
 
   # A translation-only edit can remove the last placeholder. The new
   # fixed string is already escaped and the template can keep its arguments.
-  def interpolate(text, _arguments, _context) when is_binary(text), do: text
+  def interpolate(text, _arguments, context), do: interpolate(text, context)
   def interpolate(text, _context) when is_binary(text), do: text
+  def interpolate(_value, _context), do: raise(Liquex.Error, "interpolate expects a translation string")
 
   @doc """
   Returns the absolute value of `value`.

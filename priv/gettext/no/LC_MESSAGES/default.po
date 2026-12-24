@@ -24850,6 +24850,11 @@ msgstr "Oversettelser"
 msgid "Translations can't be created: this content type can't be copied."
 msgstr "Oversettelser kan ikke opprettes: denne innholdstypen kan ikke kopieres."
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Translations need Liquid."
+msgstr "Oversettelser krever Liquid."
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "Trashed"

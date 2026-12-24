@@ -60,6 +60,21 @@ defmodule E2EFixtureController do
     create_translated_pages()
   end
 
+  # A translation-only change for the Release changes table.
+  defp build_scenario("module-translation-review") do
+    user = create_translated_pages()
+    dir = Definitions.Release.path()
+    File.rm_rf!(dir)
+    {:ok, _} = Definitions.export(dir, user)
+    File.rm(Path.join(dir, "modules.lock.json"))
+    {:ok, _} = Definitions.Release.plan(version: "2026.12.24-1")
+
+    module = Repo.get_by!(Brando.Content.Module, class: "newsletter")
+    file = release_file!(dir, module)
+    File.write!(file, String.replace(File.read!(file), "Sign me up", "Subscribe"))
+    user
+  end
+
   defp build_scenario("template-video-page") do
     create_template_video_page()
   end
@@ -1019,13 +1034,13 @@ defmodule E2EFixtureController do
         translations: %{
           "invite" => %{"en" => "Subscribe to %{title}", "no" => "Abonner på %{title}"},
           "email" => %{"en" => "Your email", "no" => "Din e-post"},
-          "submit" => %{"en" => "Sign me up", "no" => "Meld meg på"}
+          "Sign_Up" => %{"en" => "Sign me up", "no" => "Meld meg på"}
         },
         code: """
         <section class="newsletter">
-          <h2>{{ t.invite | interpolate: title: entry.title }}</h2>
-          <input type="email" placeholder="{{ t.email }}" aria-label="{{ t.email }}">
-          <button type="button">{{ t.submit }}</button>
+          <h2>{{ t['invite'] | interpolate: title: entry.title }}</h2>
+          <input type="email" placeholder="{{ t['email'] }}" aria-label="{{ t.email }}">
+          <button type="button">{{ t.Sign_Up }}</button>
         </section>
         """
       })

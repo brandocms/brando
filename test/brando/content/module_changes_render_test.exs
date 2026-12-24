@@ -44,6 +44,27 @@ defmodule Brando.Content.ModuleChangesRenderTest do
     assert rendered(page) == before
   end
 
+  @tag :capture_log
+  test "a stale translation key fails without replacing the stored HTML", c do
+    page = page!(c.user, c.module)
+    before = rendered(page)
+    assert before =~ "teaser"
+
+    c.module
+    |> Ecto.Changeset.change(
+      code: "{{ t.greetng | interpolate: name: entry.title }}",
+      translations: %{"greeting" => %{"en" => "Welcome, %{name}"}}
+    )
+    |> Brando.Repo.update!()
+    |> Brando.Cache.Query.evict()
+
+    assert {:error, {:render_failed, [%{kind: :render, message: message}]}} =
+             Brando.Content.Blocks.render_entry(Page, page.id)
+
+    assert message =~ "interpolate expects a translation string"
+    assert rendered(page) == before
+  end
+
   describe "putting a module in the trash" do
     test "is refused while a page uses it, and queues nothing", c do
       page = page!(c.user, c.module)

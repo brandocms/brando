@@ -590,14 +590,25 @@ the first filter.
 The entry's language selects the text, with the site's default language
 as fallback. The editor's language has no effect. A child module has its
 own dictionary, even when its parent uses the same key. A module without
-translations may use a var named `t`. Declaring both is an error.
+translations may use a var named `t`. Declaring both is an error. A module
+with translations requires a Liquid template. Remove the dictionary and
+its references before switching to HEEx.
 The inline tag `{% t no 'Hei' %}` also works alongside a dictionary.
 
 Use Liquid identifiers for keys and placeholder names. Each language can
 reorder and repeat placeholders. Brando substitutes values once, so a
 name containing `%{company}` stays that way. Strings and values print as
 escaped text, including in double-quoted attributes. Markup and Liquid
-inside them stay literal. No extra `escape` filter is needed.
+inside them stay literal. No extra `escape` filter is needed. A field such
+as `entry.title` keeps the characters it prints directly, including a soft
+hyphen written as `&shy;`. A quoted Liquid argument and the translation
+itself keep `&shy;` as literal text.
+
+A fixed string also works as a tag argument, for example
+`{% picture entry.cover { alt: t.cover_alt } %}`. The inline editor shows
+direct outputs such as `{{ t['email'] }}` and named interpolation using
+the current block, its refs and a child's loop position. Use live preview
+for control flow, datasource results and project filters.
 
 The file reader and compiled definitions check for duplicate keys or
 languages, empty or missing translations for the site's languages, and

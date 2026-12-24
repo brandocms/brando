@@ -1910,7 +1910,16 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp maybe_parse_module(%{assigns: %{module_not_found: true}} = socket), do: socket
 
   defp maybe_parse_module(%{assigns: %{module_type: :liquid} = assigns} = socket) do
-    if assigns.block_initialized, do: socket, else: assign_liquid_preview(socket)
+    cond do
+      not assigns.block_initialized ->
+        assign_liquid_preview(socket)
+
+      assigns.belongs_to == :multi and (changed?(assigns, :list_index) or changed?(assigns, :list_count)) ->
+        refresh_translated_preview(socket)
+
+      true ->
+        socket
+    end
   end
 
   defp maybe_parse_module(%{assigns: %{module_code: module_code, module_type: :heex} = assigns} = socket) do
@@ -1952,7 +1961,12 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp assign_liquid_preview(%{assigns: assigns} = socket) do
     changeset = maybe_preload_changeset_data(assigns.form.source, :vars, assigns.belongs_to)
     vars = liquid_block_vars(changeset, assigns.belongs_to)
-    context = LiquidPreview.translation_context(assigns[:module_translations], vars, assigns.entry)
+
+    context =
+      if assigns[:module_translations] not in [nil, %{}] do
+        LiquidPreview.translation_context(assigns, get_block_changeset(changeset, assigns.belongs_to))
+      end
+
     splits = liquid_splits(assigns.module_code, vars, assigns.entry, context)
     assign(socket, :liquid_splits, drop_empty_preview(splits))
   end

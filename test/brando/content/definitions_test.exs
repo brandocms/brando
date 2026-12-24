@@ -53,18 +53,86 @@ defmodule Brando.Content.DefinitionsTest do
     assert Repo.aggregate(Var, :count) == 1
   end
 
-  test "stored modules still export after adding a site language", c do
-    bundle =
-      edit(
-        c.bundle,
-        &Map.merge(&1, %{
-          "type" => "liquid",
-          "code" => "{{ t.email }}",
-          "translations" => %{"email" => %{"en" => "Email", "no" => "E-post"}}
-        })
-      )
+  defp translated(bundle, translations) do
+    edit(bundle, &Map.merge(&1, %{"type" => "liquid", "code" => "{{ t.email }}", "translations" => translations}))
+  end
 
-    apply_bundle!(bundle, c.user)
+  @email %{"email" => %{"en" => "Email", "no" => "E-post"}}
+
+  for key <- ["assets", "object_id"] do
+    test "translation key #{key} is text even when it names an asset token", c do
+      image = Factory.insert(:image)
+      translations = Map.put(@email, unquote(key), %{"en" => "cover", "no" => "Forside"})
+
+      bundle =
+        c.bundle
+        |> translated(translations)
+        |> edit(&put_in(&1, ["refs", Access.at(0), "assets", "image"], "cover"))
+        |> Map.put("source", "another-installation")
+
+      assert {:ok, plan} = Definitions.plan(bundle, c.user, references: %{"cover" => image.id})
+      assert {:ok, _} = Definitions.apply(plan, c.user)
+      assert hero().translations == translations
+      assert hd(hero().refs).image_id == image.id
+      assert {:ok, exported} = Definitions.export(Path.join(c.path, "out"), c.user)
+      assert {:ok, read} = Definitions.read(exported.directory)
+      assert hd(read["modules"])["translations"] == translations
+      assert %{changes: []} = apply_bundle!(read, c.user)
+    end
+  end
+
+  test "canonicalizing a binding does not rewrite a translation", c do
+    definition = hd(translated(c.bundle, %{"assets" => %{"en" => "cover"}})["modules"])
+    bindings = %{"cover" => %{"kind" => "image", "id" => 42}}
+    assert Brando.Content.Definition.References.canonical(definition, bindings) == definition
+  end
+
+  test "an admin switch to HEEx is rejected and the Liquid dictionary still exports", c do
+    apply_bundle!(translated(c.bundle, @email), c.user)
+    changeset = Module.changeset(hero(), %{"type" => "heex"}, c.user)
+    assert {:error, invalid} = Repo.update(changeset)
+    assert {message, _} = invalid.errors[:type]
+    assert message =~ "Liquid"
+    assert {:ok, exported} = Definitions.export(Path.join(c.path, "out"), c.user)
+    assert {:ok, read} = Definitions.read(exported.directory)
+    assert [%{"type" => "liquid", "translations" => @email}] = read["modules"]
+    assert %{changes: []} = apply_bundle!(read, c.user)
+  end
+
+  test "a hand-built bundle cannot put a dictionary on a HEEx module", c do
+    bundle = edit(c.bundle, &Map.put(&1, "translations", @email))
+    assert {:error, message} = Definitions.plan(bundle, c.user)
+    assert message =~ "Liquid"
+    assert {:ok, _plan} = Definitions.plan(c.bundle, c.user)
+  end
+
+  test "a metadata-only edit to a translated module needs no preloaded vars", c do
+    apply_bundle!(translated(c.bundle, @email), c.user)
+    module = Repo.get!(Module, hero().id)
+    refute Ecto.assoc_loaded?(module.vars)
+    changeset = Module.changeset(module, %{class: "new"}, :system)
+    assert changeset.valid?, inspect(changeset.errors)
+    assert {:ok, %{class: "new", translations: @email}} = Repo.update(changeset)
+  end
+
+  test "adding translations checks a stored t var even when unloaded", c do
+    bundle = edit(c.bundle, &Map.merge(&1, %{"type" => "liquid", "code" => "{{ t }}"}))
+    apply_bundle!(edit(bundle, &put_in(&1, ["vars", Access.at(0), "key"], "t")), c.user)
+    module = Repo.get!(Module, hero().id)
+    assert Module.changeset(module, %{class: "new"}, :system).valid?
+    changeset = Module.changeset(module, %{translations: @email}, :system)
+    assert {message, _} = changeset.errors[:vars]
+    assert message =~ "variable named t"
+  end
+
+  test "a HEEx bundle cannot bypass dictionary validation with a null value", c do
+    bundle = edit(c.bundle, &Map.put(&1, "translations", nil))
+    assert {:error, message} = Definitions.plan(bundle, c.user)
+    assert message =~ "expected a translations map"
+  end
+
+  test "stored modules still export after adding a site language", c do
+    apply_bundle!(translated(c.bundle, @email), c.user)
     path = Path.join(c.path, "out")
     assert {:ok, exported} = Definitions.export(path, c.user)
     assert {:ok, exported_bundle} = Definitions.read(path)

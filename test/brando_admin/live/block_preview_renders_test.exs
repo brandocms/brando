@@ -18,6 +18,72 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     {:ok, page: Factory.insert(:page, creator: user, title: "Preview page")}
   end
 
+  describe "inline module translations" do
+    @tag :capture_log
+    test "a stale key leaves the editor open and the ref editable", c do
+      code = "<h2>{{ t.greetng | interpolate: name: entry.title }}</h2>{% ref refs.h1 %}"
+      module = translated_header(c, code)
+      block = insert_block!(c, module)
+      view = open(c)
+      set(view, block.uid, @refs ++ ["0", "data", "data", "text"], "Still editable")
+      assert render(view) =~ "Still editable"
+    end
+
+    test "direct bracket references resolve without evaluating logic or other filters", c do
+      code = """
+      <h2>{{ t['email'] }} {{ t['greeting'] | interpolate: name: entry.title }}</h2>
+      {% if true %}<span class="hidden-branch">{{ t.email }}</span>{% endif %}
+      <span class="filtered">{{ t.email | upcase }}</span>
+      """
+
+      insert_block!(c, translated_header(c, code))
+      view = open(c)
+      assert has_element?(view, ".block-liquex-preview h2", "Email Hello Preview page")
+      refute has_element?(view, ".block-liquex-preview .hidden-branch")
+      refute has_element?(view, ".block-liquex-preview .filtered", "EMAIL")
+    end
+
+    test "direct outputs read the block and its current ref values", c do
+      code = """
+      <h2>{{ t.greeting | interpolate: name: block.description }}</h2>
+      <h3>{{ t.greeting | interpolate: name: refs.h1.data.data.text }}</h3>{% ref refs.h1 %}
+      """
+
+      module = translated_header(c, code)
+      block = insert_block_row!(c, %{module: module, type: :module, refs: Enum.map(module.refs, &ref_row/1)})
+      block |> Ecto.Changeset.change(description: "You & me") |> Repo.update!()
+      view = open(c)
+      assert has_element?(view, ".block-liquex-preview h2", "Hello You & me")
+      assert has_element?(view, ".block-liquex-preview h3", "Hello Header Text")
+      set(view, block.uid, @refs ++ ["0", "data", "data", "text"], "New heading")
+      assert has_element?(view, ".block-liquex-preview h3", "Hello New heading")
+    end
+
+    test "multi module children read their own loop position", c do
+      group = Fixtures.module!(c.current_user, "Group", "{{ content }}", multi: true)
+      code = "<h3>{{ t.position | interpolate: index: forloop.index, count: forloop.count }}</h3>"
+
+      module =
+        Fixtures.module!(c.current_user, "Member", code, parent_id: group.id)
+        |> Ecto.Changeset.change(translations: %{"position" => %{"en" => "%{index} of %{count}"}})
+        |> Repo.update!()
+
+      parent = insert_block_row!(c, %{module: group, type: :module})
+      first = insert_block_row!(c, %{module: module, type: :module_entry, parent: parent})
+      insert_block_row!(c, %{module: module, type: :module_entry, parent: parent, sequence: 1})
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+      assert has_element?(view, heading, "1 of 2")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "2 of 2")
+    end
+
+    defp translated_header(c, code) do
+      translations = %{"email" => %{"en" => "Email"}, "greeting" => %{"en" => "Hello %{name}"}}
+      c.current_user |> header_module() |> Ecto.Changeset.change(code: code, translations: translations) |> Repo.update!()
+    end
+  end
+
   describe "a var or a ref changed in the editor" do
     test "a picture block's caption var and an uploaded image", c do
       module = picture_module(c.current_user)
