@@ -975,16 +975,10 @@ defmodule Brando.Content.Blocks do
   end
 
   @doc """
-  Render and update all entries with a block showing `video_id`
-  (`list_block_ids_using_video/1`)
+  Refresh entries showing a video directly, in a gallery or through an
+  entry with a video field, including cached datasource selections.
   """
-  def render_entries_with_video_id(video_id) do
-    video_id
-    |> list_block_ids_using_video()
-    |> list_root_block_ids_by_source()
-    |> list_entry_ids_for_root_blocks_by_source()
-    |> enqueue_entry_map_for_render()
-  end
+  defdelegate render_entries_with_video_id(video_id), to: Brando.Videos.Rerender, as: :queue
 
   @doc """
   Update the href of identifier links in all refs that reference the given identifier.

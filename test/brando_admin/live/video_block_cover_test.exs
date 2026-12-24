@@ -63,10 +63,33 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
     |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
     assert cover_shown(view) =~ cover_file(ctx.image)
+
+    assert has_element?(
+             view,
+             ~s(#block-#{ctx.ref_uid}-video-upload .media-field-preview img[src*="#{cover_file(ctx.image)}"])
+           )
+
     assert cover_image_id(view) == to_string(ctx.image.id)
 
     save(view)
     assert saved_cover_image_id(ctx) == ctx.image.id
+  end
+
+  test "replacing the video keeps the block's own cover", ctx do
+    save_cover(ctx, ctx.image.id)
+    view = open_display(ctx)
+    shared = Factory.insert(:image, status: :processed, path: "images/new-cover.jpg")
+    video = Factory.insert(:video, type: :mux, thumbnail_id: shared.id, meta: %{"mux" => %{"playback_id" => "new"}})
+
+    view
+    |> with_target(cid_of(view, "#block-#{ctx.ref_uid}-video-upload"))
+    |> render_click("select_video", %{"id" => to_string(video.id)})
+
+    assert cover_shown(view) =~ cover_file(ctx.image)
+    save(view)
+    assert saved_cover_image_id(ctx) == ctx.image.id
+    assert Repo.get_by!(Ref, uid: ctx.ref_uid).video_id == video.id
+    assert Repo.reload!(video).thumbnail_id == shared.id
   end
 
   test "a saved cover shows when the entry opens, and can be removed", ctx do

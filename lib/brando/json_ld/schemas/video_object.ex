@@ -120,14 +120,12 @@ defmodule Brando.JSONLD.Schema.VideoObject do
     |> then(&("PT" <> &1))
   end
 
-  defp thumbnail_url(%Video{thumbnail: %Brando.Images.Image{} = image}) do
-    case Brando.JSONLD.Schema.ImageObject.build(image) do
-      %{url: url} when is_binary(url) -> url
-      _ -> nil
+  defp thumbnail_url(video) do
+    case Helpers.cover_image(video) do
+      nil -> video |> Helpers.thumbnail_url() |> absolute()
+      image -> Brando.JSONLD.Schema.ImageObject.build(image).url
     end
   end
-
-  defp thumbnail_url(video), do: video |> Helpers.thumbnail_url() |> absolute()
 
   defp content_url(%Video{type: :upload, file: %Brando.Files.File{}} = video), do: playback_url(video)
   defp content_url(%Video{type: :upload}), do: nil

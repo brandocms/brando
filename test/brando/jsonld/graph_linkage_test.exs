@@ -61,11 +61,21 @@ defmodule Brando.JSONLD.GraphLinkageTest do
         %Ref{
           active: true,
           video: video,
-          data: %VideoBlock{data: %VideoBlock.Data{title: Keyword.get(opts, :title)}}
+          data: %VideoBlock{data: %VideoBlock.Data{title: opts[:title], cover_image_id: opts[:cover_image_id]}}
         }
       ],
       children: Keyword.get(opts, :children, [])
     }
+  end
+
+  test "a block's own cover describes the video even when it has a shared thumbnail" do
+    image = Brando.Factory.insert(:image)
+    clip = video(7, thumbnail: %Brando.Images.Image{path: "shared.jpg", sizes: %{"xlarge" => "shared.jpg"}})
+    block = video_block(clip, cover_image_id: image.id)
+    entry = post(cover_video: nil, entry_blocks: [%{block: block}])
+
+    assert [node] = Brando.JSONLD.Videos.from_entry(Post, entry)
+    assert node.thumbnailUrl == "http://localhost/media/" <> image.sizes["xlarge"]
   end
 
   defp post(attrs \\ []) do

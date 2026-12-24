@@ -29,6 +29,7 @@ defmodule BrandoAdmin.Components.VideoPlayer do
             id={"video-player-#{@video.id}"}
             phx-hook="Brando.VideoPlayer"
             data-src={url}
+            poster={@video.type in [:bunny, :mux] && Brando.Videos.Helpers.thumbnail_url(@video)}
             controls
             autoplay
             playsinline

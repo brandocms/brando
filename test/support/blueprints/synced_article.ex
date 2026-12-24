@@ -81,6 +81,18 @@ defmodule Brando.SyncTest.Article do
       cast: true
   end
 
+  # A list can show a video without storing the article's identifier
+  # in a block (VideoRerenderTest).
+  datasources do
+    datasource :interviews do
+      type :list
+
+      list fn _, _, _ ->
+        Brando.SyncTest.list_articles(%{cache: true, preload: [clip: :thumbnail], filter: %{title: "Interview"}})
+      end
+    end
+  end
+
   listings do
     listing do
       query %{order: [{:asc, :id}]}

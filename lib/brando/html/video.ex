@@ -134,7 +134,7 @@ defmodule Brando.HTML.Video do
     render_video(assigns, video, opts,
       class: "video-bunny",
       src: src,
-      poster: Brando.Videos.Helpers.bunny_thumbnail_url(video),
+      poster: Brando.Videos.Helpers.thumbnail_url(video),
       aspect_ratio: "16/9",
       playback: playback_attributes(video, opts)
     )
@@ -147,8 +147,6 @@ defmodule Brando.HTML.Video do
   end
 
   def video(%{video: %Video{type: :mux, meta: meta, status: :ready} = video, opts: opts} = assigns) do
-    playback_id = get_in(meta, ["mux", "playback_id"])
-
     {_format, src} =
       Brando.Videos.Playback.source(video,
         quality: Keyword.get(opts, :quality),
@@ -159,7 +157,7 @@ defmodule Brando.HTML.Video do
     render_video(assigns, video, opts,
       class: "video-mux",
       src: src,
-      poster: "https://image.mux.com/#{playback_id}/thumbnail.jpg",
+      poster: Brando.Videos.Helpers.thumbnail_url(video),
       aspect_ratio: mux_meta_aspect_ratio(meta),
       playback: playback_attributes(video, opts)
     )
@@ -294,6 +292,11 @@ defmodule Brando.HTML.Video do
     progress = setting(opts, video, :progress, false)
     play_button = setting(opts, video, :play_button, false)
 
+    # Keep the Bunny or Mux poster on the wrapper for live preview,
+    # even after the player has replaced the video element.
+    poster = validate_poster(poster)
+    stream_poster = if match?(%Video{type: type} when type in [:bunny, :mux], video), do: poster
+
     assigns =
       assigns
       |> assign(:class, Keyword.get(provider, :class, "video-file"))
@@ -302,7 +305,8 @@ defmodule Brando.HTML.Video do
       |> assign(:autoplay, setting(opts, video, :autoplay, false))
       |> assign(:muted, setting(opts, video, :muted, false))
       |> assign(:controls, setting(opts, video, :controls, false))
-      |> assign(:poster, validate_poster(poster))
+      |> assign(:poster, poster)
+      |> assign(:stream_poster, stream_poster)
       |> assign(:width, width)
       |> assign(:height, height)
       |> assign(:preload, video |> setting_preload(opts) |> preload_value())
@@ -323,6 +327,7 @@ defmodule Brando.HTML.Video do
       data-progress={@progress}
       data-preload={@preload && @src}
       data-src={@src}
+      data-poster={@stream_poster}
       {@playback}
       data-autoplay={@autoplay}
       data-controls={@controls}
@@ -355,6 +360,7 @@ defmodule Brando.HTML.Video do
           alt=""
           tabindex="0"
           preload="metadata"
+          poster={@stream_poster}
           autoplay={@autoplay}
           muted={@autoplay || @muted}
           loop={@loop}

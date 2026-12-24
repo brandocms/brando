@@ -203,16 +203,13 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   # processed refresh whether the cover shown is still the video's, or one the
   # editor picked or removed.
   defp assign_video_cover(socket, video) do
-    cover = video && loaded_thumbnail(Map.get(video, :thumbnail))
+    cover = Brando.Videos.Helpers.cover_image(video)
 
     socket
     |> assign(:cover_image, cover)
     |> assign(:cover_image_id, cover_image_id(cover))
     |> assign(:cover_from_video?, true)
   end
-
-  defp loaded_thumbnail(%Ecto.Association.NotLoaded{}), do: nil
-  defp loaded_thumbnail(thumbnail), do: thumbnail
 
   defp watch_processing(socket), do: ProcessingWatch.watch(socket, __MODULE__, :video, [socket.assigns[:video]])
 
@@ -302,6 +299,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
                   id={"block-#{@uid}-video-modal-upload"}
                   type={:video}
                   asset={@video}
+                  cover_override={@cover_image}
                   kind="block_ref_video"
                   component_id={"#{@uid}-video"}
                   config_target={block_data[:config_target].value || "default"}
@@ -390,6 +388,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
             id={"block-#{@uid}-video-upload"}
             type={:video}
             asset={@video}
+            cover_override={@cover_image}
             kind="block_ref_video"
             component_id={"#{@uid}-video"}
             config_target={block_data[:config_target].value || "default"}

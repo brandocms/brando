@@ -191,6 +191,38 @@ defmodule Brando.Content.Usage do
   end
 
   @doc """
+  The owners of one video, keeping the galleries and the entries holding a
+  field separate for cache eviction and datasource lookups. Scans each
+  Blueprint field once, including gallery fields.
+  """
+  def video_owners(video_id) do
+    galleries = for {_, gallery} <- in_galleries(:video, [video_id]), do: gallery
+    gallery_ids = Enum.map(galleries, &elem(&1, 1))
+    fields = field_owners(:video, [video_id]) ++ field_owners(:gallery, gallery_ids)
+
+    entries =
+      for {kind, ids} <- [video: [video_id], gallery: gallery_ids],
+          ids != [],
+          {_, entry} <- in_blocks(kind, ids, []) ++ in_vars(kind, ids, []),
+          do: entry
+
+    %{galleries: galleries, fields: fields, entries: Enum.uniq(entries ++ fields)}
+  end
+
+  @doc """
+  Entries selecting an identifier through a datasource or a variable,
+  including table cells and page variables. A selection can be declared
+  on a different schema from the entries it selects.
+  """
+  def selecting_identifiers([]), do: []
+
+  def selecting_identifiers(ids) do
+    selections = by_ids(from(b in "content_block_identifiers"), :identifier, ids)
+    blocks = credit_blocks(selections ++ in_block_vars(:identifier, ids), [])
+    for {_, entry} <- blocks ++ in_vars(:identifier, ids, []), uniq: true, do: entry
+  end
+
+  @doc """
   Where an entry shows each of `ids`, with what the place keeps of its own:
 
     * `{id, {:ref, data}}` - a block's ref, with its block data as stored

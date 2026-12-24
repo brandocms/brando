@@ -441,11 +441,20 @@ template made, and the source in `data-src` already follows it. Other video
 types carry none of the three. Stored block HTML carries them once it is
 rendered again, as above or with `mix brando.entries.resave`.
 
-A Bunny video's poster and its thumbnail in the admin are the thumbnail Bunny
-names in `meta.bunny.thumbnail_url` (`thumbnail.jpg` until a custom thumbnail
-is set). A thumbnail changed in Bunny's dashboard after encoding sends no
-webhook: select the videos in the video library and choose **Fetch details**
-under the selection's actions to pick up its new name. (The header's
+#### Posters
+
+A thumbnail you choose in Brando for a Bunny or Mux video stays in use
+until you replace or remove it. The library, live preview, published pages
+and video metadata use that image. A cover chosen on a video block applies
+only to that block. Removing it reveals the video's shared thumbnail.
+An explicit `poster` URL in a template still overrides the default poster.
+
+Without a Brando thumbnail, a public Mux video shows its provider frame.
+Bunny names its frame in `meta.bunny.thumbnail_url` (`thumbnail.jpg` until
+a custom thumbnail is set). A thumbnail changed in Bunny's dashboard after
+encoding sends no webhook. Select the videos in the video library and choose
+**Fetch details** under the selection's actions to pick up its new name.
+(The header's
 **Fetch thumbnails and titles** button looks up only videos that lack
 something, which a ready Bunny video does not.) To do that for every ready
 Bunny video at once, in every environment with tenancy, run on the server:
@@ -458,12 +467,17 @@ It asks Bunny once for each video, writes only the ones that changed, and
 prints how many it refreshed, how many were unchanged and which failed. Run it
 again for those.
 
-An entry shows the new name once it renders again: a changed video renders
-the entries showing it, but an entry rendered before Brando used the stored
-name keeps `thumbnail.jpg` in its stored HTML while its video's record was
-already right. `mix brando.entries.resave` (on a server,
-`bin/my_app rpc "Brando.Content.Resave.run()"`) renders every entry again;
-the 0.55 upgrade runs it in [Repair derived data](migrating_from_053.md#4-repair-derived-data).
+Changing a video refreshes stored HTML for entries that show it directly
+or in a gallery, and for pages that select an entry with that video in a
+field. For example, if a page selects a testimonial, Brando clears the cached
+testimonial queries before rendering the page again. When a custom datasource
+loads many videos, preload their thumbnails together (`preload: [clip: :thumbnail]`)
+to avoid looking up each cover separately.
+
+To rebuild previously stored HTML for every entry, run
+`mix brando.entries.resave` or, on a server,
+`bin/my_app rpc "Brando.Content.Resave.run()"`. The 0.55 upgrade includes
+this step in [Repair derived data](migrating_from_053.md#4-repair-derived-data).
 
 #### Playback URLs
 

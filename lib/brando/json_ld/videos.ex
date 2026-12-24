@@ -2,8 +2,8 @@ defmodule Brando.JSONLD.Videos do
   @moduledoc """
   Finds the videos an entry shows, for its JSON-LD `video` property.
 
-  Two places are read, both only as far as they are already loaded — nothing
-  here queries the database:
+  Only preloaded videos are included. A block's cover or a Bunny or Mux
+  thumbnail that was not preloaded is looked up by image id:
 
     * the blueprint's video fields (`asset :cover_video, :video`), when the
       video is preloaded;
@@ -77,8 +77,10 @@ defmodule Brando.JSONLD.Videos do
   defp ref_video(%Ref{active: false}), do: []
 
   # The block's title is a rich-text caption: the name is its text
-  defp ref_video(%Ref{video: %Video{} = video, data: %VideoBlock{data: %{title: title}}}),
-    do: [{video, [name: Brando.Captions.text(title)]}]
+  defp ref_video(%Ref{video: %Video{} = video, data: %VideoBlock{data: %{title: title} = data}}) do
+    cover = Brando.Videos.Helpers.live_cover(Map.get(data, :cover_image_id))
+    [{Map.put(video, :cover_image, cover), [name: Brando.Captions.text(title)]}]
+  end
 
   defp ref_video(%Ref{video: %Video{} = video}), do: [{video, []}]
   defp ref_video(_ref), do: []
