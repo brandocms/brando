@@ -47,6 +47,11 @@ The import is retry-safe: it preserves edited preset grants and records each
 legacy assignment it imports. Re-running does not resurrect memberships removed
 through the group editor. New capabilities require an explicit group edit.
 
+[Shared text editing](blueprint_forms.md#editing-text-together) uses the
+entry's read and update permissions in either mode. The editor must also
+have the editing tab and access to the individual form input. A binding
+opened before a permission change confers no right to keep writing.
+
 ## Preparing and moving configuration
 
 **Configuration → Utilities** exposes authorization tools only to active

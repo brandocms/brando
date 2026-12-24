@@ -123,6 +123,49 @@ Give `BrandoAdmin.Components.Form`:
 * slots: the optional `:instructions` and `:footer`. A `:header` slot is
   accepted and not shown.
 
+## Editing text together
+
+Two editors can type in the same field of a saved entry. Each sees the
+merged text as they work. In rich text a coloured caret shows where the
+other editor is working. Undo acts on your edits. Saving from either tab
+writes the merged changes that have reached the edit session.
+
+This feature is off by default. To try it, rebuild the application's
+backend assets with the matching Brando release, set the following option
+and restart the application. Have editors save and close their forms
+before switching it on or off.
+
+```elixir
+config :brando, :collaborative_text, true
+```
+
+Start on a single node with two accounts and check your own forms,
+including restricted accounts, rich text styles and recovery copies.
+Editors of the same entry need to reach the same node. To turn sharing
+off, remove the option or set it to `false`. No database migration is
+needed. The ordinary editor opens no text document or extra connection.
+
+* Brando shares plain and localized text inputs, textareas and Tiptap fields in the entry
+  form and in keyed subform rows. In blocks it shares text variables,
+  including table cells and child blocks, headings, body text, comments,
+  descriptions, anchors and text overrides on media references. CodeMirror
+  keeps field presence and the last value sent. Controls in custom forms,
+  transformer editors and rows without a stable key keep their usual sync.
+* The server checks access on every edit. Only the active editing tab can
+  write. Opening a revision as a working copy takes that form out of the
+  shared document until the editor returns to the saved entry.
+* Stored rich text that the shared editor cannot represent stays read-only.
+  Saving other fields preserves the original HTML. To edit that content,
+  open the form with sharing disabled.
+* The entry session seeds each field from the form on first use. It holds
+  one Yjs document in memory, scoped by tenant, entry and language. Browser
+  bindings receive only the field they open over the existing LiveView
+  connection. Block order and nesting stay in the ordered block store.
+  When the last editor leaves and the session's grace period expires, its
+  text history goes away. The saved columns hold ordinary strings and HTML.
+  Use a recovery copy for unsaved work after a disconnect. Offline edits
+  are not automatically rebased.
+
 ## The form
 
 ```elixir

@@ -27,6 +27,24 @@ Records, per entry size: mount payload + wall clock, single-edit in/out bytes
 (first block and last block), insert latency, save latency. Prints `BENCH_ROW`
 JSON per entry.
 
+### Shared text
+
+With the large fixtures and the same E2E server, run both settings in
+sequence. Use a private instance since this toggles an application setting.
+
+```sh
+cd e2e && source .envrc && cd playwright
+BRANDO_BENCH_TEXT=off pnpm playwright test --workers=1 --config bench/playwright.bench.config.js bench/edit-session.spec.js
+BRANDO_BENCH_TEXT=on pnpm playwright test --workers=1 --config bench/playwright.bench.config.js bench/edit-session.spec.js
+```
+
+Each `ES_BENCH` row has three opens in milliseconds and UTF-8 WebSocket
+payload bytes for a warmed-up keystroke on each side. The observer has
+the entry open and leaves the field unfocused. Blur has its own window.
+A large `draft_capture` frame there is a recovery copy. Session memory is
+the post-GC BEAM process size, with the encoded snapshot sizes reported
+separately. Neither number measures the native Yrs allocation.
+
 ## 3. Server-side memory
 
 LiveComponents are not separate processes — every Block/RenderVar component's
