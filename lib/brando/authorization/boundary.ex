@@ -497,47 +497,65 @@ defmodule Brando.Authorization.Boundary do
   # A sort can wrap a distinct query in a subquery or a named CTE. Follow
   # only the identifier's `from`, leaving other CTEs and source policies alone.
   defp identifier_prefix(query, prefix) do
-    {query, _source} = prefix_identifier_source(query, prefix)
+    {query, _source} = prefix_identifier_source(query, prefix, %{})
     query
   end
 
-  defp prefix_identifier_source(query, prefix) do
+  defp prefix_identifier_source(query, prefix, outer) do
     query = Ecto.Query.put_query_prefix(query, prefix)
-    query = put_in(query.from.prefix, nil)
 
-    case query.from.source do
-      %Ecto.SubQuery{query: inner} ->
-        {inner, source} = prefix_identifier_source(inner, prefix)
-        prefix_identifier_ctes(put_in(query.from.source.query, inner), source, prefix)
-
-      # Ecto resolves a CTE by name even when the source has no schema.
-      {name, _schema} when is_binary(name) ->
-        prefix_identifier_ctes(query, name, prefix)
-
-      _ ->
-        {query, nil}
+    if query.with_ctes do
+      prefix_identifier_ctes(query, prefix, outer)
+    else
+      prefix_identifier_from(query, prefix, outer)
     end
   end
 
-  # A CTE can read an earlier sibling or an enclosing query's CTE. Walk
-  # definitions backwards once, returning any unresolved name to the caller.
-  defp prefix_identifier_ctes(%{with_ctes: %{queries: queries}} = query, source, prefix) do
+  defp prefix_identifier_from(query, prefix, ctes) do
+    case query.from.source do
+      %Ecto.SubQuery{query: inner} ->
+        {inner, source} = prefix_identifier_source(inner, prefix, ctes)
+        query = put_in(query.from.prefix, nil)
+        {put_in(query.from.source.query, inner), source}
+
+      {name, _schema} when is_map_key(ctes, name) ->
+        if ctes[name] == :cte and is_nil(query.from.prefix) do
+          {query, name}
+        else
+          # Ecto ignores the query prefix for a CTE name even inside its own
+          # nonrecursive definition, where PostgreSQL still sees the table.
+          {put_in(query.from.prefix, prefix), nil}
+        end
+
+      _ ->
+        {put_in(query.from.prefix, nil), nil}
+    end
+  end
+
+  # A CTE can read an earlier sibling or an enclosing query's CTE. Remember
+  # the names visible to each definition, then follow only the identifier's path.
+  defp prefix_identifier_ctes(%{with_ctes: with_ctes} = query, prefix, outer) do
+    {definitions, visible} =
+      Enum.reduce(with_ctes.queries, {[], outer}, fn {name, _, _} = cte, {acc, visible} ->
+        next = Map.put(visible, name, :cte)
+        scope = if with_ctes.recursive, do: next, else: Map.put_new(visible, name, :table)
+        {[{cte, scope} | acc], next}
+      end)
+
+    {query, source} = prefix_identifier_from(query, prefix, visible)
+
     {queries, source} =
-      queries
-      |> Enum.reverse()
-      |> Enum.reduce({[], source}, fn
-        {name, opts, %Ecto.Query{} = cte}, {acc, name} ->
-          {cte, next} = prefix_identifier_source(cte, prefix)
+      Enum.reduce(definitions, {[], source}, fn
+        {{name, opts, %Ecto.Query{} = cte}, scope}, {acc, name} ->
+          {cte, next} = prefix_identifier_source(cte, prefix, scope)
           {[{name, opts, cte} | acc], next}
 
-        other, {acc, next} ->
+        {other, _scope}, {acc, next} ->
           {[other | acc], next}
       end)
 
     {put_in(query.with_ctes.queries, queries), source}
   end
-
-  defp prefix_identifier_ctes(query, source, _prefix), do: {query, source}
 
   defp readable_identifiers(snapshot, schemas) do
     import Ecto.Query, only: [dynamic: 2, from: 2, subquery: 1]

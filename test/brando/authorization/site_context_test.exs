@@ -196,6 +196,29 @@ defmodule Brando.Authorization.SiteContextTest do
       end)
     end
 
+    test "a CTE named after the identifier table reads the table in the authorized environment", c do
+      import Ecto.Query, only: [from: 1, from: 2, with_cte: 3]
+
+      for prefix <- [nil, c.live.prefix, c.staging.prefix] do
+        order = fn query ->
+          distinct = from(i in query, prefix: ^prefix, distinct: i.entry_id, select_merge: %{url: "/ranked"})
+          ranked = from(i in {"content_identifiers", Identifier})
+
+          from(i in {"ranked", Identifier}, order_by: i.title)
+          |> with_cte("content_identifiers", as: ^distinct)
+          |> with_cte("ranked", as: ^ranked)
+        end
+
+        with_context(c.live, c.staging.prefix, fn ->
+          opts = %{order: order}
+          assert {:ok, [%{title: "Alpha live", url: "/ranked"} = live]} = Content.list_identifiers(Page, opts)
+          assert live.__meta__.prefix == c.live.prefix
+          assert {:ok, [^live]} = Content.list_identifiers([Page], opts)
+          assert {:ok, [^live]} = Content.list_identifiers(opts)
+        end)
+      end
+    end
+
     test "direct and chained CTEs keep the identifier and its source policy in the authorized environment", c do
       import Ecto.Query, only: [from: 1, from: 2, with_cte: 3]
 
