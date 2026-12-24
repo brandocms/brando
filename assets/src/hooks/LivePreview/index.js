@@ -150,16 +150,17 @@ export default app => ({
     return block
   },
 
-  // Slots stay mounted beside the owner. Regions use the ref name,
-  // while each footnote has its own marker button in the owner's text.
+  // Slots stay mounted beside the owner. A pasted marker can share the
+  // footnote uid, but only the original text ref can open its drawer.
   slotControls(slot) {
     const owner = this.editorBlock(slot.parentElement.dataset.parent_uid)
     if (!owner) return
     const drawer = slot.querySelector(':scope > .block-slot-drawer')
     const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value
+    if (!name) return
     const button = slot.dataset.slotKind === 'footnote'
-      ? owner.querySelector(`.tiptap-footnote[data-footnote-uid="${CSS.escape(slot.dataset.blockSlot)}"]`)
-      : name && owner.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
+      ? owner.querySelector(`[data-footnote-ref="${CSS.escape(name)}"] .tiptap-footnote[data-footnote-uid="${CSS.escape(slot.dataset.blockSlot)}"]`)
+      : owner.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
     if (drawer && button && !button.matches(':disabled')) return { owner, drawer, button, name }
   },
 

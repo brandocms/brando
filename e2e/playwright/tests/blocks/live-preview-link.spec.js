@@ -323,7 +323,7 @@ test('a narrow preview leaves the field it opens visible above the toolbar', asy
   await expect(outline(frame)).toBeInViewport()
 })
 
-async function articleWithNotes(page) {
+async function articleWithNotes(page, moduleName = 'Article with notes') {
   const response = await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')
   expect(response.ok()).toBeTruthy()
   await page.goto('/admin/pages/create')
@@ -331,7 +331,7 @@ async function articleWithNotes(page) {
   await page.getByLabel('Tittel', { exact: true }).fill('Kilder')
   await page.locator('#page_uri').fill('kilder')
   await page.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
-  await page.getByRole('button', { name: 'Article with notes', exact: true }).click()
+  await page.getByRole('button', { name: moduleName, exact: true }).click()
   await syncLV(page)
   return page.locator('.block-slot-drawer.visible')
 }
@@ -339,6 +339,10 @@ async function articleWithNotes(page) {
 async function previewAfterClosing(page, drawer) {
   await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
   await expect(drawer).toHaveCount(0)
+  return previewNotes(page)
+}
+
+async function previewNotes(page) {
   await page.locator('.live-preview-toggle').click()
   await page.locator('.preview-choice').first().click()
   await waitForPreviewReady(page)
@@ -377,5 +381,45 @@ test('clicking a module endnote opens its closed footnote drawer', async ({ page
   await note.fill('En norsk kilde.')
   const frame = await previewAfterClosing(page, drawer)
   await frame.locator('[data-footnote-body]').getByText('En norsk kilde.').click()
+  await expect(note).toBeFocused()
+})
+
+test('a shared endnote opens from its owning text ref even when a copy comes first', async ({ page }) => {
+  const name = 'Shared endnotes'
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'Brando.Content.Module', creator_id: 1, fields: ['id'],
+      attributes: {
+        name: { en: name, no: name }, namespace: { en: '09 NOTES & REGIONS', no: '09 NOTES & REGIONS' },
+        help_text: { en: name }, class: 'shared-endnotes', type: 'liquid',
+        code: '{% ref refs.intro %}{% ref refs.body %}', multi: false, datasource: false, vars: [],
+        refs: ['intro', 'body'].map(ref => ({
+          name: ref, description: ref, uid: `notes-${ref}`,
+          data: { type: 'text', data: { text: `<p>${ref}</p>`, footnotes: true, footnote_module_set: 'Footnotes' } },
+        })),
+      },
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const drawer = await articleWithNotes(page, name)
+  const body = page.locator('[data-footnote-ref="body"]')
+  const intro = page.locator('[data-footnote-ref="intro"]')
+  await body.locator('.tiptap').click()
+  await page.getByRole('button', { name: 'Legg til fotnote', exact: true }).click()
+  const note = drawer.locator('.tiptap')
+  await expect(note).toBeFocused()
+  await note.fill('En delt kilde.')
+  await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
+  await expect(drawer).toHaveCount(0)
+
+  await body.locator('.tiptap').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('ControlOrMeta+c')
+  await intro.locator('.tiptap').click()
+  await page.keyboard.press('ControlOrMeta+v')
+  const uid = await body.locator('.tiptap-footnote').getAttribute('data-footnote-uid')
+  await expect(intro.locator('.tiptap-footnote')).toHaveAttribute('data-footnote-uid', uid)
+  const frame = await previewNotes(page)
+  await frame.locator('[data-footnote-body]').getByText('En delt kilde.').click()
   await expect(note).toBeFocused()
 })
