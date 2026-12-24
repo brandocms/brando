@@ -522,9 +522,10 @@ defmodule Brando.Authorization.Boundary do
         if ctes[name] == :cte and is_nil(query.from.prefix) do
           {query, name}
         else
-          # Ecto ignores the query prefix for a CTE name even inside its own
-          # nonrecursive definition, where PostgreSQL still sees the table.
-          {put_in(query.from.prefix, prefix), nil}
+          # Ecto ignores the query prefix for a CTE name. Qualify the
+          # physical table even in standalone mode, where an unqualified
+          # reference would select the CTE instead.
+          {put_in(query.from.prefix, prefix || "public"), nil}
         end
 
       _ ->

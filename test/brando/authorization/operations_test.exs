@@ -105,6 +105,30 @@ defmodule Brando.Authorization.OperationsTest do
     assert Catalog.get(:publish, Page)
   end
 
+  test "a standalone sort can join a CTE named after the physical identifier table", c do
+    import Ecto.Query, only: [from: 2, with_cte: 3]
+
+    {:ok, page} = Content.create_identifier(Page, c.page)
+
+    order = fn query ->
+      ranks = from(i in Content.Identifier, prefix: "public", select_merge: %{title: "Sort key"})
+
+      from(i in query,
+        prefix: "public",
+        join: r in {"content_identifiers", Content.Identifier},
+        on: r.id == i.id,
+        order_by: r.title,
+        select_merge: %{url: r.title}
+      )
+      |> with_cte("content_identifiers", as: ^ranks)
+    end
+
+    Boundary.with_scope(c.scope, fn ->
+      assert {:ok, [%{url: "Sort key"} = result]} = Content.list_identifiers(Page, %{order: order})
+      assert result.title == page.title
+    end)
+  end
+
   test "identifier searches honor source permissions before returning metadata", c do
     {:ok, page} = Content.create_identifier(Page, c.page)
     profile = Repo.insert!(%Content.Identifier{schema: Brando.Users.User, entry_id: c.user.id})
