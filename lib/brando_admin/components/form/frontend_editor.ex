@@ -25,6 +25,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   import Ecto.Changeset, only: [apply_changes: 1, get_assoc: 2]
 
   alias BrandoAdmin.Components.FilePicker
+  alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.EntrySkeleton
   alias BrandoAdmin.Components.Form.Fieldset
@@ -152,6 +153,14 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   def render(assigns) do
     ~H"""
     <div class="frontend-edit-form-wrapper">
+      <.live_component
+        module={Agents}
+        id={"#{@id}-agents"}
+        schema={@schema}
+        entry_id={@entry.id}
+        current_user={@current_user}
+        read_generation={@read_generation}
+      />
       <div
         id={"#{@id}-el"}
         class="brando-form frontend-edit-form"

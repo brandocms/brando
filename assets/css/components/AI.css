@@ -298,14 +298,23 @@
 }
 
 /* Recent agent activity and proposals awaiting review beside the editors. */
-.form-tabs .page-presences {
+.form-tabs .page-presences .entry-agents {
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.frontend-edit-form-wrapper .entry-agents {
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.form-tabs .page-presences,
+.frontend-edit-form-wrapper {
   .entry-agents:not([hidden]) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    margin-left: 6px;
   }
 
   .agent-avatar {

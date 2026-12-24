@@ -295,7 +295,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
   defp subscribe_entry_topics(schema, entry_id) do
     Enum.each(
-      ~w(dirty_fields active_field block_presence field_sync notes agents proposals),
+      ~w(dirty_fields active_field block_presence field_sync notes),
       &PubSub.subscribe(Brando.pubsub(), Topic.entry(&1, schema, entry_id))
     )
   end

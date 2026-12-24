@@ -1,32 +1,55 @@
 defmodule BrandoAdmin.Components.Form.Agents do
   @moduledoc """
   The part of the presence row that changes independently of the editors.
-  The form subscribes before this component reads the initial state. An
+  Subscribe on the resolved entry before reading either indicator. An
   agent leaving doesn't clear a proposal that still waits for review.
   """
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
   alias Brando.AgentPresence
+  alias Brando.Authorization.Boundary
   alias Brando.Content.Proposals.Pending
+  alias Brando.Tenant.Topic
+  alias Phoenix.PubSub
 
-  def update(%{refresh: AgentPresence}, socket), do: {:ok, agents(socket)}
-  def update(%{refresh: Pending}, socket), do: {:ok, proposals(socket)}
+  def update(%{refresh: source}, socket), do: {:ok, refresh(socket, source)}
 
   def update(assigns, socket) do
-    reload? = socket.assigns[:entry_id] != assigns.entry_id or socket.assigns[:read_generation] != assigns.read_generation
+    entry_changed? = socket.assigns[:entry_id] != assigns.entry_id or socket.assigns[:schema] != assigns.schema
+    reload? = entry_changed? or socket.assigns[:read_generation] != assigns.read_generation
+
+    if entry_changed? and connected?(socket), do: subscribe(socket.assigns, assigns)
+
     socket = assign(socket, assigns)
-    {:ok, if(reload?, do: socket |> agents() |> proposals(), else: socket)}
+    {:ok, if(reload?, do: refresh(socket, :all), else: socket)}
   end
 
-  defp agents(socket) do
-    %{schema: schema, entry_id: id} = socket.assigns
-    assign(socket, :agents, AgentPresence.list(schema, id))
+  # A form query can resolve a route key other than the record's id.
+  defp subscribe(previous, current) do
+    for event <- ~w(agents proposals) do
+      if previous[:entry_id] do
+        PubSub.unsubscribe(Brando.pubsub(), Topic.entry(event, previous.schema, previous.entry_id))
+      end
+
+      PubSub.subscribe(Brando.pubsub(), Topic.entry(event, current.schema, current.entry_id))
+    end
   end
 
-  defp proposals(socket) do
+  # Permission to edit can outlast permission to read. Check the record
+  # again on each notification and expiry, even before a form redraw.
+  defp refresh(socket, source) do
     %{schema: schema, entry_id: id, current_user: user} = socket.assigns
-    pending = Pending.list(schema, id, user)
+
+    if Boundary.admin_record(:read, schema, id) == :ok do
+      socket = if source == Pending, do: socket, else: assign(socket, :agents, AgentPresence.list(schema, id))
+      if source == AgentPresence, do: socket, else: put_proposals(socket, Pending.list(schema, id, user))
+    else
+      socket |> assign(:agents, []) |> put_proposals([])
+    end
+  end
+
+  defp put_proposals(socket, pending) do
     if timer = socket.assigns[:timer], do: Process.cancel_timer(timer)
 
     timer =

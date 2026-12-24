@@ -571,7 +571,12 @@ defmodule Brando.Content.Proposals.Tools do
 
   defp run("translation_work", args, %{actor: actor}) do
     result = TranslationWork.run(args, actor)
-    on_entry(result, {schema!(result.content_type), result.id})
+    schema = schema!(result.content_type)
+
+    case result do
+      %{source: %{id: source_id}} -> {result, [{schema, result.id}, {schema, source_id}]}
+      _ -> on_entry(result, {schema, result.id})
+    end
   end
 
   defp run("list_modules", args, %{actor: actor}) do
@@ -798,7 +803,7 @@ defmodule Brando.Content.Proposals.Tools do
              client: context.client
            ) do
       result = if auto?, do: auto_apply(proposal, context), else: review(proposal)
-      {result, Map.keys(proposal.fingerprints)}
+      {result, prepared_entries(proposal)}
     else
       {:error, message} -> Error.fail!(message)
     end
@@ -889,6 +894,17 @@ defmodule Brando.Content.Proposals.Tools do
       {:error, reason} ->
         Error.fail!(preview_error(reason, proposal, target))
     end
+  end
+
+  # Creating a translation reads its source without holding a fingerprint.
+  # A rejected operation may never have reached or been allowed to read it.
+  defp prepared_entries(proposal) do
+    sources =
+      for {%Proposals.CreateTranslation{source: source}, index} <- Enum.with_index(proposal.operations),
+          not Enum.any?(proposal.problems, &(&1[:operation] == index)),
+          do: source
+
+    Enum.uniq(Map.keys(proposal.fingerprints) ++ sources)
   end
 
   # A preview may be of an entry that exists only in the proposal.

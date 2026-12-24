@@ -8,11 +8,12 @@ defmodule BrandoAdmin.AgentPresenceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.AgentPresence
-  alias Brando.Authorization.{Groups, Migration, Scope}
+  alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{Pending, Record, SetFields}
   alias Brando.MCP
   alias Brando.Pages.Page
+  alias Brando.SyncTest.Article
   alias Brando.Tenant.Topic
 
   setup %{current_user: user} do
@@ -166,7 +167,26 @@ defmodule BrandoAdmin.AgentPresenceTest do
     assert timers([AgentPresence.topic(Page, c.page.id)]) == []
   end
 
-  test "an unavailable tracker cannot fail the call", c do
+  defmodule PrivatePresence do
+    @moduledoc false
+    use Phoenix.Presence, otp_app: :brando, pubsub_server: BrandoIntegration.PubSub
+  end
+
+  test "losing a tracker shard also takes down its linked agent process", c do
+    start_supervised!(PrivatePresence)
+
+    worker =
+      start_supervised!(%{id: AgentPresence, start: {GenServer, :start_link, [AgentPresence, %{}]}, restart: :temporary})
+
+    monitor = Process.monitor(worker)
+    topic = AgentPresence.topic(Page, c.page.id)
+    {:ok, _} = PrivatePresence.track(worker, topic, "tool", %{})
+    shard = Phoenix.Tracker.Shard.name_for_number(PrivatePresence, 0)
+    Process.exit(Process.whereis(shard), :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}
+  end
+
+  test "a call survives a missing agent process and the next call restores the avatar", c do
     pid = Process.whereis(AgentPresence)
     Process.unregister(AgentPresence)
 
@@ -174,6 +194,185 @@ defmodule BrandoAdmin.AgentPresenceTest do
       assert invoke(c, "entry_outline", target(c.page))["id"] == c.page.id
     after
       Process.register(pid, AgentPresence)
+    end
+
+    assert AgentPresence.list(Page, c.page.id) == []
+    invoke(c, "entry_outline", target(c.page))
+    assert timer(c.page)
+    assert [_] = AgentPresence.list(Page, c.page.id)
+  end
+
+  defp article(c) do
+    attrs = %{title: "Tittel", slug: "source-#{c.page.id}", language: "no", status: "published"}
+    {:ok, source} = Brando.SyncTest.create_article(attrs, c.current_user)
+    source
+  end
+
+  defp article_target(article), do: %{"content_type" => inspect(Article), "id" => article.id}
+
+  test "reading a translation's work also shows activity on its source", c do
+    source = article(c)
+    {:ok, translation} = Brando.Translations.create_target(Article, source.id, :en, c.current_user)
+    topics = for entry <- [source, translation], do: AgentPresence.topic(Article, entry.id)
+    on_exit(fn -> expire_topics(topics) end)
+
+    bad = Map.put(article_target(translation), "language", "no")
+    assert %{"result" => %{"isError" => true}} = call_tool(c.tenant, c.token, "translation_work", bad)
+    assert timers(topics) == []
+    result = invoke(c, "translation_work", article_target(translation))
+    assert result["source"]["id"] == source.id
+    assert length(timers(topics)) == 2
+    assert [_] = AgentPresence.list(Article, source.id)
+    assert [_] = AgentPresence.list(Article, translation.id)
+  end
+
+  defp translation_proposal(source) do
+    op = %{"op" => "create_translation", "source" => article_target(source), "language" => "en", "ref" => "english"}
+    %{"summary" => "Translate", "operations" => [op]}
+  end
+
+  test "a translation proposal cannot announce a source the tool may not read", c do
+    source = article(c)
+    topic = AgentPresence.topic(Article, source.id)
+    on_exit(fn -> expire_topics([topic]) end)
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Migration.run()
+    {user, _} = group_member!(Scope.standalone(c.current_user), ~w(brando.admin.access brando.mcp.connect))
+    token = connect_directly(enable_two_factor(user), c.tenant)["access_token"]
+    result = invoke(%{c | token: token}, "prepare_proposal", translation_proposal(source))
+    refute result["applicable"]
+    assert timers([topic]) == []
+  end
+
+  test "creating a translation reads its source without proposing a change to it", c do
+    source = article(c)
+    topic = AgentPresence.topic(Article, source.id)
+    on_exit(fn -> expire_topics([topic]) end)
+    result = invoke(c, "prepare_proposal", translation_proposal(source))
+    assert result["applicable"]
+    assert {:ok, record} = Proposals.get(result["proposal_id"], c.current_user)
+    assert record.fingerprints == %{}
+    assert Pending.list(Article, source.id, c.current_user) == []
+    assert [_] = timers([topic])
+    assert [_] = AgentPresence.list(Article, source.id)
+  end
+
+  defp website(conn, page) do
+    key = Brando.FrontendEdit.Fields.key(Page, page.id, :title)
+    {view, _html} = live_form(conn, "/admin/frontend-edit?field=#{key}")
+    view
+  end
+
+  test "website editors see live activity, private marks and owner links beside human presence", c do
+    put_test_env(Brando.FrontendEdit, enabled: true)
+    owner = website(c.conn, c.page)
+    colleague = website(c.other_conn, c.page)
+    await_selector(owner, "[data-testid=frontend-edit-presence]")
+    id = prepare(c, [c.page])
+    for view <- [owner, colleague], do: await_selector(view, ".agent-avatar")
+    await_selector(owner, "a.pending-proposal[href='#{path(id)}']")
+    await_selector(colleague, "span.pending-proposal")
+    refute render(colleague) =~ id
+
+    expire(timer(c.page))
+
+    for view <- [owner, colleague] do
+      await(fn -> not has_element?(view, ".agent-avatar") end)
+      assert has_element?(view, ".pending-proposal")
+      assert has_element?(view, "[data-testid=frontend-edit-presence]")
+    end
+
+    :ok = Proposals.cancel(id, c.current_user)
+    for view <- [owner, colleague], do: await(fn -> not has_element?(view, ".pending-proposal") end)
+  end
+
+  test "a noncanonical route subscribes once to the resolved entry's activity and proposals", c do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/00#{c.page.id}")
+    id = prepare(c, [c.page])
+    await_selector(view, ".agent-avatar")
+    await(fn -> links(view) == [path(id)] end)
+    expire(timer(c.page))
+    await(fn -> count(view, ".agent-avatar") == 0 end)
+    :ok = Proposals.cancel(id, c.current_user)
+    await(fn -> links(view) == [] end)
+
+    subscriptions = Registry.keys(Brando.pubsub(), view.pid)
+
+    for event <- ~w(agents proposals) do
+      assert Enum.count(subscriptions, &(&1 == Topic.entry(event, Page, c.page.id))) == 1
+      refute Topic.entry(event, Page, "00#{c.page.id}") in subscriptions
+    end
+  end
+
+  test "save and continue starts activity on the newly saved page", c do
+    {view, _} = live_form(c.conn, "/admin/pages/create")
+    refute has_element?(view, ".entry-agents")
+    params = %{"page" => %{"title" => "New page", "uri" => "new-page-#{c.page.id}"}}
+    view |> form("#page_form_form", params) |> render_change()
+    view |> element("#save-dropdown button", "Save and continue editing") |> render_click()
+    assert_push_event(view, "b:submit", %{})
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{})
+    view |> element("#page_form_form") |> render_submit()
+    "/admin/pages/update/" <> id = assert_patch(view)
+    page = Repo.get!(Page, id)
+    on_exit(fn -> expire_topics([AgentPresence.topic(Page, page.id)]) end)
+    proposal = prepare(c, [page])
+    await_selector(view, ".agent-avatar")
+    await(fn -> links(view) == [path(proposal)] end)
+  end
+
+  test "losing read alone clears both indicators until read is restored", c do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Migration.run()
+    editor = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
+    scope = Scope.standalone(c.current_user)
+    join_group!(scope, editor, ~w(brando.admin.access brando.pages.update brando.assistant.use))
+    read = join_group!(scope, editor, ["brando.pages.read"])
+    conn = log_in_user(admin_conn(), editor)
+    id = propose(c.page, editor)
+    invoke(c, "entry_outline", target(c.page))
+    assert timer(c.page)
+    put_test_env(Brando.FrontendEdit, enabled: true)
+    view = open(conn, c.page)
+    sidebar = website(conn, c.page)
+    assert links(view) == [path(id)]
+    for editor_view <- [view, sidebar], do: assert(has_element?(editor_view, ".agent-avatar"))
+
+    assert {:ok, _} = Groups.remove_member(scope, read.id, editor.id)
+    for editor_view <- [view, sidebar], do: await_selector(editor_view, ".entry-agents[hidden]")
+    expire(timer(c.page))
+    assert timers([AgentPresence.topic(Page, c.page.id)]) == []
+    prepare(c, [c.page])
+    assert timer(c.page)
+
+    for editor_view <- [view, sidebar], source <- [AgentPresence, Pending] do
+      send(editor_view.pid, {source, :changed})
+      assert has_element?(editor_view, ".entry-agents[hidden]")
+      refute has_element?(editor_view, ".agent-avatar, .pending-proposal")
+    end
+
+    # The form itself may redirect on a fresh mount without read access.
+    # Check the component's first render in the same scope independently.
+    Boundary.with_scope(Scope.standalone(editor), fn ->
+      html =
+        render_component(BrandoAdmin.Components.Form.Agents,
+          id: "page_form-agents",
+          schema: Page,
+          entry_id: c.page.id,
+          current_user: editor,
+          read_generation: 0
+        )
+
+      assert Floki.find(Floki.parse_fragment!(html), ".entry-agents[hidden]") != []
+    end)
+
+    assert {:ok, _} = Groups.add_member(scope, read.id, editor.id)
+
+    for editor_view <- [view, sidebar] do
+      await_selector(editor_view, ".agent-avatar")
+      assert has_element?(editor_view, "a.pending-proposal[href='#{path(id)}']")
+      assert has_element?(editor_view, "span.pending-proposal")
     end
   end
 

@@ -40,8 +40,9 @@ defmodule Brando.AgentPresence do
     {old_timer, old_meta} = Map.get(state, key, {nil, nil})
     if old_timer, do: Process.cancel_timer(old_timer)
 
-    # A restarted shard may have lost this key. Tracking it again produces
-    # no diff when it is already there and the names haven't changed.
+    # A shard links to this process. Losing it can drop all our avatars
+    # and timers. Each new touch tracks its key again, with no diff when
+    # it is already there and the names haven't changed.
     with_tracker(fn ->
       case Brando.presence().track(self(), topic, id, meta) do
         {:error, {:already_tracked, _, _, _}} when old_meta != meta ->
