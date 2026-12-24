@@ -4,8 +4,12 @@ import { readFile } from 'node:fs/promises'
 
 // The library ships unbundled source for consumer Vite builds, without a root
 // ESM package declaration. Load that exact, dependency-free hook for Node tests.
-const source = await readFile(new URL('../../assets/src/hooks/Form/draftRecovery.js', import.meta.url), 'utf8')
-const { default: draftRecovery } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+async function loadHook(path) {
+  const source = await readFile(new URL(`../../assets/src/hooks/${path}`, import.meta.url), 'utf8')
+  return (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default
+}
+const draftRecovery = await loadHook('Form/draftRecovery.js')
+const publishInput = await loadHook('PublishInput/index.js')
 
 function editor(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 })
@@ -144,6 +148,49 @@ test('an ignored or failed capture retries, and a late acknowledgement cannot ac
   assert.equal(e.pending(), false)
   e.tick(60000)
   assert.equal(e.sent.length, 2)
+})
+
+test('releasing an unchanged hidden input after Save leaves the form clean', async t => {
+  const e = editor(t)
+  const input = { ...publishInput(), el: { value: '1', isConnected: true, dispatchEvent: e.input } }
+  e.input()
+  e.save()
+  input.beforeUpdate()
+  input.updated()
+  await Promise.resolve()
+  e.emit('reset', { clean: true })
+  assert.equal(e.pending(), false)
+
+  input.beforeUpdate()
+  input.el.value = '2'
+  input.updated()
+  await Promise.resolve()
+  assert.equal(e.pending(), true)
+})
+
+test('a held patch and the reply unlocking it publish only the final form', async () => {
+  const sent = []
+  let checked = false
+  const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
+  const input = { ...publishInput(), el }
+  const patch = value => {
+    input.beforeUpdate()
+    el.value = value
+    input.updated()
+  }
+
+  patch('1')
+  checked = true
+  await Promise.resolve()
+  assert.deepEqual(sent, [['1', true]])
+
+  // undoRefs briefly restores the older form before the reply puts it back.
+  checked = false
+  patch('')
+  checked = true
+  patch('1')
+  await Promise.resolve()
+  assert.deepEqual(sent, [['1', true]])
 })
 
 test('successful Save cancels outstanding capture work and ignores its late reply', t => {

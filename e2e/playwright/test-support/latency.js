@@ -40,3 +40,29 @@ export async function serverLatency(page) {
     },
   }
 }
+
+// Holds the server's frames from `hold()` until `release()`, in order, and
+// resolves `sent(predicate)` with the next frame to the server it matches.
+export const replies = async page => {
+  const sockets = []
+  const waiting = []
+  let holding = false
+  await page.routeWebSocket('**/live/websocket*', socket => {
+    const entry = { socket, held: [] }
+    sockets.push(entry)
+    const server = socket.connectToServer()
+    server.onMessage(message => (holding ? entry.held.push(message) : socket.send(message)))
+    socket.onMessage(message => {
+      server.send(message)
+      for (const wait of waiting.splice(0)) wait.predicate(String(message)) ? wait.resolve() : waiting.push(wait)
+    })
+  })
+  return {
+    hold: () => { holding = true },
+    release: () => {
+      holding = false
+      for (const entry of sockets) entry.held.splice(0).forEach(message => entry.socket.send(message))
+    },
+    sent: predicate => new Promise(resolve => waiting.push({ predicate, resolve })),
+  }
+}
