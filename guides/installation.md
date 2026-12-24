@@ -452,7 +452,9 @@ catch-all routes and for a separate visitor form. If it cannot verify the
 setup, it shows a warning and only offers to remove an existing lock. Put
 the plug directly in a Phoenix pipeline, keep the visitor GET and POST at
 the same path outside that pipeline, and name the GET so that
-`lockdown_path(conn, :index)` reaches it. Recompile the router after upgrading.
+`lockdown_path(conn, :index)` reaches it. Both routes must cover every host
+serving the public pages. A function that conditionally calls the plug
+cannot be verified. Recompile the router after upgrading.
 Check any additional public routes separately.
 
 Visitors who enter the password can browse that site for the rest of the

@@ -23,6 +23,73 @@ defmodule Brando.Sites.LockdownTest do
     end
   end
 
+  defmodule ConditionalPlug do
+    import Phoenix.ConnTest, only: []
+    use Phoenix.Router
+
+    @before_compile Brando.Router
+    get "/visitor", Brando.Test.VisitorController, :index, as: :lockdown
+    post "/visitor", Brando.Test.VisitorController, :unlock
+
+    def maybe_lock(conn, opts) do
+      if Brando.config(:lockdown), do: Brando.Plug.Lockdown.call(conn, opts), else: conn
+    end
+
+    scope "/" do
+      pipe_through :maybe_lock
+      get "/", BrandoIntegrationWeb.PageController, :index
+    end
+  end
+
+  defmodule RestrictedForm do
+    import Phoenix.ConnTest, only: []
+    use Phoenix.Router
+
+    @before_compile Brando.Router
+    scope "/", host: "first.test" do
+      get "/visitor", Brando.Test.VisitorController, :index, as: :lockdown
+      post "/visitor", Brando.Test.VisitorController, :unlock
+    end
+
+    scope "/" do
+      pipe_through Brando.Plug.Lockdown
+      get "/*path", BrandoIntegrationWeb.PageController, :show
+    end
+  end
+
+  defmodule RestrictedPost do
+    import Phoenix.ConnTest, only: []
+    use Phoenix.Router
+
+    @before_compile Brando.Router
+    get "/visitor", Brando.Test.VisitorController, :index, as: :lockdown
+
+    scope "/", host: "first.test" do
+      post "/visitor", Brando.Test.VisitorController, :unlock
+    end
+
+    scope "/", host: ["first.test", "second.test"] do
+      pipe_through Brando.Plug.Lockdown
+      get "/", BrandoIntegrationWeb.PageController, :index
+    end
+  end
+
+  defmodule SharedForm do
+    import Phoenix.ConnTest, only: []
+    use Phoenix.Router
+
+    @before_compile Brando.Router
+    scope "/", host: "www." do
+      get "/visitor", Brando.Test.VisitorController, :index, as: :lockdown
+      post "/visitor", Brando.Test.VisitorController, :unlock
+    end
+
+    scope "/", host: ["www.first.test", "www.second.test"] do
+      pipe_through Brando.Plug.Lockdown
+      get "/", BrandoIntegrationWeb.PageController, :index
+    end
+  end
+
   setup do
     put_test_env(:router_module, Brando.Test.LockdownRouter)
     put_test_env(:tenancy_mode, :none)
@@ -102,6 +169,48 @@ defmodule Brando.Sites.LockdownTest do
     put_test_env(:router_module, NoVisitorForm)
     assert {:error, :not_wired} = Lockdown.set_enabled(Scope.standalone(admin), true)
     refute Lockdown.id(nil)
+  end
+
+  test "a conditional router function cannot stand in for the lockdown pipeline", %{admin: admin} do
+    put_test_env(:router_module, ConditionalPlug)
+    assert {:error, :not_wired} = Lockdown.set_enabled(Scope.standalone(admin), true)
+  end
+
+  for router <- [RestrictedForm, RestrictedPost] do
+    test "the visitor form must cover every public host in #{inspect(router)}", %{admin: admin} do
+      put_test_env(:router_module, unquote(router))
+      assert {:error, :not_wired} = Lockdown.set_enabled(Scope.standalone(admin), true)
+    end
+  end
+
+  test "the visitor form can use a host prefix covering both public sites", %{admin: admin} do
+    put_test_env(:router_module, SharedForm)
+    assert :ok = Lockdown.set_enabled(Scope.standalone(admin), true)
+  end
+
+  test "a visitor's cookie works when lockdown precedes fetch_session", %{admin: admin} do
+    assert :ok = Lockdown.set_enabled(Scope.standalone(admin), true)
+    store = Plug.Session.init(store: :cookie, key: "_visitor", signing_salt: "test")
+
+    admitted =
+      :post
+      |> Plug.Test.conn("/visitor", %{"password" => "visitor"})
+      |> Map.put(:secret_key_base, Brando.endpoint().config(:secret_key_base))
+      |> Plug.Session.call(store)
+      |> Brando.Test.LockdownRouter.call([])
+
+    assert redirected_to(admitted) == "/"
+
+    page =
+      :get
+      |> Plug.Test.conn("/")
+      |> Plug.Test.recycle_cookies(admitted)
+      |> Map.put(:secret_key_base, admitted.secret_key_base)
+      |> Plug.Session.call(store)
+      |> Brando.Plug.Lockdown.call([])
+
+    refute page.halted
+    assert get_session(page, :lockdown_authorized) == Lockdown.id(nil)
   end
 
   test "the standalone configuration grant ends when the admin takes over", %{admin: admin} do

@@ -148,6 +148,8 @@ defmodule Brando.Plug.Lockdown do
   end
 
   defp allowed?(conn, site, grant) do
+    # A custom pipeline can run before the browser's :fetch_session.
+    conn = if conn.private[:plug_session_fetch], do: Plug.Conn.fetch_session(conn), else: conn
     session = conn.private[:plug_session] || %{}
 
     cond do

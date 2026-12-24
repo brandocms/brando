@@ -40,8 +40,20 @@ defmodule Brando.SSGTest do
     %{static_path: static_path, media_path: media_path, output_path: output_path}
   end
 
+  # Signing twice within a clock tick can produce the same token. Count
+  # calls in a private trace session instead of sleeping between requests.
+  defp count_signatures do
+    Code.ensure_loaded!(Context)
+    session = :trace.session_create(__MODULE__, self(), [])
+    on_exit(fn -> :trace.session_destroy(session) end)
+    signer = {Context, :sign, 3}
+    assert :trace.function(session, signer, true, [:call_count]) == 1
+    fn -> :trace.info(session, signer, :call_count) end
+  end
+
   test "builds declared URLs, release assets, and media through the callable API", context do
     test_pid = self()
+    signatures = count_signatures()
 
     fetcher = fn url, opts ->
       send(test_pid, {:fetched, URI.parse(url).path, opts[:headers]})
@@ -61,6 +73,7 @@ defmodule Brando.SSGTest do
 
     assert result.url_count == 4
     assert result.processed_urls == 4
+    assert signatures.() == {:call_count, result.processed_urls}
     assert result.failed_urls == []
     assert result.file_count == 6
     assert result.total_size > 0
@@ -453,6 +466,8 @@ defmodule Brando.SSGTest do
     end
 
     test "inside the site stores the answer at the listed path and sends the token only there", context do
+      signatures = count_signatures()
+
       base_url =
         start_site(fn
           "/about", _site -> redirect("/om-oss", 301)
@@ -461,6 +476,7 @@ defmodule Brando.SSGTest do
         end)
 
       assert {:ok, %{failed_urls: []}} = context.build.(base_url)
+      assert signatures.() == {:call_count, 3}
       assert File.read!(context.page) =~ "Om oss"
 
       header = Context.header()
