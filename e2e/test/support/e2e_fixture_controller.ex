@@ -2781,6 +2781,26 @@ defmodule E2EFixtureController do
     json(conn, %{images: images})
   end
 
+  def collaborative_text(conn, %{"action" => "on"}) do
+    Application.put_env(:brando, :collaborative_text, true)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "off"}) do
+    Application.delete_env(:brando, :collaborative_text)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "memory", "id" => id}) do
+    page = Brando.Repo.get!(Pages.Page, id)
+    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(page))
+    :erlang.garbage_collect(pid)
+    {:memory, bytes} = Process.info(pid, :memory)
+    state = :sys.get_state(pid)
+    snapshots = if state.text, do: Enum.sum(for {_, f} <- state.text.fields, do: byte_size(f.snapshot)), else: 0
+    json(conn, %{bytes: bytes, snapshots: snapshots})
+  end
+
   # Pages as synchronized translations, which have a trash (the SyncTest
   # article deletes for real). Application env outlives the sandbox, so a spec
   # that turns it on turns it off again after each test.

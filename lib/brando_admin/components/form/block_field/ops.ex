@@ -1618,6 +1618,48 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp fields_snapshot(changeset),
     do: changeset |> without_children() |> snapshot_params() |> drop_unedited(:top)
 
+  @doc """
+  Resolve a text input on the server's form to its field op and its stable
+  name. The index only looks up the current row. The name survives a save
+  giving new rows database ids and a move changing all their indices.
+  """
+  def text_field(changeset, raw) do
+    snapshot = fields_snapshot(changeset)
+    text_path(snapshot, raw, [], [])
+  end
+
+  defp text_path(%{"block" => block}, ["block" | rest], [], []) do
+    text_path(block, rest, ["block"], [])
+  end
+
+  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) do
+    with rows when is_list(rows) <- map[key],
+         {i, ""} when i >= 0 <- Integer.parse(index),
+         %{} = row <- Enum.at(rows, i),
+         false <- row["placement"] in [:hidden, "hidden"],
+         {_, field} <- List.keyfind(@rel_identities, key, 0),
+         name when name not in [nil, ""] <- row[to_string(field)],
+         1 <- Enum.count(rows, &(&1[to_string(field)] == name)) do
+      skeleton = Enum.map(rows, &identity_map(identity(&1, key)))
+      step = {:at, key, identity(row, key), skeleton}
+      text_path(row, rest, path ++ [step], stable ++ [{key, name}])
+    else
+      _ -> :error
+    end
+  end
+
+  defp text_path(%{"type" => type, "value" => value}, ["value"], path, stable)
+       when type in [:string, :text, "string", "text"] do
+    {:ok, stable ++ ["value"], :plain, value, path ++ ["value"]}
+  end
+
+  defp text_path(%{"data" => %{"type" => type, "data" => data} = ref}, ["data", "data", field], path, stable)
+       when type in [:header, "header"] and field in ["text", "id", "link"] do
+    {:ok, stable ++ [field], :plain, data[field], path ++ [{:map, "data", ref}, "data", field]}
+  end
+
+  defp text_path(_, _, _, _), do: :error
+
   defp without_children(%Changeset{changes: changes, data: data} = changeset) do
     changes =
       case Map.delete(changes, :children) do

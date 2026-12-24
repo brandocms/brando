@@ -1398,6 +1398,19 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, clear_block_focus(socket)}
   end
 
+  defp handle_hooks_block_sync_info({:edit_text, pid, message}, socket) do
+    if schema = socket.assigns[:schema] do
+      send_update(BrandoAdmin.Components.Form,
+        id: "#{schema.__naming__().singular}_form",
+        event: "edit_text",
+        pid: pid,
+        message: message
+      )
+    end
+
+    {:halt, socket}
+  end
+
   # The entry's edit session (`Brando.EditSession`) broadcast an op or a
   # rebase for one block field, or rejected one of ours. The field's
   # BlockField applies it to its replica.
@@ -1427,7 +1440,14 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_block_sync_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     case Process.delete({:brando_edit_session_monitor, ref}) do
       nil ->
-        {:cont, socket}
+        case Process.delete({BrandoAdmin.Components.Form.SharedText, :monitor, ref}) do
+          nil ->
+            {:cont, socket}
+
+          id ->
+            send_update(BrandoAdmin.Components.Form, id: id, event: "text_session_down")
+            {:halt, socket}
+        end
 
       component_id ->
         send_update(BrandoAdmin.Components.Form.BlockField, id: component_id, event: "edit_session_down")

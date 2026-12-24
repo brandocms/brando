@@ -18,6 +18,7 @@ export default (app) => ({
   mounted() {
     this.skipKeydown = this.el.hasAttribute('data-skip-keydown')
     this.$form = this.el.querySelector('form.main-form')
+    this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
     this.draftRecovery = draftRecovery(this)
@@ -188,7 +189,7 @@ export default (app) => ({
         // Lock the field wrapper — sticky: the form re-renders on every
         // validate and a plain classList.add would be wiped by the patch
         const fieldWrapper = fieldPresence.closest('.field-wrapper')
-        if (fieldWrapper) {
+        if (fieldWrapper && !(this.textEpoch && fieldWrapper.querySelector('textarea, input[type=text], input[type=email], input[type=url]'))) {
           this.js().addClass(fieldWrapper, 'field-locked')
         }
       }
@@ -209,7 +210,19 @@ export default (app) => ({
       })
   },
 
+  textSession(epoch = this.el.dataset.textSession) {
+    if (epoch === this.textEpoch) return
+    this.textEpoch = epoch
+    this.sharedText?.destroy()
+    this.sharedText = null
+    if (epoch) import('../../Presence/sharedText').then(({ sharedText }) => {
+      if (this.textEpoch === epoch && this.el.isConnected && !this.sharedText) this.sharedText = sharedText(this)
+    })
+  },
+
   updated() {
+    this.textSession()
+    this.sharedText?.updated()
     this.tabs.updated()
     this.draftRecovery?.updated()
     this.updateToolbarOffset()
@@ -219,6 +232,7 @@ export default (app) => ({
   },
 
   destroyed() {
+    this.textSession(null)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()
@@ -261,10 +275,12 @@ export default (app) => ({
   },
 
   disconnected() {
+    this.textSession(null)
     this.draftRecovery?.disconnected()
     this.trackOfflineEdits(true)
   },
   reconnected() {
+    this.textSession()
     this.draftRecovery?.reconnected()
     this.trackOfflineEdits(false)
   },

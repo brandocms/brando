@@ -59,6 +59,7 @@ defmodule Brando.EditSession do
   use Brando.Tracing.Decorator
 
   alias Brando.EditSession.Data
+  alias Brando.EditSession.Text
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.PubSub
@@ -166,6 +167,20 @@ defmodule Brando.EditSession do
           with {:ok, pid} <- ensure_started(ref), do: GenServer.call(pid, message)
       end
     end
+  end
+
+  @doc "Join the entry's text session, including forms that have no block fields."
+  def join_text(ref, opts) do
+    with {:ok, pid} <- ensure_started(ref) do
+      GenServer.call(pid, {:join_text, self(), opts})
+    end
+  end
+
+  @doc "One field operation, in the same mailbox as the block ops and save reads."
+  def text(pid, request) do
+    GenServer.call(pid, {:text, self(), request})
+  catch
+    :exit, _ -> :error
   end
 
   defp ensure_started(%{key: key, topic: topic}) do
@@ -347,9 +362,19 @@ defmodule Brando.EditSession do
   def save_failed(_entry), do: :ok
 
   defp rebase_all(%schema{id: id} = entry, mode) do
-    with pid when is_pid(pid) <- whereis(ref_for(entry)),
-         true <- schema.has_trait(Brando.Trait.Blocks) do
-      rebase_fields(pid, schema, id, mode)
+    if pid = whereis(ref_for(entry)) do
+      if mode == :carry do
+        text(
+          pid,
+          {:reset,
+           fn
+             {:entry, key}, field -> field.rev == 0 and Map.get(entry, key) != field.initial
+             _, _ -> false
+           end}
+        )
+      end
+
+      if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
     end
 
     :ok
@@ -393,6 +418,7 @@ defmodule Brando.EditSession do
        topic: topic,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
+       text: nil,
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
        touched: %{},
@@ -411,6 +437,15 @@ defmodule Brando.EditSession do
   end
 
   @impl true
+  def handle_call({:join_text, pid, opts}, _from, session) do
+    session = track(session, pid, :shared_text, opts)
+    {:reply, {:ok, self(), session.data.epoch, Text.values(session.text)}, session}
+  end
+
+  def handle_call({:text, pid, request}, _from, session) do
+    text_request(session, pid, request)
+  end
+
   def handle_call({:join, pid, field, base, held, opts}, _from, session) do
     how = if detached?(session, field, pid) and opts[:rebase] == true, do: :wrote_working_copy, else: :join
     {reply, session} = do_join(track(session, pid, field, opts), pid, field, base, held, opts, how)
@@ -668,7 +703,11 @@ defmodule Brando.EditSession do
 
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
     broadcast_state(session, field, origin, reason, conflicts, rescues)
-    session
+
+    reset_text(session, fn
+      {:block, ^field, _, _}, _ -> true
+      _, _ -> false
+    end)
   end
 
   # The field's whole state, for every replica: after a rebase, or when a
@@ -865,6 +904,79 @@ defmodule Brando.EditSession do
       seq: Data.seq(session.data, field, pid),
       seeded?: seeded?
     }
+  end
+
+  defp text_request(session, _pid, :values) do
+    {:reply, Text.values(session.text), session}
+  end
+
+  defp text_request(session, _pid, {:reset, predicate}) do
+    {:reply, :ok, reset_text(session, predicate)}
+  end
+
+  defp text_request(session, pid, request) do
+    with %{read_only: false, fields: fields} <- session.clients[pid],
+         true <- MapSet.member?(fields, :shared_text) do
+      write_text(session, pid, request)
+    else
+      _ -> {:reply, :error, session}
+    end
+  end
+
+  defp write_text(session, _pid, {:bind, key, kind, value}) do
+    case Text.bind(session.text || Text.new(), key, kind, value) do
+      {:ok, field, text} ->
+        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value}
+        {:reply, {:ok, reply}, %{session | text: text}}
+
+      :error ->
+        {:reply, :error, session}
+    end
+  end
+
+  defp write_text(session, pid, {:update, key, name, encoded, path}) do
+    with true <- text_target?(session, pid, key),
+         {:ok, field, text} <- Text.update(session.text, key, name, encoded),
+         {:ok, session} <- put_text(session, key, path, field.value, pid) do
+      change = %{name: name, update: Base.encode64(field.delta), value: field.value}
+      tell_text(session, {:change, key, change, pid})
+      {:reply, :ok, %{session | text: text}}
+    else
+      _ -> {:reply, :error, session}
+    end
+  end
+
+  defp text_target?(_session, _pid, {:entry, _}), do: true
+
+  defp text_target?(session, pid, {:block, field, uid, _}) do
+    MapSet.member?(session.clients[pid].fields, field) and Ops.known?(Data.state(session.data, field), uid)
+  end
+
+  defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
+
+  defp put_text(session, {:block, field, uid, _}, path, value, pid) do
+    op = {:set_field, uid, path, value, Data.rev(session.data, field)}
+
+    with {:ok, data} <- Data.apply_op(session.data, field, op) do
+      # Every replica (including the sender) consumes the merged value.
+      broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, origin: :text})
+      touched = Map.update(session.touched, pid, MapSet.new([uid]), &MapSet.put(&1, uid))
+      {:ok, %{session | data: data, touched: touched}}
+    end
+  end
+
+  defp reset_text(%{text: nil} = session, _predicate), do: session
+
+  defp reset_text(session, predicate) do
+    {names, text} = Text.drop(session.text, predicate)
+    if names != [], do: tell_text(session, {:reset, names})
+    %{session | text: text}
+  end
+
+  defp tell_text(session, message) do
+    for {pid, client} <- session.clients, MapSet.member?(client.fields, :shared_text) do
+      send(pid, {:edit_text, self(), message})
+    end
   end
 
   defp read_only?(session, pid) do

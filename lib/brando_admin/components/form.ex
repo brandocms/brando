@@ -79,6 +79,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.RowEdits
   alias BrandoAdmin.Components.Form.SavedElsewhere
   alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TabNotice
   alias BrandoAdmin.Components.Form.Translation
   alias BrandoAdmin.Components.Form.TranslationFill
@@ -143,6 +144,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:unsent_clocks, %{})
      |> assign(:blocks_detached?, false)
      |> assign(:working_copy, nil)
+     |> assign(:text_session, nil)
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
@@ -323,6 +325,7 @@ defmodule BrandoAdmin.Components.Form do
         else: socket
 
     socket = if editing?, do: socket, else: cancel_review(socket)
+    socket = if changed?, do: join_text(socket), else: socket
     {:ok, tab_access_copies(socket, message, changed?)}
   end
 
@@ -391,6 +394,13 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok, socket}
   end
+
+  def update(%{event: "edit_text", pid: pid, message: message}, socket) do
+    {socket, changes} = SharedText.receive_message(socket, pid, message)
+    {:ok, apply_remote(socket, changes)}
+  end
+
+  def update(%{event: "text_session_down"}, socket), do: {:ok, join_text(socket)}
 
   # Field changes another editor shipped: the fields they changed. A change
   # to the field we are in waits until we leave it (see "Entry field sync").
@@ -966,6 +976,7 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
+    |> SharedText.detach()
     |> assign(:blocks_detached?, true)
     |> assign(:working_copy, Map.get(message, :revision))
     |> reset_locked_values()
@@ -992,6 +1003,7 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:working_copy, nil)
     |> assign_read_entry(updated_entry)
     |> assign_refreshed_form()
+    |> join_text()
     |> remount_block_fields()
     |> assign_entry_for_blocks()
     |> clear_blocks_root_changesets()
@@ -2786,6 +2798,7 @@ defmodule BrandoAdmin.Components.Form do
 
     params =
       params
+      |> SharedText.overlay(socket)
       |> LockedFields.lock(schema, blueprint, superuser?, locked_values(socket), entry)
       |> PendingRows.drop(schema, stale)
       |> owned_params(owned, current)
@@ -3552,10 +3565,15 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    socket
+    join_text(socket)
   end
 
   defp announce_join(socket), do: socket
+
+  defp join_text(socket) do
+    {socket, changes} = SharedText.join(socket)
+    apply_remote(socket, changes)
+  end
 
   # The fields this editor changed whose value the other editors don't
   # hold. A field typed back to what they hold has nothing to ship, and
@@ -3725,11 +3743,13 @@ defmodule BrandoAdmin.Components.Form do
   # and the other editors see them marked until they do.
   defp put_local_form(socket, form) do
     previous = socket.assigns.form.source
+    changed = changed_fields(socket, previous, form.source)
 
     socket =
       socket
+      |> SharedText.reset_fields(changed)
       |> put_form(form)
-      |> mark_local(changed_fields(socket, previous, form.source))
+      |> mark_local(changed)
       |> mark_relations(changed_relations(socket, previous, form.source))
       |> change_rows(previous, form.source)
 
@@ -4638,6 +4658,12 @@ defmodule BrandoAdmin.Components.Form do
   # The notice carries the new embedded rows the save wrote, by the keys
   # the other forms know them by (`RelationRows.written/2`).
   defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset}) do
+    if socket.assigns[:blocks_detached?] do
+      if pid = EditSession.whereis(EditSession.ref_for(entry)) do
+        EditSession.text(pid, {:reset, fn key, _ -> match?({:entry, _}, key) end})
+      end
+    end
+
     Phoenix.PubSub.broadcast(
       Brando.pubsub(),
       Brando.Tenant.Topic.entry("field_sync", socket.assigns.schema, id),
@@ -5645,6 +5671,7 @@ defmodule BrandoAdmin.Components.Form do
         ]}
         aria-busy={!@blocks_ready? && "true"}
         phx-hook="Brando.Form"
+        data-text-session={@text_session || nil}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
         data-draft-enabled={@draft_enabled? && "true"}
@@ -6626,6 +6653,8 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target),
       do: handle_event("validate", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)
+
+  def handle_event("shared_text", params, socket), do: {:reply, SharedText.event(socket, params), socket}
 
   def handle_event("validate", params, socket), do: validate(params, socket, false)
 
@@ -8268,6 +8297,7 @@ defmodule BrandoAdmin.Components.Form do
     # entry's edit session.
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
+    |> join_text()
     |> reload_all_blocks(:changed)
     |> refresh_translation(stale?)
     |> push_patch(to: update_url)
@@ -8292,6 +8322,7 @@ defmodule BrandoAdmin.Components.Form do
     # entry's edit session.
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
+    |> join_text()
     |> reload_all_blocks(:changed)
     |> refresh_translation(stale?)
   end
@@ -9197,6 +9228,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
+          |> SharedText.detach()
           |> assign(:blocks_detached?, true)
           |> assign(:working_copy, working_copy["revision"])
           |> put_revision_locked_values(revised),

@@ -46,6 +46,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   ##
   ## Block events
 
+  def handle_block_event("shared_text", params, socket),
+    do: {:halt, BrandoAdmin.Components.Form.SharedText.event(socket, params), socket}
+
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target),
       do: handle_block_event("validate_block", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)

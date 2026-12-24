@@ -73,7 +73,8 @@
     "sortablejs": "^1.15.7",
     "tippy.js": "^6.3.7",
     "tus-js-client": "^4.3.1",
-    "vanilla-picker": "^2.12.3"
+    "vanilla-picker": "^2.12.3",
+    "yjs": "^13.6.33"
   },
   "peerDependencies": {
     "svelte": "^5.57.2"
