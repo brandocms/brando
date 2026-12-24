@@ -106,4 +106,89 @@ defmodule Brando.EditSessionTextTest do
 
     assert Ops.overlay_text(params, edits) == put_in(params, ~w(block table_rows 1 vars 0 value), "merged")
   end
+
+  test "a join queued behind the grace timer joins the replacement process" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    EditSession.leave(pid, :shared_text)
+    %{stop_timer: {token, _}} = :sys.get_state(pid)
+    :sys.suspend(pid)
+
+    try do
+      send(pid, {:stop_if_idle, token})
+      join = Task.async(fn -> EditSession.join_text(ref, []) end)
+      Brando.EditSessionEditors.await(fn -> elem(Process.info(pid, :message_queue_len), 1) >= 2 end)
+      :sys.resume(pid)
+      assert {:ok, replacement, _, _} = Task.await(join)
+      refute replacement == pid
+    after
+      if Process.alive?(pid), do: :sys.resume(pid)
+    end
+  end
+
+  test "persisted wire ids select the corresponding variable and moved table cell" do
+    cell = %Brando.Content.Var{id: 33, key: "body", value: "old", type: :string}
+    row = %Brando.Content.TableRow{id: 11, sync_uid: "A", vars: [cell]}
+    block = %Brando.Content.Block{vars: [%{cell | id: 22}], table_rows: [row]}
+
+    params = %{
+      "vars" => %{"0" => %{"id" => "22", "value" => "old"}},
+      "table_rows" => %{
+        "0" => %{"id" => "12", "vars" => %{"0" => %{"id" => "34", "value" => "unrelated"}}},
+        "1" => %{"id" => "11", "vars" => %{"0" => %{"id" => "33", "value" => "old"}}}
+      }
+    }
+
+    edits = [
+      {[{"vars", "body"}, "value"], "new"},
+      {[{"table_rows", "A"}, {"vars", "body"}, "value"], "merged"}
+    ]
+
+    updated = Ops.overlay_text(params, edits, Ecto.Changeset.change(block))
+    assert get_in(updated, ~w(vars 0 value)) == "new"
+    assert get_in(updated, ~w(table_rows 1 vars 0 value)) == "merged"
+    assert get_in(updated, ~w(table_rows 0 vars 0 value)) == "unrelated"
+  end
+
+  defp block_session do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    base = Ops.from_entry_blocks([%{id: 1, block: %{id: 2, uid: "a"}}])
+    {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base, base})
+    {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+    key = {:block, :blocks, "a", ["description"]}
+    {:ok, field} = EditSession.text(pid, {:bind, key, :plain, "one"})
+    change = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "two ")
+    :ok = EditSession.text(pid, {:update, key, field.name, change, ~w(block description)})
+    {pid, base, key}
+  end
+
+  test "a toggle validation collected before the last text update keeps the accepted value" do
+    {pid, _, _} = block_session()
+    changes = [{~w(block description), "one"}, {~w(block active), false}]
+    EditSession.submit(pid, :blocks, {:set_fields, "a", changes, :validate}, 1)
+    {:ok, %{state: state}} = EditSession.fetch(pid, :blocks, purpose: :save)
+    block = elem(Ops.materialize_root(state, "a"), 1)["block"]
+    assert block["active"] == false
+    assert block["description"] == "two one"
+  end
+
+  test "a restored draft on the same uid replaces its text even when a stale form binds first" do
+    {pid, base, key} = block_session()
+    {:ok, restored} = Ops.apply_op(base, {:set_field, "a", ~w(block description), "draft", 0})
+    EditSession.submit(pid, :blocks, {:carry, restored, base}, 1)
+    {:ok, %{state: state}} = EditSession.fetch(pid, :blocks)
+    assert elem(Ops.materialize_root(state, "a"), 1)["block"]["description"] == "draft"
+    assert {:ok, %{value: "draft"}} = EditSession.text(pid, {:bind, key, :plain, "stale"})
+  end
+
+  test "a removed row drops its binding even if an edit arrived after collection" do
+    key = {:entry, {:items, "id-1", :label}}
+    {:ok, field, text} = Text.bind(Text.new(), key, :plain, "Before")
+    versions = Text.versions(text)
+    {:ok, _, text} = Text.update(text, key, field.name, edit(field, 0, "Late "))
+    {[name], saved} = Text.saved(text, %{items: [%{id: 2, label: "Other"}]}, {:save, versions})
+    assert name == field.name
+    assert Text.values(saved) == %{}
+    assert :error = Text.update(saved, key, field.name, edit(field, 0, "Again "))
+  end
 end

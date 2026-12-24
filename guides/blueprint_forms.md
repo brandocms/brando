@@ -128,7 +128,10 @@ Give `BrandoAdmin.Components.Form`:
 Two editors can type in the same field of a saved entry. Each sees the
 merged text as they work. In rich text a coloured caret shows where the
 other editor is working. Undo acts on your edits. Saving from either tab
-writes the merged changes that have reached the edit session.
+writes the merged text the session held when the form collected it.
+Edits that arrive during the write stay pending for the next save. If
+the server adjusts a value, such as a URI that was already taken, both
+editors see the stored value unless a newer edit arrived.
 
 This feature is off by default. To try it, rebuild the application's
 backend assets with the matching Brando release, set the following option
@@ -163,8 +166,9 @@ needed. The ordinary editor opens no text document or extra connection.
   connection. Block order and nesting stay in the ordered block store.
   When the last editor leaves and the session's grace period expires, its
   text history goes away. The saved columns hold ordinary strings and HTML.
-  Use a recovery copy for unsaved work after a disconnect. Offline edits
-  are not automatically rebased.
+  When an editor reconnects with offline changes, Brando keeps the
+  submitted form in a recovery copy before applying shared text. Check
+  that copy for unsent edits. Brando does not rebase them automatically.
 
 ## The form
 

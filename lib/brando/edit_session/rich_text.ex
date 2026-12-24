@@ -40,7 +40,7 @@ defmodule Brando.EditSession.RichText do
   def seed(fragment, html) do
     if Brando.RichText.safe_html?(html) do
       nodes = if html == "", do: [{"p", [], []}], else: Tree.parse_fragment(html)
-      children = children(nodes, %{})
+      children = block_children(nodes)
       for child <- children, do: :ok = XmlFragment.push(fragment, child)
       # Refuse an unsupported structure before a ProseMirror binding can
       # repair it by removing nodes from the shared document.
@@ -53,6 +53,12 @@ defmodule Brando.EditSession.RichText do
     end
   rescue
     _ -> :error
+  end
+
+  defp block_children(nodes) do
+    nodes
+    |> Enum.reject(&(is_binary(&1) and Regex.match?(~r/^[ \t\n\r\f]*$/, &1)))
+    |> children(%{})
   end
 
   defp children(nodes, marks) do
@@ -76,7 +82,11 @@ defmodule Brando.EditSession.RichText do
   defp parse({tag, attrs, content}, marks) when is_map_key(@blocks, tag) or tag in @headings do
     true = marks == %{}
     {type, attrs} = node_attrs(tag, attrs)
-    [Element.new(type, children(content, marks), attrs)]
+
+    children =
+      if tag in ~w(ul ol li blockquote), do: block_children(content), else: children(content, marks)
+
+    [Element.new(type, children, attrs)]
   end
 
   defp parse({tag, attrs, content}, marks) do
@@ -133,7 +143,13 @@ defmodule Brando.EditSession.RichText do
   defp render(children, parent) do
     nodes = Enum.to_list(children)
     true = valid_children?(parent, nodes)
-    Enum.flat_map(nodes, &node_html/1)
+
+    nodes
+    |> Enum.chunk_by(&is_struct(&1, XmlText))
+    |> Enum.flat_map(fn
+      [%XmlText{} | _] = texts -> texts |> Enum.flat_map(&runs/1) |> marked_html()
+      elements -> Enum.map(elements, &node_html/1)
+    end)
   end
 
   defp valid_children?(parent, nodes) when parent in ["paragraph", "heading"],
@@ -153,17 +169,38 @@ defmodule Brando.EditSession.RichText do
   defp node_html(%XmlElement{} = el) do
     tag = XmlElement.get_tag(el)
     children = render(XmlElement.children(el), tag)
-    [element(tag, attrs(XmlElement.get_attributes(el)), children)]
+    element(tag, attrs(XmlElement.get_attributes(el)), children)
   end
 
-  defp node_html(%XmlText{} = text) do
+  defp runs(%XmlText{} = text) do
     0 = map_size(XmlText.get_attributes(text))
 
     Enum.map(XmlText.to_delta(text), fn %{insert: value} = op when is_binary(value) ->
-      Enum.reduce(Map.get(op, :attributes, %{}), value, fn {key, attrs}, child ->
-        [name | _] = String.split(key, "--", parts: 2)
-        mark(name, attrs(attrs), child)
-      end)
+      marks =
+        op
+        |> Map.get(:attributes, %{})
+        |> Enum.map(fn {key, attributes} ->
+          [name | _] = String.split(key, "--", parts: 2)
+          {name, attrs(attributes)}
+        end)
+        |> Enum.sort_by(fn {name, _} -> {name not in ~w(jumpAnchor link noteAnchor), name} end)
+
+      {marks, value}
+    end)
+  end
+
+  # Yjs emits a run for each combination of marks. A button or anchor
+  # must wrap all consecutive runs that share it, including nested styles.
+  defp marked_html(runs) do
+    runs
+    |> Enum.chunk_by(fn {marks, _} -> List.first(marks) end)
+    |> Enum.map(fn
+      [{[], _} | _] = group ->
+        Enum.map_join(group, &elem(&1, 1))
+
+      [{[{name, attributes} | _], _} | _] = group ->
+        inner = Enum.map(group, fn {[_ | rest], value} -> {rest, value} end)
+        mark(name, attributes, marked_html(inner))
     end)
   end
 
@@ -195,33 +232,34 @@ defmodule Brando.EditSession.RichText do
     end)
   end
 
-  defp mark("link", %{"href" => href} = attrs, child) do
+  defp mark("link", %{"href" => href} = attrs, children) do
     true = Brando.RichText.allowed_uri?(href) and Map.take(attrs, @links) == attrs
-    {"a", Map.to_list(attrs), [child]}
+    {"a", Map.to_list(attrs), children}
   end
 
-  defp mark("jumpAnchor", %{"id" => id} = attrs, child) when map_size(attrs) == 1,
-    do: {"span", [{"data-type", "jump-anchor"}, {"id", id}], [child]}
+  defp mark("jumpAnchor", %{"id" => id} = attrs, children) when map_size(attrs) == 1,
+    do: {"span", [{"data-type", "jump-anchor"}, {"id", id}], children}
 
-  defp mark("noteAnchor", %{"id" => id} = attrs, child) when map_size(attrs) == 1,
-    do: {"span", [{"data-brando-note", id}], [child]}
+  defp mark("noteAnchor", %{"id" => id} = attrs, children) when map_size(attrs) == 1,
+    do: {"span", [{"data-brando-note", id}], children}
 
-  defp mark("style_" <> code, %{"class" => class} = attrs, child) do
+  defp mark("style_" <> code, %{"class" => class} = attrs, children) do
     # The editor names its configured inline styles by their class.
     ^code =
       "span:#{class}" |> String.to_charlist() |> Enum.map_join("_", &(Integer.to_string(&1, 16) |> String.downcase()))
 
-    mark("legacySpanStyle", attrs, child)
+    mark("legacySpanStyle", attrs, children)
   end
 
-  defp mark("legacySpanStyle", %{"class" => class} = attrs, child) when map_size(attrs) == 1,
-    do: {"span", [{"class", class}], [child]}
+  defp mark("legacySpanStyle", %{"class" => class} = attrs, children) when map_size(attrs) == 1,
+    do: {"span", [{"class", class}], children}
 
-  defp mark("textStyle", %{"color" => color} = attrs, child) when map_size(attrs) == 1 do
+  defp mark("textStyle", %{"color" => color} = attrs, children) when map_size(attrs) == 1 do
     true = Regex.match?(~r/^[#a-zA-Z0-9.,% ()-]+$/, color)
-    {"span", [{"style", "color: #{color};"}], [child]}
+    {"span", [{"style", "color: #{color};"}], children}
   end
 
-  defp mark(name, attrs, child) when attrs == %{} and name in ~w(bold italic strike underline code subscript superscript),
-    do: {Map.fetch!(@tags, name), [], [child]}
+  defp mark(name, attrs, children)
+       when attrs == %{} and name in ~w(bold italic strike underline code subscript superscript),
+       do: {Map.fetch!(@tags, name), [], children}
 end

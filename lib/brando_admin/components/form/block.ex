@@ -2657,6 +2657,11 @@ defmodule BrandoAdmin.Components.Form.Block do
   def assign_block_form(socket, form, opts \\ []) do
     op = form_op(socket, form, opts[:target])
 
+    op =
+      if opts[:target] && BrandoAdmin.Components.Form.SharedText.active?(socket),
+        do: Ops.validation(op),
+        else: op
+
     socket
     |> assign(:form, form)
     |> refresh_translated_preview()

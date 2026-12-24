@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { drag } from '../../test-support/richTextRows'
 
 const flag = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -52,6 +53,18 @@ const project = async (page, introduction) => {
   const client = await fixture('Client', { name: 'Havglimt', slug: 'havglimt', status: 'published', language: 'en' })
   const entry = await fixture('Project', { title: 'Coastal gardens', slug: 'coastal-gardens', introduction, client_id: client.id, status: 'draft', language: 'en' })
   return '/admin/projects/projects/update/' + entry.id
+}
+
+const inlineClient = async page => {
+  const attributes = {
+    name: 'Garden trust', slug: 'garden-trust', status: 'draft', language: 'en',
+    inline_rows: ['Walk', 'Swim'].map((title, sequence) => ({ title, sequence, status: 'published' })),
+  }
+  const response = await page.request.post('/__e2e/db/factory', { data: {
+    schema: 'E2eProject.Projects.Client', creator_id: 1, fields: ['id'], attributes,
+  } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  return '/admin/projects/clients/update/' + (await response.json()).id
 }
 
 const pictures = async (page, field, name, testInfo) => {
@@ -206,15 +219,7 @@ test.describe('Shared text', () => {
   })
 
   test('subform rows merge by row key and preserve their siblings', async ({ page, secondUserPage: other }) => {
-    const attributes = {
-      name: 'Garden trust', slug: 'garden-trust', status: 'draft', language: 'en',
-      inline_rows: ['Walk', 'Swim'].map((title, sequence) => ({ title, sequence, status: 'published' })),
-    }
-    const response = await page.request.post('/__e2e/db/factory', { data: {
-      schema: 'E2eProject.Projects.Client', creator_id: 1, fields: ['id'], attributes,
-    } })
-    expect(response.ok(), await response.text()).toBeTruthy()
-    const url = '/admin/projects/clients/update/' + (await response.json()).id
+    const url = await inlineClient(page)
     const rows = user => user.locator('input[name^="client[inline_rows]"][name$="[title]"]')
     const visit = async user => {
       await user.goto(url)
@@ -234,6 +239,284 @@ test.describe('Shared text', () => {
     await visit(page)
     await expect(rows(page).first()).toHaveValue('Walk')
     await expect(rows(page).last()).toHaveValue('A Swim at sea')
+  })
+
+  test('a working copy replaces the bound title and block editor before saving', async ({ page }) => {
+    const url = await create(page)
+    await open(page, url)
+    const field = page.locator('[data-tiptap-type="block"]').first()
+    await ready(title(page))
+    await title(page).fill('Restored garden')
+    const history = page.getByRole('button', { name: 'History', exact: true })
+    const drawer = page.locator('[id$="-revisions-drawer"]')
+    await history.click()
+    await drawer.getByRole('tab', { name: /Revisions/ }).click()
+    await drawer.getByRole('button', { name: 'Store current editor state' }).click()
+    await expect(drawer.locator('#preview-revision-1')).toBeVisible()
+    await drawer.getByRole('button', { name: 'Close' }).click()
+    await field.locator('.tiptap-activate').click()
+    await field.locator('.ProseMirror').press('ControlOrMeta+End')
+    await page.keyboard.insertText(' discarded')
+    await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
+    await ready(title(page))
+    await title(page).fill('Discard this')
+    await history.click()
+    await drawer.getByRole('tab', { name: /Revisions/ }).click()
+    await expect.poll(() => title(page).evaluate(el => el.brandoText?.doc?.getText(el.brandoText.name).toString())).toBe('Discard this')
+    await drawer.locator('#preview-revision-1').click()
+    await page.getByRole('button', { name: 'OK' }).click()
+    await expect(page.locator('[data-text-session]')).toHaveCount(0)
+    await drawer.getByRole('button', { name: 'Close' }).click()
+    await expect(title(page)).toHaveValue('Restored garden')
+    await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
+    await save(page)
+    await open(page, url)
+    await expect(title(page)).toHaveValue('Restored garden')
+    await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
+  })
+
+  test('resetting one variable keeps the peer’s unrelated work and persists the default', async ({ page, secondUserPage: other }) => {
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    const original = await headline(page).inputValue()
+    await ready(headline(page))
+    await headline(page).fill('Discard this')
+    await expect(headline(other)).toHaveValue('Discard this')
+    await ready(header(other))
+    await header(other).fill('Keep this')
+    await expect(header(page)).toHaveValue('Keep this')
+    await headline(page).evaluate(el => {
+      window.liveSocket.owner(el, view => {
+        const hook = view.getHook(el.closest('.brando-form'))
+        hook.pushEventTo(el.form.getAttribute('phx-target'), 'reset_var', { id: 'headline' })
+      })
+    })
+    await expect(headline(other)).toHaveValue(original)
+    await expect(headline(page)).toHaveValue(original)
+    await ready(headline(page))
+    await expect(headline(page)).toHaveValue(original)
+    await page.locator('.block-vars .boolean-control .slider').click()
+    await expect(other.locator('.block-vars input[type="checkbox"][name$="[value_boolean]"]')).not.toBeChecked()
+    await save(page)
+    await open(page, url)
+    await expect(headline(page)).toHaveValue(original)
+    await expect(header(page)).toHaveValue('Keep this')
+    await expect(page.locator('.block-vars input[type="checkbox"][name$="[value_boolean]"]')).not.toBeChecked()
+  })
+
+  test('resetting a bound rich reference discards the old document', async ({ page, secondUserPage: other }) => {
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    const field = user => user.locator('[data-tiptap-type="block"]').first()
+    for (const user of [page, other]) await field(user).locator('.tiptap-activate').click()
+    await field(other).locator('.ProseMirror').press('ControlOrMeta+End')
+    await other.keyboard.insertText(' discarded')
+    await expect(field(page).locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
+    await field(page).locator('.tiptap-text').evaluate(el => {
+      window.liveSocket.owner(el, view => {
+        view.getHook(el.closest('.brando-form')).pushEventTo(el.form.getAttribute('phx-target'), 'reset_ref', { id: 'body' })
+      })
+    })
+    for (const user of [page, other]) await expect(field(user).locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
+    await save(other)
+    await open(other, url)
+    await expect(field(other).locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
+  })
+
+  test('a replacement typed before bind keeps a concurrent prefix', async ({ page, secondUserPage: other }) => {
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    await ready(title(page))
+    await title(page).fill('abc')
+    await expect(title(other)).toHaveValue('abc')
+    // Hold only the outbound bind. The peer's insert must be in its reply.
+    await other.locator('.brando-form').evaluate(el => {
+      window.liveSocket.owner(el, view => {
+        const hook = view.getHook(el)
+        hook.handleEvent('b:text', () => { window.peerArrived = true })
+        const push = hook.pushEventTo.bind(hook)
+        hook.pushEventTo = (...args) => {
+          if (args[1] === 'shared_text' && args[2].bind) window.sendBind = () => push(...args)
+          else return push(...args)
+        }
+      })
+    })
+    await title(other).press('ControlOrMeta+a')
+    await other.keyboard.type('q')
+    await title(page).press('Home')
+    await page.keyboard.type('Z')
+    await other.waitForFunction(() => window.peerArrived)
+    await other.evaluate(() => { window.sendBind() })
+    await expect(title(page)).toHaveValue('Zq')
+    await save(other)
+    await open(other, url)
+    await expect(title(other)).toHaveValue('Zq')
+  })
+
+  for (const action of ['remove', 'move']) {
+    test('reused subform inputs follow the row after a peer ' + action, async ({ page, secondUserPage: other }) => {
+      const url = await inlineClient(page)
+      const rows = user => user.locator('[id$="inline_rows-sortable"] > .subform-entry')
+      const first = user => rows(user).first().locator('input[name$="[title]"]')
+      const visit = async user => {
+        await user.goto(url)
+        await syncLV(user)
+        await user.getByRole('button', { name: 'Inline fields' }).click()
+      }
+      await Promise.all([visit(page), visit(other)])
+      await ready(first(other))
+      await first(other).blur()
+      if (action === 'move') await drag(page, rows, 1, 0)
+      else {
+        await rows(page).first().hover()
+        await rows(page).first().getByRole('button', { name: 'Remove entry' }).click()
+      }
+      await expect(first(page)).toHaveValue('Swim')
+      await page.getByTestId('submit').click()
+      await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+      await expect(first(other)).toHaveValue('Swim')
+      await ready(first(other))
+      await first(other).press('End')
+      await other.keyboard.type('!')
+      await other.getByTestId('submit').click()
+      await expect(other).toHaveURL(/\/admin\/projects\/clients$/)
+      await visit(page)
+      await expect(first(page)).toHaveValue('Swim!')
+      await expect(rows(page)).toHaveCount(action === 'move' ? 2 : 1)
+      if (action === 'move') await expect(rows(page).last().locator('input[name$="[title]"]')).toHaveValue('Walk')
+    })
+  }
+
+  test('offline typing survives as a recovery copy while the peer keeps editing', async ({ page, secondUserPage: other }) => {
+    await routeLiveSocket(page)
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    await ready(title(page))
+    await title(page).fill('Online')
+    await expect(title(other)).toHaveValue('Online')
+    await dropConnection(page)
+    await title(page).fill('Offline garden')
+    await title(page).blur()
+    await ready(title(other))
+    await title(other).fill('Peer garden')
+    await restoreConnection(page)
+    await expect.poll(async () => {
+      const response = await page.request.post('/e2e/drafts/media-state', {
+        data: { schema: 'page', entry_id: url.split('/').at(-1) },
+      })
+      expect(response.ok()).toBeTruthy()
+      return (await response.json()).drafts.map(copy => copy.main.title)
+    }, { timeout: 12000 }).toContain('Offline garden')
+    await expect(title(other)).toHaveValue('Peer garden')
+    await save(other)
+    await open(other, url)
+    await expect(title(other)).toHaveValue('Peer garden')
+  })
+
+  test('a focused table cell follows its own row and a removed cell stays gone', async ({ page, secondUserPage: other }) => {
+    const rows = user => user.locator('.table-rows .table-row')
+    const names = user => rows(user).getByRole('textbox', { name: 'Name' })
+    await page.goto('/admin/pages/create')
+    await syncLV(page)
+    await title(page).fill('Table with people')
+    await page.getByLabel('URI').fill('table-with-people')
+    await page.getByRole('button', { name: 'Add block' }).last().click()
+    await page.getByRole('button', { name: 'TABLES' }).click()
+    await page.getByRole('button', { name: 'Person List' }).click()
+    for (const name of ['Alice', 'Bob', 'Cam']) {
+      await page.getByTestId('add-table-row').click()
+      await expect(names(page)).toHaveCount(['Alice', 'Bob', 'Cam'].indexOf(name) + 1)
+      await names(page).last().fill(name)
+      await names(page).last().blur()
+      await syncLV(page)
+    }
+    await page.getByTestId('split-dropdown-button').click()
+    await page.getByRole('button', { name: /Save and continue editing/ }).click()
+    await expect(page).toHaveURL(/\/update\//)
+    const url = new URL(page.url()).pathname
+    await Promise.all([open(page, url), open(other, url)])
+    await ready(names(other).first())
+    await names(other).first().press('End')
+    await other.keyboard.type('!')
+    await expect(names(page).first()).toHaveValue('Alice!')
+    // Change the sort inputs in the order the sortable hook submits them.
+    await rows(page).first().evaluate(row => {
+      const next = row.nextElementSibling
+      row.before(next)
+      next.querySelector('[name$="[sort_table_row_ids][]"]').dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await expect(names(page).first()).toHaveValue('Bob')
+    await expect(names(other).first()).toHaveValue('Bob')
+    await expect(names(other).nth(1)).toHaveValue('Alice!')
+    await names(other).first().blur()
+    await rows(page).nth(1).getByRole('button', { name: 'Remove row' }).click()
+    await expect(rows(other)).toHaveCount(2)
+    await expect(names(other).last()).toHaveValue('Cam')
+    await save(other)
+    await open(other, url)
+    await expect(names(other)).toHaveCount(2)
+    await expect(names(other).first()).toHaveValue('Bob')
+    await expect(names(other).last()).toHaveValue('Cam')
+  })
+
+  test('an edit in the second paragraph saves a single styled link around mixed marks', async ({ page }) => {
+    const first = '<p><a class="action-button" href="/x">Read <strong>this</strong> now</a></p>'
+    const url = await project(page, first + '\n<p>End</p>')
+    await page.goto(url)
+    await expect(editor(page)).toContainText('End')
+    await editor(page).press('ControlOrMeta+End')
+    await page.keyboard.type('!')
+    await save(page)
+    await flag(page, 'off')
+    await page.goto(url)
+    await syncLV(page)
+    const saved = intro(page).locator('.tiptap-text')
+    await expect(saved).toHaveValue(first + '<p>End!</p>')
+    await expect(editor(page).locator('a.action-button')).toHaveCount(1)
+  })
+
+  test('offline block and rich typing stays recoverable beside a focused title', async ({ page, secondUserPage: other }) => {
+    await routeLiveSocket(page)
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    const field = user => user.locator('[data-tiptap-type="block"]').first()
+    const body = user => field(user).locator('.ProseMirror')
+    for (const user of [page, other]) await field(user).locator('.tiptap-activate').click()
+    await body(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' online')
+    await expect(body(other)).toContainText('online')
+    await ready(headline(page))
+    await headline(page).fill('Online heading')
+    await expect(headline(other)).toHaveValue('Online heading')
+    await ready(title(page))
+    await title(page).fill('Online title')
+    await expect(title(other)).toHaveValue('Online title')
+    await dropConnection(page)
+    await headline(page).fill('Offline heading')
+    await body(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' offline')
+    await expect(field(page).locator('.tiptap-text')).toHaveValue(/online offline/)
+    await title(page).fill('Offline title')
+    await body(other).press('ControlOrMeta+End')
+    await other.keyboard.insertText(' peer')
+    await restoreConnection(page)
+    await expect.poll(async () => {
+      const response = await page.request.post('/e2e/drafts/media-state', {
+        data: { schema: 'page', entry_id: url.split('/').at(-1) },
+      })
+      expect(response.ok()).toBeTruthy()
+      return (await response.json()).drafts.some(copy => copy.main.title === 'Offline title' &&
+        JSON.stringify(copy.blocks).includes('Offline heading') && JSON.stringify(copy.blocks).includes('online offline'))
+    }, { timeout: 12000 }).toBe(true)
+    await expect(body(other)).toContainText('online peer')
+    await expect.poll(() => field(page).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await expect(body(page)).toContainText('online peer')
+    await body(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' again')
+    await expect(body(other)).toContainText('online peer again')
+    await save(other)
+    await open(other, url)
+    await expect(field(other).locator('.tiptap-text')).toHaveValue('<p>HEEx body online peer again</p>')
   })
 
   test('an unrelated save preserves unknown rich content', async ({ page }) => {

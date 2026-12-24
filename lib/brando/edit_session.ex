@@ -162,24 +162,17 @@ defmodule Brando.EditSession do
   """
   @spec join(ref(), term(), {Ops.t(), Ops.t()}, keyword()) :: {:ok, map()} | {:error, term()}
   def join(ref, field, {%Ops{} = base, %Ops{} = state}, opts \\ []) do
-    message = {:join, self(), field, base, state, opts}
-
-    with {:ok, pid} <- ensure_started(ref) do
-      try do
-        GenServer.call(pid, message)
-      catch
-        # Stopped between the lookup and the call (end of a grace period).
-        :exit, _ ->
-          with {:ok, pid} <- ensure_started(ref), do: GenServer.call(pid, message)
-      end
-    end
+    join_session(ref, {:join, self(), field, base, state, opts})
   end
 
   @doc "Join the entry's text session, including forms that have no block fields."
-  def join_text(ref, opts) do
-    with {:ok, pid} <- ensure_started(ref) do
-      GenServer.call(pid, {:join_text, self(), opts})
-    end
+  def join_text(ref, opts), do: join_session(ref, {:join_text, self(), opts})
+
+  defp join_session(ref, message, retry? \\ true) do
+    with {:ok, pid} <- ensure_started(ref), do: GenServer.call(pid, message)
+  catch
+    # A grace timer can stop the process between lookup and call.
+    :exit, _ -> if retry?, do: join_session(ref, message, false), else: {:error, :no_session}
   end
 
   @doc "One field operation, in the same mailbox as the block ops and save reads."
@@ -504,6 +497,12 @@ defmodule Brando.EditSession do
     do: {:noreply, put_version(session, Data.reset_version(session.data), pid)}
 
   def handle_cast({:op, pid, field, op, seq}, session) do
+    op =
+      case op do
+        {:set_fields, _, _, :validate} -> Text.validate(session.text, field, op, Data.rev(session.data, field))
+        _ -> op
+      end
+
     result =
       if read_only?(session, pid),
         do: {:error, :read_only},
@@ -521,6 +520,8 @@ defmodule Brando.EditSession do
           op: op,
           origin: {pid, seq}
         })
+
+        session = reconcile_text(session, field)
 
         # an insert that brings back removed work settles its rescue
         {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
@@ -630,6 +631,7 @@ defmodule Brando.EditSession do
         # join's reply (`joiner_info/5`).
         session = %{session | data: data}
         broadcast_state(session, field, pid, :joined, conflicts, [])
+        session = reconcile_text(session, field)
         {session, conflicts}
     end
   end
@@ -912,6 +914,10 @@ defmodule Brando.EditSession do
     }
   end
 
+  defp text_request(session, _pid, :collect) do
+    {:reply, {Text.values(session.text), Text.versions(session.text)}, session}
+  end
+
   defp text_request(session, _pid, :values) do
     {:reply, Text.values(session.text), session}
   end
@@ -926,10 +932,6 @@ defmodule Brando.EditSession do
     {:reply, :ok, replace_text(session, names, text)}
   end
 
-  defp text_request(session, _pid, {:reset, predicate}) do
-    {:reply, :ok, reset_text(session, predicate)}
-  end
-
   defp text_request(session, pid, request) do
     with %{read_only: false, fields: fields} <- session.clients[pid],
          true <- MapSet.member?(fields, :shared_text) do
@@ -939,8 +941,20 @@ defmodule Brando.EditSession do
     end
   end
 
+  defp write_text(session, _pid, {:replace, replacements}) do
+    changes = Map.new(replacements, fn {key, value} -> {{:entry, key}, value} end)
+    {names, text} = Text.replace(session.text, changes)
+    {:reply, :ok, replace_text(session, names, text)}
+  end
+
   defp write_text(session, pid, {:bind, key, kind, value}) do
-    if text_target?(session, pid, key), do: bind_text(session, pid, key, kind, value), else: {:reply, :error, session}
+    write_text(session, pid, {:bind, key, kind, value, nil})
+  end
+
+  defp write_text(session, pid, {:bind, key, kind, value, target}) do
+    if text_target?(session, pid, key),
+      do: bind_text(session, pid, key, kind, value, target),
+      else: {:reply, :error, session}
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
@@ -961,18 +975,18 @@ defmodule Brando.EditSession do
          {:ok, session} <- put_text(session, key, path, field.value, pid) do
       change = %{name: name, update: Base.encode64(field.delta), value: field.value}
       tell_text(session, {:change, key, change, pid})
-      {:reply, :ok, %{session | text: text}}
+      {:reply, :ok, %{session | text: Text.track_target(text, key, path)}}
     else
       _ -> {:reply, :error, session}
     end
   end
 
-  defp bind_text(session, pid, key, kind, value) do
+  defp bind_text(session, pid, key, kind, value, target) do
     case Text.bind(session.text || Text.new(), key, kind, value) do
       {:ok, field, text} ->
         cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
         reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
-        {:reply, {:ok, reply}, %{session | text: text}}
+        {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
 
       :error ->
         {:reply, :error, session}
@@ -997,6 +1011,13 @@ defmodule Brando.EditSession do
       touched = Map.update(session.touched, pid, MapSet.new([uid]), &MapSet.put(&1, uid))
       {:ok, %{session | data: data, touched: touched}}
     end
+  end
+
+  defp reconcile_text(%{text: nil} = session, _), do: session
+
+  defp reconcile_text(session, field) do
+    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field))
+    replace_text(session, names, text)
   end
 
   defp reset_text(%{text: nil} = session, _predicate), do: session

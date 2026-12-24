@@ -28,12 +28,31 @@ export function sharedText(hook) {
     field.doc?.destroy()
   }
 
+  // LiveView can reuse the same input name and element for a different
+  // row. Its ancestors have already been patched when the input is visited.
+  function identity(input) {
+    const row = input.closest('[data-row-key], [data-table-row-key]')
+    return [root.dataset.textSession, input.form?.id, row?.dataset.rowKey ?? row?.dataset.tableRowKey, input.name].join('/')
+  }
+
   function bind(input, tiptap) {
     const form = input.form
     if ((!tiptap && !plain(input)) || !input.name || !form || bindings.has(input)) return false
     if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return false
     const path = input.name.match(/[^\[\]]+/g)
-    const field = { initial: input.value, input, path, tiptap, inputName: input.name }
+    const key = identity(input)
+    const field = { initial: input.value, input, path, tiptap, current: () => input.isConnected && identity(input) === key }
+    field.reconcile = () => {
+      if (field.current()) return true
+      release(input)
+      // Let morphdom install the new row's value before binding again.
+      queueMicrotask(() => {
+        if (!input.isConnected || events.signal.aborted || bindings.has(input)) return
+        if (tiptap) tiptap.restartEditor()
+        else if (input === document.activeElement) bind(input)
+      })
+      return false
+    }
     bindings.set(input, field)
     input.brandoText = field
 
@@ -41,7 +60,7 @@ export function sharedText(hook) {
       hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { path, ...payload }, reply)
     }
     push({ bind: true }, reply => {
-      if (bindings.get(input) !== field || !input.isConnected) return
+      if (bindings.get(input) !== field || !field.reconcile()) return
       if (!reply?.snapshot || reply.kind !== (tiptap ? 'rich' : 'plain')) {
         release(input)
         if (tiptap) tiptap.startEditor(null, reply?.unsupported)
@@ -108,12 +127,7 @@ export function sharedText(hook) {
     bind,
     release,
     updated() {
-      for (const [input, field] of bindings) {
-        if (!input.isConnected || input.name !== field.inputName) {
-          release(input)
-          if (input.isConnected) field.tiptap?.restartEditor()
-        }
-      }
+      for (const field of bindings.values()) field.reconcile()
     },
     destroy() {
       events.abort()

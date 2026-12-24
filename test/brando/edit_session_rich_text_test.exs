@@ -67,4 +67,33 @@ defmodule Brando.EditSessionRichTextTest do
       assert Text.values(result) == %{introduction: "<p><strong>Walk</strong> here 🌱</p>"}
     end
   end
+
+  test "a continuous button, link or anchor encloses all runs when another paragraph changes" do
+    for {open, close} <- [
+          {~s(<a class="action-button" href="/x">), "</a>"},
+          {~s(<a href="/x">), "</a>"},
+          {~s(<span data-type="jump-anchor" id="there">), "</span>"}
+        ] do
+      first = "<p>#{open}Read <strong>this</strong> now#{close}</p>"
+      {:ok, field, text} = Text.bind(Text.new(), @key, :rich, first <> "<p>Hello</p>")
+      client = Doc.new()
+      :ok = Yex.apply_update(client, field.snapshot)
+      para = client |> Doc.get_xml_fragment(field.name) |> Yex.XmlFragment.get(1)
+      Yex.XmlText.insert(Yex.XmlElement.get(para, 0), 5, "!")
+      assert {:ok, _, next} = Text.update(text, @key, field.name, Base.encode64(Yex.encode_state_as_update!(client)))
+      assert Text.values(next).introduction == first <> "<p>Hello!</p>"
+    end
+  end
+
+  test "only whitespace between block elements can be ignored" do
+    html = "<p>A <em>B</em> C</p>\n  <blockquote>\n<p> D </p>\n</blockquote>"
+    assert {:ok, field, text} = Text.bind(Text.new(), @key, :rich, html)
+    assert field.value == html
+
+    assert {:ok, "<p>A <em>B</em> C</p><blockquote><p> D </p></blockquote>"} =
+             RichText.read(Doc.get_xml_fragment(text.doc, field.name))
+
+    assert :error = Text.bind(Text.new(), @key, :rich, "<p>A</p>orphan<p>B</p>")
+    assert :error = Text.bind(Text.new(), @key, :rich, "<p>A</p>&nbsp;<p>B</p>")
+  end
 end

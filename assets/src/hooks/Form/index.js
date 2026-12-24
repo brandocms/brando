@@ -213,7 +213,7 @@ export default (app) => ({
   },
 
   textSession(epoch = this.el.dataset.textSession) {
-    if (epoch === this.textEpoch) return
+    if ((epoch ?? null) === (this.textEpoch ?? null)) return
     this.textEpoch = epoch
     this.sharedText?.destroy()
     this.sharedText = null

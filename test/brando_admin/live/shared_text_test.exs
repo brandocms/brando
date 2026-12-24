@@ -8,6 +8,7 @@ defmodule BrandoAdmin.SharedTextTest do
   alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.Pages.Page
+  alias Yex.Text
 
   setup %{current_user: me, conn: conn} do
     put_test_env(:collaborative_text, true)
@@ -22,13 +23,15 @@ defmodule BrandoAdmin.SharedTextTest do
       )
 
     {b, _} = live_form(other_conn, "/admin/pages/update/#{page.id}")
-    %{a: a, b: b, page: page, me: me}
+    %{a: a, b: b, page: page, me: me, other_conn: other_conn}
   end
 
-  defp text(view, payload) do
+  defp text(view, payload, path \\ ~w(page title)) do
+    [root | _] = path
+
     view
-    |> with_target(cid_of(view, "#page_form-el"))
-    |> render_hook("shared_text", Map.put(payload, :path, ["page", "title"]))
+    |> with_target(cid_of(view, "##{root}_form-el"))
+    |> render_hook("shared_text", Map.put(payload, :path, path))
 
     assert_reply(view, reply)
     reply
@@ -38,8 +41,17 @@ defmodule BrandoAdmin.SharedTextTest do
     doc = Yex.Doc.new()
     :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
     vector = Yex.encode_state_vector!(doc)
-    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, value)
+    Text.insert(Yex.Doc.get_text(doc, name), 0, value)
     %{name: name, update: Base.encode64(Yex.encode_state_as_update!(doc, vector))}
+  end
+
+  defp source(view) do
+    {components, _, _} = :sys.get_state(view.pid).components
+
+    Enum.find_value(components, fn
+      {_, {BrandoAdmin.Components.Form, _, assigns, _, _}} -> assigns.form.source
+      _ -> nil
+    end)
   end
 
   defp shown(view), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", "title"])
@@ -194,5 +206,359 @@ defmodule BrandoAdmin.SharedTextTest do
     view |> form("#image_form_form") |> render_submit(%{"image" => %{"credits" => credits}})
     assert_redirect(view)
     assert Repo.reload!(image).credits == %{"en" => "Our Garden", "no" => "Hagen"}
+  end
+
+  defp replace(field, value) do
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(field.snapshot))
+    vector = Yex.encode_state_vector!(doc)
+    leaf = Yex.Doc.get_text(doc, field.name)
+    Text.delete(leaf, 0, Text.length(leaf))
+    Text.insert(leaf, 0, value)
+    %{name: field.name, update: Base.encode64(Yex.encode_state_as_update!(doc, vector))}
+  end
+
+  defp save(view, root, params, blocks? \\ true) do
+    view |> with_target(cid_of(view, "##{root}_form-el")) |> render_hook("save_redirect_target", %{})
+    form = element(view, "##{root}_form_form")
+    render_submit(form, params)
+
+    if blocks? do
+      assert_push_event(view, "b:submit", %{}, 5_000)
+      render_submit(form, params)
+    end
+
+    render(view)
+  end
+
+  test "an accepted undo beats a stale submit before delivery to the saving form", %{a: a, b: b, page: page} do
+    initial = text(a, %{bind: true})
+    assert %{ok: true} = text(a, insert(initial, "New "))
+    await(fn -> shown(b) == "New Om oss" end)
+    stale = form_params(render(b), "#page_form_form")
+    undo = replace(text(a, %{bind: true}), page.title)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+
+    # Keep just this delivery in transit, while leaving B free to submit.
+    :sys.replace_state(b.pid, fn state ->
+      :ok = EditSession.text(pid, {:update, {:entry, :title}, undo.name, undo.update, nil})
+
+      receive do
+        {:edit_text, ^pid, {:change, {:entry, :title}, _, _}} -> state
+      after
+        5_000 -> flunk("the accepted update was never delivered")
+      end
+    end)
+
+    assert shown(b) == "New Om oss"
+    assert EditSession.text(pid, :values).title == page.title
+    save(b, "page", stale)
+    assert Repo.reload!(page).title == page.title
+  end
+
+  test "a collision on save replaces the shared URI with the stored one", %{a: a, b: b, page: page, me: me} do
+    uri = "collision-#{page.id}"
+    Factory.insert(:page, creator: me, title: "Taken", language: page.language, uri: uri)
+    path = ~w(page uri)
+    bound = text(a, %{bind: true}, path)
+    assert %{ok: true} = text(a, replace(bound, uri), path)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    stored = Repo.reload!(page).uri
+    refute stored in [uri, page.uri]
+    assert text(b, %{bind: true}, path).value == stored
+    assert text(a, %{bind: true}, path).value == stored
+    await(fn -> get_in(form_params(render(b), "#page_form_form"), path) == stored end)
+  end
+
+  test "a newer URI stays pending when the collected URI is normalized", %{a: a, b: b, page: page, me: me} do
+    uri = "collision-#{page.id}"
+    Factory.insert(:page, creator: me, title: "Taken", language: page.language, uri: uri)
+    path = ~w(page uri)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), uri), path)
+    later = "later-#{page.id}"
+    late = replace(text(b, %{bind: true}, path), later)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    accept_during_write(a, pid, {:update, {:entry, :uri}, late.name, late.update, nil}, page)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert_receive {:late, :ok}
+    refute Repo.reload!(page).uri in [uri, page.uri, later]
+    assert text(a, %{bind: true}, path).value == later
+    await(fn -> get_in(form_params(render(b), "#page_form_form"), path) == later end)
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert Repo.reload!(page).uri == later
+  end
+
+  test "a replacement is authoritative even if the stale peer binds first", %{a: a, b: b, page: page} do
+    initial = text(b, %{bind: true})
+    assert %{ok: true} = text(b, insert(initial, "Earlier "))
+    await(fn -> shown(a) == "Earlier Om oss" end)
+
+    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
+      id: "page_form",
+      action: :update_changeset,
+      changeset: Ecto.Changeset.put_change(source(a), :title, "Restored")
+    )
+
+    await(fn -> shown(a) == "Restored" end)
+    assert_push_event(b, "b:text:reset", %{}, 5_000)
+    assert text(b, %{bind: true}).value == "Restored"
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert Repo.reload!(page).title == "Restored"
+  end
+
+  @tag :capture_log
+  test "a refused save's required error clears on shared typing", %{a: a} do
+    field = text(a, %{bind: true})
+    assert %{ok: true} = text(a, replace(field, ""))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Keyword.has_key?(source(a).errors, :title)
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "Valid"))
+    await(fn -> shown(a) == "Valid" end)
+    refute Keyword.has_key?(source(a).errors, :title)
+  end
+
+  @tag :capture_log
+  test "saving a working copy rejoins a revisioned form without blocks only on success", %{conn: conn} do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
+    {view, _} = live_form(conn, "/admin/rich-notes/update/#{note.id}", "note_form")
+    path = ~w(note title)
+    field = text(view, %{bind: true}, path)
+    view |> with_target(cid_of(view, "#note_form-el")) |> render_hook("store_revision", %{})
+
+    await(fn ->
+      Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
+    end)
+
+    assert %{ok: true} = text(view, insert(field, "Discard "), path)
+    drawer = cid_of(view, "#note_form-revisions-drawer-tab-activity")
+    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    refute has_element?(view, "[data-text-session]")
+    params = form_params(render(view), "#note_form_form")
+    save(view, "note", put_in(params, path, ""), false)
+    refute has_element?(view, "[data-text-session]")
+    save(view, "note", put_in(params, path, "Revised"), false)
+    assert Repo.reload!(note).title == "Revised"
+    assert has_element?(view, "[data-text-session]")
+    rebound = text(view, %{bind: true}, path)
+    assert rebound.value == "Revised"
+    assert %{ok: true} = text(view, insert(rebound, "New "), path)
+    save(view, "note", params, false)
+    assert Repo.reload!(note).title == "New Revised"
+  end
+
+  test "a row edit accepted while saving remains in both forms for the next save", c do
+    {:ok, article} = Brando.SyncTest.create_article(%{title: "Rows", slug: "rows", status: "draft", language: "en"}, c.me)
+    item = Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: article.id, label: "Start", sequence: 0})
+    open = fn conn -> elem(live_form(conn, "/admin/articles/update/#{article.id}", "article_form"), 0) end
+    a = open.(c.conn)
+    b = open.(c.other_conn)
+    path = ~w(article items 0 label)
+    value = fn view -> get_in(form_params(render(view), "#article_form_form"), path) end
+    assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "First "), path)
+    await(fn -> value.(a) == "First Start" end)
+    late = insert(text(b, %{bind: true}, path), "Late ")
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    key = {:entry, {:items, "id-#{item.id}", :label}}
+    request = {:update, key, late.name, late.update, nil}
+    accept_during_write(a, pid, request, item)
+    save(a, "article", form_params(render(a), "#article_form_form"))
+    assert_receive {:late, :ok}
+    assert Repo.reload!(item).label == "First Start"
+    await(fn -> value.(a) == "Late First Start" and value.(b) == "Late First Start" end)
+    assert text(b, %{bind: true}, path).value == "Late First Start"
+    save(b, "article", form_params(render(b), "#article_form_form"))
+    assert Repo.reload!(item).label == "Late First Start"
+  end
+
+  defp accept_during_write(view, pid, request, %schema{}) do
+    id = make_ref()
+    config = {self(), view.pid, pid, request, schema.__schema__(:source)}
+    :ok = :telemetry.attach(id, [:brando_integration, :repo, :query], &__MODULE__.during_write/4, config)
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  def during_write(_, _, %{source: source, query: "UPDATE " <> _}, {test, view, pid, request, source})
+      when view == self() do
+    send(test, {:late, EditSession.text(pid, request)})
+  end
+
+  def during_write(_, _, _, _), do: :ok
+
+  test "record and group changes govern an existing membership", %{me: owner} do
+    put_test_env(:authorization_mode, :groups)
+    put_test_env(:tenancy_mode, :none)
+    user = Brando.Test.Users.insert_user(permissions: ~w(brando.admin.access authorization.policy_pages.read))
+    group = Brando.Test.Users.grant_permissions(user, ["authorization.policy_pages.update"])
+    saved = Factory.insert(:page, creator: user, uri: "policy-#{user.id}", title: "Initial")
+    entry = Repo.get!(Brando.AuthorizationTestResources.Page, saved.id)
+
+    socket = %Phoenix.LiveView.Socket{
+      transport_pid: self(),
+      assigns: %{
+        __changed__: %{},
+        layout: :entry,
+        blocks_detached?: false,
+        current_user: user,
+        id: "policy",
+        singular: "page",
+        entry: entry,
+        form_blueprint: Page.__form__(),
+        form: Phoenix.Component.to_form(Ecto.Changeset.change(entry))
+      }
+    }
+
+    alias BrandoAdmin.Components.Form.SharedText
+    {socket, []} = SharedText.join(socket)
+    pid = EditSession.whereis(EditSession.ref_for(entry))
+    bind = %{"path" => ~w(page title), "bind" => true}
+    field = SharedText.event(socket, bind)
+    change = insert(field, "Private ")
+    payload = %{"path" => bind["path"], "name" => field.name, "update" => change.update}
+    assert %{ok: true} = SharedText.event(socket, payload)
+    assert_receive {:edit_text, ^pid, message}
+    assert {_, [%{value: "Private Initial"}]} = SharedText.receive_message(socket, pid, message)
+    transferred = saved |> Ecto.Changeset.change(creator_id: owner.id) |> Repo.update!()
+    assert Brando.Authorization.can?(user, :update, entry.__struct__)
+    assert %{error: true} = SharedText.event(socket, payload)
+    assert %{error: true} = SharedText.event(socket, bind)
+    refute SharedText.may_save?(socket)
+    assert {^socket, []} = SharedText.receive_message(socket, pid, message)
+    assert SharedText.overlay(%{}, socket) == {%{}, [], %{}}
+    transferred |> Ecto.Changeset.change(creator_id: user.id) |> Repo.update!()
+    assert %{value: "Private Initial"} = SharedText.event(socket, bind)
+    Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: user.id))
+    assert %{error: true} = SharedText.event(socket, payload)
+  end
+
+  test "a shared rich block survives a session restart and is saved", %{conn: conn, other_conn: other} do
+    alias Brando.EditSessionEditors
+    page = Brando.ProposalFixtures.context().identity
+    uid = hd(EditSessionEditors.rows(page)).block.uid
+    {a, _} = live_form(conn, "/admin/pages/update/#{page.id}")
+    {b, _} = live_form(other, "/admin/pages/update/#{page.id}")
+
+    send_text = fn view, params ->
+      view
+      |> with_target(cid_of(view, "#entry_block_form-#{uid}"))
+      |> render_hook("shared_text", Map.put(params, :path, EditSessionEditors.text_path()))
+
+      assert_reply(view, reply)
+      reply
+    end
+
+    for view <- [a, b], do: await_selector(view, "#entry_block_form-#{uid}")
+    first = send_text.(a, %{bind: true})
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(first.snapshot))
+    para = Yex.XmlFragment.get(Yex.Doc.get_xml_fragment(doc, first.name), 0)
+    Yex.XmlText.insert(Yex.XmlElement.get(para, 0), 0, "Shared ")
+    edit = %{name: first.name, update: Base.encode64(Yex.encode_state_as_update!(doc))}
+    assert %{ok: true} = send_text.(a, edit)
+    expected = String.replace_prefix(first.value, "<p>", "<p>Shared ")
+    await(fn -> EditSessionEditors.shown_text(b, uid) == expected end)
+    kill_session(page)
+    assert await_joined(a, page) == await_joined(b, page)
+    second = send_text.(b, %{bind: true})
+    refute second.name == first.name
+    assert second.value == expected
+    assert %{error: true} = send_text.(a, edit)
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert hd(hd(EditSessionEditors.rows(page)).block.refs).data.data.text == expected
+  end
+
+  test "restoring a recovery copy replaces a peer's already bound rich field", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Before</p>"})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {a, _} = live_form(c.conn, url, "note_form")
+    {b, _} = live_form(c.other_conn, url, "note_form")
+    path = ~w(note subtitle)
+    old = text(b, %{bind: true}, path)
+    restored = "<p>Recovered <strong>text</strong></p>"
+    params = a |> render() |> form_params("#note_form_form") |> put_in(path, restored)
+    form = with_target(a, cid_of(a, "#note_form-el"))
+
+    render_hook(form, "draft_capture", %{
+      "main" => Plug.Conn.Query.encode(params),
+      "blocks" => %{},
+      "generation" => 1,
+      "request_id" => 1
+    })
+
+    assert_push_event(a, "b:draft-saved", %{}, 5_000)
+    [copy] = Drafts.list(Drafts.identity(note.__struct__, note.id, c.me.id))
+    assert copy.payload["main"]["subtitle"] == restored
+    render_click(form, "draft_restore", %{"id" => copy.id})
+    assert_push_event(b, "b:text:reset", %{}, 5_000)
+    fresh = text(b, %{bind: true}, path)
+    refute fresh.name == old.name
+    assert fresh.value == restored
+    save(b, "note", form_params(render(b), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == restored
+  end
+
+  test "accepting a field suggestion resets the binding before a stale submit", c do
+    attrs = %{title: "Article", slug: "suggestion", subtitle: "Before", language: "en", status: "draft"}
+    {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
+    url = "/admin/articles/update/#{article.id}/no-blocks"
+    {a, _} = live_form(c.conn, url, "article_form")
+    {b, _} = live_form(c.other_conn, url, "article_form")
+    path = ~w(article subtitle)
+    old = text(b, %{bind: true}, path)
+    stale = form_params(render(b), "#article_form_form")
+
+    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      event: "accept_field_action",
+      field_name: "article[subtitle]",
+      field: :subtitle,
+      text: "Accepted",
+      replace: true
+    )
+
+    assert_push_event(b, "b:text:reset", %{}, 5_000)
+    fresh = text(b, %{bind: true}, path)
+    refute fresh.name == old.name
+    assert fresh.value == "Accepted"
+    save(b, "article", stale)
+    assert Repo.reload!(article).subtitle == "Accepted"
+  end
+
+  test "saving through a form that locks a field leaves the authorized writer's edit pending", c do
+    attrs = %{title: "Article", slug: "read-only", subtitle: "Before", language: "en", status: "draft"}
+    {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
+    url = "/admin/articles/update/#{article.id}/no-blocks"
+    admin = Factory.insert(:random_user, role: :admin, config: %Brando.Users.UserConfig{})
+    {a, _} = live_form(c.conn, url, "article_form")
+    {b, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), admin), url, "article_form")
+    path = ~w(article subtitle)
+    assert %{error: true} = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Pending"), path)
+    params = b |> render() |> form_params("#article_form_form") |> put_in(~w(article title), "Renamed")
+    save(b, "article", params)
+    assert %{title: "Renamed", subtitle: "Before"} = Repo.reload!(article)
+    assert text(a, %{bind: true}, path).value == "Pending"
+    save(a, "article", form_params(render(a), "#article_form_form"))
+    assert Repo.reload!(article).subtitle == "Pending"
+  end
+
+  test "a rich paste with a refused link never reaches the other editor or the save", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Before</p>"})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {a, _} = live_form(c.conn, url, "note_form")
+    {b, _} = live_form(c.other_conn, url, "note_form")
+    path = ~w(note subtitle)
+    field = text(a, %{bind: true}, path)
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(field.snapshot))
+    para = Yex.XmlFragment.get(Yex.Doc.get_xml_fragment(doc, field.name), 0)
+    leaf = Yex.XmlElement.get(para, 0)
+    Yex.XmlText.insert(leaf, 0, "Pasted ")
+    Yex.XmlText.format(leaf, 0, 6, %{"link" => %{"href" => "javascript:bad"}})
+    update = Base.encode64(Yex.encode_state_as_update!(doc))
+    assert %{error: true} = text(a, %{name: field.name, update: update}, path)
+    assert text(b, %{bind: true}, path).value == note.subtitle
+    params = b |> render() |> form_params("#note_form_form") |> put_in(~w(note title), "Renamed")
+    save(b, "note", params, false)
+    assert %{title: "Renamed", subtitle: "<p>Before</p>"} = Repo.reload!(note)
   end
 end

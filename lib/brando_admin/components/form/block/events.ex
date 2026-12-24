@@ -4,12 +4,14 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import Phoenix.Component
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.BlockIdentity
+  alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
   def attach_block_events(socket) do
@@ -26,10 +28,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       BrandoAdmin.Authorization.Events.component_refused?(__MODULE__, event) ->
         {:halt, BrandoAdmin.Authorization.Events.refuse(socket)}
 
-      BrandoAdmin.LiveView.Form.Tabs.editing?() ->
-        handle_block_event(event, params, socket)
-
-      event == "validate_block" and Map.get(params, "__offline_edits", "") != "" ->
+      event == "validate_block" and Map.get(params, "__offline_edits", "") != "" and
+          (not Tabs.editing?() or SharedText.active?(socket)) ->
         send_update(BrandoAdmin.Components.Form,
           id: socket.assigns.form_id,
           event: "offline_block_form",
@@ -37,7 +37,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
           params: Map.take(params, ["entry_block", "child_block"])
         )
 
-        {:halt, socket}
+        if Tabs.editing?(), do: handle_block_event(event, params, socket), else: {:halt, socket}
+
+      Tabs.editing?() ->
+        handle_block_event(event, params, socket)
 
       true ->
         {:halt, socket}
@@ -298,17 +301,17 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   def handle_block_event("fetch_missing_refs", _, socket) do
     refs = config_rows(socket, :refs)
     missing = missing_defaults(module_defaults(socket).refs, refs, :name)
-    put_config_rows(socket, :refs, refs ++ prepare_refs(missing))
+    put_config_rows(socket, :refs, refs ++ prepare_refs(missing, socket))
   end
 
   def handle_block_event("reset_ref", %{"id" => name}, socket) do
     defaults = Enum.filter(module_defaults(socket).refs, &(&1.name == name))
     refs = socket |> config_rows(:refs) |> Enum.reject(&(&1.action == :replace))
-    put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults)))
+    put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults, socket)))
   end
 
   def handle_block_event("reset_refs", _, socket) do
-    put_config_rows(socket, :refs, prepare_refs(module_defaults(socket).refs))
+    put_config_rows(socket, :refs, prepare_refs(module_defaults(socket).refs, socket))
   end
 
   def handle_block_event("fetch_missing_vars", _, socket) do
@@ -721,7 +724,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     # Create vars from template
     vars =
       table_template.vars
-      |> Brando.Content.Blocks.remove_pk_from_vars()
+      |> Blocks.remove_pk_from_vars()
       # Ensure they are cleanly initialized for a new row
       |> Enum.map(fn var ->
         var
@@ -867,12 +870,15 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     end)
   end
 
-  defp prepare_refs(refs) do
-    refs |> Enum.map(&Changeset.change/1) |> Brando.Content.Blocks.add_uid_to_ref_changesets()
+  defp prepare_refs(refs, socket) do
+    # A shared ref is keyed by its uid. A replacement must own its row
+    # and its text, even when two blocks use the same module default.
+    refs = if SharedText.active?(socket), do: Blocks.new_module_refs(refs), else: refs
+    refs |> Enum.map(&Changeset.change/1) |> Blocks.add_uid_to_ref_changesets()
   end
 
   defp prepare_vars(vars) do
-    vars |> Brando.Content.Blocks.remove_pk_from_vars() |> Enum.map(&var_struct_to_map/1)
+    vars |> Blocks.remove_pk_from_vars() |> Enum.map(&var_struct_to_map/1)
   end
 
   # The associations are derived from the schema rather than listed by hand.

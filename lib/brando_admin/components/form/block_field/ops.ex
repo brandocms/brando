@@ -119,8 +119,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           {:insert, uid(), position(), params()}
           | {:insert_child, parent :: uid(), uid(), position(), params()}
           | {:update, uid(), params()}
-          | {:set_field, uid(), field_path(), term(), rev :: non_neg_integer() | nil}
-          | {:set_fields, uid(), [{field_path(), term()}], rev :: non_neg_integer() | nil}
+          | {:set_field, uid(), field_path(), term(), rev :: non_neg_integer() | :validate | nil}
+          | {:set_fields, uid(), [{field_path(), term()}], rev :: non_neg_integer() | :validate | nil}
           | {:move, uid(), position()}
           | {:move, uid(), to :: neighbours(), from :: neighbours()}
           | {:reorder, [uid()]}
@@ -1681,19 +1681,68 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp ref_input(type, field) when type in [:file, "file"] and field in ~w(title label description class), do: :plain
   defp ref_input(_, _), do: :error
 
+  # A validation may have been assembled before a later text op reached
+  # the session. Mark it so the session can distinguish it from a deliberate
+  # reset, which goes through the same field reducer.
+  def validation({:set_field, uid, path, value, _}), do: {:set_fields, uid, [{path, value}], :validate}
+  def validation({:set_fields, uid, changes, _}), do: {:set_fields, uid, changes, :validate}
+  def validation(op), do: op
+
+  # No list skeletons or ref defaults in binding state. Retain just the
+  # row identities so a saved id and its stable key both find the leaf.
+  def text_target(path) do
+    Enum.map(path, fn
+      {:at, key, identity, _} -> {key, identity}
+      {:map, key, _} -> key
+      step -> step
+    end)
+  end
+
+  def text_value(state, uid, stable, target) do
+    if known?(state, uid) do
+      diff = Map.get(state.diffs, uid, %{})
+      read_leaf(Map.get(diff, "block", diff), stable, Map.new(for {key, id} <- target, do: {key, id}))
+    else
+      :removed
+    end
+  end
+
+  defp read_leaf(map, [{key, name} | rest], ids) when is_map_key(map, key) do
+    {_, field} = List.keyfind(@rel_identities, key, 0)
+
+    matches = fn row ->
+      row[to_string(field)] == name or (ids[key] != nil and same_item?(row, ids[key]))
+    end
+
+    case Enum.find(List.wrap(map[key]), matches) do
+      nil -> :removed
+      row -> read_leaf(row, rest, ids)
+    end
+  end
+
+  defp read_leaf(%{"data" => %{"data" => data}}, [key], _), do: Map.fetch(data, key)
+  defp read_leaf(map, [key], _), do: Map.fetch(map, key)
+  defp read_leaf(_, _, _), do: :error
+
   @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
-  def overlay_text(%{"block" => block} = params, edits), do: %{params | "block" => overlay_text(block, edits)}
+  def overlay_text(params, edits, source \\ nil) do
+    snapshot = if source, do: fields_snapshot(source), else: %{}
 
-  def overlay_text(params, edits),
-    do: Enum.reduce(edits, params, fn {path, value}, acc -> overlay_leaf(acc, path, value) end)
+    Enum.reduce(edits, params, fn {path, value}, acc ->
+      overlay_leaf(acc, snapshot, path, value)
+    end)
+  end
 
-  defp overlay_leaf(%{} = map, [{key, name} | rest], value) when is_map_key(map, key) do
+  defp overlay_leaf(%{"block" => block} = map, snapshot, path, value),
+    do: %{map | "block" => overlay_leaf(block, snapshot["block"] || %{}, path, value)}
+
+  defp overlay_leaf(%{} = map, snapshot, [{key, name} | rest], value) when is_map_key(map, key) do
     {_, field} = List.keyfind(@rel_identities, key, 0)
     field = to_string(field)
+    trusted = Enum.find(snapshot[key] || [], %{}, &(&1[field] == name))
 
-    update = fn
-      %{^field => ^name} = row -> overlay_leaf(row, rest, value)
-      row -> row
+    update = fn row ->
+      if same_text_row?(row, trusted, field, name), do: overlay_leaf(row, trusted, rest, value), else: row
     end
 
     Map.update!(map, key, fn
@@ -1703,11 +1752,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
-  defp overlay_leaf(%{"data" => %{"data" => %{} = data}} = map, [key], value) when is_map_key(data, key),
+  defp overlay_leaf(%{"data" => %{"data" => %{} = data}} = map, _, [key], value) when is_map_key(data, key),
     do: put_in(map, ["data", "data", key], value)
 
-  defp overlay_leaf(%{} = map, [key], value) when is_map_key(map, key), do: Map.put(map, key, value)
-  defp overlay_leaf(map, _, _), do: map
+  defp overlay_leaf(%{} = map, _, [key], value) when is_map_key(map, key), do: Map.put(map, key, value)
+  defp overlay_leaf(map, _, _, _), do: map
+
+  defp same_text_row?(%{"id" => id}, trusted, _, _) when id not in [nil, ""],
+    do: to_string(id) == to_string(trusted["id"])
+
+  defp same_text_row?(row, _, field, name), do: is_map(row) and row[field] == name
 
   defp without_children(%Changeset{changes: changes, data: data} = changeset) do
     changes =

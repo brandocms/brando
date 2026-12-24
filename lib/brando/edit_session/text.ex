@@ -12,6 +12,7 @@ defmodule Brando.EditSession.Text do
   """
 
   alias Brando.EditSession.RichText
+  alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
   defstruct [:doc, fields: %{}, clients: %{}]
@@ -31,7 +32,7 @@ defmodule Brando.EditSession.Text do
   defp seed(text, key, kind, value) when is_binary(value) do
     name = Ecto.UUID.generate()
     stage = document()
-    field = %{name: name, kind: kind, value: value, initial: value, rev: 0}
+    field = %{name: name, kind: kind, value: value, initial: value, rev: 0, target: []}
 
     with :ok <- initialize(stage, field) do
       commit(text, key, field, stage, nil)
@@ -114,31 +115,110 @@ defmodule Brando.EditSession.Text do
     for {{:block, ^field, ^uid, path}, %{rev: rev, value: value}} <- text.fields, rev > 0, do: {path, value}
   end
 
-  # An outside write replaces pristine text. Preserve concurrent edits, even
-  # those already accepted after the save took its snapshot. A working copy
-  # explicitly replaces the previous contents of the entry.
+  def track_target(text, {:block, _, _, _} = key, target) when is_list(target),
+    do: put_in(text.fields[key].target, Ops.text_target(target))
+
+  def track_target(text, _, _), do: text
+
+  def validate(text, field, {:set_fields, uid, changes, :validate}, revision) do
+    targets =
+      for {{:block, ^field, ^uid, _}, %{rev: rev, target: target, value: value}} <- (text && text.fields) || %{},
+          rev > 0,
+          into: %{},
+          do: {target, value}
+
+    changes = Enum.map(changes, fn {path, value} -> {path, Map.get(targets, Ops.text_target(path), value)} end)
+    {:set_fields, uid, changes, revision}
+  end
+
+  def reconcile(nil, _, _), do: {[], nil}
+
+  def reconcile(text, field, state) do
+    changes =
+      for {{:block, ^field, uid, path} = key, binding} <- text.fields,
+          value = Ops.text_value(state, uid, path, binding.target),
+          value not in [:error, {:ok, binding.value}],
+          into: %{},
+          do: {key, if(value == :removed, do: :removed, else: elem(value, 1))}
+
+    replace(text, changes)
+  end
+
+  def versions(nil), do: %{}
+
+  def versions(text) do
+    for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{}, do: {key, {field.name, field.rev}}
+  end
+
+  # A save covers only the roots and revisions it collected. An edit that
+  # arrived later is still pending, even if it restored the original text.
   def saved(nil, _, _), do: {[], nil}
 
   def saved(text, entry, mode) do
-    {names, text} =
-      drop(text, fn
-        {:entry, {_, _, _}}, _ ->
-          true
+    {fields, reset} =
+      Enum.reduce(text.fields, {text.fields, %{}}, fn
+        {{:entry, key} = id, field}, acc ->
+          record_saved(acc, id, field, stored(entry, key), replace_saved?(mode, key, field))
 
-        {:entry, key}, field ->
-          mode == :working_copy or (field.value == field.initial and stored(entry, key) != field.initial)
-
-        _, _ ->
-          false
+        _, acc ->
+          acc
       end)
 
-    fields =
-      Map.new(text.fields, fn
-        {{:entry, key} = id, field} -> {id, %{field | initial: stored(entry, key)}}
-        pair -> pair
+    replace(%{text | fields: fields}, reset)
+  end
+
+  defp record_saved(acc, _, _, :unloaded, _), do: acc
+  defp record_saved({fields, reset}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed)}
+
+  defp record_saved({fields, reset}, id, field, value, replace?) do
+    reset = if replace? and value != field.value, do: Map.put(reset, id, value), else: reset
+    {Map.put(fields, id, %{field | initial: value}), reset}
+  end
+
+  defp replace_saved?(:working_copy, _, _), do: true
+  defp replace_saved?(:outside, _, field), do: field.initial == field.value
+  defp replace_saved?({:save, _}, _, %{rev: 0}), do: true
+  defp replace_saved?({:save, versions}, key, field), do: versions[key] == {field.name, field.rev}
+
+  # Reset a binding and its Yjs clocks together. Never let a delayed bind
+  # choose a new seed from a form that has not seen the replacement yet.
+  def replace(nil, _), do: {[], nil}
+  def replace(text, changes) when changes == %{}, do: {[], text}
+
+  def replace(text, changes) do
+    {names, next} = drop(text, fn key, _ -> Map.has_key?(changes, key) end)
+
+    next =
+      Enum.reduce(Map.take(changes, Map.keys(text.fields)), next, fn
+        {_, :removed}, acc ->
+          acc
+
+        {key, value}, acc ->
+          old = text.fields[key]
+
+          case bind(acc, key, old.kind, value) do
+            {:ok, _, acc} ->
+              update_in(acc.fields[key], &%{&1 | initial: old.initial, target: old.target, rev: 1})
+
+            :error ->
+              acc
+          end
       end)
 
-    {names, %{text | fields: fields}}
+    {names, next}
+  end
+
+  defp stored(entry, {field, key, leaf}) do
+    case Map.get(entry, field) do
+      %Ecto.Association.NotLoaded{} ->
+        :unloaded
+
+      rows ->
+        case Enum.find(List.wrap(rows), &("id-#{&1.id}" == key)) do
+          nil -> :removed
+          row -> Map.get(row, leaf) || ""
+        end
+    end
   end
 
   defp stored(entry, {key, language}) do

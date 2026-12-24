@@ -2,7 +2,21 @@ import * as Y from 'yjs'
 
 // DOM and Y.Text both count UTF-16 code units. Never split a surrogate
 // pair at either end of a replacement (two emoji can share a high half).
-export function splice(before, after) {
+export function splice(before, after, range) {
+  if (range && range.before === before) {
+    let { start, end, inputType } = range
+    const removed = before.length - after.length
+    if (start === end && removed > 0) {
+      if (inputType?.endsWith('Backward')) start -= removed
+      else if (inputType?.endsWith('Forward')) end += removed
+    }
+    const to = end - removed
+    if (start >= 0 && to >= start && end <= before.length &&
+        !/[\ud800-\udbff]/.test(before[start - 1]) && !/[\udc00-\udfff]/.test(before[end]) &&
+        before.slice(0, start) === after.slice(0, start) && before.slice(end) === after.slice(to)) {
+      return { from: start, remove: end - start, insert: after.slice(start, to) }
+    }
+  }
   let from = 0
   const limit = Math.min(before.length, after.length)
   while (from < limit && before[from] === after[from]) from++
@@ -17,7 +31,13 @@ export function plainText(input, doc, name, initial) {
   const text = doc.getText(name)
   const undo = new Y.UndoManager(text, { trackedOrigins: new Set([input]) })
   let composing = false
-  let waiting = []
+  const waiting = []
+  let range
+  const beforeInput = event => {
+    if (!composing && input.selectionStart != null) {
+      range = { before: input.value, start: input.selectionStart, end: input.selectionEnd, inputType: event.inputType }
+    }
+  }
 
   function show() {
     const value = text.toString()
@@ -28,11 +48,26 @@ export function plainText(input, doc, name, initial) {
   }
 
   function type(before = text.toString()) {
-    const { from, remove, insert } = splice(before, input.value)
+    const { from, remove, insert } = splice(before, input.value, range)
+    range = null
+    const current = text.toString()
     doc.transact(() => {
-      const start = Math.min(from, text.length)
-      if (remove) text.delete(start, Math.min(remove, text.length - start))
-      if (insert) text.insert(start, insert)
+      if (before === current) {
+        if (remove) text.delete(from, remove)
+        if (insert) text.insert(from, insert)
+        return
+      }
+      // A bind can come back after typing began. Only remove characters
+      // from the original prefix and suffix still in the snapshot. Preserve
+      // the intervening peer edit, including insertions inside a selection.
+      const peer = splice(before, current)
+      const end = peer.from + peer.remove
+      const shift = peer.insert.length - peer.remove
+      const right = Math.max(from, end)
+      if (from + remove > right) text.delete(right + shift, from + remove - right)
+      const left = Math.min(from + remove, peer.from)
+      if (left > from) text.delete(from, left - from)
+      if (insert) text.insert(from < peer.from ? from : right + shift, insert)
     }, input)
     show()
   }
@@ -50,7 +85,7 @@ export function plainText(input, doc, name, initial) {
     }
   }
 
-  const begin = () => { composing = true }
+  const begin = () => { composing = true; range = null }
   const end = () => {
     composing = false
     type()
@@ -62,6 +97,7 @@ export function plainText(input, doc, name, initial) {
     event.stopPropagation()
     remote(() => event.shiftKey ? undo.redo() : undo.undo())
   }
+  input.addEventListener('beforeinput', beforeInput)
   input.addEventListener('compositionstart', begin)
   input.addEventListener('compositionend', end)
   input.addEventListener('keydown', key)
@@ -71,6 +107,7 @@ export function plainText(input, doc, name, initial) {
     remote,
     input: () => { if (!composing) type() },
     destroy() {
+      input.removeEventListener('beforeinput', beforeInput)
       input.removeEventListener('compositionstart', begin)
       input.removeEventListener('compositionend', end)
       input.removeEventListener('keydown', key)

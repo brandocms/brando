@@ -294,7 +294,11 @@ export default app => ({
 
   reconnected() {
     this.release(this._heldPatches > 1 ? this._heldValue : null)
-    if (this._collaboration && !this._input.brandoText) this.restartEditor()
+    // The Form hook may already have switched this editor to local mode
+    // on disconnect. Rejoin even if the old collaboration is gone.
+    if (this._instance && !this._input.brandoText && (this._collaboration || this._sessionRoot?.dataset.textSession)) {
+      this.restartEditor()
+    }
   },
 
   release(value) {

@@ -1715,6 +1715,36 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert load(c.target.id).title == "Title from the first"
     end
 
+    test "loading a synchronized version keeps the peer's shared text on the new version", %{conn: conn} = c do
+      Brando.Test.Support.put_test_env(:collaborative_text, true)
+      first = change_source(c)
+      view = open_version(conn, c.target.id, first)
+      {_, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, first)
+      type_field(other, "subtitle", "Local subtitle")
+      change_source_again(c, 2030)
+      save_and_stay(view)
+      await_selector(other, "#translation-panel [data-translation-behind]")
+
+      target = with_target(view, cid_of(view, "#article_form-el"))
+      path = ~w(article title)
+      render_hook(target, "shared_text", %{path: path, bind: true})
+      assert_reply(view, %{name: name, snapshot: snapshot})
+      doc = Yex.Doc.new()
+      :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+      Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, "New ")
+      update = Base.encode64(Yex.encode_state_as_update!(doc))
+      render_hook(target, "shared_text", %{path: path, name: name, update: update})
+      assert_reply(view, %{ok: true})
+      await(fn -> shown_title(other) == "New Tittel" end)
+
+      load_session_version(other)
+      await(fn -> shown_year(other) == "2030" end)
+      assert shown_title(other) == "New Tittel"
+      save(other)
+      assert load(c.target.id).title == "New Tittel"
+    end
+
     # A form that joins gets the other editors' unsaved values, then loads
     # the session's version (`{:keep, …}`): the values stay theirs.
     test "a form joining keeps the values other editors typed when it loads the session's version",

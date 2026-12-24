@@ -57,3 +57,30 @@ test('concurrent randomized edits converge under reordered and duplicate deliver
   assert.equal(clients[0].input.value, clients[1].input.value)
   clients.forEach(c => c.field.destroy())
 })
+
+test('deleting opposite ends of repeated text removes different items and undo restores only my item', () => {
+  const left = new Y.Doc(), right = new Y.Doc()
+  left.getText('title').insert(0, 'aaaa')
+  Y.applyUpdate(right, Y.encodeStateAsUpdate(left))
+  const a = editor(left), b = editor(right)
+  for (const [client, at, inputType] of [[a, 0, 'deleteContentForward'], [b, 4, 'deleteContentBackward']]) {
+    client.input.setSelectionRange(at, at)
+    client.input.dispatchEvent(Object.assign(new Event('beforeinput'), { inputType }))
+    client.type('aaa')
+  }
+  a.receive(Y.encodeStateAsUpdate(right))
+  b.receive(Y.encodeStateAsUpdate(left))
+  assert.equal(a.input.value, 'aa')
+  assert.equal(b.input.value, 'aa')
+  a.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true }))
+  b.receive(Y.encodeStateAsUpdate(left))
+  assert.equal(b.input.value, 'aaa')
+})
+
+test('typing before bind targets only text present at focus', () => {
+  const doc = new Y.Doc()
+  doc.getText('title').insert(0, 'Zabc')
+  const input = Object.assign(new EventTarget(), { value: 'q' })
+  plainText(input, doc, 'title', 'abc')
+  assert.equal(input.value, 'Zq')
+})
