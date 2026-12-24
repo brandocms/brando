@@ -19,62 +19,98 @@ defmodule Brando.EditSession.Text.Rows do
     Enum.find_value(clients, :local, fn {_, client} -> get_in(client, [:text_rows, key]) end)
   end
 
-  # Remember which editors received the removal on the temporary roots
-  # themselves. A focused peer may still be using the same key. Dropping
-  # the root frees the record, even if the receiving form never rejoins.
-  def discard(nil, _, _), do: nil
-  def discard(text, _, removed) when removed == %{}, do: text
+  # A tab may take a removal before anyone binds the first leaf, then
+  # disconnect before its browser sees the patch. Remember the receipt
+  # while a peer still holds the key or its document survives in grace.
+  def discard(session, pid, removed) do
+    editor = session.clients[pid].text_editor
 
-  def discard(text, user_id, removed) do
-    fields =
-      for {{:entry, {field, "new-" <> _ = key, _}} = id, root} <- text.fields,
-          key in (removed[field] || []),
-          reduce: text.fields do
-        fields ->
-          users = MapSet.put(root[:removed_by] || MapSet.new(), user_id)
-          Map.put(fields, id, Map.put(root, :removed_by, users))
+    receipts =
+      for {field, keys} <- removed, key <- keys, reduce: session.text_removals do
+        acc -> Map.update(acc, {field, key}, MapSet.new([editor]), &MapSet.put(&1, editor))
       end
 
-    %{text | fields: fields}
+    prune(%{session | text_removals: receipts})
   end
 
-  def removals(text, user_id, removed) do
-    for {{:entry, {field, "new-" <> _ = key, _}}, %{removed_by: users}} <- (text && text.fields) || %{},
-        user_id in users,
-        reduce: removed do
+  def prune(%{text_removals: receipts} = session) when map_size(receipts) == 0, do: session
+
+  def prune(session) do
+    %{session | text_removals: Map.take(session.text_removals, MapSet.to_list(pending(session)))}
+  end
+
+  def removals(session, pid, removed) do
+    editor = session.clients[pid][:text_editor]
+
+    for {{field, key}, editors} <- session.text_removals, editor in editors, reduce: removed do
       acc -> Map.update(acc, field, MapSet.new([key]), &MapSet.put(&1, key))
     end
   end
 
-  # A rejoining form may be the last one that had a temporary row.
-  # Its document can still be alive through the session's grace period.
-  def recoverable(clients, text, user_id) do
+  def recoverable(session, pid) do
+    editor = session.clients[pid].text_editor
+    MapSet.reject(pending(session), fn key -> editor in (session.text_removals[key] || []) end)
+  end
+
+  defp pending(session) do
     visible =
-      for {_, client} <- clients,
+      for {_, client} <- session.clients,
           {{_, "new-" <> _} = key, :local} <- client[:text_rows] || %{},
           into: MapSet.new(),
           do: key
 
-    pending =
-      for {:entry, {field, "new-" <> _ = key, _}} <- Map.keys((text && text.fields) || %{}),
-          into: visible,
-          do: {field, key}
+    for {:entry, {field, "new-" <> _ = key, _}} <- Map.keys((session.text && session.text.fields) || %{}),
+        into: visible,
+        do: {field, key}
+  end
 
-    removed = removals(text, user_id, %{})
-    MapSet.reject(pending, fn {field, key} -> key in (removed[field] || []) end)
+  # The writer may not have taken a previous save yet. Even a current
+  # collection can then omit a saved row that the write left untouched.
+  # A scoped read is authoritative until the next save, including when
+  # that save changes which moves or removals the result would imply.
+  def saved(session, entry, mode, removed, seen) do
+    rows = tracked(session, entry)
+    stored = index(entry, rows)
+
+    if verify?(mode, seen, session.text_save, rows, stored) do
+      {:verify, session.text_save}
+    else
+      advance_clients(session.clients, rows, stored, mode, removed)
+    end
+  end
+
+  defp verify?({:save, _, _}, {:verified, seen}, latest, _, _), do: seen != latest
+
+  defp verify?({:save, _, _}, seen, latest, rows, stored) do
+    seen != latest or
+      Enum.any?(rows, fn {{field, key}, row} ->
+        id = current(key, row)
+        match?("id-" <> _, id) and not Map.has_key?(stored, {field, id})
+      end)
+  end
+
+  defp verify?(_, _, _, _, _), do: false
+
+  defp tracked(session, entry) do
+    held = for {_, client} <- session.clients, {key, row} <- client[:text_rows] || %{}, into: %{}, do: {key, row}
+
+    # A document may still be pending when its last editor has left.
+    for {:entry, {field, "id-" <> _ = key, _}} <- Map.keys((session.text && session.text.fields) || %{}),
+        is_list(Map.get(entry, field)),
+        reduce: held do
+      rows -> Map.put_new(rows, {field, key}, :local)
+    end
   end
 
   # A second writer can still submit the original temporary key. If its
   # write replaced X with Y, both the temporary key and X now mean Y.
-  def saved(clients, entry, mode, removed) do
+  defp advance_clients(clients, rows, stored, mode, removed) do
     written =
       case mode do
         {:save, _, keys} -> keys
         _ -> %{}
       end
 
-    rows = for {_, client} <- clients, {key, row} <- client[:text_rows] || %{}, into: %{}, do: {key, row}
-    stored = index(entry, rows)
     moves = moves(written, rows, stored)
 
     current =
@@ -88,7 +124,7 @@ defmodule Brando.EditSession.Text.Rows do
         other -> other
       end)
 
-    {clients, moves}
+    {:ok, clients, moves}
   end
 
   defp index(entry, rows) do

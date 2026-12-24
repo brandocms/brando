@@ -409,6 +409,10 @@ defmodule Brando.EditSession do
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
        text: nil,
+       # Changes only on a successful save, independently of each
+       # text root's revision. A collection records both.
+       text_save: make_ref(),
+       text_removals: %{},
        cursors: %{},
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
@@ -432,8 +436,9 @@ defmodule Brando.EditSession do
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
     clients = TextRows.track(session.clients, pid, opts[:rows] || [])
+    clients = put_in(clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
     values = TextRows.values(clients[pid], Text.dirty(session.text))
-    {:reply, {:ok, self(), session.data.epoch, values}, %{session | clients: clients}}
+    {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(%{session | clients: clients})}
   end
 
   def handle_call({:text, pid, request}, _from, session) do
@@ -579,7 +584,7 @@ defmodule Brando.EditSession do
       case session.clients do
         %{^pid => client} ->
           fields = MapSet.delete(client.fields, field)
-          client = if field == :shared_text, do: Map.delete(client, :text_rows), else: client
+          client = if field == :shared_text, do: Map.drop(client, [:text_rows, :text_editor]), else: client
 
           if MapSet.size(fields) == 0,
             do: remove_client(session, pid),
@@ -589,7 +594,7 @@ defmodule Brando.EditSession do
           session
       end
 
-    {:noreply, maybe_schedule_stop(session)}
+    {:noreply, session |> TextRows.prune() |> maybe_schedule_stop()}
   end
 
   @impl true
@@ -600,7 +605,7 @@ defmodule Brando.EditSession do
         data: Data.drop_client(session.data, {:detached, pid})
     }
 
-    {:noreply, session |> remove_client(pid) |> maybe_schedule_stop()}
+    {:noreply, session |> remove_client(pid) |> TextRows.prune() |> maybe_schedule_stop()}
   end
 
   def handle_info({:rescue_timeout, field, group, token}, session) do
@@ -922,7 +927,7 @@ defmodule Brando.EditSession do
     client = session.clients[pid]
     values = TextRows.values(client, Text.values(session.text))
     versions = TextRows.values(client, Text.versions(session.text))
-    {:reply, {values, versions}, session}
+    {:reply, {values, versions, session.text_save}, session}
   end
 
   defp text_request(session, pid, :values) do
@@ -935,15 +940,14 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, :recoverable_rows) do
     if is_map(session.clients[pid][:text_rows]),
-      do: {:reply, TextRows.recoverable(session.clients, session.text, session.clients[pid].user_id), session},
+      do: {:reply, TextRows.recoverable(session, pid), session},
       else: {:reply, :error, session}
   end
 
   defp text_request(session, pid, {:rows, keys, removed}) do
     if is_map(session.clients[pid][:text_rows]) do
       clients = TextRows.track(session.clients, pid, keys)
-      text = TextRows.discard(session.text, clients[pid].user_id, removed)
-      {:reply, :ok, %{session | clients: clients, text: text}}
+      {:reply, :ok, TextRows.discard(%{session | clients: clients}, pid, removed)}
     else
       {:reply, :error, session}
     end
@@ -953,33 +957,18 @@ defmodule Brando.EditSession do
     {:reply, Text.block_values(session.text, field, uid), session}
   end
 
-  defp text_request(session, pid, {:saved, entry, mode}), do: text_request(session, pid, {:saved, entry, mode, %{}, %{}})
+  defp text_request(session, pid, {:saved, entry, mode}),
+    do: text_request(session, pid, {:saved, entry, mode, %{}, session.text_save})
 
-  defp text_request(session, pid, {:saved, entry, mode, removed, verified}) do
+  defp text_request(session, pid, {:saved, entry, mode, removed, seen}) do
     removed =
       if match?({:save, _, _}, mode),
-        do: TextRows.removals(session.text, session.clients[pid][:user_id], removed),
+        do: TextRows.removals(session, pid, removed),
         else: removed
 
-    {clients, moves} = TextRows.saved(session.clients, entry, mode, removed)
-
-    # An after-save callback can finish out of commit order. Have the
-    # writer check the stored IDs before replacing a saved ID. If a third
-    # save changed the proposed moves during that read, check again.
-    if moves != verified and Enum.any?(moves, &match?({{_, "id-" <> _}, _}, &1)) do
-      {:reply, {:verify, moves}, session}
-    else
-      {names, text} = Text.saved(session.text, entry, mode, removed, moves)
-
-      cursors =
-        Map.new(session.cursors, fn
-          {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
-          other -> other
-        end)
-
-      session = %{session | clients: clients, cursors: cursors}
-      if mode == :outside, do: tell_text(session, :saved)
-      {:reply, :ok, replace_text(session, names, text)}
+    case TextRows.saved(session, entry, mode, removed, seen) do
+      {:verify, _} = request -> {:reply, request, session}
+      {:ok, clients, moves} -> save_text(%{session | clients: clients}, entry, mode, removed, moves)
     end
   end
 
@@ -990,6 +979,20 @@ defmodule Brando.EditSession do
     else
       _ -> {:reply, :error, session}
     end
+  end
+
+  defp save_text(session, entry, mode, removed, moves) do
+    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
+
+    cursors =
+      Map.new(session.cursors, fn
+        {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
+        other -> other
+      end)
+
+    session = %{session | cursors: cursors, text_save: make_ref()}
+    if mode == :outside, do: tell_text(session, :saved)
+    {:reply, :ok, replace_text(session, names, text)}
   end
 
   defp write_text(session, pid, {:replace, replacements}) do
@@ -1095,7 +1098,7 @@ defmodule Brando.EditSession do
   defp replace_text(session, names, text) do
     if names != [], do: tell_text(session, {:reset, names})
     cursors = Map.reject(session.cursors, fn {_, {_, cursor}} -> cursor.name in names end)
-    %{session | text: text, cursors: cursors}
+    TextRows.prune(%{session | text: text, cursors: cursors})
   end
 
   defp clear_cursor(session, pid) do

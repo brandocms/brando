@@ -230,6 +230,32 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{value: "draft"}} = EditSession.text(pid, {:bind, key, :plain, "stale"})
   end
 
+  test "a save during verification invalidates the read even when the proposed moves disappear" do
+    ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
+    row = {:quotes, "new-quote"}
+    {:ok, pid, _, _} = EditSession.join_text(ref, rows: [row])
+    entry = fn id -> %{quotes: [%{id: id, text: id}]} end
+    save = fn id -> {:save, %{}, %{quotes: %{"new-quote" => "id-#{id}"}}} end
+    {_, _, collected} = EditSession.text(pid, :collect)
+    :ok = EditSession.text(pid, {:saved, entry.("current"), save.("current"), %{}, collected})
+    assert {:verify, token} = EditSession.text(pid, {:saved, entry.("old"), save.("old"), %{}, collected})
+
+    # The scoped read has returned. Before its result reaches the session,
+    # another writer replaces the quote with an unrelated row.
+    replacement = entry.("replacement")
+    {_, _, seen} = EditSession.text(pid, :collect)
+    assert {:verify, ^token} = EditSession.text(pid, {:saved, replacement, {:save, %{}, %{}}, %{}, seen})
+    :ok = EditSession.text(pid, {:saved, replacement, {:save, %{}, %{}}, %{}, {:verified, token}})
+    :ok = EditSession.text(pid, {:rows, [{:quotes, "id-replacement"}], %{}})
+    bind = {:bind, {:entry, {:quotes, "id-replacement", :text}}, :plain, "replacement"}
+    assert {:ok, %{name: name}} = EditSession.text(pid, bind)
+
+    assert {:verify, next} = EditSession.text(pid, {:saved, entry.("current"), save.("old"), %{}, {:verified, token}})
+    refute next == token
+    :ok = EditSession.text(pid, {:saved, replacement, save.("old"), %{}, {:verified, next}})
+    assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
+  end
+
   test "a removed row drops its binding even if an edit arrived after collection" do
     key = {:entry, {:items, "id-1", :label}}
     {:ok, field, text} = Text.bind(Text.new(), key, :plain, "Before")

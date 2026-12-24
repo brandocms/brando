@@ -26,9 +26,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     with true <- connected?(socket) and Brando.config(:collaborative_text) == true,
          {:ok, record} <- readable(%{entry: entry, user: user, ref: ref}),
-         writable = Tabs.editing?() and Boundary.may_update?(user, record),
+         access = Tabs.current(),
+         writable = access.mode == :editing and Boundary.may_update?(user, record),
          rows = Rows.keys(socket.assigns.form.source),
-         {:ok, pid, epoch, values} <- EditSession.join_text(ref, user_id: user.id, read_only: not writable, rows: rows) do
+         # Without sessionStorage a reconnect has no stable tab ID. Keep
+         # a waiting tab's receipts separate from the editing tab's.
+         opts = [user_id: user.id, tab: access[:browser_tab] || access.mode, read_only: not writable, rows: rows],
+         {:ok, pid, epoch, values} <- EditSession.join_text(ref, opts) do
       id = socket.assigns.id
       if match?(%{pid: previous} when previous != pid, membership(socket)), do: detach(socket)
       monitor = monitor(id, pid)
@@ -142,8 +146,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          true <- rows != previous do
       removed = received_removals(member, rows, received)
       EditSession.text(pid, {:rows, rows, removed})
-      removed = merge_removals(member, removed)
-      Process.put({__MODULE__, socket.assigns.id}, Map.merge(member, %{rows: rows, removed: removed}))
+      Process.put({__MODULE__, socket.assigns.id}, %{member | rows: rows})
     end
   end
 
@@ -184,29 +187,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def removals(socket) do
-    local = Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
-    merge_removals(membership(socket), local)
+    Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
   end
 
-  defp merge_removals(member, removed),
-    do: Map.merge(member[:removed] || %{}, removed, fn _, a, b -> MapSet.union(a, b) end)
-
   def saved_keys(socket, keys) do
-    # Once a save retires a document there is no deletion left for a
-    # future save by this form to report.
-    with %{removed: removed} = member when map_size(removed) > 0 <- membership(socket) do
-      pending = recoverable(member)
-
-      remaining =
-        for {field, deleted} <- removed,
-            keys = MapSet.filter(deleted, &MapSet.member?(pending, {field, &1})),
-            MapSet.size(keys) > 0,
-            into: %{},
-            do: {field, keys}
-
-      Process.put({__MODULE__, socket.assigns.id}, %{member | removed: remaining})
-    end
-
     case promotions(socket) do
       latest when map_size(latest) > 0 -> Map.merge(keys || %{}, latest, fn _, a, b -> Map.merge(a, b) end)
       _ -> keys
@@ -384,13 +368,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def overlay(params, socket) when is_map(params) do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
-         {values, versions} <- EditSession.text(pid, :collect) do
+         {values, versions, seen} <- EditSession.text(pid, :collect) do
       {rows, fields} = permitted(socket, member, values)
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A save through a restricted form cannot settle edits to fields
       # it did not collect, even when their revision has not changed.
       keys = Enum.map(rows ++ fields, &elem(&1, 0))
-      {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), Map.take(versions, keys)}
+      snapshot = %{versions: Map.take(versions, keys), seen: seen}
+      {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), snapshot}
     else
       _ -> {params, [], %{}}
     end

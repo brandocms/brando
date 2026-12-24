@@ -399,14 +399,18 @@ defmodule BrandoAdmin.SharedTextTest do
     view |> element(".add-entry-button") |> render_click()
     path = ~w(article quotes 0 text)
     field = text(view, %{bind: true}, path)
+    assert %{ok: true} = text(view, append_rich(field, "First"), path)
+    await(fn -> get_in(article_params(view), path) == "<p>First</p>" end)
+    {view, path, field.name}
+  end
+
+  defp append_rich(field, value) do
     assert field.kind == :rich
     doc = Yex.Doc.new()
     :ok = Yex.apply_update(doc, Base.decode64!(field.snapshot))
     para = Yex.XmlFragment.get(Yex.Doc.get_xml_fragment(doc, field.name), 0)
-    :ok = Yex.XmlElement.push(para, Yex.XmlTextPrelim.from("First"))
-    assert %{ok: true} = text(view, %{name: field.name, update: Base.encode64(Yex.encode_state_as_update!(doc))}, path)
-    await(fn -> get_in(article_params(view), path) == "<p>First</p>" end)
-    {view, path, field.name}
+    :ok = Yex.XmlElement.push(para, Yex.XmlTextPrelim.from(value))
+    %{name: field.name, update: Base.encode64(Yex.encode_state_as_update!(doc))}
   end
 
   defp continue_rich_quote(article, view, path, name) do
@@ -628,7 +632,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   # Stop the first writer after its transaction, before the session or
   # PubSub has heard about it. The second writer can finish its entire save.
-  defp pause_after_save(view) do
+  defp pause_after_save(view, root \\ "article") do
     test = self()
 
     pause = fn entry, _user ->
@@ -641,7 +645,7 @@ defmodule BrandoAdmin.SharedTextTest do
       end
     end
 
-    cid = cid_of(view, "#article_form-el")
+    cid = cid_of(view, "##{root}_form-el")
 
     :sys.replace_state(view.pid, fn state ->
       update_in(state.components, fn {components, ids, next} ->
@@ -651,11 +655,15 @@ defmodule BrandoAdmin.SharedTextTest do
       end)
     end)
 
-    params = article_params(view)
+    params = form_params(render(view), "##{root}_form_form")
     render_hook(with_target(view, cid), "save_redirect_target", %{})
-    form = element(view, "#article_form_form")
-    render_submit(form, params)
-    assert_push_event(view, "b:submit", %{}, 5_000)
+    form = element(view, "##{root}_form_form")
+
+    if root == "article" do
+      render_submit(form, params)
+      assert_push_event(view, "b:submit", %{}, 5_000)
+    end
+
     Task.async(fn -> render_submit(form, params) end)
   end
 
@@ -704,6 +712,129 @@ defmodule BrandoAdmin.SharedTextTest do
     save(b, "article", article_params(b))
     assert [_, _, %{id: ^id, text: "Still During Next First"}] = Repo.reload!(article).quotes
     assert Map.keys(:sys.get_state(pid).text.fields) == [{:entry, {:quotes, current, :text}}]
+  end
+
+  test "a late writer promotes the surviving note even when another save superseded its quote", c do
+    entry = Repo.insert!(%Brando.RichTextRows.Disagreeing{title: "Lists"})
+    url = "/admin/rich-rows/update/#{entry.id}"
+    open = fn conn -> elem(live_form(conn, url, "disagreeing_form"), 0) end
+    params = fn view -> form_params(render(view), "#disagreeing_form_form") end
+    a = open.(c.conn)
+    b = open.(c.other_conn)
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    peer = open.(log_in_user(Phoenix.ConnTest.build_conn(), user))
+    quote_path = ~w(disagreeing quotes 0 text)
+    quote_key = ~w(disagreeing quotes 0 _key)
+    note_key = ~w(disagreeing notes 0 _key)
+    note = ~w(disagreeing notes 0 credit)
+    a |> element("#disagreeing_quotes-table .add-entry-button") |> render_click()
+    key = get_in(params.(a), quote_key)
+    assert "new-" <> _ = key
+    await(fn -> match?(%{"0" => %{"_key" => ^key}}, get_in(params.(peer), ~w(disagreeing quotes))) end)
+    %{name: quote_name} = quote_field = text(peer, %{bind: true}, quote_path)
+    assert %{ok: true} = text(peer, append_rich(quote_field, "Quote"), quote_path)
+    await(fn -> get_in(params.(a), quote_path) == "<p>Quote</p>" end)
+    hold_notice(entry, peer)
+    a |> element("#disagreeing_notes-table .add-entry-button") |> render_click()
+    other = get_in(params.(a), note_key)
+    assert "new-" <> _ = other
+    await(fn -> match?(%{"0" => %{"_key" => ^other}}, get_in(params.(b), ~w(disagreeing notes))) end)
+    assert get_in(params.(peer), ~w(disagreeing notes)) == ""
+    assert %{ok: true} = text(b, insert(text(b, %{bind: true}, note), "Note"), note)
+    await(fn -> get_in(params.(a), note) == "Note" end)
+    %{name: name} = bound = text(b, %{bind: true}, note)
+    first = pause_after_save(a, "disagreeing")
+    assert_receive {:written, %{quotes: [%{id: old}], notes: [%{id: id, credit: "Note"}]}}, 5_000
+    assert %{ok: true} = text(b, insert(bound, "Late "), note)
+    save(peer, "disagreeing", params.(peer), false)
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => current}}}}
+    assert %{quotes: [%{id: quote_id, text: "<p>Quote</p>"}], notes: [%{id: ^id, credit: "Note"}]} = Repo.reload!(entry)
+    refute quote_id == old
+    assert current == "id-#{quote_id}"
+    assert %{name: ^quote_name} = latest = text(peer, %{bind: true}, quote_path)
+    assert %{ok: true} = text(peer, append_rich(latest, " after"), quote_path)
+    send(a.pid, :announce)
+    Task.await(first)
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => ^current}, notes: %{^other => saved}}}} = notice
+    assert saved == "id-#{id}"
+    send(peer.pid, notice)
+    pid = EditSession.whereis(EditSession.ref_for(entry))
+    assert EditSession.text(pid, :values)[{:notes, saved, :credit}] == "Late Note"
+
+    for view <- [a, b, peer] do
+      await(fn ->
+        form = params.(view)
+
+        get_in(form, ~w(disagreeing quotes 0 id)) == quote_id and get_in(form, ~w(disagreeing notes 0 id)) == id and
+          get_in(form, quote_path) == "<p>Quote after</p>" and get_in(form, note) == "Late Note"
+      end)
+
+      assert %{name: ^quote_name, value: "<p>Quote after</p>"} = text(view, %{bind: true}, quote_path)
+      assert %{name: ^name, value: "Late Note"} = text(view, %{bind: true}, note)
+    end
+
+    assert %{ok: true} = text(peer, insert(text(peer, %{bind: true}, note), "More "), note)
+    await(fn -> get_in(params.(b), note) == "More Late Note" end)
+    save(b, "disagreeing", params.(b), false)
+
+    assert %{quotes: [%{id: ^quote_id, text: "<p>Quote after</p>"}], notes: [%{id: ^id, credit: "More Late Note"}]} =
+             Repo.reload!(entry)
+  end
+
+  test "a late writer cannot retire a replacement after the original quote is gone", c do
+    {article, a, b, _, key, path} = focused_quote(c)
+    {peer, form} = third_editor(article, path)
+    hold_notice(article, b)
+    first = pause_after_save(a)
+    assert_receive {:written, %{quotes: [_, _, %{id: old}]}}, 5_000
+    save(peer, "article", article_params(peer))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => current}}}}
+    assert [_, _, %{id: interim}] = Repo.reload!(article).quotes
+    assert current == "id-#{interim}"
+    refute old == interim
+    drop_quote(peer, form, "2")
+    peer |> with_target(cid_of(peer, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
+    assert %{ok: true} = text(peer, insert(text(peer, %{bind: true}, path), "Replacement"), path)
+    save(peer, "article", article_params(peer))
+    assert_receive {:entry_saved, _}
+    assert [_, _, %{id: id, text: "Replacement"}] = Repo.reload!(article).quotes
+    refute id in [old, interim]
+    %{name: name} = bound = text(peer, %{bind: true}, path)
+    assert %{ok: true} = text(peer, insert(bound, "Pending "), path)
+    await(fn -> get_in(article_params(peer), path) == "Pending Replacement" end)
+    send(a.pid, :announce)
+    Task.await(first)
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => nil}}}} = notice
+    send(peer.pid, notice)
+    assert get_in(article_params(peer), ~w(article quotes 2 id)) == id
+    assert get_in(article_params(peer), path) == "Pending Replacement"
+    assert %{name: ^name, value: "Pending Replacement"} = next = text(peer, %{bind: true}, path)
+    assert %{ok: true} = text(peer, insert(next, "Still "), path)
+    await(fn -> get_in(article_params(a), path) == "Still Pending Replacement" end)
+    assert %{error: true} = text(b, %{bind: true}, path)
+    save(peer, "article", article_params(peer))
+    assert [_, _, %{id: ^id, text: "Still Pending Replacement"}] = Repo.reload!(article).quotes
+  end
+
+  test "a writer missing the save notice cannot retire an unseen saved quote by saving the title", c do
+    {article, _, a, b} = article_forms(c)
+    hold_notice(article, b)
+    path = ~w(article quotes 2 text)
+    a |> with_target(cid_of(a, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}, path), "Quote"), path)
+    save(a, "article", article_params(a))
+    assert [_, _, %{id: id, text: "Quote"}] = Repo.reload!(article).quotes
+    assert is_nil(get_in(article_params(b), path))
+    %{name: name} = bound = text(a, %{bind: true}, path)
+    assert %{ok: true} = text(a, insert(bound, "Late "), path)
+    save(b, "article", put_in(article_params(b), ~w(article title), "Changed"))
+    assert %{title: "Changed", quotes: [_, _, %{id: ^id, text: "Quote"}]} = Repo.reload!(article)
+    await(fn -> get_in(article_params(a), ~w(article title)) == "Changed" end)
+    assert %{name: ^name, value: "Late Quote"} = next = text(a, %{bind: true}, path)
+    assert %{ok: true} = text(a, insert(next, "Still "), path)
+    await(fn -> get_in(article_params(b), path) == "Still Late Quote" end)
+    save(a, "article", article_params(a))
+    assert [_, _, %{id: ^id, text: "Still Late Quote"}] = Repo.reload!(article).quotes
   end
 
   test "blur between the two notices takes the surviving ID", c do
@@ -779,7 +910,8 @@ defmodule BrandoAdmin.SharedTextTest do
     assert EditSession.text(pid, :values) == %{{:quotes, key, :text} => "Discard"}
     save(b, "article", put_in(article_params(b), ~w(article title), "Renamed"))
     assert %{title: "Renamed", quotes: [_, _]} = Repo.reload!(article)
-    assert {%{}, %{}} == EditSession.text(pid, :collect)
+    assert {values, versions, _} = EditSession.text(pid, :collect)
+    assert {values, versions} == {%{}, %{}}
     late = insert(old, "Late ")
     assert :error = EditSession.text(pid, {:update, {:entry, {:quotes, key, :text}}, old.name, late.update, nil})
     assert :sys.get_state(pid).text.fields == %{}
@@ -828,22 +960,69 @@ defmodule BrandoAdmin.SharedTextTest do
     recover_removed(c, :held)
   end
 
-  defp recover_removed(c, stage) do
+  test "a removal before first bind keeps a reconnect's offline quote separate from a focused peer", c do
+    recover_removed(c, :unopened)
+  end
+
+  test "the last holder leaving frees a removal recorded before any text was bound", c do
     {article, a, b, _, key, path} = new_quote(c)
-    old = text(a, %{bind: true}, path)
-    assert %{ok: true} = text(a, insert(old, "Discard"), path)
-    await(fn -> get_in(article_params(b), path) == "Discard" end)
+    {peer, _} = third_editor(article, path, "")
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
+    await(fn -> is_nil(get_in(article_params(b), path)) end)
+    assert Map.has_key?(:sys.get_state(pid).text_removals, {:quotes, key})
+    GenServer.stop(peer.pid)
+    await(fn -> :sys.get_state(pid).text_removals == %{} end)
+    assert is_nil(:sys.get_state(pid).text)
+  end
+
+  defp recover_removed(c, stage) do
+    conn = fn seq ->
+      if stage == :unopened,
+        do: put_connect_params(c.other_conn, %{"brando_tab" => "receiver", "brando_tab_seq" => seq}),
+        else: c.other_conn
+    end
+
+    {article, a, b, _, key, path} = new_quote(%{c | other_conn: conn.(1)})
+    pid = EditSession.whereis(EditSession.ref_for(article))
+
+    {old, peer} =
+      if stage == :unopened do
+        {peer, _} = third_editor(article, path, "")
+        {nil, peer}
+      else
+        old = text(a, %{bind: true}, path)
+        assert %{ok: true} = text(a, insert(old, "Discard"), path)
+        await(fn -> get_in(article_params(b), path) == "Discard" end)
+        if stage == :held, do: third_editor(article, path, "Discard")
+        {old, nil}
+      end
+
     params = article_params(b)
-    if stage == :held, do: third_editor(article, path, "Discard")
     drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
     await(fn -> is_nil(get_in(article_params(b), path)) end)
 
-    b =
-      if stage != :same_form do
-        GenServer.stop(b.pid)
-        elem(live_form(c.other_conn, "/admin/articles/update/#{article.id}", "article_form"), 0)
+    if stage != :same_form do
+      GenServer.stop(b.pid)
+      await(fn -> not Map.has_key?(:sys.get_state(pid).clients, b.pid) end)
+    end
+
+    old =
+      if peer do
+        assert is_nil(:sys.get_state(pid).text)
+        first = text(peer, %{bind: true}, path)
+        assert %{ok: true} = text(peer, insert(first, "Peer"), path)
+        await(fn -> get_in(article_params(peer), path) == "Peer" end)
+        first
       else
+        old
+      end
+
+    b =
+      if stage == :same_form do
         b
+      else
+        elem(live_form(conn.(2), "/admin/articles/update/#{article.id}", "article_form"), 0)
       end
 
     form = with_target(b, cid_of(b, "#article_form-el"))
@@ -861,9 +1040,16 @@ defmodule BrandoAdmin.SharedTextTest do
     refute get_in(article_params(b), ~w(article quotes 2 _key)) == key
     assert %{ok: true} = text(b, insert(bound, "Keep "), path)
     await(fn -> get_in(article_params(b), path) == "Keep Other" end)
+
+    if peer do
+      assert get_in(article_params(peer), path) == "Peer"
+      assert %{name: original, value: "Peer"} = text(peer, %{bind: true}, path)
+      assert original == old.name
+    end
+
     save(b, "article", article_params(b))
     assert [_, _, %{text: "Keep Other"}] = Repo.reload!(article).quotes
-    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert :sys.get_state(pid).text_removals == %{}
     refute Map.has_key?(:sys.get_state(pid).text.fields, {:entry, {:quotes, key, :text}})
   end
 
@@ -987,16 +1173,55 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   test "the last editor recovers an unsaved quote during session grace", c do
-    {article, a, b, _, key, path} = focused_quote(c)
+    recover_during_grace(c, :alone)
+  end
+
+  test "a waiting tab's receipt does not discard the editing tab's focused quote during grace", c do
+    recover_during_grace(c, :waiting)
+  end
+
+  test "a waiting tab without browser storage leaves the editing tab's recovery alone", c do
+    recover_during_grace(c, :no_storage)
+  end
+
+  defp recover_during_grace(c, stage) do
+    conn = fn tab, seq ->
+      if stage == :waiting,
+        do: put_connect_params(c.other_conn, %{"brando_tab" => tab, "brando_tab_seq" => seq}),
+        else: c.other_conn
+    end
+
+    {article, a, b, _, key, path} = focused_quote(%{c | other_conn: conn.("editing", 1)})
     %{name: name} = text(b, %{bind: true}, path)
     params = article_params(b)
     pid = EditSession.whereis(EditSession.ref_for(article))
+
+    if stage != :alone do
+      waiting_conn = conn.("waiting", 1)
+      {waiting, _} = live_form(waiting_conn, "/admin/articles/update/#{article.id}", "article_form")
+      assert form_assigns(waiting).tab_access.mode == :waiting
+      await(fn -> get_in(article_params(waiting), path) == "First" end)
+      clients = :sys.get_state(pid).clients
+      assert clients[waiting.pid].read_only
+
+      if stage == :waiting do
+        assert clients[waiting.pid].text_editor == {form_assigns(waiting).current_user.id, "waiting"}
+        assert clients[b.pid].text_editor == {form_assigns(b).current_user.id, "editing"}
+      end
+
+      drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
+      await(fn -> is_nil(get_in(article_params(waiting), path)) end)
+      assert get_in(article_params(b), path) == "First"
+      assert %{name: ^name} = text(b, %{bind: true}, path)
+      GenServer.stop(waiting.pid)
+    end
+
     # Test sessions normally stop as soon as the last editor leaves.
     :sys.replace_state(pid, &%{&1 | grace_ms: 10_000})
     GenServer.stop(a.pid)
     GenServer.stop(b.pid)
     await(fn -> :sys.get_state(pid).clients == %{} end)
-    {reopened, _} = live_form(c.other_conn, "/admin/articles/update/#{article.id}", "article_form")
+    {reopened, _} = live_form(conn.("editing", 2), "/admin/articles/update/#{article.id}", "article_form")
     :sys.replace_state(pid, &%{&1 | grace_ms: 0})
     form = with_target(reopened, cid_of(reopened, "#article_form-el"))
     render_hook(form, "recover_form", Map.put(params, "_target", ["image_editor_upload"]))

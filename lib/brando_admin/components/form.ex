@@ -2778,8 +2778,8 @@ defmodule BrandoAdmin.Components.Form do
   defp cast_entry_params(socket, entry, params, stale, superuser?) do
     %{schema: schema} = socket.assigns
     params = LockedFields.lock_row_params(params, schema, socket.assigns[:form_blueprint], superuser?, entry)
-    {changeset, _, versions} = cast_entry_edit(socket, entry, params, nil, stale, superuser?)
-    {changeset, versions}
+    {changeset, _, snapshot} = cast_entry_edit(socket, entry, params, nil, stale, superuser?)
+    {changeset, snapshot}
   end
 
   defp save_superuser?(socket), do: Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
@@ -2812,7 +2812,7 @@ defmodule BrandoAdmin.Components.Form do
     owned = owned_assets(socket)
     current = socket.assigns.form.source
 
-    {params, shared, versions} = SharedText.overlay(params, socket)
+    {params, shared, snapshot} = SharedText.overlay(params, socket)
 
     params =
       params
@@ -2827,7 +2827,7 @@ defmodule BrandoAdmin.Components.Form do
     |> drop_echoes(current, Map.drop(replaced_values(socket), shared), target)
     |> keep_fields(current, stale)
     |> then(fn {changeset, echoed} ->
-      {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed, versions}
+      {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed, snapshot}
     end)
   end
 
@@ -4746,8 +4746,9 @@ defmodule BrandoAdmin.Components.Form do
     keys =
       with true <- Brando.config(:collaborative_text),
            pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
-        mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
-        announce_text_save(socket, pid, entry, mode, keys, %{})
+        snapshot = save.text_snapshot
+        mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, snapshot[:versions] || %{}, keys}
+        announce_text_save(socket, pid, entry, mode, keys, snapshot[:seen])
       else
         _ -> keys
       end
@@ -4766,28 +4767,26 @@ defmodule BrandoAdmin.Components.Form do
 
   defp announce_save(_socket, _entry, _save), do: :ok
 
-  # Only overlapping first saves can propose moving a saved ID. Read in
-  # the form's scope, outside the session. An obsolete result must neither
-  # settle a revision nor advertise its superseded IDs to the other forms.
-  defp announce_text_save(socket, pid, entry, mode, keys, verified) do
-    case EditSession.text(pid, {:saved, entry, mode, SharedText.removals(socket), verified}) do
-      {:verify, moves} ->
-        with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true),
-             true <- stored_moves?(stored, moves) do
-          announce_text_save(socket, pid, stored, mode, keys, moves)
-        else
-          _ -> SharedText.saved_keys(socket, keys)
-        end
+  # Reconcile every surviving key against the same scoped read. The
+  # session may have a newer ID (or a removal) for the other keys.
+  defp announce_text_save(socket, pid, entry, mode, keys, seen) do
+    removed = SharedText.removals(socket)
+
+    case EditSession.text(pid, {:saved, entry, mode, removed, seen}) do
+      {:verify, latest} ->
+        verify_text_save(socket, pid, mode, removed, latest)
+        SharedText.saved_keys(socket, keys)
 
       _ ->
         keys
     end
   end
 
-  defp stored_moves?(entry, moves) do
-    Enum.all?(moves, fn {{field, _}, id} ->
-      Enum.any?(Map.get(entry, field) || [], &(SubformHelpers.row_key(&1) == id))
-    end)
+  defp verify_text_save(socket, pid, mode, removed, seen) do
+    with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true),
+         {:verify, latest} <- EditSession.text(pid, {:saved, stored, mode, removed, {:verified, seen}}) do
+      verify_text_save(socket, pid, mode, removed, latest)
+    end
   end
 
   # Not while this form saves: its own save rebuilds it, and if the save
@@ -7065,7 +7064,7 @@ defmodule BrandoAdmin.Components.Form do
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
 
-    {cast, versions} =
+    {cast, snapshot} =
       cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), superuser?)
 
     changeset =
@@ -7104,7 +7103,7 @@ defmodule BrandoAdmin.Components.Form do
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
 
     save = %{
-      text_versions: versions,
+      text_snapshot: snapshot,
       schema: schema,
       current_user: current_user,
       form_blueprint: form_blueprint,
@@ -7167,7 +7166,7 @@ defmodule BrandoAdmin.Components.Form do
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
 
-    {cast, versions} =
+    {cast, snapshot} =
       cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), superuser?)
 
     changeset =
@@ -7185,7 +7184,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = Translation.put_acknowledged(socket, params)
 
     save = %{
-      text_versions: versions,
+      text_snapshot: snapshot,
       schema: schema,
       current_user: current_user,
       form_blueprint: form_blueprint,
@@ -12189,7 +12188,7 @@ defmodule BrandoAdmin.Components.Form do
     listed_rows = Map.drop(listed_rows, stale)
     entry_or_default = entry || struct(schema)
 
-    {changeset, echoed, _versions} =
+    {changeset, echoed, _snapshot} =
       cast_entry_edit(socket, entry_or_default, entry_params, target, stale, superuser?(socket))
 
     changeset = Map.put(changeset, :action, :validate)
