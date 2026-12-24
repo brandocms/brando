@@ -1632,14 +1632,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     text_path(block, rest, ["block"], [])
   end
 
-  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) do
+  defp text_path(%{} = block, [key], path, []) when key in ["anchor", "description"] do
+    {:ok, [key], :plain, block[key], path ++ [key]}
+  end
+
+  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) and is_binary(index) do
     with rows when is_list(rows) <- map[key],
          {i, ""} when i >= 0 <- Integer.parse(index),
          %{} = row <- Enum.at(rows, i),
          false <- row["placement"] in [:hidden, "hidden"],
          {_, field} <- List.keyfind(@rel_identities, key, 0),
          name when name not in [nil, ""] <- row[to_string(field)],
-         1 <- Enum.count(rows, &(&1[to_string(field)] == name)) do
+         1 <- Enum.count(rows, &(&1[to_string(field)] == name)),
+         true <- Enum.all?(rows, &(identity(&1, key) != :none)) do
       skeleton = Enum.map(rows, &identity_map(identity(&1, key)))
       step = {:at, key, identity(row, key), skeleton}
       text_path(row, rest, path ++ [step], stable ++ [{key, name}])
@@ -1658,17 +1663,51 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {:ok, stable ++ ["value"], :plain, value, path ++ ["value"]}
   end
 
-  defp text_path(%{"data" => %{"type" => type, "data" => data} = ref}, ["data", "data", field], path, stable)
-       when type in [:header, "header"] and field in ["text", "id", "link"] do
-    {:ok, stable ++ [field], :plain, data[field], path ++ [{:map, "data", ref}, "data", field]}
-  end
-
-  defp text_path(%{"data" => %{"type" => type, "data" => data} = ref}, ["data", "data", "text"], path, stable)
-       when type in [:text, "text"] do
-    {:ok, stable ++ ["text"], :rich, data["text"], path ++ [{:map, "data", ref}, "data", "text"]}
+  defp text_path(%{"data" => %{"type" => type, "data" => %{} = data} = ref}, ["data", "data", field], path, stable) do
+    with kind when kind in [:plain, :rich] <- ref_input(type, field) do
+      {:ok, stable ++ [field], kind, data[field], path ++ [{:map, "data", ref}, "data", field]}
+    end
   end
 
   defp text_path(_, _, _, _), do: :error
+
+  # Only rendered, editable leaves. In particular, HTML templates and
+  # Markdown are code fields, even though the stored attribute is :text.
+  defp ref_input(type, field) when type in [:header, "header"] and field in ~w(text id link), do: :plain
+  defp ref_input(type, "text") when type in [:comment, "comment"], do: :plain
+  defp ref_input(type, "text") when type in [:text, "text"], do: :rich
+  defp ref_input(type, "title") when type in [:picture, "picture", :video, "video"], do: :rich
+  defp ref_input(type, field) when type in [:picture, "picture"] and field in ~w(alt credits link), do: :plain
+  defp ref_input(type, field) when type in [:file, "file"] and field in ~w(title label description class), do: :plain
+  defp ref_input(_, _), do: :error
+
+  @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
+  def overlay_text(%{"block" => block} = params, edits), do: %{params | "block" => overlay_text(block, edits)}
+
+  def overlay_text(params, edits),
+    do: Enum.reduce(edits, params, fn {path, value}, acc -> overlay_leaf(acc, path, value) end)
+
+  defp overlay_leaf(%{} = map, [{key, name} | rest], value) when is_map_key(map, key) do
+    {_, field} = List.keyfind(@rel_identities, key, 0)
+    field = to_string(field)
+
+    update = fn
+      %{^field => ^name} = row -> overlay_leaf(row, rest, value)
+      row -> row
+    end
+
+    Map.update!(map, key, fn
+      %{} = rows -> Map.new(rows, fn {index, row} -> {index, update.(row)} end)
+      rows when is_list(rows) -> Enum.map(rows, update)
+      other -> other
+    end)
+  end
+
+  defp overlay_leaf(%{"data" => %{"data" => %{} = data}} = map, [key], value) when is_map_key(data, key),
+    do: put_in(map, ["data", "data", key], value)
+
+  defp overlay_leaf(%{} = map, [key], value) when is_map_key(map, key), do: Map.put(map, key, value)
+  defp overlay_leaf(map, _, _), do: map
 
   defp without_children(%Changeset{changes: changes, data: data} = changeset) do
     changes =

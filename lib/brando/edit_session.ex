@@ -27,6 +27,12 @@ defmodule Brando.EditSession do
     empty: each replica notices (`:DOWN`), joins a new session seeded from
     its own state and casts again the ops the old one never confirmed.
 
+  With `config :brando, :collaborative_text, true`, entry forms also join
+  for text. The first binding seeds a field in the entry's ephemeral Yjs
+  document. A block text edit goes through the same reducer and revision
+  order as a structural change. Entry inputs read merged values at cast
+  time, including when the saving browser still shows a previous value.
+
   ## Saves
 
   The session holds unsaved state, never a second copy of the saved entry.
@@ -363,17 +369,7 @@ defmodule Brando.EditSession do
 
   defp rebase_all(%schema{id: id} = entry, mode) do
     if pid = whereis(ref_for(entry)) do
-      if mode == :carry do
-        text(
-          pid,
-          {:reset,
-           fn
-             {:entry, key}, field -> field.rev == 0 and Map.get(entry, key) != field.initial
-             _, _ -> false
-           end}
-        )
-      end
-
+      if mode == :carry and Brando.config(:collaborative_text) == true, do: text(pid, {:saved, entry, :outside})
       if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
     end
 
@@ -439,8 +435,9 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_call({:join_text, pid, opts}, _from, session) do
+    session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
-    {:reply, {:ok, self(), session.data.epoch, Text.values(session.text)}, session}
+    {:reply, {:ok, self(), session.data.epoch, Text.dirty(session.text)}, session}
   end
 
   def handle_call({:text, pid, request}, _from, session) do
@@ -572,6 +569,8 @@ defmodule Brando.EditSession do
   end
 
   def handle_cast({:leave, pid, field}, session) do
+    session = if field == :shared_text, do: clear_cursor(session, pid), else: session
+
     session =
       case session.clients do
         %{^pid => client} ->
@@ -707,8 +706,12 @@ defmodule Brando.EditSession do
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
     broadcast_state(session, field, origin, reason, conflicts, rescues)
 
+    # A normal save replays all later ops onto the same rows. Keep those
+    # bindings (including undo history) across the new database ids.
+    replace? = mode == :carry or match?({:client, {:detached, _}}, mode)
+
     reset_text(session, fn
-      {:block, ^field, _, _}, _ -> true
+      {:block, ^field, uid, _}, _ -> replace? or not Ops.known?(Data.state(data, field), uid)
       _, _ -> false
     end)
   end
@@ -913,6 +916,16 @@ defmodule Brando.EditSession do
     {:reply, Text.values(session.text), session}
   end
 
+  defp text_request(session, _pid, {:block_values, field, uid}) do
+    {:reply, Text.block_values(session.text, field, uid), session}
+  end
+
+  defp text_request(session, _pid, {:saved, entry, mode}) do
+    {names, text} = Text.saved(session.text, entry, mode)
+    if mode == :outside, do: tell_text(session, :saved)
+    {:reply, :ok, replace_text(session, names, text)}
+  end
+
   defp text_request(session, _pid, {:reset, predicate}) do
     {:reply, :ok, reset_text(session, predicate)}
   end
@@ -927,15 +940,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:bind, key, kind, value}) do
-    case Text.bind(session.text || Text.new(), key, kind, value) do
-      {:ok, field, text} ->
-        cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
-        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
-        {:reply, {:ok, reply}, %{session | text: text}}
-
-      :error ->
-        {:reply, :error, session}
-    end
+    if text_target?(session, pid, key), do: bind_text(session, pid, key, kind, value), else: {:reply, :error, session}
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
@@ -943,12 +948,7 @@ defmodule Brando.EditSession do
          true <- text_target?(session, pid, key) do
       payload = %{name: name, user: user, cursor: cursor}
       tell_text(session, {:cursor, key, payload, pid})
-
-      cursors =
-        if cursor,
-          do: Map.put(session.cursors, pid, {key, payload}),
-          else: Map.delete(session.cursors, pid)
-
+      cursors = if cursor, do: Map.put(session.cursors, pid, {key, payload}), else: Map.delete(session.cursors, pid)
       {:reply, :ok, %{session | cursors: cursors}}
     else
       _ -> {:reply, :error, session}
@@ -967,10 +967,23 @@ defmodule Brando.EditSession do
     end
   end
 
+  defp bind_text(session, pid, key, kind, value) do
+    case Text.bind(session.text || Text.new(), key, kind, value) do
+      {:ok, field, text} ->
+        cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
+        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
+        {:reply, {:ok, reply}, %{session | text: text}}
+
+      :error ->
+        {:reply, :error, session}
+    end
+  end
+
   defp text_target?(_session, _pid, {:entry, _}), do: true
 
   defp text_target?(session, pid, {:block, field, uid, _}) do
-    MapSet.member?(session.clients[pid].fields, field) and Ops.known?(Data.state(session.data, field), uid)
+    state = Data.state(session.data, field)
+    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and Ops.known?(state, uid)
   end
 
   defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
@@ -990,6 +1003,10 @@ defmodule Brando.EditSession do
 
   defp reset_text(session, predicate) do
     {names, text} = Text.drop(session.text, predicate)
+    replace_text(session, names, text)
+  end
+
+  defp replace_text(session, names, text) do
     if names != [], do: tell_text(session, {:reset, names})
     cursors = Map.reject(session.cursors, fn {_, {_, cursor}} -> cursor.name in names end)
     %{session | text: text, cursors: cursors}

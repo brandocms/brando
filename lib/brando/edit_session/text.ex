@@ -102,6 +102,54 @@ defmodule Brando.EditSession.Text do
     end
   end
 
+  def dirty(nil), do: %{}
+
+  def dirty(text) do
+    for {{:entry, key}, %{initial: initial, value: value}} <- text.fields, initial != value, into: %{}, do: {key, value}
+  end
+
+  def block_values(nil, _, _), do: []
+
+  def block_values(text, field, uid) do
+    for {{:block, ^field, ^uid, path}, %{rev: rev, value: value}} <- text.fields, rev > 0, do: {path, value}
+  end
+
+  # An outside write replaces pristine text. Preserve concurrent edits, even
+  # those already accepted after the save took its snapshot. A working copy
+  # explicitly replaces the previous contents of the entry.
+  def saved(nil, _, _), do: {[], nil}
+
+  def saved(text, entry, mode) do
+    {names, text} =
+      drop(text, fn
+        {:entry, {_, _, _}}, _ ->
+          true
+
+        {:entry, key}, field ->
+          mode == :working_copy or (field.value == field.initial and stored(entry, key) != field.initial)
+
+        _, _ ->
+          false
+      end)
+
+    fields =
+      Map.new(text.fields, fn
+        {{:entry, key} = id, field} -> {id, %{field | initial: stored(entry, key)}}
+        pair -> pair
+      end)
+
+    {names, %{text | fields: fields}}
+  end
+
+  defp stored(entry, {key, language}) do
+    case Brando.Type.I18nString.cast(Map.get(entry, key)) do
+      {:ok, values} -> values[language] || ""
+      :error -> ""
+    end
+  end
+
+  defp stored(entry, key), do: Map.get(entry, key) || ""
+
   def values(nil), do: %{}
 
   def values(text) do

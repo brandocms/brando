@@ -2798,7 +2798,7 @@ defmodule E2EFixtureController do
     {:memory, bytes} = Process.info(pid, :memory)
     state = :sys.get_state(pid)
     snapshots = if state.text, do: Enum.sum(for {_, f} <- state.text.fields, do: byte_size(f.snapshot)), else: 0
-    json(conn, %{bytes: bytes, snapshots: snapshots})
+    json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text)})
   end
 
   # Pages as synchronized translations, which have a trash (the SyncTest

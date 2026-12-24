@@ -38,7 +38,7 @@ defmodule Brando.EditSession.RichText do
   @containers ~w(paragraph heading blockquote bulletList orderedList listItem horizontalRule codeBlock)
 
   def seed(fragment, html) do
-    with true <- Brando.RichText.safe_html?(html) do
+    if Brando.RichText.safe_html?(html) do
       nodes = if html == "", do: [{"p", [], []}], else: Tree.parse_fragment(html)
       children = children(nodes, %{})
       for child <- children, do: :ok = XmlFragment.push(fragment, child)
@@ -49,7 +49,7 @@ defmodule Brando.EditSession.RichText do
         _ -> :error
       end
     else
-      _ -> :error
+      :error
     end
   rescue
     _ -> :error

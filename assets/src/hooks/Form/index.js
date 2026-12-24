@@ -189,7 +189,9 @@ export default (app) => ({
         // Lock the field wrapper — sticky: the form re-renders on every
         // validate and a plain classList.add would be wiped by the patch
         const fieldWrapper = fieldPresence.closest('.field-wrapper')
-        if (fieldWrapper && !(this.textEpoch && fieldWrapper.querySelector('textarea, input[type=text], input[type=email], input[type=url], .tiptap-text'))) {
+        const shared = this.textEpoch && !fieldWrapper?.querySelector('.code-editor') &&
+          fieldWrapper?.querySelector('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone], .tiptap-text')
+        if (fieldWrapper && !shared) {
           this.js().addClass(fieldWrapper, 'field-locked')
         }
       }

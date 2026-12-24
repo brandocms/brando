@@ -395,6 +395,12 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket}
   end
 
+  def update(%{event: "edit_text", pid: pid, message: :saved}, socket) do
+    if SharedText.joined?(socket, pid),
+      do: {:ok, take_saved_entry(socket, %{keys: nil, tabs: []})},
+      else: {:ok, socket}
+  end
+
   def update(%{event: "edit_text", pid: pid, message: message}, socket) do
     {socket, changes} = SharedText.receive_message(socket, pid, message)
     {:ok, apply_remote(socket, changes)}
@@ -419,7 +425,7 @@ defmodule BrandoAdmin.Components.Form do
   # fields draw again, and inputs that keep read decisions decide anew.
   def update(%{event: "recheck_reads"}, socket) do
     {:ok,
-     assign(socket,
+     assign(join_text(socket),
        read_generation: Brando.Authorization.Boundary.read_generation(),
        impact_review: nil,
        impact_collection: nil
@@ -3384,6 +3390,11 @@ defmodule BrandoAdmin.Components.Form do
   # A value equal to the saved one leaves no change, and the form shows a
   # field's param before its saved value: the param this editor's browser
   # sent for the field goes, or the field keeps showing what it typed.
+  defp apply_field_change(cs, %{field: field, value: rows, rows?: true}, _) do
+    cs = SubformHelpers.put_entries(cs, field, rows)
+    %{cs | params: drop_param(cs.params, field)}
+  end
+
   defp apply_field_change(cs, %{field: field, value: value, assoc?: assoc?}, asset_fk_map) do
     cs =
       if assoc? do
@@ -4658,10 +4669,10 @@ defmodule BrandoAdmin.Components.Form do
   # The notice carries the new embedded rows the save wrote, by the keys
   # the other forms know them by (`RelationRows.written/2`).
   defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset}) do
-    if socket.assigns[:blocks_detached?] do
-      if pid = EditSession.whereis(EditSession.ref_for(entry)) do
-        EditSession.text(pid, {:reset, fn key, _ -> match?({:entry, _}, key) end})
-      end
+    with true <- Brando.config(:collaborative_text),
+         pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
+      mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: :save
+      EditSession.text(pid, {:saved, entry, mode})
     end
 
     Phoenix.PubSub.broadcast(

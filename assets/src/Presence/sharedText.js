@@ -10,8 +10,8 @@ function encode(bytes) {
 }
 
 const remote = Symbol('session')
-const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url]') &&
-  !input.readOnly && !input.disabled && !input.closest('.cm-editor, [phx-hook="Brando.CodeMirror"]')
+const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
+  !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
 
 export function sharedText(hook) {
   const bindings = new Map()
@@ -58,7 +58,8 @@ export function sharedText(hook) {
         push({ name: field.name, update: encode(bytes) }, ack => {
           if (ack?.error && bindings.get(input) === field) {
             release(input)
-            tiptap?.restartEditor()
+            if (tiptap) tiptap.restartEditor()
+            else if (input.isConnected) bind(input)
           }
         })
       })
@@ -98,7 +99,7 @@ export function sharedText(hook) {
       if (names.includes(field.name)) {
         release(input)
         if (field.tiptap) field.tiptap.restartEditor()
-        else if (document.activeElement === input) bind(input)
+        else if (input.isConnected) bind(input)
       }
     }
   })

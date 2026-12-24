@@ -113,7 +113,7 @@ export default app => ({
 
   startEditor(collaboration, unsupported = false) {
     this._collaboration = collaboration
-    this._unsupported = unsupported
+    this._unsupported = !!unsupported
     this._configuration = this.configuration()
     this._input = this.el.querySelector('.tiptap-text')
     this._field = this.el.dataset.tiptapType === 'rich_text' ? this._input.name : this.el.closest('.blocks-wrapper')?.dataset.blockField
@@ -191,6 +191,7 @@ export default app => ({
         tiptapInput: this._input,
       },
     })
+    if (unsupported) this._instance.showError(unsupported)
   },
 
   // A nested RenderVar is a presentation component. Editor actions belong to
@@ -469,7 +470,7 @@ export default app => ({
   remount() { this.replaceContent() },
 
   commitInput(onCommitted = () => {}) {
-    if (this._collaboration) { onCommitted(); return }
+    if (this._collaboration || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
     input.value = this._shown = this._editor.getHTML()

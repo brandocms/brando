@@ -24485,6 +24485,11 @@ msgstr ""
 msgid "This suggestion was already reviewed"
 msgstr ""
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This text contains formatting that shared editing cannot preserve. It is read-only."
+msgstr ""
+
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
 msgid "This translation is in the trash already. It stays there, and becomes an independent entry if the translations are kept."

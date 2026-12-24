@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.SharedText
   alias Ecto.Changeset
 
   def attach_block_events(socket) do
@@ -47,7 +48,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   ## Block events
 
   def handle_block_event("shared_text", params, socket),
-    do: {:halt, BrandoAdmin.Components.Form.SharedText.event(socket, params), socket}
+    do: {:halt, SharedText.event(socket, params), socket}
 
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target),
@@ -536,6 +537,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   def handle_block_event("validate_block", %{"_target" => params_target, "child_block" => params}, socket) do
+    params = SharedText.overlay_block(params, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -604,6 +606,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   def handle_block_event("validate_block", %{"_target" => params_target, "entry_block" => params}, socket) do
+    params = SharedText.overlay_block(params, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid

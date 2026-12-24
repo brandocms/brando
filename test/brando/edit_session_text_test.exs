@@ -3,6 +3,7 @@ defmodule Brando.EditSessionTextTest do
 
   alias Brando.EditSession
   alias Brando.EditSession.Text
+  alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
   @key {:entry, :title}
@@ -75,5 +76,34 @@ defmodule Brando.EditSessionTextTest do
     Brando.Tenant.put_prefix("tenant_acme_production")
     {:ok, tenant, _, %{}} = EditSession.join_text(EditSession.ref(Brando.Pages.Page, id, :en), [])
     refute pid == tenant
+  end
+
+  test "the first writers racing to join get the same seed and root" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, read_only: true)
+
+    writers =
+      for value <- ["A", "B"] do
+        Task.async(fn ->
+          {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+          EditSession.text(pid, {:bind, @key, :plain, value})
+        end)
+      end
+
+    assert [{:ok, field}, {:ok, field}] = Task.await_many(writers)
+    assert field.value in ["A", "B"]
+    assert map_size(:sys.get_state(pid).text.fields) == 1
+  end
+
+  test "a delayed validate finds a moved table row and does not recreate a removed one" do
+    row = fn key -> %{"sync_uid" => key, "vars" => %{"0" => %{"key" => "cell", "value" => "old"}}} end
+    params = %{"block" => %{"table_rows" => %{"0" => row.("B"), "1" => row.("A")}}}
+
+    edits = [
+      {[{"table_rows", "A"}, {"vars", "cell"}, "value"], "merged"},
+      {[{"table_rows", "C"}, {"vars", "cell"}, "value"], "deleted"}
+    ]
+
+    assert Ops.overlay_text(params, edits) == put_in(params, ~w(block table_rows 1 vars 0 value), "merged")
   end
 end

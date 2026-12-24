@@ -38,4 +38,33 @@ defmodule Brando.EditSessionRichTextTest do
     assert :error = Text.update(text, @key, field.name, Base.encode64(Yex.encode_state_as_update!(client)))
     assert {:ok, "<p>Hello</p>"} = RichText.read(Doc.get_xml_fragment(text.doc, field.name))
   end
+
+  test "formatting and an insertion from different clients merge in either order" do
+    {:ok, field, _} = Text.bind(Text.new(), @key, :rich, "<p>Walk here</p>")
+
+    edit = fn action ->
+      doc = Doc.new()
+      :ok = Yex.apply_update(doc, field.snapshot)
+      vector = Yex.encode_state_vector!(doc)
+      paragraph = doc |> Doc.get_xml_fragment(field.name) |> Yex.XmlFragment.get(0)
+      action.(Yex.XmlElement.get(paragraph, 0))
+      Base.encode64(Yex.encode_state_as_update!(doc, vector))
+    end
+
+    bold = edit.(&Yex.XmlText.format(&1, 0, 4, %{"bold" => %{}}))
+    append = edit.(&Yex.XmlText.insert(&1, 9, " 🌱"))
+
+    for updates <- [[bold, append], [append, bold, append]] do
+      start = %{Text.new() | fields: %{@key => field}}
+      :ok = Yex.apply_update(start.doc, field.snapshot)
+
+      result =
+        Enum.reduce(updates, start, fn update, text ->
+          {:ok, _, next} = Text.update(text, @key, field.name, update)
+          next
+        end)
+
+      assert Text.values(result) == %{introduction: "<p><strong>Walk</strong> here 🌱</p>"}
+    end
+  end
 end
