@@ -211,13 +211,12 @@ defmodule Brando.Content.VideoRerenderTest do
     assert Repo.reload!(ctx.video).thumbnail_id == nil
   end
 
-  defp global_video_page!(ctx) do
-    code = ~S|<.video src={Brando.Sites.global("en", "footer", "clip").video} />|
+  defp global_video_page!(ctx, code \\ ~S|<.video src={Brando.Sites.global("en", "footer", "clip").video} />|) do
     module = Factory.insert(:module, type: :heex, code: code)
     page!(ctx.user, block!(ctx.user, module))
   end
 
-  test "image delivery refreshes the stored HEEx poster read through Sites.global/3", ctx do
+  test "image delivery refreshes stored HEEx posters read through both global getters", ctx do
     preserve_cache(:globals)
     cdn = %Brando.CDN.Config{enabled: true, keep_local_copy: false, media_url: "https://images.example.test"}
     put_test_env(Brando.Images, Keyword.put(Brando.config(Brando.Images), :cdn, cdn))
@@ -226,18 +225,30 @@ defmodule Brando.Content.VideoRerenderTest do
     vars = [%Var{key: "clip", type: :video, video_id: ctx.video.id}]
     Factory.insert(:global_set, key: "footer", language: :en, creator: ctx.user, vars: vars)
     Brando.Cache.Globals.set()
-    page = global_video_page!(ctx)
-    assert page.rendered_blocks =~ ~s(poster="/media/images/footer.jpg")
+
+    pages = [
+      global_video_page!(ctx),
+      global_video_page!(ctx, ~S|<% clip = Brando.Sites.global "en", "footer", "clip" %><.video src={clip.video} />|),
+      global_video_page!(
+        ctx,
+        ~S|<% {:ok, clip} = Brando.Sites.get_global("en", "footer", "clip") %><.video src={clip.video} />|
+      )
+    ]
+
+    for page <- pages, do: assert(page.rendered_blocks =~ ~s(poster="/media/images/footer.jpg"))
 
     Oban.Testing.with_testing_mode(:manual, fn ->
       Repo.update!(Ecto.Changeset.change(image, cdn: true))
-      assert [{:ok, job}] = Brando.Images.Rerender.queue([image.id], hold: "sizes")
-      assert job.meta["brando_hold"] == ["sizes"]
-      assert RenderQueue.release("sizes") == 1
+      jobs = Brando.Images.Rerender.queue([image.id], hold: "sizes")
+      assert Enum.sort(for {:ok, job} <- jobs, do: job.args["entry_id"]) == Enum.sort(Enum.map(pages, & &1.id))
+      for {:ok, job} <- jobs, do: assert(job.meta["brando_hold"] == ["sizes"])
+      assert RenderQueue.release("sizes") == length(pages)
       assert %{failure: 0} = Oban.drain_queue(queue: :default)
     end)
 
-    assert Repo.reload!(page).rendered_blocks =~ ~s(poster="https://images.example.test/media/images/footer.jpg")
+    for page <- pages do
+      assert Repo.reload!(page).rendered_blocks =~ ~s(poster="https://images.example.test/media/images/footer.jpg")
+    end
   end
 
   test "a committed cover reaches cached globals, gallery videos and the pages reading globals", ctx do

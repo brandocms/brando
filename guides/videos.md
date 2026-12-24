@@ -473,8 +473,9 @@ again for those.
 
 Changing a video refreshes stored HTML for entries that show it directly,
 in galleries or through globals, including HEEx modules that call
-`Brando.Sites.global/3` directly. Processing a cover or moving it to a CDN
-also refreshes the pages that use it, even if the video is in the trash.
+`Brando.Sites.global/3` or `Brando.Sites.get_global/3` directly. Processing a
+cover or moving it to a CDN also refreshes the pages that use it, even if
+the video is in the trash.
 
 Brando clears cached testimonial queries before rendering pages that select
 a testimonial with a video field, or use a list datasource declared on the
