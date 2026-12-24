@@ -1,11 +1,8 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { serverLatency } from '../../test-support/latency'
 import { syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady, setPreviewDevice } from '../../utils'
 
-// The Liquid variants and the HEEx one at the root are in
-// block_preview_renders_test.exs; this one keeps the slot drawer and the
-// iframe in the loop.
-test('heex regions retain unsaved content after owner reactivation inside a container', async ({ page }) => {
-  test.setTimeout(90000)
+async function createRegions(page) {
   const name = 'Region preview heex'
   const ref = name => ({
     name, description: name, uid: `preview-heex-${name}`,
@@ -17,7 +14,8 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
       attributes: {
         name: { en: name, no: name }, namespace: { en: '09 NOTES & REGIONS', no: '09 NOTES & REGIONS' },
         help_text: { en: 'Preview fixture' }, class: 'region-preview', type: 'heex',
-        code: '<article class="region-preview"><aside><.ref block={@block} ref={:sidebar} /></aside><section><.ref block={@block} ref={:related} /></section></article>',
+        // Keep the first paragraph clear of the site's fixed mobile header.
+        code: '<article class="region-preview" style="padding-top:80px"><aside><.ref block={@block} ref={:sidebar} /></aside><section><.ref block={@block} ref={:related} /></section></article>',
         refs: [ref('sidebar'), ref('related')], vars: [], multi: false, datasource: false,
       },
     },
@@ -59,6 +57,16 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
   await addText('Related block')
   await drawer.getByRole('button', { name: 'Done', exact: true }).click()
 
+  return { drawer, setText }
+}
+
+// The Liquid variants and the HEEx one at the root are in
+// block_preview_renders_test.exs; this one keeps the slot drawer and the
+// iframe in the loop.
+test('heex regions retain unsaved content after owner reactivation inside a container', async ({ page }) => {
+  test.setTimeout(90000)
+  const { drawer, setText } = await createRegions(page)
+
   // The region is mounted beside its owner. Both that module and its
   // enclosing container are closed when we select the second child.
   const ownerUid = await page.getByRole('button', {
@@ -97,4 +105,43 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
   await expect(frame.locator('.region-preview section p')).toHaveText(['Related block'])
   await expect(frame.locator('body')).not.toContainText('[$ slot:')
   await expect(frame.locator('body')).not.toContainText('[$ content $]')
+})
+
+test('a delayed region open yields to a newer field, unlink or another selection', async ({ page }) => {
+  const latency = await serverLatency(page)
+  const { drawer } = await createRegions(page)
+  await toggleLivePreview(page)
+  await waitForPreviewReady(page)
+  await setPreviewDevice(page, 'mobile')
+  const frame = getPreviewFrame(page)
+  const sidebar = page.getByRole('button', { name: 'sidebar Edit blocks · Footnotes', exact: true })
+  const title = page.getByLabel('Title', { exact: true })
+  const link = page.locator('.live-preview-link')
+  const pending = page.locator('.block-region-entry.phx-click-loading, .block-slot-drawer.phx-hook-loading')
+  const selectThen = async next => {
+    latency.set(1200)
+    await frame.getByText('First sidebar block').click()
+    await expect(pending).toHaveCount(1)
+    await expect(drawer).toHaveCount(0)
+    await next.click()
+    latency.set(0)
+    await expect(pending).toHaveCount(0)
+  }
+
+  for (const next of [title, link]) {
+    await selectThen(next)
+    await expect(drawer).toHaveCount(0)
+    await expect(next).toBeFocused()
+  }
+  await link.click()
+
+  for (const text of ['Second sidebar block', 'Related block']) {
+    await selectThen(frame.getByText(text))
+    await expect(drawer.locator('.tiptap', { hasText: text })).toBeFocused()
+    await drawer.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(drawer).toHaveCount(0)
+  }
+
+  await selectThen(sidebar)
+  await expect(drawer.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
 })

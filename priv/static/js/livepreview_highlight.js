@@ -73,7 +73,10 @@
   // Usually the nearest key wins. Bare Liquid text has no element to key,
   // and a top-level iframe now passes its clicks to its parent. Test just
   // those direct children against their markers, without wrapping the output.
+  let positionTarget = null
+  let pendingMove = null
   function blockAt({ target, clientX, clientY }) {
+    positionTarget = null
     const hit = rect => clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom
     const open = []
     for (const child of target.childNodes) {
@@ -82,11 +85,13 @@
         if (value.startsWith('[+:B<')) open.push(window.BrandoBlockPatch.markerUid(value))
         else if (value.startsWith('[-:B<')) open.pop()
       } else if (open.length && child.nodeType === Node.TEXT_NODE && child.nodeValue.trim()) {
+        positionTarget = target
         const range = page.createRange()
         range.selectNodeContents(child)
         if (Array.from(range.getClientRects()).some(hit)) return open.at(-1)
-      } else if (open.length && child.nodeName === 'IFRAME' && hit(child.getBoundingClientRect())) {
-        return open.at(-1)
+      } else if (open.length && child.nodeName === 'IFRAME') {
+        positionTarget = target
+        if (hit(child.getBoundingClientRect())) return open.at(-1)
       }
     }
     return target.closest('[data-lp-key]')?.dataset.lpKey.split(':')[0]
@@ -101,7 +106,19 @@
   page.addEventListener('pointerover', event => {
     if (state.linked && event.pointerType !== 'touch') hover(blockAt(event))
   }, true)
+  // Siblings without their own pointer target share a single pointerover.
+  // Recheck only those parents, at most once per animation frame.
+  page.addEventListener('pointermove', event => {
+    if (!state.linked || event.pointerType === 'touch' || event.target !== positionTarget) return
+    if (!pendingMove) requestAnimationFrame(() => {
+      const move = pendingMove
+      pendingMove = null
+      if (state.linked && move?.target === positionTarget) hover(blockAt(move))
+    })
+    pendingMove = event
+  }, true)
   page.addEventListener('pointerout', event => {
+    positionTarget = null
     if (!event.relatedTarget) hover(null)
   }, true)
   page.addEventListener('click', event => {

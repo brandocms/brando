@@ -5,22 +5,29 @@ const DEVICES = { desktop: { width: 1440 }, tablet: { width: 768, height: 1024 }
 // Refs have their own controls and uid in the editor, but render as part of
 // their module. A child module, on the other hand, has its own preview marker.
 const BLOCK = '[phx-hook="Brando.Block"]:not(.ref_block)'
-const REGION = '[data-slot-kind="region"]'
+const SLOT = '[data-slot-kind="region"], [data-slot-kind="footnote"]'
 const FIELDS = [
   'input:not([type="hidden"], [type="file"])', 'textarea', 'select', '[contenteditable="true"]',
   '.tiptap-activate', '.multiselect .button-edit', '.media-button.upload-trigger',
-  '.media-action-menu > .media-button', 'button.link-preview',
+  '.media-action-menu > .media-button', '.media-field-secondary-actions > .media-button',
+  '.media-field-replace > .media-button', 'button.link-preview',
 ].join(', ')
 
-// The normal edit button opens the drawer through LiveView. Focus the
-// requested field as soon as the patch reveals it, before the dialog's
-// default focus on the next frames.
-function openRegion({ drawer, button }, signal) {
+// Focus the requested field as soon as the patch reveals it, before the
+// dialog's default focus on the next frames.
+function openSlot({ owner, drawer, button, name }, signal, js) {
   if (drawer.classList.contains('visible')) return
+  const target = `#${CSS.escape(owner.id)}`
   return new Promise(resolve => {
     const finish = () => {
       observer.disconnect()
       signal.removeEventListener('abort', finish)
+      // Cancel in request order, before a later click can open this or
+      // another slot. Pushing from the drawer locks it against the late
+      // open patch until the owner has answered the cancellation.
+      if (signal.aborted && drawer.isConnected && owner.isConnected) {
+        js.push(drawer, 'close_block_slot', { target, value: { slot_uid: drawer.parentElement.dataset.blockSlot } })
+      }
       resolve()
     }
     const observer = new MutationObserver(() => {
@@ -28,7 +35,10 @@ function openRegion({ drawer, button }, signal) {
     })
     signal.addEventListener('abort', finish)
     observer.observe(drawer, { attributes: true, attributeFilter: ['class'] })
-    button.click()
+    // LiveView ignores clicks on a button awaiting a reply. Leave the
+    // region button free for another selection. TipTap pushes its own event.
+    if (button.matches('.tiptap-footnote')) button.click()
+    else js.push(drawer, 'open_block_slot', { target, value: { ref_name: name } })
   })
 }
 
@@ -140,15 +150,17 @@ export default app => ({
     return block
   },
 
-  // A region stays mounted beside its owner, outside the owner's block
-  // element. Follow the same parent uid and slot name as form recovery.
-  regionControls(slot) {
+  // Slots stay mounted beside the owner. Regions use the ref name,
+  // while each footnote has its own marker button in the owner's text.
+  slotControls(slot) {
     const owner = this.editorBlock(slot.parentElement.dataset.parent_uid)
-    const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value
-    if (!owner || !name) return
+    if (!owner) return
     const drawer = slot.querySelector(':scope > .block-slot-drawer')
-    const button = owner.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
-    if (drawer && button && !button.matches(':disabled')) return { owner, drawer, button }
+    const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value
+    const button = slot.dataset.slotKind === 'footnote'
+      ? owner.querySelector(`.tiptap-footnote[data-footnote-uid="${CSS.escape(slot.dataset.blockSlot)}"]`)
+      : name && owner.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
+    if (drawer && button && !button.matches(':disabled')) return { owner, drawer, button, name }
   },
 
   async openBlock(uid) {
@@ -162,13 +174,13 @@ export default app => ({
     // reveals the contents immediately and keeps the next validation in sync.
     this.focusedUid = uid
     const opening = []
-    const regions = []
-    for (let current = block; current; current = current.parentElement.closest(`${BLOCK}, ${REGION}`)) {
-      if (current.matches(REGION)) {
-        const region = this.regionControls(current)
-        if (!region) return
-        regions.unshift(region)
-        current = region.owner
+    const slots = []
+    for (let current = block; current; current = current.parentElement.closest(`${BLOCK}, ${SLOT}`)) {
+      if (current.matches(SLOT)) {
+        const slot = this.slotControls(current)
+        if (!slot) return
+        slots.unshift(slot)
+        current = slot.owner
       }
       if (current.parentElement.classList.contains('collapsed')) {
         current.querySelector(':scope > form > .block-toolbar .toggler input[type="checkbox"]:checked')?.click()
@@ -180,9 +192,9 @@ export default app => ({
     // Until the outermost frame finishes growing, the document can be too
     // short to scroll to the field. A second click may supersede this one.
     if (opening.length) await Promise.allSettled(opening)
-    for (const region of regions) {
+    for (const slot of slots) {
       if (signal.aborted || !block.isConnected) return
-      await openRegion(region, signal)
+      await openSlot(slot, signal, this.js())
     }
     if (signal.aborted || this.editorBlock(uid) !== block) return
     this.selection = null
@@ -192,7 +204,7 @@ export default app => ({
   focusBlock(block) {
     const content = block.querySelector(':scope > form > .block-content')
     const field = content && Array.from(content.querySelectorAll(FIELDS)).find(el =>
-      !el.matches(':disabled, [readonly], [aria-disabled="true"]') &&
+      !el.matches(':disabled, [readonly], [aria-disabled="true"], .destructive') &&
       !el.closest('.block-toolbar, [inert], [data-presence-locked="true"], .field-locked') &&
       el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
     )

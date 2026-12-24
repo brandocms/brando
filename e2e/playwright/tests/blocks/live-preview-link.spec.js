@@ -134,7 +134,7 @@ test('switching fields keeps the visible bottom of a tall block in place', async
   expect(await rendered.evaluate(() => window.scrollY)).toBe(position)
 })
 
-async function nestedLiquid(page, code, type = 'string') {
+async function nestedLiquid(page, code, type = 'string', copies = 1) {
   const name = 'Nested preview'
   const response = await page.request.post('/__e2e/db/factory', {
     data: {
@@ -154,9 +154,11 @@ async function nestedLiquid(page, code, type = 'string') {
   await page.getByLabel('URI', { exact: true }).fill('nested-preview')
   await page.getByRole('button', { name: 'Add block', exact: true }).click()
   await page.getByRole('button', { name: 'Container', exact: true }).click()
-  await page.locator('[data-block-type="container"] .block-plus').first().click()
-  await page.getByRole('button', { name, exact: true }).click()
-  await syncLV(page)
+  for (let i = 0; i < copies; i++) {
+    await page.locator('[data-block-type="container"] .block-plus').first().click()
+    await page.getByRole('button', { name, exact: true }).click()
+    await syncLV(page)
+  }
   await toggleLivePreview(page)
   await waitForPreviewReady(page)
   await setPreviewDevice(page, 'mobile')
@@ -165,23 +167,29 @@ async function nestedLiquid(page, code, type = 'string') {
   return frame
 }
 
-test('clicking bare Liquid text selects its module inside a container', async ({ page }) => {
-  const frame = await nestedLiquid(page, '{{ label }}')
-  const parent = frame.getByText('Nested label', { exact: true })
-  const point = await parent.evaluate(el => {
-    const text = [...el.childNodes].find(node => node.nodeValue?.includes('Nested label'))
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    const rect = range.getBoundingClientRect()
+test('hover and click distinguish bare Liquid siblings from their shared container', async ({ page }) => {
+  const frame = await nestedLiquid(page, '{{ label }}', 'string', 2)
+  const parent = frame.getByText('Nested label')
+  const points = await parent.evaluate(el => {
     const box = el.getBoundingClientRect()
-    return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 }
+    return [...el.childNodes].filter(node => node.nodeValue?.includes('Nested label')).map(text => {
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const rect = range.getBoundingClientRect()
+      return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 }
+    })
   })
-  const field = page.getByLabel('Preview label', { exact: true })
-  const uid = await field.evaluate(el => el.closest('.block').dataset.blockUid)
-  await parent.hover({ position: point })
-  await expect(outline(frame)).toHaveAttribute('data-block-uid', uid)
-  await parent.click({ position: point })
-  await expect(field).toBeFocused()
+  const fields = page.getByLabel('Preview label', { exact: true })
+  const uids = await fields.evaluateAll(inputs => inputs.map(el => el.closest('.block').dataset.blockUid))
+  const container = await page.locator('.block[data-block-type="container"]').getAttribute('data-block-uid')
+  await parent.hover({ position: { x: 320, y: points[0].y } })
+  await expect(outline(frame)).toHaveAttribute('data-block-uid', container)
+  for (const i of [0, 1]) {
+    await parent.hover({ position: points[i] })
+    await expect(outline(frame)).toHaveAttribute('data-block-uid', uids[i])
+  }
+  await parent.click({ position: points[1] })
+  await expect(fields.nth(1)).toBeFocused()
 })
 
 test('a link variable is an editable field', async ({ page }) => {
@@ -191,6 +199,20 @@ test('a link variable is an editable field', async ({ page }) => {
 })
 
 const localEmbed = '<iframe srcdoc="<input type=checkbox>" width="300" height="150"></iframe>'
+test('hover follows sibling top-level embeds with the same pointer target', async ({ page }) => {
+  const frame = await nestedLiquid(page, localEmbed, 'string', 2)
+  const embeds = frame.locator('main iframe')
+  const uids = await page.getByLabel('Preview label', { exact: true }).evaluateAll(inputs =>
+    inputs.map(el => el.closest('.block').dataset.blockUid))
+  for (const i of [0, 1]) {
+    await expect(embeds.nth(i)).toHaveCSS('pointer-events', 'none')
+    await expect(embeds.nth(i)).toBeInViewport()
+    const box = await embeds.nth(i).boundingBox()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 })
+    await expect(outline(frame)).toHaveAttribute('data-block-uid', uids[i])
+  }
+})
+
 for (const [kind, code] of [['wrapped', `<div>${localEmbed}</div>`], ['top-level', localEmbed]]) {
   test(`a ${kind} embedded frame selects its module only while linked`, async ({ page }) => {
     const frame = await nestedLiquid(page, code)
@@ -299,4 +321,61 @@ test('a narrow preview leaves the field it opens visible above the toolbar', asy
   expect(field.y).toBeGreaterThan(0)
   expect(field.y + field.height).toBeLessThan(toolbar.y)
   await expect(outline(frame)).toBeInViewport()
+})
+
+async function articleWithNotes(page) {
+  const response = await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')
+  expect(response.ok()).toBeTruthy()
+  await page.goto('/admin/pages/create')
+  await syncLV(page)
+  await page.getByLabel('Tittel', { exact: true }).fill('Kilder')
+  await page.locator('#page_uri').fill('kilder')
+  await page.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
+  await page.getByRole('button', { name: 'Article with notes', exact: true }).click()
+  await syncLV(page)
+  return page.locator('.block-slot-drawer.visible')
+}
+
+async function previewAfterClosing(page, drawer) {
+  await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
+  await expect(drawer).toHaveCount(0)
+  await page.locator('.live-preview-toggle').click()
+  await page.locator('.preview-choice').first().click()
+  await waitForPreviewReady(page)
+  await setPreviewDevice(page, 'mobile')
+  return getPreviewFrame(page)
+}
+
+test('clicking a filled image ref focuses its visible configuration button', async ({ page }) => {
+  const drawer = await articleWithNotes(page)
+  await page.getByRole('button', { name: 'Further reading Rediger blokker · Footnotes' }).click()
+  await drawer.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
+  await page.getByRole('button', { name: 'Note image', exact: true }).click()
+  const picture = drawer.locator('.picture-block .media-field--block:visible')
+  await picture.locator('.file-input').setInputFiles('./fixtures/image.jpg')
+  await expect(picture.locator('img')).toBeVisible({ timeout: 30000 })
+  const frame = await previewAfterClosing(page, drawer)
+  await frame.locator('.article-sidebar img').click()
+  await expect(picture.getByRole('button', { name: 'Konfigurer', exact: true })).toBeFocused()
+
+  // Only Replace and the destructive Remove are still available.
+  await picture.locator('.media-field-secondary-actions > .media-button').evaluateAll(buttons => {
+    for (const button of buttons) button.disabled = true
+  })
+  await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
+  await expect(drawer).toHaveCount(0)
+  await frame.locator('.article-sidebar img').click()
+  await expect(picture.getByRole('button', { name: 'Erstatt', exact: true })).toBeFocused()
+})
+
+test('clicking a module endnote opens its closed footnote drawer', async ({ page }) => {
+  const drawer = await articleWithNotes(page)
+  await page.locator('.tiptap').first().click()
+  await page.getByRole('button', { name: 'Legg til fotnote', exact: true }).click()
+  const note = drawer.locator('.tiptap')
+  await expect(note).toBeFocused()
+  await note.fill('En norsk kilde.')
+  const frame = await previewAfterClosing(page, drawer)
+  await frame.locator('[data-footnote-body]').getByText('En norsk kilde.').click()
+  await expect(note).toBeFocused()
 })

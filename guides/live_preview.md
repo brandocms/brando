@@ -12,8 +12,9 @@ block in the preview to see its outline. Click it to open the block and any
 collapsed parents in the editor. The editor scrolls to the first editable
 field and focuses it, or focuses the toolbar if the block has no fields.
 Inside a container or multi module, the click selects the innermost block
-under the pointer. If the block belongs to a named region, the editor opens
-that region's drawer.
+under the pointer. Clicking content in a named region or a module's endnote
+opens its drawer. If you move to another field or unlink the preview while
+the drawer is opening, the editor keeps your new selection.
 
 Focusing a field in the editor outlines its block in the preview and scrolls
 it into view if needed. Switching fields in the same block keeps your place
