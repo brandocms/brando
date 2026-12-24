@@ -18,6 +18,7 @@ defmodule BrandoAdmin.LiveView.Form.Compiler do
     :hooks_content_language,
     :hooks_dirty_fields,
     :hooks_active_field,
+    :hooks_agents,
     :hooks_block_presence,
     :hooks_block_sync,
     :hooks_modules,

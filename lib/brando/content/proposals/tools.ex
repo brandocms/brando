@@ -423,16 +423,27 @@ defmodule Brando.Content.Proposals.Tools do
 
   @doc "Call tool `name` with decoded JSON `args`."
   @spec call(String.t(), map(), Context.t()) :: {:ok, map()} | {:error, String.t()}
-  def call(name, args, %Context{actor: actor} = context) when name in @names and not is_nil(actor) do
+  def call(name, args, context) do
+    case call_with_entries(name, args, context) do
+      {:ok, {data, _entries}} -> {:ok, data}
+      result -> result
+    end
+  end
+
+  # The remote endpoint needs the entries the call actually reached, kept
+  # apart from the result sent to the client. A search or a listing doesn't
+  # count as working on every entry it happens to return.
+  @doc false
+  def call_with_entries(name, args, %Context{actor: actor} = context) when name in @names and not is_nil(actor) do
     if offered?(name, origin(context)),
       do: Error.protect(fn -> run(name, args || %{}, context) end),
       else: {:error, "Unknown tool #{inspect(name)}."}
   end
 
-  def call(name, _args, %Context{actor: nil}) when name in @names,
+  def call_with_entries(name, _args, %Context{actor: nil}) when name in @names,
     do: {:error, "Content tools need an authenticated user."}
 
-  def call(name, _args, _context), do: {:error, "Unknown tool #{inspect(name)}."}
+  def call_with_entries(name, _args, _context), do: {:error, "Unknown tool #{inspect(name)}."}
 
   defp run("list_content_types", _args, %{actor: actor}) do
     types =
@@ -552,10 +563,16 @@ defmodule Brando.Content.Proposals.Tools do
     attempts = for budget <- @outline_budgets, do: {budget, false}
     attempts = if Map.has_key?(roots, :part), do: [{hd(@outline_budgets), true} | attempts], else: attempts
 
-    Enum.find_value(attempts, fn {budget, whole?} -> fitting_outline(head, roots, dimensions, budget, whole?) end)
+    result =
+      Enum.find_value(attempts, fn {budget, whole?} -> fitting_outline(head, roots, dimensions, budget, whole?) end)
+
+    on_entry(result, {schema, entry.id})
   end
 
-  defp run("translation_work", args, %{actor: actor}), do: TranslationWork.run(args, actor)
+  defp run("translation_work", args, %{actor: actor}) do
+    result = TranslationWork.run(args, actor)
+    on_entry(result, {schema!(result.content_type), result.id})
+  end
 
   defp run("list_modules", args, %{actor: actor}) do
     schema = readable_schema!(args["content_type"], actor)
@@ -653,12 +670,14 @@ defmodule Brando.Content.Proposals.Tools do
   end
 
   defp run("list_entry_media", args, %{actor: actor}) do
-    media = entry_media(schema!(args["content_type"]), args["id"], actor)
+    schema = schema!(args["content_type"])
+    id = Catalog.id!(args["id"])
+    media = entry_media(schema, id, actor)
     media = if kind = args["kind"], do: Enum.filter(media, &(elem(&1, 0) == media_kind!(kind))), else: media
     dimensions = dimensions([], media)
     titles = Map.new([:image, :video], fn kind -> {kind, titles(kind, for({^kind, id} <- media, do: id))} end)
 
-    %{
+    result = %{
       media:
         media
         |> Enum.take(60)
@@ -667,6 +686,8 @@ defmodule Brando.Content.Proposals.Tools do
         end),
       total: length(media)
     }
+
+    on_entry(result, {schema, id})
   end
 
   defp run("list_selection_options", args, %{actor: actor}) do
@@ -776,7 +797,8 @@ defmodule Brando.Content.Proposals.Tools do
              origin: origin(context),
              client: context.client
            ) do
-      if auto?, do: auto_apply(proposal, context), else: review(proposal)
+      result = if auto?, do: auto_apply(proposal, context), else: review(proposal)
+      {result, Map.keys(proposal.fingerprints)}
     else
       {:error, message} -> Error.fail!(message)
     end
@@ -805,12 +827,20 @@ defmodule Brando.Content.Proposals.Tools do
   defp run("cancel_proposal", args, context) do
     case Proposals.cancel_connection(args["proposal_id"], context.actor, context.client) do
       {:ok, record} ->
-        %{
+        entries =
+          for {type, id} when is_integer(id) <- Proposals.Record.entries(record.operations),
+              {:ok, schema} <- [Codec.schema(type)],
+              :ok == Boundary.authorize_record(context.actor, :read, schema, id),
+              do: {schema, id}
+
+        result = %{
           proposal_id: record.id,
           version: record.version,
           status: record.status,
           note: "Cancelled. Content is untouched."
         }
+
+        {result, entries}
 
       {:error, message} ->
         Error.fail!(message)
@@ -844,7 +874,7 @@ defmodule Brando.Content.Proposals.Tools do
            preview_target: args["preview_target"]
          ) do
       {:ok, url, expires_at} ->
-        %{
+        result = %{
           url: url,
           expires_at: expires_at,
           proposal_id: record.id,
@@ -854,10 +884,16 @@ defmodule Brando.Content.Proposals.Tools do
               "Do not share it beyond the person: anyone with the link can see the page."
         }
 
+        on_entry(result, target)
+
       {:error, reason} ->
         Error.fail!(preview_error(reason, proposal, target))
     end
   end
+
+  # A preview may be of an entry that exists only in the proposal.
+  defp on_entry(result, {:new, _ref}), do: result
+  defp on_entry(result, entry), do: {result, [entry]}
 
   # One part of a long entry, in full: a block and everything below it.
   defp outline_part(roots, uid) when is_binary(uid) do
@@ -1097,8 +1133,7 @@ defmodule Brando.Content.Proposals.Tools do
     created_types = Map.new(for(op <- operations, {ref, type} <- created_entry(op), do: {ref, type}))
 
     operations
-    |> Enum.flat_map(&changed_entries/1)
-    |> Enum.uniq()
+    |> Proposals.Record.entries()
     |> Enum.map(fn
       {:new, ref} ->
         entry = %{content_type: created_types[ref], ref: ref}
@@ -1115,16 +1150,6 @@ defmodule Brando.Content.Proposals.Tools do
     do: [{ref, type}]
 
   defp created_entry(_op), do: []
-
-  # A copy to another entry changes only that one; a translation's source is only read.
-  defp changed_entries(%{"op" => op, "ref" => ref}) when op in ~w(create_entry create_translation), do: [{:new, ref}]
-  defp changed_entries(%{"op" => "copy_block", "to" => to}) when is_map(to), do: stored_entry(to)
-  defp changed_entries(%{"target" => target}), do: stored_entry(target)
-  defp changed_entries(_op), do: []
-
-  defp stored_entry(%{"new" => ref}), do: [{:new, ref}]
-  defp stored_entry(%{"content_type" => type, "id" => id}), do: [{type, id}]
-  defp stored_entry(_target), do: []
 
   @doc "A compact review of a stored proposal, as `prepare_proposal` returns it."
   @spec review(Proposals.Proposal.t()) :: map()

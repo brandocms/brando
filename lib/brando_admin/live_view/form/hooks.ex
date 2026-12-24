@@ -7,6 +7,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   import Phoenix.Component
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.AgentPresence
+  alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
@@ -168,6 +170,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
      )}
   end
 
+  def on_mount({:hooks_agents, _schema}, _params, _session, socket) do
+    {:cont, attach_hook(socket, :b_form_agents, :handle_info, &handle_agents/2)}
+  end
+
   def on_mount({:hooks_block_presence, _schema}, _params, _session, socket) do
     {:cont,
      socket
@@ -289,7 +295,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
   defp subscribe_entry_topics(schema, entry_id) do
     Enum.each(
-      ~w(dirty_fields active_field block_presence field_sync notes),
+      ~w(dirty_fields active_field block_presence field_sync notes agents proposals),
       &PubSub.subscribe(Brando.pubsub(), Topic.entry(&1, schema, entry_id))
     )
   end
@@ -1271,6 +1277,14 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   else
     defp active_field_write_ms, do: 300
   end
+
+  defp handle_agents({source, :changed}, socket) when source in [AgentPresence, Pending] do
+    singular = socket.assigns.schema.__naming__().singular
+    send_update(BrandoAdmin.Components.Form.Agents, id: "#{singular}_form-agents", refresh: source)
+    {:halt, socket}
+  end
+
+  defp handle_agents(_, socket), do: {:cont, socket}
 
   # Field presence: the block and the field in it another editor is in, with
   # their name for the label ("Ingrid · Caption").

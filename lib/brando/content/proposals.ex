@@ -85,6 +85,7 @@ defmodule Brando.Content.Proposals do
   alias Brando.Content.Proposals.ImageReplacement
   alias Brando.Content.Proposals.InsertBlock
   alias Brando.Content.Proposals.MoveBlock
+  alias Brando.Content.Proposals.Pending
   alias Brando.Content.Proposals.Proposal
   alias Brando.Content.Proposals.Receipt
   alias Brando.Content.Proposals.Record
@@ -3590,6 +3591,7 @@ defmodule Brando.Content.Proposals do
         {Repo.insert!(new_record(proposal, previous, opts)), previous}
       end)
 
+    Pending.changed([record | List.wrap(previous)])
     changed(record.id, actor)
     %{with_record(proposal, record) | supersedes_summary: previous && previous.summary}
   end
@@ -4523,6 +4525,7 @@ defmodule Brando.Content.Proposals do
       Error.fail!(not_under_review(current))
     end
 
+    Pending.changed([record])
     %{record | status: "cancelled"}
   end
 
@@ -4890,6 +4893,7 @@ defmodule Brando.Content.Proposals do
     |> Changeset.change(status: "applied", auto_applied_grant_id: opts[:auto] && opts[:auto].grant_id)
     |> Repo.update!()
 
+    Pending.changed([record])
     {receipt, saved}
   end
 

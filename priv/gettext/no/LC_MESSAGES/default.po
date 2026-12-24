@@ -28,6 +28,11 @@ msgstr "%{accepted} lagret, %{failed} kunne ikke lagres"
 msgid "%{action} is not available for %{resource}"
 msgstr "%{action} er ikke tilgjengelig for %{resource}"
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "%{agent} · for %{name}"
+msgstr "%{agent} · for %{name}"
+
 #: lib/brando/notifications/message.ex
 #, elixir-autogen, elixir-format
 msgid "%{author} mentioned %{names} in a note on %{title}"
@@ -72,6 +77,11 @@ msgstr "%{child} er ikke en undermodul av denne modulen"
 #, elixir-autogen, elixir-format
 msgid "%{client} via MCP"
 msgstr "%{client} via MCP"
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "%{client} · via MCP for %{name}"
+msgstr "%{client} · via MCP for %{name}"
 
 #: lib/brando_admin/components/module_files.ex
 #, elixir-autogen, elixir-format
@@ -3797,6 +3807,11 @@ msgstr "Spør assistenten"
 msgid "Ask the Assistant about “%{query}”"
 msgstr "Spør assistenten om «%{query}»"
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Ask the owner for a review link."
+msgstr "Be eieren om en lenke til gjennomgang."
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask your developer to finish the setup."
@@ -6027,6 +6042,11 @@ msgstr "Tilkoblede dokumenter"
 #, elixir-autogen, elixir-format
 msgid "Connected over MCP"
 msgstr "Koblet til over MCP"
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Connected tool"
+msgstr "Tilkoblet verktøy"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -15883,6 +15903,7 @@ msgstr "Åpne forhåndsvisning"
 msgid "Open preview in new window"
 msgstr "Åpne forhåndsvisning i nytt vindu"
 
+#: lib/brando_admin/components/form/agents.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
@@ -16507,6 +16528,13 @@ msgstr "Venter"
 msgid "Pending operations"
 msgstr "Ventende operasjoner"
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Pending proposal"
+msgid_plural "%{count} pending proposals"
+msgstr[0] "Forslag til vurdering"
+msgstr[1] "%{count} forslag til vurdering"
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "People"
@@ -16994,6 +17022,11 @@ msgstr "Forfrem"
 #, elixir-autogen, elixir-format
 msgid "Proposal"
 msgstr "Forslag"
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Proposal %{number}"
+msgstr "Forslag %{number}"
 
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
