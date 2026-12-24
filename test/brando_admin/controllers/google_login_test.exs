@@ -11,6 +11,7 @@ defmodule BrandoAdmin.GoogleLoginTest do
   alias Brando.Tenant
   alias Brando.Tenant.Access
   alias Brando.Tenant.Cache
+  alias Brando.Test.AdminHostRootRouter
   alias Brando.Test.AdminHostScopedRouter
   alias Brando.Test.GoogleProvider
   alias Brando.TwoFactorFixtures
@@ -170,6 +171,9 @@ defmodule BrandoAdmin.GoogleLoginTest do
       conn = scoped_login(context)
       assert get_session(conn, :user_token)
       assert redirected_to(conn) == "/cms/admin"
+      dashboard = mounted_request(AdminHostScopedRouter, :get, redirected_to(conn), get_session(conn))
+      assert dashboard.status == 200
+      assert dashboard.assigns.live_module == BrandoIntegrationAdmin.DashboardLive
     end
 
     test "keeps the return path", context do
@@ -185,7 +189,7 @@ defmodule BrandoAdmin.GoogleLoginTest do
 
     test "returns to the mounted login form when Google is disabled", _context do
       put_test_env(Google, nil)
-      conn = scoped_request(:post, "https://admin.example.test/cms" <> @start, %{})
+      conn = mounted_request(AdminHostScopedRouter, :post, "/cms" <> @start, %{})
       assert redirected_to(conn) == "/cms/admin/login"
     end
 
@@ -196,22 +200,45 @@ defmodule BrandoAdmin.GoogleLoginTest do
     end
   end
 
-  defp scoped_login(context, session \\ %{}, claims \\ %{}) do
-    conn = scoped_request(:post, "https://admin.example.test/cms" <> @start, session)
-    request = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
-    assert request["redirect_uri"] == "https://admin.example.test/cms" <> @callback_path
-    GoogleProvider.stub(context.keys, request, context.user.email, claims)
-    query = URI.encode_query(%{"code" => "test-code", "state" => request["state"]})
-    scoped_request(:get, request["redirect_uri"] <> "?" <> query, get_session(conn))
+  describe "admin mounted at the root" do
+    test "the login form submits to the mounted Google route" do
+      login = mounted_request(AdminHostRootRouter, :get, "/login", %{})
+      assert html_response(login, 200) =~ ~s(action="/login/google")
+    end
+
+    test "a refused sign-in returns to the login page" do
+      put_test_env(Google, nil)
+      conn = mounted_request(AdminHostRootRouter, :post, "/login/google", %{})
+      assert redirected_to(conn) == "/login"
+    end
+
+    test "the callback sends a new user to the password form", context do
+      context.user |> Ecto.Changeset.change(config: %{reset_password_on_first_login: true}) |> Repo.update!()
+      conn = mounted_login(AdminHostRootRouter, "/login/google", context, %{}, %{})
+      assert redirected_to(conn) == "/users/password"
+    end
   end
 
-  defp scoped_request(method, url, session) do
+  defp scoped_login(context, session \\ %{}, claims \\ %{}) do
+    mounted_login(AdminHostScopedRouter, "/cms" <> @start, context, session, claims)
+  end
+
+  defp mounted_login(router, path, context, session, claims) do
+    conn = mounted_request(router, :post, path, session)
+    request = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+    assert request["redirect_uri"] == "https://admin.example.test" <> path <> "/callback"
+    GoogleProvider.stub(context.keys, request, context.user.email, claims)
+    query = URI.encode_query(%{"code" => "test-code", "state" => request["state"]})
+    mounted_request(router, :get, path <> "/callback?" <> query, get_session(conn))
+  end
+
+  defp mounted_request(router, method, path, session) do
     method
-    |> build_conn(url)
+    |> build_conn("https://admin.example.test" <> path)
     |> fetch_query_params()
     |> put_private(:phoenix_endpoint, @endpoint)
     |> init_test_session(session)
-    |> AdminHostScopedRouter.call(AdminHostScopedRouter.init([]))
+    |> router.call(router.init([]))
   end
 
   test "a late callback from the first tab leaves the second tab's sign-in available", context do

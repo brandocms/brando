@@ -277,7 +277,7 @@ defmodule BrandoAdmin.UserSessionController do
     conn
     |> put_flash(:error, gettext("Invalid email or password"))
     |> put_flash(:email, String.slice(email || "", 0, 160))
-    |> redirect(to: conn.private.phoenix_router.__brando_admin_path__() <> "/login")
+    |> redirect(to: Path.join(conn.private.phoenix_router.__brando_admin_path__(), "login"))
   end
 
   defp too_many(conn, email, minutes) do

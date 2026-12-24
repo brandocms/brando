@@ -100,7 +100,7 @@ defmodule BrandoAdmin.UserLoginLive do
     {:ok,
      assign(socket,
        form: form,
-       create_action: socket.router.__brando_admin_path__() <> "/login",
+       create_action: Path.join(socket.router.__brando_admin_path__(), "login"),
        google?: Brando.Users.Google.status() == :ready,
        error_message: Flash.get(socket.assigns.flash, :error),
        info_message: Flash.get(socket.assigns.flash, :info)

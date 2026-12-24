@@ -194,11 +194,13 @@ handles the authorization code flow with PKCE, state and a nonce. Finish
 in the same browser within five minutes. Brando discards the Google tokens
 after checking the ID token and issues its own revocable session.
 
-Disabling Google sign-in or removing a domain prevents new sign-ins through
-Google for the affected accounts. Existing Brando sessions stay active until
-they expire, the user signs out or someone revokes them. For immediate logout,
-a superuser can open each affected user's form and choose **Log out everywhere**.
-This ends all of that user's sessions, including password sessions.
+Disabling Google sign-in or removing a domain prevents new Google sign-ins
+for the affected accounts. Existing Brando sessions stay active until they
+expire, the user signs out or someone revokes them. To end them immediately,
+a superuser can choose **Log out everywhere** on another user's form.
+For your own account, open **Security** and choose **Log out other sessions**
+if you have more than one. Both commands also end password sessions and
+disconnect tools connected through MCP. Sign out of your current session last.
 
 ## Reset a forgotten password
 

@@ -105,7 +105,7 @@ defmodule Brando.Users.Google do
   # terminator use the endpoint's public scheme and port.
   defp callback_uri(conn) do
     endpoint = Phoenix.Controller.endpoint_module(conn).struct_url()
-    path = conn.private.phoenix_router.__brando_admin_path__() <> "/login/google/callback"
+    path = Path.join(conn.private.phoenix_router.__brando_admin_path__(), "login/google/callback")
 
     origin =
       if conn.scheme == :http and endpoint.scheme == "https",

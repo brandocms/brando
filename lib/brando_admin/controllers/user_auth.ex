@@ -101,7 +101,7 @@ defmodule BrandoAdmin.UserAuth do
   end
 
   defp set_initial_password(conn, %{config: %{reset_password_on_first_login: true}}),
-    do: signed_in_path(conn) <> "/users/password"
+    do: Path.join(signed_in_path(conn), "users/password")
 
   defp set_initial_password(_conn, _user), do: nil
 
