@@ -615,17 +615,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
     if ids == [] do
       %{}
     else
-      import Ecto.Query
+      import Ecto.Query, only: [from: 2]
 
-      hidden =
-        if text_ids == [] do
-          []
-        else
-          readable = from(i in Brando.Content.Identifier, where: i.id in ^text_ids, select: i.id)
-          text_ids -- (readable |> Brando.Authorization.Boundary.identifiers() |> Brando.Repo.all())
-        end
-
-      from(i in Brando.Content.Identifier, where: i.id in ^(ids -- hidden))
+      from(i in Brando.Content.Identifier, where: i.id in ^ids)
+      |> Brando.Authorization.Boundary.translation_identifiers(text_ids)
       |> Brando.Repo.all()
       |> Map.new(fn i ->
         {i.id,

@@ -693,6 +693,13 @@ defmodule Brando.Query.Runtime do
   def count_by_status(context, args, initial_query, module) do
     soft_delete? = module.has_trait(Brando.Trait.SoftDelete)
 
+    # The identifier list rechecks permissions after a custom sort. Counts
+    # skip the sort, so give them the same check without running it again.
+    initial_query =
+      if module == Brando.Content.Identifier and is_function(args[:order], 1),
+        do: Brando.Authorization.Boundary.identifiers(initial_query),
+        else: initial_query
+
     args =
       args
       |> Map.drop([:status, :order, :offset, :limit, :preload, :select, :include, :paginate, :cache, :with_deleted])

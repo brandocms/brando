@@ -426,23 +426,145 @@ defmodule Brando.Authorization.Boundary do
 
   @doc "Applies read policies for the requested registered schemas (by default, all) before identifier pagination."
   def identifiers(query, schemas \\ :all) do
-    if Engine.enabled?() and current_scope() do
-      import Ecto.Query, only: [where: 3]
+    scope_identifiers(query, &readable_identifiers(&1, schemas))
+  end
 
-      Engine.with_snapshots(fn -> where(query, [identifier], ^readable_identifiers(schemas)) end)
+  @doc """
+  Names links in a translation in the authorized environment. Only links in
+  rich text can hold arbitrary pasted ids and need the picker's read check.
+  """
+  def translation_identifiers(query, text_ids) do
+    import Ecto.Query, only: [dynamic: 2]
+
+    scope_identifiers(query, fn snapshot ->
+      if text_ids == [],
+        do: true,
+        else: dynamic([i], i.id not in ^text_ids or ^readable_identifiers(snapshot, :all))
+    end)
+  end
+
+  @doc "Whether a saved link still has a destination, even when its metadata is hidden."
+  def identifier_exists?(id) do
+    import Ecto.Query, only: [from: 2]
+
+    identifier_presence(from(i in Brando.Content.Identifier, where: i.id == ^id)) == :present
+  end
+
+  @doc "Whether the authorized environment has an index with no documents at all."
+  def search_index_empty?, do: identifier_presence(Brando.Search.Document) == :absent
+
+  # Backend access lets an editor check existence without reading the source.
+  # Without access to the environment neither presence nor absence is known.
+  defp identifier_presence(query) do
+    import Ecto.Query, only: [from: 2]
+
+    with {query, snapshot} <- identifier_environment(query),
+         true <- is_nil(snapshot) or Engine.can?(snapshot, :access, :backend) do
+      if Repo.one(from(i in query, select: true, limit: 1)), do: :present, else: :absent
     else
-      query
+      _ -> :unavailable
     end
   end
 
-  defp readable_identifiers(schemas) do
+  defp scope_identifiers(query, filter) do
+    import Ecto.Query, only: [where: 3]
+
+    Engine.with_snapshots(fn ->
+      case identifier_environment(query) do
+        {query, nil} -> query
+        {query, snapshot} -> where(query, [i], ^filter.(snapshot))
+        # Even an empty query needs a known table when there is no tenant.
+        :unavailable -> query |> identifier_prefix("public") |> where([i], false)
+      end
+    end)
+  end
+
+  defp identifier_environment(query) do
+    if Engine.enabled?() and current_scope() do
+      case Engine.snapshot(current_scope()) do
+        %{reason: nil, scope: %{kind: kind, prefix: prefix}} = snapshot
+        when kind == :standalone or (kind == :site and is_binary(prefix)) ->
+          {identifier_prefix(query, prefix), snapshot}
+
+        _ ->
+          :unavailable
+      end
+    else
+      {query, nil}
+    end
+  end
+
+  # A sort can wrap a distinct query in a subquery or a named CTE. Follow
+  # only the identifier's `from`, leaving other CTEs and source policies alone.
+  defp identifier_prefix(query, prefix) do
+    {query, _source} = prefix_identifier_source(query, prefix, %{})
+    query
+  end
+
+  defp prefix_identifier_source(query, prefix, outer) do
+    query = Ecto.Query.put_query_prefix(query, prefix)
+
+    if query.with_ctes do
+      prefix_identifier_ctes(query, prefix, outer)
+    else
+      prefix_identifier_from(query, prefix, outer)
+    end
+  end
+
+  defp prefix_identifier_from(query, prefix, ctes) do
+    case query.from.source do
+      %Ecto.SubQuery{query: inner} ->
+        {inner, source} = prefix_identifier_source(inner, prefix, ctes)
+        query = put_in(query.from.prefix, nil)
+        {put_in(query.from.source.query, inner), source}
+
+      {name, _schema} when is_map_key(ctes, name) ->
+        if ctes[name] == :cte and is_nil(query.from.prefix) do
+          {query, name}
+        else
+          # Ecto ignores the query prefix for a CTE name. Qualify the
+          # physical table even in standalone mode, where an unqualified
+          # reference would select the CTE instead.
+          {put_in(query.from.prefix, prefix || "public"), nil}
+        end
+
+      _ ->
+        {put_in(query.from.prefix, nil), nil}
+    end
+  end
+
+  # A CTE can read an earlier sibling or an enclosing query's CTE. Remember
+  # the names visible to each definition, then follow only the identifier's path.
+  defp prefix_identifier_ctes(%{with_ctes: with_ctes} = query, prefix, outer) do
+    {definitions, visible} =
+      Enum.reduce(with_ctes.queries, {[], outer}, fn {name, _, _} = cte, {acc, visible} ->
+        next = Map.put(visible, name, :cte)
+        scope = if with_ctes.recursive, do: next, else: Map.put_new(visible, name, :table)
+        {[{cte, scope} | acc], next}
+      end)
+
+    {query, source} = prefix_identifier_from(query, prefix, visible)
+
+    {queries, source} =
+      Enum.reduce(definitions, {[], source}, fn
+        {{name, opts, %Ecto.Query{} = cte}, scope}, {acc, name} ->
+          {cte, next} = prefix_identifier_source(cte, prefix, scope)
+          {[{name, opts, cte} | acc], next}
+
+        {other, _scope}, {acc, next} ->
+          {[other | acc], next}
+      end)
+
+    {put_in(query.with_ctes.queries, queries), source}
+  end
+
+  defp readable_identifiers(snapshot, schemas) do
     import Ecto.Query, only: [dynamic: 2, from: 2, subquery: 1]
-    snapshot = Engine.snapshot(current_scope())
 
     identifier_schemas(schemas)
     |> Enum.filter(&Engine.can?(snapshot, :read, &1))
     |> Enum.reduce(dynamic([identifier], false), fn schema, allowed ->
-      ids = from(entry in Engine.scope(current_scope(), :read, schema), select: entry.id)
+      ids = from(entry in Engine.scope(snapshot.scope, :read, schema), select: entry.id)
       dynamic([identifier], ^allowed or (identifier.schema == ^schema and identifier.entry_id in subquery(ids)))
     end)
   end

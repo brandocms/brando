@@ -108,7 +108,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog do
         {if(RichText.allowed_uri?(Identifier.link_url(entry)), do: entry), false}
 
       _ ->
-        {nil, match?({:ok, _}, Boundary.with_scope(nil, fn -> Brando.Content.get_identifier(identifier_id) end))}
+        {nil, Boundary.identifier_exists?(identifier_id)}
     end
   end
 
