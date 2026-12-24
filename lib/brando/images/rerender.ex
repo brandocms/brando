@@ -166,7 +166,9 @@ defmodule Brando.Images.Rerender do
   defp dependencies(image_ids) do
     owners = :image |> Usage.owners(image_ids) |> Map.values() |> Enum.concat()
 
-    video_ids = for {Video, video_id} <- owners, uniq: true, do: video_id
+    # Trashing a video leaves live pages pointing at it and its poster.
+    # Usage omits trashed owners, so follow the thumbnail itself here.
+    video_ids = Brando.Repo.all(from v in Video, where: v.thumbnail_id in ^image_ids, select: v.id)
     {video_entries, cached} = VideoRerender.dependencies(video_ids)
 
     fields = :image |> Usage.field_owners(image_ids) |> showing_block_ids()

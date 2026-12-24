@@ -65,7 +65,9 @@ defmodule Brando.Videos.Rerender do
   # batch (including an image run's hold and cleanup confirmation).
   defp global_blocks do
     terms = Brando.Villain.RenderInvalidation.patterns([:globals])
-    modules = terms |> Blocks.list_modules_matching_regex() |> Blocks.list_block_ids_for_module_origins()
+    # HEEx modules can read the video directly from a global variable.
+    module_terms = [{:global, ~S|Brando\.Sites\.global\(|} | terms]
+    modules = module_terms |> Blocks.list_modules_matching_regex() |> Blocks.list_block_ids_for_module_origins()
     Blocks.list_block_ids_matching_regex(terms) ++ modules
   end
 

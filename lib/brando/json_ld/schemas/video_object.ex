@@ -166,6 +166,7 @@ defmodule Brando.JSONLD.Schema.VideoObject do
 
   defp absolute("http://" <> _ = url), do: url
   defp absolute("https://" <> _ = url), do: url
+  defp absolute("//" <> _ = url), do: Utils.hostname() |> URI.merge(url) |> URI.to_string()
   defp absolute("/" <> _ = path), do: Utils.hostname(path)
   defp absolute(_), do: nil
 

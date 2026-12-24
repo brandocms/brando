@@ -121,6 +121,8 @@ defmodule Brando.Content.RenderQueue do
       either key (see "Held renders"). Without it, a held render this one
       merges into runs now.
     * `:refresh` — additional cache inputs to refresh once per rendering node.
+    * `:cascade_from` — the fragment render's arguments. Embedding entries
+      need its freshness tokens too, including those local to its batch.
     * `:work` — `{user, key}` or `{user, key, opts}`: each render counts as
       a step of `BrandoAdmin.Work` work under `key`, which starts with
       `total:` the number of entries, or adds them to its count if it
@@ -167,7 +169,10 @@ defmodule Brando.Content.RenderQueue do
     hold = Keyword.get(opts, :hold)
     work = work_option(Keyword.get(opts, :work))
     # This node's tokens, the same for every entry
-    tokens = Freshness.attach(%{}, Keyword.get(opts, :refresh, []))
+    tokens =
+      %{}
+      |> Freshness.attach(Keyword.get(opts, :refresh, []))
+      |> Freshness.merge(Keyword.get(opts, :cascade_from, %{}))
 
     # These entries contain only identity fields. Use the same JSON values as
     # the persisted job, including the spelling of a schema passed as a module.

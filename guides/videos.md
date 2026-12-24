@@ -448,12 +448,14 @@ until you replace or remove it. The library, live preview, published pages
 and video metadata use that image. A cover chosen on a video block applies
 only to that block. Removing it reveals the video's shared thumbnail.
 An explicit `poster` URL takes precedence on the video element and in the
-block's JSON-LD metadata. A separate cover picture over the player still
+block's JSON-LD metadata. A URL like `//cdn.example/cover.jpg` takes the
+site's scheme in JSON-LD. A separate cover picture over the player still
 shows the image chosen for the block.
 
 Without a Brando thumbnail, a public Mux video shows its provider frame.
 Bunny names its frame in `meta.bunny.thumbnail_url` (`thumbnail.jpg` until
-a custom thumbnail is set). A thumbnail changed in Bunny's dashboard after
+a custom thumbnail is set). The editor shows a placeholder if Bunny's
+`cdn_hostname` is missing or blank. A thumbnail changed in Bunny's dashboard after
 encoding sends no webhook. Select the videos in the video library and choose
 **Fetch details** under the selection's actions to pick up its new name.
 (The header's
@@ -470,8 +472,9 @@ prints how many it refreshed, how many were unchanged and which failed. Run it
 again for those.
 
 Changing a video refreshes stored HTML for entries that show it directly,
-in galleries or through globals. Processing a cover or moving it to a CDN
-also refreshes the pages that use it.
+in galleries or through globals, including HEEx modules that call
+`Brando.Sites.global/3` directly. Processing a cover or moving it to a CDN
+also refreshes the pages that use it, even if the video is in the trash.
 
 Brando clears cached testimonial queries before rendering pages that select
 a testimonial with a video field, or use a list datasource declared on the

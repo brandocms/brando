@@ -935,12 +935,14 @@ defmodule Brando.Content.Blocks do
   @doc """
   Render and update all entries with a block using `fragment_id`
   """
-  def render_entries_with_fragment_id(fragment_id) do
+  def render_entries_with_fragment_id(fragment_id), do: render_entries_with_fragment_id(fragment_id, %{})
+
+  defp render_entries_with_fragment_id(fragment_id, parent_args) do
     fragment_id
     |> list_block_ids_using_fragment()
     |> list_root_block_ids_by_source()
     |> list_entry_ids_for_root_blocks_by_source()
-    |> enqueue_entry_map_for_render()
+    |> Content.RenderQueue.enqueue_map(cascade_from: parent_args)
   end
 
   @doc """
@@ -1773,7 +1775,7 @@ defmodule Brando.Content.Blocks do
     case render_and_store(schema, id, Keyword.take(opts, [:allow_removed_blocks])) do
       {:ok, %{__struct__: fragment_module} = fragment} when fragment_module == @fragment_module ->
         Brando.Cache.Query.evict({:ok, fragment})
-        render_entries_with_fragment_id(fragment.id)
+        render_entries_with_fragment_id(fragment.id, Keyword.get(opts, :cascade_from, %{}))
         {:ok, fragment}
 
       {:ok, result} ->

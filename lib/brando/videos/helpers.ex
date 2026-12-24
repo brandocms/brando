@@ -164,7 +164,7 @@ defmodule Brando.Videos.Helpers do
 
   defp provider_frame(%Video{type: :bunny, meta: %{"bunny" => %{"video_guid" => guid}}} = video)
        when is_binary(guid) do
-    if get_bunny_cdn_hostname() != "", do: bunny_thumbnail_url(video)
+    bunny_thumbnail_url(video)
   end
 
   defp provider_frame(%Video{type: :cloudflare, meta: %{"cloudflare" => %{"require_signed_urls" => true}}}),
@@ -184,15 +184,20 @@ defmodule Brando.Videos.Helpers do
   The URL of a Bunny video's thumbnail on the library's CDN. Bunny names the
   file `thumbnail.jpg`, and renames it when a custom thumbnail is set; the name
   is kept in `meta.bunny.thumbnail_url`. A video stored before Brando kept it,
-  or a name that is not a plain file name, gets `thumbnail.jpg`.
+  or a name that is not a plain file name, gets `thumbnail.jpg`. Without a
+  configured CDN hostname there is no provider URL.
 
       iex> bunny_thumbnail_url(%Video{meta: %{"bunny" => %{"video_guid" => "abc", "thumbnail_url" => "thumbnail_2bbb8a75.jpg"}}})
       "https://vz-123.b-cdn.net/abc/thumbnail_2bbb8a75.jpg"
   """
-  @spec bunny_thumbnail_url(Video.t()) :: String.t()
+  @spec bunny_thumbnail_url(Video.t()) :: String.t() | nil
   def bunny_thumbnail_url(%Video{meta: meta}) do
-    guid = get_in(meta, ["bunny", "video_guid"])
-    "https://#{get_bunny_cdn_hostname()}/#{guid}/#{bunny_thumbnail_file(get_in(meta, ["bunny", "thumbnail_url"]))}"
+    host = get_bunny_cdn_hostname()
+
+    if is_binary(host) and String.trim(host) != "" do
+      guid = get_in(meta, ["bunny", "video_guid"])
+      "https://#{host}/#{guid}/#{bunny_thumbnail_file(get_in(meta, ["bunny", "thumbnail_url"]))}"
+    end
   end
 
   defp bunny_thumbnail_file(name) when is_binary(name) do

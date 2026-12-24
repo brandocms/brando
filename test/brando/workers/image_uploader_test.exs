@@ -157,6 +157,20 @@ defmodule Brando.Worker.ImageUploaderTest do
   end
 
   test "a local video poster survives a flat upload until the stored HTML no longer uses it", %{dir: dir} do
+    {page, _video, image} = local_poster(dir)
+    assert_poster_delivery(page, image)
+  end
+
+  test "trashing the video leaves its live page dependent on the local poster", %{dir: dir} do
+    put_test_env(Brando.Videos.Uploaders.Mux, delete_remote_on: false)
+    {page, video, image} = local_poster(dir)
+    assert {:ok, _} = Brando.Videos.delete_video(video.id, :system)
+    assert Repo.reload!(video).deleted_at
+    assert Repo.reload!(page).rendered_blocks =~ "/media/" <> image.path
+    assert_poster_delivery(page, image)
+  end
+
+  defp local_poster(dir) do
     image = image_with_files(dir, ["thumb", "large"])
     user = Factory.insert(:random_user)
     page = Factory.insert(:page, creator: user)
@@ -175,6 +189,10 @@ defmodule Brando.Worker.ImageUploaderTest do
     {:ok, page} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
     assert page.rendered_blocks =~ "/media/" <> image.path
 
+    {page, video, image}
+  end
+
+  defp assert_poster_delivery(page, image) do
     Oban.Testing.with_testing_mode(:manual, fn ->
       {:ok, _} = Brando.CDN.queue_upload(image, :system, [])
       assert %{failure: 0} = Oban.drain_queue(queue: :default)
