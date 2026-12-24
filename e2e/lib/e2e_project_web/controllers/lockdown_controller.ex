@@ -1,22 +1,29 @@
 defmodule E2eProjectWeb.LockdownController do
   use BrandoWeb, :controller
 
-  def index(conn, _) do
-    conn
-    |> put_layout({E2eProjectWeb.Layouts, html: "lockdown.html"})
-    |> render("index.html")
+  alias Brando.Plug.Lockdown
+
+  plug :put_layout, false
+  plug :put_root_layout, html: {E2eProjectWeb.Layouts, :lockdown}
+
+  def index(conn, _params), do: render_form(conn, false)
+
+  def unlock(conn, %{"password" => password}) do
+    if Lockdown.password?(conn, password) do
+      conn |> Lockdown.authorize_session() |> redirect(to: "/")
+    else
+      conn |> put_status(:unauthorized) |> render_form(true)
+    end
   end
 
-  def post_password(conn, %{"password" => password}) do
-    hashed_pass = Bcrypt.hash_pwd_salt(Brando.config(:lockdown_password))
+  defp render_form(conn, failed?) do
+    language = get_session(conn, :language) || "en"
+    Gettext.put_locale(Brando.Gettext, language)
 
-    if Bcrypt.verify_pass(password, hashed_pass) do
-      conn
-      |> fetch_session
-      |> put_session(:lockdown_authorized, true)
-      |> redirect(to: "/")
-    else
-      redirect conn, to: Brando.helpers.lockdown_path(conn, :index)
-    end
+    render(conn, :index,
+      language: language,
+      failed?: failed?,
+      password?: Lockdown.password() != nil
+    )
   end
 end

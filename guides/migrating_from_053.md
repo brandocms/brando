@@ -567,6 +567,11 @@ sender first, before the first compile.
 - **Module translations.** Apply `brando_258_add_module_translations` in all
   applications before starting the new release. Existing modules start with
   an empty dictionary and can keep their variables named `t`.
+- **Site password protection.** Apply `brando_259_add_site_lockdowns`
+  after `brando_258` before starting the new release. Update existing
+  visitor controllers to use `Brando.Plug.Lockdown.authorize_session/1`
+  after a successful password check. Keep existing configured locks
+  through the [rollout](installation.md#upgrading-a-site-with-lockdown).
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`

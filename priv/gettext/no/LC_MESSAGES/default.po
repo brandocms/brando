@@ -3491,6 +3491,11 @@ msgstr "App koblet fra"
 msgid "Appearance"
 msgstr "Utseende"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Application configuration also locks the site, even with this switch off."
+msgstr "Innstillingene i applikasjonen låser nettstedet selv om du slår av bryteren."
+
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "Application rules"
@@ -5850,6 +5855,11 @@ msgstr "Konfigurer"
 #, elixir-autogen, elixir-format
 msgid "Configure SVG block"
 msgstr "Konfigurer SVG-blokk"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Configure a visitor password before turning protection on."
+msgstr "Angi et besøkspassord i konfigurasjonen før du slår på passordbeskyttelse."
 
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
@@ -15495,6 +15505,7 @@ msgstr "Yrke"
 #: lib/brando_admin/components/form/input/playback_flag.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
+#: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "Off"
@@ -15526,6 +15537,7 @@ msgstr "Frakoblet"
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
+#: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "On"
@@ -16363,6 +16375,11 @@ msgstr "Passord endret"
 msgid "Password or code from your app"
 msgstr "Passord eller kode fra appen"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Password protection"
+msgstr "Passordbeskyttelse"
+
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Password reset by email link"
@@ -17034,6 +17051,11 @@ msgstr "Foreslå endringer. Du går gjennom og godkjenner dem i Brando, under As
 #, elixir-autogen, elixir-format
 msgid "Proposed"
 msgstr "Foreslått"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Protect this site at its static host. Brando cannot restrict access to published files."
+msgstr "Beskytt nettstedet hos leverandøren av statisk hosting. Brando kan ikke begrense tilgangen til publiserte filer."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -18003,6 +18025,11 @@ msgstr "Fjern app"
 msgid "Remove cover image"
 msgstr "Fjern omslagsbilde"
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove dynamic site lock"
+msgstr "Fjern låsen for dynamisk visning"
+
 #: lib/brando_admin/components/form/subform.ex
 #: lib/brando_admin/components/form/transformer.ex
 #, elixir-autogen, elixir-format
@@ -18508,6 +18535,11 @@ msgstr "Forespørsler per dag, de siste 30 dagene"
 #, elixir-autogen, elixir-format
 msgid "Requests switch immediately."
 msgstr "Forespørslene bytter med en gang."
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Require a visitor password on this site in every environment. The admin stays accessible."
+msgstr "Krev besøkspassord på nettstedet i alle miljøer. Administrasjonspanelet er fortsatt tilgjengelig."
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -23651,6 +23683,11 @@ msgstr "Videoen ble lastet opp, men kunne ikke legges til her."
 #, elixir-autogen, elixir-format
 msgid "The videos are already being looked up"
 msgstr "Videoene blir allerede slått opp"
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The visitor password was removed. The site stays locked until you turn protection off."
+msgstr "Besøkspassordet er fjernet. Nettstedet er låst til du slår av passordbeskyttelsen."
 
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format

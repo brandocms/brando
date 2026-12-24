@@ -101,8 +101,8 @@ if Code.ensure_loaded?(Igniter) do
       Phoenix controllers, templates and layouts remain available in your application.
       No content was created by this plan: #{seeded_by}, or create one yourself in /admin/pages with URI index and
       template index.html. Until then / has no page to render.
-      To lock the site while it is being built, set `lockdown: true` and a
-      `lockdown_password` for :brando; see the lockdown section of the generators guide.
+      For password protection, configure :brando, :lockdown_password at runtime
+      and use Configuration → Utilities. See Lockdown in the installation guide.
       """)
     end
 

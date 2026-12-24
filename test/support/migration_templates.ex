@@ -307,7 +307,7 @@ defmodule Brando.MigrationTemplates do
   def public_tables do
     ~w(users_security users_recovery_codes users_security_events users_security_policy users_passkeys
        mcp_settings mcp_grants mcp_tokens mcp_authorization_codes sites_usage_days ssg_content_changes
-       crypto_marker)
+       crypto_marker site_lockdowns)
   end
 
   @doc "What the 2xx migrations add in `public` only: columns by table"

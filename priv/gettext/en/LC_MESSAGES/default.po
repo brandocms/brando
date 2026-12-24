@@ -3491,6 +3491,11 @@ msgstr ""
 msgid "Appearance"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Application configuration also locks the site, even with this switch off."
+msgstr ""
+
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "Application rules"
@@ -5849,6 +5854,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/svg_block.ex
 #, elixir-autogen, elixir-format
 msgid "Configure SVG block"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Configure a visitor password before turning protection on."
 msgstr ""
 
 #: lib/brando_admin/components/form/block/render.ex
@@ -15495,6 +15505,7 @@ msgstr ""
 #: lib/brando_admin/components/form/input/playback_flag.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
+#: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "Off"
@@ -15526,6 +15537,7 @@ msgstr ""
 #: lib/brando_admin/live/sites/integrations_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/seo_live.ex
+#: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "On"
@@ -16363,6 +16375,11 @@ msgstr ""
 msgid "Password or code from your app"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Password protection"
+msgstr ""
+
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Password reset by email link"
@@ -17033,6 +17050,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Proposed"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Protect this site at its static host. Brando cannot restrict access to published files."
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -18003,6 +18025,11 @@ msgstr ""
 msgid "Remove cover image"
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove dynamic site lock"
+msgstr ""
+
 #: lib/brando_admin/components/form/subform.ex
 #: lib/brando_admin/components/form/transformer.ex
 #, elixir-autogen, elixir-format
@@ -18507,6 +18534,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
 msgid "Requests switch immediately."
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Require a visitor password on this site in every environment. The admin stays accessible."
 msgstr ""
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
@@ -23648,6 +23680,11 @@ msgstr ""
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "The videos are already being looked up"
+msgstr ""
+
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "The visitor password was removed. The site stays locked until you turn protection off."
 msgstr ""
 
 #: lib/brando_admin/components/impact_visual.ex

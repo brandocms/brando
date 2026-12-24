@@ -418,42 +418,68 @@ gets a notice with the target to add. See [Live preview](live_preview.md) for mo
 
 ### Lockdown
 
-`Brando.Plug.Lockdown` keeps a site under construction private. The generator
-puts it first in the `:brando_site` pipeline and adds the page it sends
-visitors to: `YourWeb.CMS.LockdownController` and `LockdownHTML` at
-`/coming-soon`, routed through `:browser` only, with the route name
-`lockdown`. The installer writes `lockdown: false`, so the plug passes everyone
-until you turn it on:
+A site administrator can turn on **Password protection** under
+**Configuration → Utilities → Maintenance**. Set the visitor password on
+every server first. In `config/runtime.exs`, read the value from the environment.
 
 ```elixir
-# config/runtime.exs
-config :brando,
-  lockdown: true,
-  lockdown_password: System.get_env("LOCKDOWN_PASSWORD"),
-  # Optional: the site opens by itself after this time.
-  lockdown_until: ~U[2027-01-01 00:00:00Z]
+config :brando, lockdown_password: System.get_env("LOCKDOWN_PASSWORD")
 ```
 
-While locked, signed-in users with access to the admin see the site: with
-groups authorization, those whose groups grant backend access; with legacy
-roles, every active account, as for `/admin`. So does the admin's live preview, and
-shared preview links (`/__p__/…`) stay open to anyone who has one. Visitors who
-enter the password on `/coming-soon`, or open any page with `?key=<password>`,
-see the site for the rest of their session. Without a password, or with an
-empty one, only users with admin access get in. `/coming-soon` resolves the
-site itself, so in multi-site mode it renders with that site's assets. Only
-routes through `:brando_site` are locked: add `plug Brando.Plug.Lockdown` to
-any other pipeline that serves public pages. The static site generator fetches
-pages over HTTP without a session, so turn lockdown off before building a
-static site.
+The password comes from the application's runtime configuration and is
+shared by the sites in that installation. The admin never displays it.
+The switch belongs to one site, across languages and environments,
+including after a change of live environment. A standalone installation
+has its own switch. Removing the password leaves a locked site locked.
+An administrator can still turn protection off. With groups, changing
+the switch requires Update on Utilities and, for a named site, Update
+on Environments in that site. The Admin preset includes these permissions.
 
-An application that already routes `/coming-soon` keeps its own page: the
-generator adds neither the page nor the plug, and says so. Rerunning
-`mix brando.gen.site` on a site generated before the lockdown page adds both,
-as long as what the generator owns (`CMS.PageController`, `PageHTML`,
-`Layouts`, `SiteContext` and the CMS routes) is still as it generated it. A
-customized one is reported as an issue and the rerun writes nothing; add the
-lockdown page and plug by hand then, as above.
+The generator puts `Brando.Plug.Lockdown` first in the `:brando_site`
+pipeline, after `:browser` fetches the session. It resolves the tenant
+before checking the switch. An unknown host in multi-site mode gets a 404.
+The admin and the visitor form stay outside that pipeline. The form has
+GET and POST routes named `lockdown` at `/coming-soon`, served by
+`YourWeb.CMS.LockdownController` and `LockdownHTML`. Add the plug to
+other pipelines serving public pages you want to protect.
+
+Visitors who enter the password can browse that site for the rest of the
+session or until the administrator removes the lock. The existing
+`?key=` shortcut also works, but URLs can appear in logs and browser
+history. Prefer the form. Signed-in users with backend access to the site,
+live preview, shared preview links and build previews stay available.
+Signed static builds render the actual pages while protection is on.
+
+**Static files are public.** The switch protects only requests that reach
+the plug. A static host, a CDN, a reverse proxy cache and Brando's local
+static delivery can all answer first. Protect those files at the host,
+including standalone exports. The switch is unavailable for sites set
+to static delivery. Before switching delivery to static, arrange access
+control there. A saved lock still applies to dynamic requests.
+
+#### Upgrading a site with lockdown
+
+1. Generate migrations with `mix brando.gen.migrations` and run
+   `mix brando.migrate` through `brando_259_add_site_lockdowns` before
+   starting the new release. This public table starts empty.
+2. Keep the plug in the public pipeline unconditionally. In an existing
+   visitor controller, resolve the tenant with `plug Brando.Plug.Tenant`.
+   After `Lockdown.password?(conn, password)` succeeds, replace
+   `put_session(:lockdown_authorized, true)` and the session renewal with
+   `Lockdown.authorize_session()` in the pipeline before redirecting to
+   `"/"`. This binds the session to the site and renews it.
+3. Keep any existing `lockdown: true` during rollout. It protects all
+   sites independently, even without a password, until the optional
+   `lockdown_until` UTC date or until you remove that setting. To move
+   protection to the admin, configure a password, enable the switch on
+   each site you want to keep private, then remove `lockdown: true` on
+   all servers. An expired date never opens a site locked in the admin.
+   Confirm access in a fresh browser session.
+
+An application that already owns `/coming-soon` keeps its page and must
+wire the plug and controller itself. Rerunning `mix brando.gen.site`
+on a generated site missing that page adds both if its generated files
+are unchanged. A customized site needs manual integration.
 
 ## Installing into an existing application
 

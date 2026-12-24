@@ -268,6 +268,11 @@ defmodule Mix.Brando.Igniter.SiteRenderTest do
           actor: :system
         )
 
+      put_test_env(:lockdown_password, "fixture-visitor")
+      lock = Repo.insert!(%Brando.Sites.Lockdown{site_id: site.id})
+      unlocked = lockdown(%{conn | host: "www.acme.test"}, :unlock, %{"password" => "fixture-visitor"})
+      assert Plug.Conn.get_session(unlocked, :lockdown_authorized) == lock.id
+
       # The site's schema is not migrated here: the page's palettes CSS
       # querying it shows the page renders in the site's context.
       error = assert_raise Plug.Conn.WrapperError, fn -> lockdown(%{conn | host: "www.acme.test"}, :index, %{}) end

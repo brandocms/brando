@@ -1,8 +1,7 @@
 defmodule <%= web_module %>.CMS.LockdownController do
   @moduledoc """
-  The page `Brando.Plug.Lockdown` sends visitors to while the site is locked
-  (`config :brando, lockdown: true`). A visitor who enters the configured
-  `lockdown_password` browses the site for the rest of the session.
+  The page `Brando.Plug.Lockdown` sends visitors to while the site is locked.
+  A visitor who enters the configured `lockdown_password` can browse the site.
 
   The route is outside the `:brando_site` pipeline, whose lockdown plug would
   redirect it to itself, so it resolves the site (`Brando.Plug.Tenant`) here.
@@ -21,8 +20,7 @@ defmodule <%= web_module %>.CMS.LockdownController do
   def unlock(conn, %{"password" => password}) when is_binary(password) do
     if Lockdown.password?(conn, password) do
       conn
-      |> configure_session(renew: true)
-      |> put_session(:lockdown_authorized, true)
+      |> Lockdown.authorize_session()
       |> redirect(to: "/")
     else
       conn

@@ -77,6 +77,34 @@ defmodule Brando.SSGTest do
     assert_receive {:fetched, "/about", [{"x-brando-ssg-token", ^token}]}
   end
 
+  test "a signed standalone build writes content while the public site is locked", context do
+    put_test_env(:lockdown, true)
+
+    fetcher = fn url, opts ->
+      conn =
+        :get
+        |> Plug.Test.conn(url)
+        |> Map.put(:req_headers, opts[:headers])
+        |> Brando.Plug.Lockdown.call([])
+
+      refute conn.halted
+      {:ok, %{status: 200, body: "<main>Published content</main>"}}
+    end
+
+    assert {:ok, _} =
+             SSG.build(
+               output_path: context.output_path,
+               site_files: false,
+               static_path: context.static_path,
+               media_path: context.media_path,
+               ssg_module: Fixture,
+               base_url: @base_url,
+               fetcher: fetcher
+             )
+
+    assert File.read!(Path.join(context.output_path, "index.html")) == "<main>Published content</main>"
+  end
+
   test "a build keeps public media and leaves out private originals, including on rebuild", context do
     private = "brando-private/default/source/original.jpg"
     public = "brando-images/default/generation/xlarge/image.jpg"
