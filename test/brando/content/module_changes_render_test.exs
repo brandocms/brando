@@ -23,6 +23,27 @@ defmodule Brando.Content.ModuleChangesRenderTest do
     %{user: user, module: module}
   end
 
+  @tag :capture_log
+  test "a missing interpolation value keeps the previous stored HTML", c do
+    page = page!(c.user, c.module)
+    before = rendered(page)
+    assert before =~ "teaser"
+
+    c.module
+    |> Ecto.Changeset.change(
+      code: "{{ t.welcome | interpolate: name: entry.absent }}",
+      translations: %{"welcome" => %{"en" => "Welcome, %{name}"}}
+    )
+    |> Brando.Repo.update!()
+    |> Brando.Cache.Query.evict()
+
+    assert {:error, {:render_failed, [%{kind: :render, message: message}]}} =
+             Brando.Content.Blocks.render_entry(Page, page.id)
+
+    assert message =~ "Missing interpolation argument name for t.welcome [en]"
+    assert rendered(page) == before
+  end
+
   describe "putting a module in the trash" do
     test "is refused while a page uses it, and queues nothing", c do
       page = page!(c.user, c.module)

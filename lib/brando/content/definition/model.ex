@@ -2,12 +2,12 @@ defmodule Brando.Content.Definition.Model do
   @moduledoc false
 
   alias Brando.Content.{Container, Module, Palette, Ref, TableTemplate, Var}
-  alias Brando.Content.Definition.{Error, Reader, Value}
+  alias Brando.Content.Definition.{Error, Reader, Translations, Value}
   alias Brando.Content.Var.FollowLinkDefault
   alias Brando.Villain.Blocks
   alias Ecto.Changeset
 
-  @module_fields ~w(uid name namespace help_text class code type svg color write_with_ai multi media_drop_child media_drop_ref sequence datasource datasource_module datasource_type datasource_query)a
+  @module_fields ~w(uid name namespace help_text class code translations type svg color write_with_ai multi media_drop_child media_drop_ref sequence datasource datasource_module datasource_type datasource_query)a
   @ref_fields ~w(uid name description active collapsed sequence data)a
   @var_owners ~w(page_id block_id module_id table_template_id table_row_id global_set_id menu_item_id)a
   @var_assets ~w(image file video gallery palette identifier)
@@ -29,8 +29,8 @@ defmodule Brando.Content.Definition.Model do
   # sections (`templates` for `template`/`template_file`)
   @declarations %{
     module:
-      {(@module_fields -- [:uid, :name, :code, :type, :media_drop_child, :media_drop_ref]) ++
-         [:table_template, :media_drop], [:refs, :vars, :children, :templates]},
+      {(@module_fields -- [:uid, :name, :code, :type, :translations, :media_drop_child, :media_drop_ref]) ++
+         [:table_template, :media_drop], [:refs, :vars, :translations, :children, :templates]},
     table_template: {[], [:vars]},
     palette: {@palette_fields -- [:uid, :name], [:colors]},
     container: {(@container_fields -- [:uid, :name, :code, :type]) ++ [:palette], [:templates]}
@@ -157,7 +157,7 @@ defmodule Brando.Content.Definition.Model do
     extra = Map.keys(Map.reject(spec.options, fn {_k, v} -> v == nil end)) -- [:kind, :uid, :name | options]
     if extra != [], do: Error.raise!("unsupported #{label} options #{inspect(Enum.sort(extra))}")
 
-    case Enum.filter(~w(refs vars children templates colors)a -- sections, &(Map.get(spec, &1, []) != [])) do
+    case Enum.filter(~w(refs vars children templates colors translations)a -- sections, &(Map.get(spec, &1, []) != [])) do
       [] -> :ok
       declared -> Error.raise!("#{label} definitions don't declare #{Enum.map_join(declared, ", ", &section_name/1)}")
     end
@@ -218,12 +218,14 @@ defmodule Brando.Content.Definition.Model do
     |> Map.merge(%{
       "type" => to_string(engine),
       "code" => code,
+      "translations" => Translations.build!(uid, Map.get(spec, :translations, [])),
       "refs" => refs,
       "vars" => vars,
       "children" => children,
       "table_template" => resolve!(opts[:table_template], names),
       "kind" => "module"
     })
+    |> tap(&Translations.validate!(&1, :source))
     |> normalize_module!(nil)
   end
 

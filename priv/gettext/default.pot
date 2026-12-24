@@ -1941,6 +1941,11 @@ msgstr ""
 msgid "A module that blocks use was not deleted. Delete on its row lists the entries using it."
 msgstr ""
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "A module with translations cannot have a variable named t."
+msgstr ""
+
 #: lib/brando_admin/live/users/user_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "A new password was set for %{email}. They choose their own the next time they log in."

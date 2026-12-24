@@ -56,6 +56,10 @@ defmodule E2EFixtureController do
     create_dated_meta_page()
   end
 
+  defp build_scenario("module-translations") do
+    create_translated_pages()
+  end
+
   defp build_scenario("template-video-page") do
     create_template_video_page()
   end
@@ -676,7 +680,7 @@ defmodule E2EFixtureController do
   end
 
   # The block alone on a published page at `uri`, rendered
-  defp publish_block!(module, block, user, title, uri) do
+  defp publish_block!(module, block, user, title, uri, language \\ :en) do
     import Ecto.Query, only: [from: 2]
 
     Repo.update_all(
@@ -690,7 +694,7 @@ defmodule E2EFixtureController do
       Repo.insert!(%Pages.Page{
         title: title,
         uri: uri,
-        language: :en,
+        language: language,
         status: :published,
         template: "default.html",
         creator_id: user.id
@@ -998,6 +1002,48 @@ defmodule E2EFixtureController do
     Repo.insert!(struct(Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
 
     Blocks.render_entry(Pages.Page, page.id)
+    user
+  end
+
+  defp create_translated_pages do
+    user = get_admin_user()
+
+    module =
+      Repo.insert!(%Brando.Content.Module{
+        uid: Ecto.UUID.generate(),
+        type: :liquid,
+        name: %{"en" => "Newsletter", "no" => "Nyhetsbrev"},
+        class: "newsletter",
+        namespace: %{"en" => "Content"},
+        help_text: %{},
+        translations: %{
+          "invite" => %{"en" => "Subscribe to %{title}", "no" => "Abonner på %{title}"},
+          "email" => %{"en" => "Your email", "no" => "Din e-post"},
+          "submit" => %{"en" => "Sign me up", "no" => "Meld meg på"}
+        },
+        code: """
+        <section class="newsletter">
+          <h2>{{ t.invite | interpolate: title: entry.title }}</h2>
+          <input type="email" placeholder="{{ t.email }}" aria-label="{{ t.email }}">
+          <button type="button">{{ t.submit }}</button>
+        </section>
+        """
+      })
+
+    Brando.Cache.Query.evict_schema(Brando.Content.Module)
+
+    for {language, uri} <- [en: "newsletter", no: "nyhetsbrev"] do
+      block =
+        Repo.insert!(%Brando.Content.Block{
+          type: :module,
+          module_id: module.id,
+          uid: Utils.generate_uid(),
+          creator_id: user.id
+        })
+
+      publish_block!(module, block, user, "Field Notes", uri, language)
+    end
+
     user
   end
 

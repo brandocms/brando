@@ -38,6 +38,11 @@ defmodule Brando.Content.Definition.Dsl do
     ]
   end
 
+  defmodule Text do
+    @moduledoc false
+    defstruct [:key, :languages, :__spark_metadata__]
+  end
+
   defmodule Template do
     @moduledoc false
     defstruct [:engine, :source, :__spark_metadata__, file: false]
@@ -121,6 +126,11 @@ defmodule Brando.Content.Definition.Dsl do
     instructions: [type: :any]
   ]
 
+  @text_schema [
+    key: [type: :string, required: true],
+    languages: [type: :any, required: true]
+  ]
+
   @template_schema [
     engine: [type: {:in, [:heex, :liquid]}, required: true],
     source: [type: :string, required: true]
@@ -152,6 +162,11 @@ defmodule Brando.Content.Definition.Dsl do
     entities: [%Spark.Dsl.Entity{name: :var, args: [:key, :type], target: Var, schema: @var_schema}]
   }
 
+  @translations %Spark.Dsl.Section{
+    name: :translations,
+    entities: [%Spark.Dsl.Entity{name: :text, args: [:key, :languages], target: Text, schema: @text_schema}]
+  }
+
   @children %Spark.Dsl.Section{
     name: :children,
     entities: [
@@ -169,10 +184,11 @@ defmodule Brando.Content.Definition.Dsl do
     entities: [%Spark.Dsl.Entity{name: :color, args: [:key, :hex_value], target: Color, schema: @color_schema}]
   }
 
-  use Spark.Dsl.Extension, sections: [@root, @refs, @vars, @children, @colors]
+  use Spark.Dsl.Extension, sections: [@root, @refs, @vars, @translations, @children, @colors]
 
   def options, do: @options
   def ref_schema, do: @ref_schema
   def var_schema, do: @var_schema
+  def text_schema, do: @text_schema
   def color_schema, do: @color_schema
 end

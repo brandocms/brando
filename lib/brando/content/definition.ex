@@ -51,6 +51,7 @@ defmodule Brando.Content.Definition do
       options: options,
       refs: entities(module, :refs),
       vars: entities(module, :vars),
+      translations: entities(module, :translations),
       templates: entities(module, :definition),
       children: entities(module, :children),
       colors: entities(module, :colors)

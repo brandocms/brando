@@ -203,6 +203,7 @@ definition_locals_without_parens = [
   options: 1,
   settings: 1,
   child: 1,
+  text: 2,
   template_file: 2
 ]
 

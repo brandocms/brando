@@ -53,6 +53,31 @@ defmodule Brando.Content.DefinitionsTest do
     assert Repo.aggregate(Var, :count) == 1
   end
 
+  test "stored modules still export after adding a site language", c do
+    bundle =
+      edit(
+        c.bundle,
+        &Map.merge(&1, %{
+          "type" => "liquid",
+          "code" => "{{ t.email }}",
+          "translations" => %{"email" => %{"en" => "Email", "no" => "E-post"}}
+        })
+      )
+
+    apply_bundle!(bundle, c.user)
+    path = Path.join(c.path, "out")
+    assert {:ok, exported} = Definitions.export(path, c.user)
+    assert {:ok, exported_bundle} = Definitions.read(path)
+    assert exported_bundle == exported.bundle
+    assert {:ok, %{items: [%{action: :noop}]}} = Definitions.plan(exported_bundle, c.user)
+
+    put_test_env(:languages, Brando.Languages.languages() ++ [[value: "sv", text: "Svenska"]])
+    assert {:ok, again} = Definitions.export(Path.join(c.path, "again"), c.user)
+    assert again.bundle["modules"] == exported_bundle["modules"]
+    assert {:error, message} = Definitions.read(again.directory)
+    assert message =~ "missing translation for sv"
+  end
+
   test "exported legacy empty values use reader normalization without changing stored records", c do
     apply_bundle!(c.bundle, c.user)
     module = hero()

@@ -56,6 +56,7 @@ defmodule Mix.Brando.Igniter.InstallPlanTest do
 
     Igniter.Test.assert_creates(igniter, "lib/studio_admin/gettext.ex")
     Igniter.Test.assert_creates(igniter, "priv/repo/migrations/20260101000250_brando_170_add_authorization_groups.exs")
+    Igniter.Test.assert_creates(igniter, "priv/repo/migrations/20260101000418_brando_258_add_module_translations.exs")
     assert IgniterCase.source(igniter, "assets/backend/package.json") =~ "file:.yalc/@brandocms/brandojs"
 
     # The secrets are filled in before any task compiles Brando, so the first

@@ -9,6 +9,7 @@ defmodule Brando.Villain.Filters do
   alias Brando.Utils
   alias Brando.Villain.InertLiquid
   alias Brando.Villain.TemplateView
+  alias Brando.Villain.Translation
   alias Liquex.Context
 
   @type filter_t :: {:filter, [...]}
@@ -31,7 +32,14 @@ defmodule Brando.Villain.Filters do
   # same mode: text read from entry data stays text through a filter. A project's
   # filter that makes markup returns `{:safe, html}`. Text from any filter starts
   # no Liquid in the final pass (`Brando.Villain.TemplateView.filter_result/4`).
-  def apply(mod \\ __MODULE__, value, {:filter, [function, {:arguments, arguments}]}, context) do
+  def apply(mod \\ __MODULE__, value, filter, context)
+
+  # Keep literals distinct from fields and vars that Liquid has already
+  # escaped. Other values still use the project's own filters as usual.
+  def apply(_mod, %Translation{} = value, {:filter, ["interpolate", {:arguments, arguments}]}, context),
+    do: Translation.interpolate(value, arguments, context)
+
+  def apply(mod, value, {:filter, [function, {:arguments, arguments}]}, context) do
     func = String.to_existing_atom(function)
 
     function_args =
@@ -100,6 +108,11 @@ defmodule Brando.Villain.Filters do
 
     Enum.reverse(case_result)
   end
+
+  # A translation-only edit can remove the last placeholder. The new
+  # fixed string is already escaped and the template can keep its arguments.
+  def interpolate(text, _arguments, _context) when is_binary(text), do: text
+  def interpolate(text, _context) when is_binary(text), do: text
 
   @doc """
   Returns the absolute value of `value`.

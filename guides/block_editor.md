@@ -323,6 +323,9 @@ Besides `{% ref %}` and `{% headless_ref %}`:
   on its next save. Outside development a missing fragment renders nothing
   and logs a warning.
 - `{% t %}` outputs its string only when the entry's language matches.
+  For reusable [module translations](module_definitions.md#translations-in-liquid-modules),
+  use `{{ t.email }}` or `{{ t.greeting | interpolate: name: entry.title }}`.
+  The entry's language selects the text, with the site default as fallback.
 - `{% link %}` renders an `<a class="link">` from a link var.
 - `{% route %}` and `{% route_i18n %}` call your router's path helpers;
   `page_path` is never localized.

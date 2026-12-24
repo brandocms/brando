@@ -95,7 +95,15 @@ defmodule Brando.Content.Transfer.Contracts do
   defp plain_instructions(var), do: with_plain_instructions(var)
 
   def normalized(module) do
-    module |> Params.snapshot() |> Map.take(@settings ++ ~w(code class refs vars)) |> unset_multi() |> normalize()
+    definition =
+      module |> Params.snapshot() |> Map.take(@settings ++ ~w(code class refs vars)) |> unset_multi() |> normalize()
+
+    # The keys here are author-defined, even "id" and "sequence". An empty
+    # dictionary compares equal to a bundle from before brando_258.
+    case module do
+      %{translations: translations} when map_size(translations) > 0 -> Map.put(definition, "translations", translations)
+      _ -> definition
+    end
   end
 
   defp normalize(value) when is_map(value) do
@@ -113,7 +121,7 @@ defmodule Brando.Content.Transfer.Contracts do
   def differences(%{"kind" => "module", "definition" => source}, %Brando.Content.Module{} = module) do
     source = source |> rename_html_vars() |> with_plain_instructions()
     destination = module |> normalized() |> with_plain_instructions()
-    for key <- ~w(code class refs vars), source[key] != destination[key], do: key
+    for key <- ~w(code class translations refs vars), source[key] != destination[key], do: key
   end
 
   def differences(_, _), do: []

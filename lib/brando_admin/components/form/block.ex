@@ -503,6 +503,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> assign(:replaced, {socket.assigns[:form], form, System.monotonic_time(:millisecond)})
     |> assign(:form, form)
+    |> refresh_translated_preview()
     |> assign_selected_identifiers()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
@@ -682,6 +683,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:entry, entry)
     |> assign_entry_language()
     |> assign(:liquid_splits, updated_liquid_splits)
+    |> refresh_translated_preview()
     |> then(&{:ok, &1})
   end
 
@@ -705,6 +707,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:entry, entry)
     |> assign_entry_language()
     |> assign(:liquid_splits, updated_liquid_splits)
+    |> refresh_translated_preview()
     |> then(&{:ok, &1})
   end
 
@@ -1700,6 +1703,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         |> assign_new(:module_name, fn -> module.name end)
         |> assign_new(:module_class, fn -> module.class end)
         |> assign_new(:module_code, fn -> module.code end)
+        |> assign_new(:module_translations, fn -> module.translations end)
         |> assign_new(:module_type, fn -> module.type end)
         |> assign_new(:heex_compiled_module, fn -> nil end)
         |> assign_new(:module_color, fn -> module.color end)
@@ -1822,9 +1826,12 @@ defmodule BrandoAdmin.Components.Form.Block do
     # assign statements, or in the module code itself
     module_code = socket.assigns.module_code
 
-    # Registration criterion is unchanged — this has always been what put a
-    # block on the targeted entry fan-out.
-    case entry_fields_read(socket, module_code) do
+    # Even a fixed translation implicitly reads the entry's language.
+    fields = entry_fields_read(socket, module_code)
+    translated? = socket.assigns.module_type == :liquid and socket.assigns[:module_translations] not in [nil, %{}]
+    fields = if translated?, do: Enum.uniq(["language" | fields]), else: fields
+
+    case fields do
       [] ->
         :ok
 
@@ -1835,7 +1842,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         register_block_wanting_entry(block_ref, form_id, fields)
     end
 
-    assign(socket, :consumes_entry?, may_read_entry?(socket, module_code))
+    assign(socket, :consumes_entry?, translated? or may_read_entry?(socket, module_code))
   end
 
   def maybe_register_block_wanting_entry(socket), do: socket
@@ -1902,22 +1909,8 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp maybe_parse_module(%{assigns: %{module_not_found: true}} = socket), do: socket
 
-  defp maybe_parse_module(%{assigns: %{module_code: module_code, module_type: :liquid} = assigns} = socket) do
-    block_initialized = assigns.block_initialized
-
-    if block_initialized do
-      socket
-    else
-      belongs_to = socket.assigns.belongs_to
-      changeset = socket.assigns.form.source
-      entry = socket.assigns.entry
-      changeset = maybe_preload_changeset_data(changeset, :vars, belongs_to)
-      vars = liquid_block_vars(changeset, belongs_to)
-      splits = liquid_splits(module_code, vars, entry)
-
-      socket
-      |> assign(:liquid_splits, drop_empty_preview(splits))
-    end
+  defp maybe_parse_module(%{assigns: %{module_type: :liquid} = assigns} = socket) do
+    if assigns.block_initialized, do: socket, else: assign_liquid_preview(socket)
   end
 
   defp maybe_parse_module(%{assigns: %{module_code: module_code, module_type: :heex} = assigns} = socket) do
@@ -1950,6 +1943,20 @@ defmodule BrandoAdmin.Components.Form.Block do
     assign(socket, liquid_splits: [])
   end
 
+  defp refresh_translated_preview(%{assigns: %{module_type: :liquid, module_translations: texts}} = socket)
+       when map_size(texts) > 0,
+       do: assign_liquid_preview(socket)
+
+  defp refresh_translated_preview(socket), do: socket
+
+  defp assign_liquid_preview(%{assigns: assigns} = socket) do
+    changeset = maybe_preload_changeset_data(assigns.form.source, :vars, assigns.belongs_to)
+    vars = liquid_block_vars(changeset, assigns.belongs_to)
+    context = LiquidPreview.translation_context(assigns[:module_translations], vars, assigns.entry)
+    splits = liquid_splits(assigns.module_code, vars, assigns.entry, context)
+    assign(socket, :liquid_splits, drop_empty_preview(splits))
+  end
+
   @doc """
   What the editor compiles a HEEx module's template under: by template, never
   by block. A compiled module stays loaded until the node restarts, and a new
@@ -1974,8 +1981,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   @doc false
   # The module's code in pieces for the editor's inline preview: markup as it
   # is, and refs, vars and pictures to render in place.
-  def liquid_splits(module_code, vars, entry) do
-    case LiquidPreview.strip_logic(module_code) do
+  def liquid_splits(module_code, vars, entry, context \\ nil) do
+    case LiquidPreview.strip_logic(module_code, context) do
       {:ok, module_code} ->
         module_code = strip_datasources(module_code)
 
@@ -2617,6 +2624,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
     socket
     |> assign(:form, form)
+    |> refresh_translated_preview()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
     |> emit_block_op(op)

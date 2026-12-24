@@ -12,6 +12,7 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
   alias Brando.Villain.InertLiquid
   alias Brando.Villain.TemplateAdapter
   alias Brando.Villain.TemplateView
+  alias Brando.Villain.Translation
   alias Liquex.Context
 
   @impl true
@@ -20,7 +21,7 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
 
     context =
       base_context
-      |> add_vars_to_context(processed_vars)
+      |> module_context(module, processed_vars)
       |> add_refs_to_context(processed_refs)
       |> add_admin_to_context(opts)
       |> add_parser_to_context(opts)
@@ -38,7 +39,7 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
 
     context =
       base_context
-      |> add_vars_to_context(base_vars)
+      |> module_context(module, base_vars)
       |> add_refs_to_context(base_refs)
       |> add_admin_to_context(opts)
       |> add_parser_to_context(opts)
@@ -57,7 +58,7 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
 
     context =
       base_context
-      |> add_vars_to_context(vars)
+      |> module_context(child_module, vars)
       |> add_refs_to_context(refs)
       |> add_admin_to_context(opts)
       |> add_parser_to_context(opts)
@@ -80,6 +81,11 @@ defmodule Brando.Villain.TemplateAdapter.Liquex do
   end
 
   # -- Context helpers --
+
+  @doc "Module vars and translations, shared with the block editor's inline preview."
+  def module_context(base, module, vars) do
+    base |> add_vars_to_context(vars) |> Translation.assign(module, base)
+  end
 
   # A var's text is processed already (`Brando.Villain.Parser.process_vars/2`);
   # what a media or link var holds is read as any other record.

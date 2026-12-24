@@ -4,7 +4,12 @@ defmodule Brando.Content.Definition.Reader do
   alias Brando.Content.Definition.{Dsl, Error}
 
   # Each section's entity, and the fields its two arguments set
-  @entities %{refs: {:ref, :name, :type}, vars: {:var, :key, :type}, colors: {:color, :key, :hex_value}}
+  @entities %{
+    refs: {:ref, :name, :type},
+    vars: {:var, :key, :type},
+    colors: {:color, :key, :hex_value},
+    translations: {:text, :key, :languages}
+  }
 
   def files!(directory) do
     directory
@@ -41,6 +46,7 @@ defmodule Brando.Content.Definition.Reader do
           options: %{},
           refs: [],
           vars: [],
+          translations: [],
           templates: [],
           children: [],
           colors: []
@@ -93,7 +99,8 @@ defmodule Brando.Content.Definition.Reader do
     {spec, true}
   end
 
-  defp declaration!({section, _, [[do: body]]}, {spec, used?}, path) when section in [:refs, :vars, :children, :colors] do
+  defp declaration!({section, _, [[do: body]]}, {spec, used?}, path)
+       when section in [:refs, :vars, :children, :colors, :translations] do
     if Map.get(spec, {:seen, section}), do: Error.raise!(path, "duplicate #{section} section")
     entries = Enum.map(statements(body), &entity!(&1, section, path))
     {spec |> Map.put(section, entries) |> Map.put({:seen, section}, true), used?}
@@ -120,7 +127,8 @@ defmodule Brando.Content.Definition.Reader do
 
   defp entity!({:child, _, [definition]}, :children, path), do: %{definition: literal!(definition, path)}
 
-  defp entity!({name, _, args}, section, path) when name in [:ref, :var, :color] and is_map_key(@entities, section) do
+  defp entity!({name, _, args}, section, path)
+       when name in [:ref, :var, :color, :text] and is_map_key(@entities, section) do
     {expected, key_field, value_field} = @entities[section]
     unless name == expected and length(args) in [2, 3], do: Error.raise!(path, "invalid #{section} declaration")
     [key, value | rest] = args
@@ -143,6 +151,7 @@ defmodule Brando.Content.Definition.Reader do
 
   defp entity_schema(:ref), do: Dsl.ref_schema()
   defp entity_schema(:var), do: Dsl.var_schema()
+  defp entity_schema(:text), do: Dsl.text_schema()
   defp entity_schema(:color), do: Dsl.color_schema()
 
   defp field!({name, _, [value]}, fields, path) do
