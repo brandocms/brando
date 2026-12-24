@@ -3,6 +3,7 @@ defmodule BrandoAdmin.UserSessionController do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Users
+  alias Brando.Users.Google
   alias Brando.Users.Passkeys
   alias Brando.Users.SecurityLog
   alias Brando.Users.Throttle
@@ -15,6 +16,30 @@ defmodule BrandoAdmin.UserSessionController do
     case Throttle.check_login(meta.ip, email) do
       :ok -> check_account(conn, email, password, user_params, meta)
       {:error, :rate_limited, retry_after} -> too_many(conn, email, div(retry_after, 60_000) + 1)
+    end
+  end
+
+  def google(conn, _params) do
+    case Google.authorize(conn) do
+      {:ok, url, pending} ->
+        conn |> put_session(:google_login, pending) |> redirect(external: url)
+
+      :error ->
+        invalid(conn, nil)
+    end
+  end
+
+  def google_callback(conn, params) do
+    pending = get_session(conn, :google_login)
+    conn = conn |> delete_session(:google_login) |> put_resp_header("referrer-policy", "no-referrer")
+
+    with true <- is_binary(pending),
+         :ok <- Throttle.check_login_ip(SecurityLog.meta(conn).ip),
+         {:ok, user} <- Google.authenticate(conn, pending, params),
+         nil <- Throttle.locked_until(user) do
+      UserAuth.log_in_user(conn, user, %{}, :google)
+    else
+      _ -> invalid(conn, nil)
     end
   end
 

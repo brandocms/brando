@@ -312,6 +312,8 @@ defmodule Brando.Mixfile do
       {:eqrcode, "~> 0.2"},
       # passkeys (WebAuthn)
       {:wax_, "~> 0.7"},
+      # Google Workspace sign-in (OpenID Connect)
+      {:assent, "~> 0.4.0"},
 
       # dsl
       {:spark, "~> 2.4"},

@@ -9,11 +9,17 @@ defmodule BrandoAdmin.UserLoginLive do
   def render(assigns) do
     ~H"""
     <Auth.shell>
-      <.form for={@form} id="login_form" action={@create_action} phx-update="ignore" as={:user}>
-        <Auth.title />
-        <Auth.notice kind={:error} message={@error_message} />
-        <Auth.notice message={@info_message} />
+      <Auth.title />
+      <Auth.notice kind={:error} message={@error_message} />
+      <Auth.notice message={@info_message} />
 
+      <.form :if={@google?} for={%{}} id="google_login_form" action={@create_action <> "/google"}>
+        <button type="submit" class="btn btn--lg login-google" data-testid="login-google">
+          {gettext("Sign in with Google")}
+        </button>
+      </.form>
+
+      <.form for={@form} id="login_form" action={@create_action} phx-update="ignore" as={:user}>
         <div class="field-wrapper">
           <Auth.input
             field={@form[:email]}
@@ -94,7 +100,8 @@ defmodule BrandoAdmin.UserLoginLive do
     {:ok,
      assign(socket,
        form: form,
-       create_action: "/admin/login",
+       create_action: socket.router.__brando_admin_path__() <> "/login",
+       google?: Brando.Users.Google.status() == :ready,
        error_message: Flash.get(socket.assigns.flash, :error),
        info_message: Flash.get(socket.assigns.flash, :info)
      ), temporary_assigns: [form: form]}

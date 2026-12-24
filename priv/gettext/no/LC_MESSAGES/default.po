@@ -20924,6 +20924,11 @@ msgstr "Viser type, id, URL, status og endrede felt for alle oppføringer, også
 msgid "Side by side"
 msgstr "Side ved side"
 
+#: lib/brando_admin/live/user_login_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sign in with Google"
+msgstr "Logg inn med Google"
+
 #: lib/brando_admin/controllers/access_denied_controller.ex
 #: lib/brando_admin/live/user_logout_live.ex
 #, elixir-autogen, elixir-format
@@ -20945,6 +20950,11 @@ msgstr "Innloggingsregler"
 #, elixir-autogen, elixir-format
 msgid "Sign-in policy changed"
 msgstr "Innloggingsreglene endret"
+
+#: lib/brando_admin/components/two_factor.ex
+#, elixir-autogen, elixir-format
+msgid "Signed in with Google"
+msgstr "Logget inn med Google"
 
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #, elixir-autogen, elixir-format

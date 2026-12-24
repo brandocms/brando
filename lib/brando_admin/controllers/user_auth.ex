@@ -32,7 +32,7 @@ defmodule BrandoAdmin.UserAuth do
   """
   def log_in_user(conn, user, params \\ %{}, method \\ :password) do
     meta = SecurityLog.meta(conn)
-    token = Users.generate_user_session_token(user, meta)
+    token = Users.generate_user_session_token(user, Map.put(meta, :method, method))
     user_return_to = get_session(conn, :user_return_to)
 
     Throttle.clear(user)

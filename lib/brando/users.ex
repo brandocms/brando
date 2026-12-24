@@ -196,8 +196,8 @@ defmodule Brando.Users do
   @doc """
   Generates a session token, noting the browser and address of `meta`
   (`Brando.Users.SecurityLog.meta/1`) for the user's list of sessions. A
-  new session has just given its password (and second factor), so it counts
-  as confirmed (`confirm_session/1`).
+  new session counts as confirmed (`confirm_session/1`) unless Google
+  signed it in, which can happen without a prompt.
   """
   def generate_user_session_token(user, meta \\ %{}) do
     {token, user_token} = UserToken.build_session_token(user, meta)
@@ -213,8 +213,8 @@ defmodule Brando.Users do
     days = UserToken.session_validity_in_days()
 
     # Without the token itself, which stays out of the caller's state
-    from(t in UserToken,
-      where: t.user_id == ^user_id and t.context == "session" and t.inserted_at > ago(^days, "day"),
+    from(t in UserToken.sessions(),
+      where: t.user_id == ^user_id and t.inserted_at > ago(^days, "day"),
       order_by: [desc_nulls_last: t.last_used_at, desc: t.inserted_at],
       select: struct(t, [:id, :user_id, :context, :ip, :user_agent, :inserted_at, :last_used_at, :confirmed_at])
     )
@@ -228,7 +228,7 @@ defmodule Brando.Users do
   """
   @spec revoke_session(user, integer() | String.t(), keyword()) :: :ok | {:error, :not_found}
   def revoke_session(%{id: user_id} = user, session_id, opts \\ []) do
-    query = from t in UserToken, where: t.id == ^session_id and t.user_id == ^user_id and t.context == "session"
+    query = from t in UserToken.sessions(), where: t.id == ^session_id and t.user_id == ^user_id
 
     case Repo.delete_all(from(t in query, select: t.token)) do
       {1, [token]} ->
@@ -270,8 +270,7 @@ defmodule Brando.Users do
     now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
     stale = NaiveDateTime.add(now, -300, :second)
 
-    from(t in UserToken,
-      where: t.token == ^token and t.context == "session",
+    from(t in session_query(token),
       where: is_nil(t.last_used_at) or t.last_used_at < ^stale
     )
     |> Repo.update_all(set: [last_used_at: now])
@@ -309,25 +308,24 @@ defmodule Brando.Users do
 
   def session_confirmed_within?(_token, _seconds), do: false
 
-  defp session_query(id) when is_integer(id), do: from(t in UserToken, where: t.id == ^id and t.context == "session")
-  defp session_query(token) when is_binary(token), do: UserToken.token_and_context_query(token, "session")
+  defp session_query(id) when is_integer(id), do: from(t in UserToken.sessions(), where: t.id == ^id)
+  defp session_query(token) when is_binary(token), do: from(t in UserToken.sessions(), where: t.token == ^token)
 
   @doc """
   Gets the user with the given signed token.
 
   A user whom the sign-in policy now requires to use two-factor
   authentication, and who has not set it up, gets nil, and the session ends:
-  they set it up at their next sign-in (`Brando.Users.TwoFactor.must_enroll?/1`).
+  they set it up at their next password sign-in (`Brando.Users.TwoFactor.must_enroll?/1`).
+  A Google Workspace session already supplied its second factor.
   """
   def get_user_by_session_token(token) do
-    {:ok, query} = UserToken.verify_session_token_query(token)
-
-    case Repo.one(query) do
+    case Repo.one(UserToken.session_with_factor_query(token)) do
       nil ->
         nil
 
-      user ->
-        if TwoFactor.must_enroll?(user) do
+      {user, google?} ->
+        if not google? and TwoFactor.must_enroll?(user) do
           end_session(token)
           nil
         else
@@ -349,7 +347,7 @@ defmodule Brando.Users do
   """
   @spec revoke_sessions(user, keyword()) :: :ok
   def revoke_sessions(%{id: _} = user, opts \\ []) do
-    query = UserToken.user_and_contexts_query(user, ["session" | UserToken.pending_contexts()])
+    query = UserToken.user_and_contexts_query(user, UserToken.session_contexts() ++ UserToken.pending_contexts())
 
     query =
       case opts[:except_id] do
@@ -366,7 +364,7 @@ defmodule Brando.Users do
   defp announce_deleted(tokens) do
     for {context, token, id} <- tokens do
       cond do
-        context == "session" ->
+        context in UserToken.session_contexts() ->
           disconnect_session(token)
 
         context in UserToken.pending_contexts() ->
@@ -401,7 +399,7 @@ defmodule Brando.Users do
   state.
   """
   @spec token_id(binary() | nil, String.t() | [String.t()]) :: integer() | nil
-  def token_id(token, contexts \\ "session")
+  def token_id(token, contexts \\ UserToken.session_contexts())
 
   def token_id(token, contexts) when is_binary(token) do
     Repo.one(from t in UserToken, where: t.token == ^token and t.context in ^List.wrap(contexts), select: t.id)
@@ -410,6 +408,27 @@ defmodule Brando.Users do
   def token_id(_token, _contexts), do: nil
 
   ## Sign-in waiting for its second step
+
+  @doc """
+  Marks a sign-in challenge used on every node. A browser can bring back
+  the signed cookie from before the callback, so keep the hash until the
+  challenge has expired. The unique index decides concurrent attempts.
+  """
+  @spec consume_challenge(integer(), String.t(), binary(), pos_integer()) :: :ok | {:error, :replayed}
+  def consume_challenge(user_id, context, bytes, timeout) when context in ["passkey_challenge", "google_challenge"] do
+    hashed = :crypto.hash(:sha256, bytes)
+    expired = NaiveDateTime.add(NaiveDateTime.utc_now(), -2 * timeout, :second)
+    Repo.delete_all(from t in UserToken, where: t.context == ^context and t.inserted_at < ^expired)
+
+    %UserToken{token: hashed, context: context, user_id: user_id}
+    |> Changeset.change()
+    |> Changeset.unique_constraint([:context, :token], name: :users_tokens_context_token_index)
+    |> Repo.insert()
+    |> case do
+      {:ok, _token} -> :ok
+      {:error, _changeset} -> {:error, :replayed}
+    end
+  end
 
   @doc """
   Starts a sign-in whose password was right but which waits for a
@@ -505,7 +524,7 @@ defmodule Brando.Users do
   Deletes the signed token with the given context.
   """
   def delete_session_token(token) do
-    Repo.delete_all(UserToken.token_and_context_query(token, "session"))
+    Repo.delete_all(session_query(token))
     :ok
   end
 

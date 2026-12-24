@@ -39,7 +39,6 @@ defmodule Brando.Users.Passkeys do
   alias Brando.Users.RecoveryCode
   alias Brando.Users.SecurityLog
   alias Brando.Users.TwoFactor
-  alias Brando.Users.UserToken
 
   @timeout 300
   @algorithms [-7, -257]
@@ -302,7 +301,7 @@ defmodule Brando.Users.Passkeys do
              ])
            ),
          :ok <- check_counter(passkey, auth_data.sign_count),
-         :ok <- use_challenge(passkey.user_id, challenge) do
+         :ok <- Brando.Users.consume_challenge(passkey.user_id, "passkey_challenge", challenge.bytes, @timeout) do
       now = DateTime.truncate(DateTime.utc_now(), :second)
 
       {1, _} =
@@ -313,24 +312,6 @@ defmodule Brando.Users.Passkeys do
     else
       nil -> {:error, :unknown_passkey}
       {:error, reason} -> {:error, reason}
-    end
-  end
-
-  # A challenge answers once, on every node: the login screens keep it in the
-  # signed cookie session, which an old copy of the cookie would bring back.
-  # Its hash is stored as a token, unique per context, until it has expired.
-  defp use_challenge(user_id, challenge) do
-    hashed = :crypto.hash(:sha256, challenge.bytes)
-    expired = NaiveDateTime.add(NaiveDateTime.utc_now(), -2 * @timeout, :second)
-    Repo.delete_all(from t in UserToken, where: t.context == "passkey_challenge" and t.inserted_at < ^expired)
-
-    %UserToken{token: hashed, context: "passkey_challenge", user_id: user_id}
-    |> Ecto.Changeset.change()
-    |> Ecto.Changeset.unique_constraint([:context, :token], name: :users_tokens_context_token_index)
-    |> Repo.insert()
-    |> case do
-      {:ok, _token} -> :ok
-      {:error, _changeset} -> {:error, :replayed}
     end
   end
 

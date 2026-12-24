@@ -20922,6 +20922,11 @@ msgstr ""
 msgid "Side by side"
 msgstr ""
 
+#: lib/brando_admin/live/user_login_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sign in with Google"
+msgstr ""
+
 #: lib/brando_admin/controllers/access_denied_controller.ex
 #: lib/brando_admin/live/user_logout_live.ex
 #, elixir-autogen, elixir-format
@@ -20942,6 +20947,11 @@ msgstr ""
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Sign-in policy changed"
+msgstr ""
+
+#: lib/brando_admin/components/two_factor.ex
+#, elixir-autogen, elixir-format
+msgid "Signed in with Google"
 msgstr ""
 
 #: lib/brando_admin/components/assets/provider_library_panel.ex

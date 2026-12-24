@@ -205,11 +205,7 @@ defmodule Brando.Router do
             live "/reset-password/:token", UserResetPasswordLive, :edit
           end
 
-          post "/login", UserSessionController, :create
-          post "/login/two-factor", UserSessionController, :two_factor
-          post "/login/two-factor/complete", UserSessionController, :complete_setup
-          post "/login/passkey/options", UserSessionController, :passkey_options
-          post "/login/passkey", UserSessionController, :passkey
+          unquote(login_routes())
         end
 
         scope "/", BrandoAdmin do
@@ -426,6 +422,19 @@ defmodule Brando.Router do
 
     quote do
       defp unquote(name)(unquote(conn)), do: unquote(body)
+    end
+  end
+
+  defp login_routes do
+    quote do
+      post "/login", UserSessionController, :create
+      post "/login/google", UserSessionController, :google
+      # Keep the authorization code out of the controller log.
+      get "/login/google/callback", UserSessionController, :google_callback, log: false
+      post "/login/two-factor", UserSessionController, :two_factor
+      post "/login/two-factor/complete", UserSessionController, :complete_setup
+      post "/login/passkey/options", UserSessionController, :passkey_options
+      post "/login/passkey", UserSessionController, :passkey
     end
   end
 

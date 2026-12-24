@@ -7,8 +7,9 @@ defmodule BrandoAdmin.Reauth do
   or set an environment live.
 
   When a session last confirmed is kept with the session itself, in
-  `users_tokens.confirmed_at`: logging in sets it, and so does answering the
-  prompt. (A LiveView cannot write the signed cookie session, so the
+  `users_tokens.confirmed_at`: logging in with a password or passkey sets it,
+  and so does answering the prompt. Google sign-in leaves it empty.
+  (A LiveView cannot write the signed cookie session, so the
   timestamp lives with the session's server-side record.) The window is ten
   minutes:
 
