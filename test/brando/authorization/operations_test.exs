@@ -136,6 +136,28 @@ defmodule Brando.Authorization.OperationsTest do
     end)
   end
 
+  test "identifier status counts honor a revocation during the list's custom sort", c do
+    {:ok, %{status: :draft}} = Content.create_identifier(Page, c.page)
+    group = grant(c, ~w(brando.admin.access brando.pages.read))
+
+    revoke = fn query ->
+      send(self(), :sorted)
+      assert {:ok, :ok} = Groups.remove_member(c.scope, group.id, c.user.id)
+      query
+    end
+
+    Boundary.with_scope(Scope.standalone(c.user), fn ->
+      args = %{paginate: true, limit: 1, status_counts: true}
+      assert {:ok, %{status_counts: %{draft: 1}}} = Content.list_identifiers(args)
+      assert {:ok, page} = Content.list_identifiers(Map.put(args, :order, revoke))
+      assert_received :sorted
+      refute_received :sorted
+      assert page.entries == []
+      assert page.pagination_meta.total_entries == 0
+      assert page.status_counts.draft == 0
+    end)
+  end
+
   test "only scoped group reads exclude identifiers outside the catalog", c do
     grant(c, ~w(brando.admin.access brando.pages.read))
     stale = Repo.insert!(%Content.Identifier{schema: __MODULE__, entry_id: c.page.id})

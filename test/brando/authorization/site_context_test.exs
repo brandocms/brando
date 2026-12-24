@@ -12,6 +12,8 @@ defmodule Brando.Authorization.SiteContextTest do
   alias Brando.Search.{Document, Indexer, Query}
   alias Brando.Tenant
   alias Brando.Tenant.Registry
+  alias BrandoAdmin.Components.Content.SelectIdentifier
+  alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
 
   setup do
     put_test_env(:authorization_mode, :groups)
@@ -177,6 +179,123 @@ defmodule Brando.Authorization.SiteContextTest do
         assert {:ok, %{entries: [%{title: "Alpha live"}], pagination_meta: %{total_entries: 1}}} =
                  Content.list_identifiers(Map.put(opts, :paginate, true))
       end)
+    end
+
+    test "ordering a distinct subquery keeps its identifiers in the authorized environment", c do
+      order = fn query ->
+        distinct = from(i in query, prefix: ^c.staging.prefix, distinct: i.entry_id)
+        from(i in Ecto.Query.subquery(distinct), order_by: i.title)
+      end
+
+      with_context(c.live, c.staging.prefix, fn ->
+        opts = %{order: order}
+        assert {:ok, [%{title: "Alpha live"} = live]} = Content.list_identifiers(Page, opts)
+        assert live.__meta__.prefix == c.live.prefix
+        assert {:ok, [^live]} = Content.list_identifiers([Page], opts)
+        assert {:ok, [^live]} = Content.list_identifiers(opts)
+      end)
+    end
+
+    defp open_link(id) do
+      {:ok, socket} = TipTapLinkDialog.mount(%Phoenix.LiveView.Socket{})
+      open = %{event: :open, current_identifier_id: id, current_href: "/saved"}
+      {:ok, socket} = TipTapLinkDialog.update(open, socket)
+      socket.assigns
+    end
+
+    test "the link dialog keeps a hidden live destination only while its address is unchanged", c do
+      id = c.identifier_id
+      link = from(i in Identifier, where: i.id == ^id)
+      Repo.update_all(link, [set: [schema: PolicyPage, url: "/secret"]], prefix: c.live.prefix)
+      Repo.delete_all(link, prefix: c.staging.prefix)
+
+      for prefix <- [nil, c.staging.prefix] do
+        with_context(c.live, prefix, fn ->
+          assigns = open_link(id)
+          assert assigns.unavailable_destination
+          refute assigns.selected_identifier
+          assert {:ok, %{identifier_id: ^id, href: "/saved"}} = TipTapLinkDialog.build_link_data(assigns)
+          edited = put_in(assigns.draft["url"], "/elsewhere")
+          assert {:ok, %{identifier_id: nil}} = TipTapLinkDialog.build_link_data(edited)
+        end)
+      end
+    end
+
+    test "the link dialog drops a destination found only in the ambient environment", c do
+      Repo.delete_all(from(i in Identifier, where: i.id == ^c.identifier_id), prefix: c.live.prefix)
+
+      for scope <- [c.live, Scope.site(c.user, c.alpha)] do
+        with_context(scope, c.staging.prefix, fn ->
+          assert {:ok, %{identifier_id: nil}} = TipTapLinkDialog.build_link_data(open_link(c.identifier_id))
+        end)
+      end
+    end
+
+    test "selecting and syncing an identifier read the live page's creator and shared avatar", c do
+      Repo.update_all(from(p in Page, where: p.id == ^c.page.id), [set: [creator_id: c.user.id]], prefix: c.live.prefix)
+      props = %{id: "picker", layout: :workspace, wanted_schemas: [Page]}
+
+      with_context(c.live, c.staging.prefix, fn ->
+        {:ok, socket} = SelectIdentifier.update(props, %Phoenix.LiveView.Socket{})
+        {:noreply, selected} = SelectIdentifier.handle_event("select_identifier", %{"id" => c.identifier_id}, socket)
+        {:ok, synced} = SelectIdentifier.update(Map.put(props, :selected_identifier_id, c.identifier_id), socket)
+
+        for picker <- [selected, synced] do
+          creator = picker.assigns.selected_creator
+          assert creator.id == c.user.id
+          assert creator.__meta__.prefix == "public"
+          assert creator.avatar.id == c.user.avatar.id
+          assert creator.avatar.__meta__.prefix == "public"
+        end
+      end)
+    end
+
+    test "a tenant identifier for an explicitly public source still reads its shared creator", c do
+      alias Brando.Sites.Preview
+
+      # Preview has a creator and a public prefix. Give it a stored identifier.
+      preview =
+        Repo.insert!(%Preview{
+          creator_id: c.owner.id,
+          preview_key: Ecto.UUID.generate(),
+          html: Brando.Utils.term_to_binary("<main>Preview</main>"),
+          expires_at: DateTime.utc_now() |> DateTime.truncate(:second)
+        })
+
+      link = from(i in Identifier, where: i.id == ^c.identifier_id)
+      Repo.update_all(link, [set: [schema: Preview, entry_id: preview.id]], prefix: c.live.prefix)
+
+      Tenant.with_prefix(c.live.prefix, fn ->
+        props = %{id: "picker", wanted_schemas: [Preview], selected_identifier_id: c.identifier_id}
+        {:ok, picker} = SelectIdentifier.update(props, %Phoenix.LiveView.Socket{})
+        assert picker.assigns.selected_creator.id == c.owner.id
+      end)
+    end
+
+    test "an empty search reports index state only for a resolved environment", c do
+      alias BrandoAdmin.Search
+
+      types = [%{key: "pages.page", schema: Page}]
+      filters = Search.filters(%{"q" => "unmatched"}, types)
+      search = fn -> Search.results(c.user, types, filters) end
+
+      with_context(c.live, c.staging.prefix, fn ->
+        assert %{rows: [], total: 0, facets: %{}, empty_index: true} = search.()
+      end)
+
+      Tenant.with_prefix(c.live.prefix, fn ->
+        Indexer.write([%{schema: to_string(Page), entry_id: c.page.id, language: "en", config: "simple", title: "Live"}])
+      end)
+
+      with_context(c.live, c.staging.prefix, fn ->
+        assert %{rows: [], total: 0, empty_index: false} = search.()
+      end)
+
+      for prefix <- [nil, c.staging.prefix, c.live.prefix] do
+        with_context(Scope.site(c.user, c.alpha), prefix, fn ->
+          assert %{rows: [], total: 0, facets: %{}, empty_index: false} = search.()
+        end)
+      end
     end
 
     test "unscoped and legacy reads still use the ambient tenant", c do

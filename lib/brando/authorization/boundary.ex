@@ -443,31 +443,65 @@ defmodule Brando.Authorization.Boundary do
     end)
   end
 
-  defp scope_identifiers(query, filter) do
-    if Engine.enabled?() and current_scope(),
-      do: Engine.with_snapshots(fn -> scope_identifiers(query, filter, Engine.snapshot(current_scope())) end),
-      else: query
+  @doc "Whether a saved link still has a destination, even when its metadata is hidden."
+  def identifier_exists?(id) do
+    import Ecto.Query, only: [from: 2]
+
+    identifier_presence(from(i in Brando.Content.Identifier, where: i.id == ^id)) == :present
   end
 
-  defp scope_identifiers(query, filter, snapshot) do
-    import Ecto.Query, only: [where: 3]
+  @doc "Whether the authorized environment has an index with no documents at all."
+  def search_index_empty?, do: identifier_presence(Brando.Search.Document) == :absent
 
-    case snapshot do
-      %{reason: nil, scope: %{kind: kind, prefix: prefix}}
-      when kind == :standalone or (kind == :site and is_binary(prefix)) ->
-        query |> identifier_prefix(prefix) |> where([i], ^filter.(snapshot))
+  # These checks must see existence only, before source read policies.
+  # Without a valid environment neither presence nor absence is known.
+  defp identifier_presence(query) do
+    import Ecto.Query, only: [from: 2]
 
-      _ ->
-        # Even an empty query needs a known table when there is no tenant.
-        query |> identifier_prefix("public") |> where([i], false)
+    case identifier_environment(query) do
+      :unavailable -> :unavailable
+      {query, _} -> if Repo.one(from(i in query, select: true, limit: 1)), do: :present, else: :absent
     end
   end
 
-  # An explicit prefix on the outer `from` (e.g. from a custom sort) wins
-  # over the query prefix. Leave the source policies' own prefixes intact.
+  defp scope_identifiers(query, filter) do
+    import Ecto.Query, only: [where: 3]
+
+    Engine.with_snapshots(fn ->
+      case identifier_environment(query) do
+        {query, nil} -> query
+        {query, snapshot} -> where(query, [i], ^filter.(snapshot))
+        # Even an empty query needs a known table when there is no tenant.
+        :unavailable -> query |> identifier_prefix("public") |> where([i], false)
+      end
+    end)
+  end
+
+  defp identifier_environment(query) do
+    if Engine.enabled?() and current_scope() do
+      case Engine.snapshot(current_scope()) do
+        %{reason: nil, scope: %{kind: kind, prefix: prefix}} = snapshot
+        when kind == :standalone or (kind == :site and is_binary(prefix)) ->
+          {identifier_prefix(query, prefix), snapshot}
+
+        _ ->
+          :unavailable
+      end
+    else
+      {query, nil}
+    end
+  end
+
+  # A sort can wrap a distinct query. Follow only the identifier's `from`
+  # through those layers, leaving the source policies' own prefixes intact.
   defp identifier_prefix(query, prefix) do
     query = Ecto.Query.put_query_prefix(query, prefix)
-    put_in(query.from.prefix, nil)
+    query = put_in(query.from.prefix, nil)
+
+    case query.from.source do
+      %Ecto.SubQuery{} -> update_in(query.from.source.query, &identifier_prefix(&1, prefix))
+      _ -> query
+    end
   end
 
   defp readable_identifiers(snapshot, schemas) do
