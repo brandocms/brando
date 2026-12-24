@@ -4361,6 +4361,11 @@ msgstr ""
 msgid "Brando cannot tell when this archive was taken, so it cannot bring it up to date. Nothing was restored."
 msgstr ""
 
+#: lib/brando_admin/live/sites/utils_live.ex
+#, elixir-autogen, elixir-format
+msgid "Brando cannot verify password protection. Ask a developer to check the public routes and visitor form."
+msgstr ""
+
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
 msgid "Brando could not read the app's description from its website. Try again in a moment."

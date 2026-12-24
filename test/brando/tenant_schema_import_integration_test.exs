@@ -12,6 +12,7 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
   alias Brando.Environments.SchemaCloner.Postgres, as: SchemaCloner
   alias Brando.Environments.StructureCloner.Postgres, as: StructureCloner
   alias Brando.IntegrationRepo
+  alias Brando.Sites.Lockdown
   alias Brando.Tenant.Migration
   alias Brando.Tenant.Registry
   alias Brando.Tenant.SchemaImport
@@ -500,6 +501,7 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
   test "the task prints the user mapping before writing, the report, and the DROP SCHEMA it leaves to the operator",
        context do
+    lock_standalone()
     Mix.shell(Mix.Shell.Process)
     on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
     Mix.Task.reenable("brando.migrate_to_tenant")
@@ -516,6 +518,9 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
     mapping_at = :binary.match(output, "and the user here each one becomes") |> elem(0)
     imported_at = :binary.match(output, "Imported #{context.source} into site #{context.site_key}") |> elem(0)
 
+    refute Lockdown.id(Registry.get_site_by_key(context.site_key).id)
+    {notice_at, _} = :binary.match(output, "Password protection")
+    assert notice_at < imported_at
     assert mapping_at < imported_at
     assert output =~ "1 EDITOR-#{context.unique}@Example.com -> #{context.local.id} #{context.local.email} (same email)"
     assert output =~ "2 gone@elsewhere.example -> #{context.creator.id} #{context.creator.email} (no match, creator)"
@@ -636,12 +641,15 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
   describe "a relocation that returns an error" do
     test "keeps the site when its Production schema holds rows all the same", context do
+      lock_standalone()
+
       assert {:error, {:migration_incomplete, :move, :connection_lost} = reason} =
                Migration.migrate_public(site_attrs(context.site_key), context.creator,
                  public_data_migrator: ArrivedThenFailedMigrator
                )
 
-      assert Registry.get_site_by_key(context.site_key)
+      assert site = Registry.get_site_by_key(context.site_key)
+      assert Lockdown.id(site.id)
       assert %{rows: [[1]]} = query!(~s|SELECT count(*) FROM "tenant_#{context.site_key}_production".pages|)
 
       message = Mix.Tasks.Brando.MigrateToTenant.failure_message(context.site_key, reason)
@@ -803,6 +811,11 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
       )
 
     %Brando.Users.User{id: id, email: email, role: String.to_existing_atom(role), active: true}
+  end
+
+  defp lock_standalone do
+    lock = Repo.insert!(%Lockdown{})
+    on_exit(fn -> with_repo(fn -> Repo.delete!(lock) end) end)
   end
 
   defp remove_site(site_key) do

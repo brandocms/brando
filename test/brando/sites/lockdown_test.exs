@@ -8,7 +8,23 @@ defmodule Brando.Sites.LockdownTest do
   alias Brando.SSG.Context
   alias Brando.Tenant.{Access, Cache, Registry}
 
+  defmodule NoVisitorForm do
+    import Phoenix.ConnTest, only: []
+    use Phoenix.Router
+
+    @before_compile Brando.Router
+    pipeline :site do
+      plug Brando.Plug.Lockdown
+    end
+
+    scope "/" do
+      pipe_through :site
+      get "/", BrandoIntegrationWeb.PageController, :index
+    end
+  end
+
   setup do
+    put_test_env(:router_module, Brando.Test.LockdownRouter)
     put_test_env(:tenancy_mode, :none)
     put_test_env(:authorization_mode, :legacy)
     put_test_env(:lockdown, false)
@@ -29,7 +45,7 @@ defmodule Brando.Sites.LockdownTest do
     if conn.halted, do: conn, else: Brando.Plug.Tenant.call(conn, [])
   end
 
-  defp locked?(conn), do: conn.halted and conn.status == 302 and get_resp_header(conn, "location") == ["/coming-soon"]
+  defp locked?(conn), do: conn.halted and conn.status == 302 and get_resp_header(conn, "location") == ["/visitor"]
 
   test "standalone checks the password on enable, never on disable, with independent configuration expiry", %{
     admin: admin
@@ -71,6 +87,44 @@ defmodule Brando.Sites.LockdownTest do
     assert locked?(request("localhost"))
   end
 
+  test "an existing visitor route alone cannot enable a lock on an unprotected public pipeline", %{admin: admin} do
+    scope = Scope.standalone(admin)
+    put_test_env(:router_module, BrandoIntegrationWeb.Router)
+    assert Brando.helpers().lockdown_path(Brando.endpoint(), :index) == "/coming-soon"
+    assert {:error, :not_wired} = Lockdown.set_enabled(scope, true)
+    refute Lockdown.id(nil)
+    conn = :get |> Plug.Test.conn("/") |> Plug.Test.init_test_session(%{}) |> BrandoIntegrationWeb.Router.call([])
+    assert conn.status == 200
+    refute Lockdown.settings(scope).wired?
+  end
+
+  test "a public pipeline without a visitor form cannot enable a lock", %{admin: admin} do
+    put_test_env(:router_module, NoVisitorForm)
+    assert {:error, :not_wired} = Lockdown.set_enabled(Scope.standalone(admin), true)
+    refute Lockdown.id(nil)
+  end
+
+  test "the standalone configuration grant ends when the admin takes over", %{admin: admin} do
+    put_test_env(:lockdown, true)
+    session = %{lockdown_authorized: true}
+    refute request("localhost", session: session).halted
+    assert :ok = Lockdown.set_enabled(Scope.standalone(admin), true)
+    assert locked?(request("localhost", session: session))
+    router = Brando.router()
+    form = :get |> Plug.Test.conn("/visitor") |> Plug.Test.init_test_session(session) |> router.call([])
+    assert form.resp_body == "Visitor form"
+
+    granted =
+      :post
+      |> Plug.Test.conn("/visitor", %{"password" => "visitor"})
+      |> Plug.Test.init_test_session(session)
+      |> router.call([])
+
+    assert redirected_to(granted) == "/"
+    page = :get |> Plug.Test.conn("/") |> Plug.Test.init_test_session(get_session(granted)) |> router.call([])
+    assert page.resp_body == "index"
+  end
+
   test "a legacy administrator's stored role and active status decide each save", %{admin: admin} do
     scope = Scope.standalone(admin)
     assert %{} = Lockdown.settings(scope)
@@ -102,6 +156,19 @@ defmodule Brando.Sites.LockdownTest do
         Registry.create_environment(site, %{name: "Staging", key: "staging", domain: "staging.test"}, actor: :system)
 
       %{site: site, live: live, staging: staging}
+    end
+
+    test "named sites require a site-specific configuration grant even after a successful password check" do
+      put_test_env(:lockdown, true)
+      conn = :post |> Plug.Test.conn("http://first.test/coming-soon") |> Plug.Test.init_test_session(%{})
+      assert Brando.Plug.Lockdown.password?(conn, "visitor")
+      legacy = put_session(conn, :lockdown_authorized, true)
+      assert locked?(request("first.test", session: get_session(legacy)))
+
+      site("second")
+      session = get_session(request("first.test", path: "/?key=visitor"))
+      refute request("first.test", session: session).halted
+      assert locked?(request("second.test", session: session))
     end
 
     test "the single site's lock follows the live environment and hosts without a domain", c do

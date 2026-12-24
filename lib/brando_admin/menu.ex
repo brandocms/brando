@@ -555,9 +555,9 @@ defmodule BrandoAdmin.Menu do
            integrations_menu_item(current_user),
            developer_items(current_user, [
              assistant_guidance_menu_item(current_user),
-             frontend_assets_menu_item(current_user),
-             %{name: gettext("Utilities"), icon: "wrench", url: "/admin/config/utils"}
-           ])
+             frontend_assets_menu_item(current_user)
+           ]),
+           utilities_menu_item(current_user, current_site)
          ]}
       ]
       |> Enum.map(fn {key, name, items} ->
@@ -647,6 +647,13 @@ defmodule BrandoAdmin.Menu do
   # permissions decide (`filter_authorized/2`).
   defp developer_items(user, items) do
     if Brando.Authorization.enabled?() or match?(%{role: :superuser}, user), do: items, else: []
+  end
+
+  # Group menus are filtered by the route's Read permission below.
+  defp utilities_menu_item(user, site) do
+    if Brando.Authorization.enabled?() or match?(%{role: :superuser}, user) or
+         Brando.Sites.Lockdown.legacy_admin?(user, site),
+       do: %{name: gettext("Utilities"), icon: "wrench", url: "/admin/config/utils"}
   end
 
   defp publishing_menu_item(%{delivery_mode: :static}) do

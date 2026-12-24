@@ -46,6 +46,7 @@ defmodule BrandoAdmin.Sites.UtilsLive do
        |> subscribe_image_tasks()
        |> assign_image_tasks()
        |> assign_authorization_tools(params)
+       |> subscribe_lockdown()
        |> assign_lockdown()
        |> assign_delivery()
        |> assign_render_history(0)
@@ -529,6 +530,13 @@ defmodule BrandoAdmin.Sites.UtilsLive do
     """
   end
 
+  defp subscribe_lockdown(socket) do
+    Phoenix.PubSub.subscribe(Brando.pubsub(), lockdown_topic(socket.assigns.configuration_scope))
+    socket
+  end
+
+  defp lockdown_topic(%Scope{kind: kind, site_id: id}), do: "brando:lockdown:#{kind}:#{id}"
+
   defp assign_lockdown(socket) do
     assign(socket, :lockdown, Lockdown.settings(socket.assigns.configuration_scope))
   end
@@ -542,21 +550,24 @@ defmodule BrandoAdmin.Sites.UtilsLive do
           <p :if={@settings.static?}>
             {gettext("Protect this site at its static host. Brando cannot restrict access to published files.")}
           </p>
-          <p :if={!@settings.static?}>
+          <p :if={!@settings.static? && !@settings.wired?}>
+            {gettext("Brando cannot verify password protection. Ask a developer to check the public routes and visitor form.")}
+          </p>
+          <p :if={!@settings.static? && @settings.wired?}>
             {gettext("Require a visitor password on this site in every environment. The admin stays accessible.")}
           </p>
-          <small :if={!@settings.static? && !@settings.password?}>
+          <small :if={!@settings.static? && @settings.wired? && !@settings.password?}>
             {if @settings.enabled?,
               do: gettext("The visitor password was removed. The site stays locked until you turn protection off."),
               else: gettext("Configure a visitor password before turning protection on.")}
           </small>
-          <small :if={!@settings.static? && @settings.configured?}>
+          <small :if={!@settings.static? && @settings.wired? && @settings.configured?}>
             {gettext("Application configuration also locks the site, even with this switch off.")}
           </small>
         </div>
       </div>
       <button
-        :if={!@settings.static?}
+        :if={!@settings.static? && @settings.wired?}
         type="button"
         class="btn btn--pill"
         role="switch"
@@ -571,7 +582,7 @@ defmodule BrandoAdmin.Sites.UtilsLive do
         {if @settings.enabled?, do: gettext("On"), else: gettext("Off")}
       </button>
       <button
-        :if={@settings.static? && @settings.enabled?}
+        :if={(@settings.static? || !@settings.wired?) && @settings.enabled?}
         type="button"
         class="btn"
         phx-click="set_lockdown"
@@ -591,9 +602,18 @@ defmodule BrandoAdmin.Sites.UtilsLive do
   end
 
   def handle_event("set_lockdown", %{"enabled" => enabled}, socket) when enabled in ["true", "false"] do
-    case Lockdown.set_enabled(socket.assigns.configuration_scope, enabled == "true") do
-      {:error, :forbidden} -> {:noreply, redirect(socket, to: "/admin/access-denied")}
-      _result -> {:noreply, assign_lockdown(socket)}
+    scope = socket.assigns.configuration_scope
+
+    case Lockdown.set_enabled(scope, enabled == "true") do
+      :ok ->
+        Phoenix.PubSub.broadcast_from(Brando.pubsub(), self(), lockdown_topic(scope), :lockdown_changed)
+        {:noreply, assign_lockdown(socket)}
+
+      {:error, :forbidden} ->
+        {:noreply, redirect(socket, to: "/admin/access-denied")}
+
+      {:error, _reason} ->
+        {:noreply, assign_lockdown(socket)}
     end
   end
 
@@ -957,6 +977,8 @@ defmodule BrandoAdmin.Sites.UtilsLive do
   end
 
   def refresh_authorization(socket), do: socket
+
+  def handle_info(:lockdown_changed, socket), do: {:noreply, assign_lockdown(socket)}
 
   def handle_info({:search_index, %{state: :done, done: count}}, socket) do
     send(

@@ -101,8 +101,6 @@ if Code.ensure_loaded?(Igniter) do
       Phoenix controllers, templates and layouts remain available in your application.
       No content was created by this plan: #{seeded_by}, or create one yourself in /admin/pages with URI index and
       template index.html. Until then / has no page to render.
-      For password protection, configure :brando, :lockdown_password at runtime
-      and use Configuration → Utilities. See Lockdown in the installation guide.
       """)
     end
 
@@ -219,12 +217,21 @@ if Code.ensure_loaded?(Igniter) do
     defp lockdown_notice(igniter, {:foreign, routes}) do
       Igniter.add_notice(igniter, """
       #{Enum.map_join(routes, ", ", &inspect(&1.module))} already serve #{@lockdown_path}, so no
-      lockdown page was generated. Brando.Plug.Lockdown sends locked-out visitors to
-      lockdown_path(conn, :index); keep a route with that name.
+      lockdown page was generated. Before using password protection, add
+      plug Brando.Plug.Lockdown first in :brando_site. Keep the visitor GET
+      and POST outside it, with lockdown_path(conn, :index) for the GET.
+      Resolve the tenant and call Brando.Plug.Lockdown.authorize_session/1
+      after checking the password. See Lockdown in the installation guide.
       """)
     end
 
-    defp lockdown_notice(igniter, _lockdown), do: igniter
+    defp lockdown_notice(igniter, _lockdown) do
+      Igniter.add_notice(igniter, """
+      For password protection, check that :brando_site runs Brando.Plug.Lockdown,
+      configure :brando, :lockdown_password at runtime and use Configuration → Utilities.
+      See Lockdown in the installation guide.
+      """)
+    end
 
     # A router this task wrote before 0.55 routes the support paths to the
     # controllers' deprecated names; they are the same declarations.

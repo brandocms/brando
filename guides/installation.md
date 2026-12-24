@@ -431,9 +431,10 @@ shared by the sites in that installation. The admin never displays it.
 The switch belongs to one site, across languages and environments,
 including after a change of live environment. A standalone installation
 has its own switch. Removing the password leaves a locked site locked.
-An administrator can still turn protection off. With groups, changing
-the switch requires Update on Utilities and, for a named site, Update
-on Environments in that site. The Admin preset includes these permissions.
+An administrator can still turn protection off. With groups, an account
+with backend access needs Read on Utilities to open the page, Update on
+Utilities to change the switch and, for a named site, Update on Environments
+in that site. The Admin preset includes these permissions.
 
 The generator puts `Brando.Plug.Lockdown` first in the `:brando_site`
 pipeline, after `:browser` fetches the session. It resolves the tenant
@@ -441,7 +442,18 @@ before checking the switch. An unknown host in multi-site mode gets a 404.
 The admin and the visitor form stay outside that pipeline. The form has
 GET and POST routes named `lockdown` at `/coming-soon`, served by
 `YourWeb.CMS.LockdownController` and `LockdownHTML`. Add the plug to
-other pipelines serving public pages you want to protect.
+other pipelines serving public pages you want to protect. If your application
+already serves `/coming-soon` with a different controller, the generator leaves
+that route in place. Add the plug and update your visitor controller as described
+[below](#upgrading-a-site-with-lockdown).
+
+Utilities checks the compiled router for the plug on the public root and
+catch-all routes and for a separate visitor form. If it cannot verify the
+setup, it shows a warning and only offers to remove an existing lock. Put
+the plug directly in a Phoenix pipeline, keep the visitor GET and POST at
+the same path outside that pipeline, and name the GET so that
+`lockdown_path(conn, :index)` reaches it. Recompile the router after upgrading.
+Check any additional public routes separately.
 
 Visitors who enter the password can browse that site for the rest of the
 session or until the administrator removes the lock. The existing
@@ -462,8 +474,11 @@ control there. A saved lock still applies to dynamic requests.
 1. Generate migrations with `mix brando.gen.migrations` and run
    `mix brando.migrate` through `brando_259_add_site_lockdowns` before
    starting the new release. This public table starts empty.
-2. Keep the plug in the public pipeline unconditionally. In an existing
-   visitor controller, resolve the tenant with `plug Brando.Plug.Tenant`.
+2. Keep the plug in the public pipeline unconditionally. Update existing
+   visitor controllers before deploying, including on named sites using
+   only `lockdown: true`. A controller that stores `true` sends visitors
+   back to the form on a named site or under an administrator lock.
+   Resolve the tenant with `plug Brando.Plug.Tenant`.
    After `Lockdown.password?(conn, password)` succeeds, replace
    `put_session(:lockdown_authorized, true)` and the session renewal with
    `Lockdown.authorize_session()` in the pipeline before redirecting to

@@ -11,8 +11,11 @@ if Code.ensure_loaded?(Igniter) do
     to add the site to an application installed without one.
 
     It also adds the `/coming-soon` page `Brando.Plug.Lockdown` sends visitors to
-    while the site is locked, with the plug in the CMS pipeline,
-    and 404 and 500 pages in the site's layout, replacing phx.new's `ErrorHTML`
+    while the site is locked, with the plug in the CMS pipeline. If your
+    application already serves `/coming-soon`, it keeps those routes. Follow
+    the generator's notice to connect the plug and visitor form yourself.
+
+    It adds 404 and 500 pages in the site's layout, replacing phx.new's `ErrorHTML`
     while it is unchanged. Pages get a live preview target in Web.LivePreview,
     rendered with the CMS layout and templates, unless the module is customized.
     phx.new's `priv/static/robots.txt` is removed while it is unchanged, with

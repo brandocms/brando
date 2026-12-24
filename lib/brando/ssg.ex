@@ -403,20 +403,20 @@ defmodule Brando.SSG do
   # the listener's headers, and the site's own origins, which a page's links
   # may name
   defp build_request(site, environment, opts) do
-    token = Context.sign(site, environment, Keyword.get(opts, :asset_set))
+    asset_set = Keyword.get(opts, :asset_set)
     base_url = Keyword.fetch!(opts, :base_url)
     listener = Keyword.get(opts, :listener)
     listener_headers = if listener, do: listener.headers, else: []
-    headers = [{Context.header(), token} | listener_headers]
 
     %{
       base_url: base_url,
+      sign: fn -> Context.sign(site, environment, asset_set) end,
       fetcher: Keyword.get(opts, :fetcher, &default_fetcher/2),
       listener: listener,
       site_origins:
         Enum.uniq(Enum.map([base_url, Brando.Utils.hostname(), Brando.Utils.public_hostname()], &origin(URI.parse(&1)))),
       opts: [
-        headers: headers,
+        headers: listener_headers,
         receive_timeout: Keyword.get(opts, :receive_timeout, @default_receive_timeout),
         retry: false,
         redirect: false
@@ -697,9 +697,15 @@ defmodule Brando.SSG do
   # `{:ok, response, redirect}`: `redirect` is nil, or the first redirect's
   # status and the URL the answer came from when the request was redirected
   defp fetch(request, url, redirects_left, repeating? \\ false, first_status \\ nil) do
-    case request.fetcher.(url, request.opts) do
+    # A build can outlast a signed context. Sign each request, redirects included.
+    opts = Keyword.update!(request.opts, :headers, &[{Context.header(), request.sign.()} | &1])
+
+    case request.fetcher.(url, opts) do
       {:ok, %{status: status} = response} when status in @redirect_statuses ->
         case redirect_location(response) do
+          :lockdown ->
+            {:refused_redirect, :lockdown}
+
           nil ->
             {:ok, response, nil}
 
@@ -770,12 +776,20 @@ defmodule Brando.SSG do
   end
 
   defp redirect_location(%{headers: headers}) do
-    Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(to_string(name)) == "location", do: value |> List.wrap() |> List.first()
-    end)
+    if response_header(headers, "x-brando-lockdown") do
+      :lockdown
+    else
+      response_header(headers, "location")
+    end
   end
 
   defp redirect_location(_response), do: nil
+
+  defp response_header(headers, key) do
+    Enum.find_value(headers, fn {name, value} ->
+      if String.downcase(to_string(name)) == key, do: value |> List.wrap() |> List.first()
+    end)
+  end
 
   defp write_file(target, body) do
     with :ok <- File.mkdir_p(Path.dirname(target)),

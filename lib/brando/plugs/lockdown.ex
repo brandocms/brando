@@ -162,6 +162,8 @@ defmodule Brando.Plug.Lockdown do
 
       true ->
         conn
+        # The static builder must never follow this redirect into the visitor form.
+        |> Plug.Conn.put_resp_header("x-brando-lockdown", "1")
         |> redirect(to: Brando.helpers().lockdown_path(conn, :index))
         |> halt()
     end

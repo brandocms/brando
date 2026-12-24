@@ -51,6 +51,7 @@ defmodule Brando.Sites.Lockdown do
         %{
           enabled?: id(scope.site_id) != nil,
           static?: match?(%Site{delivery_mode: :static}, site),
+          wired?: wired?(),
           password?: password() != nil,
           configured?: configured?()
         }
@@ -71,6 +72,9 @@ defmodule Brando.Sites.Lockdown do
         match?(%Site{delivery_mode: :static}, site) ->
           {:error, :static}
 
+        not wired?() ->
+          {:error, :not_wired}
+
         is_nil(password()) ->
           {:error, :no_password}
 
@@ -79,6 +83,14 @@ defmodule Brando.Sites.Lockdown do
           :ok
       end
     end
+  end
+
+  defp wired? do
+    router = Brando.router()
+
+    Code.ensure_loaded?(router) and function_exported?(router, :__brando_lockdown__?, 0) and
+      router.__brando_lockdown__?() and Code.ensure_loaded?(Brando.helpers()) and
+      function_exported?(Brando.helpers(), :lockdown_path, 2)
   end
 
   # A missing site in a tenant installation is never the standalone site.
@@ -111,17 +123,20 @@ defmodule Brando.Sites.Lockdown do
       Engine.can?(permissions, :update, :utilities) and
         (is_nil(site) or Engine.can?(permissions, :update, :environments))
     else
-      legacy_admin?(scope.user_id, site)
+      case Access.legacy_standing(scope.user_id, nil) do
+        {role, true} -> legacy_admin?(%User{id: scope.user_id, role: role}, site)
+        _ -> false
+      end
     end
   end
 
-  defp legacy_admin?(id, site) do
-    case Access.legacy_standing(id, nil) do
-      {role, true} when role in [:admin, :superuser, :editor] ->
-        if Tenant.mode() == :multi, do: Access.can_manage?(%User{id: id}, site), else: role in [:admin, :superuser]
-
-      _ ->
-        false
-    end
+  # The menu has the current account. A save passes the freshly read role above.
+  @doc false
+  def legacy_admin?(%{role: role} = user, site) when role in [:admin, :superuser, :editor] do
+    if Tenant.mode() == :multi,
+      do: not is_nil(site) and Access.can_manage?(user, site),
+      else: role in [:admin, :superuser]
   end
+
+  def legacy_admin?(_user, _site), do: false
 end
