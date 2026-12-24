@@ -5,7 +5,32 @@ const DEVICES = { desktop: { width: 1440 }, tablet: { width: 768, height: 1024 }
 // Refs have their own controls and uid in the editor, but render as part of
 // their module. A child module, on the other hand, has its own preview marker.
 const BLOCK = '[phx-hook="Brando.Block"]:not(.ref_block)'
-const FIELDS = 'input:not([type="hidden"], [type="file"]), textarea, select, [contenteditable="true"], .tiptap-activate, .multiselect .button-edit, .media-button.upload-trigger'
+const REGION = '[data-slot-kind="region"]'
+const FIELDS = [
+  'input:not([type="hidden"], [type="file"])', 'textarea', 'select', '[contenteditable="true"]',
+  '.tiptap-activate', '.multiselect .button-edit', '.media-button.upload-trigger',
+  '.media-action-menu > .media-button', 'button.link-preview',
+].join(', ')
+
+// The normal edit button opens the drawer through LiveView. Focus the
+// requested field as soon as the patch reveals it, before the dialog's
+// default focus on the next frames.
+function openRegion({ drawer, button }, signal) {
+  if (drawer.classList.contains('visible')) return
+  return new Promise(resolve => {
+    const finish = () => {
+      observer.disconnect()
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const observer = new MutationObserver(() => {
+      if (drawer.classList.contains('visible')) finish()
+    })
+    signal.addEventListener('abort', finish)
+    observer.observe(drawer, { attributes: true, attributeFilter: ['class'] })
+    button.click()
+  })
+}
 
 export default app => ({
   mounted() {
@@ -31,6 +56,9 @@ export default app => ({
     }
     this.blockFocus = event => {
       if (!this.active || !this.linked) return
+      // Even another field of the same block, or the entry title, wins over
+      // a pending selection. Our own click() calls dispatch no pointerdown.
+      this.selection?.abort()
       const block = event.target.closest(BLOCK)
       if (!block) return
       this.focusedUid = block.dataset.blockUid
@@ -57,6 +85,7 @@ export default app => ({
     }
     this.click = event => {
       if (event.target.closest('.live-preview-link')) {
+        this.selection?.abort()
         this.linked = !this.linked
         this.$link.setAttribute('aria-pressed', String(this.linked))
         this.focusedUid = null
@@ -103,17 +132,44 @@ export default app => ({
     window.addEventListener('blur', this.pointerEnd)
   },
 
-  async openBlock(uid) {
+  editorBlock(uid) {
     if (typeof uid !== 'string' || !uid) return
     const block = document.getElementById(`block-${uid}`)
     if (!block?.matches(BLOCK) || block.dataset.blockUid !== uid || !this.$form?.contains(block)) return
     if (block.closest('[inert], .base-block.deleted, .base-block.disabled')) return
+    return block
+  },
+
+  // A region stays mounted beside its owner, outside the owner's block
+  // element. Follow the same parent uid and slot name as form recovery.
+  regionControls(slot) {
+    const owner = this.editorBlock(slot.parentElement.dataset.parent_uid)
+    const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value
+    if (!owner || !name) return
+    const drawer = slot.querySelector(':scope > .block-slot-drawer')
+    const button = owner.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
+    if (drawer && button && !button.matches(':disabled')) return { owner, drawer, button }
+  },
+
+  async openBlock(uid) {
+    const block = this.editorBlock(uid)
+    if (!block) return
+    this.selection?.abort()
+    this.selection = new AbortController()
+    const { signal } = this.selection
 
     // Open just this path, from the inside out. The normal checkbox change
     // reveals the contents immediately and keeps the next validation in sync.
     this.focusedUid = uid
     const opening = []
-    for (let current = block; current; current = current.parentElement.closest(BLOCK)) {
+    const regions = []
+    for (let current = block; current; current = current.parentElement.closest(`${BLOCK}, ${REGION}`)) {
+      if (current.matches(REGION)) {
+        const region = this.regionControls(current)
+        if (!region) return
+        regions.unshift(region)
+        current = region.owner
+      }
       if (current.parentElement.classList.contains('collapsed')) {
         current.querySelector(':scope > form > .block-toolbar .toggler input[type="checkbox"]:checked')?.click()
       }
@@ -123,16 +179,22 @@ export default app => ({
     }
     // Until the outermost frame finishes growing, the document can be too
     // short to scroll to the field. A second click may supersede this one.
-    if (opening.length) {
-      await Promise.allSettled(opening)
-      if (!block.isConnected || this.focusedUid !== uid || !this.active || !this.linked) return
+    if (opening.length) await Promise.allSettled(opening)
+    for (const region of regions) {
+      if (signal.aborted || !block.isConnected) return
+      await openRegion(region, signal)
     }
+    if (signal.aborted || this.editorBlock(uid) !== block) return
+    this.selection = null
+    this.focusBlock(block)
+  },
 
+  focusBlock(block) {
     const content = block.querySelector(':scope > form > .block-content')
     const field = content && Array.from(content.querySelectorAll(FIELDS)).find(el =>
-      !el.matches(':disabled, [readonly]') &&
+      !el.matches(':disabled, [readonly], [aria-disabled="true"]') &&
       !el.closest('.block-toolbar, [inert], [data-presence-locked="true"], .field-locked') &&
-      el.getClientRects().length > 0
+      el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
     )
     // A container may have no field of its own. Keep focus on its toolbar
     // instead of jumping to the first child.
@@ -153,6 +215,7 @@ export default app => ({
   },
 
   toggle() {
+    this.selection?.abort()
     this.active = !this.active
     this.$livePreview.inert = !this.active
     this.syncLink()
@@ -260,6 +323,7 @@ export default app => ({
   },
 
   destroyed() {
+    this.selection?.abort()
     this.active = false
     this.markPreviewing(false)
     clearTimeout(this.noticeTimer)

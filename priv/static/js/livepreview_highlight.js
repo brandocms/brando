@@ -32,6 +32,10 @@
   const LINK_CLASS = 'brando-preview-highlight'
   const LABEL_CLASS = 'brando-proposal-highlight-label'
   const OVERLAYS = `.${OVERLAY_CLASS}, .${LABEL_CLASS}, .${LINK_CLASS}`
+  // Embedded documents consume their own clicks. Only the linked editor
+  // needs those clicks to land on the enclosing map or video block instead.
+  const embedStyle = page.createElement('style')
+  embedStyle.textContent = '[data-lp-key] iframe, iframe[data-lp-key] { pointer-events: none !important; }'
   let state = { uids: [], show: false }
   let observer = null
 
@@ -43,13 +47,17 @@
     if (data.type === 'link-blocks') {
       const enabled = data.enabled === true
       const uid = enabled && typeof data.uid === 'string' ? data.uid : null
+      const sameBlock = uid === state.uids[0] || uid === state.clicked
+      if (enabled && !embedStyle.isConnected) page.head.appendChild(embedStyle)
+      if (!enabled) embedStyle.remove()
       state = { linked: enabled, show: enabled, uids: uid ? [uid] : [] }
-      highlight(!!uid && data.scroll === true)
+      highlight(!!uid && data.scroll === true, sameBlock)
       if (enabled) watchLayout()
       return
     }
     if (data.type !== 'highlight') return
 
+    embedStyle.remove()
     page.documentElement.classList.add('is-updated-live-preview')
     const marks = Array.isArray(data.marks) ? data.marks : null
     state = {
@@ -62,9 +70,25 @@
     watchLayout()
   })
 
-  // stampBlockKeys keys each top-level element as uid:index, including
-  // elements inside containers and multi modules. The nearest key wins.
-  function blockAt(target) {
+  // Usually the nearest key wins. Bare Liquid text has no element to key,
+  // and a top-level iframe now passes its clicks to its parent. Test just
+  // those direct children against their markers, without wrapping the output.
+  function blockAt({ target, clientX, clientY }) {
+    const hit = rect => clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom
+    const open = []
+    for (const child of target.childNodes) {
+      if (child.nodeType === Node.COMMENT_NODE) {
+        const value = child.nodeValue.trim()
+        if (value.startsWith('[+:B<')) open.push(window.BrandoBlockPatch.markerUid(value))
+        else if (value.startsWith('[-:B<')) open.pop()
+      } else if (open.length && child.nodeType === Node.TEXT_NODE && child.nodeValue.trim()) {
+        const range = page.createRange()
+        range.selectNodeContents(child)
+        if (Array.from(range.getClientRects()).some(hit)) return open.at(-1)
+      } else if (open.length && child.nodeName === 'IFRAME' && hit(child.getBoundingClientRect())) {
+        return open.at(-1)
+      }
+    }
     return target.closest('[data-lp-key]')?.dataset.lpKey.split(':')[0]
   }
 
@@ -75,17 +99,18 @@
   }
 
   page.addEventListener('pointerover', event => {
-    if (state.linked && event.pointerType !== 'touch') hover(blockAt(event.target))
+    if (state.linked && event.pointerType !== 'touch') hover(blockAt(event))
   }, true)
   page.addEventListener('pointerout', event => {
     if (!event.relatedTarget) hover(null)
   }, true)
   page.addEventListener('click', event => {
     if (!state.linked || event.button !== 0) return
-    const uid = blockAt(event.target)
+    const uid = blockAt(event)
     if (!uid) return
     event.preventDefault()
     event.stopPropagation()
+    state.clicked = uid
     window.parent.postMessage({ source: 'brando-live-preview', type: 'select-block', uid }, location.origin)
   }, true)
 
@@ -111,7 +136,7 @@
     page.addEventListener('load', later, true)
   }
 
-  function highlight(scroll) {
+  function highlight(scroll, sameBlock = false) {
     if (!page.body) return
     page.querySelectorAll(OVERLAYS).forEach(node => node.remove())
     if (!state.show) return
@@ -189,12 +214,17 @@
     const target = focused || rects[0]
 
     if ((scroll || focused) && target) {
+      let offset = 80
       if (state.linked) {
         const { top, bottom } = target.rect
         if (target.uid !== state.uids[0] || (top >= 0 && bottom <= view.innerHeight)) return
         if (top <= 0 && bottom >= view.innerHeight) return
+        // A preview click echoes back as field focus. Preserve the part the
+        // editor clicked or was reading while switching fields in this block.
+        if (sameBlock && bottom > 0 && top < view.innerHeight) return
+        offset = Math.min(offset, view.innerHeight / 4)
       }
-      window.scrollTo({ top: Math.max(target.rect.top + window.scrollY - 80, 0), behavior: 'instant' })
+      window.scrollTo({ top: Math.max(target.rect.top + window.scrollY - offset, 0), behavior: 'instant' })
     }
   }
 

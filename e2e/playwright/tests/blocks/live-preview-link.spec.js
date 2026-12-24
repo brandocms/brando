@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { getPreviewFrame, syncLV, waitForPreviewReady, withRealMotion } from '../../utils'
+import { getPreviewFrame, setPreviewDevice, syncLV, toggleLivePreview, waitForPreviewReady, withRealMotion } from '../../utils'
 
 const member = page => page.locator('.block[data-block-type="module_entry"]')
 const nameField = page => member(page).getByLabel('Name', { exact: true })
@@ -26,7 +26,8 @@ async function openPreview(page) {
   await expect(frame.locator('[b-tpl="team-member"][data-lp-key]')).toBeVisible()
   // In the mobile view the nested entry starts below the fold.
   await page.getByRole('button', { name: '375px' }).click()
-  await expect(page.locator('.live-preview')).toHaveCSS('width', page.viewportSize().width === 390 ? '390px' : '375px')
+  const width = page.viewportSize().width
+  await expect(page.locator('.live-preview')).toHaveCSS('width', width <= 767 ? `${width}px` : '375px')
   return frame
 }
 
@@ -71,6 +72,146 @@ test('hover and click pick the innermost block and open its collapsed path to th
   await expect(intro).toBeFocused()
   await expect(intro).toBeInViewport()
 })
+
+for (const field of ['Tittel', 'Role']) {
+  test(`moving to ${field} during expansion supersedes the preview click`, async ({ page }) => {
+    await withRealMotion(page)
+    await openEditor(page)
+    const wrapper = member(page).locator('..')
+    await member(page).locator(':scope > form > .block-toolbar label.toggler').click()
+    await expect(nameField(page)).toBeHidden()
+    const frame = await openPreview(page)
+    const next = page.getByLabel(field, { exact: true })
+    await frame.getByRole('heading', { name: 'John Doe' }).click()
+    await expect(wrapper).toHaveAttribute('data-block-motion', 'true')
+    if (field === 'Tittel') await next.click()
+    else await next.focus()
+    await expect(wrapper).not.toHaveAttribute('data-block-motion')
+    await expect(next).toBeFocused()
+  })
+}
+
+test('a short landscape preview scrolls a distant block into the visible part of the frame', async ({ page }) => {
+  await openEditor(page, { width: 667, height: 375 })
+  const frame = await openPreview(page)
+  const rendered = frame.locator('[b-tpl="team-member"]')
+  // Leave enough content after the target that the end of the page cannot clamp the scroll.
+  await frame.locator('main').evaluate(el => { el.style.paddingBottom = '100vh' })
+  await expect(rendered).not.toBeInViewport()
+  await nameField(page).focus()
+  await expect(outline(frame)).toHaveAttribute('data-block-uid', await member(page).getAttribute('data-block-uid'))
+  await expect(rendered).toBeInViewport()
+})
+
+test('switching fields keeps the visible bottom of a tall block in place', async ({ page }) => {
+  await openEditor(page)
+  const frame = await openPreview(page)
+  const rendered = frame.locator('[b-tpl="team-member"]')
+  const position = await rendered.evaluate(el => {
+    el.style.height = '150vh'
+    el.style.marginBottom = '100vh'
+    window.scrollBy(0, el.getBoundingClientRect().bottom - 100)
+    return window.scrollY
+  })
+  await expect(rendered).toBeInViewport()
+  // Wait for the focus message to reach the iframe before comparing scroll positions.
+  await rendered.evaluate(el => {
+    let count = 0
+    window.addEventListener('message', event => {
+      const { type, uid, scroll } = event.data || {}
+      if (type === 'link-blocks' && scroll && uid === el.dataset.lpKey.split(':')[0]) el.dataset.refocused = ++count
+    })
+  })
+  // Click the part in view without Playwright scrolling to the middle.
+  const box = await rendered.boundingBox()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 50)
+  await expect(nameField(page)).toBeFocused()
+  await expect(rendered).toHaveAttribute('data-refocused', '1')
+  expect(await rendered.evaluate(() => window.scrollY)).toBe(position)
+
+  await member(page).getByLabel('Role', { exact: true }).focus()
+  await expect(rendered).toHaveAttribute('data-refocused', '2')
+  expect(await rendered.evaluate(() => window.scrollY)).toBe(position)
+})
+
+async function nestedLiquid(page, code, type = 'string') {
+  const name = 'Nested preview'
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'Brando.Content.Module', creator_id: 1, fields: ['id'],
+      attributes: {
+        name: { en: name, no: name }, namespace: { en: '05 LIVE PREVIEW TEST', no: '05 LIVE PREVIEW TEST' },
+        help_text: { en: name }, class: 'nested-preview', type: 'liquid', code,
+        multi: false, datasource: false, refs: [],
+        vars: [{ type, key: 'label', label: 'Preview label', value: 'Nested label', placement: 'content', width: 'full' }],
+      },
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto('/admin/pages/create')
+  await syncLV(page)
+  await page.getByLabel('Title', { exact: true }).fill(name)
+  await page.getByLabel('URI', { exact: true }).fill('nested-preview')
+  await page.getByRole('button', { name: 'Add block', exact: true }).click()
+  await page.getByRole('button', { name: 'Container', exact: true }).click()
+  await page.locator('[data-block-type="container"] .block-plus').first().click()
+  await page.getByRole('button', { name, exact: true }).click()
+  await syncLV(page)
+  await toggleLivePreview(page)
+  await waitForPreviewReady(page)
+  await setPreviewDevice(page, 'mobile')
+  const frame = getPreviewFrame(page)
+  await expect(frame.locator('main [data-lp-key]').first()).toBeVisible()
+  return frame
+}
+
+test('clicking bare Liquid text selects its module inside a container', async ({ page }) => {
+  const frame = await nestedLiquid(page, '{{ label }}')
+  const parent = frame.getByText('Nested label', { exact: true })
+  const point = await parent.evaluate(el => {
+    const text = [...el.childNodes].find(node => node.nodeValue?.includes('Nested label'))
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const rect = range.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 }
+  })
+  const field = page.getByLabel('Preview label', { exact: true })
+  const uid = await field.evaluate(el => el.closest('.block').dataset.blockUid)
+  await parent.hover({ position: point })
+  await expect(outline(frame)).toHaveAttribute('data-block-uid', uid)
+  await parent.click({ position: point })
+  await expect(field).toBeFocused()
+})
+
+test('a link variable is an editable field', async ({ page }) => {
+  const frame = await nestedLiquid(page, '<p>Link destination</p>', 'link')
+  await frame.getByText('Link destination').click()
+  await expect(page.locator('.variable .link-preview')).toBeFocused()
+})
+
+const localEmbed = '<iframe srcdoc="<input type=checkbox>" width="300" height="150"></iframe>'
+for (const [kind, code] of [['wrapped', `<div>${localEmbed}</div>`], ['top-level', localEmbed]]) {
+  test(`a ${kind} embedded frame selects its module only while linked`, async ({ page }) => {
+    const frame = await nestedLiquid(page, code)
+    const embed = frame.locator('main iframe')
+    const checkbox = frame.frameLocator('main iframe').getByRole('checkbox')
+    await expect(checkbox).toBeVisible()
+    const field = page.getByLabel('Preview label', { exact: true })
+    const uid = await field.evaluate(el => el.closest('.block').dataset.blockUid)
+    await expect(embed).toBeInViewport()
+    const box = await embed.boundingBox()
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y, { steps: 8 })
+    await expect(outline(frame)).toHaveAttribute('data-block-uid', uid)
+    await page.mouse.click(x, y)
+    await expect(field).toBeFocused()
+    await page.locator('.live-preview-link').click()
+    await checkbox.check()
+    await expect(checkbox).toBeChecked()
+  })
+}
 
 test('field focus scrolls the preview and its outline follows a nested block patch', async ({ page }) => {
   await openEditor(page)

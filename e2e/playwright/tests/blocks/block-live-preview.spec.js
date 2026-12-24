@@ -178,7 +178,21 @@ test.describe('Live Preview with Blocks, Vars and Refs', () => {
       await syncLV(page)
 
       // Verify image now appears in preview iframe
-      await expect(frame.locator('div[b-tpl="image-file-vars"] img')).toBeVisible()
+      const image = frame.locator('div[b-tpl="image-file-vars"] img')
+      await expect(image).toBeVisible()
+      await setPreviewDevice(page, 'mobile')
+      await image.click()
+      await expect(imageField.locator('.media-action-menu > .media-button')).toBeFocused()
+
+      // A presence lock on the image moves the first available action to
+      // the file. A disabled file trigger leaves only the Notes field.
+      await imageField.evaluate(el => { el.dataset.presenceLocked = 'true' })
+      const fileAction = page.locator('.media-field[id$="-file-media"] .media-action-menu > .media-button')
+      await image.click()
+      await expect(fileAction).toBeFocused()
+      await fileAction.evaluate(el => { el.disabled = true })
+      await image.click()
+      await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toBeFocused()
     })
   })
 

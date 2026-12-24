@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady } from '../../utils'
+import { syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady, setPreviewDevice } from '../../utils'
 
 // The Liquid variants and the HEEx one at the root are in
 // block_preview_renders_test.exs; this one keeps the slot drawer and the
@@ -59,21 +59,36 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
   await addText('Related block')
   await drawer.getByRole('button', { name: 'Done', exact: true }).click()
 
+  // The region is mounted beside its owner. Both that module and its
+  // enclosing container are closed when we select the second child.
+  const ownerUid = await page.getByRole('button', {
+    name: 'sidebar Edit blocks · Footnotes', exact: true,
+  }).evaluate(button => button.closest('.block').dataset.blockUid)
+  const owner = page.locator(`.block[data-block-uid="${ownerUid}"]`)
+  const container = page.locator('.block[data-block-type="container"]')
+  for (const block of [owner, container]) {
+    await block.locator(':scope > form > .block-toolbar label.toggler').click()
+    await syncLV(page)
+    await expect(block.locator('..')).toHaveClass(/collapsed/)
+  }
+
   await toggleLivePreview(page)
   await waitForPreviewReady(page)
   const frame = getPreviewFrame(page)
   await expect(frame.locator('.region-preview aside p')).toHaveText(['First sidebar block', 'Second sidebar block'])
-  await page.getByRole('button', { name: 'sidebar Edit blocks · Footnotes', exact: true }).click()
+  await expect(drawer).toHaveCount(0)
+  await setPreviewDevice(page, 'mobile')
+  await frame.getByText('Second sidebar block').click()
+  await expect(drawer.locator('.tiptap').nth(1)).toBeFocused()
+  await expect(drawer.locator('.tiptap').nth(1)).toHaveText('Second sidebar block')
+  await expect(owner.locator('..')).not.toHaveClass(/collapsed/)
+  await expect(container.locator('..')).not.toHaveClass(/collapsed/)
   await setText(drawer.locator('.tiptap').first(), 'Unsaved sidebar edit')
   await drawer.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(frame.locator('.region-preview aside p')).toHaveText(['Unsaved sidebar edit', 'Second sidebar block'])
 
   // Disabling the owner hides its region buttons; keep addressing the
   // stable block UID when toggling it back on.
-  const ownerUid = await page.getByRole('button', {
-    name: 'sidebar Edit blocks · Footnotes', exact: true,
-  }).evaluate(button => button.closest('.block').dataset.blockUid)
-  const owner = page.locator(`.block[data-block-uid="${ownerUid}"]`)
   const toggle = owner.locator('.switch.small.on-off .slider').first()
   await toggle.click()
   await expect(frame.locator('.region-preview')).toHaveCount(0)

@@ -12,14 +12,16 @@ block in the preview to see its outline. Click it to open the block and any
 collapsed parents in the editor. The editor scrolls to the first editable
 field and focuses it, or focuses the toolbar if the block has no fields.
 Inside a container or multi module, the click selects the innermost block
-under the pointer.
+under the pointer. If the block belongs to a named region, the editor opens
+that region's drawer.
 
 Focusing a field in the editor outlines its block in the preview and scrolls
-it into view if needed. The outline follows the block as you edit it.
+it into view if needed. Switching fields in the same block keeps your place
+while any part of it is visible. The outline follows the block as you edit it.
 
 The chain button in the preview toolbar, **Link preview and block editor**,
-starts pressed. Turn it off to use links and controls on the preview page
-without moving the editor. The page still updates as you type. The link uses
+starts pressed. Turn it off to use links, embedded maps, video players and
+other controls in the preview. The page still updates as you type. The link uses
 the block markers Brando already renders for preview and frontend editing.
 Published pages need no additional markup.
 
