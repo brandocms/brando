@@ -150,20 +150,47 @@ test('an ignored or failed capture retries, and a late acknowledgement cannot ac
   assert.equal(e.sent.length, 2)
 })
 
-test('releasing an unchanged hidden input after Save leaves the form clean', t => {
+test('releasing an unchanged hidden input after Save leaves the form clean', async t => {
   const e = editor(t)
-  const input = { ...publishInput(), el: { value: '1', dispatchEvent: e.input } }
+  const input = { ...publishInput(), el: { value: '1', isConnected: true, dispatchEvent: e.input } }
   e.input()
   e.save()
   input.beforeUpdate()
   input.updated()
+  await Promise.resolve()
   e.emit('reset', { clean: true })
   assert.equal(e.pending(), false)
 
   input.beforeUpdate()
   input.el.value = '2'
   input.updated()
+  await Promise.resolve()
   assert.equal(e.pending(), true)
+})
+
+test('a held patch and the reply unlocking it publish only the final form', async () => {
+  const sent = []
+  let checked = false
+  const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
+  const input = { ...publishInput(), el }
+  const patch = value => {
+    input.beforeUpdate()
+    el.value = value
+    input.updated()
+  }
+
+  patch('1')
+  checked = true
+  await Promise.resolve()
+  assert.deepEqual(sent, [['1', true]])
+
+  // undoRefs briefly restores the older form before the reply puts it back.
+  checked = false
+  patch('')
+  checked = true
+  patch('1')
+  await Promise.resolve()
+  assert.deepEqual(sent, [['1', true]])
 })
 
 test('successful Save cancels outstanding capture work and ignores its late reply', t => {

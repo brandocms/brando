@@ -1271,7 +1271,8 @@ component.
 When a form reconnects, the page variables subform picks up another
 editor's saved changes if you left the variables alone. If you both
 changed them, the form keeps your edits and asks you to choose **Keep my
-version** or **Use the saved version** for the whole list.
+version** or **Use the saved version** for the whole list. If you lose
+the connection again before choosing, the form asks again when you reconnect.
 
 `read_generation` changes when what the editor may read can have changed: a
 change of permissions, or the form reading its entry again. A component that

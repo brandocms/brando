@@ -3884,9 +3884,14 @@ defmodule BrandoAdmin.Components.Form do
           into: %{},
           do: {field, base}
 
+    # A fresh disconnect clears __offline_edits. A conflict left unanswered
+    # still counts as an edit, even if the editor typed the original value.
+    unanswered = List.wrap(params["_relation_conflicts"])
+
     unchanged =
       for {field, base} <- conflict_bases,
           field not in offline,
+          Atom.to_string(field) not in unanswered,
           not Keyword.has_key?(changeset.errors, field),
           not RelationRows.invalid?(changeset, field),
           RelationRows.base(changeset, field) == base,
@@ -5956,6 +5961,7 @@ defmodule BrandoAdmin.Components.Form do
               name="_relation_bases"
               value={relation_bases(@entry, @schema, @form_blueprint, @conflict_bases)}
             />
+            <input :for={field <- @relation_conflicts} type="hidden" name="_relation_conflicts[]" value={field} />
             <div :for={{id, messages} <- @undrawn_errors} id={"#{id}-error"} class="field-errors" hidden>
               <span :for={message <- messages} class="field-error">{message}</span>
             </div>

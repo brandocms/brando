@@ -143,31 +143,17 @@ test('leaving after a clean save gives no unsaved changes warning', async ({ pag
   await expect(name).toHaveValue('Clean save edited')
 })
 
-test('select and media choices reach the form and the open preview', async ({ page }) => {
-  const fileTarget = 'file:E2eProject.Projects.Project:cover_file'
-  const choices = [
-    { type: 'select', key: 'layout', value: 'grid', options: [{ label: 'Grid', value: 'grid' }, { label: 'List', value: 'list' }] },
-    { type: 'image', key: 'photo' },
-    { type: 'video', key: 'film' },
-    { type: 'file', key: 'document', config_target: fileTarget },
-    { type: 'gallery', key: 'album', gallery_allowed_types: ['image'] },
-  ]
+async function addMediaBlock(page, choices, code) {
   await factory(page, 'Brando.Content.Module', {
     name: { en: 'Media choices', no: 'Media choices' },
     namespace: { en: 'PICKERS', no: 'PICKERS' },
     help_text: { en: 'Preview field choices' },
     class: 'media-choices', type: 'liquid', multi: false, datasource: false, refs: [],
-    code: `<div b-tpl="media-choices" data-choice="{{ layout }}" data-image="{{ photo.id }}"
-               data-video="{{ film.id }}" data-file="{{ document.id }}" data-gallery="{{ album.id }}"></div>`,
+    code,
     vars: choices.map((item, sequence) => ({
       ...item, sequence, label: item.key, placement: 'content', width: 'full',
     })),
   })
-  const ids = {
-    image: (await seededMedia(page, 'image', 'default', ['image.jpg'])).id,
-    video: (await seededMedia(page, 'video', 'default', ['video.mp4'])).id,
-    file: (await seededMedia(page, 'file', fileTarget, ['test.pdf'])).id,
-  }
 
   await page.setViewportSize({ width: 1440, height: 1800 })
   await page.goto('/admin/pages/create')
@@ -178,6 +164,81 @@ test('select and media choices reach the form and the open preview', async ({ pa
   await page.getByRole('button', { name: /^PICKERS\b/ }).click()
   await page.getByRole('button', { name: 'Media choices', exact: true }).click()
   await syncLV(page)
+}
+
+test('a block keeps both an image pick and a switch changed before the picker replied', async ({ page }) => {
+  const socket = await replies(page)
+  const { id } = await seededMedia(page, 'image', 'default', ['image.jpg'])
+  await addMediaBlock(page, [
+    { type: 'image', key: 'photo' },
+    { type: 'boolean', key: 'featured', value_boolean: false },
+  ], '<div>{{ photo.id }} {{ featured }}</div>')
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+  await syncLV(page)
+  const path = new URL(page.url()).pathname
+  await page.reload()
+  await syncLV(page)
+
+  const vars = page.locator('.block-vars')
+  const toggle = vars.locator('input[type="checkbox"][name$="[value_boolean]"]')
+  const photo = vars.locator('input[phx-hook="Brando.PublishInput"][name$="[image_id]"]')
+  await expect(toggle).not.toBeChecked()
+  await expect(photo).toHaveValue('')
+  await vars.getByRole('button', { name: 'Legg til', exact: true }).click()
+  await vars.getByRole('button', { name: 'Velg bilde', exact: true }).click()
+  const pick = page.locator(`#image-picker .image-picker__image[phx-value-id="${id}"]`)
+  await expect(pick).toBeVisible()
+  await syncLV(page)
+
+  // A loop of alternating validations can show both correct values between
+  // replies. Check what the hidden input actually sends as well.
+  await photo.evaluate(input => {
+    window.imagePublications = []
+    input.addEventListener('input', () => {
+      const toggle = input.form.querySelector('input[type=checkbox][name$="[value_boolean]"]')
+      window.imagePublications.push([input.value, toggle.checked])
+    })
+  })
+  socket.hold()
+  const picked = socket.sent(frame => frame.includes('"select_image"'))
+  await pick.click()
+  await picked
+  const switched = socket.sent(frame => frame.includes('"validate_block"') && frame.includes('%5Bvalue_boolean%5D=true'))
+  await vars.locator('.boolean-control .slider').click()
+  await switched
+  await expect(toggle).toBeChecked()
+  await expect(photo).toHaveValue('')
+  socket.release()
+  await syncLV(page)
+  await expect(toggle).toBeChecked()
+  await expect(photo).toHaveValue(String(id))
+  expect(await page.evaluate(() => window.imagePublications)).toEqual([[String(id), true]])
+
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto(path)
+  await syncLV(page)
+  await expect(toggle).toBeChecked()
+  await expect(photo).toHaveValue(String(id))
+})
+
+test('select and media choices reach the form and the open preview', async ({ page }) => {
+  const fileTarget = 'file:E2eProject.Projects.Project:cover_file'
+  const choices = [
+    { type: 'select', key: 'layout', value: 'grid', options: [{ label: 'Grid', value: 'grid' }, { label: 'List', value: 'list' }] },
+    { type: 'image', key: 'photo' },
+    { type: 'video', key: 'film' },
+    { type: 'file', key: 'document', config_target: fileTarget },
+    { type: 'gallery', key: 'album', gallery_allowed_types: ['image'] },
+  ]
+  const ids = {
+    image: (await seededMedia(page, 'image', 'default', ['image.jpg'])).id,
+    video: (await seededMedia(page, 'video', 'default', ['video.mp4'])).id,
+    file: (await seededMedia(page, 'file', fileTarget, ['test.pdf'])).id,
+  }
+  await addMediaBlock(page, choices, `<div b-tpl="media-choices" data-choice="{{ layout }}" data-image="{{ photo.id }}"
+               data-video="{{ film.id }}" data-file="{{ document.id }}" data-gallery="{{ album.id }}"></div>`)
   await page.getByRole('button', { name: 'Direkte forhåndsvisning', exact: true }).click()
   await page.getByRole('button', { name: /^Page Full page/ }).click()
   await waitForPreviewReady(page)

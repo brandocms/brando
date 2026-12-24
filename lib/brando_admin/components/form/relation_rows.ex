@@ -90,10 +90,13 @@ defmodule BrandoAdmin.Components.Form.RelationRows do
   # including blank translations and LiveView's empty _unused_ markers.
   # None of those changes the variable the editor saw.
   defp row_values(values, Brando.Content.Var) do
+    options = Enum.map(values.options, fn option -> %{option | label: translations(option.label)} end)
+
     values
     |> Map.drop([:creator_id, :updated_by_id, :edited_at])
     |> Map.update!(:label, &translations/1)
     |> Map.update!(:instructions, &translations/1)
+    |> Map.put(:options, options)
   end
 
   defp row_values(values, _schema), do: values

@@ -35,6 +35,16 @@ defmodule BrandoAdmin.PageVarsTest do
           sequence: 0
         })
 
+      Repo.insert!(%Var{
+        page_id: page.id,
+        type: :select,
+        key: "layout",
+        label: %{"en" => "Layout"},
+        value: "grid",
+        options: [%Var.Option{label: %{"en" => "Grid"}, value: "grid"}],
+        sequence: 1
+      })
+
       {view, html} = live_form(conn, path)
       captured = recovery_params(html, "#page_form_form")
       kill_live(view)
@@ -49,15 +59,43 @@ defmodule BrandoAdmin.PageVarsTest do
       view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "0", "value"])
     end
 
-    test "the old form alone takes the saved text without a conflict", %{view: view, captured: captured} do
+    defp reconnect(view, context) do
+      params = view |> render() |> recovery_params("#page_form_form")
+      kill_live(view)
+      {view, _html} = live_form(context.conn, context.path)
+      {view, recover(view, params)}
+    end
+
+    test "blank option translations don't make an untouched page conflict", %{view: view, captured: captured} do
+      label = get_in(captured, ["page", "vars", "1", "options", "0", "label"])
+      assert %{"en" => "Grid", "no" => ""} = label
+      captured = put_in(captured, ["page", "vars", "1", "options", "0", "label", "_unused_no"], "")
       assert recover(view, captured) == "<p>Saved</p>"
       refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
     end
 
-    test "a field edited offline stays local even if it matches the old text", %{view: view, captured: captured} do
+    test "a field edited offline stays local even if it matches the old text", %{view: view, captured: captured} = c do
       edited = Map.put(captured, "__offline_edits", "page[vars][0][value]")
       assert recover(view, edited) == "<p>Before</p>"
       assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+
+      # A second disconnect starts a fresh list of offline edits.
+      {view, text} = reconnect(view, c)
+      assert text == "<p>Before</p>"
+      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+
+      view |> element(~s([data-testid="saved-elsewhere"] button), "Keep my version") |> render_click()
+      {view, text} = reconnect(view, c)
+      assert text == "<p>Before</p>"
+      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    end
+
+    test "a translated option is a local edit", %{view: view, captured: captured} do
+      edited = put_in(captured, ["page", "vars", "1", "options", "0", "label", "no"], "Rutenett")
+      assert recover(view, edited) == "<p>Before</p>"
+      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+      params = form_params(render(view), "#page_form_form")
+      assert get_in(params, ["page", "vars", "1", "options", "0", "label", "no"]) == "Rutenett"
     end
 
     test "a local edit stays in the form for the editor to settle", %{view: view, captured: captured} do
