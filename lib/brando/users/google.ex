@@ -80,18 +80,20 @@ defmodule Brando.Users.Google do
   end
 
   @doc "Exchanges a code from the same browser and host and returns the one eligible account."
-  @spec authenticate(Plug.Conn.t(), String.t() | nil, map()) :: {:ok, User.t()} | :error
-  def authenticate(conn, pending, %{"code" => code, "state" => state} = params)
-      when is_binary(pending) and is_binary(code) and code != "" and is_binary(state) and not is_map_key(params, "error") do
+  @spec authenticate(Plug.Conn.t(), String.t() | nil, map()) :: {:ok, User.t()} | :state_mismatch | :error
+  def authenticate(conn, pending, %{"state" => state} = params) when is_binary(pending) and is_binary(state) do
     uri = callback_uri(conn)
 
-    with {:ok, config} <- settings(),
+    # Assent checks state before handling either a code or a cancellation.
+    with true <- is_map_key(params, "error") or present?(params["code"]),
+         {:ok, config} <- settings(),
          {:ok, {^uri, session}} <- Token.decrypt(conn, @salt, pending, max_age: @timeout),
          {:ok, claims} <- exchange(config, uri, session, params),
          {:ok, user} <- account(claims, config[:domains]),
          :ok <- Users.consume_challenge(user.id, "google_challenge", session.state, @timeout) do
       {:ok, user}
     else
+      {:error, %Assent.Strategy.CallbackCSRFError{key: "state"}} -> :state_mismatch
       _ -> :error
     end
   end

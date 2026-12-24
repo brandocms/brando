@@ -5920,10 +5920,22 @@ msgstr "Bekreft gjennomgangen"
 msgid "Confirm with your passkey: your fingerprint, face, PIN or security key."
 msgstr "Bekreft med passnøkkelen din: fingeravtrykk, ansikt, PIN-kode eller sikkerhetsnøkkel."
 
+#: lib/brando_admin/reauth.ex
+#, elixir-autogen, elixir-format
+msgid "Confirm with your password, a code from your authenticator app or a passkey."
+msgstr "Bekreft med passordet ditt, en kode fra autentiseringsappen eller en passnøkkel."
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Confirm? The first deploy deletes every entry you did not tick."
 msgstr "Bekrefte? Den første publiseringen sletter alle oppføringer du ikke krysset av."
+
+#: lib/brando_admin/reauth.ex
+#, elixir-autogen, elixir-format
+msgid "Confirmation lasts one minute."
+msgid_plural "Confirmation lasts %{count} minutes."
+msgstr[0] "Bekreftelsen gjelder i ett minutt."
+msgstr[1] "Bekreftelsen gjelder i %{count} minutter."
 
 #: lib/brando_admin/components/module_files.ex
 #: lib/brando_admin/components/release_changes.ex
@@ -15632,10 +15644,10 @@ msgstr[1] "%{count} ubrukte koder igjen. Hver kode logger deg inn én gang hvis 
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "One user this applies to has not set it up. They set it up at their next login, and their current sessions end when you save."
-msgid_plural "%{count} users this applies to have not set it up. They set it up at their next login, and their current sessions end when you save."
-msgstr[0] "Én bruker dette gjelder, har ikke satt det opp. Brukeren setter det opp ved neste innlogging, og de nåværende øktene avsluttes når du lagrer."
-msgstr[1] "%{count} brukere dette gjelder, har ikke satt det opp. De setter det opp ved neste innlogging, og de nåværende øktene deres avsluttes når du lagrer."
+msgid "One user still needs to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active."
+msgid_plural "%{count} users still need to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active."
+msgstr[0] "Én bruker må fortsatt sette det opp. Når du lagrer, avsluttes brukerens økter og pågående innlogginger med passord. Google-økter forblir aktive."
+msgstr[1] "%{count} brukere må fortsatt sette det opp. Når du lagrer, avsluttes øktene og de pågående innloggingene deres med passord. Google-økter forblir aktive."
 
 #: lib/brando_admin/components/form/scheduled_publishing_drawer.ex
 #, elixir-autogen, elixir-format
@@ -24298,11 +24310,6 @@ msgstr "Denne modulen ble laget eller endret her før nettstedet tok i bruk rele
 msgid "This name cannot be used"
 msgstr "Dette navnet kan ikke brukes"
 
-#: lib/brando_admin/reauth.ex
-#, elixir-autogen, elixir-format
-msgid "This needs your password, a code from your authenticator app or a passkey, since you last gave one more than %{minutes} minutes ago."
-msgstr "Dette krever passordet ditt, en kode fra autentiseringsappen eller en passnøkkel, siden det er mer enn %{minutes} minutter siden du sist oppga en."
-
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "This page cannot be previewed."
@@ -25866,8 +25873,8 @@ msgstr "Brukere"
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "Users it applies to set it up the next time they log in."
-msgstr "Brukere det gjelder, setter det opp neste gang de logger inn."
+msgid "Users covered by this policy set it up the next time they log in with a password."
+msgstr "Brukere som omfattes av reglene, setter det opp neste gang de logger inn med passord."
 
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
 #, elixir-autogen, elixir-format
@@ -27072,8 +27079,8 @@ msgstr[1] "Du ble nevnt i %{count} notater"
 
 #: lib/brando/users/user_notifier.ex
 #, elixir-autogen, elixir-format
-msgid "You will set it up the next time you log in."
-msgstr "Du setter det opp neste gang du logger inn."
+msgid "You will set it up the next time you log in with a password."
+msgstr "Du setter det opp neste gang du logger inn med passord."
 
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex

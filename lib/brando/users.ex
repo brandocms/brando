@@ -347,10 +347,21 @@ defmodule Brando.Users do
   """
   @spec revoke_sessions(user, keyword()) :: :ok
   def revoke_sessions(%{id: _} = user, opts \\ []) do
-    query = UserToken.user_and_contexts_query(user, UserToken.session_contexts() ++ UserToken.pending_contexts())
+    revoke_sessions(user, UserToken.session_contexts(), opts[:except_id])
+  end
+
+  @doc """
+  Ends password sessions and pending sign-ins for a user who must enroll
+  in two-factor authentication. Google sessions already satisfy the policy.
+  """
+  @spec revoke_password_sessions(user) :: :ok
+  def revoke_password_sessions(user), do: revoke_sessions(user, ["session"], nil)
+
+  defp revoke_sessions(user, contexts, except_id) do
+    query = UserToken.user_and_contexts_query(user, contexts ++ UserToken.pending_contexts())
 
     query =
-      case opts[:except_id] do
+      case except_id do
         nil -> query
         id -> from t in query, where: t.id != ^id
       end

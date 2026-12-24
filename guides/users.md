@@ -164,11 +164,13 @@ that used it. Whoever holds that address can otherwise sign in as its owner.
    `openid` and `email`.
 2. Under **Authorized redirect URIs**, add the exact public callback for
    each admin host, such as `https://admin.example.com/admin/login/google/callback`.
-   Include the port when nonstandard. Use HTTPS in production. Behind a
-   proxy preserve the request host and set the Phoenix endpoint's URL to
-   the public scheme and port. In `:multi` the admin answers only on the
-   endpoint host, so register just that host. In `:none` and `:single` add
-   each host where you offer the admin. A local example is
+   Include any path prefix and nonstandard port. For an admin mounted at
+   `/cms/admin`, the callback path is `/cms/admin/login/google/callback`.
+   Use HTTPS in production. Behind a proxy, preserve the request host and
+   set the Phoenix endpoint's URL to the public scheme and port. In `:multi`
+   the admin answers only on the endpoint host, so register just that host.
+   In `:none` and `:single` add each host where you offer the admin. A local
+   example is
    `http://localhost:4000/admin/login/google/callback`.
 3. To share one client across installations, add each installation's
    callback to it and supply the same credentials to each server. Share
@@ -191,6 +193,12 @@ settings. [Assent](https://hexdocs.pm/assent/Assent.Strategy.OIDC.html)
 handles the authorization code flow with PKCE, state and a nonce. Finish
 in the same browser within five minutes. Brando discards the Google tokens
 after checking the ID token and issues its own revocable session.
+
+Disabling Google sign-in or removing a domain prevents new sign-ins through
+Google for the affected accounts. Existing Brando sessions stay active until
+they expire, the user signs out or someone revokes them. For immediate logout,
+a superuser can open each affected user's form and choose **Log out everywhere**.
+This ends all of that user's sessions, including password sessions.
 
 ## Reset a forgotten password
 
@@ -291,10 +299,12 @@ done by the system:
 Sign-in policy** (`/admin/users/sign-in-policy`): nobody, everyone, or the
 users of some roles (with group authorization, some groups). Users are shared
 by every site, so the policy is the installation's (`Brando.Users.SecurityPolicy`).
-A user it applies to who has not set it up is logged out when the policy is
-saved, emailed, and sets it up at their next password login, before they get a session. A
-superuser must use two-factor authentication before saving a policy that
-applies to them.
+For users who still need to set up two-factor authentication, saving the
+policy ends their password sessions and pending password sign-ins. Google
+sessions stay active because they already meet the policy. Brando emails
+newly covered users who need to set it up. They do so the next time they
+log in with a password, before they get a session. A superuser must set up
+two-factor authentication before saving a policy that applies to them.
 
 **Secrets at rest.** The TOTP secret is encrypted with `Brando.Crypto`
 (XChaCha20-Poly1305) and recovery codes are stored as keyed hashes, with keys
@@ -379,9 +389,10 @@ LiveView once the confirmation has run out, and leaves for the confirm page
 when it runs out while the screen is open (a LiveComponent's events, such as
 the user form's Save, do not pass through the LiveView, so the screen is not
 left open past the window). A controller route uses `plug :require_recent_auth`. The window is
-configurable (`config :brando, BrandoAdmin.Reauth, window_minutes: 10`). When
-the session last confirmed is kept with the session in `users_tokens`; logging
-in counts as confirming.
+configurable (`config :brando, BrandoAdmin.Reauth, window_minutes: 10`).
+Brando stores the last confirmation with the session in `users_tokens`.
+Signing in with a password or passkey starts the confirmation window.
+After Google sign-in, the first sensitive action requires confirmation.
 
 ## Sessions
 

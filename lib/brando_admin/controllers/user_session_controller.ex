@@ -31,7 +31,7 @@ defmodule BrandoAdmin.UserSessionController do
 
   def google_callback(conn, params) do
     pending = get_session(conn, :google_login)
-    conn = conn |> delete_session(:google_login) |> put_resp_header("referrer-policy", "no-referrer")
+    conn = put_resp_header(conn, "referrer-policy", "no-referrer")
 
     with true <- is_binary(pending),
          :ok <- Throttle.check_login_ip(SecurityLog.meta(conn).ip),
@@ -39,7 +39,9 @@ defmodule BrandoAdmin.UserSessionController do
          nil <- Throttle.locked_until(user) do
       UserAuth.log_in_user(conn, user, %{}, :google)
     else
-      _ -> invalid(conn, nil)
+      # A late callback from another tab must not discard the newer attempt.
+      :state_mismatch -> invalid(conn, nil)
+      _ -> conn |> delete_session(:google_login) |> invalid(nil)
     end
   end
 
@@ -275,7 +277,7 @@ defmodule BrandoAdmin.UserSessionController do
     conn
     |> put_flash(:error, gettext("Invalid email or password"))
     |> put_flash(:email, String.slice(email || "", 0, 160))
-    |> redirect(to: "/admin/login")
+    |> redirect(to: conn.private.phoenix_router.__brando_admin_path__() <> "/login")
   end
 
   defp too_many(conn, email, minutes) do

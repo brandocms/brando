@@ -11,6 +11,7 @@ defmodule BrandoAdmin.GoogleLoginTest do
   alias Brando.Tenant
   alias Brando.Tenant.Access
   alias Brando.Tenant.Cache
+  alias Brando.Test.AdminHostScopedRouter
   alias Brando.Test.GoogleProvider
   alias Brando.TwoFactorFixtures
   alias Brando.Users
@@ -69,11 +70,11 @@ defmodule BrandoAdmin.GoogleLoginTest do
     finish(attempt)
   end
 
-  defp refused(conn) do
+  defp refused(conn, pending \\ nil) do
     assert redirected_to(conn) == "/admin/login"
     assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
     refute get_session(conn, :user_token)
-    refute get_session(conn, :google_login)
+    assert get_session(conn, :google_login) == pending
   end
 
   defp password(conn, user), do: post(conn, "/admin/login", %{"user" => %{"email" => user.email, "password" => "admin"}})
@@ -103,6 +104,7 @@ defmodule BrandoAdmin.GoogleLoginTest do
 
     {:ok, view, _} = live(recycle(first), "/admin/users/security")
     assert view |> element("[data-testid=passkey-add]") |> render_click() =~ "reauth-modal"
+    assert has_element?(view, ".reauth-intro", "Confirmation lasts 10 minutes")
     refute Reauth.fresh?(id)
     assert view |> form("#reauth-form", reauth: %{proof: "admin"}) |> render_submit() =~ "passkey-add-modal"
     assert Reauth.fresh?(id)
@@ -111,6 +113,35 @@ defmodule BrandoAdmin.GoogleLoginTest do
     assert :ok = Users.revoke_session(user, id)
     refute Users.get_user_by_session_token(token)
     refute Users.session_valid?(id, user.id)
+  end
+
+  test "saving Everyone again keeps a Google session connected and ends pending password setup", context do
+    admin = Factory.insert(:random_user, role: :superuser)
+    TwoFactorFixtures.enable(admin)
+    Repo.insert!(%SecurityPolicy{two_factor: :everyone})
+    token = get_session(google_login(context), :user_token)
+    Phoenix.PubSub.subscribe(Brando.pubsub(), Users.live_socket_id(token))
+    pending = get_session(password(context.conn, context.user), :pending_login_token)
+    assert {_, :pending} = Users.get_pending_login(pending)
+
+    assert {:ok, _} = SecurityPolicy.update(%{"two_factor" => "everyone"}, admin)
+    refute Users.get_pending_login(pending)
+    refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    assert Users.get_user_by_session_token(token).id == context.user.id
+  end
+
+  test "removing a domain or disabling Google leaves issued sessions until revoked", context do
+    token = get_session(google_login(context), :user_token)
+    put_test_env(Google, Keyword.put(GoogleProvider.config(), :domains, ["another.example"]))
+    refused(google_login(context))
+    assert Users.get_user_by_session_token(token).id == context.user.id
+
+    put_test_env(Google, nil)
+    refused(post(context.conn, @start))
+    assert Users.get_user_by_session_token(token).id == context.user.id
+    admin = Factory.insert(:random_user, role: :superuser)
+    assert :ok = Users.log_out_everywhere(context.user, admin)
+    refute Users.get_user_by_session_token(token)
   end
 
   test "an enrolled user's password still needs a code, and Google honours the stored return path",
@@ -132,6 +163,69 @@ defmodule BrandoAdmin.GoogleLoginTest do
     assert redirected_to(signed_in) == "/admin/users/password"
     {:ok, view, _html} = live(recycle(signed_in), redirected_to(signed_in))
     assert has_element?(view, "#password_form input[autocomplete=current-password][required]")
+  end
+
+  describe "admin mounted under /cms" do
+    test "signs in to the mounted admin", context do
+      conn = scoped_login(context)
+      assert get_session(conn, :user_token)
+      assert redirected_to(conn) == "/cms/admin"
+    end
+
+    test "keeps the return path", context do
+      assert redirected_to(scoped_login(context, %{user_return_to: "/cms/admin/projects"})) == "/cms/admin/projects"
+    end
+
+    test "requires the initial password change before the return path", context do
+      context.user |> Ecto.Changeset.change(config: %{reset_password_on_first_login: true}) |> Repo.update!()
+      conn = scoped_login(context, %{user_return_to: "/cms/admin/projects"})
+      assert get_session(conn, :user_token)
+      assert redirected_to(conn) == "/cms/admin/users/password"
+    end
+
+    test "returns to the mounted login form when Google is disabled", _context do
+      put_test_env(Google, nil)
+      conn = scoped_request(:post, "https://admin.example.test/cms" <> @start, %{})
+      assert redirected_to(conn) == "/cms/admin/login"
+    end
+
+    test "returns a refused sign-in to the mounted login form", context do
+      conn = scoped_login(context, %{}, %{"hd" => "other.test"})
+      refute get_session(conn, :user_token)
+      assert redirected_to(conn) == "/cms/admin/login"
+    end
+  end
+
+  defp scoped_login(context, session \\ %{}, claims \\ %{}) do
+    conn = scoped_request(:post, "https://admin.example.test/cms" <> @start, session)
+    request = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+    assert request["redirect_uri"] == "https://admin.example.test/cms" <> @callback_path
+    GoogleProvider.stub(context.keys, request, context.user.email, claims)
+    query = URI.encode_query(%{"code" => "test-code", "state" => request["state"]})
+    scoped_request(:get, request["redirect_uri"] <> "?" <> query, get_session(conn))
+  end
+
+  defp scoped_request(method, url, session) do
+    method
+    |> build_conn(url)
+    |> fetch_query_params()
+    |> put_private(:phoenix_endpoint, @endpoint)
+    |> init_test_session(session)
+    |> AdminHostScopedRouter.call(AdminHostScopedRouter.init([]))
+  end
+
+  test "a late callback from the first tab leaves the second tab's sign-in available", context do
+    {first, older} = start(context.conn)
+    {second, newer} = start(recycle(first))
+    GoogleProvider.stub(context.keys, newer, context.user.email)
+
+    late = finish({second, older})
+    refused(late, get_session(second, :google_login))
+
+    signed_in = finish({late, newer})
+    assert redirected_to(signed_in) == "/admin"
+    assert Users.get_user_by_session_token(get_session(signed_in, :user_token)).id == context.user.id
+    refute get_session(signed_in, :google_login)
   end
 
   test "old copies of the cookie and provider response cannot create a second session", context do
@@ -201,7 +295,13 @@ defmodule BrandoAdmin.GoogleLoginTest do
     url = request["redirect_uri"]
     refused(get(conn, url, params))
     refused(get(recycle(pending), url, Map.delete(params, "state")))
-    refused(get(recycle(pending), url, %{params | "state" => "other"}))
+
+    refused(
+      get(recycle(pending), url, %{"error" => "access_denied", "state" => "other"}),
+      get_session(pending, :google_login)
+    )
+
+    refused(get(recycle(pending), url, %{params | "state" => "other"}), get_session(pending, :google_login))
     refused(get(recycle(pending), url, Map.put(params, "error", "access_denied")))
     refused(get(recycle(pending), "https://elsewhere.test" <> @callback_path, params))
     expired = change_session(pending, & &1, signed_at: System.system_time(:second) - 301)

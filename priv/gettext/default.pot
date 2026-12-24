@@ -5918,10 +5918,22 @@ msgstr ""
 msgid "Confirm with your passkey: your fingerprint, face, PIN or security key."
 msgstr ""
 
+#: lib/brando_admin/reauth.ex
+#, elixir-autogen, elixir-format
+msgid "Confirm with your password, a code from your authenticator app or a passkey."
+msgstr ""
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Confirm? The first deploy deletes every entry you did not tick."
 msgstr ""
+
+#: lib/brando_admin/reauth.ex
+#, elixir-autogen, elixir-format
+msgid "Confirmation lasts one minute."
+msgid_plural "Confirmation lasts %{count} minutes."
+msgstr[0] ""
+msgstr[1] ""
 
 #: lib/brando_admin/components/module_files.ex
 #: lib/brando_admin/components/release_changes.ex
@@ -15630,8 +15642,8 @@ msgstr[1] ""
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "One user this applies to has not set it up. They set it up at their next login, and their current sessions end when you save."
-msgid_plural "%{count} users this applies to have not set it up. They set it up at their next login, and their current sessions end when you save."
+msgid "One user still needs to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active."
+msgid_plural "%{count} users still need to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -24294,11 +24306,6 @@ msgstr ""
 msgid "This name cannot be used"
 msgstr ""
 
-#: lib/brando_admin/reauth.ex
-#, elixir-autogen, elixir-format
-msgid "This needs your password, a code from your authenticator app or a passkey, since you last gave one more than %{minutes} minutes ago."
-msgstr ""
-
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "This page cannot be previewed."
@@ -25862,7 +25869,7 @@ msgstr ""
 
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
-msgid "Users it applies to set it up the next time they log in."
+msgid "Users covered by this policy set it up the next time they log in with a password."
 msgstr ""
 
 #: lib/brando_admin/live/sites/encrypted_data_live.ex
@@ -27068,7 +27075,7 @@ msgstr[1] ""
 
 #: lib/brando/users/user_notifier.ex
 #, elixir-autogen, elixir-format
-msgid "You will set it up the next time you log in."
+msgid "You will set it up the next time you log in with a password."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/blocks/video_block.ex
