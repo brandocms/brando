@@ -140,8 +140,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{pid: pid, rows: previous} = member <- membership(socket),
          rows = Rows.keys(source),
          true <- rows != previous do
-      EditSession.text(pid, {:rows, rows})
       removed = received_removals(member, rows, received)
+      EditSession.text(pid, {:rows, rows, removed})
+      removed = merge_removals(member, removed)
       Process.put({__MODULE__, socket.assigns.id}, Map.merge(member, %{rows: rows, removed: removed}))
     end
   end
@@ -154,7 +155,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     for {field, "new-" <> _ = key} = row <- member.rows,
         field in fields,
         not MapSet.member?(rows, row),
-        reduce: member[:removed] || %{} do
+        reduce: %{} do
       acc -> Map.update(acc, field, MapSet.new([key]), &MapSet.put(&1, key))
     end
   end
@@ -162,7 +163,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def submitted_rows(socket, params, recovery?) when is_map(params) do
     case membership(socket) do
       nil -> params
-      member -> Rows.fresh_keys(params, member.entry, submitted_keys(socket, member, recovery?))
+      member -> Rows.fresh_keys(params, socket.assigns.form.source, submitted_keys(socket, member, recovery?))
     end
   end
 
@@ -184,9 +185,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def removals(socket) do
     local = Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
-    received = membership(socket)[:removed] || %{}
-    Map.merge(local, received, fn _, a, b -> MapSet.union(a, b) end)
+    merge_removals(membership(socket), local)
   end
+
+  defp merge_removals(member, removed),
+    do: Map.merge(member[:removed] || %{}, removed, fn _, a, b -> MapSet.union(a, b) end)
 
   def saved_keys(socket, keys) do
     # Once a save retires a document there is no deletion left for a

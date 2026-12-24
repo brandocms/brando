@@ -135,11 +135,16 @@ editors see the stored value unless a newer edit arrived.
 
 Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
-other editors save it, even when two saves overlap. Changes to the text
-appear immediately, though the list waits until you leave the field to
-show a new order. Saving a list after removing a row discards that row’s
-shared text. A save by someone who hasn’t seen the new row leaves its
-text alone.
+other editors save it, even when two saves overlap and the first writer
+finishes last. Changes to the text appear immediately, though the list
+waits until you leave the field to show a new order. Each new row has
+its own text and undo history.
+
+Saving a list after removing a row discards that row’s shared text.
+A save by someone who hasn’t seen the new row leaves its text alone.
+If your form receives a removal just before you disconnect, Brando
+recovers offline edits to that unsaved row in a new row. The discarded
+text won’t replace your edit when you resume typing.
 
 Restoring a recovery copy also restores the text of rows you removed
 locally, including fields left empty in the copy. A translation fill

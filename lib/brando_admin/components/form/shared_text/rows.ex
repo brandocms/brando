@@ -52,29 +52,52 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
   # Only this form's existing rows may keep their temporary keys. A key
   # supplied for an extra row might still name a peer's promoted row, or
   # turn up in a delayed save notice after everyone took the saved list.
-  def fresh_keys(params, %schema{}, visible) do
+  def fresh_keys(params, %Changeset{data: %schema{}} = source, visible) do
     for field <- lists(schema),
         name = Atom.to_string(field),
         rows = params[name],
         is_map(rows) or is_list(rows),
         reduce: params do
-      params -> Map.put(params, name, fresh_rows(rows, field, visible))
+      params -> Map.put(params, name, fresh_rows(rows, field, source, visible))
     end
   end
 
-  defp fresh_rows(rows, field, visible) when is_list(rows),
-    do: Enum.map(rows, &fresh_key(&1, field, visible))
+  defp fresh_rows(rows, field, source, visible) do
+    owners = duplicate_owners(rows, source, field)
 
-  defp fresh_rows(rows, field, visible),
-    do: Map.new(rows, fn {index, row} -> {index, fresh_key(row, field, visible)} end)
+    update = fn
+      %{"_key" => key} = row, index when is_binary(key) and key != "" ->
+        if SubformHelpers.new_key?(key) and MapSet.member?(visible, {field, key}) and
+             (not is_map_key(owners, key) or owners[key] == index),
+           do: row,
+           else: Map.put(row, "_key", SubformHelpers.generate_row_key())
 
-  defp fresh_key(%{"_key" => key} = row, field, visible) when is_binary(key) and key != "" do
-    if SubformHelpers.new_key?(key) and MapSet.member?(visible, {field, key}),
-      do: row,
-      else: Map.put(row, "_key", SubformHelpers.generate_row_key())
+      row, _ ->
+        row
+    end
+
+    if is_list(rows),
+      do: Enum.with_index(rows, fn row, index -> update.(row, to_string(index)) end),
+      else: Map.new(rows, fn {index, row} -> {index, update.(row, index)} end)
   end
 
-  defp fresh_key(row, _, _), do: row
+  # Sort controls reorder the rows during the cast. Only a repeated
+  # key needs its original input index to identify its owner. If the
+  # form has no such row, none of the submitted copies can claim it.
+  defp duplicate_owners(rows, source, field) do
+    values = if is_map(rows), do: Map.values(rows), else: rows
+    keys = for %{"_key" => "new-" <> _ = key} <- values, do: key
+    duplicates = for {key, n} <- Enum.frequencies(keys), n > 1, do: key
+
+    if duplicates == [] do
+      %{}
+    else
+      positions =
+        source |> SubformHelpers.row_keys(field) |> Enum.with_index() |> Map.new(fn {k, i} -> {k, to_string(i)} end)
+
+      Map.new(duplicates, &{&1, positions[&1]})
+    end
+  end
 
   defp locate(%Changeset{} = row, [name]), do: {row, name}
 

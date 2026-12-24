@@ -935,35 +935,52 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, :recoverable_rows) do
     if is_map(session.clients[pid][:text_rows]),
-      do: {:reply, TextRows.recoverable(session.clients, session.text), session},
+      do: {:reply, TextRows.recoverable(session.clients, session.text, session.clients[pid].user_id), session},
       else: {:reply, :error, session}
   end
 
-  defp text_request(session, pid, {:rows, keys}) do
-    if is_map(session.clients[pid][:text_rows]),
-      do: {:reply, :ok, %{session | clients: TextRows.track(session.clients, pid, keys)}},
-      else: {:reply, :error, session}
+  defp text_request(session, pid, {:rows, keys, removed}) do
+    if is_map(session.clients[pid][:text_rows]) do
+      clients = TextRows.track(session.clients, pid, keys)
+      text = TextRows.discard(session.text, clients[pid].user_id, removed)
+      {:reply, :ok, %{session | clients: clients, text: text}}
+    else
+      {:reply, :error, session}
+    end
   end
 
   defp text_request(session, _pid, {:block_values, field, uid}) do
     {:reply, Text.block_values(session.text, field, uid), session}
   end
 
-  defp text_request(session, pid, {:saved, entry, mode}), do: text_request(session, pid, {:saved, entry, mode, %{}})
+  defp text_request(session, pid, {:saved, entry, mode}), do: text_request(session, pid, {:saved, entry, mode, %{}, %{}})
 
-  defp text_request(session, _pid, {:saved, entry, mode, removed}) do
+  defp text_request(session, pid, {:saved, entry, mode, removed, verified}) do
+    removed =
+      if match?({:save, _, _}, mode),
+        do: TextRows.removals(session.text, session.clients[pid][:user_id], removed),
+        else: removed
+
     {clients, moves} = TextRows.saved(session.clients, entry, mode, removed)
-    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
 
-    cursors =
-      Map.new(session.cursors, fn
-        {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
-        other -> other
-      end)
+    # An after-save callback can finish out of commit order. Have the
+    # writer check the stored IDs before replacing a saved ID. If a third
+    # save changed the proposed moves during that read, check again.
+    if moves != verified and Enum.any?(moves, &match?({{_, "id-" <> _}, _}, &1)) do
+      {:reply, {:verify, moves}, session}
+    else
+      {names, text} = Text.saved(session.text, entry, mode, removed, moves)
 
-    session = %{session | clients: clients, cursors: cursors}
-    if mode == :outside, do: tell_text(session, :saved)
-    {:reply, :ok, replace_text(session, names, text)}
+      cursors =
+        Map.new(session.cursors, fn
+          {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
+          other -> other
+        end)
+
+      session = %{session | clients: clients, cursors: cursors}
+      if mode == :outside, do: tell_text(session, :saved)
+      {:reply, :ok, replace_text(session, names, text)}
+    end
   end
 
   defp text_request(session, pid, request) do

@@ -4743,12 +4743,14 @@ defmodule BrandoAdmin.Components.Form do
   defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset} = save) do
     keys = RelationRows.written(changeset, entry)
 
-    with true <- Brando.config(:collaborative_text),
-         pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
-      mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
-      removed = SharedText.removals(socket)
-      EditSession.text(pid, {:saved, entry, mode, removed})
-    end
+    keys =
+      with true <- Brando.config(:collaborative_text),
+           pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
+        mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
+        announce_text_save(socket, pid, entry, mode, keys, %{})
+      else
+        _ -> keys
+      end
 
     Phoenix.PubSub.broadcast(
       Brando.pubsub(),
@@ -4763,6 +4765,30 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp announce_save(_socket, _entry, _save), do: :ok
+
+  # Only overlapping first saves can propose moving a saved ID. Read in
+  # the form's scope, outside the session. An obsolete result must neither
+  # settle a revision nor advertise its superseded IDs to the other forms.
+  defp announce_text_save(socket, pid, entry, mode, keys, verified) do
+    case EditSession.text(pid, {:saved, entry, mode, SharedText.removals(socket), verified}) do
+      {:verify, moves} ->
+        with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true),
+             true <- stored_moves?(stored, moves) do
+          announce_text_save(socket, pid, stored, mode, keys, moves)
+        else
+          _ -> SharedText.saved_keys(socket, keys)
+        end
+
+      _ ->
+        keys
+    end
+  end
+
+  defp stored_moves?(entry, moves) do
+    Enum.all?(moves, fn {{field, _}, id} ->
+      Enum.any?(Map.get(entry, field) || [], &(SubformHelpers.row_key(&1) == id))
+    end)
+  end
 
   # Not while this form saves: its own save rebuilds it, and if the save
   # fails the form takes the other save then (`take_after_save/1`), with the

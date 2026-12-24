@@ -19,18 +19,49 @@ defmodule Brando.EditSession.Text.Rows do
     Enum.find_value(clients, :local, fn {_, client} -> get_in(client, [:text_rows, key]) end)
   end
 
+  # Remember which editors received the removal on the temporary roots
+  # themselves. A focused peer may still be using the same key. Dropping
+  # the root frees the record, even if the receiving form never rejoins.
+  def discard(nil, _, _), do: nil
+  def discard(text, _, removed) when removed == %{}, do: text
+
+  def discard(text, user_id, removed) do
+    fields =
+      for {{:entry, {field, "new-" <> _ = key, _}} = id, root} <- text.fields,
+          key in (removed[field] || []),
+          reduce: text.fields do
+        fields ->
+          users = MapSet.put(root[:removed_by] || MapSet.new(), user_id)
+          Map.put(fields, id, Map.put(root, :removed_by, users))
+      end
+
+    %{text | fields: fields}
+  end
+
+  def removals(text, user_id, removed) do
+    for {{:entry, {field, "new-" <> _ = key, _}}, %{removed_by: users}} <- (text && text.fields) || %{},
+        user_id in users,
+        reduce: removed do
+      acc -> Map.update(acc, field, MapSet.new([key]), &MapSet.put(&1, key))
+    end
+  end
+
   # A rejoining form may be the last one that had a temporary row.
   # Its document can still be alive through the session's grace period.
-  def recoverable(clients, text) do
+  def recoverable(clients, text, user_id) do
     visible =
       for {_, client} <- clients,
           {{_, "new-" <> _} = key, :local} <- client[:text_rows] || %{},
           into: MapSet.new(),
           do: key
 
-    for {:entry, {field, "new-" <> _ = key, _}} <- Map.keys((text && text.fields) || %{}),
-        into: visible,
-        do: {field, key}
+    pending =
+      for {:entry, {field, "new-" <> _ = key, _}} <- Map.keys((text && text.fields) || %{}),
+          into: visible,
+          do: {field, key}
+
+    removed = removals(text, user_id, %{})
+    MapSet.reject(pending, fn {field, key} -> key in (removed[field] || []) end)
   end
 
   # A second writer can still submit the original temporary key. If its
