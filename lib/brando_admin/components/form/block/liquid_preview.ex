@@ -250,10 +250,15 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   defp finish(code, [], acc), do: {:ok, Enum.reverse([code | acc])}
   defp finish(_code, [name | _], _acc), do: {:error, {:unclosed_tag, name}}
 
-  # In addition to the editor's entry.field subscriptions, translations
-  # read the language and can take a field by a quoted key.
-  def translation_fields(code) do
-    ["language" | names(~r/\bentry\[\s*['"]([\w-]+\??)['"]\s*\]/, code)]
+  # A dynamic key such as entry[name] can change with the block's vars
+  # after registration. Only those modules need every entry field.
+  def translation_fields(code, fields) do
+    if Regex.match?(~r/\bentry\[\s*[^\s'"\]]/, code) do
+      :all
+    else
+      quoted = names(~r/\bentry\[\s*['"]([\w-]+\??)['"]\s*\]/, code)
+      Enum.uniq(["language" | quoted ++ fields])
+    end
   end
 
   # Only a parent render supplies a child's forloop. The block form also

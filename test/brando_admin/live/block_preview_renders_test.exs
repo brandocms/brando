@@ -165,6 +165,19 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert has_element?(view, heading, "Ada 1 of 2")
     end
 
+    test "a translated child reading a dynamic entry field follows the parent title through a move", c do
+      first = translated_pair(c, "{{ entry.title }} {{ content }}", "entry[name]")
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "title")
+      change_entry(view, "language", "no")
+      assert has_element?(view, heading, "Preview page 1 av 2")
+      change_entry(view, "title", "New title")
+      assert has_element?(view, heading, "New title 1 av 2")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "New title 2 av 2")
+    end
+
     test "a translated child follows direct title and language changes independently of its parent", c do
       first = translated_pair(c, "{{ entry.title }} {{ content }}", "entry.title")
       view = open(c)
@@ -181,8 +194,23 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       change_entry(view, "language", "no")
       assert has_element?(view, heading, "New title 2 av 2")
 
-      # A whole entry supplied by Form can reset both fields at once.
-      revision = %{c.page | title: "Restored", entry_blocks: Brando.EditSessionEditors.rows(c.page)}
+      restore_revision(view, %{c.page | title: "Restored"})
+      assert has_element?(view, heading, "Restored 1 of 2")
+    end
+
+    test "restoring the original entry resets a translated child's targeted edits", c do
+      first = translated_pair(c, "{{ entry.title }} {{ content }}", "entry.title")
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+      change_entry(view, "language", "no")
+      change_entry(view, "title", "New title")
+      assert has_element?(view, heading, "New title 1 av 2")
+      restore_revision(view, c.page)
+      assert has_element?(view, heading, "Preview page 1 of 2")
+    end
+
+    defp restore_revision(view, page) do
+      revision = %{page | entry_blocks: Brando.EditSessionEditors.rows(page)}
 
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
         id: "page_form",
@@ -191,8 +219,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
         revision_entry: revision
       )
 
-      await_selector(view, ~s(input[name="page[title]"][value="Restored"]))
-      assert has_element?(view, heading, "Restored 1 of 2")
+      await_selector(view, ~s(input[name="page[title]"][value="#{page.title}"]))
     end
 
     test "a translated dynamic block lookup alone follows a move", c do

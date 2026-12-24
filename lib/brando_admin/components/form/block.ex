@@ -1850,7 +1850,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     # Even a fixed translation implicitly reads the entry's language.
     fields = entry_fields_read(socket, module_code)
     translated? = socket.assigns.module_type == :liquid and socket.assigns[:module_translations] not in [nil, %{}]
-    fields = if translated?, do: Enum.uniq(LiquidPreview.translation_fields(module_code) ++ fields), else: fields
+    fields = if translated?, do: LiquidPreview.translation_fields(module_code, fields), else: fields
 
     case fields do
       [] ->
