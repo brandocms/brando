@@ -2,6 +2,10 @@ import { Dom, Events } from '@brandocms/jupiter'
 import { prefersReducedMotion } from '../../motion'
 
 const DEVICES = { desktop: { width: 1440 }, tablet: { width: 768, height: 1024 }, mobile: { width: 375, height: 812 } }
+// Refs have their own controls and uid in the editor, but render as part of
+// their module. A child module, on the other hand, has its own preview marker.
+const BLOCK = '[phx-hook="Brando.Block"]:not(.ref_block)'
+const FIELDS = 'input:not([type="hidden"], [type="file"]), textarea, select, [contenteditable="true"], .tiptap-activate, .multiselect .button-edit, .media-button.upload-trigger'
 
 export default app => ({
   mounted() {
@@ -13,6 +17,25 @@ export default app => ({
     this.$livePreview.inert = true
     this.$iframeWrapper = this.el.querySelector('.live-preview-iframe-wrapper')
     this.$iframe = this.el.querySelector('iframe')
+    this.$link = this.el.querySelector('.live-preview-link')
+    this.linked = !!this.$link
+    this.focusedUid = null
+    this.syncLink = event => {
+      if (!this.$link) return
+      // Only the uid and toggle go to the opaque sandbox. It verifies the
+      // sending window and the admin origin (livepreview_highlight.js).
+      this.$iframe.contentWindow?.postMessage({
+        source: 'brando-admin', type: 'link-blocks', enabled: this.active && this.linked,
+        uid: this.focusedUid, scroll: event?.type !== 'pointerleave',
+      }, '*')
+    }
+    this.blockFocus = event => {
+      if (!this.active || !this.linked) return
+      const block = event.target.closest(BLOCK)
+      if (!block) return
+      this.focusedUid = block.dataset.blockUid
+      this.syncLink()
+    }
     this.$divider = this.el.querySelector('.live-preview-divider')
     this.$notice = this.el.querySelector('.live-preview-notice')
     this.$notice.textContent = ''
@@ -33,6 +56,12 @@ export default app => ({
       this.setPreviewTarget(this.livePreviewTarget, widths[event.key])
     }
     this.click = event => {
+      if (event.target.closest('.live-preview-link')) {
+        this.linked = !this.linked
+        this.$link.setAttribute('aria-pressed', String(this.linked))
+        this.focusedUid = null
+        this.syncLink()
+      }
       const target = event.target.closest('[data-live-preview-target]')
       if (target) {
         const device = target.dataset.livePreviewTarget
@@ -40,19 +69,30 @@ export default app => ({
       }
       if (event.target.closest('.live-preview-blank') && this.active) this.toggle()
     }
-    // The preview's messages (`tellParent` in livepreview.js). Its origin is
-    // opaque, so only this frame's page is listened to, by the message's
-    // source.
+    // Every sandboxed page has the same opaque origin. Only accept messages
+    // from this preview's window, including when another preview is open.
     // - reload: it is sandboxed, and loaded from here the request carries the
     //   viewer's cookies, which a reload from inside would not.
     // - unavailable / connected: its socket has not connected yet, or now has.
+    // - select-block: the editor clicked a marked block in this preview.
     this.message = event => {
-      if (event.source !== this.$iframe.contentWindow || event.data?.source !== 'brando-live-preview') return
+      if (event.origin !== 'null' || !event.source || event.source !== this.$iframe.contentWindow) return
+      if (event.data?.source !== 'brando-live-preview') return
       if (event.data.type === 'reload') this.$iframe.src = this.$iframe.getAttribute('src')
       else if (event.data.type === 'unavailable') this.showUnavailable()
-      else if (event.data.type === 'connected' && this.unavailable) this.hideNotice()
+      else if (event.data.type === 'connected') {
+        if (this.unavailable) this.hideNotice()
+        this.syncLink()
+      } else if (event.data.type === 'select-block' && this.active && this.linked) {
+        this.openBlock(event.data.uid)
+      }
     }
     window.addEventListener('message', this.message)
+    this.$iframe.addEventListener('load', this.syncLink)
+    // The sandbox doesn't always get pointerout when the pointer leaves it.
+    this.$iframe.addEventListener('pointerleave', this.syncLink)
+    this.$form?.addEventListener('focusin', this.blockFocus)
+    this.$form?.addEventListener('pointerdown', this.blockFocus)
     this.el.addEventListener('click', this.click)
     this.$divider.addEventListener('pointerdown', this.pointerDown)
     this.$divider.addEventListener('pointermove', this.pointerMove)
@@ -61,6 +101,49 @@ export default app => ({
     this.$divider.addEventListener('lostpointercapture', this.pointerEnd)
     this.$divider.addEventListener('keydown', this.keyResize)
     window.addEventListener('blur', this.pointerEnd)
+  },
+
+  async openBlock(uid) {
+    if (typeof uid !== 'string' || !uid) return
+    const block = document.getElementById(`block-${uid}`)
+    if (!block?.matches(BLOCK) || block.dataset.blockUid !== uid || !this.$form?.contains(block)) return
+    if (block.closest('[inert], .base-block.deleted, .base-block.disabled')) return
+
+    // Open just this path, from the inside out. The normal checkbox change
+    // reveals the contents immediately and keeps the next validation in sync.
+    this.focusedUid = uid
+    const opening = []
+    for (let current = block; current; current = current.parentElement.closest(BLOCK)) {
+      if (current.parentElement.classList.contains('collapsed')) {
+        current.querySelector(':scope > form > .block-toolbar .toggler input[type="checkbox"]:checked')?.click()
+      }
+      if (current.parentElement.hasAttribute('data-block-motion')) {
+        opening.push(...current.getAnimations().map(animation => animation.finished))
+      }
+    }
+    // Until the outermost frame finishes growing, the document can be too
+    // short to scroll to the field. A second click may supersede this one.
+    if (opening.length) {
+      await Promise.allSettled(opening)
+      if (!block.isConnected || this.focusedUid !== uid || !this.active || !this.linked) return
+    }
+
+    const content = block.querySelector(':scope > form > .block-content')
+    const field = content && Array.from(content.querySelectorAll(FIELDS)).find(el =>
+      !el.matches(':disabled, [readonly]') &&
+      !el.closest('.block-toolbar, [inert], [data-presence-locked="true"], .field-locked') &&
+      el.getClientRects().length > 0
+    )
+    // A container may have no field of its own. Keep focus on its toolbar
+    // instead of jumping to the first child.
+    const target = field || block.querySelector(':scope > form > .block-toolbar .block-action-dropdown button')
+    if (!target) return
+    target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    if (target.matches('.tiptap-activate')) {
+      target.closest('[data-name="TipTap"]').dispatchEvent(new Event('brando:tiptap:activate'))
+    } else {
+      target.focus({ preventScroll: true })
+    }
   },
 
   // Lifts the form's max width while the preview takes the right side
@@ -72,6 +155,7 @@ export default app => ({
   toggle() {
     this.active = !this.active
     this.$livePreview.inert = !this.active
+    this.syncLink()
     this.pushEventTo(Dom.find('#brando-nav'), 'toggle_nav', { minimized: this.active })
     this.markPreviewing(this.active)
     if (this.active) {
@@ -115,6 +199,7 @@ export default app => ({
   },
 
   lpSetMaxWidth() {
+    this.stacked = getComputedStyle(this.$divider).display === 'none'
     this.lpMaxWidth = Math.max(320, window.innerWidth - 805)
     this.$divider.setAttribute('aria-valuemax', this.lpMaxWidth)
   },
@@ -156,7 +241,7 @@ export default app => ({
   setPreviewTarget(target, width, duration = 0) {
     const device = DEVICES[target]
     if (!device) return
-    width = Math.max(320, Math.min(width, this.lpMaxWidth))
+    width = this.stacked ? window.innerWidth : Math.max(320, Math.min(width, this.lpMaxWidth))
     this.livePreviewTarget = target
     this.livePreviewWidth = width
     this.setPreviewWidth(width, duration)
@@ -165,22 +250,27 @@ export default app => ({
     this.el.querySelectorAll('[data-live-preview-target]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.livePreviewTarget === target))
     })
-    const availableHeight = window.innerHeight - this.el.querySelector('.live-preview-targets').getBoundingClientRect().height
+    const availableHeight = this.$livePreview.clientHeight - this.el.querySelector('.live-preview-targets').getBoundingClientRect().height
     Object.assign(this.$iframe.style, {
       transform: `scale(${width / device.width})`,
       width: `${device.width}px`,
-      height: `${device.height || availableHeight * device.width / width}px`,
+      height: `${Math.min(device.height || Infinity, availableHeight * device.width / width)}px`,
     })
     this.$iframeWrapper.style.height = `${availableHeight}px`
   },
 
   destroyed() {
+    this.active = false
     this.markPreviewing(false)
     clearTimeout(this.noticeTimer)
     this.stopResize()
     this.entrance?.cancel()
     this.widthAnimation?.cancel()
     window.removeEventListener('message', this.message)
+    this.$iframe.removeEventListener('load', this.syncLink)
+    this.$iframe.removeEventListener('pointerleave', this.syncLink)
+    this.$form?.removeEventListener('focusin', this.blockFocus)
+    this.$form?.removeEventListener('pointerdown', this.blockFocus)
     this.el.removeEventListener('click', this.click)
     this.$divider.removeEventListener('pointerdown', this.pointerDown)
     this.$divider.removeEventListener('pointermove', this.pointerMove)

@@ -5,6 +5,24 @@ Phoenix templates and layout. Editors can inspect a page at desktop, tablet, or
 mobile dimensions, open the preview in another window, and create an expiring
 shared snapshot when they have export access.
 
+## Find a block in the editor
+
+The live preview sits beside the form, or below it on a phone. Hover over a
+block in the preview to see its outline. Click it to open the block and any
+collapsed parents in the editor. The editor scrolls to the first editable
+field and focuses it, or focuses the toolbar if the block has no fields.
+Inside a container or multi module, the click selects the innermost block
+under the pointer.
+
+Focusing a field in the editor outlines its block in the preview and scrolls
+it into view if needed. The outline follows the block as you edit it.
+
+The chain button in the preview toolbar, **Link preview and block editor**,
+starts pressed. Turn it off to use links and controls on the preview page
+without moving the editor. The page still updates as you type. The link uses
+the block markers Brando already renders for preview and frontend editing.
+Published pages need no additional markup.
+
 <!-- usage-rules:start topic="live-preview" -->
 
 ## Configure a view

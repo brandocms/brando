@@ -1,11 +1,15 @@
 /**
- * Brando live preview: block outlines for a content proposal's page preview.
+ * Brando live preview: block outlines for the editor, proposals and releases.
  *
  * The page is sandboxed, so the admin page that frames it (the
  * `Brando.ProposalPreview` hook) cannot reach into it. It posts the blocks to
  * outline instead:
  *
  *   { source: 'brando-admin', type: 'highlight', uids: [...], show: true, scroll: true }
+ *
+ * The entry editor (`Brando.LivePreview`) sends `link-blocks` with the
+ * focused uid and whether the link is enabled. Only that preview handles
+ * pointer events and tells the editor which block was clicked.
  *
  * The release review (`Brando.ReleasePreview`) sends `marks` instead of
  * plain uids: `[{uid, kind: 'changed' | 'failed', label}]`, drawn in amber or
@@ -25,8 +29,9 @@
   const page = window.BrandoBlockPatch.shield(document)
   const view = window.BrandoBlockPatch.shield(window)
   const OVERLAY_CLASS = 'brando-proposal-highlight'
+  const LINK_CLASS = 'brando-preview-highlight'
   const LABEL_CLASS = 'brando-proposal-highlight-label'
-  const OVERLAYS = `.${OVERLAY_CLASS}, .${LABEL_CLASS}`
+  const OVERLAYS = `.${OVERLAY_CLASS}, .${LABEL_CLASS}, .${LINK_CLASS}`
   let state = { uids: [], show: false }
   let observer = null
 
@@ -34,7 +39,16 @@
     const data = event.data
     // Only from the admin page framing this one, on the origin it was served from
     if (window.parent === window || event.source !== window.parent || event.origin !== location.origin) return
-    if (!data || data.source !== 'brando-admin' || data.type !== 'highlight') return
+    if (data?.source !== 'brando-admin') return
+    if (data.type === 'link-blocks') {
+      const enabled = data.enabled === true
+      const uid = enabled && typeof data.uid === 'string' ? data.uid : null
+      state = { linked: enabled, show: enabled, uids: uid ? [uid] : [] }
+      highlight(!!uid && data.scroll === true)
+      if (enabled) watchLayout()
+      return
+    }
+    if (data.type !== 'highlight') return
 
     page.documentElement.classList.add('is-updated-live-preview')
     const marks = Array.isArray(data.marks) ? data.marks : null
@@ -46,6 +60,39 @@
     }
     highlight(data.scroll === true)
     watchLayout()
+  })
+
+  // stampBlockKeys keys each top-level element as uid:index, including
+  // elements inside containers and multi modules. The nearest key wins.
+  function blockAt(target) {
+    return target.closest('[data-lp-key]')?.dataset.lpKey.split(':')[0]
+  }
+
+  function hover(uid) {
+    if (!state.linked || state.hover === uid) return
+    state.hover = uid
+    highlight(false)
+  }
+
+  page.addEventListener('pointerover', event => {
+    if (state.linked && event.pointerType !== 'touch') hover(blockAt(event.target))
+  }, true)
+  page.addEventListener('pointerout', event => {
+    if (!event.relatedTarget) hover(null)
+  }, true)
+  page.addEventListener('click', event => {
+    if (!state.linked || event.button !== 0) return
+    const uid = blockAt(event.target)
+    if (!uid) return
+    event.preventDefault()
+    event.stopPropagation()
+    window.parent.postMessage({ source: 'brando-live-preview', type: 'select-block', uid }, location.origin)
+  }, true)
+
+  // A patch can move the block without changing the page height, or replace
+  // the body with the outlines in it. Re-measure without scrolling again.
+  page.addEventListener('brando:livepreview:patched', () => {
+    if (state.linked) highlight(false)
   })
 
   function watchLayout() {
@@ -69,13 +116,14 @@
     page.querySelectorAll(OVERLAYS).forEach(node => node.remove())
     if (!state.show) return
 
-    const found = state.uids.map((uid, index) => ({ uid, rect: blockRect(uid), mark: state.marks && state.marks[index] }))
+    const uids = state.hover && !state.uids.includes(state.hover) ? [...state.uids, state.hover] : state.uids
+    const found = uids.map((uid, index) => ({ uid, rect: blockRect(uid), mark: state.marks && state.marks[index] }))
     const rects = found.filter(item => item.rect)
 
     // Labels go outside their block, clear of the page's content (`placeLabel`)
     const taken = rects.some(item => item.mark && item.mark.label) ? contentRects() : []
 
-    rects.forEach(({ rect, mark }) => {
+    rects.forEach(({ uid, rect, mark }) => {
       const colors = mark ? MARK_COLORS[mark.kind] || MARK_COLORS.changed : null
       // Kept inside the viewport, so a full-width block shows its sides too.
       // A block wholly beside it (a carousel's hidden slide) gets no outline.
@@ -83,7 +131,12 @@
       const right = Math.min(rect.right + window.scrollX + 6, window.scrollX + page.documentElement.clientWidth - LINE)
       if (right <= left) return
       const box = page.createElement('div')
-      box.className = OVERLAY_CLASS
+      box.className = state.linked ? LINK_CLASS : OVERLAY_CLASS
+      if (state.linked) {
+        box.dataset.blockUid = uid
+        // A full-width block can have text right up against the edge.
+        box.style.opacity = uid === state.uids[0] ? '0.75' : '0.45'
+      }
       box.setAttribute('aria-hidden', 'true')
       const outline = { top: rect.top + window.scrollY - 6, left, width: Math.max(right - left, 0), height: rect.height + 12 }
       Object.assign(box.style, {
@@ -92,7 +145,7 @@
         left: `${outline.left}px`,
         width: `${outline.width}px`,
         height: `${outline.height}px`,
-        outline: `${LINE}px solid ${colors ? colors.line : '#2f7d5b'}`,
+        outline: `${state.linked ? 2 : LINE}px solid ${colors ? colors.line : '#2f7d5b'}`,
         outlineOffset: '0',
         borderRadius: '6px',
         background: colors ? 'transparent' : 'rgba(47, 125, 91, 0.06)',
@@ -136,6 +189,11 @@
     const target = focused || rects[0]
 
     if ((scroll || focused) && target) {
+      if (state.linked) {
+        const { top, bottom } = target.rect
+        if (target.uid !== state.uids[0] || (top >= 0 && bottom <= view.innerHeight)) return
+        if (top <= 0 && bottom >= view.innerHeight) return
+      }
       window.scrollTo({ top: Math.max(target.rect.top + window.scrollY - 80, 0), behavior: 'instant' })
     }
   }

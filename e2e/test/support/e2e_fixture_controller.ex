@@ -242,6 +242,35 @@ defmodule E2EFixtureController do
     create_frontend_edit_page()
   end
 
+  # Index, then a container with a multi module, its entry and a sibling
+  # with a dormant rich-text field. Each has its own preview markers.
+  defp build_scenario("linked-preview") do
+    user = get_admin_user()
+
+    container =
+      Repo.insert!(%Brando.Content.Block{
+        type: :container,
+        uid: Utils.generate_uid(),
+        source: Pages.Page.Blocks,
+        creator_id: user.id
+      })
+
+    add = fn class, parent, type, sequence ->
+      module = Repo.get_by!(Brando.Content.Module, class: class)
+
+      module.id
+      |> Blocks.build_module_block(user.id, parent.id, Pages.Page.Blocks, type)
+      |> Ecto.Changeset.put_change(:sequence, sequence)
+      |> Repo.insert!()
+    end
+
+    add.("rich-text-article", container, :module, 0)
+    team = add.("team-section", container, :module, 1)
+    add.("team-member", team, :module_entry, 0)
+    Repo.insert!(%Pages.Page.Blocks{entry_id: 1, block_id: container.id, sequence: 1})
+    user
+  end
+
   defp build_scenario("frontend-edit-planted") do
     plant_frontend_edit_lookalikes()
   end
