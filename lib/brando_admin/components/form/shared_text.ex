@@ -189,7 +189,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  defp resolve(%{assigns: %{singular: root, form: form}}, member, [root | path]) do
+  defp resolve(%{assigns: %{singular: root, form: form}} = socket, member, [root | path]) do
     case inputs(member)[path] do
       {field, language} when is_binary(language) ->
         {:ok, {:entry, {field, language}}, :plain, translations(form.source, field)[language], nil}
@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         {:ok, {:entry, field}, kind(type), Changeset.get_field(form.source, field), nil}
 
       nil ->
-        Rows.resolve(form.source, member, path)
+        Rows.resolve(socket, member, path)
     end
   end
 
@@ -264,8 +264,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     inputs = inputs(member)
     {rows, fields} = Enum.split_with(values, fn {key, _} -> match?({_, _, _}, key) end)
 
-    {Enum.filter(rows, fn {key, _} -> Rows.permitted(socket.assigns.form.source, member, key) end),
-     Enum.filter(fields, fn {key, _} -> Map.has_key?(inputs, path(key)) end)}
+    rows =
+      for {key, value} <- rows,
+          local = Rows.local_key(socket, key),
+          Rows.permitted(socket.assigns.form.source, member, local),
+          do: {local, value}
+
+    {rows, Enum.filter(fields, fn {key, _} -> Map.has_key?(inputs, path(key)) end)}
   end
 
   # The browser may have submitted the form before the merged value reached
@@ -278,7 +283,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A save through a restricted form cannot settle edits to fields
       # it did not collect, even when their revision has not changed.
-      keys = Enum.map(rows ++ fields, &elem(&1, 0))
+      keys = Enum.map(rows, fn {key, _} -> Rows.session_key(socket, key) end) ++ Enum.map(fields, &elem(&1, 0))
       {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), Map.take(versions, keys)}
     else
       _ -> {params, [], %{}}
@@ -294,11 +299,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # An ordinary save carries local edits onto the stored record. For a
   # shared field, the session knows whether a different value is a later
   # edit or an earlier value that the write normalized.
-  def after_save(socket) do
+  def after_save(socket, fields \\ :all) do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
          %{} = values <- EditSession.text(pid, :values) do
       source = socket.assigns.form.source
+      values = if fields == :all, do: values, else: Map.filter(values, &(parent(elem(&1, 0)) in fields))
       Enum.reject(changes(socket, member, values), &unchanged?(source, &1))
     else
       _ -> []
@@ -341,7 +347,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp deliver(socket, member, {:cursor, key, payload, origin}) do
     visible =
       case key do
-        {:entry, {_, _, _} = key} -> Rows.permitted(socket.assigns.form.source, member, key)
+        {:entry, {_, _, _} = key} -> Rows.permitted(socket.assigns.form.source, member, Rows.local_key(socket, key))
         {:entry, field} -> Map.has_key?(inputs(member), path(field))
         {:block, field, _, _} -> Enum.any?(member.form.blocks, &(&1.name == field))
       end
@@ -369,13 +375,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def reset_fields(socket, fields, source) do
     with %{pid: pid} = member <- membership(socket),
-         true <- fields != [] and writable?(member) do
+         true <- writable?(member) do
       # Install the replacement before announcing the reset. A peer can
       # rebind before its ordinary field-sync message arrives.
       replacements =
         for {_, {key, type}} <- inputs(member), key in fields, into: %{}, do: replacement(source, key, type)
 
-      EditSession.text(pid, {:replace, replacements})
+      rows = Rows.replacements(socket, source, member)
+      if replacements != %{} or rows != %{}, do: EditSession.text(pid, {:replace, Map.merge(replacements, rows)})
     end
 
     socket

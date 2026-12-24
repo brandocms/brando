@@ -93,7 +93,7 @@ defmodule Brando.EditSession.Text do
     with true <- Enum.all?(clients, &(Map.get(text.clients, &1, name) == name)),
          {:ok, snapshot} <- Yex.encode_state_as_update(stage),
          {:ok, delta} <- Yex.encode_state_as_update(stage, vector),
-         :ok <- Yex.apply_update(text.doc, delta) do
+         {:ok, field} <- apply_delta(text.doc, field, delta, text.fields[key]) do
       owners = Enum.reduce(clients, text.clients, &Map.put(&2, &1, name))
       field = Map.put(field, :snapshot, snapshot)
       fields = Map.put(text.fields, key, field)
@@ -101,6 +101,34 @@ defmodule Brando.EditSession.Text do
     else
       _ -> :error
     end
+  end
+
+  # A focused client may still be waiting for its first snapshot. Two
+  # different deletions in "aaaa" both leave "aaa". Keep only the last
+  # single deletion's UTF-16 range, as applied by Yrs, for the bind reply.
+  defp apply_delta(doc, %{kind: :plain} = field, delta, %{value: old}) when byte_size(field.value) < byte_size(old) do
+    ref = Yex.SharedType.observe(Doc.get_text(doc, field.name))
+
+    try do
+      with :ok <- Yex.apply_update(doc, delta) do
+        deletion =
+          receive do
+            {:observe_event, ^ref, %{delta: [%{delete: n}]}, _, _} -> [0, n]
+            {:observe_event, ^ref, %{delta: [%{retain: at}, %{delete: n}]}, _, _} -> [at, n]
+            {:observe_event, ^ref, _, _, _} -> nil
+          after
+            0 -> nil
+          end
+
+        {:ok, Map.put(field, :deletion, deletion)}
+      end
+    after
+      Yex.SharedType.unobserve(ref)
+    end
+  end
+
+  defp apply_delta(doc, field, delta, _) do
+    with :ok <- Yex.apply_update(doc, delta), do: {:ok, Map.delete(field, :deletion)}
   end
 
   def dirty(nil), do: %{}
@@ -127,7 +155,7 @@ defmodule Brando.EditSession.Text do
           into: %{},
           do: {target, value}
 
-    changes = Enum.map(changes, fn {path, value} -> {path, Map.get(targets, Ops.text_target(path), value)} end)
+    changes = Enum.map(changes, &Ops.protect_text(&1, targets))
     {:set_fields, uid, changes, revision}
   end
 
@@ -154,6 +182,21 @@ defmodule Brando.EditSession.Text do
   # arrived later is still pending, even if it restored the original text.
   def saved(nil, _, _), do: {[], nil}
 
+  # The first save gives new embedded rows ids. Move each binding with
+  # the revision collected for the save, keeping the Yjs document intact.
+  def saved(text, entry, {:save, versions, keys}) when keys == %{}, do: saved(text, entry, {:save, versions})
+
+  def saved(text, entry, {:save, versions, keys}) do
+    fields =
+      Map.new(text.fields, fn
+        {{:entry, key}, field} -> {{:entry, written_key(key, keys)}, field}
+        pair -> pair
+      end)
+
+    versions = Map.new(versions, fn {key, version} -> {written_key(key, keys), version} end)
+    saved(%{text | fields: fields}, entry, {:save, versions})
+  end
+
   def saved(text, entry, mode) do
     {fields, reset} =
       Enum.reduce(text.fields, {text.fields, %{}}, fn
@@ -166,6 +209,15 @@ defmodule Brando.EditSession.Text do
 
     replace(%{text | fields: fields}, reset)
   end
+
+  defp written_key({field, "new-" <> _ = key, leaf}, keys) do
+    case get_in(keys, [field, key]) do
+      "id-" <> _ = id -> {field, id, leaf}
+      _ -> {field, key, leaf}
+    end
+  end
+
+  defp written_key(key, _), do: key
 
   defp record_saved(acc, _, _, :unloaded, _), do: acc
   defp record_saved({fields, reset}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed)}

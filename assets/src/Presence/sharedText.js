@@ -24,6 +24,7 @@ export function sharedText(hook) {
     if (!field) return
     bindings.delete(input)
     delete input.brandoText
+    field.pending?.destroy()
     field.binding?.destroy()
     field.doc?.destroy()
   }
@@ -41,7 +42,8 @@ export function sharedText(hook) {
     if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return false
     const path = input.name.match(/[^\[\]]+/g)
     const key = identity(input)
-    const field = { initial: input.value, input, path, tiptap, current: () => input.isConnected && identity(input) === key }
+    const field = { input, path, tiptap, current: () => input.isConnected && identity(input) === key }
+    if (!tiptap) field.pending = plainText(input)
     field.reconcile = () => {
       if (field.current()) return true
       release(input)
@@ -87,7 +89,9 @@ export function sharedText(hook) {
         input.value = reply.value
         tiptap.startEditor(field.binding)
       } else {
-        field.binding = plainText(input, doc, reply.name, field.initial)
+        field.binding = field.pending
+        field.pending = null
+        field.binding.bind(doc, reply.name, reply.deletion)
       }
     })
     return true

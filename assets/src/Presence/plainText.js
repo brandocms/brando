@@ -27,9 +27,11 @@ export function splice(before, after, range) {
   return { from, remove: before.length - from - same, insert: after.slice(from, after.length - same) }
 }
 
-export function plainText(input, doc, name, initial) {
-  const text = doc.getText(name)
-  const undo = new Y.UndoManager(text, { trackedOrigins: new Set([input]) })
+// Start listening at focus. The first beforeinput and even the start of
+// an IME composition can precede the reply carrying the Y.Text.
+export function plainText(input) {
+  let initial = input.value
+  let doc, text, undo, deletion
   let composing = false
   const waiting = []
   let range
@@ -47,10 +49,18 @@ export function plainText(input, doc, name, initial) {
     }
   }
 
-  function type(before = text.toString()) {
+  function type() {
+    if (!text || composing) return
+    const current = text.toString()
+    const before = initial ?? current
+    initial = undefined
+    if (before === input.value) {
+      range = null
+      show()
+      return
+    }
     const { from, remove, insert } = splice(before, input.value, range)
     range = null
-    const current = text.toString()
     doc.transact(() => {
       if (before === current) {
         if (remove) text.delete(from, remove)
@@ -60,7 +70,12 @@ export function plainText(input, doc, name, initial) {
       // A bind can come back after typing began. Only remove characters
       // from the original prefix and suffix still in the snapshot. Preserve
       // the intervening peer edit, including insertions inside a selection.
-      const peer = splice(before, current)
+      // Only use the last deletion when it explains the whole change
+      // since focus. A length difference alone cannot identify the range.
+      const [start, count] = deletion ?? []
+      const peerRange = count === before.length - current.length
+        ? { before, start, end: start + count } : null
+      const peer = splice(before, current, peerRange)
       const end = peer.from + peer.remove
       const shift = peer.insert.length - peer.remove
       const right = Math.max(from, end)
@@ -92,7 +107,7 @@ export function plainText(input, doc, name, initial) {
     waiting.splice(0).forEach(remote)
   }
   const key = event => {
-    if (composing || !(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
+    if (!undo || composing || !(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
     event.preventDefault()
     event.stopPropagation()
     remote(() => event.shiftKey ? undo.redo() : undo.undo())
@@ -101,17 +116,22 @@ export function plainText(input, doc, name, initial) {
   input.addEventListener('compositionstart', begin)
   input.addEventListener('compositionend', end)
   input.addEventListener('keydown', key)
-  if (initial !== input.value) type(initial)
-  else show()
   return {
+    bind(snapshot, name, lastDeletion) {
+      doc = snapshot
+      text = doc.getText(name)
+      undo = new Y.UndoManager(text, { trackedOrigins: new Set([input]) })
+      deletion = lastDeletion
+      type()
+    },
     remote,
-    input: () => { if (!composing) type() },
+    input: type,
     destroy() {
       input.removeEventListener('beforeinput', beforeInput)
       input.removeEventListener('compositionstart', begin)
       input.removeEventListener('compositionend', end)
       input.removeEventListener('keydown', key)
-      undo.destroy()
+      undo?.destroy()
     },
   }
 }

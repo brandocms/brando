@@ -43,7 +43,21 @@ const LegacySpanStyle = Mark.create({
   renderHTML({ HTMLAttributes }) { return ['span', HTMLAttributes, 0] },
 })
 
-export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {}, collaborative = false }) {
+// ProseMirror fixes mark order for the entire editor. Where a button
+// encloses a jump anchor, put that anchor inside Link (priority 1000).
+// If the field also contains the reverse nesting, keep jump anchors
+// outermost so the editor never renders the same id more than once.
+// The session determines the saved nesting separately for each span.
+function jumpAnchorFor(sharedContent) {
+  if (!sharedContent?.includes('jump-anchor')) return JumpAnchor
+  const template = document.createElement('template')
+  template.innerHTML = sharedContent
+  const anchor = 'span[data-type="jump-anchor"]'
+  return template.content.querySelector(`a ${anchor}`) && !template.content.querySelector(`${anchor} a`)
+    ? JumpAnchor.extend({ priority: 999 }) : JumpAnchor
+}
+
+export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {}, sharedContent = null }) {
   const has = key => capabilities.includes(key)
   const capabilityFor = { bold: 'bold', italic: 'italic', bulletList: 'list', orderedList: 'orderedList', blockquote: 'blockquote', code: 'code', codeBlock: 'codeBlock', horizontalRule: 'horizontalRule', underline: 'underline', strike: 'strike' }
   const kit = StarterKit.extend({
@@ -63,7 +77,7 @@ export function createExtensions({ capabilities, styles, footnoteLabels, onOpenF
         return key ? authoringGate(extension, has(key)) : extension
       })
     },
-  }).configure({ link: false, dropcursor: false, ...(collaborative ? { undoRedo: false } : {}) })
+  }).configure({ link: false, dropcursor: false, ...(sharedContent != null ? { undoRedo: false } : {}) })
   const textStyleKit = TextStyleKit.extend({
     addExtensions() {
       return this.parent().map(extension => extension.name === 'textStyle' ? extension : authoringGate(extension, extension.name === 'color' && has('color')))
@@ -81,7 +95,7 @@ export function createExtensions({ capabilities, styles, footnoteLabels, onOpenF
     authoringGate(Link.configure({ autolink: has('link'), linkOnPaste: has('link') }), has('link') || has('button'), (name, args) => name.includes('Button') ? has('button') : String(args[0]?.class || '').split(/\s+/).includes('action-button') ? has('button') : has('link')),
     authoringGate(Subscript, has('sub')),
     authoringGate(Superscript, has('sup')),
-    authoringGate(JumpAnchor, has('jumpAnchor')),
+    authoringGate(jumpAnchorFor(sharedContent), has('jumpAnchor')),
     Focus.configure({ className: 'has-focus', mode: 'shallowest' }),
     Placeholder.configure({ placeholder }),
     PreventDrop,

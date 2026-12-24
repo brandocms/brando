@@ -370,6 +370,104 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(item).label == "Late First Start"
   end
 
+  defp article_forms(c, extra_quotes \\ []) do
+    attrs = %{
+      title: "Rows",
+      slug: "rows",
+      status: "draft",
+      language: "en",
+      quotes: [%{text: "Start"}, %{text: "Sibling"}] ++ extra_quotes
+    }
+
+    {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
+    item = Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: article.id, label: "Item", sequence: 0})
+    open = fn conn -> elem(live_form(conn, "/admin/articles/update/#{article.id}", "article_form"), 0) end
+    {article, item, open.(c.conn), open.(c.other_conn)}
+  end
+
+  defp article_params(view), do: form_params(render(view), "#article_form_form")
+
+  test "the first save of a shared quote keeps a later accepted edit on the newly persisted row", c do
+    {article, _, a, b} = article_forms(c)
+    a |> with_target(cid_of(a, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
+    path = ~w(article quotes 2 text)
+    await(fn -> get_in(article_params(b), path) == "" end)
+    key = get_in(article_params(b), ~w(article quotes 2 _key))
+    assert "new-" <> _ = key
+    form = with_target(b, cid_of(b, "#article_form-el"))
+    render_hook(form, "focus", %{"field" => "article[quotes][2][text]"})
+    assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "First"), path)
+    await(fn -> get_in(article_params(a), path) == "First" end)
+    late = insert(text(b, %{bind: true}, path), "Late ")
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    request = {:update, {:entry, {:quotes, key, :text}}, late.name, late.update, nil}
+    accept_during_write(a, pid, request, article)
+    save(a, "article", article_params(a))
+    assert_receive {:late, :ok}
+    assert [%{}, %{}, %{id: id, text: "First"}] = Repo.reload!(article).quotes
+    assert EditSession.text(pid, :values)[{:quotes, "id-#{id}", :text}] == "Late First"
+    await(fn -> get_in(article_params(a), path) == "Late First" and get_in(article_params(b), path) == "Late First" end)
+    rebound = text(b, %{bind: true}, path)
+    assert rebound.name == late.name
+    assert %{ok: true} = text(b, insert(rebound, "Still "), path)
+
+    await(fn ->
+      get_in(article_params(a), path) == "Still Late First" and get_in(article_params(b), path) == "Still Late First"
+    end)
+
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    assert text(b, %{bind: true}, path).value == "Still Late First"
+    assert get_in(article_params(b), path) == "Still Late First"
+    assert get_in(article_params(b), ~w(article quotes 2 id)) == id
+    save(b, "article", article_params(b))
+    assert [%{text: "Start"}, %{text: "Sibling"}, %{id: ^id, text: "Still Late First"}] = Repo.reload!(article).quotes
+  end
+
+  test "restoring a draft replaces bound quote and item text without resetting a sibling", c do
+    {article, item, a, b} = article_forms(c, [%{text: "Clear me"}])
+    cleared = ~w(article quotes 2 text)
+    quote_path = ~w(article quotes 0 text)
+    sibling = ~w(article quotes 1 text)
+    item_path = ~w(article items 0 label)
+    sibling_field = text(b, %{bind: true}, sibling)
+    assert %{ok: true} = text(b, insert(sibling_field, "Keep "), sibling)
+    await(fn -> get_in(article_params(a), sibling) == "Keep Sibling" end)
+
+    params =
+      a
+      |> article_params()
+      |> put_in(quote_path, "Restored quote")
+      |> put_in(item_path, "Restored item")
+      |> put_in(cleared, "")
+
+    form = with_target(a, cid_of(a, "#article_form-el"))
+
+    render_hook(form, "draft_capture", %{
+      "main" => Plug.Conn.Query.encode(params),
+      "blocks" => %{},
+      "generation" => 1,
+      "request_id" => 1
+    })
+
+    assert_push_event(a, "b:draft-saved", %{}, 5_000)
+    [copy] = Drafts.list(Drafts.identity(article.__struct__, article.id, c.me.id))
+
+    for path <- [quote_path, item_path, cleared] do
+      assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "Earlier "), path)
+      await(fn -> String.starts_with?(get_in(article_params(a), path), "Earlier ") end)
+    end
+
+    render_click(form, "draft_restore", %{"id" => copy.id})
+    await(fn -> get_in(article_params(a), quote_path) == "Restored quote" end)
+    assert get_in(article_params(a), item_path) == "Restored item"
+    rebound = for path <- [quote_path, item_path, cleared], do: text(b, %{bind: true}, path).value
+    assert rebound == ["Restored quote", "Restored item", ""]
+    assert text(b, %{bind: true}, sibling).name == sibling_field.name
+    save(a, "article", article_params(a))
+    assert [%{text: "Restored quote"}, %{text: "Keep Sibling"}, %{text: nil}] = Repo.reload!(article).quotes
+    assert Repo.reload!(item).label == "Restored item"
+  end
+
   defp accept_during_write(view, pid, request, %schema{}) do
     id = make_ref()
     config = {self(), view.pid, pid, request, schema.__schema__(:source)}

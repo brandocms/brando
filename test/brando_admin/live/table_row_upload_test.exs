@@ -120,6 +120,49 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
+  test "a reorder collected before a shared edit saves the newer text on the moved row", c do
+    alias Brando.EditSession
+    alias BrandoAdmin.Components.Form.BlockField.Ops
+    Brando.Test.Support.put_test_env(:collaborative_text, true)
+    a = open(c)
+    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    b = open(%{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+    target = with_target(b, cid_of(b, block_form(c)))
+    path = ~w(entry_block block table_rows 0 vars 0 value)
+    render_hook(target, "shared_text", %{path: path, bind: true})
+    assert_reply(b, %{name: name, snapshot: snapshot})
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+
+    edit = fn prefix ->
+      Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, prefix)
+      update = Base.encode64(Yex.encode_state_as_update!(doc))
+      render_hook(target, "shared_text", %{path: path, name: name, update: update})
+      assert_reply(b, %{ok: true})
+    end
+
+    edit.("First ")
+    Brando.EditSessionEditors.await(fn -> shown_rows(a, c) == [{"First Alice", ""}, {"Bob", ""}] end)
+
+    # Build the op from A's rendered values, then delay only its submission.
+    [entry] = rows(c.page)
+    params = form_params(render(a), block_form(c))["entry_block"]
+    before = Page.Blocks.changeset(entry, params, c.current_user.id)
+    moved = Page.Blocks.changeset(entry, put_in(params, ~w(block sort_table_row_ids), ["1", "0"]), c.current_user.id)
+    {:ok, op} = Ops.field_op(before, moved, c.uid)
+    edit.("Late ")
+    pid = EditSession.whereis(EditSession.ref_for(c.page))
+
+    :sys.replace_state(a.pid, fn state ->
+      EditSession.submit(pid, :blocks, Ops.validation(op), 1)
+      state
+    end)
+
+    Brando.EditSessionEditors.await(fn -> match?([{"Bob", ""}, _], shown_rows(b, c)) end)
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Bob", nil}, {"Late First Alice", nil}]
+  end
+
   test "an upload whose row was removed goes to no row, and the editor is told", c do
     view = open(c)
     [alice, _bob] = row_keys(view)

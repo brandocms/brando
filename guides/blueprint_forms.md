@@ -133,6 +133,16 @@ Edits that arrive during the write stay pending for the next save. If
 the server adjusts a value, such as a URI that was already taken, both
 editors see the stored value unless a newer edit arrived.
 
+Shared text follows its row when you reorder a table or save a new
+subform row for the first time. Restoring a recovery copy or filling
+a translation replaces the text in the affected fields. Other rows keep
+their editing history.
+
+You can type while a plain input connects. Brando uses the browser’s
+selection and the other editor’s latest deletion to distinguish edits
+to repeated characters. Several separate edits before the input connects
+can still be ambiguous. Check the merged text before saving in that case.
+
 This feature is off by default. To try it, rebuild the application's
 backend assets with the matching Brando release, set the following option
 and restart the application. Have editors save and close their forms

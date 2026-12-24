@@ -37,6 +37,23 @@ defmodule Brando.EditSessionTextTest do
     end
   end
 
+  test "a bind can locate a peer deletion in repeated UTF-16 text until the next edit" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    bind = {:bind, @key, :plain, "🌱aaaa"}
+    {:ok, first} = EditSession.text(pid, bind)
+    doc = Doc.with_options(%Doc.Options{offset_kind: :utf16})
+    :ok = Yex.apply_update(doc, Base.decode64!(first.snapshot))
+    :ok = Yex.Text.delete(Doc.get_text(doc, first.name), 2, 1)
+    update = Base.encode64(Yex.encode_state_as_update!(doc))
+    :ok = EditSession.text(pid, {:update, @key, first.name, update, nil})
+    assert {:ok, %{value: "🌱aaa", deletion: [2, 1]} = latest} = EditSession.text(pid, bind)
+    insert = edit(%{latest | snapshot: Base.decode64!(latest.snapshot)}, 0, "A")
+    :ok = EditSession.text(pid, {:update, @key, first.name, insert, nil})
+    assert {:ok, field} = EditSession.text(pid, bind)
+    refute field[:deletion]
+  end
+
   test "a field cannot write another root, carry pending deletes, or format plain text" do
     {:ok, title, text} = Text.bind(Text.new(), @key, :plain, "Title")
     {:ok, other, text} = Text.bind(text, {:entry, :uri}, :plain, "address")

@@ -12,20 +12,35 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
 
-  def resolve(source, member, [parent | path]) do
+  def resolve(socket, member, [parent | path]) do
+    source = socket.assigns.form.source
+
     with %Subform{name: field} = subform <- subforms(member)[parent],
          entries = SubformHelpers.current_entries(source, field),
          {%Changeset{} = row, name} <- locate(entries, path),
          key when is_binary(key) <- SubformHelpers.row_key(row),
          1 <- Enum.count(List.wrap(entries), &(SubformHelpers.row_key(&1) == key)),
          {leaf, kind} <- input(subform, row, name, member.user) do
-      {:ok, {:entry, {field, key, leaf}}, kind, Changeset.get_field(row, leaf), nil}
+      {:ok, {:entry, session_key(socket, {field, key, leaf})}, kind, Changeset.get_field(row, leaf), nil}
     else
       _ -> :error
     end
   end
 
   def resolve(_, _, _), do: :error
+
+  # While the editor stays in a list, its saved rows wait in held_remote.
+  # The session already uses the ids, the form still uses the temporary keys.
+  def session_key(socket, {field, key, leaf}) do
+    {field, Map.get(held_keys(socket, field), key, key), leaf}
+  end
+
+  def local_key(socket, {field, id, leaf}) do
+    key = Enum.find_value(held_keys(socket, field), id, fn {key, saved} -> if saved == id, do: key end)
+    {field, key, leaf}
+  end
+
+  defp held_keys(socket, field), do: get_in(socket.assigns, [:held_remote, field, :keys]) || %{}
 
   defp locate(%Changeset{} = row, [name]), do: {row, name}
 
@@ -81,6 +96,37 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
       _ -> false
     end
   end
+
+  # A restore or translation can change a has_many row even though
+  # ordinary field sync never ships that relation. Compare the leaves on
+  # matching rows only. A move must not reset another editor's binding.
+  # Keep nil values in the comprehension when a restore clears a field.
+  def replacements(socket, source, member) do
+    previous = socket.assigns.form.source
+
+    for {_, %{name: field} = subform} <- subforms(member),
+        previous.changes[field] != source.changes[field] or Map.get(previous.data, field) != Map.get(source.data, field),
+        before = keyed_rows(previous, field),
+        {key, [row]} <- keyed_rows(source, field),
+        [old] <- [before[key]],
+        leaf <- leaves(subform),
+        value <- [Changeset.get_field(row, leaf)],
+        value != Changeset.get_field(old, leaf),
+        {^leaf, _} <- [input(subform, row, to_string(leaf), member.user)],
+        into: %{},
+        do: {session_key(socket, {field, key, leaf}), value}
+  end
+
+  defp keyed_rows(source, field) do
+    source
+    |> SubformHelpers.current_entries(field)
+    |> List.wrap()
+    |> Enum.group_by(&SubformHelpers.row_key/1)
+    |> Map.delete(nil)
+  end
+
+  defp leaves(%Subform{component: :vars}), do: [:value]
+  defp leaves(subform), do: for(%Input{name: name} <- subform.sub_fields, do: name)
 
   def changes(source, edits) do
     for {field, changes} <- Enum.group_by(edits, fn {{field, _, _}, _} -> field end) do

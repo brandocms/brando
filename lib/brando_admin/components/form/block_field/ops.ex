@@ -1698,6 +1698,35 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
+  # A list op carries entire rows. Even a sequence change can make the
+  # reducer take a stale cell along with the move. Protect both sides of
+  # the comparison so this alone never makes an unchanged row look edited.
+  def protect_text(change, targets) when targets == %{}, do: change
+
+  def protect_text({path, {:list, before, after_list}}, targets) do
+    prefix = text_target(path)
+    {path, {:list, protect_rows(before, prefix, targets), protect_rows(after_list, prefix, targets)}}
+  end
+
+  def protect_text({path, value}, targets), do: {path, Map.get(targets, text_target(path), value)}
+
+  defp protect_rows(rows, path, targets) do
+    {key, parent} = List.pop_at(path, -1)
+
+    Enum.map(rows, fn row ->
+      target = parent ++ [{key, identity(row, key)}]
+      protect_row(row, target, targets)
+    end)
+  end
+
+  defp protect_row(row, path, targets) do
+    Map.new(row, fn
+      {"vars", vars} when is_list(vars) -> {"vars", protect_rows(vars, path ++ ["vars"], targets)}
+      {"data", data} when is_map(data) -> {"data", protect_row(data, path ++ ["data"], targets)}
+      {key, value} -> {key, Map.get(targets, path ++ [key], value)}
+    end)
+  end
+
   def text_value(state, uid, stable, target) do
     if known?(state, uid) do
       diff = Map.get(state.diffs, uid, %{})

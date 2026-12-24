@@ -147,7 +147,7 @@ defmodule Brando.EditSession.RichText do
     nodes
     |> Enum.chunk_by(&is_struct(&1, XmlText))
     |> Enum.flat_map(fn
-      [%XmlText{} | _] = texts -> texts |> Enum.flat_map(&runs/1) |> marked_html()
+      [%XmlText{} | _] = texts -> texts |> Enum.flat_map(&runs/1) |> order_marks() |> marked_html()
       elements -> Enum.map(elements, &node_html/1)
     end)
   end
@@ -183,9 +183,30 @@ defmodule Brando.EditSession.RichText do
           [name | _] = String.split(key, "--", parts: 2)
           {name, attrs(attributes)}
         end)
-        |> Enum.sort_by(fn {name, _} -> {name not in ~w(jumpAnchor link noteAnchor), name} end)
 
       {marks, value}
+    end)
+  end
+
+  # Yjs has no nesting order. Open a link or anchor spanning more
+  # consecutive runs outside a shorter one, even when they begin or end
+  # together. Count both directions so the order holds on their last run.
+  defp order_marks(runs) do
+    ahead = runs |> Enum.reverse() |> mark_lengths() |> Enum.reverse()
+
+    Enum.zip_with([runs, mark_lengths(runs), ahead], fn [{marks, value}, left, right] ->
+      sorted =
+        Enum.sort_by(marks, fn {name, _} = mark ->
+          {name not in ~w(jumpAnchor link noteAnchor), -left[mark] - right[mark], name}
+        end)
+
+      {sorted, value}
+    end)
+  end
+
+  defp mark_lengths(runs) do
+    Enum.scan(runs, %{}, fn {marks, _}, previous ->
+      Map.new(marks, &{&1, Map.get(previous, &1, 0) + 1})
     end)
   end
 

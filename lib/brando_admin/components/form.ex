@@ -4223,12 +4223,15 @@ defmodule BrandoAdmin.Components.Form do
     assets = for field <- fields, {name, _schema} <- [asset_fk_map[field]], do: name
     relations = remote_relations(changeset.data.__struct__, fields)
 
+    # A shared leaf is not a replacement for the rows of a held save.
+    replaced_fields = fields -- for(%{field: field, rows?: true} <- changes, do: field)
+
     socket
     |> put_form(to_form(changeset, []))
     |> assign(:replaced_values, replaced)
     |> assign(:unshipped_fields, MapSet.difference(unshipped_fields(socket), MapSet.new(fields)))
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
-    |> assign(:held_remote, Map.drop(held_remote(socket), fields))
+    |> assign(:held_remote, Map.drop(held_remote(socket), replaced_fields))
     |> mark_synced(changes)
     |> own_changed_assets(fields)
     |> Drafts.dirty()
@@ -4381,10 +4384,16 @@ defmodule BrandoAdmin.Components.Form do
     unshipped = unshipped_fields(socket)
     {saves, _changes} = Enum.split_with(left, &Map.has_key?(&1, :saved_rows))
 
-    socket
-    |> assign(:held_remote, Map.new(still_in, &{&1.field, &1}))
-    |> take_held_rows(saves)
-    |> apply_remote(Enum.reject(left, &(MapSet.member?(unshipped, &1.field) or not Map.has_key?(&1, :value))))
+    socket =
+      socket
+      |> assign(:held_remote, Map.new(still_in, &{&1.field, &1}))
+      |> take_held_rows(saves)
+      |> apply_remote(Enum.reject(left, &(MapSet.member?(unshipped, &1.field) or not Map.has_key?(&1, :value))))
+
+    case saves do
+      [] -> socket
+      _ -> apply_remote(socket, SharedText.after_save(socket, Enum.map(saves, & &1.field)))
+    end
   end
 
   # The saved rows of a list the editor was in when the save came. A list
@@ -4690,9 +4699,11 @@ defmodule BrandoAdmin.Components.Form do
   # The notice carries the new embedded rows the save wrote, by the keys
   # the other forms know them by (`RelationRows.written/2`).
   defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset} = save) do
+    keys = RelationRows.written(changeset, entry)
+
     with true <- Brando.config(:collaborative_text),
          pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
-      mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions}
+      mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
       EditSession.text(pid, {:saved, entry, mode})
     end
 
@@ -4703,7 +4714,7 @@ defmodule BrandoAdmin.Components.Form do
        %{
          tab: BrandoAdmin.Presence.tab(),
          user_id: socket.assigns.current_user.id,
-         keys: RelationRows.written(changeset, entry)
+         keys: keys
        }}
     )
   end

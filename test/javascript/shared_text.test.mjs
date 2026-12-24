@@ -3,12 +3,17 @@ import assert from 'node:assert/strict'
 import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
 import { plainText, splice } from '../../assets/src/Presence/plainText.js'
 
-function editor(doc) {
-  const input = Object.assign(new EventTarget(), {
-    value: '', selectionStart: 0, selectionEnd: 0,
+function textInput(value = '') {
+  return Object.assign(new EventTarget(), {
+    value, selectionStart: 0, selectionEnd: 0,
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end },
   })
-  const field = plainText(input, doc, 'title', '')
+}
+
+function editor(doc) {
+  const input = textInput()
+  const field = plainText(input)
+  field.bind(doc, 'title')
   const type = value => { input.value = value; field.input() }
   const receive = update => field.remote(() => Y.applyUpdate(doc, update, 'remote'))
   return { input, type, receive, field }
@@ -80,7 +85,43 @@ test('deleting opposite ends of repeated text removes different items and undo r
 test('typing before bind targets only text present at focus', () => {
   const doc = new Y.Doc()
   doc.getText('title').insert(0, 'Zabc')
-  const input = Object.assign(new EventTarget(), { value: 'q' })
-  plainText(input, doc, 'title', 'abc')
+  const input = Object.assign(new EventTarget(), { value: 'abc' })
+  const field = plainText(input)
+  input.value = 'q'
+  field.bind(doc, 'title')
   assert.equal(input.value, 'Zq')
+})
+
+test('a pending bind uses both deletion ranges and undo only restores the waiting editor’s item', () => {
+  for (const [at, peer] of [[0, 3], [3, 0], [0, 0]]) {
+    const input = textInput('aaaa')
+    input.setSelectionRange(at, at)
+    const field = plainText(input)
+    input.dispatchEvent(Object.assign(new Event('beforeinput'), { inputType: 'deleteContentForward' }))
+    input.value = 'aaa'
+    field.input()
+    const doc = new Y.Doc()
+    doc.getText('title').insert(0, 'aaa')
+    field.bind(doc, 'title', [peer, 1])
+    assert.equal(input.value, at === peer ? 'aaa' : 'aa')
+    input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true }))
+    assert.equal(input.value, 'aaa')
+    field.destroy()
+  }
+})
+
+test('an IME composition started before bind finishes before merging the peer edit', () => {
+  const input = Object.assign(new EventTarget(), { value: 'ab' })
+  const field = plainText(input)
+  input.dispatchEvent(new Event('compositionstart'))
+  input.value = 'abご'
+  field.input()
+  const doc = new Y.Doc()
+  doc.getText('title').insert(0, '🙂ab')
+  field.bind(doc, 'title')
+  assert.equal(input.value, 'abご')
+  input.value = 'ab語'
+  input.dispatchEvent(new Event('compositionend'))
+  assert.equal(input.value, '🙂ab語')
+  field.destroy()
 })

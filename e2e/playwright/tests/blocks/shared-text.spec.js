@@ -35,6 +35,20 @@ const ready = async input => {
   await expect.poll(() => input.evaluate(el => !!el.brandoText?.binding)).toBe(true)
 }
 
+const holdBind = async other => {
+  await other.locator('.brando-form').evaluate(el => {
+    window.liveSocket.owner(el, view => {
+      const hook = view.getHook(el)
+      hook.handleEvent('b:text', () => { window.peerArrived = true })
+      const push = hook.pushEventTo.bind(hook)
+      hook.pushEventTo = (...args) => {
+        if (args[1] === 'shared_text' && args[2].bind) window.sendBind = () => push(...args)
+        else return push(...args)
+      }
+    })
+  })
+}
+
 const title = page => page.getByLabel('Title', { exact: true })
 const headline = page => page.locator('.entry-block').getByLabel('Headline', { exact: true })
 const header = page => page.locator('.entry-block .header-block textarea')
@@ -336,17 +350,7 @@ test.describe('Shared text', () => {
     await title(page).fill('abc')
     await expect(title(other)).toHaveValue('abc')
     // Hold only the outbound bind. The peer's insert must be in its reply.
-    await other.locator('.brando-form').evaluate(el => {
-      window.liveSocket.owner(el, view => {
-        const hook = view.getHook(el)
-        hook.handleEvent('b:text', () => { window.peerArrived = true })
-        const push = hook.pushEventTo.bind(hook)
-        hook.pushEventTo = (...args) => {
-          if (args[1] === 'shared_text' && args[2].bind) window.sendBind = () => push(...args)
-          else return push(...args)
-        }
-      })
-    })
+    await holdBind(other)
     await title(other).press('ControlOrMeta+a')
     await other.keyboard.type('q')
     await title(page).press('Home')
@@ -358,6 +362,37 @@ test.describe('Shared text', () => {
     await open(other, url)
     await expect(title(other)).toHaveValue('Zq')
   })
+
+  for (const first of [true, false]) {
+    test('opposite deletions during bind, waiting editor deletes ' + (first ? 'first' : 'last'), async ({ page, secondUserPage: other }) => {
+      const url = await create(page)
+      await Promise.all([open(page, url), open(other, url)])
+      await ready(title(page))
+      await title(page).fill('aaaa')
+      await expect(title(other)).toHaveValue('aaaa')
+      await holdBind(other)
+      const remove = async (user, atStart) => {
+        await title(user).press(atStart ? 'Home' : 'End')
+        await user.keyboard.press(atStart ? 'Delete' : 'Backspace')
+        await expect(title(user)).toHaveValue('aaa')
+      }
+      await remove(other, first)
+      await remove(page, !first)
+      await other.waitForFunction(() => window.peerArrived)
+      await other.evaluate(() => { window.sendBind() })
+      await expect(title(page)).toHaveValue('aa')
+      await expect(title(other)).toHaveValue('aa')
+      await title(other).press('ControlOrMeta+z')
+      await expect(title(page)).toHaveValue('aaa')
+      await title(other).press('ControlOrMeta+Shift+z')
+      await expect(title(page)).toHaveValue('aa')
+      await save(other)
+      await flag(page, 'off')
+      await other.goto(url)
+      await syncLV(other)
+      await expect(title(other)).toHaveValue('aa')
+    })
+  }
 
   for (const action of ['remove', 'move']) {
     test('reused subform inputs follow the row after a peer ' + action, async ({ page, secondUserPage: other }) => {
@@ -480,6 +515,26 @@ test.describe('Shared text', () => {
     await expect(saved).toHaveValue(first + '<p>End!</p>')
     await expect(editor(page).locator('a.action-button')).toHaveCount(1)
   })
+
+  for (const outer of ['link', 'jump anchor']) {
+    test('editing another paragraph preserves a nested ' + outer, async ({ page }) => {
+      const link = text => '<a class="action-button" href="/x">' + text + '</a>'
+      const anchor = text => '<span data-type="jump-anchor" id="jump">' + text + '</span>'
+      const first = '<p>' + (outer === 'link' ? link('Read ' + anchor('this') + ' now') : anchor('Read ' + link('this') + ' now')) + '</p>'
+      const url = await project(page, first + '<p>End</p>')
+      await page.goto(url)
+      await expect(editor(page)).toContainText('End')
+      await expect(editor(page).locator('a.action-button')).toHaveCount(1)
+      await expect(editor(page).locator('[data-type="jump-anchor"]')).toHaveCount(1)
+      await editor(page).press('ControlOrMeta+End')
+      await page.keyboard.type('!')
+      await save(page)
+      await flag(page, 'off')
+      await page.goto(url)
+      await syncLV(page)
+      await expect(intro(page).locator('.tiptap-text')).toHaveValue(first + '<p>End!</p>')
+    })
+  }
 
   test('offline block and rich typing stays recoverable beside a focused title', async ({ page, secondUserPage: other }) => {
     await routeLiveSocket(page)

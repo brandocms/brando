@@ -986,6 +986,7 @@ defmodule Brando.EditSession do
       {:ok, field, text} ->
         cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
         reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
+        reply = if field[:deletion], do: Map.put(reply, :deletion, field.deletion), else: reply
         {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
 
       :error ->

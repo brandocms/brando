@@ -831,6 +831,35 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert label.(view) == "My point"
     end
 
+    test "a translation fill replaces the shared text of an associated row", %{conn: conn, current_user: user} do
+      Brando.Test.Support.put_test_env(:collaborative_text, true)
+      attrs = %{title: "Punkt", slug: "punkt", language: "no", status: "published", items: [%{label: "Første punkt"}]}
+      {:ok, source} = SyncTest.create_article(attrs, user)
+      {:ok, target} = Translations.create_target(Article, source.id, :en, user)
+      key = "items/#{hd(load(target.id).items).uid}/label"
+      answer(&("EN " <> &1["source"]))
+      {view, _html} = live_form(conn, "/admin/articles/update/#{target.id}", "article_form")
+      version = Translations.get_pending_version(Article, target.id)
+      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+      form = with_target(view, cid_of(view, "#article_form-el"))
+      path = ~w(article items 0 label)
+      render_hook(form, "shared_text", %{path: path, bind: true})
+      assert_reply(view, %{name: name, snapshot: snapshot})
+      doc = Yex.Doc.new()
+      :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+      Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, "Previous ")
+      update = Base.encode64(Yex.encode_state_as_update!(doc))
+      render_hook(form, "shared_text", %{path: path, name: name, update: update})
+      assert_reply(view, %{ok: true})
+      translate_one(view, key)
+      render_async(view, 5_000)
+      await(fn -> has_element?(view, "#{item(key)}[data-ai='filled']") end)
+      render_hook(form, "shared_text", %{path: path, bind: true})
+      assert_reply(view, %{value: "EN Første punkt"})
+      save(view)
+      assert hd(load(target.id).items).label == "EN Første punkt"
+    end
+
     test "a keystroke sent before a filled subform row reached the browser does not take it back",
          %{conn: conn, current_user: user} do
       {:ok, source} =

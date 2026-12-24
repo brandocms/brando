@@ -193,7 +193,7 @@
   onMount(() => {
     editor = new Editor({
       element, content: collaboration ? undefined : content,
-      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography, collaborative: !!collaboration }), ...(collaboration?.extensions || []), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
+      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography, sharedContent: collaboration ? content : null }), ...(collaboration?.extensions || []), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
       editorProps: {
         attributes: { role: 'textbox', 'aria-multiline': 'true', ...accessibility },
         transformPastedHTML: html => new HTMLInputParser({ capabilities, styles: parsedStyles, scope: element.closest('.blocks-wrapper') || element, onWarning: key => notice = labels[key] }).prepareHTML(html),
