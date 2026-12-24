@@ -257,10 +257,11 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   end
 
   # Only a parent render supplies a child's forloop. The block form also
-  # keeps its original sequence when the editor moves it.
+  # keeps its original sequence when the editor moves it. A dynamic key
+  # such as block[field_name] can resolve to sequence.
   def reads_position?(%{translations: texts, code: code}, belongs_to) when map_size(texts) > 0 do
     (belongs_to == :multi and Regex.match?(~r/\bforloop\b/, code)) or
-      Regex.match?(~r/\bblock(?:\.sequence\b|\[\s*['"]sequence['"]\s*\])/, code)
+      Regex.match?(~r/\bblock(?:\.sequence\b|\[\s*(?:['"]sequence['"]\s*\]|[^\s'"\]]))/, code)
   end
 
   def reads_position?(_module, _belongs_to), do: false

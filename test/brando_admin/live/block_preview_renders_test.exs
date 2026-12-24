@@ -60,13 +60,15 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     end
 
     @tag :capture_log
-    test "a ref without a printable value leaves the editor open and the ref editable", c do
+    test "a nonprintable argument leaves the inline and full previews editable", c do
       code = "<h2>{{ t.greeting | interpolate: name: refs.h1.data.data }}</h2>{% ref refs.h1 %}"
       module = translated_header(c, code)
       block = insert_block_row!(c, %{module: module, type: :module, refs: Enum.map(module.refs, &ref_row/1)})
       view = open(c)
+      key = open_preview(view)
       set(view, block.uid, @refs ++ ["0", "data", "data", "text"], "Still editable")
       assert render(view) =~ "Still editable"
+      assert_block_preview(key, block.uid, &(&1 =~ "<h1>Still editable</h1>"))
     end
 
     for field <- ["entry['title']", ~s(entry[ "title" ])] do
@@ -144,6 +146,76 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert has_element?(view, heading, "Ada 2 av 2")
     end
 
+    test "a parent reading only the title cannot roll back its child's language", c do
+      first = translated_pair(c, "{{ entry.title }} {{ content }}")
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+
+      change_entry(view, "language", "no")
+      assert has_element?(view, heading, "Member 1 av 2")
+      change_entry(view, "title", "New title")
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "Ada")
+      assert has_element?(view, heading, "Ada 1 av 2")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "Ada 2 av 2")
+
+      change_entry(view, "language", "en")
+      change_entry(view, "title", "Another title")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=up]") |> render_click()
+      assert has_element?(view, heading, "Ada 1 of 2")
+    end
+
+    test "a translated child follows direct title and language changes independently of its parent", c do
+      first = translated_pair(c, "{{ entry.title }} {{ content }}", "entry.title")
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+
+      change_entry(view, "language", "no")
+      change_entry(view, "title", "New title")
+      assert has_element?(view, heading, "New title 1 av 2")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "New title 2 av 2")
+      change_entry(view, "language", "en")
+      assert has_element?(view, heading, "New title 2 of 2")
+
+      change_entry(view, "language", "no")
+      assert has_element?(view, heading, "New title 2 av 2")
+
+      # A whole entry supplied by Form can reset both fields at once.
+      revision = %{c.page | title: "Restored", entry_blocks: Brando.EditSessionEditors.rows(c.page)}
+
+      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
+        id: "page_form",
+        action: :load_working_copy,
+        revision: 1,
+        revision_entry: revision
+      )
+
+      await_selector(view, ~s(input[name="page[title]"][value="Restored"]))
+      assert has_element?(view, heading, "Restored 1 of 2")
+    end
+
+    test "a translated dynamic block lookup alone follows a move", c do
+      code = "<h3>{{ t.position | interpolate: index: block[field_name] }}</h3>"
+      field = %{"type" => "string", "key" => "field_name", "label" => "Field", "value" => "sequence"}
+
+      module =
+        Fixtures.module!(c.current_user, "Position", code, vars: [field])
+        |> Ecto.Changeset.change(translations: %{"position" => %{"en" => "Position %{index}"}})
+        |> Repo.update!()
+
+      [first, _second] =
+        for n <- 0..1 do
+          insert_block_row!(c, %{module: module, type: :module, vars: [field], sequence: n})
+        end
+
+      view = open(c)
+      heading = "#base-block-#{first.uid} .block-liquex-preview h3"
+      assert has_element?(view, heading, "Position 0")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "Position 1")
+    end
+
     defp change_entry(view, field, value) do
       path = ["page", field]
 
@@ -157,21 +229,68 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       view |> element("#page_form_form") |> render_change(params)
     end
 
-    test "the open preview keeps the child's loop position when its var changes", c do
+    test "the open preview keeps the child's loop position through clearing and retyping", c do
       first = translated_pair(c)
       view = open(c)
       key = open_preview(view)
       assert {:ok, document} = Brando.LivePreview.get_cache(key)
       assert document =~ "Member 1 of 2"
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "")
+      assert_preview(key, &(&1 =~ "Member 2 of 2" and not (&1 =~ "Member 1 of 2")))
+      assert has_element?(view, "iframe[src*='#{key}']")
       set_child(view, first.uid, ["child_block", "vars", "0", "value"], "Ada")
       assert_preview(key, &(&1 =~ "Ada 1 of 2" and &1 =~ "Member 2 of 2"))
     end
 
-    defp translated_pair(c) do
-      group = Fixtures.module!(c.current_user, "Group", "{{ content }}", multi: true)
+    @tag :capture_log
+    test "a cleared argument in a single block stays editable and a failed save keeps the previous HTML", c do
+      code = "<h3>{{ t.greeting | interpolate: name: name }}</h3>"
+      name = %{"type" => "string", "key" => "name", "label" => "Name", "value" => "Member"}
+
+      module =
+        Fixtures.module!(c.current_user, "Member", code, vars: [name])
+        |> Ecto.Changeset.change(translations: %{"greeting" => %{"en" => "Hello %{name}"}})
+        |> Repo.update!()
+
+      block = insert_block_row!(c, %{module: module, type: :module, vars: [name]})
+      {:ok, _} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, c.page.id)
+      stored = Repo.get!(Brando.Pages.Page, c.page.id).rendered_blocks
+      assert stored =~ "Hello Member"
+      view = open(c)
+      key = open_preview(view)
+      set(view, block.uid, @vars ++ ["0", "value"], "")
+      assert_block_preview(key, block.uid, &(not (&1 =~ "Hello Member")))
+      set(view, block.uid, @vars ++ ["0", "value"], "Ada")
+      assert_block_preview(key, block.uid, &(&1 =~ "Hello Ada"))
+
+      set(view, block.uid, @vars ++ ["0", "value"], "")
+      save(view)
+      assert_push_event(view, "b:alert", %{type: "error", html: html}, 5_000)
+      assert html =~ "Missing interpolation argument name for t.greeting [en]"
+      assert Repo.get!(Brando.Pages.Page, c.page.id).rendered_blocks == stored
+    end
+
+    test "the frontend editor can clear and retype a translated child's argument", c do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      first = translated_pair(c)
+      {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{first.uid}")
+      await_selector(view, "#child_block_form-#{first.uid}")
+
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "")
+      assert_push_event(view, "b:frontend-edit", %{type: "update_block", rendered_html: cleared})
+      assert cleared =~ "Member 2 of 2"
+      refute cleared =~ "Member 1 of 2"
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "Ada")
+      assert_push_event(view, "b:frontend-edit", %{type: "update_block", rendered_html: updated})
+      assert updated =~ "Ada 1 of 2"
+      assert updated =~ "Member 2 of 2"
+    end
+
+    defp translated_pair(c, parent_code \\ "{{ content }}", name_source \\ "name") do
+      group = Fixtures.module!(c.current_user, "Group", parent_code, multi: true)
 
       code = """
-      <h3>{{ t.member | interpolate: name: name, index: forloop.index, count: forloop.count }}
+      <h3>{{ t.member | interpolate: name: #{name_source}, index: forloop.index, count: forloop.count }}
       {{ t.position | interpolate: index: forloop.index0, sequence: block.sequence }}</h3>
       """
 

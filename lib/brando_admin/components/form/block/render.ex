@@ -146,6 +146,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               form={child_block_form}
               form_id={@form_id}
               entry={@entry}
+              parent_entry={@translation_seed}
               current_user_id={@current_user_id}
               current_user_superuser={@current_user_superuser}
               belongs_to={:multi}

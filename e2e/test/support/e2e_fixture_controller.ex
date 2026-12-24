@@ -62,7 +62,16 @@ defmodule E2EFixtureController do
 
   defp build_scenario("translated-team") do
     user = get_admin_user()
-    section = Repo.get_by!(Brando.Content.Module, class: "team-section")
+
+    section =
+      Brando.Content.Module
+      |> Repo.get_by!(class: "team-section")
+      |> Ecto.Changeset.change(
+        code: ~s(<section b-tpl="team-section"><h2>{{ entry.title }}</h2>{{ content }}</section>)
+      )
+      |> Repo.update!()
+
+    Brando.Cache.Query.evict(section)
 
     member =
       Brando.Content.Module

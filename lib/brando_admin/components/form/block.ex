@@ -725,7 +725,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     # blocks that do read entry are exactly the ones that registered for it in
     # `maybe_register_block_wanting_entry/1`, and they keep receiving it
     # through the targeted `send_update` fan-out that registration exists for.
-    assigns = reentry_assigns(assigns, socket)
+    {entry_seed, assigns} = Map.pop(assigns, :parent_entry, Map.get(assigns, :entry, socket.assigns[:translation_seed]))
+    assigns = reentry_assigns(assigns, socket, entry_seed)
 
     form = assigns[:form] || socket.assigns.form
     changeset = form.source
@@ -770,7 +771,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_focus()
     |> maybe_assign_children()
     |> maybe_assign_module()
-    |> remember_translation_seed(assigns)
+    |> remember_translation_seed(entry_seed)
     |> maybe_assign_container()
     |> maybe_assign_fragment()
     |> maybe_assign_datasource_meta()
@@ -784,19 +785,25 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> then(&{:ok, &1})
   end
 
-  # A structural update can resend the same parent entry after Form has
-  # delivered newer fields directly to this block. Keep those edits when
-  # rebuilding a translation after a move. A new parent snapshot still wins.
-  defp remember_translation_seed(%{assigns: %{module_translations: texts}} = socket, %{entry: entry})
+  # A multi module's own entry gets only the fields it reads. Give its
+  # translated children the snapshot from Form separately: a title edit
+  # on the parent must not undo a language edit delivered to the child.
+  defp remember_translation_seed(%{assigns: %{type: :module, multi: true}} = socket, entry),
+    do: assign(socket, :translation_seed, entry)
+
+  defp remember_translation_seed(%{assigns: %{module_translations: texts}} = socket, entry)
        when map_size(texts) > 0,
        do: assign(socket, :translation_seed, entry)
 
-  defp remember_translation_seed(socket, _assigns), do: socket
+  defp remember_translation_seed(socket, _entry), do: socket
 
-  defp reentry_assigns(%{entry: entry} = assigns, %{assigns: %{translation_seed: entry}}),
-    do: Map.drop(assigns, [:form, :children, :entry])
+  defp reentry_assigns(assigns, %{assigns: %{module_translations: texts, translation_seed: previous}}, entry)
+       when map_size(texts) > 0 do
+    shared = Map.drop(assigns, [:form, :children, :entry])
+    if entry == previous, do: shared, else: Map.put(shared, :entry, entry)
+  end
 
-  defp reentry_assigns(assigns, socket) do
+  defp reentry_assigns(assigns, socket, _entry) do
     if socket.assigns[:block_initialized] do
       Map.drop(assigns, drop_on_reentry(socket))
     else

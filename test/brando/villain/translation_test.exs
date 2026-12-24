@@ -45,6 +45,20 @@ defmodule Brando.Villain.TranslationTest do
     end
   end
 
+  test "only an unchecked editor render omits an incomplete interpolation" do
+    module = %Module{id: 1, code: "<p>#{@interpolate}</p>", translations: %{"greeting" => @greeting}}
+    page = %Page{language: :en, title: "Ada"}
+    opts = [modules: [module], annotate_blocks: true]
+
+    assert_raise Liquex.Error, ~r/Missing interpolation argument company/, fn ->
+      Villain.render_block(block(1), page, modules: [module])
+    end
+
+    assert {:error, [%{message: message}]} = Villain.parse_checked([%{block: block(1)}], page, opts)
+    assert message =~ "Missing interpolation argument company for t.greeting [en]"
+    assert Villain.parse([%{block: block(1)}], page, opts) =~ "<p></p>"
+  end
+
   test "missing and non-text interpolation inputs fail the checked render" do
     for input <- ["t.greetng", "4"] do
       code = "{{ #{input} | interpolate: name: entry.title }}"

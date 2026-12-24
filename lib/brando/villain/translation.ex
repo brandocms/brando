@@ -59,6 +59,14 @@ defmodule Brando.Villain.Translation do
 
     result = Regex.replace(@placeholder, text, fn _, name -> values[name] || missing!(value, name) end)
     if plain?, do: result, else: Parser.escape_var_value(result)
+  rescue
+    # Live Preview and frontend edit both render with block markers. While an
+    # argument is incomplete, leave just this output blank, as the inline
+    # editor does. A checked render must still diagnose the failed block.
+    error in Liquex.Error ->
+      if Brando.FrontendEdit.annotating?() and not Brando.Villain.RenderFailures.collecting?(),
+        do: "",
+        else: reraise(error, __STACKTRACE__)
   end
 
   # A field can cross several views (a child's processed vars, for

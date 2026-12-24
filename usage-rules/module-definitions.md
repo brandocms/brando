@@ -194,18 +194,20 @@ A fixed string also works as a tag argument, for example
 direct outputs such as `{{ t['email'] }}` and named interpolation using
 the current block, its refs and the entry. Both `entry.title` and
 `entry['title']` follow edits. After a move, `block.sequence` gives the
-zero-based position and a multi-module child's `forloop.index` counts
-from one. Use live preview for control flow, datasource results and
-project filters.
+zero-based position, including through `block[field_name]` when the field
+name is `sequence`. A multi-module child's `forloop.index` counts from
+one. Use live preview for control flow, datasource results and project
+filters.
 
 The file reader and compiled definitions check for duplicate keys or
 languages, empty or missing translations for the site's languages, and
 different sets of placeholder names. They check direct references such
 as `t.greeting` for unknown keys and missing named arguments. If a
-required value is `nil` or cannot be printed, the render fails with
-the argument, key and language. For a header ref, pass its text
-(`refs.h1.data.data.text`). A failed background render keeps the entry's
-previous HTML.
+required value is `nil` or cannot be printed, Live Preview and frontend
+edit mode leave the interpolation blank until the value is usable. For
+a header ref, pass its text (`refs.h1.data.data.text`). On save or a
+background render, the error names the argument, key and language and
+the entry keeps its previous HTML.
 
 Export writes the dictionary back into the module's `.exs` file. After
 adding a site language, export still works. Fill in the new language
