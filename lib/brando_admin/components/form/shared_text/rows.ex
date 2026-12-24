@@ -21,7 +21,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
          key when is_binary(key) <- SubformHelpers.row_key(row),
          1 <- Enum.count(List.wrap(entries), &(SubformHelpers.row_key(&1) == key)),
          {leaf, kind} <- input(subform, row, name, member.user) do
-      {:ok, {:entry, session_key(socket, {field, key, leaf})}, kind, Changeset.get_field(row, leaf), nil}
+      {:ok, {:entry, {field, key, leaf}}, kind, Changeset.get_field(row, leaf), nil}
     else
       _ -> :error
     end
@@ -29,26 +29,45 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   def resolve(_, _, _), do: :error
 
-  # While the editor stays in a list, its saved rows wait in held_remote.
-  # The session already uses the ids, the form still uses the temporary keys.
-  def session_key(socket, {field, key, leaf}) do
-    {field, Map.get(held_keys(socket, field), key, key), leaf}
+  # A bound leaf follows the session's promotion even before the form's
+  # save notice. A first bind while the save is held uses the notice.
+  def session_key(socket, member, {field, key, leaf} = local) do
+    case binding(member, local) do
+      {_, saved} when saved != local -> saved
+      _ -> {field, Map.get(held_keys(socket, field), key, key), leaf}
+    end
   end
 
-  def local_key(socket, {field, id, leaf}) do
-    key = Enum.find_value(held_keys(socket, field), id, fn {key, saved} -> if saved == id, do: key end)
+  def local_key(socket, member, {field, id, leaf} = saved) do
+    key =
+      Enum.find_value(member[:temporary] || %{}, fn
+        {{^field, key, ^leaf}, {_, ^saved}} -> key
+        _ -> nil
+      end) || Enum.find_value(held_keys(socket, field), id, fn {key, value} -> if value == id, do: key end)
+
     {field, key, leaf}
+  end
+
+  def binding(member, local), do: Map.get(member[:temporary] || %{}, local)
+
+  def promote(bindings, moved) do
+    Map.new(bindings, fn {local, {name, _} = binding} ->
+      case moved[local] do
+        {^name, _} = promoted -> {local, promoted}
+        _ -> {local, binding}
+      end
+    end)
   end
 
   defp held_keys(socket, field), do: get_in(socket.assigns, [:held_remote, field, :keys]) || %{}
 
   def current_bindings(source, bindings) do
     rows =
-      Enum.reduce(bindings, %{}, fn {{:entry, {field, _, _}}, _}, acc ->
+      Enum.reduce(bindings, %{}, fn {{field, _, _}, _}, acc ->
         Map.put_new_lazy(acc, field, fn -> keyed_rows(source, field) end)
       end)
 
-    Map.filter(bindings, fn {{:entry, {field, key, _}}, _} -> match?([_], rows[field][key]) end)
+    Map.filter(bindings, fn {{field, key, _}, _} -> match?([_], rows[field][key]) end)
   end
 
   # A submitted row reusing a removed key isn't the row a peer's save
@@ -143,7 +162,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
         replaced?(before[key], key, leaf, value, mode),
         {^leaf, _} <- [input(subform, row, to_string(leaf), member.user)],
         into: %{},
-        do: {session_key(socket, {field, key, leaf}), value}
+        do: {session_key(socket, member, {field, key, leaf}), value}
   end
 
   # A local removal hides a persisted row from current_entries, but its

@@ -115,8 +115,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          true <- length(path) <= 12 and Enum.all?(path, &is_binary/1),
          true <- writable?(member),
          {:ok, key, kind, value, target} <- resolve(socket, member, path) do
-      bound = Map.get(member[:temporary] || %{}, key)
-      address = if bound, do: {:bound, key, bound}, else: key
+      address = address(socket, member, key)
       reply = request(pid, address, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
       remember_binding(socket, member, key, reply)
       reply
@@ -130,9 +129,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # A peer's first save may assign an id before this form receives the
   # notice. Only a name returned by the session for this exact leaf can
   # follow that promotion, never one supplied in the browser event.
-  defp remember_binding(socket, member, {:entry, {field, "new-" <> _, _}} = key, %{name: name}) do
+  defp address(socket, member, {:entry, {_, "new-" <> _, _} = local}) do
+    key = {:entry, Rows.session_key(socket, member, local)}
+
+    case Rows.binding(member, local) do
+      {name, _} -> {:bound, key, name}
+      nil -> key
+    end
+  end
+
+  defp address(_, _, key), do: key
+
+  defp remember_binding(socket, member, {:entry, {field, "new-" <> _, _} = local}, %{name: name}) do
     if member.entry.__struct__.__schema__(:embed, field) do
-      temporary = Map.put(member[:temporary] || %{}, key, name)
+      temporary = Map.put(member[:temporary] || %{}, local, {name, Rows.session_key(socket, member, local)})
       Process.put({__MODULE__, socket.assigns.id}, Map.put(member, :temporary, temporary))
     end
   end
@@ -292,7 +302,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     rows =
       for {key, value} <- rows,
-          local = Rows.local_key(socket, key),
+          local = Rows.local_key(socket, member, key),
           Rows.permitted(socket.assigns.form.source, member, local),
           do: {local, value}
 
@@ -310,7 +320,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A save through a restricted form cannot settle edits to fields
       # it did not collect, even when their revision has not changed.
-      keys = Enum.map(rows, fn {key, _} -> Rows.session_key(socket, key) end) ++ Enum.map(fields, &elem(&1, 0))
+      keys = Enum.map(rows, fn {key, _} -> Rows.session_key(socket, member, key) end) ++ Enum.map(fields, &elem(&1, 0))
       {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), Map.take(versions, keys)}
     else
       _ -> {params, [], %{}}
@@ -371,12 +381,25 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  defp deliver(socket, member, {:promoted, moved}) do
+    if bindings = member[:temporary] do
+      Process.put({__MODULE__, socket.assigns.id}, %{member | temporary: Rows.promote(bindings, moved)})
+    end
+
+    {socket, []}
+  end
+
   defp deliver(socket, member, {:cursor, key, payload, origin}) do
     visible =
       case key do
-        {:entry, {_, _, _} = key} -> Rows.permitted(socket.assigns.form.source, member, Rows.local_key(socket, key))
-        {:entry, field} -> Map.has_key?(inputs(member), path(field))
-        {:block, field, _, _} -> Enum.any?(member.form.blocks, &(&1.name == field))
+        {:entry, {_, _, _} = key} ->
+          Rows.permitted(socket.assigns.form.source, member, Rows.local_key(socket, member, key))
+
+        {:entry, field} ->
+          Map.has_key?(inputs(member), path(field))
+
+        {:block, field, _, _} ->
+          Enum.any?(member.form.blocks, &(&1.name == field))
       end
 
     if origin != self() and visible, do: {push_event(socket, "b:text:cursor", payload), []}, else: {socket, []}

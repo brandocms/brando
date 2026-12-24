@@ -45,11 +45,13 @@ defmodule BrandoAdmin.SharedTextTest do
     %{name: name, update: Base.encode64(Yex.encode_state_as_update!(doc, vector))}
   end
 
-  defp source(view) do
+  defp source(view), do: form_assigns(view).form.source
+
+  defp form_assigns(view) do
     {components, _, _} = :sys.get_state(view.pid).components
 
     Enum.find_value(components, fn
-      {_, {BrandoAdmin.Components.Form, _, assigns, _, _}} -> assigns.form.source
+      {_, {BrandoAdmin.Components.Form, _, assigns, _, _}} -> assigns
       _ -> nil
     end)
   end
@@ -387,6 +389,67 @@ defmodule BrandoAdmin.SharedTextTest do
 
   defp article_params(view), do: form_params(render(view), "#article_form_form")
 
+  defp rich_article(c) do
+    {:ok, article} = Brando.SyncTest.create_article(%{title: "Rows", slug: "rows", status: "draft", language: "en"}, c.me)
+    article
+  end
+
+  defp rich_quote(c, article) do
+    {view, _} = live_form(c.conn, "/admin/articles/update/#{article.id}/rich_quotes", "article_form")
+    view |> element(".add-entry-button") |> render_click()
+    path = ~w(article quotes 0 text)
+    field = text(view, %{bind: true}, path)
+    assert field.kind == :rich
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(field.snapshot))
+    para = Yex.XmlFragment.get(Yex.Doc.get_xml_fragment(doc, field.name), 0)
+    :ok = Yex.XmlElement.push(para, Yex.XmlTextPrelim.from("First"))
+    assert %{ok: true} = text(view, %{name: field.name, update: Base.encode64(Yex.encode_state_as_update!(doc))}, path)
+    await(fn -> get_in(article_params(view), path) == "<p>First</p>" end)
+    {view, path, field.name}
+  end
+
+  defp continue_rich_quote(article, view, path, name) do
+    await(fn -> get_in(article_params(view), ~w(article title)) == "Renamed" end)
+    assert get_in(article_params(view), path) == "<p>First</p>"
+    assert %{name: ^name, value: "<p>First</p>", snapshot: snapshot} = text(view, %{bind: true}, path)
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+    para = Yex.XmlFragment.get(Yex.Doc.get_xml_fragment(doc, name), 0)
+    Yex.XmlText.insert(Yex.XmlElement.get(para, 0), 0, "Still ")
+    assert %{ok: true} = text(view, %{name: name, update: Base.encode64(Yex.encode_state_as_update!(doc))}, path)
+    save(view, "article", article_params(view))
+    assert %{title: "Renamed", quotes: [%{text: "<p>Still First</p>"}]} = Repo.reload!(article)
+  end
+
+  test "an outside save preserves a locally added rich quote and its pending edits", c do
+    article = rich_article(c)
+    {view, path, name} = rich_quote(c, article)
+    article |> Ecto.Changeset.change(title: "Renamed") |> Repo.update!() |> EditSession.sync_saved()
+    continue_rich_quote(article, view, path, name)
+  end
+
+  test "an editor retaining a new rich quote can keep typing after a peer saves without it", c do
+    article = rich_article(c)
+    {peer, _} = live_form(c.other_conn, "/admin/articles/update/#{article.id}/rich_quotes", "article_form")
+    hold_notice(article, peer)
+    {view, path, name} = rich_quote(c, article)
+    save(peer, "article", put_in(article_params(peer), ~w(article title), "Renamed"))
+    assert %{title: "Renamed", quotes: []} = Repo.reload!(article)
+    continue_rich_quote(article, view, path, name)
+  end
+
+  test "saving the removal of an unsaved rich quote retires its binding", c do
+    article = rich_article(c)
+    {view, _, _} = rich_quote(c, article)
+    drop_quote(view, with_target(view, cid_of(view, "#article_form-el")), "0")
+    assert get_in(article_params(view), ~w(article quotes)) == ""
+    save(view, "article", put_in(article_params(view), ~w(article title), "Renamed"))
+    assert %{title: "Renamed", quotes: []} = Repo.reload!(article)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert :sys.get_state(pid).text.fields == %{}
+  end
+
   defp focused_quote(c) do
     {article, _, a, b} = article_forms(c)
     a |> with_target(cid_of(a, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
@@ -428,15 +491,72 @@ defmodule BrandoAdmin.SharedTextTest do
     assert [%{text: "Start"}, %{text: "Sibling"}, %{id: ^id, text: "Still Late First"}] = Repo.reload!(article).quotes
   end
 
-  defp hold_notice(article, b) do
-    # Hold the real PubSub notice while B still resolves the temporary row.
+  defp hold_notice(article, peers) do
+    # Hold the real PubSub notice while peers still resolve the temporary row.
     topic = Brando.Tenant.Topic.entry("field_sync", article.__struct__, article.id)
     Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
 
-    :sys.replace_state(b.pid, fn state ->
-      Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
-      state
-    end)
+    for peer <- List.wrap(peers) do
+      :sys.replace_state(peer.pid, fn state ->
+        Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
+        state
+      end)
+    end
+  end
+
+  defp deliver_held_notice(view, notice, key, saved_key) do
+    send(view.pid, notice)
+    await(fn -> get_in(form_assigns(view), [:held_remote, :quotes, :keys, key]) == saved_key end)
+    assert get_in(article_params(view), ~w(article quotes 2 _key)) == key
+  end
+
+  defp third_editor(article, path) do
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    conn = log_in_user(Phoenix.ConnTest.build_conn(), user)
+    {peer, _} = live_form(conn, "/admin/articles/update/#{article.id}", "article_form")
+    await(fn -> get_in(article_params(peer), path) == "First" end)
+    form = with_target(peer, cid_of(peer, "#article_form-el"))
+    render_hook(form, "focus", %{"field" => "article[quotes][2][text]"})
+    {peer, form}
+  end
+
+  test "a third focused editor gets the promoted delta before either save notice and continues on that document", c do
+    {article, a, b, _, key, path} = focused_quote(c)
+    {peer, form} = third_editor(article, path)
+    %{name: name, snapshot: snapshot} = text(peer, %{bind: true}, path)
+    queued = insert(text(b, %{bind: true}, path), "Queued ")
+    hold_notice(article, [b, peer])
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => saved_key}}}} = notice
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert get_in(article_params(peer), ~w(article quotes 2 _key)) == key
+
+    wrong = {:change, {:entry, {:quotes, saved_key, :credit}}, Map.put(queued, :value, "Wrong"), b.pid}
+    send(peer.pid, {:edit_text, pid, wrong})
+    render(peer)
+    refute_push_event(peer, "b:text", %{name: ^name})
+    assert %{ok: true} = text(b, queued, path)
+    assert_push_event(peer, "b:text", %{name: ^name, update: delta}, 2_000)
+    assert get_in(article_params(peer), path) == "Queued First"
+
+    # Apply only the pushed delta to the document the peer already has.
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+    :ok = Yex.apply_update(doc, Base.decode64!(delta))
+    assert Text.to_string(Yex.Doc.get_text(doc, name)) == "Queued First"
+
+    for view <- [peer, b], do: deliver_held_notice(view, notice, key, saved_key)
+    next = insert(%{name: name, snapshot: Base.encode64(Yex.encode_state_as_update!(doc))}, "More ")
+    assert %{ok: true} = text(peer, next, path)
+    assert_push_event(b, "b:text", %{name: ^name})
+    send(peer.pid, notice)
+    await(fn -> Enum.all?([a, b, peer], &(get_in(article_params(&1), path) == "More Queued First")) end)
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    assert get_in(article_params(peer), path) == "More Queued First"
+    save(peer, "article", article_params(peer))
+    assert [_, _, %{id: id, text: "More Queued First"}] = Repo.reload!(article).quotes
+    assert saved_key == "id-#{id}"
+    assert map_size(:sys.get_state(pid).text.fields) == 1
   end
 
   test "a focused peer's queued update reaches the saved quote before its save notice", c do
@@ -469,18 +589,57 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   test "a late rebind cannot recreate a promoted quote that was since deleted", c do
-    {article, a, b, _, key, path} = focused_quote(c)
+    deleted_quote(c, :before)
+  end
+
+  test "a held first-save notice cannot let a focused peer recreate a deleted quote", c do
+    deleted_quote(c, :held)
+  end
+
+  test "a focused peer can rebind a restored promoted quote while the notice is in transit", c do
+    {article, a, b, form, key, path} = focused_quote(c)
+    %{name: name} = old = text(b, %{bind: true}, path)
+    hold_notice(article, b)
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => saved_key}}}} = notice
+    target = with_target(a, cid_of(a, "#article_form-el"))
+    copy = capture_article(target, a, article, c.me, put_in(article_params(a), path, "Restored"))
+    render_click(target, "draft_restore", %{"id" => copy.id})
+    assert_push_event(b, "b:text:reset", %{names: [^name]}, 5_000)
+    assert %{error: true} = text(b, insert(old, "Late "), path)
+    assert %{value: "Restored", name: fresh_name} = fresh = text(b, %{bind: true}, path)
+    refute fresh_name == name
+    deliver_held_notice(b, notice, key, saved_key)
+    assert %{ok: true} = text(b, insert(fresh, "Keep "), path)
+    await(fn -> get_in(article_params(a), path) == "Keep Restored" end)
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    assert text(b, %{bind: true}, path).name == fresh_name
+    save(b, "article", article_params(b))
+    assert [_, _, %{id: id, text: "Keep Restored"}] = Repo.reload!(article).quotes
+    assert saved_key == "id-#{id}"
+  end
+
+  defp deleted_quote(c, stage) do
+    {article, a, b, form, key, path} = focused_quote(c)
     queued = insert(text(b, %{bind: true}, path), "Late ")
     hold_notice(article, b)
     save(a, "article", article_params(a))
-    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => _}}}}
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => saved_key}}}} = notice
+    if stage == :held, do: deliver_held_notice(b, notice, key, saved_key)
+
     drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
     save(a, "article", article_params(a))
+    assert_receive {:entry_saved, _} = deletion
     assert [_, _] = Repo.reload!(article).quotes
     assert %{error: true} = text(b, queued, path)
     assert %{error: true} = text(b, %{bind: true}, path)
+    assert %{error: true} = text(b, queued, path)
     pid = EditSession.whereis(EditSession.ref_for(article))
     assert :sys.get_state(pid).text.fields == %{}
+    send(b.pid, deletion)
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    await(fn -> is_nil(get_in(article_params(b), path)) end)
+    assert [_, _] = Repo.reload!(article).quotes
   end
 
   test "a locked leaf cannot bind or write with a new quote's name", c do

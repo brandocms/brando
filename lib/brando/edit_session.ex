@@ -926,8 +926,13 @@ defmodule Brando.EditSession do
     {:reply, Text.block_values(session.text, field, uid), session}
   end
 
-  defp text_request(session, _pid, {:saved, entry, mode}) do
-    {names, text} = Text.saved(session.text, entry, mode)
+  defp text_request(session, pid, {:saved, entry, mode}), do: text_request(session, pid, {:saved, entry, mode, %{}})
+
+  defp text_request(session, _pid, {:saved, entry, mode, removed}) do
+    {names, text, moved} = Text.saved_with_promotions(session.text, entry, mode, removed)
+    # This process also sends deltas and resets, so the row identity
+    # reaches bound peers first, independently of the form's save notice.
+    if moved != %{}, do: tell_text(session, {:promoted, moved})
     if mode == :outside, do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
   end

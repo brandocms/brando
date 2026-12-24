@@ -134,8 +134,10 @@ the server adjusts a value, such as a URI that was already taken, both
 editors see the stored value unless a newer edit arrived.
 
 Shared text follows its row when you reorder a table or save a new
-subform row for the first time. You can keep typing in the row while
-another editor saves it. Restoring a recovery copy also restores the
+subform row for the first time. You can keep typing in a new row while
+another editor saves it or updates other fields. A focused editor sees
+changes to the text immediately, even when the list waits until they
+leave the field to show a new order. Restoring a recovery copy also restores the
 text of rows you removed locally, including fields left empty in the copy.
 A translation fill replaces the text in the affected fields. Other rows
 keep their editing history.

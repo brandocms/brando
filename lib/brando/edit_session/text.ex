@@ -201,41 +201,52 @@ defmodule Brando.EditSession.Text do
 
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
-  def saved(nil, _, _), do: {[], nil}
-
-  # The first save gives new embedded rows ids. Move each binding with
-  # the revision collected for the save, keeping the Yjs document intact.
-  def saved(text, entry, {:save, versions, keys}) when keys == %{}, do: saved(text, entry, {:save, versions})
-
-  def saved(text, entry, {:save, versions, keys}) do
-    fields =
-      Map.new(text.fields, fn
-        {{:entry, key} = original, field} ->
-          case written_key(key, keys) do
-            ^key -> {original, field}
-            saved -> {{:entry, saved}, Map.put(field, :promoted_from, original)}
-          end
-
-        pair ->
-          pair
-      end)
-
-    versions = Map.new(versions, fn {key, version} -> {written_key(key, keys), version} end)
-    saved(%{text | fields: fields}, entry, {:save, versions})
+  def saved(text, entry, mode) do
+    {names, text, _} = saved_with_promotions(text, entry, mode, %{})
+    {names, text}
   end
 
-  def saved(text, entry, mode) do
+  def saved_with_promotions(nil, _, _, _), do: {[], nil, %{}}
+
+  def saved_with_promotions(text, entry, mode, removed) do
+    {text, mode, moved} = promote(text, mode)
+
     {fields, reset} =
       Enum.reduce(text.fields, {text.fields, %{}}, fn
         {{:entry, key} = id, field}, acc ->
-          record_saved(acc, id, field, stored(entry, key), replace_saved?(mode, key, field))
+          value = stored(entry, key, mode, removed)
+          record_saved(acc, id, field, value, replace_saved?(mode, key, field))
 
         _, acc ->
           acc
       end)
 
-    replace(%{text | fields: fields}, reset)
+    {names, text} = replace(%{text | fields: fields}, reset)
+    {names, text, moved}
   end
+
+  # Move each binding with its collected revision. A focused form may
+  # still have the temporary row when the next delta reaches it.
+  defp promote(text, {:save, versions, keys}) when map_size(keys) > 0 do
+    moved =
+      for {{:entry, key}, field} <- text.fields,
+          saved = written_key(key, keys),
+          saved != key,
+          into: %{},
+          do: {key, {field.name, saved}}
+
+    fields =
+      Enum.reduce(moved, text.fields, fn {key, {_, saved}}, fields ->
+        {field, fields} = Map.pop!(fields, {:entry, key})
+        Map.put(fields, {:entry, saved}, Map.put(field, :promoted_from, {:entry, key}))
+      end)
+
+    versions = Map.new(versions, fn {key, version} -> {written_key(key, keys), version} end)
+    {%{text | fields: fields}, {:save, versions}, moved}
+  end
+
+  defp promote(text, {:save, versions, _}), do: {text, {:save, versions}, %{}}
+  defp promote(text, mode), do: {text, mode, %{}}
 
   defp written_key({field, "new-" <> _ = key, leaf}, keys) do
     case get_in(keys, [field, key]) do
@@ -286,6 +297,16 @@ defmodule Brando.EditSession.Text do
 
     {names, next}
   end
+
+  # A write that didn't give this new embedded row an id says nothing
+  # about it. Another editor can still be adding it to their list.
+  defp stored(%schema{} = entry, {field, "new-" <> _ = key, _} = local, mode, removed) when mode != :working_copy do
+    if match?(%{cardinality: :many}, schema.__schema__(:embed, field)) and key not in (removed[field] || []),
+      do: :unloaded,
+      else: stored(entry, local)
+  end
+
+  defp stored(entry, key, _mode, _removed), do: stored(entry, key)
 
   defp stored(entry, {field, key, leaf}) do
     case Map.get(entry, field) do

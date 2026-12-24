@@ -4706,7 +4706,8 @@ defmodule BrandoAdmin.Components.Form do
     with true <- Brando.config(:collaborative_text),
          pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
       mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, save.text_versions, keys}
-      EditSession.text(pid, {:saved, entry, mode})
+      removed = Map.new(row_edits(socket), fn {field, edits} -> {field, edits.removed} end)
+      EditSession.text(pid, {:saved, entry, mode, removed})
     end
 
     Phoenix.PubSub.broadcast(
@@ -4765,7 +4766,15 @@ defmodule BrandoAdmin.Components.Form do
   # none (`nil`).
   defp merge_keys(nil, keys), do: keys
   defp merge_keys(keys, nil), do: keys
-  defp merge_keys(keys, more), do: Map.merge(keys, more, fn _field, a, b -> Map.merge(a, b) end)
+
+  defp merge_keys(keys, more) do
+    Map.merge(keys, more, fn
+      _field, a, b when is_map(b) -> Map.merge(a, b)
+      # A held list already has just this field's keys. A repeated
+      # notice gives the row's id again.
+      _row, _, id -> id
+    end)
+  end
 
   # `keep` narrows the unsaved fields the form keeps (`discard_entry_edits/1`,
   # and the embedded lists the form only received, `received_lists/1`);
