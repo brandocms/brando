@@ -196,6 +196,61 @@ defmodule Brando.Content.DefinitionsReleaseReviewTest do
   end
 
   describe "an apply as a batch" do
+    test "translation-only edits appear in review, bump the version and re-render both pages", c do
+      alias Brando.Content.Definitions.Release.Review
+
+      path = Path.join(c.path, "content/text.exs")
+
+      translations = """
+      translations do
+        text "heading", en: "First", no: "Først"
+      end
+
+      template_file
+      """
+
+      source = String.replace(File.read!(path), "template_file", String.trim(translations))
+      File.write!(path, source)
+      release!(c, "<p>{{ t.heading }}</p>")
+
+      manual(fn ->
+        assert {:ok, _} = Release.apply(:all, opts(c, user: c.user.id, wait: false))
+        assert %{failure: 0} = Oban.drain_queue(queue: :default)
+        before = text(c)
+        assert Repo.get!(Page, c.identity.id).rendered_blocks =~ "<p>First</p>"
+
+        File.write!(path, String.replace(source, "First", "Second"))
+        report = report!(c)
+        assert [%{action: :update, fields: ["translations"], class: :render, entry_count: 2}] = report.items
+        [definition] = report.plan.bundle["modules"]
+        here = Map.put(definition, "translations", before.translations)
+        assert Review.definition_text(definition) =~ ~s(t.heading [en]: "Second")
+        assert [%{key: "t.heading [en]", before: "First", after: "Second"}] = Review.structure(here, definition).metadata
+        assert Proposed.build(report).changed[before.id].translations == definition["translations"]
+
+        assert {:ok, _} = Release.apply(:all, opts(c, user: c.user.id, wait: false))
+        assert text(c).version == before.version + 1
+        assert %{failure: 0} = Oban.drain_queue(queue: :default)
+        for page <- [c.identity, c.naming], do: assert(Repo.get!(Page, page.id).rendered_blocks =~ "<p>Second</p>")
+      end)
+    end
+
+    test "reverting a dictionary-only apply clears it when the previous snapshot predates translations", c do
+      path = Path.join(c.path, "content/text.exs")
+      section = ~s(translations do\n text "email", en: "Email", no: "E-post"\nend\ntemplate_file)
+      File.write!(path, String.replace(File.read!(path), "template_file", section))
+
+      manual(fn ->
+        assert {:ok, %{batch_id: id}} = Release.apply(:all, opts(c, user: c.user.id, wait: false))
+        assert text(c).translations["email"]["en"] == "Email"
+        apply = Repo.get_by!(DefinitionApply, batch_id: id, uid: c.text_module.uid)
+        apply |> Changeset.change(previous: Map.delete(apply.previous, "translations")) |> Repo.update!()
+
+        assert {:ok, %{reverted: [%{class: :render}]}} = Batches.revert(Batches.get(id), c.user)
+        assert text(c).translations == %{}
+      end)
+    end
+
     test "records the batch with its release, renders and Activity, and confirms the one before", c do
       release!(c, "<p class=\"v2\">{{ heading }}</p>{% ref refs.body %}")
 

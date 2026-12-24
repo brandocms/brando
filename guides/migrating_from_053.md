@@ -564,6 +564,9 @@ sender first, before the first compile.
   applications before starting the new workers, including sites without a
   CDN. This stores rejected renders and one previous set of HTML per changed
   entry for [Render recovery](block_editor.md#render-recovery) in Utilities.
+- **Module translations.** Apply `brando_258_add_module_translations` in all
+  applications before starting the new release. Existing modules start with
+  an empty dictionary and can keep their variables named `t`.
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`

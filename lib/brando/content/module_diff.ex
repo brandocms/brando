@@ -17,7 +17,7 @@ defmodule Brando.Content.ModuleDiff do
     * `:none` — nothing meaningful changed.
     * `:metadata` — name, namespace, help text, svg, colour, Write with AI,
       media drop, sequence. Blocks keep their data untouched.
-    * `:render` — the template code or class changed but the ref/var contract did
+    * `:render` — the template code, translations or class changed but the ref/var contract did
       not. Blocks re-render; their data is untouched.
     * `:compatible` — refs or vars were added. Existing block data survives and
       the new ones are instantiated from the module.
@@ -57,9 +57,8 @@ defmodule Brando.Content.ModuleDiff do
 
   @metadata_fields ~w(name namespace help_text svg color write_with_ai media_drop_child media_drop_ref sequence)a
 
-  # `class` sits with `code` rather than with the metadata: both feed the rendered
-  # markup and neither touches a block's stored instance data.
-  @render_fields ~w(code markdown_code class)a
+  # These fields feed the rendered markup and leave a block's instance data alone.
+  @render_fields ~w(code markdown_code translations class)a
 
   # Fields that change what a block's stored instance data *means*, rather than
   # how it looks. `multi` decides whether a block owns child entries,

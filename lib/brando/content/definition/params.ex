@@ -49,6 +49,8 @@ defmodule Brando.Content.Definition.Params do
         attrs =
           definition
           |> Map.take(Enum.map(Model.module_fields(), &to_string/1))
+          # An apply snapshot from before brando_258 restores no translations.
+          |> Map.put_new("translations", %{})
           |> Map.merge(%{"vars" => vars, "refs" => refs})
 
         table_id = if uid = definition["table_template"], do: Map.get(tables, uid), else: nil

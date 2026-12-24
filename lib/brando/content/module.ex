@@ -56,7 +56,7 @@ defmodule Brando.Content.Module do
   persist_identifier false
 
   @derived_fields ~w(
-    id uid type name sequence namespace help_text multi color write_with_ai class code markdown_code refs vars svg deleted_at
+    id uid type name sequence namespace help_text multi color write_with_ai class code markdown_code translations refs vars svg deleted_at
     media_drop_child media_drop_ref
     version version_note source_module_id source_version acknowledged_version library_origin
     override_id
@@ -83,6 +83,7 @@ defmodule Brando.Content.Module do
     attribute :help_text, :i18n_string, required: true
     attribute :class, :string, required: true
     attribute :code, :text, required: true
+    attribute :translations, :map, default: %{}
     attribute :svg, :text
     # A Liquid template for the module's Markdown, see `Brando.Villain.Markdown`.
     attribute :markdown_code, :text
@@ -424,33 +425,49 @@ defmodule Brando.Content.Module do
   """
   def reserved_heex_assigns, do: @reserved_heex_assigns
 
-  @doc """
-  Validates that var keys in the changeset don't collide with reserved HEEx assigns.
-
-  Only applies when the module type is `:heex`.
-  """
+  @doc "Checks reserved HEEx assigns and the dictionary of a translated Liquid module."
   def validate_var_keys(changeset) do
     type = Changeset.get_field(changeset, :type)
+    translations = Changeset.get_field(changeset, :translations)
 
-    if type == :heex do
-      vars = Changeset.get_field(changeset, :vars) || []
+    cond do
+      type == :heex and translations not in [nil, %{}] ->
+        Changeset.add_error(changeset, :type, gettext("Translations need Liquid."))
 
-      collisions =
-        vars
-        |> Enum.map(& &1.key)
-        |> Enum.filter(&(&1 in @reserved_heex_assigns))
+      type == :heex ->
+        validate_heex_keys(changeset)
 
-      if collisions == [] do
+      translations not in [nil, %{}] and
+          (Changeset.changed?(changeset, :translations) or Changeset.changed?(changeset, :vars)) ->
+        if Enum.any?(module_vars(changeset), &(&1.key == "t")),
+          do:
+            Changeset.add_error(changeset, :vars, gettext("A module with translations cannot have a variable named t.")),
+          else: changeset
+
+      true ->
         changeset
-      else
-        Changeset.add_error(
-          changeset,
-          :vars,
-          "var keys conflict with reserved HEEx assigns: #{Enum.join(collisions, ", ")}"
-        )
-      end
-    else
+    end
+  end
+
+  # Adding translations must check the stored vars even when the caller
+  # loaded only the module.
+  defp module_vars(%{data: %{id: id, vars: %Ecto.Association.NotLoaded{}} = module}) when not is_nil(id),
+    do: Brando.Repo.preload(module, :vars).vars
+
+  defp module_vars(changeset), do: Changeset.get_field(changeset, :vars) || []
+
+  defp validate_heex_keys(changeset) do
+    vars = Changeset.get_field(changeset, :vars) || []
+    collisions = vars |> Enum.map(& &1.key) |> Enum.filter(&(&1 in @reserved_heex_assigns))
+
+    if collisions == [] do
       changeset
+    else
+      Changeset.add_error(
+        changeset,
+        :vars,
+        "var keys conflict with reserved HEEx assigns: #{Enum.join(collisions, ", ")}"
+      )
     end
   end
 end

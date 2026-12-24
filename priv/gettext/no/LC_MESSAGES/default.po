@@ -1943,6 +1943,11 @@ msgstr "En media-, bilde- eller videoreferanse i undermodulen."
 msgid "A module that blocks use was not deleted. Delete on its row lists the entries using it."
 msgstr "En modul som blokker bruker, ble ikke slettet. Slett i raden dens viser oppføringene som bruker den."
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "A module with translations cannot have a variable named t."
+msgstr "En modul med oversettelser kan ikke ha en variabel som heter t."
+
 #: lib/brando_admin/live/users/user_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "A new password was set for %{email}. They choose their own the next time they log in."
@@ -11398,6 +11403,11 @@ msgstr "Ugyldig antall arkiver å beholde."
 #, elixir-autogen, elixir-format
 msgid "Invalid email or password"
 msgstr "Feil e-post eller passord"
+
+#: lib/brando/villain/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid interpolation argument %{name} for t.%{key} [%{language}]"
+msgstr "Kan ikke vise verdien av %{name} i t.%{key} [%{language}]"
 
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
@@ -24844,6 +24854,11 @@ msgstr "Oversettelser"
 #, elixir-autogen, elixir-format
 msgid "Translations can't be created: this content type can't be copied."
 msgstr "Oversettelser kan ikke opprettes: denne innholdstypen kan ikke kopieres."
+
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Translations need Liquid."
+msgstr "Oversettelser krever Liquid."
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format

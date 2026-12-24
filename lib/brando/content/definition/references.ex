@@ -182,6 +182,12 @@ defmodule Brando.Content.Definition.References do
   before palettes had uids name it by id, and compare equal unchanged. Only
   one with no active palette here, none yet or in the trash, keeps its uid.
   """
+  # Translation keys are author-chosen, including "assets" and "object_id".
+  # Neither the keys nor their values name records.
+  def canonical(%{"kind" => "module", "translations" => texts} = definition, bindings) do
+    definition |> Map.delete("translations") |> canonical(bindings) |> Map.put("translations", texts)
+  end
+
   def canonical(value, bindings), do: canonicalize(value, palettes_by_id(value, bindings))
 
   defp palettes_by_id(value, bindings) do
@@ -276,6 +282,9 @@ defmodule Brando.Content.Definition.References do
     do: collect!(bundle["modules"] || [], %{}) |> then(&collect!(bundle["table_templates"] || [], &1))
 
   defp collect!(value, bindings) when is_list(value), do: Enum.reduce(value, bindings, &collect!/2)
+
+  defp collect!(%{"kind" => "module", "translations" => _} = definition, bindings),
+    do: collect!(Map.delete(definition, "translations"), bindings)
 
   defp collect!(%{"type" => "markdown_source", "data" => data}, bindings) do
     Enum.reduce(@markdown_fields, bindings, fn {field, kind}, bindings -> declare!(data[field], kind, bindings) end)

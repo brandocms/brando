@@ -205,7 +205,15 @@ defmodule Brando.Content.Definitions.Release.Review do
           do: "color #{color["key"]} #{color["hex_value"]}#{described(color["name"])}#{described(color["instructions"])}"
 
     code = if definition["code"], do: ["", "template:" | String.split(definition["code"], ~r/\r\n|\n|\r/)], else: []
-    Enum.join(fields ++ refs ++ vars ++ colors ++ code, "\n")
+    translations = Enum.map(translations(definition), fn {name, text} -> "#{name}: #{inspect(text)}" end)
+    Enum.join(fields ++ refs ++ vars ++ colors ++ translations ++ code, "\n")
+  end
+
+  # A change in any language must be visible, regardless of the reviewer's locale.
+  defp translations(definition) do
+    for {key, languages} <- Enum.sort(definition["translations"] || %{}),
+        {language, text} <- Enum.sort(languages),
+        do: {"t.#{key} [#{language}]", text}
   end
 
   defp bound_assets(field), do: Map.reject(field["assets"] || %{}, fn {_kind, token} -> is_nil(token) end)
@@ -247,7 +255,13 @@ defmodule Brando.Content.Definitions.Release.Review do
   defp entries(definition, key), do: definition[key] || []
 
   defp metadata(here, release) do
-    for field <- @metadata, Map.get(here, field) != Map.get(release, field) do
+    before = Map.new(translations(here))
+    after_values = Map.new(translations(release))
+    keys = Map.keys(Map.merge(before, after_values)) |> Enum.sort()
+    here = Map.merge(here, before)
+    release = Map.merge(release, after_values)
+
+    for field <- @metadata ++ keys, Map.get(here, field) != Map.get(release, field) do
       %{key: field, change: :changed, before: Map.get(here, field), after: Map.get(release, field)}
     end
   end

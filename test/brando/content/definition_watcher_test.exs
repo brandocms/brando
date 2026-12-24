@@ -40,6 +40,26 @@ defmodule Brando.Content.DefinitionWatcherTest do
     assert hero().class == "third-class"
   end
 
+  test "saving only the dictionary applies one render revision and advances the lock", c do
+    source = """
+    translations do
+      text "email", en: "Email", no: "E-post"
+    end
+    template :liquid, "{{ t.email }}"
+    """
+
+    update = String.replace(c.source, ~r/template :heex,.*/, source)
+    write!(c, update)
+    assert {:ok, [%{action: :create}]} = Watcher.sync(c.path, c.user.id)
+    before = hero()
+    assert before.translations["email"]["no"] == "E-post"
+    write!(c, String.replace(update, "E-post", "Din e-post"))
+    assert {:ok, [%{action: :update, fields: ["translations"], class: :render}]} = Watcher.sync(c.path, c.user.id)
+    assert hero().translations["email"]["no"] == "Din e-post"
+    assert hero().version == before.version + 1
+    assert {:ok, :unchanged} = Watcher.sync(c.path, c.user.id)
+  end
+
   # brandocms/brando#3541
   test "an invalid file is reported with the file, var, expected type and what it got", c do
     write!(c, String.replace(c.source, "width :half", "width :huge"))

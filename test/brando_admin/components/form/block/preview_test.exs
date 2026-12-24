@@ -40,6 +40,25 @@ defmodule BrandoAdmin.Components.Form.Block.PreviewTest do
     assert replaced.assigns.form == :unchanged
   end
 
+  test "a translated module subscribes to the static fields it reads" do
+    socket =
+      Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, %{
+        id: "header",
+        form_id: "page",
+        block_initialized: false,
+        module_type: :liquid,
+        module_translations: %{"label" => %{"en" => "%{name}"}},
+        module_code: "{{ t.label | interpolate: name: entry['title'] }} {{ entry.uri }}"
+      })
+
+    Block.maybe_register_block_wanting_entry(socket)
+
+    assert_receive {:phoenix, :send_update,
+                    {{BrandoAdmin.Components.Form, "page"}, %{event: "register_block_wanting_entry", fields: fields}}}
+
+    assert Enum.sort(fields) == ~w(language title uri)
+  end
+
   for belongs_to <- [:root, :container, :slot] do
     test "reactivation includes owned children (#{belongs_to})" do
       belongs_to = unquote(belongs_to)

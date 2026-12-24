@@ -61,6 +61,8 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   end
 
   def render(%{type: :module, multi: true} = assigns) do
+    assigns = assign_derived(assigns, [:block_list], list_count: length(assigns.block_list))
+
     ~H"""
     <div data-module-multi="true">
       <.module
@@ -128,6 +130,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               id={"#{@id}-child-#{child_block_form[:uid].value}"}
               dom_id={"child-#{child_block_form[:uid].value}"}
               list_index={list_index}
+              list_count={@list_count}
               multi={child_block_form[:multi].value}
               block_module={@block_module}
               block_field={@block_field}
@@ -143,6 +146,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               form={child_block_form}
               form_id={@form_id}
               entry={@entry}
+              parent_entry={@translation_seed}
               current_user_id={@current_user_id}
               current_user_superuser={@current_user_superuser}
               belongs_to={:multi}

@@ -974,6 +974,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_locked_server_assets(Map.keys(changeset.changes))
     |> rebuild_preview_relations()
     |> assign_entry_for_blocks()
+    |> reset_block_entries()
     |> clear_blocks_root_changesets()
     |> force_svelte_remounts(:all)
     |> Drafts.dirty()
@@ -10212,6 +10213,17 @@ defmodule BrandoAdmin.Components.Form do
   # A schema without blocks has no block fields to give it to (a working
   # copy of one of its revisions loaded).
   def assign_entry_for_blocks(socket), do: socket
+
+  # Loading a revision can restore the exact snapshot already held by Form.
+  # Blocks may have received field edits since then, so the unchanged assign
+  # alone cannot reset their previews.
+  defp reset_block_entries(socket) do
+    Enum.each(socket.assigns.blocks_wanting_entry, fn {{mod, id}, _fields} ->
+      send_update(mod, id: id, event: "replace_entry", entry: socket.assigns.entry_for_blocks)
+    end)
+
+    socket
+  end
 
   @doc """
   Assigns a stripped down entry to be used in block fields
