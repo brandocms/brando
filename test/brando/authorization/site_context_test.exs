@@ -196,8 +196,8 @@ defmodule Brando.Authorization.SiteContextTest do
       end)
     end
 
-    test "ordering a named CTE keeps the identifier and its source policy in the authorized environment", c do
-      import Ecto.Query, only: [from: 2, with_cte: 3]
+    test "direct and chained CTEs keep the identifier and its source policy in the authorized environment", c do
+      import Ecto.Query, only: [from: 1, from: 2, with_cte: 3]
 
       join_group!(Scope.site(c.owner, c.alpha), c.user, ~w(brando.admin.access authorization.policy_pages.read))
       page = from(p in Page, where: p.id == ^c.page.id)
@@ -208,11 +208,25 @@ defmodule Brando.Authorization.SiteContextTest do
         Repo.update_all(identifier, [set: [schema: PolicyPage]], prefix: scope.prefix)
       end
 
-      order = fn query ->
+      direct = fn query ->
         distinct = from(i in query, prefix: ^c.staging.prefix, distinct: i.entry_id)
         from(i in {"ranked", Identifier}, order_by: i.title) |> with_cte("ranked", as: ^distinct)
       end
 
+      chained = fn query ->
+        distinct = from(i in query, prefix: ^c.staging.prefix, distinct: i.entry_id)
+        ranked = from(i in {"base", Identifier})
+
+        from(i in {"ranked", Identifier}, order_by: i.title)
+        |> with_cte("base", as: ^distinct)
+        |> with_cte("ranked", as: ^ranked)
+      end
+
+      assert_scoped_order(c, direct)
+      assert_scoped_order(c, chained)
+    end
+
+    defp assert_scoped_order(c, order) do
       opts = %{order: order}
 
       with_context(c.live, c.staging.prefix, fn ->
@@ -226,6 +240,27 @@ defmodule Brando.Authorization.SiteContextTest do
         assert {:ok, []} = Content.list_identifiers(PolicyPage, opts)
         assert {:ok, []} = Content.list_identifiers([PolicyPage], opts)
         assert {:ok, []} = Content.list_identifiers(opts)
+      end)
+    end
+
+    test "a subquery follows enclosing identifier CTEs and leaves a joined CTE's prefix alone", c do
+      import Ecto.Query, only: [from: 1, from: 2, subquery: 1, with_cte: 3]
+
+      staged = from(i in Identifier, prefix: ^c.staging.prefix)
+      ranked = from(i in "base", select: map(i, ^Identifier.__schema__(:fields)), order_by: i.title)
+      sorted = from(i in {"ranked", Identifier}) |> with_cte("ranked", as: ^ranked)
+
+      query =
+        from(i in subquery(sorted),
+          join: s in {"staged", Identifier},
+          on: s.id == i.id,
+          where: s.title == "Alpha staging"
+        )
+        |> with_cte("base", as: ^staged)
+        |> with_cte("staged", as: ^staged)
+
+      with_context(c.live, c.staging.prefix, fn ->
+        assert [%{title: "Alpha live"}] = query |> Boundary.identifiers([Page]) |> Repo.all()
       end)
     end
 

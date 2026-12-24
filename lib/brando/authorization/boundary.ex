@@ -497,26 +497,47 @@ defmodule Brando.Authorization.Boundary do
   # A sort can wrap a distinct query in a subquery or a named CTE. Follow
   # only the identifier's `from`, leaving other CTEs and source policies alone.
   defp identifier_prefix(query, prefix) do
+    {query, _source} = prefix_identifier_source(query, prefix)
+    query
+  end
+
+  defp prefix_identifier_source(query, prefix) do
     query = Ecto.Query.put_query_prefix(query, prefix)
     query = put_in(query.from.prefix, nil)
 
-    case {query.from.source, query.with_ctes} do
-      {%Ecto.SubQuery{}, _} ->
-        update_in(query.from.source.query, &identifier_prefix(&1, prefix))
+    case query.from.source do
+      %Ecto.SubQuery{query: inner} ->
+        {inner, source} = prefix_identifier_source(inner, prefix)
+        prefix_identifier_ctes(put_in(query.from.source.query, inner), source, prefix)
 
-      {{name, Brando.Content.Identifier}, %{queries: queries}} ->
-        scoped =
-          Enum.map(queries, fn
-            {^name, opts, %Ecto.Query{} = cte} -> {name, opts, identifier_prefix(cte, prefix)}
-            other -> other
-          end)
-
-        put_in(query.with_ctes.queries, scoped)
+      # Ecto resolves a CTE by name even when the source has no schema.
+      {name, _schema} when is_binary(name) ->
+        prefix_identifier_ctes(query, name, prefix)
 
       _ ->
-        query
+        {query, nil}
     end
   end
+
+  # A CTE can read an earlier sibling or an enclosing query's CTE. Walk
+  # definitions backwards once, returning any unresolved name to the caller.
+  defp prefix_identifier_ctes(%{with_ctes: %{queries: queries}} = query, source, prefix) do
+    {queries, source} =
+      queries
+      |> Enum.reverse()
+      |> Enum.reduce({[], source}, fn
+        {name, opts, %Ecto.Query{} = cte}, {acc, name} ->
+          {cte, next} = prefix_identifier_source(cte, prefix)
+          {[{name, opts, cte} | acc], next}
+
+        other, {acc, next} ->
+          {[other | acc], next}
+      end)
+
+    {put_in(query.with_ctes.queries, queries), source}
+  end
+
+  defp prefix_identifier_ctes(query, source, _prefix), do: {query, source}
 
   defp readable_identifiers(snapshot, schemas) do
     import Ecto.Query, only: [dynamic: 2, from: 2, subquery: 1]
