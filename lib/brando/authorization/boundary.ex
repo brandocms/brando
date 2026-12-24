@@ -453,14 +453,16 @@ defmodule Brando.Authorization.Boundary do
   @doc "Whether the authorized environment has an index with no documents at all."
   def search_index_empty?, do: identifier_presence(Brando.Search.Document) == :absent
 
-  # These checks must see existence only, before source read policies.
-  # Without a valid environment neither presence nor absence is known.
+  # Backend access lets an editor check existence without reading the source.
+  # Without access to the environment neither presence nor absence is known.
   defp identifier_presence(query) do
     import Ecto.Query, only: [from: 2]
 
-    case identifier_environment(query) do
-      :unavailable -> :unavailable
-      {query, _} -> if Repo.one(from(i in query, select: true, limit: 1)), do: :present, else: :absent
+    with {query, snapshot} <- identifier_environment(query),
+         true <- is_nil(snapshot) or Engine.can?(snapshot, :access, :backend) do
+      if Repo.one(from(i in query, select: true, limit: 1)), do: :present, else: :absent
+    else
+      _ -> :unavailable
     end
   end
 
@@ -492,15 +494,27 @@ defmodule Brando.Authorization.Boundary do
     end
   end
 
-  # A sort can wrap a distinct query. Follow only the identifier's `from`
-  # through those layers, leaving the source policies' own prefixes intact.
+  # A sort can wrap a distinct query in a subquery or a named CTE. Follow
+  # only the identifier's `from`, leaving other CTEs and source policies alone.
   defp identifier_prefix(query, prefix) do
     query = Ecto.Query.put_query_prefix(query, prefix)
     query = put_in(query.from.prefix, nil)
 
-    case query.from.source do
-      %Ecto.SubQuery{} -> update_in(query.from.source.query, &identifier_prefix(&1, prefix))
-      _ -> query
+    case {query.from.source, query.with_ctes} do
+      {%Ecto.SubQuery{}, _} ->
+        update_in(query.from.source.query, &identifier_prefix(&1, prefix))
+
+      {{name, Brando.Content.Identifier}, %{queries: queries}} ->
+        scoped =
+          Enum.map(queries, fn
+            {^name, opts, %Ecto.Query{} = cte} -> {name, opts, identifier_prefix(cte, prefix)}
+            other -> other
+          end)
+
+        put_in(query.with_ctes.queries, scoped)
+
+      _ ->
+        query
     end
   end
 

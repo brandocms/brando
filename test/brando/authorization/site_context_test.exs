@@ -196,6 +196,51 @@ defmodule Brando.Authorization.SiteContextTest do
       end)
     end
 
+    test "ordering a named CTE keeps the identifier and its source policy in the authorized environment", c do
+      import Ecto.Query, only: [from: 2, with_cte: 3]
+
+      join_group!(Scope.site(c.owner, c.alpha), c.user, ~w(brando.admin.access authorization.policy_pages.read))
+      page = from(p in Page, where: p.id == ^c.page.id)
+      identifier = from(i in Identifier, where: i.id == ^c.identifier_id)
+
+      for {scope, creator} <- [{c.live, c.user}, {c.staging, c.owner}] do
+        Repo.update_all(page, [set: [creator_id: creator.id]], prefix: scope.prefix)
+        Repo.update_all(identifier, [set: [schema: PolicyPage]], prefix: scope.prefix)
+      end
+
+      order = fn query ->
+        distinct = from(i in query, prefix: ^c.staging.prefix, distinct: i.entry_id)
+        from(i in {"ranked", Identifier}, order_by: i.title) |> with_cte("ranked", as: ^distinct)
+      end
+
+      opts = %{order: order}
+
+      with_context(c.live, c.staging.prefix, fn ->
+        assert {:ok, [%{title: "Alpha live"} = live]} = Content.list_identifiers(PolicyPage, opts)
+        assert live.__meta__.prefix == c.live.prefix
+        assert {:ok, [^live]} = Content.list_identifiers([PolicyPage], opts)
+        assert {:ok, [^live]} = Content.list_identifiers(opts)
+      end)
+
+      with_context(c.staging, c.live.prefix, fn ->
+        assert {:ok, []} = Content.list_identifiers(PolicyPage, opts)
+        assert {:ok, []} = Content.list_identifiers([PolicyPage], opts)
+        assert {:ok, []} = Content.list_identifiers(opts)
+      end)
+    end
+
+    test "identifier presence and an empty search index require backend access to the selected site", c do
+      with_context(c.live, c.beta_scope.prefix, fn ->
+        assert Boundary.identifier_exists?(c.identifier_id)
+        assert Boundary.search_index_empty?()
+      end)
+
+      with_context(c.beta_scope, c.live.prefix, fn ->
+        refute Boundary.identifier_exists?(c.identifier_id)
+        refute Boundary.search_index_empty?()
+      end)
+    end
+
     defp open_link(id) do
       {:ok, socket} = TipTapLinkDialog.mount(%Phoenix.LiveView.Socket{})
       open = %{event: :open, current_identifier_id: id, current_href: "/saved"}
@@ -300,11 +345,15 @@ defmodule Brando.Authorization.SiteContextTest do
 
     test "unscoped and legacy reads still use the ambient tenant", c do
       Tenant.with_prefix(c.beta_scope.prefix, fn ->
+        assert Boundary.identifier_exists?(c.identifier_id)
+        assert Boundary.search_index_empty?()
         assert {:ok, [%{title: "Beta live"} = beta]} = Content.list_identifiers(Page, %{})
         assert beta.__meta__.prefix == c.beta_scope.prefix
         put_test_env(:authorization_mode, :legacy)
 
         Boundary.with_scope(c.live, fn ->
+          assert Boundary.identifier_exists?(c.identifier_id)
+          assert Boundary.search_index_empty?()
           assert {:ok, [^beta]} = Content.list_identifiers([Page], %{})
           assert {:ok, ^beta} = Content.get_identifier(c.identifier_id)
         end)

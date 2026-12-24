@@ -115,6 +115,8 @@ defmodule Brando.Authorization.OperationsTest do
     end)
 
     Boundary.with_scope(Scope.standalone(c.user), fn ->
+      refute Boundary.identifier_exists?(page.id)
+      refute Boundary.search_index_empty?()
       assert {:ok, []} = Content.list_identifiers(Page, %{})
       assert {:ok, []} = Content.list_identifiers(%{})
     end)
@@ -122,6 +124,8 @@ defmodule Brando.Authorization.OperationsTest do
     group = grant(c, ~w(brando.admin.access brando.pages.read brando.profile.read))
 
     Boundary.with_scope(Scope.standalone(c.user), fn ->
+      assert Boundary.identifier_exists?(profile.id)
+      assert Boundary.search_index_empty?()
       assert {:ok, [^page]} = Content.list_identifiers(Page, %{})
       assert {:ok, [^page]} = Content.list_identifiers([Brando.Users.User, Page], %{})
       assert {:ok, [^page]} = Content.list_identifiers([profile.id, page.id])
