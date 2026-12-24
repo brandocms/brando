@@ -3860,11 +3860,10 @@ defmodule BrandoAdmin.Components.Form do
     {changeset, socket, []}
   end
 
-  # A relation the recovered form holds otherwise than the entry is the
-  # tab's own, as it was before the reconnect: relations don't ship. If its
-  # rows were saved otherwise since the form was built (its recovered base,
-  # `_relation_bases`, is not the entry's), the form keeps the recovered
-  # rows and asks which to keep (`relation_conflicts`), and keeps asking
+  # Relations don't ship. When the entry's rows changed since the form was
+  # built (`_relation_bases`), a browser still showing that base takes the
+  # saved rows. If both changed, the form keeps the recovered rows and
+  # asks which to keep (`relation_conflicts`), and keeps asking
   # after another reconnect (`conflict_bases`). A page rendered without
   # bases asks nothing.
   defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params}) do
@@ -3885,6 +3884,17 @@ defmodule BrandoAdmin.Components.Form do
           into: %{},
           do: {field, base}
 
+    unchanged =
+      for {field, base} <- conflict_bases,
+          field not in offline,
+          not Keyword.has_key?(changeset.errors, field),
+          not RelationRows.invalid?(changeset, field),
+          RelationRows.base(changeset, field) == base,
+          do: field
+
+    changeset = Enum.reduce(unchanged, changeset, &keep_field(&2, previous, &1))
+    recovered = recovered -- unchanged
+    conflict_bases = Map.drop(conflict_bases, unchanged)
     conflicts = Enum.filter(recovered, &Map.has_key?(conflict_bases, &1))
 
     socket =

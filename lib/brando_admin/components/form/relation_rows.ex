@@ -78,7 +78,7 @@ defmodule BrandoAdmin.Components.Form.RelationRows do
 
   defp row_content(%{related_key: owner_key}, %row_schema{} = row, order) do
     skip = [owner_key, :inserted_at, :updated_at | row_schema.__schema__(:primary_key)]
-    values = Map.take(row, row_schema.__schema__(:fields) -- skip)
+    values = row |> Map.take(row_schema.__schema__(:fields) -- skip) |> row_values(row_schema)
 
     for name <- fields(row_schema, []),
         Ecto.assoc_loaded?(Map.get(row, name)),
@@ -86,14 +86,30 @@ defmodule BrandoAdmin.Components.Form.RelationRows do
         do: {name, content(row_schema.__schema__(:association, name), Map.get(row, name), order)}
   end
 
+  # A variable comes back with authorship stamps and every language,
+  # including blank translations and LiveView's empty _unused_ markers.
+  # None of those changes the variable the editor saw.
+  defp row_values(values, Brando.Content.Var) do
+    values
+    |> Map.drop([:creator_id, :updated_by_id, :edited_at])
+    |> Map.update!(:label, &translations/1)
+    |> Map.update!(:instructions, &translations/1)
+  end
+
+  defp row_values(values, _schema), do: values
+
+  defp translations(value) when is_map(value), do: Map.reject(value, fn {_key, text} -> text in [nil, ""] end)
+  defp translations(nil), do: %{}
+  defp translations(value), do: value
+
   defp marked_as_deleted?(row), do: Map.get(row, :marked_as_deleted) == true
 
   @doc """
-  A digest of a relation's rows (`rows/2`) in `entry`, the base a form was
-  built on, for recovery to tell whether the rows were saved otherwise
-  since (`Form.settle_edit/4`). The order the rows were read in is not
-  part of it, in the rows' own relations neither (a `sequence` field
-  is). `nil` when the entry didn't load the relation.
+  A digest of a relation's rows (`rows/2`) in an entry or recovered changeset.
+  Recovery compares both with the base the form was built on to tell which
+  editor changed the rows (`Form.settle_edit/4`). The order the rows were
+  read in is not part of it, in the rows' own relations neither (a
+  `sequence` field is). `nil` when the entry didn't load the relation.
   """
   def base(%_{} = entry, field) do
     case rows(Changeset.change(entry), field, &Enum.sort/1) do

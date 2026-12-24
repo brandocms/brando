@@ -23,6 +23,50 @@ defmodule BrandoAdmin.PageVarsTest do
     assert_redirect(view, 5_000)
   end
 
+  describe "reconnecting after another editor saved a rich-text variable" do
+    setup %{conn: conn, page: page, path: path} do
+      var =
+        Repo.insert!(%Var{
+          page_id: page.id,
+          type: :rich_text,
+          key: "intro",
+          label: %{"en" => "Introduction"},
+          value: "<p>Before</p>",
+          sequence: 0
+        })
+
+      {view, html} = live_form(conn, path)
+      captured = recovery_params(html, "#page_form_form")
+      kill_live(view)
+
+      var |> Ecto.Changeset.change(value: "<p>Saved</p>") |> Repo.update!()
+      {view, _html} = live_form(conn, path)
+      %{view: view, captured: captured}
+    end
+
+    defp recover(view, params) do
+      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("recover_form", params)
+      view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "0", "value"])
+    end
+
+    test "the old form alone takes the saved text without a conflict", %{view: view, captured: captured} do
+      assert recover(view, captured) == "<p>Saved</p>"
+      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    end
+
+    test "a field edited offline stays local even if it matches the old text", %{view: view, captured: captured} do
+      edited = Map.put(captured, "__offline_edits", "page[vars][0][value]")
+      assert recover(view, edited) == "<p>Before</p>"
+      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    end
+
+    test "a local edit stays in the form for the editor to settle", %{view: view, captured: captured} do
+      edited = put_in(captured, ["page", "vars", "0", "value"], "<p>Mine</p>")
+      assert recover(view, edited) == "<p>Mine</p>"
+      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    end
+  end
+
   # A page variable has no block to take its value: the variable sets its
   # input in the browser (`b:validate`), which sends the form. Before, a
   # reset only changed what the variable showed, and the save kept the image.
