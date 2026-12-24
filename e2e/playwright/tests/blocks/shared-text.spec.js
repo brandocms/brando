@@ -147,6 +147,12 @@ test.describe('Shared text', () => {
     await other.keyboard.press('ArrowLeft')
     for (let i = 0; i < 6; i++) await other.keyboard.press('Shift+ArrowLeft')
     expect(await other.evaluate(() => getSelection().toString())).toBe('sunset')
+    // The browser updates the selection before ProseMirror receives
+    // selectionchange. Bold acts on the range in the editor state.
+    await expect.poll(() => editor(other).evaluate(el => {
+      const { doc, selection } = el.editor.state
+      return doc.textBetween(selection.from, selection.to)
+    })).toBe('sunset')
     await other.keyboard.press('ControlOrMeta+b')
     await expect(editor(page).locator('strong')).toContainText('sunset')
     await other.keyboard.press('ControlOrMeta+Home')
