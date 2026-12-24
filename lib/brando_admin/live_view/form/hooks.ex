@@ -8,6 +8,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.AgentPresence
+  alias Brando.Authorization.Engine
   alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
   alias BrandoAdmin.LiveView.Form.Tabs
@@ -1279,12 +1280,16 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   end
 
   defp handle_agents({source, :changed}, socket) when source in [AgentPresence, Pending] do
-    singular = socket.assigns.schema.__naming__().singular
-    send_update(BrandoAdmin.Components.Form.Agents, id: "#{singular}_form-agents", refresh: source)
+    refresh_agents(socket.assigns.schema, source)
     {:halt, socket}
   end
 
   defp handle_agents(_, socket), do: {:cont, socket}
+
+  defp refresh_agents(schema, source) do
+    singular = schema.__naming__().singular
+    send_update(BrandoAdmin.Components.Form.Agents, id: "#{singular}_form-agents", refresh: source)
+  end
 
   # Field presence: the block and the field in it another editor is in, with
   # their name for the label ("Ingrid · Caption").
@@ -1531,6 +1536,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     schema = socket.assigns[:schema]
     # A save may change the entry's language
     socket = assign_language_entry(socket)
+
+    # Changing a field such as the owner can change read access without
+    # a grant change. The form keeps its edits if it can no longer reload.
+    if Engine.record_policy?(schema), do: refresh_agents(schema, :all)
 
     if schema && from != BrandoAdmin.Presence.tab() do
       send_update(BrandoAdmin.Components.Form,

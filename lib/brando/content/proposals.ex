@@ -161,9 +161,9 @@ defmodule Brando.Content.Proposals do
       module_versions: module_versions(operations)
     }
 
-    problems = operation_problems(proposal, actor)
+    {problems, sources} = check_operations(proposal, actor)
     problems = if problems == [], do: check_changesets(proposal, entries, user), else: problems
-    %{proposal | problems: problems, effects: effects(proposal)}
+    %{proposal | problems: problems, effects: effects(proposal), translation_sources: sources}
   end
 
   # What a translation's save takes from its source, counted once its entry
@@ -358,11 +358,13 @@ defmodule Brando.Content.Proposals do
 
   defp recheck(proposal, actor), do: Error.protect(fn -> operation_problems(proposal, actor) end)
 
+  defp operation_problems(proposal, actor), do: elem(check_operations(proposal, actor), 0)
+
   # `failed` holds the uids of blocks an earlier insert or copy could not
   # add, with that operation's index: an operation on one of them is told
   # so, not that the block is unknown.
-  defp operation_problems(proposal, actor) do
-    {problems, _acc} =
+  defp check_operations(proposal, actor) do
+    {problems, {trees, _failed}} =
       proposal.operations
       |> Enum.with_index()
       |> Enum.flat_map_reduce({%{}, %{}}, fn {op, index}, {trees, failed} ->
@@ -376,17 +378,17 @@ defmodule Brando.Content.Proposals do
         {Enum.map(problems, &Map.put(&1, :operation, index)), {trees, failed}}
       end)
 
-    problems
+    {problems, Map.get(trees, :translation_sources, [])}
   end
 
   defp check_operation(%Translate{} = op, proposal, actor, trees),
-    do: {translate_problems(op, proposal, actor), trees}
+    do: check_translate(op, proposal, actor, trees)
 
   # One per translation: it is one save, whatever else is answered beside it
   defp check_operation(%SyncTranslation{target: target} = op, proposal, actor, trees) do
     if Map.has_key?(trees, {:sync_translation, target}),
       do: {[sync_once()], trees},
-      else: {sync_problems(op, proposal, actor), Map.put(trees, {:sync_translation, target}, true)}
+      else: check_sync(op, proposal, actor, Map.put(trees, {:sync_translation, target}, true))
   end
 
   defp check_operation(op, proposal, actor, trees) do
@@ -790,6 +792,9 @@ defmodule Brando.Content.Proposals do
     end
   end
 
+  defp check(%CreateTranslation{source: source} = op, proposal, actor, trees),
+    do: checked_source(check(op, proposal, actor), source, trees)
+
   defp check(op, proposal, actor, trees), do: {check(op, proposal, actor), trees}
 
   # The destination half of a copy to another entry or field.
@@ -906,12 +911,19 @@ defmodule Brando.Content.Proposals do
 
   ## Translate
 
+  # Keep the source actually read with permission. Looking up the group
+  # again after preparation could name a different entry.
+  defp checked_source([], source, trees),
+    do: {[], Map.update(trees, :translation_sources, [source], &[source | &1])}
+
+  defp checked_source(problems, _source, trees), do: {problems, trees}
+
   # Checked against the translation's units as they are now: those of its
   # pending version, or, for `{:new, ref}`, those the translation the proposal
   # creates will have. Every problem names its unit.
-  defp translate_problems(%Translate{} = op, proposal, actor) do
+  defp check_translate(%Translate{} = op, proposal, actor, trees) do
     case translate_work(op, proposal, actor) do
-      {:ok, schema, scope, units} ->
+      {:ok, {schema, _id} = source, scope, units} ->
         answer = %{texts: op.texts, reviewed: op.reviewed}
         # Only a unit answered with text has a source and a format
         by_key = for %{answerable: true} = unit <- units, into: %{}, do: {unit.key, unit}
@@ -924,13 +936,16 @@ defmodule Brando.Content.Proposals do
 
         names = Map.new(units, &{&1.key, &1.label})
 
-        check ++
-          answered_before(op, proposal, names) ++
-          translated_texts(op.texts, by_key) ++
-          translated_fields(op, schema, actor, check, names) ++ translated_links(op.texts)
+        problems =
+          check ++
+            answered_before(op, proposal, names) ++
+            translated_texts(op.texts, by_key) ++
+            translated_fields(op, schema, actor, check, names) ++ translated_links(op.texts)
+
+        checked_source(problems, source, trees)
 
       {:error, problem} ->
-        [problem]
+        {[problem], trees}
     end
   end
 
@@ -939,7 +954,7 @@ defmodule Brando.Content.Proposals do
       %CreateTranslation{source: {schema, source_id}, language: language} ->
         with :ok <- readable_source(schema, source_id, actor),
              {:ok, %{units: units}} <- Work.new_translation_units(schema, source_id) do
-          {:ok, schema, %{type: to_string(schema), id: {:new, source_id}, language: language}, units}
+          {:ok, {schema, source_id}, %{type: to_string(schema), id: {:new, source_id}, language: language}, units}
         else
           {:error, %{code: _} = problem} -> {:error, problem}
           {:error, _} -> {:error, translation_unavailable()}
@@ -961,7 +976,7 @@ defmodule Brando.Content.Proposals do
     case Work.translation_units(schema, id) do
       {:ok, work} ->
         with :ok <- readable_source(schema, work.source_id, actor),
-             do: {:ok, schema, %{type: to_string(schema), id: id, language: work.language}, work.units}
+             do: {:ok, {schema, work.source_id}, %{type: to_string(schema), id: id, language: work.language}, work.units}
 
       {:error, reason} ->
         {:error, not_a_translation(reason)}
@@ -973,8 +988,8 @@ defmodule Brando.Content.Proposals do
   # Allowed where the translation's pending version has something to take
   # from its source, and checked again at approve and apply against what it
   # took when prepared: the reviewer approved those changes.
-  defp sync_problems(%SyncTranslation{target: {:new, _}}, _proposal, _actor),
-    do: [
+  defp check_sync(%SyncTranslation{target: {:new, _}}, _proposal, _actor, trees) do
+    problem =
       problem(
         :not_translation,
         dgettext(
@@ -982,20 +997,24 @@ defmodule Brando.Content.Proposals do
           "sync_translation names the translation an operation in this proposal creates: a new copy is its source's, with nothing to take from it. Leave sync_translation out."
         )
       )
-    ]
+
+    {[problem], trees}
+  end
 
   # A change to the source in the same proposal would reach the save
   # uncounted, were the translation's pending version recomputed from it
   # before the translation is saved: it is refused.
-  defp sync_problems(%SyncTranslation{target: {schema, _id} = target} = op, proposal, actor) do
+  defp check_sync(%SyncTranslation{target: {schema, _id} = target} = op, proposal, actor, trees) do
     case sync_takes(target) do
       {:ok, takes, work} ->
-        if Enum.any?(proposal.operations, &({schema, work.source_id} in changed_targets(&1))),
-          do: [source_in_proposal()],
-          else: readable_take_problems(op, takes, work, actor)
+        source = {schema, work.source_id}
+
+        if Enum.any?(proposal.operations, &(source in changed_targets(&1))),
+          do: {[source_in_proposal()], trees},
+          else: checked_source(readable_take_problems(op, takes, work, actor), source, trees)
 
       {:error, reason} ->
-        [not_a_translation(reason)]
+        {[not_a_translation(reason)], trees}
     end
   end
 

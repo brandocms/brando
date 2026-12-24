@@ -1,3 +1,33 @@
+defmodule BrandoAdmin.AgentPresenceTest.PolicyForm do
+  @moduledoc false
+  # The fixture type with an ownership policy has no admin form route.
+  use Phoenix.LiveView
+
+  alias Brando.Authorization.{Boundary, Scope}
+  alias Brando.AuthorizationTestResources.Page
+  alias BrandoAdmin.LiveView.Form.Hooks
+
+  def mount(_params, %{"user" => user, "id" => id}, socket) do
+    Boundary.put_scope(Scope.standalone(user))
+    socket = assign(socket, current_user: user, schema: Page, entry_id: id)
+    {:cont, socket} = Hooks.on_mount({:hooks_block_sync, Page}, %{}, %{}, socket)
+    {:ok, socket}
+  end
+
+  def render(assigns) do
+    ~H"""
+    <.live_component
+      module={BrandoAdmin.Components.Form.Agents}
+      id="page_form-agents"
+      schema={@schema}
+      entry_id={@entry_id}
+      current_user={@current_user}
+      read_generation={0}
+    />
+    """
+  end
+end
+
 defmodule BrandoAdmin.AgentPresenceTest do
   # The presence tracker looks up both editors in this test's sandbox.
   # The unavailable-server case also takes a registered name off the node.
@@ -9,12 +39,14 @@ defmodule BrandoAdmin.AgentPresenceTest do
 
   alias Brando.AgentPresence
   alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.AuthorizationTestResources.Page, as: PolicyPage
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{Pending, Record, SetFields}
   alias Brando.MCP
   alias Brando.Pages.Page
   alias Brando.SyncTest.Article
   alias Brando.Tenant.Topic
+  alias BrandoAdmin.AgentPresenceTest.PolicyForm
 
   setup %{current_user: user} do
     setup_fetcher()
@@ -226,6 +258,38 @@ defmodule BrandoAdmin.AgentPresenceTest do
     assert [_] = AgentPresence.list(Article, translation.id)
   end
 
+  test "preparing text for an existing translation renews activity on the source only as a read", c do
+    source = article(c)
+    {:ok, translation} = Brando.Translations.create_target(Article, source.id, :en, c.current_user)
+    target = article_target(translation)
+    work = invoke(c, "translation_work", target)
+    texts = Map.new(work["units"], &{&1["key"], "Title"})
+    op = %{"op" => "translate", "target" => target, "source_digest" => work["source_digest"], "texts" => texts}
+    assert_translation_activity(c, source, translation, op)
+  end
+
+  test "preparing a translation sync shows source activity without a pending mark", c do
+    source = article(c)
+    {:ok, translation} = Brando.Translations.create_target(Article, source.id, :en, c.current_user)
+    {:ok, _} = Brando.SyncTest.update_article(source.id, %{year: 2001}, c.current_user)
+    {:ok, source} = Brando.Translations.load_entry(Article, source.id)
+    Brando.Translations.source_saved(source)
+    op = %{"op" => "sync_translation", "target" => article_target(translation)}
+    assert_translation_activity(c, source, translation, op)
+  end
+
+  defp assert_translation_activity(c, source, translation, op) do
+    topics = for entry <- [source, translation], do: AgentPresence.topic(Article, entry.id)
+    on_exit(fn -> expire_topics(topics) end)
+    expire_topics(topics)
+    result = invoke(c, "prepare_proposal", %{"summary" => "Translate", "operations" => [op]})
+    assert result["applicable"], inspect(result["problems"])
+    assert Pending.list(Article, source.id, c.current_user) == []
+    assert [_] = Pending.list(Article, translation.id, c.current_user)
+    assert length(timers(topics)) == 2
+    assert [_] = AgentPresence.list(Article, source.id)
+  end
+
   defp translation_proposal(source) do
     op = %{"op" => "create_translation", "source" => article_target(source), "language" => "en", "ref" => "english"}
     %{"summary" => "Translate", "operations" => [op]}
@@ -320,6 +384,27 @@ defmodule BrandoAdmin.AgentPresenceTest do
     proposal = prepare(c, [page])
     await_selector(view, ".agent-avatar")
     await(fn -> links(view) == [path(proposal)] end)
+  end
+
+  test "another editor's save can change record read access without a grant change", c do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Migration.run()
+    id = c.page.id
+    topic = AgentPresence.topic(PolicyPage, id)
+    on_exit(fn -> expire_topics([topic]) end)
+    AgentPresence.touch({PolicyPage, id}, "client", "Assistant", :mcp, c.current_user)
+    assert [_] = timers([topic])
+    session = %{"user" => c.current_user, "id" => id}
+    {:ok, view, _} = live_isolated(c.conn, PolicyForm, session: session)
+    assert has_element?(view, ".agent-avatar")
+
+    Repo.update_all(from(p in Page, where: p.id == ^id), set: [creator_id: c.other.id])
+    send(view.pid, {:entry_saved, %{tab: "another", user_id: c.other.id}})
+    await_selector(view, ".entry-agents[hidden]")
+
+    Repo.update_all(from(p in Page, where: p.id == ^id), set: [creator_id: c.current_user.id])
+    send(view.pid, {:entry_saved, %{tab: "another", user_id: c.other.id}})
+    await_selector(view, ".agent-avatar")
   end
 
   test "losing read alone clears both indicators until read is restored", c do
