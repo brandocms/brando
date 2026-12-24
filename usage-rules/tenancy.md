@@ -788,6 +788,12 @@ reads should use `Authorization.scope/3` or `Boundary.with_scope/2`. Query cache
 are bypassed for scoped admin reads to prevent public cached results from escaping
 resource filters.
 
+With groups, scoped identifier lookups and admin search read metadata from the
+environment in the scope, even when the process has another tenant selected.
+They apply the source entries' read policies before counting and paging results.
+In a site scope, pass the resolved environment to `Scope.site/3`. A site scope
+without a valid environment and an installation scope return no identifiers.
+
 A screen about one thing that names another entry (a link picker, where an image
 is used) asks `Boundary.readable_entries/1` which of them the viewer may read,
 and shows that the others exist without naming them. `Brando.Content.Usage.list/2`

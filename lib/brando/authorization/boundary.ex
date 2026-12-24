@@ -426,23 +426,57 @@ defmodule Brando.Authorization.Boundary do
 
   @doc "Applies read policies for the requested registered schemas (by default, all) before identifier pagination."
   def identifiers(query, schemas \\ :all) do
-    if Engine.enabled?() and current_scope() do
-      import Ecto.Query, only: [where: 3]
+    scope_identifiers(query, &readable_identifiers(&1, schemas))
+  end
 
-      Engine.with_snapshots(fn -> where(query, [identifier], ^readable_identifiers(schemas)) end)
-    else
-      query
+  @doc """
+  Names links in a translation in the authorized environment. Only links in
+  rich text can hold arbitrary pasted ids and need the picker's read check.
+  """
+  def translation_identifiers(query, text_ids) do
+    import Ecto.Query, only: [dynamic: 2]
+
+    scope_identifiers(query, fn snapshot ->
+      if text_ids == [],
+        do: true,
+        else: dynamic([i], i.id not in ^text_ids or ^readable_identifiers(snapshot, :all))
+    end)
+  end
+
+  defp scope_identifiers(query, filter) do
+    if Engine.enabled?() and current_scope(),
+      do: Engine.with_snapshots(fn -> scope_identifiers(query, filter, Engine.snapshot(current_scope())) end),
+      else: query
+  end
+
+  defp scope_identifiers(query, filter, snapshot) do
+    import Ecto.Query, only: [where: 3]
+
+    case snapshot do
+      %{reason: nil, scope: %{kind: kind, prefix: prefix}}
+      when kind == :standalone or (kind == :site and is_binary(prefix)) ->
+        query |> identifier_prefix(prefix) |> where([i], ^filter.(snapshot))
+
+      _ ->
+        # Even an empty query needs a known table when there is no tenant.
+        query |> identifier_prefix("public") |> where([i], false)
     end
   end
 
-  defp readable_identifiers(schemas) do
+  # An explicit prefix on the outer `from` (e.g. from a custom sort) wins
+  # over the query prefix. Leave the source policies' own prefixes intact.
+  defp identifier_prefix(query, prefix) do
+    query = Ecto.Query.put_query_prefix(query, prefix)
+    put_in(query.from.prefix, nil)
+  end
+
+  defp readable_identifiers(snapshot, schemas) do
     import Ecto.Query, only: [dynamic: 2, from: 2, subquery: 1]
-    snapshot = Engine.snapshot(current_scope())
 
     identifier_schemas(schemas)
     |> Enum.filter(&Engine.can?(snapshot, :read, &1))
     |> Enum.reduce(dynamic([identifier], false), fn schema, allowed ->
-      ids = from(entry in Engine.scope(current_scope(), :read, schema), select: entry.id)
+      ids = from(entry in Engine.scope(snapshot.scope, :read, schema), select: entry.id)
       dynamic([identifier], ^allowed or (identifier.schema == ^schema and identifier.entry_id in subquery(ids)))
     end)
   end

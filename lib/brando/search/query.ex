@@ -21,7 +21,6 @@ defmodule Brando.Search.Query do
   import Ecto.Query
 
   alias Brando.Repo
-  alias Brando.Search.Document
   alias Brando.Search.Highlight
   alias Brando.Tracing
 
@@ -143,7 +142,7 @@ defmodule Brando.Search.Query do
       |> Repo.all()
 
     documents =
-      from(d in Document, where: d.id in ^ids)
+      from(d in matches, where: d.id in ^ids)
       |> select(^%{document: dynamic([d], d), snippet: headline(parsed)})
       |> Repo.all()
       |> Map.new(&{&1.document.id, &1})

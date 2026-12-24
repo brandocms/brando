@@ -109,6 +109,11 @@ defmodule Brando.Authorization.OperationsTest do
     {:ok, page} = Content.create_identifier(Page, c.page)
     profile = Repo.insert!(%Content.Identifier{schema: Brando.Users.User, entry_id: c.user.id})
 
+    Boundary.with_scope(c.scope, fn ->
+      assert {:ok, [^profile]} = Content.list_identifiers(Brando.Users.User, %{})
+      assert is_nil(profile.__meta__.prefix)
+    end)
+
     Boundary.with_scope(Scope.standalone(c.user), fn ->
       assert {:ok, []} = Content.list_identifiers(Page, %{})
       assert {:ok, []} = Content.list_identifiers(%{})

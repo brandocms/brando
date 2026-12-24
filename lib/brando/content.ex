@@ -881,7 +881,7 @@ defmodule Brando.Content do
     Brando.Query.handle_list_query(
       __MODULE__,
       {:list, source, args},
-      args,
+      scope_identifier_order(args),
       initial_query,
       module
     )
@@ -896,6 +896,13 @@ defmodule Brando.Content do
 
     {:ok, query |> Brando.Authorization.Boundary.identifiers() |> Brando.Repo.all()}
   end
+
+  # As for the pickers, a custom order can replace the scoped query. Apply
+  # the policies again before the list query counts or pages its results.
+  defp scope_identifier_order(%{order: order} = args) when is_function(order, 1),
+    do: %{args | order: fn query -> Boundary.identifiers(order.(query)) end}
+
+  defp scope_identifier_order(args), do: args
 
   def list_identifiers_for(entries) when is_list(entries) do
     ids_and_schemas =

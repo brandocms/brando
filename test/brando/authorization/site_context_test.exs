@@ -3,9 +3,13 @@ defmodule Brando.Authorization.SiteContextTest do
   use Brando.ConnCase
   import Phoenix.LiveViewTest
   alias Brando.Authorization.{Boundary, Groups, Media, Migration, Scope}
+  alias Brando.AuthorizationTestResources.Page, as: PolicyPage
+  alias Brando.Content
+  alias Brando.Content.Identifier
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
+  alias Brando.Search.{Document, Indexer, Query}
   alias Brando.Tenant
   alias Brando.Tenant.Registry
 
@@ -76,21 +80,167 @@ defmodule Brando.Authorization.SiteContextTest do
     end)
   end
 
-  test "identifier pickers require a readable source in the same environment", c do
-    for scope <- [c.live, c.staging, c.beta_scope] do
-      Repo.insert!(%Brando.Content.Identifier{schema: Page, entry_id: c.page.id}, prefix: scope.prefix)
+  describe "identifier reads" do
+    setup c do
+      id = Repo.insert!(%Identifier{schema: Page, entry_id: c.page.id, title: "Public"}).id
+
+      for {scope, title} <- [{c.live, "Alpha live"}, {c.staging, "Alpha staging"}, {c.beta_scope, "Beta live"}] do
+        Repo.insert!(%Identifier{id: id, schema: Page, entry_id: c.page.id, title: title}, prefix: scope.prefix)
+      end
+
+      %{identifier_id: id}
     end
 
-    # Only staging has a stale identifier. The same page still exists in public.
-    Repo.delete!(c.page, prefix: c.staging.prefix)
+    test "both pickers read the authorized environment with a matching, different or absent tenant", c do
+      for {scope, title} <- [{c.live, "Alpha live"}, {c.staging, "Alpha staging"}],
+          prefix <- [c.live.prefix, c.staging.prefix, c.beta_scope.prefix, nil] do
+        with_context(scope, prefix, fn ->
+          for schemas <- [Page, [Page]] do
+            assert {:ok, [identifier]} = Content.list_identifiers(schemas, %{})
+            assert identifier.id == c.identifier_id
+            assert identifier.title == title
+            assert identifier.__meta__.prefix == scope.prefix
+          end
 
-    for scope <- [c.live, c.staging, c.beta_scope] do
-      Tenant.with_prefix(scope.prefix, fn ->
-        Boundary.with_scope(scope, fn ->
-          assert {:ok, identifiers} = Brando.Content.list_identifiers(Page, %{})
-          expected = if scope == c.live, do: [c.live.prefix], else: []
-          assert Enum.map(identifiers, & &1.__meta__.prefix) == expected
+          assert Tenant.current_prefix() == prefix
         end)
+      end
+    end
+
+    test "missing sources and denied sites stay hidden even when the ambient site has a readable page", c do
+      Repo.delete!(c.page, prefix: c.staging.prefix)
+
+      for scope <- [c.staging, c.beta_scope], prefix <- [scope.prefix, c.live.prefix, nil] do
+        with_context(scope, prefix, fn ->
+          assert {:ok, []} = Content.list_identifiers(Page, %{})
+          assert {:ok, []} = Content.list_identifiers([Page], %{})
+          assert {:error, {:identifier, :not_found}} = Content.get_identifier(c.identifier_id)
+        end)
+      end
+    end
+
+    test "the list and single lookups return the same scoped metadata", c do
+      with_context(c.live, c.beta_scope.prefix, fn ->
+        assert {:ok, [identifier]} = Content.list_identifiers()
+        assert identifier.title == "Alpha live"
+        assert identifier.__meta__.prefix == c.live.prefix
+        assert {:ok, [^identifier]} = Content.list_identifiers(%{})
+        assert {:ok, [^identifier]} = Content.list_identifiers([c.identifier_id])
+        assert {:ok, ^identifier} = Content.get_identifier(c.identifier_id)
+        assert Content.get_identifier!(c.identifier_id) == identifier
+      end)
+    end
+
+    test "an invalid or missing environment yields nothing, even for a public source", c do
+      user = Repo.insert!(%Identifier{schema: Brando.Users.User, entry_id: c.owner.id}, prefix: c.live.prefix)
+
+      scopes = [
+        Scope.installation(c.owner),
+        Scope.site(c.owner, c.alpha),
+        %{c.live | environment_id: c.staging.environment_id},
+        %{c.live | prefix: "tenant_missing_production"}
+      ]
+
+      for scope <- scopes, prefix <- [c.live.prefix, nil] do
+        with_context(scope, prefix, fn ->
+          assert {:ok, []} = Content.list_identifiers()
+          assert {:ok, []} = Content.list_identifiers([Page, Brando.Users.User], %{})
+          assert is_nil(Content.get_identifier!(user.id))
+        end)
+      end
+    end
+
+    test "a custom sort cannot replace the scope or count hidden records before pagination", c do
+      join_group!(Scope.site(c.owner, c.alpha), c.user, ~w(brando.admin.access authorization.policy_pages.read))
+
+      Repo.update_all(from(p in Page, where: p.id == ^c.page.id), [set: [creator_id: c.user.id]],
+        prefix: c.staging.prefix
+      )
+
+      for scope <- [c.live, c.staging] do
+        Repo.insert!(%Identifier{schema: PolicyPage, entry_id: c.page.id, title: "A first"}, prefix: scope.prefix)
+      end
+
+      order = fn query ->
+        from(i in Ecto.Query.exclude(query, :where), prefix: ^c.staging.prefix, order_by: i.title)
+      end
+
+      with_context(c.staging, c.staging.prefix, fn ->
+        assert {:ok, [%{title: "A first"}]} = Content.list_identifiers(PolicyPage, %{})
+      end)
+
+      with_context(c.live, c.staging.prefix, fn ->
+        opts = %{order: order, limit: 1}
+        assert {:ok, []} = Content.list_identifiers(PolicyPage, opts)
+        assert {:ok, [%{title: "Alpha live"}]} = Content.list_identifiers([PolicyPage, Page], opts)
+
+        assert {:ok, %{entries: [%{title: "Alpha live"}], pagination_meta: %{total_entries: 1}}} =
+                 Content.list_identifiers(Map.put(opts, :paginate, true))
+      end)
+    end
+
+    test "unscoped and legacy reads still use the ambient tenant", c do
+      Tenant.with_prefix(c.beta_scope.prefix, fn ->
+        assert {:ok, [%{title: "Beta live"} = beta]} = Content.list_identifiers(Page, %{})
+        assert beta.__meta__.prefix == c.beta_scope.prefix
+        put_test_env(:authorization_mode, :legacy)
+
+        Boundary.with_scope(c.live, fn ->
+          assert {:ok, [^beta]} = Content.list_identifiers([Page], %{})
+          assert {:ok, ^beta} = Content.get_identifier(c.identifier_id)
+        end)
+      end)
+    end
+
+    test "search loads the selected documents and snippets from the index it counted", c do
+      documents = from(d in Document, where: d.schema == ^Page and d.entry_id == ^c.page.id)
+
+      for {scope, title} <- [{c.live, "Alpha"}, {c.beta_scope, "Beta"}] do
+        Tenant.with_prefix(scope.prefix, fn ->
+          document = %{schema: to_string(Page), entry_id: c.page.id, language: "en", config: "simple", title: title}
+          Indexer.write([Map.put(document, :body, "Matching #{title}")])
+          Repo.update_all(documents, [set: [id: c.identifier_id]], prefix: scope.prefix)
+        end)
+      end
+
+      base = Boundary.with_scope(c.live, fn -> Boundary.identifiers(documents) end)
+
+      Tenant.with_prefix(c.beta_scope.prefix, fn ->
+        assert %{total: 1, facets: %{Page => 1}, rows: [row]} = Query.run(base, "Matching")
+        assert row.__meta__.prefix == c.live.prefix
+        assert row.title == "Alpha"
+        assert {:text, " Alpha"} in row.snippet
+        assert %{total: 0, rows: []} = Query.run(base, "Beta")
+      end)
+    end
+
+    test "the translation form names a rich-text link in the same environment that allowed it", c do
+      alias Brando.SyncTest.Article
+      alias Brando.Translations
+      alias BrandoAdmin.Components.Form.Translation
+
+      Tenant.with_prefix(c.beta_scope.prefix, fn ->
+        attrs = %{title: "Kilde", slug: "kilde", language: "no", status: "published"}
+        {:ok, source} = Brando.SyncTest.create_article(attrs, c.owner)
+        {:ok, target} = Translations.create_target(Article, source.id, :en, c.owner)
+        version = Translations.get_pending_version(Article, target.id)
+        path = "title/identifier/#{c.identifier_id}"
+
+        Repo.insert!(%Translations.WorkItem{kind: :awaiting_translation, path: path, pending_version_id: version.id},
+          prefix: c.beta_scope.prefix
+        )
+
+        socket =
+          Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, schema: Article, entry: target, current_user: c.user)
+
+        hidden = "##{c.identifier_id}"
+
+        for {scope, title} <- [{c.live, "Alpha live"}, {c.beta_scope, hidden}, {Scope.site(c.user, c.alpha), hidden}] do
+          Boundary.with_scope(scope, fn ->
+            items = Translation.assign_state(socket).assigns.translation.items
+            assert Enum.find(items, &(&1.path == path)).linked == title
+          end)
+        end
       end)
     end
   end
@@ -212,6 +362,10 @@ defmodule Brando.Authorization.SiteContextTest do
     refute Realtime.visible_meta?(c.live, %{scope: c.staging})
     refute Realtime.visible_meta?(c.live, %{scope: c.beta_scope})
     refute Realtime.visible_meta?(c.live, %{url: "/admin/pages"})
+  end
+
+  defp with_context(scope, prefix, fun) do
+    Tenant.with_prefix(prefix, fn -> Boundary.with_scope(scope, fun) end)
   end
 
   defp site(name, key) do
