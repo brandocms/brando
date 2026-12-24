@@ -261,6 +261,50 @@ test.describe('Shared text', () => {
     await expect(rows(page).last()).toHaveValue('A Swim at sea')
   })
 
+  test('a focused price keeps its binding through the first save, blur and rebind', async ({ page, secondUserPage: other }) => {
+    const response = await page.request.post('/__e2e/db/factory', {
+      data: {
+        schema: 'E2eProject.Prices.PriceCategory', creator_id: 1, fields: ['id'],
+        attributes: { title: 'Garden visits', status: 'published', prices: [{ title: 'Adult', price: '120' }] },
+      },
+    })
+    expect(response.ok(), await response.text()).toBe(true)
+    const url = '/admin/prices/price_categories/update/' + (await response.json()).id
+    const row = user => user.locator('.summary-entry').nth(1)
+    const price = user => row(user).locator('input[name$="[price]"]')
+    const name = user => row(user).locator('input[name$="[title]"]')
+    for (const user of [page, other]) {
+      await user.goto(url)
+      await syncLV(user)
+    }
+    await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+    await ready(name(page))
+    await name(page).fill('Child')
+    await expect(name(other)).toHaveValue('Child')
+    await ready(price(other))
+    const root = await price(other).evaluate(el => el.brandoText.name)
+    await price(other).fill('5')
+    await expect(price(page)).toHaveValue('5')
+    await page.getByTestId('submit').click()
+    await expect(page).toHaveURL(/\/admin\/prices\/price_categories$/)
+    await expect(price(other)).toBeFocused()
+    await other.keyboard.type('0')
+    await price(other).blur()
+    await expect(row(other)).toHaveAttribute('data-row-key', /^id-/)
+    await expect(price(other)).toHaveValue('50')
+    await row(other).getByRole('button', { name: 'Edit', exact: true }).click()
+    await price(other).click()
+    await ready(price(other))
+    expect(await price(other).evaluate(el => el.brandoText.name)).toBe(root)
+    await other.getByTestId('submit').click()
+    await expect(other).toHaveURL(/\/admin\/prices\/price_categories$/)
+    await flag(page, 'off')
+    await page.goto(url)
+    await syncLV(page)
+    await expect(name(page)).toHaveValue('Child')
+    await expect(price(page)).toHaveValue('50')
+  })
+
   test('a working copy replaces the bound title and block editor before saving', async ({ page }) => {
     const url = await create(page)
     await open(page, url)
@@ -364,7 +408,7 @@ test.describe('Shared text', () => {
   })
 
   for (const first of [true, false]) {
-    test('opposite deletions during bind, waiting editor deletes ' + (first ? 'first' : 'last'), async ({ page, secondUserPage: other }) => {
+    test('opposite deletions during bind with redelivery, waiting editor deletes ' + (first ? 'first' : 'last'), async ({ page, secondUserPage: other }) => {
       const url = await create(page)
       await Promise.all([open(page, url), open(other, url)])
       await ready(title(page))
@@ -377,7 +421,23 @@ test.describe('Shared text', () => {
         await expect(title(user)).toHaveValue('aaa')
       }
       await remove(other, first)
+      // Both copies must reach the session before the waiting editor binds.
+      await page.locator('.brando-form').evaluate(el => {
+        window.liveSocket.owner(el, view => {
+          const hook = view.getHook(el)
+          const push = hook.pushEventTo.bind(hook)
+          hook.pushEventTo = (target, event, payload, reply) => {
+            const result = push(target, event, payload, reply)
+            if (event === 'shared_text' && payload.update) {
+              hook.pushEventTo = push
+              push(target, event, payload, ack => { window.redelivered = ack.ok })
+            }
+            return result
+          }
+        })
+      })
       await remove(page, !first)
+      await page.waitForFunction(() => window.redelivered)
       await other.waitForFunction(() => window.peerArrived)
       await other.evaluate(() => { window.sendBind() })
       await expect(title(page)).toHaveValue('aa')
@@ -513,6 +573,22 @@ test.describe('Shared text', () => {
     await syncLV(page)
     const saved = intro(page).locator('.tiptap-text')
     await expect(saved).toHaveValue(first + '<p>End!</p>')
+    await expect(editor(page).locator('a.action-button')).toHaveCount(1)
+  })
+
+  test('a note crossing a button leaves one button after editing another paragraph and reloading', async ({ page }) => {
+    const note = '<span data-brando-note="42">'
+    const first = '<p><a class="action-button" href="/x">Read ' + note + 'this</span></a>' + note + ' and <strong>that</strong></span></p>'
+    const url = await project(page, first + '<p>End</p>')
+    await page.goto(url)
+    await expect(editor(page)).toContainText('End')
+    await editor(page).press('ControlOrMeta+End')
+    await page.keyboard.type('!')
+    await save(page)
+    await flag(page, 'off')
+    await page.goto(url)
+    await syncLV(page)
+    await expect(intro(page).locator('.tiptap-text')).toHaveValue(first + '<p>End!</p>')
     await expect(editor(page).locator('a.action-button')).toHaveCount(1)
   })
 

@@ -952,12 +952,16 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
+    key = Text.current_key(session.text, key)
+
     if text_target?(session, pid, key),
       do: bind_text(session, pid, key, kind, value, target),
       else: {:reply, :error, session}
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
+    key = Text.current_key(session.text, key)
+
     with %{fields: %{^key => %{name: ^name, kind: :rich}}} <- session.text,
          true <- text_target?(session, pid, key) do
       payload = %{name: name, user: user, cursor: cursor}
@@ -970,6 +974,8 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:update, key, name, encoded, path}) do
+    key = Text.current_key(session.text, key)
+
     with true <- text_target?(session, pid, key),
          {:ok, field, text} <- Text.update(session.text, key, name, encoded),
          {:ok, session} <- put_text(session, key, path, field.value, pid) do
@@ -994,6 +1000,7 @@ defmodule Brando.EditSession do
     end
   end
 
+  defp text_target?(_session, _pid, nil), do: false
   defp text_target?(_session, _pid, {:entry, _}), do: true
 
   defp text_target?(session, pid, {:block, field, uid, _}) do

@@ -115,13 +115,39 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          true <- length(path) <= 12 and Enum.all?(path, &is_binary/1),
          true <- writable?(member),
          {:ok, key, kind, value, target} <- resolve(socket, member, path) do
-      request(pid, key, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
+      bound = Map.get(member[:temporary] || %{}, key)
+      address = if bound, do: {:bound, key, bound}, else: key
+      reply = request(pid, address, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
+      remember_binding(socket, member, key, reply)
+      reply
     else
       _ -> %{error: true}
     end
   end
 
   def event(_, _), do: %{error: true}
+
+  # A peer's first save may assign an id before this form receives the
+  # notice. Only a name returned by the session for this exact leaf can
+  # follow that promotion, never one supplied in the browser event.
+  defp remember_binding(socket, member, {:entry, {field, "new-" <> _, _}} = key, %{name: name}) do
+    if member.entry.__struct__.__schema__(:embed, field) do
+      temporary = Map.put(member[:temporary] || %{}, key, name)
+      Process.put({__MODULE__, socket.assigns.id}, Map.put(member, :temporary, temporary))
+    end
+  end
+
+  defp remember_binding(_, _, _, _), do: :ok
+
+  # Forget it as soon as the row disappears or takes its saved identity.
+  def keep_row_bindings(%{assigns: %{text_session: epoch}} = socket, source) when epoch not in [nil, false] do
+    with %{temporary: bindings} = member when map_size(bindings) > 0 <- membership(socket) do
+      kept = Rows.current_bindings(source, bindings)
+      if kept != bindings, do: Process.put({__MODULE__, socket.assigns.id}, %{member | temporary: kept})
+    end
+  end
+
+  def keep_row_bindings(_, _), do: :ok
 
   defp request(pid, key, kind, value, target, %{"bind" => true, user: user}) do
     case EditSession.text(pid, {:bind, key, kind, value, target}) do
@@ -279,6 +305,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions} <- EditSession.text(pid, :collect) do
+      params = Rows.fresh_keys(params, socket.assigns[:row_edits] || %{})
       {rows, fields} = permitted(socket, member, values)
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A save through a restricted form cannot settle edits to fields
@@ -373,7 +400,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp send_update(socket, _payload, origin) when origin == self(), do: socket
   defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.delete(payload, :value))
 
-  def reset_fields(socket, fields, source) do
+  def reset_fields(socket, fields, source, mode) do
     with %{pid: pid} = member <- membership(socket),
          true <- writable?(member) do
       # Install the replacement before announcing the reset. A peer can
@@ -381,7 +408,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       replacements =
         for {_, {key, type}} <- inputs(member), key in fields, into: %{}, do: replacement(source, key, type)
 
-      rows = Rows.replacements(socket, source, member)
+      rows = Rows.replacements(socket, source, member, mode)
       if replacements != %{} or rows != %{}, do: EditSession.text(pid, {:replace, Map.merge(replacements, rows)})
     end
 

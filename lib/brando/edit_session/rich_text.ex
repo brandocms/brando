@@ -191,18 +191,23 @@ defmodule Brando.EditSession.RichText do
   # Yjs has no nesting order. Open a link or anchor spanning more
   # consecutive runs outside a shorter one, even when they begin or end
   # together. Count both directions so the order holds on their last run.
+  # A note may continue outside either one under the same note id.
   defp order_marks(runs) do
     ahead = runs |> Enum.reverse() |> mark_lengths() |> Enum.reverse()
 
     Enum.zip_with([runs, mark_lengths(runs), ahead], fn [{marks, value}, left, right] ->
       sorted =
         Enum.sort_by(marks, fn {name, _} = mark ->
-          {name not in ~w(jumpAnchor link noteAnchor), -left[mark] - right[mark], name}
+          {mark_priority(name), -left[mark] - right[mark], name}
         end)
 
       {sorted, value}
     end)
   end
+
+  defp mark_priority(name) when name in ~w(jumpAnchor link), do: 0
+  defp mark_priority("noteAnchor"), do: 1
+  defp mark_priority(_), do: 2
 
   defp mark_lengths(runs) do
     Enum.scan(runs, %{}, fn {marks, _}, previous ->

@@ -387,7 +387,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   defp article_params(view), do: form_params(render(view), "#article_form_form")
 
-  test "the first save of a shared quote keeps a later accepted edit on the newly persisted row", c do
+  defp focused_quote(c) do
     {article, _, a, b} = article_forms(c)
     a |> with_target(cid_of(a, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
     path = ~w(article quotes 2 text)
@@ -398,6 +398,11 @@ defmodule BrandoAdmin.SharedTextTest do
     render_hook(form, "focus", %{"field" => "article[quotes][2][text]"})
     assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "First"), path)
     await(fn -> get_in(article_params(a), path) == "First" end)
+    {article, a, b, form, key, path}
+  end
+
+  test "the first save of a shared quote keeps a later accepted edit on the newly persisted row", c do
+    {article, a, b, form, key, path} = focused_quote(c)
     late = insert(text(b, %{bind: true}, path), "Late ")
     pid = EditSession.whereis(EditSession.ref_for(article))
     request = {:update, {:entry, {:quotes, key, :text}}, late.name, late.update, nil}
@@ -423,6 +428,171 @@ defmodule BrandoAdmin.SharedTextTest do
     assert [%{text: "Start"}, %{text: "Sibling"}, %{id: ^id, text: "Still Late First"}] = Repo.reload!(article).quotes
   end
 
+  defp hold_notice(article, b) do
+    # Hold the real PubSub notice while B still resolves the temporary row.
+    topic = Brando.Tenant.Topic.entry("field_sync", article.__struct__, article.id)
+    Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
+
+    :sys.replace_state(b.pid, fn state ->
+      Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
+      state
+    end)
+  end
+
+  test "a focused peer's queued update reaches the saved quote before its save notice", c do
+    {article, a, b, form, key, path} = focused_quote(c)
+    queued = insert(text(b, %{bind: true}, path), "Queued ")
+    hold_notice(article, b)
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => saved_key}}}} = notice
+    assert [_, _, %{id: id, text: "First"}] = Repo.reload!(article).quotes
+    assert saved_key == "id-#{id}"
+    assert get_in(article_params(b), ~w(article quotes 2 _key)) == key
+    assert %{error: true} = text(b, queued, ~w(article quotes 1 text))
+    assert %{ok: true} = text(b, queued, path)
+    assert text(b, %{bind: true}, path).name == queued.name
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert EditSession.text(pid, :values) == %{{:quotes, saved_key, :text} => "Queued First"}
+    assert map_size(:sys.get_state(pid).text.fields) == 1
+    send(b.pid, notice)
+
+    await(fn ->
+      get_in(article_params(a), path) == "Queued First" and get_in(article_params(b), path) == "Queued First"
+    end)
+
+    assert text(b, %{bind: true}, path).name == queued.name
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    assert get_in(article_params(b), ~w(article quotes 2 id)) == id
+    assert text(b, %{bind: true}, path).value == "Queued First"
+    save(b, "article", article_params(b))
+    assert [%{text: "Start"}, %{text: "Sibling"}, %{id: ^id, text: "Queued First"}] = Repo.reload!(article).quotes
+  end
+
+  test "a late rebind cannot recreate a promoted quote that was since deleted", c do
+    {article, a, b, _, key, path} = focused_quote(c)
+    queued = insert(text(b, %{bind: true}, path), "Late ")
+    hold_notice(article, b)
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => _}}}}
+    drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
+    save(a, "article", article_params(a))
+    assert [_, _] = Repo.reload!(article).quotes
+    assert %{error: true} = text(b, queued, path)
+    assert %{error: true} = text(b, %{bind: true}, path)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert :sys.get_state(pid).text.fields == %{}
+  end
+
+  test "a locked leaf cannot bind or write with a new quote's name", c do
+    {:ok, article} = Brando.SyncTest.create_article(%{title: "Rows", slug: "rows", status: "draft", language: "en"}, c.me)
+    {view, _} = live_form(c.conn, "/admin/articles/update/#{article.id}/locked_rows", "article_form")
+    view |> element("#article_quotes-table .add-entry-button") |> render_click()
+    field = text(view, %{bind: true}, ~w(article quotes 0 text))
+    assert %{error: true} = text(view, %{bind: true, name: field.name}, ~w(article quotes 0 credit))
+    assert %{error: true} = text(view, insert(field, "Forbidden"), ~w(article quotes 0 credit))
+  end
+
+  test "a reused key cannot revive the binding of a row removed before the save notice", c do
+    reuse_key(c, :before)
+  end
+
+  test "a reused key cannot revive the binding of a row removed while holding a save", c do
+    reuse_key(c, :held)
+  end
+
+  defp reuse_key(c, stage) do
+    {article, a, b, form, key, path} = focused_quote(c)
+    queued = insert(text(b, %{bind: true}, path), "Stale ")
+    hold_notice(article, b)
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => saved_key}}}} = notice
+
+    if stage == :held do
+      send(b.pid, notice)
+      render(b)
+      assert text(b, %{bind: true}, path).name == queued.name
+    end
+
+    original = article_params(b)
+    drop_quote(b, form, "2")
+    assert %{error: true} = text(b, queued, path)
+    render_hook(form, "validate", Map.put(article_params(b), "_target", ~w(article title)))
+
+    # Reuse the submitted key at the same index, even passing the old root name.
+    params =
+      article_params(b)
+      |> put_in(~w(article quotes), original["article"]["quotes"])
+      |> put_in(~w(article sort_quotes_ids), ~w(0 1 2))
+      |> put_in(path, "Other")
+
+    render_hook(form, "validate", Map.put(params, "_target", path))
+    assert "new-" <> _ = fresh_key = get_in(article_params(b), ~w(article quotes 2 _key))
+    refute fresh_key == key
+    assert %{error: true} = text(b, queued, path)
+    fresh = text(b, %{bind: true, name: queued.name}, path)
+    assert fresh.name != queued.name
+    assert fresh.value == "Other"
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert EditSession.text(pid, :values)[{:quotes, saved_key, :text}] == "First"
+    assert %{ok: true} = text(b, insert(fresh, "Keep "), path)
+    await(fn -> get_in(article_params(b), path) == "Keep Other" end)
+    if stage == :before, do: send(b.pid, notice)
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+    assert get_in(article_params(b), path) == "Keep Other"
+    save(b, "article", article_params(b))
+    assert [_, _, %{id: id, text: "Keep Other"}] = Repo.reload!(article).quotes
+    refute saved_key == "id-#{id}"
+  end
+
+  defp drop_quote(view, form, index) do
+    params =
+      view
+      |> article_params()
+      |> put_in(~w(article drop_quotes_ids), [index, ""])
+      |> Map.put("_target", ~w(article drop_quotes_ids))
+
+    render_hook(form, "validate", params)
+  end
+
+  defp capture_article(form, view, article, user, params) do
+    render_hook(form, "draft_capture", %{
+      "main" => Plug.Conn.Query.encode(params),
+      "blocks" => %{},
+      "generation" => 1,
+      "request_id" => 1
+    })
+
+    assert_push_event(view, "b:draft-saved", %{}, 5_000)
+    [copy] = Drafts.list(Drafts.identity(article.__struct__, article.id, user.id))
+    copy
+  end
+
+  test "a draft brings back removed quotes with their captured text, including a cleared value", c do
+    {article, _, a, b} = article_forms(c, [%{text: "Clear me"}])
+    form = with_target(a, cid_of(a, "#article_form-el"))
+    first = ~w(article quotes 0 text)
+    sibling = ~w(article quotes 1 text)
+    last = ~w(article quotes 2 text)
+    keep = text(b, %{bind: true}, sibling)
+    params = a |> article_params() |> put_in(first, "Restored") |> put_in(last, "")
+    copy = capture_article(form, a, article, c.me, params)
+
+    for path <- [first, last] do
+      assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "Stale "), path)
+      await(fn -> String.starts_with?(get_in(article_params(a), path), "Stale ") end)
+    end
+
+    for index <- ["2", "0"], do: drop_quote(a, form, index)
+    assert get_in(article_params(a), first) == "Sibling"
+    refute get_in(article_params(a), sibling)
+    render_click(form, "draft_restore", %{"id" => copy.id})
+    await(fn -> get_in(article_params(a), first) == "Restored" end)
+    assert Enum.map([first, last], &text(a, %{bind: true}, &1).value) == ["Restored", ""]
+    assert text(a, %{bind: true}, sibling).name == keep.name
+    save(a, "article", article_params(a))
+    assert [%{text: "Restored"}, %{text: "Sibling"}, %{text: nil}] = Repo.reload!(article).quotes
+  end
+
   test "restoring a draft replaces bound quote and item text without resetting a sibling", c do
     {article, item, a, b} = article_forms(c, [%{text: "Clear me"}])
     cleared = ~w(article quotes 2 text)
@@ -442,15 +612,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
     form = with_target(a, cid_of(a, "#article_form-el"))
 
-    render_hook(form, "draft_capture", %{
-      "main" => Plug.Conn.Query.encode(params),
-      "blocks" => %{},
-      "generation" => 1,
-      "request_id" => 1
-    })
-
-    assert_push_event(a, "b:draft-saved", %{}, 5_000)
-    [copy] = Drafts.list(Drafts.identity(article.__struct__, article.id, c.me.id))
+    copy = capture_article(form, a, article, c.me, params)
 
     for path <- [quote_path, item_path, cleared] do
       assert %{ok: true} = text(b, insert(text(b, %{bind: true}, path), "Earlier "), path)

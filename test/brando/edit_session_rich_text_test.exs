@@ -85,6 +85,25 @@ defmodule Brando.EditSessionRichTextTest do
     end
   end
 
+  test "a longer crossing note splits at the edge of a button or jump anchor" do
+    for {open, close} <- [
+          {~s(<a class="action-button" href="/x">), "</a>"},
+          {~s(<span data-type="jump-anchor" id="there">), "</span>"}
+        ] do
+      note = ~s(<span data-brando-note="42">)
+      first = "<p>#{open}Read #{note}this</span>#{close}#{note} and <strong>that</strong></span></p>"
+      {:ok, field, text} = Text.bind(Text.new(), @key, :rich, first <> "<p>Hello</p>")
+      client = Doc.new()
+      :ok = Yex.apply_update(client, field.snapshot)
+      para = client |> Doc.get_xml_fragment(field.name) |> Yex.XmlFragment.get(1)
+      Yex.XmlText.insert(Yex.XmlElement.get(para, 0), 5, "!")
+      {:ok, _, next} = Text.update(text, @key, field.name, Base.encode64(Yex.encode_state_as_update!(client)))
+      html = Text.values(next).introduction
+      assert Brando.Notes.strip_marks(html) == "<p>#{open}Read this#{close} and <strong>that</strong></p><p>Hello!</p>"
+      assert html == first <> "<p>Hello!</p>"
+    end
+  end
+
   test "only whitespace between block elements can be ignored" do
     html = "<p>A <em>B</em> C</p>\n  <blockquote>\n<p> D </p>\n</blockquote>"
     assert {:ok, field, text} = Text.bind(Text.new(), @key, :rich, html)

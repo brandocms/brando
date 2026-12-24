@@ -134,9 +134,15 @@ the server adjusts a value, such as a URI that was already taken, both
 editors see the stored value unless a newer edit arrived.
 
 Shared text follows its row when you reorder a table or save a new
-subform row for the first time. Restoring a recovery copy or filling
-a translation replaces the text in the affected fields. Other rows keep
-their editing history.
+subform row for the first time. You can keep typing in the row while
+another editor saves it. Restoring a recovery copy also restores the
+text of rows you removed locally, including fields left empty in the copy.
+A translation fill replaces the text in the affected fields. Other rows
+keep their editing history.
+
+When a note crosses the edge of a link, button or jump anchor, Brando
+keeps the link or anchor intact and marks both parts of the note with
+the same note ID.
 
 You can type while a plain input connects. Brando uses the browser’s
 selection and the other editor’s latest deletion to distinguish edits

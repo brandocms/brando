@@ -54,6 +54,29 @@ defmodule Brando.EditSessionTextTest do
     refute field[:deletion]
   end
 
+  test "redelivery preserves a deletion at either end, but replacing an identical character clears it" do
+    for index <- [0, 3] do
+      ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+      {:ok, pid, _, _} = EditSession.join_text(ref, [])
+      bind = {:bind, @key, :plain, "aaaa"}
+      {:ok, first} = EditSession.text(pid, bind)
+      doc = Doc.new()
+      :ok = Yex.apply_update(doc, Base.decode64!(first.snapshot))
+      chars = Doc.get_text(doc, first.name)
+      :ok = Yex.Text.delete(chars, index, 1)
+      request = {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil}
+      :ok = EditSession.text(pid, request)
+      :ok = EditSession.text(pid, request)
+      assert {:ok, %{value: "aaa", deletion: [^index, 1]}} = EditSession.text(pid, bind)
+
+      :ok = Yex.Text.delete(chars, 1, 1)
+      :ok = Yex.Text.insert(chars, 1, "a")
+      :ok = EditSession.text(pid, {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
+      assert {:ok, %{value: "aaa"} = rebound} = EditSession.text(pid, bind)
+      refute rebound[:deletion]
+    end
+  end
+
   test "a field cannot write another root, carry pending deletes, or format plain text" do
     {:ok, title, text} = Text.bind(Text.new(), @key, :plain, "Title")
     {:ok, other, text} = Text.bind(text, {:entry, :uri}, :plain, "address")
@@ -187,6 +210,15 @@ defmodule Brando.EditSessionTextTest do
     block = elem(Ops.materialize_root(state, "a"), 1)["block"]
     assert block["active"] == false
     assert block["description"] == "two one"
+  end
+
+  test "a list validation leaves unrelated values and rows without identities alone" do
+    targets = %{["block", {"table_rows", {"id", 1}}, {"vars", {"id", 2}}, "value"] => "latest"}
+    rows = [%{"vars" => [%{"id" => 2, "value" => "new row"}]}, nil, "value"]
+
+    for change <- [{~w(block table_rows), rows}, {~w(block tags), ["first", "last"]}] do
+      assert Ops.protect_text(change, targets) == change
+    end
   end
 
   test "a restored draft on the same uid replaces its text even when a stale form binds first" do

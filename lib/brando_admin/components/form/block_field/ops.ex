@@ -1708,14 +1708,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {path, {:list, protect_rows(before, prefix, targets), protect_rows(after_list, prefix, targets)}}
   end
 
+  # A newly added table row only has a form key. Its first validation
+  # can replace the whole list, including identifiable, already bound rows.
+  def protect_text({path, rows} = change, targets) when is_list(rows) do
+    if List.last(path) in ~w(table_rows vars refs),
+      do: {path, protect_rows(rows, text_target(path), targets)},
+      else: change
+  end
+
   def protect_text({path, value}, targets), do: {path, Map.get(targets, text_target(path), value)}
 
   defp protect_rows(rows, path, targets) do
     {key, parent} = List.pop_at(path, -1)
 
     Enum.map(rows, fn row ->
-      target = parent ++ [{key, identity(row, key)}]
-      protect_row(row, target, targets)
+      case identity(row, key) do
+        :none -> row
+        id -> protect_row(row, parent ++ [{key, id}], targets)
+      end
     end)
   end
 

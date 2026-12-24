@@ -21,6 +21,24 @@ defmodule Brando.EditSession.Text do
 
   defp document, do: Doc.with_options(%Doc.Options{offset_kind: :utf16})
 
+  # Until the save notice reaches a bound form, its local row is still
+  # temporary. Follow only the same root moved by that save. A reset or
+  # deletion retires the name along with the field.
+  def current_key(text, {:bound, key, name}) do
+    case text.fields[key] do
+      %{name: ^name} ->
+        key
+
+      other ->
+        Enum.find_value(text.fields, other && key, fn
+          {saved, %{name: ^name, promoted_from: ^key}} -> saved
+          _ -> nil
+        end)
+    end
+  end
+
+  def current_key(_, key), do: key
+
   def bind(text, key, kind, value) do
     case text.fields do
       %{^key => %{kind: ^kind} = field} -> {:ok, field, text}
@@ -106,7 +124,10 @@ defmodule Brando.EditSession.Text do
   # A focused client may still be waiting for its first snapshot. Two
   # different deletions in "aaaa" both leave "aaa". Keep only the last
   # single deletion's UTF-16 range, as applied by Yrs, for the bind reply.
-  defp apply_delta(doc, %{kind: :plain} = field, delta, %{value: old}) when byte_size(field.value) < byte_size(old) do
+  # Redelivering a deletion raises no event. Replacing a character with
+  # the same character does, even though the string hasn't changed.
+  defp apply_delta(doc, %{kind: :plain} = field, delta, %{value: old})
+       when byte_size(field.value) < byte_size(old) or (field.value == old and is_map_key(field, :deletion)) do
     ref = Yex.SharedType.observe(Doc.get_text(doc, field.name))
 
     try do
@@ -117,7 +138,7 @@ defmodule Brando.EditSession.Text do
             {:observe_event, ^ref, %{delta: [%{retain: at}, %{delete: n}]}, _, _} -> [at, n]
             {:observe_event, ^ref, _, _, _} -> nil
           after
-            0 -> nil
+            0 -> field[:deletion]
           end
 
         {:ok, Map.put(field, :deletion, deletion)}
@@ -189,8 +210,14 @@ defmodule Brando.EditSession.Text do
   def saved(text, entry, {:save, versions, keys}) do
     fields =
       Map.new(text.fields, fn
-        {{:entry, key}, field} -> {{:entry, written_key(key, keys)}, field}
-        pair -> pair
+        {{:entry, key} = original, field} ->
+          case written_key(key, keys) do
+            ^key -> {original, field}
+            saved -> {{:entry, saved}, Map.put(field, :promoted_from, original)}
+          end
+
+        pair ->
+          pair
       end)
 
     versions = Map.new(versions, fn {key, version} -> {written_key(key, keys), version} end)

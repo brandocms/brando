@@ -42,6 +42,36 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   defp held_keys(socket, field), do: get_in(socket.assigns, [:held_remote, field, :keys]) || %{}
 
+  def current_bindings(source, bindings) do
+    rows =
+      Enum.reduce(bindings, %{}, fn {{:entry, {field, _, _}}, _}, acc ->
+        Map.put_new_lazy(acc, field, fn -> keyed_rows(source, field) end)
+      end)
+
+    Map.filter(bindings, fn {{:entry, {field, key, _}}, _} -> match?([_], rows[field][key]) end)
+  end
+
+  # A submitted row reusing a removed key isn't the row a peer's save
+  # promoted. Give it a fresh key before the cast, including while the
+  # original save is held until blur.
+  def fresh_keys(params, edits) do
+    for {field, %{removed: removed}} <- edits,
+        Enum.any?(removed, &SubformHelpers.new_key?/1),
+        name = Atom.to_string(field),
+        is_map(params[name]),
+        reduce: params do
+      params ->
+        rows = Map.new(params[name], fn {index, row} -> {index, fresh_key(row, removed)} end)
+        Map.put(params, name, rows)
+    end
+  end
+
+  defp fresh_key(%{"_key" => "new-" <> _ = key} = row, removed) do
+    if MapSet.member?(removed, key), do: Map.put(row, "_key", SubformHelpers.generate_row_key()), else: row
+  end
+
+  defp fresh_key(row, _), do: row
+
   defp locate(%Changeset{} = row, [name]), do: {row, name}
 
   defp locate(entries, [index, name]) when is_list(entries) do
@@ -101,21 +131,26 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
   # ordinary field sync never ships that relation. Compare the leaves on
   # matching rows only. A move must not reset another editor's binding.
   # Keep nil values in the comprehension when a restore clears a field.
-  def replacements(socket, source, member) do
+  def replacements(socket, source, member, mode) do
     previous = socket.assigns.form.source
 
     for {_, %{name: field} = subform} <- subforms(member),
         previous.changes[field] != source.changes[field] or Map.get(previous.data, field) != Map.get(source.data, field),
         before = keyed_rows(previous, field),
         {key, [row]} <- keyed_rows(source, field),
-        [old] <- [before[key]],
         leaf <- leaves(subform),
         value <- [Changeset.get_field(row, leaf)],
-        value != Changeset.get_field(old, leaf),
+        replaced?(before[key], key, leaf, value, mode),
         {^leaf, _} <- [input(subform, row, to_string(leaf), member.user)],
         into: %{},
         do: {session_key(socket, {field, key, leaf}), value}
   end
+
+  # A local removal hides a persisted row from current_entries, but its
+  # shared roots survive until save. Only a restore brings those roots back.
+  defp replaced?([old], _, leaf, value, _), do: value != Changeset.get_field(old, leaf)
+  defp replaced?(nil, "id-" <> _, _, _, :restore), do: true
+  defp replaced?(_, _, _, _, _), do: false
 
   defp keyed_rows(source, field) do
     source

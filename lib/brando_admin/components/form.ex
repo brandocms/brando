@@ -3169,6 +3169,8 @@ defmodule BrandoAdmin.Components.Form do
   # does, so a keystroke doesn't re-render every block field. Hidden block
   # fields stay mounted, since saving waits for each one's changesets.
   defp put_form(socket, form) do
+    SharedText.keep_row_bindings(socket, form.source)
+
     hidden_block_fields =
       case socket.assigns do
         %{form_blueprint: %{blocks: blocks}} ->
@@ -3756,13 +3758,13 @@ defmodule BrandoAdmin.Components.Form do
   # A change the form makes itself (an asset chosen, a subform row added, a
   # recovery copy restored): the fields it changed are this editor's to ship,
   # and the other editors see them marked until they do.
-  defp put_local_form(socket, form) do
+  defp put_local_form(socket, form, mode \\ :edit) do
     previous = socket.assigns.form.source
     changed = changed_fields(socket, previous, form.source)
 
     socket =
       socket
-      |> SharedText.reset_fields(changed, form.source)
+      |> SharedText.reset_fields(changed, form.source, mode)
       |> put_form(form)
       |> mark_local(changed)
       |> mark_relations(changed_relations(socket, previous, form.source))
@@ -9304,7 +9306,7 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
-    |> put_local_form(form)
+    |> put_local_form(form, :restore)
     |> put_assets_on_entry(changeset, assets)
     |> rebuild_preview_relations()
     |> disown_locked_assets()

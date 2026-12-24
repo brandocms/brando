@@ -10,7 +10,9 @@ defmodule BrandoAdmin.TableRowUploadTest do
   import Brando.EditSessionEditors, only: [rows: 1]
 
   alias Brando.Content.Block
+  alias Brando.EditSession
   alias Brando.Pages.Page
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   setup %{current_user: user} do
     page = Factory.insert(:page, creator: user, title: "Portraits", uri: "portraits")
@@ -120,9 +122,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
-  test "a reorder collected before a shared edit saves the newer text on the moved row", c do
-    alias Brando.EditSession
-    alias BrandoAdmin.Components.Form.BlockField.Ops
+  defp shared_editors(c) do
     Brando.Test.Support.put_test_env(:collaborative_text, true)
     a = open(c)
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
@@ -141,6 +141,11 @@ defmodule BrandoAdmin.TableRowUploadTest do
       assert_reply(b, %{ok: true})
     end
 
+    {a, b, edit}
+  end
+
+  test "a reorder collected before a shared edit saves the newer text on the moved row", c do
+    {a, b, edit} = shared_editors(c)
     edit.("First ")
     Brando.EditSessionEditors.await(fn -> shown_rows(a, c) == [{"First Alice", ""}, {"Bob", ""}] end)
 
@@ -161,6 +166,43 @@ defmodule BrandoAdmin.TableRowUploadTest do
     Brando.EditSessionEditors.await(fn -> match?([{"Bob", ""}, _], shown_rows(b, c)) end)
     save_and_stay(b)
     assert saved_portraits(c) == [{"Bob", nil}, {"Late First Alice", nil}]
+  end
+
+  test "the first reorder after adding a row preserves a later edit in a persisted cell", c do
+    {a, b, edit} = shared_editors(c)
+    a |> element("#{block_form(c)} [data-testid=add-table-row]") |> render_click()
+    [_, _, "new-" <> _ = key] = row_keys(a)
+    {components, _, _} = :sys.get_state(a.pid).components
+    {_, _, assigns, _, _} = Map.fetch!(components, cid_of(a, block_form(c)))
+    before = assigns.form.source
+    row = before |> Ecto.Changeset.get_assoc(:block) |> Ecto.Changeset.get_assoc(:table_rows) |> List.last()
+    assert row.params["_key"] == key
+    assert is_nil(Ecto.Changeset.apply_changes(row).sync_uid)
+
+    params = form_params(render(a), block_form(c))["entry_block"]
+
+    moved =
+      params
+      |> put_in(~w(block sort_table_row_ids), ["1", "2", "0"])
+      |> put_in(~w(block table_rows 2 vars 0 value), "Carol")
+
+    changeset = Page.Blocks.changeset(before.data, moved, c.current_user.id)
+    {:ok, op} = Ops.field_op(before, changeset, c.uid, nil, ~w(entry_block block sort_table_row_ids))
+    assert {:set_fields, _, changes, :validate} = Ops.validation(op)
+    assert {_, list} = List.keyfind(changes, ~w(block table_rows), 0)
+    assert is_list(list)
+    edit.("Late ")
+    pid = EditSession.whereis(EditSession.ref_for(c.page))
+
+    :sys.replace_state(a.pid, fn state ->
+      EditSession.submit(pid, :blocks, Ops.validation(op), 2)
+      state
+    end)
+
+    Brando.EditSessionEditors.await(fn -> match?([{"Bob", ""}, {"Carol", ""}, _], shown_rows(b, c)) end)
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Bob", nil}, {"Carol", nil}, {"Late Alice", nil}]
+    assert shown_rows(b, c) == [{"Bob", ""}, {"Carol", ""}, {"Late Alice", ""}]
   end
 
   test "an upload whose row was removed goes to no row, and the editor is told", c do
