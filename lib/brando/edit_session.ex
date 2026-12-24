@@ -419,6 +419,7 @@ defmodule Brando.EditSession do
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
        text: nil,
+       cursors: %{},
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
        touched: %{},
@@ -549,6 +550,8 @@ defmodule Brando.EditSession do
   end
 
   def handle_cast({:read_only, pid, read_only}, session) do
+    session = if read_only, do: clear_cursor(session, pid), else: session
+
     case session.clients do
       %{^pid => _} -> {:noreply, put_in(session.clients[pid].read_only, read_only)}
       _ -> {:noreply, session}
@@ -923,14 +926,32 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp write_text(session, _pid, {:bind, key, kind, value}) do
+  defp write_text(session, pid, {:bind, key, kind, value}) do
     case Text.bind(session.text || Text.new(), key, kind, value) do
       {:ok, field, text} ->
-        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value}
+        cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
+        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
         {:reply, {:ok, reply}, %{session | text: text}}
 
       :error ->
         {:reply, :error, session}
+    end
+  end
+
+  defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
+    with %{fields: %{^key => %{name: ^name, kind: :rich}}} <- session.text,
+         true <- text_target?(session, pid, key) do
+      payload = %{name: name, user: user, cursor: cursor}
+      tell_text(session, {:cursor, key, payload, pid})
+
+      cursors =
+        if cursor,
+          do: Map.put(session.cursors, pid, {key, payload}),
+          else: Map.delete(session.cursors, pid)
+
+      {:reply, :ok, %{session | cursors: cursors}}
+    else
+      _ -> {:reply, :error, session}
     end
   end
 
@@ -970,7 +991,19 @@ defmodule Brando.EditSession do
   defp reset_text(session, predicate) do
     {names, text} = Text.drop(session.text, predicate)
     if names != [], do: tell_text(session, {:reset, names})
-    %{session | text: text}
+    cursors = Map.reject(session.cursors, fn {_, {_, cursor}} -> cursor.name in names end)
+    %{session | text: text, cursors: cursors}
+  end
+
+  defp clear_cursor(session, pid) do
+    case Map.pop(session.cursors, pid) do
+      {nil, _} ->
+        session
+
+      {{key, payload}, cursors} ->
+        tell_text(session, {:cursor, key, %{payload | cursor: nil}, pid})
+        %{session | cursors: cursors}
+    end
   end
 
   defp tell_text(session, message) do
@@ -1053,6 +1086,8 @@ defmodule Brando.EditSession do
   defp detached?(session, field, pid), do: Data.marked?(session.data, field, {:detached, pid})
 
   defp remove_client(session, pid) do
+    session = clear_cursor(session, pid)
+
     case Map.pop(session.clients, pid) do
       {nil, _} ->
         session

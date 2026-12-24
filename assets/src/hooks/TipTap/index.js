@@ -21,6 +21,11 @@ export default app => ({
     this._input = this.el.querySelector('.tiptap-text')
     this._field = this.el.dataset.tiptapType === 'rich_text' ? this._input.name : this.el.closest('.blocks-wrapper')?.dataset.blockField
     this._shown = this._input.value
+    this._sessionRoot = this.el.closest('.brando-form')
+    this._sessionChanged = () => {
+      if (this._instance && !this._held) this.restartEditor()
+    }
+    this._sessionRoot?.addEventListener('brando:text-session', this._sessionChanged)
     // Only block-owned fields defer editing. Ordinary Blueprint inputs keep
     // their toolbar and editor available as soon as the form opens.
     if (this.el.dataset.tiptapType === 'block' || this.el.closest('.blocks-wrapper, .block-slot-drawer')) {
@@ -48,7 +53,7 @@ export default app => ({
   },
 
   locked() {
-    return !!this.el.closest('[data-presence-locked="true"], .field-locked') || this.el.dataset.tiptapReadonly === 'true'
+    return this._unsupported || !!this.el.closest('[data-presence-locked="true"], .field-locked') || this.el.dataset.tiptapReadonly === 'true'
   },
 
   activate(event, action) {
@@ -83,6 +88,32 @@ export default app => ({
   },
 
   mount() {
+    if (this._sessionRoot?.dataset.textSession && !this.locked()) {
+      // Children can mount before the containing Form hook.
+      queueMicrotask(async () => {
+        const session = await this._sessionRoot.brandoSession
+        if (this._destroyed || this._instance) return
+        this._session = session
+        if (!session?.bind(this._input, this)) this.startEditor()
+      })
+    } else this.startEditor()
+  },
+
+  restartEditor() {
+    if (this._destroyed || this._preview) return
+    const focused = this._editor?.isFocused
+    if (focused) this._restoreSelection = { from: this._editor.state.selection.from, to: this._editor.state.selection.to }
+    if (this._instance) unmount(this._instance)
+    this._editor = this._instance = this._collaboration = null
+    this._session?.release(this._input)
+    this._unsupported = false
+    this._activating = focused
+    this.mount()
+  },
+
+  startEditor(collaboration, unsupported = false) {
+    this._collaboration = collaboration
+    this._unsupported = unsupported
     this._configuration = this.configuration()
     this._input = this.el.querySelector('.tiptap-text')
     this._field = this.el.dataset.tiptapType === 'rich_text' ? this._input.name : this.el.closest('.blocks-wrapper')?.dataset.blockField
@@ -105,7 +136,7 @@ export default app => ({
     this._instance = mount(TipTap, {
       target: this.el.querySelector('.tiptap-target'),
       props: {
-        content: this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
+        collaboration, content: this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
         labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
         accessibility: this._a11y(),
         onFocus: () => this.pushEditorEvent('focus', { field: this._field }),
@@ -212,6 +243,7 @@ export default app => ({
   },
 
   followInput() {
+    if (this._collaboration || this._input.brandoText) return
     if (this.el.dataset.tiptapType !== 'rich_text' || this.el.closest('[data-block-uid]')) return
     // A form that is not followed is read on Save (the gallery caption's
     // popover, an object config's form): its input keeps the editor's text,
@@ -261,6 +293,7 @@ export default app => ({
 
   reconnected() {
     this.release(this._heldPatches > 1 ? this._heldValue : null)
+    if (this._collaboration && !this._input.brandoText) this.restartEditor()
   },
 
   release(value) {
@@ -276,6 +309,7 @@ export default app => ({
     this.followInput()
     this.renderPreview()
     if (this._editor && this.configuration() !== this._configuration) {
+      if (this._collaboration) return this.restartEditor()
       // A schema/configuration change is deliberate (e.g. module preview).
       // Preserve the document, but do not replay history under different rules.
       const content = this._editor.getHTML(), selection = this._editor.state.selection
@@ -403,6 +437,7 @@ export default app => ({
   },
 
   replaceContent({ html, revision, epoch } = {}) {
+    if (this._collaboration || this._input.brandoText) return
     if (epoch != null && epoch !== this._epoch) { this._epoch = epoch; this._revision = -1 }
     if (this._destroyed || revision != null && revision <= this._revision) return
     if (!this._editor) {
@@ -434,6 +469,7 @@ export default app => ({
   remount() { this.replaceContent() },
 
   commitInput(onCommitted = () => {}) {
+    if (this._collaboration) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
     input.value = this._shown = this._editor.getHTML()
@@ -443,6 +479,8 @@ export default app => ({
 
   destroyed() {
     this._destroyed = true
+    this._sessionRoot?.removeEventListener('brando:text-session', this._sessionChanged)
+    this._session?.release(this._input)
     clearTimeout(this._holdTimer)
     this._lockObserver?.disconnect()
     this.el.removeEventListener('input', this._inputListener)

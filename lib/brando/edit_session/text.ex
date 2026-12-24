@@ -11,6 +11,7 @@ defmodule Brando.EditSession.Text do
   the merged value. No browser-supplied path or HTML goes into the store.
   """
 
+  alias Brando.EditSession.RichText
   alias Yex.Doc
 
   defstruct [:doc, fields: %{}, clients: %{}]
@@ -39,6 +40,9 @@ defmodule Brando.EditSession.Text do
 
   defp seed(_, _, _, _), do: :error
 
+  defp initialize(doc, %{kind: :rich, name: name, value: value}),
+    do: RichText.seed(Doc.get_xml_fragment(doc, name), value)
+
   defp initialize(doc, %{kind: :plain, name: name, value: value}) do
     Yex.Text.insert(Doc.get_text(doc, name), 0, value)
   end
@@ -64,6 +68,8 @@ defmodule Brando.EditSession.Text do
   end
 
   def update(_, _, _, _), do: :error
+
+  defp read(doc, %{kind: :rich, name: name}), do: RichText.read(Doc.get_xml_fragment(doc, name))
 
   defp read(doc, %{kind: :plain, name: name}) do
     case Yex.Text.to_delta(Doc.get_text(doc, name)) do

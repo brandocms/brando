@@ -1649,6 +1649,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp text_path(%{"type" => type, "value" => value}, ["value"], path, stable)
+       when type in [:rich_text, "rich_text"] do
+    {:ok, stable ++ ["value"], :rich, value, path ++ ["value"]}
+  end
+
+  defp text_path(%{"type" => type, "value" => value}, ["value"], path, stable)
        when type in [:string, :text, "string", "text"] do
     {:ok, stable ++ ["value"], :plain, value, path ++ ["value"]}
   end
@@ -1656,6 +1661,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp text_path(%{"data" => %{"type" => type, "data" => data} = ref}, ["data", "data", field], path, stable)
        when type in [:header, "header"] and field in ["text", "id", "link"] do
     {:ok, stable ++ [field], :plain, data[field], path ++ [{:map, "data", ref}, "data", field]}
+  end
+
+  defp text_path(%{"data" => %{"type" => type, "data" => data} = ref}, ["data", "data", "text"], path, stable)
+       when type in [:text, "text"] do
+    {:ok, stable ++ ["text"], :rich, data["text"], path ++ [{:map, "data", ref}, "data", "text"]}
   end
 
   defp text_path(_, _, _, _), do: :error

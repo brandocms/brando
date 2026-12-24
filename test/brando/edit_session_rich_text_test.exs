@@ -1,0 +1,41 @@
+defmodule Brando.EditSessionRichTextTest do
+  use ExUnit.Case, async: true
+
+  alias Brando.EditSession.RichText
+  alias Brando.EditSession.Text
+  alias Yex.Doc
+
+  @key {:entry, :introduction}
+
+  test "a seed keeps the original HTML and projects structured nodes, links and marks" do
+    for html <- [
+          "<p>Hello <strong>friends</strong>!</p>",
+          ~s(<h2 class="lead">A &amp; B</h2><ul><li><p>Text</p></li></ul>),
+          ~s(<p><a href="/rooms">Rooms</a><br>and <em>gardens</em></p>),
+          ~s(<p>Read<sup data-footnote-uid="ref">•</sup></p>)
+        ] do
+      assert {:ok, field, text} = Text.bind(Text.new(), @key, :rich, html)
+      assert field.value == html
+      assert Text.values(text) == %{}
+      assert {:ok, ^html} = RichText.read(Doc.get_xml_fragment(text.doc, field.name))
+    end
+  end
+
+  test "unsupported content and unsafe links never become shared edits" do
+    for html <- [
+          "<p><custom>unknown</custom></p>",
+          ~s(<p data-version="legacy">a</p>),
+          ~s(<p><a href="javascript:bad">a</a></p>)
+        ] do
+      assert :error = Text.bind(Text.new(), @key, :rich, html)
+    end
+
+    {:ok, field, text} = Text.bind(Text.new(), @key, :rich, "<p>Hello</p>")
+    client = Doc.new()
+    :ok = Yex.apply_update(client, field.snapshot)
+    para = client |> Doc.get_xml_fragment(field.name) |> Yex.XmlFragment.get(0)
+    Yex.XmlText.format(Yex.XmlElement.get(para, 0), 0, 5, %{"link" => %{"href" => "javascript:bad"}})
+    assert :error = Text.update(text, @key, field.name, Base.encode64(Yex.encode_state_as_update!(client)))
+    assert {:ok, "<p>Hello</p>"} = RichText.read(Doc.get_xml_fragment(text.doc, field.name))
+  end
+end

@@ -43,7 +43,7 @@ const LegacySpanStyle = Mark.create({
   renderHTML({ HTMLAttributes }) { return ['span', HTMLAttributes, 0] },
 })
 
-export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {} }) {
+export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {}, collaborative = false }) {
   const has = key => capabilities.includes(key)
   const capabilityFor = { bold: 'bold', italic: 'italic', bulletList: 'list', orderedList: 'orderedList', blockquote: 'blockquote', code: 'code', codeBlock: 'codeBlock', horizontalRule: 'horizontalRule', underline: 'underline', strike: 'strike' }
   const kit = StarterKit.extend({
@@ -63,7 +63,7 @@ export function createExtensions({ capabilities, styles, footnoteLabels, onOpenF
         return key ? authoringGate(extension, has(key)) : extension
       })
     },
-  }).configure({ link: false, dropcursor: false })
+  }).configure({ link: false, dropcursor: false, ...(collaborative ? { undoRedo: false } : {}) })
   const textStyleKit = TextStyleKit.extend({
     addExtensions() {
       return this.parent().map(extension => extension.name === 'textStyle' ? extension : authoringGate(extension, extension.name === 'color' && has('color')))

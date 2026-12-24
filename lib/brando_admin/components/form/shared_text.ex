@@ -68,7 +68,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          true <- Boundary.may_update?(user, entry),
          :ok <- Boundary.authorize(user, :read, entry),
          {:ok, key, kind, value, target} <- resolve(socket, member, path) do
-      request(pid, key, kind, value, target, params)
+      request(pid, key, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
     else
       _ -> %{error: true}
     end
@@ -76,9 +76,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def event(_, _), do: %{error: true}
 
-  defp request(pid, key, kind, value, _, %{"bind" => true}) do
+  defp request(pid, key, kind, value, _, %{"bind" => true, user: user}) do
     case EditSession.text(pid, {:bind, key, kind, value}) do
-      {:ok, reply} -> Map.put(reply, :kind, kind)
+      {:ok, reply} -> Map.merge(reply, %{kind: kind, user: user})
+      :error when kind == :rich -> %{unsupported: true}
       _ -> %{error: true}
     end
   end
@@ -90,7 +91,43 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  defp request(pid, key, :rich, _, _, %{"name" => name, "cursor" => cursor, user: user}) do
+    if valid_cursor?(cursor) do
+      EditSession.text(pid, {:cursor, key, name, user, cursor})
+    end
+
+    %{}
+  end
+
   defp request(_, _, _, _, _, _), do: %{error: true}
+
+  defp valid_cursor?(nil), do: true
+
+  defp valid_cursor?(%{"anchor" => a, "head" => b} = cursor) when map_size(cursor) == 2,
+    do: position?(a) and position?(b)
+
+  defp valid_cursor?(_), do: false
+
+  defp position?(%{} = pos) do
+    Enum.all?(pos, fn
+      {"assoc", n} ->
+        is_integer(n)
+
+      {"tname", value} ->
+        is_nil(value) or (is_binary(value) and byte_size(value) <= 64)
+
+      {key, nil} when key in ["type", "item"] ->
+        true
+
+      {key, %{"client" => id, "clock" => clock} = ref} when key in ["type", "item"] ->
+        map_size(ref) == 2 and is_integer(id) and is_integer(clock)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp position?(_), do: false
 
   defp resolve(%{assigns: %{block_field: field, uid: uid, form: form}}, _, [root | path])
        when root == form.name do
@@ -107,6 +144,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp resolve(_, _, _), do: :error
 
+  defp kind(:rich_text), do: :rich
   defp kind(_), do: :plain
 
   defp inputs(%{entry: %schema{}, form: form, user: user}) do
@@ -115,7 +153,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     for tab <- form.tabs,
         group <- tab.fields,
         %Input{name: key, type: type} = input <- group.fields,
-        type in [:text, :textarea, :slug, :email, :url],
+        type in [:text, :textarea, :slug, :email, :url, :rich_text],
         schema.__schema__(:type, key) == :string,
         key not in locked,
         !input.opts[:hidden],
@@ -151,6 +189,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     else
       _ -> {socket, []}
     end
+  end
+
+  defp deliver(socket, member, {:cursor, key, payload, origin}) do
+    visible =
+      case key do
+        {:entry, field} -> Map.has_key?(inputs(member), to_string(field))
+        {:block, field, _, _} -> Enum.any?(member.form.blocks, &(&1.name == field))
+      end
+
+    if origin != self() and visible, do: {push_event(socket, "b:text:cursor", payload), []}, else: {socket, []}
   end
 
   defp deliver(socket, _, {:reset, names}), do: {push_event(socket, "b:text:reset", %{names: names}), []}

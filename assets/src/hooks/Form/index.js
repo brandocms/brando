@@ -189,7 +189,7 @@ export default (app) => ({
         // Lock the field wrapper — sticky: the form re-renders on every
         // validate and a plain classList.add would be wiped by the patch
         const fieldWrapper = fieldPresence.closest('.field-wrapper')
-        if (fieldWrapper && !(this.textEpoch && fieldWrapper.querySelector('textarea, input[type=text], input[type=email], input[type=url]'))) {
+        if (fieldWrapper && !(this.textEpoch && fieldWrapper.querySelector('textarea, input[type=text], input[type=email], input[type=url], .tiptap-text'))) {
           this.js().addClass(fieldWrapper, 'field-locked')
         }
       }
@@ -215,9 +215,11 @@ export default (app) => ({
     this.textEpoch = epoch
     this.sharedText?.destroy()
     this.sharedText = null
-    if (epoch) import('../../Presence/sharedText').then(({ sharedText }) => {
+    this.el.brandoSession = epoch && import('../../Presence/sharedText').then(({ sharedText }) => {
       if (this.textEpoch === epoch && this.el.isConnected && !this.sharedText) this.sharedText = sharedText(this)
+      return this.sharedText
     })
+    this.el.dispatchEvent(new Event('brando:text-session'))
   },
 
   updated() {

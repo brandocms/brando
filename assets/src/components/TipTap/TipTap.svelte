@@ -14,7 +14,7 @@
   import { captureRange, mapRange } from './selection'
   import { proposalExtension, proposalKey } from './aiProposal'
 
-  let { content = '', extensions, styles = '[]', onFocus, onBlur, onToggleLink, onToggleButton, onEditorCreated, tiptapInput,
+  let { content = '', collaboration, extensions, styles = '[]', onFocus, onBlur, onToggleLink, onToggleButton, onEditorCreated, tiptapInput,
     footnotes = false, footnoteLabels = defaultFootnoteLabels, onOpenFootnote, labels: providedLabels = {}, accessibility = {},
     aiEnabled = false, onGenerateAi, onCancelAi, typography = {}, labelMode = 'compact', canAddNote, onAddNote } = $props()
   const labels = $derived({ ...defaultLabels, ...providedLabels })
@@ -192,8 +192,8 @@
   }
   onMount(() => {
     editor = new Editor({
-      element, content,
-      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography }), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
+      element, content: collaboration ? undefined : content,
+      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography, collaborative: !!collaboration }), ...(collaboration?.extensions || []), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
       editorProps: {
         attributes: { role: 'textbox', 'aria-multiline': 'true', ...accessibility },
         transformPastedHTML: html => new HTMLInputParser({ capabilities, styles: parsedStyles, scope: element.closest('.blocks-wrapper') || element, onWarning: key => notice = labels[key] }).prepareHTML(html),
@@ -207,7 +207,14 @@
       onFocus: payload => { onFocus?.(payload); updateNoteBubble() },
       onBlur: () => { hideNoteBubble(); onBlur?.() },
       onSelectionUpdate: () => updateNoteBubble(),
-      onUpdate: ({ editor: current }) => { tiptapInput.value = current.getHTML(); tiptapInput.dispatchEvent(new Event('input', { bubbles: true })); renumberFootnotes(element) },
+      onUpdate: ({ editor: current }) => {
+        // ySync installs the initial fragment during construction. Leave the
+        // original HTML alone until there is an edit to project.
+        if (collaboration && !editor) return
+        tiptapInput.value = current.getHTML()
+        tiptapInput.dispatchEvent(new Event('input', { bubbles: true }))
+        renumberFootnotes(element)
+      },
       onTransaction: ({ transaction }) => {
         revision++
         if (transaction.getMeta('brando:replacement')) { anchorRange = null; if (pending) { pending.range.valid = false; pending.error = labels.changed; queueMicrotask(renderProposal) } }

@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { richText } from './richText'
 import { plainText } from './plainText'
 
 const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
@@ -27,12 +28,12 @@ export function sharedText(hook) {
     field.doc?.destroy()
   }
 
-  function bind(input) {
+  function bind(input, tiptap) {
     const form = input.form
-    if (!plain(input) || !input.name || !form || bindings.has(input)) return
-    if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return
+    if ((!tiptap && !plain(input)) || !input.name || !form || bindings.has(input)) return false
+    if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return false
     const path = input.name.match(/[^\[\]]+/g)
-    const field = { initial: input.value, input, path }
+    const field = { initial: input.value, input, path, tiptap, inputName: input.name }
     bindings.set(input, field)
     input.brandoText = field
 
@@ -41,8 +42,9 @@ export function sharedText(hook) {
     }
     push({ bind: true }, reply => {
       if (bindings.get(input) !== field || !input.isConnected) return
-      if (!reply?.snapshot || reply.kind !== 'plain') {
+      if (!reply?.snapshot || reply.kind !== (tiptap ? 'rich' : 'plain')) {
         release(input)
+        if (tiptap) tiptap.startEditor(null, reply?.unsupported)
         if (field.changed) input.dispatchEvent(new Event('input', { bubbles: true }))
         return
       }
@@ -54,11 +56,21 @@ export function sharedText(hook) {
       doc.on('update', (bytes, origin) => {
         if (origin === remote) return
         push({ name: field.name, update: encode(bytes) }, ack => {
-          if (ack?.error && bindings.get(input) === field) release(input)
+          if (ack?.error && bindings.get(input) === field) {
+            release(input)
+            tiptap?.restartEditor()
+          }
         })
       })
-      field.binding = plainText(input, doc, reply.name, field.initial)
+      if (tiptap) {
+        field.binding = richText(doc, reply, push)
+        input.value = reply.value
+        tiptap.startEditor(field.binding)
+      } else {
+        field.binding = plainText(input, doc, reply.name, field.initial)
+      }
     })
+    return true
   }
 
   on('focusin', event => bind(event.target))
@@ -68,7 +80,7 @@ export function sharedText(hook) {
     // The ordinary debounced phx-change would send a stale whole value.
     e.stopPropagation()
     field.changed = true
-    field.binding?.input()
+    field.binding?.input?.()
   })
 
   const updates = hook.handleEvent('b:text', ({ name, update }) => {
@@ -76,25 +88,37 @@ export function sharedText(hook) {
       if (field.name === name) field.binding.remote(() => Y.applyUpdate(field.doc, decode(update), remote))
     }
   })
+  const cursors = hook.handleEvent('b:text:cursor', payload => {
+    for (const field of bindings.values()) {
+      if (field.name === payload.name) field.binding?.receive?.(payload)
+    }
+  })
   const reset = hook.handleEvent('b:text:reset', ({ names }) => {
     for (const [input, field] of bindings) {
       if (names.includes(field.name)) {
         release(input)
-        if (document.activeElement === input) bind(input)
+        if (field.tiptap) field.tiptap.restartEditor()
+        else if (document.activeElement === input) bind(input)
       }
     }
   })
   if (root.contains(document.activeElement)) bind(document.activeElement)
   return {
+    bind,
+    release,
     updated() {
       for (const [input, field] of bindings) {
-        if (!input.isConnected || input.name !== field.path[0] + field.path.slice(1).map(key => '[' + key + ']').join('')) release(input)
+        if (!input.isConnected || input.name !== field.inputName) {
+          release(input)
+          if (input.isConnected) field.tiptap?.restartEditor()
+        }
       }
     },
     destroy() {
       events.abort()
       hook.removeHandleEvent(updates)
       hook.removeHandleEvent(reset)
+      hook.removeHandleEvent(cursors)
       for (const input of bindings.keys()) release(input)
     },
   }
