@@ -60,7 +60,7 @@ defmodule Brando.Content.RenderQueue do
   Collect image changes per entry for five quiet seconds, up to thirty
   seconds from the first request. A save still promotes the job immediately.
   """
-  def enqueue_images(entries) do
+  def enqueue_images(entries, refresh \\ []) do
     {:ok, jobs} =
       Brando.Repo.transaction(fn ->
         # Simultaneous completions may both see no job to merge into. Lock
@@ -69,7 +69,7 @@ defmodule Brando.Content.RenderQueue do
           "brando:image-renders:#{Brando.Tenant.current_prefix()}"
         ])
 
-        enqueue_map(entries, hold: @image_hold)
+        enqueue_map(entries, hold: @image_hold, refresh: refresh)
       end)
 
     jobs
@@ -120,6 +120,7 @@ defmodule Brando.Content.RenderQueue do
       the maximum hold, and a held render this one merges into waits for
       either key (see "Held renders"). Without it, a held render this one
       merges into runs now.
+    * `:refresh` — additional cache inputs to refresh once per rendering node.
     * `:work` — `{user, key}` or `{user, key, opts}`: each render counts as
       a step of `BrandoAdmin.Work` work under `key`, which starts with
       `total:` the number of entries, or adds them to its count if it
@@ -166,7 +167,7 @@ defmodule Brando.Content.RenderQueue do
     hold = Keyword.get(opts, :hold)
     work = work_option(Keyword.get(opts, :work))
     # This node's tokens, the same for every entry
-    tokens = Freshness.attach(%{})
+    tokens = Freshness.attach(%{}, Keyword.get(opts, :refresh, []))
 
     # These entries contain only identity fields. Use the same JSON values as
     # the persisted job, including the spelling of a schema passed as a module.

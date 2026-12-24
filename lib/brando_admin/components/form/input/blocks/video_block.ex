@@ -102,7 +102,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   def update(assigns, socket) do
     block_cs = assigns.block.source
     block_data = Changeset.get_field(block_cs, :data)
-    _block_data_cs = Changeset.change(block_data)
 
     {:ok,
      socket
@@ -118,7 +117,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
      |> Block.assign_ref_association(assigns.ref_form, :video, :video_id, fn video_id ->
        Brando.Videos.get_video(%{matches: %{id: video_id}, preload: [:thumbnail, :file]})
      end)
-     |> assign_video_display()
+     |> assign_video_display(Map.get(block_data, :cover_image_id))
      |> assign_provider_hook(Map.get(block_data, :config_target) || "default")
      |> assign_new(:video_upload_strategy, fn ->
        config_target = Map.get(block_data, :config_target)
@@ -151,9 +150,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
     end
   end
 
-  defp assign_video_display(socket) do
-    # Only a different video selection resets its display defaults.
-    source = socket.assigns.ref_media_selection
+  defp assign_video_display(socket, cover_id) do
+    # Another editor can change just the override on the same ref and video.
+    source = {socket.assigns.ref_media_selection, cover_id}
 
     if socket.assigns[:video_display_source] == source do
       socket
@@ -162,15 +161,15 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
 
       socket
       |> assign_video_data(video)
-      |> assign_cover(video)
+      |> assign_cover(video, cover_id)
       |> assign(:video_display_source, source)
     end
   end
 
   # The cover the editor chose, saved in the block, or else the video's own
   # thumbnail
-  defp assign_cover(socket, video) do
-    case saved_cover(socket.assigns.block) do
+  defp assign_cover(socket, video, cover_id) do
+    case saved_cover(socket.assigns[:cover_image], cover_id) do
       nil ->
         assign_video_cover(socket, video)
 
@@ -182,14 +181,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
     end
   end
 
-  defp saved_cover(block) do
-    block_data = block |> Block.get_block_data_changeset() |> Changeset.apply_changes()
-
-    case Map.get(block_data, :cover_image_id) do
-      nil -> nil
-      id -> Brando.Images.get_live_image(id)
-    end
-  end
+  # Keep the pick already on screen when the parent acknowledges it.
+  defp saved_cover(%{id: id} = image, id) when is_integer(id), do: image
+  defp saved_cover(_, id), do: Brando.Videos.Helpers.live_cover(id)
 
   defp assign_video_data(socket, video) do
     video_data = if video, do: Map.from_struct(video), else: %{}

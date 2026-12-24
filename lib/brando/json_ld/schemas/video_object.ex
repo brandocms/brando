@@ -8,7 +8,7 @@ defmodule Brando.JSONLD.Schema.VideoObject do
   them is missing rather than emitting a node Google would flag:
 
     * `name` — the video's title, or the title a video block gives it.
-    * `thumbnailUrl` — the video's thumbnail image, else the provider's
+    * `thumbnailUrl` — the video element's poster, the video's thumbnail image, or the provider's
       poster frame (Mux, Bunny, Cloudflare Stream, Vimeo). Signed Mux and
       Cloudflare videos have no public poster frame.
     * `uploadDate` — when the video was added to Brando.
@@ -52,19 +52,25 @@ defmodule Brando.JSONLD.Schema.VideoObject do
 
     * `:name` - a title that takes precedence over the video's own, such as a
       video block's title override.
+    * `:poster` - an explicit poster URL from the block.
   """
   @spec build(term(), keyword()) :: t() | nil
   def build(video, opts \\ [])
 
   def build(%Video{status: status} = video, opts) when status in [:ready, nil] do
+    content_url = content_url(video)
+    # Iframes and unavailable streams have no video element to take a poster.
+    # An upload can render from its path before the file is preloaded.
+    poster = if content_url || video.type == :upload, do: absolute(opts[:poster])
+
     node = %__MODULE__{
       "@id": id(video),
       name: present(Keyword.get(opts, :name)) || present(video.title),
       description: present(video.caption),
-      thumbnailUrl: thumbnail_url(video),
+      thumbnailUrl: poster || thumbnail_url(video),
       uploadDate: Brando.JSONLD.to_datetime(video.inserted_at),
       duration: duration(video.duration),
-      contentUrl: content_url(video),
+      contentUrl: content_url,
       embedUrl: embed_url(video),
       width: video.width,
       height: video.height

@@ -447,7 +447,9 @@ A thumbnail you choose in Brando for a Bunny or Mux video stays in use
 until you replace or remove it. The library, live preview, published pages
 and video metadata use that image. A cover chosen on a video block applies
 only to that block. Removing it reveals the video's shared thumbnail.
-An explicit `poster` URL in a template still overrides the default poster.
+An explicit `poster` URL takes precedence on the video element and in the
+block's JSON-LD metadata. A separate cover picture over the player still
+shows the image chosen for the block.
 
 Without a Brando thumbnail, a public Mux video shows its provider frame.
 Bunny names its frame in `meta.bunny.thumbnail_url` (`thumbnail.jpg` until
@@ -467,12 +469,17 @@ It asks Bunny once for each video, writes only the ones that changed, and
 prints how many it refreshed, how many were unchanged and which failed. Run it
 again for those.
 
-Changing a video refreshes stored HTML for entries that show it directly
-or in a gallery, and for pages that select an entry with that video in a
-field. For example, if a page selects a testimonial, Brando clears the cached
-testimonial queries before rendering the page again. When a custom datasource
-loads many videos, preload their thumbnails together (`preload: [clip: :thumbnail]`)
-to avoid looking up each cover separately.
+Changing a video refreshes stored HTML for entries that show it directly,
+in galleries or through globals. Processing a cover or moving it to a CDN
+also refreshes the pages that use it.
+
+Brando clears cached testimonial queries before rendering pages that select
+a testimonial with a video field, or use a list datasource declared on the
+testimonial schema. This includes shared modules and their active site
+overrides. If a custom list datasource returns entries from a different
+schema, Brando cannot infer that dependency. Rebuild the affected pages
+when those videos change. For lists of many videos, preload the thumbnails
+together (`preload: [clip: :thumbnail]`) to avoid a query per cover.
 
 To rebuild previously stored HTML for every entry, run
 `mix brando.entries.resave` or, on a server,

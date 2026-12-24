@@ -180,15 +180,13 @@ defmodule BrandoAdmin.Components.Assets.SortByUse do
     """
   end
 
-  defp sample(%{asset_type: :video, asset: %{thumbnail: %Brando.Images.Image{}}} = assigns) do
-    ~H"""
-    <Content.image image={@asset.thumbnail} size={:smallest} />
-    """
-  end
-
   defp sample(%{asset_type: :video} = assigns) do
     ~H"""
-    <span class="media-sweep-tile" title={Brando.Videos.display_title(@asset)}><.icon name="film" /></span>
+    <%= if cover = Brando.Videos.Helpers.cover_image(@asset) do %>
+      <Content.image image={cover} size={:smallest} />
+    <% else %>
+      <span class="media-sweep-tile" title={Brando.Videos.display_title(@asset)}><.icon name="film" /></span>
+    <% end %>
     """
   end
 

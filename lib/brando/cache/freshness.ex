@@ -72,7 +72,7 @@ defmodule Brando.Cache.Freshness do
         token
 
       _ ->
-        token = Base.url_encode64(:crypto.strong_rand_bytes(9))
+        token = new_token()
         pending = Map.update(pending, site, %{input => token}, &Map.put(&1, input, token))
         hold_or_publish(Repo.put_transaction_value(@pending, pending), site, input, token)
         token
@@ -107,14 +107,21 @@ defmodule Brando.Cache.Freshness do
   transaction those it made, in their place.
   """
   @spec attach(map()) :: map()
-  def attach(args) do
+  @spec attach(map(), [input()]) :: map()
+  def attach(args, refresh \\ []) do
     latest = for {input, %{latest: token}} <- tokens(), token, into: %{}, do: {input, token}
     pending = Repo.transaction_value(@pending) || %{}
+
+    # A datasource may preload a changed asset in its own cached rows.
+    # Give just this batch a token per input. Each rendering node refreshes
+    # once, without adding those sources to every subsequent render job.
+    batch = Map.new(refresh, &{&1, new_token()})
 
     tokens =
       latest
       |> Map.merge(Map.get(pending, site_key(), %{}))
       |> Map.merge(Map.get(pending, @registry_key, %{}))
+      |> Map.merge(batch)
       |> Map.to_list()
 
     args
@@ -122,6 +129,8 @@ defmodule Brando.Cache.Freshness do
     |> put_latest("query_sources", for({{:query_source, source}, t} <- tokens, do: {source, t}))
     |> put_registry(for({:registry, t} <- tokens, do: t))
   end
+
+  defp new_token, do: Base.url_encode64(:crypto.strong_rand_bytes(9))
 
   defp put_registry(args, [token]), do: Map.put(args, "registry", token)
   defp put_registry(args, []), do: args
@@ -189,7 +198,8 @@ defmodule Brando.Cache.Freshness do
     sources =
       for {source, tokens} <- Map.get(args, "query_sources") || %{},
           token <- List.wrap(tokens),
-          do: {input(:query_source, source), token}
+          is_binary(source),
+          do: {{:query_source, source}, token}
 
     registry = for token <- List.wrap(Map.get(args, "registry")), do: {:registry, token}
 

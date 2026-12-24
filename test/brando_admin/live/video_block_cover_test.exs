@@ -92,6 +92,24 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
     assert Repo.reload!(video).thumbnail_id == shared.id
   end
 
+  test "another editor's choice and removal refresh the cover of the same video", ctx do
+    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    first = open_display(ctx)
+    second = open_display(%{ctx | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+    editor = with_target(first, cid_of(first, "#block-#{ctx.ref_uid}-video-upload"))
+    hidden = ~s(input[name$="[refs][0][data][data][cover_image_id]"])
+    render_click(editor, "select_image", %{"id" => to_string(ctx.image.id)})
+    await_selector(second, ~s(#{hidden}[value="#{ctx.image.id}"]))
+    card = ~s(#block-#{ctx.ref_uid}-video-upload .media-field-preview img[src*="#{cover_file(ctx.image)}"])
+    assert cover_shown(second) =~ cover_file(ctx.image)
+    assert has_element?(second, card)
+
+    render_click(editor, "reset_image", %{})
+    await_selector(second, ~s|#{hidden}:not([value="#{ctx.image.id}"])|)
+    refute has_element?(second, ".media-cover-settings img")
+    refute has_element?(second, card)
+  end
+
   test "a saved cover shows when the entry opens, and can be removed", ctx do
     save_cover(ctx, ctx.image.id)
     view = open_display(ctx)

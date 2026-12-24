@@ -47,8 +47,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
               <%= cond do %>
                 <% row.object_type == :image -> %>
                   <Content.image image={row.media} size={:smallest} />
-                <% row.object_type == :video && row.media.thumbnail -> %>
-                  <Content.image image={row.media.thumbnail} size={:smallest} />
+                <% cover = Brando.Videos.Helpers.cover_image(row.media) -> %>
+                  <Content.image image={cover} size={:smallest} />
                 <% true -> %>
                   <div class="video-placeholder">
                     <.icon name="video" />
@@ -182,8 +182,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
         <%= cond do %>
           <% @object_type == :image -> %>
             <Content.image image={@media} size={:thumb} />
-          <% @object_type == :video && @media.thumbnail -> %>
-            <Content.image image={@media.thumbnail} size={:thumb} />
+          <% cover = Brando.Videos.Helpers.cover_image(@media) -> %>
+            <Content.image image={cover} size={:thumb} />
           <% true -> %>
             <div class="img-placeholder">
               <.icon name={if @list_row.media_type == :video, do: "video", else: "image"} />

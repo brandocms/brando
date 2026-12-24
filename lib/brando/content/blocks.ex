@@ -1617,6 +1617,30 @@ defmodule Brando.Content.Blocks do
         dynamic([m], ^matches or fragment("CAST(? AS TEXT) ~ ?", m.code, ^term))
       end)
 
+    list_modules_matching(matches)
+  end
+
+  @doc "Blocks using a datasource of one of these schemas, resolving shared modules as for rendering."
+  def list_block_ids_using_datasources([]), do: []
+
+  def list_block_ids_using_datasources(schemas) do
+    names = Enum.map(schemas, &to_string/1)
+
+    dynamic([m], m.datasource == true and m.datasource_module in ^names)
+    |> list_modules_matching()
+    |> list_block_ids_for_module_origins()
+  end
+
+  @doc "Blocks using any of the given {origin, module_id} pairs."
+  def list_block_ids_for_module_origins(modules) do
+    modules
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn {origin, ids} ->
+      Repo.all(from b in Block, where: b.module_origin == ^origin and b.module_id in ^ids, select: b.id)
+    end)
+  end
+
+  defp list_modules_matching(matches) do
     active = from(m in Content.Module, where: is_nil(m.deleted_at))
     matching = Repo.all(from(m in active, where: ^matches, select: {m.id, m.source_module_id}))
 

@@ -79,7 +79,7 @@ defmodule Brando.JSONLD.Videos do
   # The block's title is a rich-text caption: the name is its text
   defp ref_video(%Ref{video: %Video{} = video, data: %VideoBlock{data: %{title: title} = data}}) do
     cover = Brando.Videos.Helpers.live_cover(Map.get(data, :cover_image_id))
-    [{Map.put(video, :cover_image, cover), [name: Brando.Captions.text(title)]}]
+    [{Map.put(video, :cover_image, cover), [name: Brando.Captions.text(title), poster: Map.get(data, :poster)]}]
   end
 
   defp ref_video(%Ref{video: %Video{} = video}), do: [{video, []}]

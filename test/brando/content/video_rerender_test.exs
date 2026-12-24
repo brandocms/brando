@@ -147,9 +147,7 @@ defmodule Brando.Content.VideoRerenderTest do
     assert fresh.rendered_blocks =~ "g-1/thumbnail_new.jpg"
   end
 
-  test "a cached list datasource shows a new Brando thumbnail without a selection", ctx do
-    testimonial!(ctx)
-
+  defp listing!(ctx) do
     module =
       ProposalFixtures.module!(ctx.user, "Interviews", "{% for item in entries %}{% video item.clip %}{% endfor %}",
         datasource: true,
@@ -158,7 +156,140 @@ defmodule Brando.Content.VideoRerenderTest do
         datasource_query: "interviews"
       )
 
+    page!(ctx.user, block!(ctx.user, module))
+  end
+
+  defp ref_page!(ctx, data) do
+    ref = %{"video_id" => ctx.video.id, "data" => %{"type" => "video", "data" => data}}
+    page!(ctx.user, block_with_ref(ctx.user, ref))
+  end
+
+  test "a delivered thumbnail holds its ref and cached list pages for cleanup", ctx do
+    cdn = %Brando.CDN.Config{enabled: true, keep_local_copy: false, media_url: "https://images.example.test"}
+    put_test_env(Brando.Images, Keyword.put(Brando.config(Brando.Images), :cdn, cdn))
+    image = Factory.insert(:image, path: "images/portrait.jpg", cdn: false)
+    Repo.update!(Ecto.Changeset.change(ctx.video, thumbnail_id: image.id))
+    identifier = testimonial!(ctx)
+    pages = [ref_page!(ctx, %{}), listing!(ctx)]
+    for page <- pages, do: assert(page.rendered_blocks =~ ~s( poster="/media/images/portrait.jpg"))
+
+    Repo.update!(Ecto.Changeset.change(image, cdn: true))
+    entries = Brando.Images.Rerender.entries([image.id])
+    assert Enum.sort(Map.get(entries, Page, [])) == Enum.sort(Enum.map(pages, & &1.id))
+    assert entries[Article] == [identifier.entry_id]
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      jobs = Brando.Images.Rerender.queue([image.id], confirm: true)
+      assert length(jobs) == 3
+      for {:ok, job} <- jobs, do: assert(job.meta["brando_hold"] == ["brando_image_burst"])
+      refute Brando.Content.RenderState.clear_for_cleanup?(entries)
+      assert %{failure: 0} = Oban.drain_queue(queue: :default, with_scheduled: true)
+      assert Brando.Content.RenderState.clear_for_cleanup?(entries)
+    end)
+
+    for page <- pages, do: assert(Repo.reload!(page).rendered_blocks =~ cdn.media_url <> "/media/images/portrait.jpg")
+  end
+
+  test "processing a block's own cover holds its page without changing the shared video", ctx do
+    image = Factory.insert(:image, path: "images/override.jpg")
+    page = ref_page!(ctx, %{"cover_image_id" => image.id})
+    assert page.rendered_blocks =~ "images/override.jpg"
+    processed = Repo.update!(Ecto.Changeset.change(image, path: "images/crop.jpg"))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      assert [{:ok, job}] = Brando.Images.Rerender.after_processing(image, processed, hold: "crop")
+      assert job.meta["brando_hold"] == ["crop"]
+      assert Brando.Content.RenderQueue.release("crop") == 1
+      Oban.drain_queue(queue: :default)
+    end)
+
+    assert Repo.reload!(page).rendered_blocks =~ "images/crop.jpg"
+    assert Repo.reload!(ctx.video).thumbnail_id == nil
+  end
+
+  test "a committed cover reaches cached globals, gallery videos and the pages reading globals", ctx do
+    preserve_cache(:globals)
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, video_id: ctx.video.id)
+
+    vars = [
+      %Var{key: "clip", type: :video, video_id: ctx.video.id},
+      %Var{key: "album", type: :gallery, gallery_id: gallery.id}
+    ]
+
+    Factory.insert(:global_set, key: "footer", language: :en, creator: ctx.user, vars: vars)
+    Brando.Cache.Globals.set()
+    module = ProposalFixtures.module!(ctx.user, "Footer", "<div>{{ globals.footer.clip }}</div>", [])
     page = page!(ctx.user, block!(ctx.user, module))
+    image = Factory.insert(:image, path: "images/portrait.jpg")
+    clip = fn -> Brando.Sites.global("en", "footer", "clip").video end
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      Brando.Repo.transaction(fn ->
+        assert {:ok, _} = Brando.Videos.update_video(ctx.video, %{thumbnail_id: image.id}, ctx.user)
+        assert clip.().thumbnail_id == nil
+      end)
+
+      assert clip.().thumbnail_id == image.id
+      [object] = Brando.Sites.global("en", "footer", "album").gallery.gallery_objects
+      assert object.video.thumbnail.id == image.id
+      assert [_] = all_enqueued(worker: Brando.Worker.EntryRenderer, args: %{entry_id: page.id})
+    end)
+  end
+
+  test "a global gallery cover follows the same image hold as other pages", ctx do
+    preserve_cache(:globals)
+    image = Factory.insert(:image, path: "images/first.jpg")
+    Repo.update!(Ecto.Changeset.change(ctx.video, thumbnail_id: image.id))
+    gallery = Factory.insert(:gallery)
+    Factory.insert(:gallery_object, gallery_id: gallery.id, video_id: ctx.video.id)
+    vars = [%Var{key: "album", type: :gallery, gallery_id: gallery.id}]
+    Factory.insert(:global_set, key: "footer", language: :en, creator: ctx.user, vars: vars)
+    Brando.Cache.Globals.set()
+    module = ProposalFixtures.module!(ctx.user, "Footer", "<div>{{ globals.footer.album }}</div>", [])
+    page = page!(ctx.user, block!(ctx.user, module))
+
+    thumbnail = fn ->
+      [object] = Brando.Sites.global("en", "footer", "album").gallery.gallery_objects
+      object.video.thumbnail.path
+    end
+
+    Repo.update!(Ecto.Changeset.change(image, path: "images/second.jpg"))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      assert Brando.Images.Rerender.entries([image.id]) == %{Page => [page.id]}
+      assert thumbnail.() == "images/first.jpg"
+      assert [] == all_enqueued(worker: Brando.Worker.EntryRenderer)
+      assert [{:ok, job}] = Brando.Images.Rerender.queue([image.id], hold: "sizes")
+      assert job.meta["brando_hold"] == ["sizes"]
+      assert thumbnail.() == "images/second.jpg"
+    end)
+  end
+
+  test "a coalesced render on a node still caching the old testimonial uses the new cover", ctx do
+    testimonial!(ctx)
+    page = listing!(ctx)
+    query = %{cache: true, preload: [clip: :thumbnail], filter: %{title: "Interview"}}
+    key = Brando.Cache.Query.hash_query({:list, Article.__schema__(:source), query})
+    assert [old] = Brando.Cache.Query.get(key)
+    image = Factory.insert(:image, path: "images/portrait.jpg")
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      Brando.Content.RenderQueue.enqueue_map(%{Page => [page.id]})
+      assert {:ok, _} = Brando.Videos.update_video(ctx.video, %{thumbnail_id: image.id}, ctx.user)
+      assert [job] = all_enqueued(worker: Brando.Worker.EntryRenderer, args: %{schema: Page, entry_id: page.id})
+
+      # Restore the other node's cache before its delayed eviction arrives.
+      Brando.Cache.Query.put(key, [old])
+      assert {:ok, _} = Brando.Worker.EntryRenderer.perform(job)
+      assert Repo.reload!(page).rendered_blocks =~ "images/portrait.jpg"
+    end)
+  end
+
+  test "a cached list datasource shows a new Brando thumbnail without a selection", ctx do
+    testimonial!(ctx)
+
+    page = listing!(ctx)
     assert page.rendered_blocks =~ "g-1/thumbnail.jpg"
 
     cover = Factory.insert(:image, path: "images/portrait.jpg")

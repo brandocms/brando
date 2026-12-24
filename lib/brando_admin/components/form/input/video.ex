@@ -152,8 +152,7 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
       video_id != socket.assigns.video_id ->
         assign(socket, :video_id, video_id)
 
-      # we have a video, and a video from the changeset, but the title or caption has changed
-      text_changed?(video, video_from_changeset) ->
+      details_changed?(video, video_from_changeset) ->
         assign(socket, :video, video_from_changeset)
 
       true ->
@@ -161,11 +160,11 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
     end
   end
 
-  defp text_changed?(video, video_from_changeset) do
-    video && video_from_changeset &&
-      (video.title != video_from_changeset.title ||
-         video.caption != video_from_changeset.caption)
+  defp details_changed?(%{id: id} = video, %{id: id} = updated) do
+    video.title != updated.title or video.caption != updated.caption or video.thumbnail_id != updated.thumbnail_id
   end
+
+  defp details_changed?(_, _), do: false
 
   defp maybe_reload_video(socket, video, video_id) do
     if video && video.status != :ready && not ProcessingWatch.enabled?() do

@@ -289,6 +289,13 @@ window.BrandoBlockPatch = (function () {
   ]
   const VIDEO_ATTRIBUTES = ['autoplay', 'loop', 'muted', 'controls']
 
+  // The cover picture can change under a fixed poster. Compare its source,
+  // ignoring sizes and loading attributes the site's lazy loader changes.
+  function coverSource(player) {
+    const image = player.querySelector('[data-cover] picture > img')
+    return image && (image.dataset.srcset || image.dataset.src || image.srcset || image.src)
+  }
+
   /**
    * A booted video player showing what the new HTML says: the same source,
    * poster and playback settings. A changed source, poster or playback
@@ -301,7 +308,8 @@ window.BrandoBlockPatch = (function () {
   function isUnchangedPlayer(fromEl, toEl) {
     if (!fromEl.hasAttribute('data-smart-video') ||
         !(fromEl.hasAttribute('data-booted') || fromEl.hasAttribute('data-view-type')) ||
-        PLAYER_ATTRIBUTES.some(name => fromEl.getAttribute(name) !== toEl.getAttribute(name))) {
+        PLAYER_ATTRIBUTES.some(name => fromEl.getAttribute(name) !== toEl.getAttribute(name)) ||
+        coverSource(fromEl) !== coverSource(toEl)) {
       return false
     }
 

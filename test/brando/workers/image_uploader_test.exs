@@ -156,6 +156,40 @@ defmodule Brando.Worker.ImageUploaderTest do
     end)
   end
 
+  test "a local video poster survives a flat upload until the stored HTML no longer uses it", %{dir: dir} do
+    image = image_with_files(dir, ["thumb", "large"])
+    user = Factory.insert(:random_user)
+    page = Factory.insert(:page, creator: user)
+
+    video =
+      Factory.insert(:video,
+        type: :mux,
+        status: :ready,
+        thumbnail_id: image.id,
+        meta: %{"mux" => %{"playback_id" => "film"}}
+      )
+
+    module = Brando.ProposalFixtures.module!(user, "Clip", "{% video film %}", [])
+    block = Brando.ProposalFixtures.root_block!(%{work: page, user: user}, :module, module, 0)
+    Repo.insert!(%Brando.Content.Var{type: :video, key: "film", label: "Film", block_id: block.id, video_id: video.id})
+    {:ok, page} = Brando.Content.Blocks.render_entry(Brando.Pages.Page, page.id)
+    assert page.rendered_blocks =~ "/media/" <> image.path
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      {:ok, _} = Brando.CDN.queue_upload(image, :system, [])
+      assert %{failure: 0} = Oban.drain_queue(queue: :default)
+      assert local?(image.path)
+      assert [cleanup] = all_enqueued(worker: Brando.Worker.ImageLocalCleanup)
+      assert {:snooze, _} = Brando.Worker.ImageLocalCleanup.perform(cleanup)
+      assert %{failure: 0} = Oban.drain_queue(queue: :default, with_scheduled: true)
+      assert Repo.reload!(page).rendered_blocks =~ "https://images.example.test/media/" <> image.path
+
+      # The recovery copy still names the local poster.
+      assert {:snooze, _} = Brando.Worker.ImageLocalCleanup.perform(cleanup)
+      assert local?(image.path)
+    end)
+  end
+
   test "a flat upload keeps the local image when the public endpoint returns an error page", %{dir: dir} do
     image = image_with_files(dir, ["thumb"])
 

@@ -66,6 +66,7 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
       assigns
       |> assign(:video, video)
       |> assign(:thumbnail, Brando.Videos.Helpers.cover_image(video))
+      |> assign(:provider_frame, provider_frame(video))
       |> assign(:video_uploader_hook, video_uploader_hook)
       |> assign(:upload_trigger?, upload_trigger?)
       |> assign(:upload_input, upload_input)
@@ -149,6 +150,8 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
               />
             <% @thumbnail -> %>
               <Content.image image={@thumbnail} size={:medium} />
+            <% @provider_frame -> %>
+              <img src={@provider_frame} alt="" />
             <% true -> %>
               <div class={["video-drawer-placeholder", !@video && @upload_input && "upload-trigger"]}>
                 <.icon name="film" />
@@ -349,6 +352,11 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
     </Content.drawer>
     """
   end
+
+  defp provider_frame(%{type: type} = video) when type in [:mux, :bunny],
+    do: Brando.Videos.Helpers.provider_thumbnail_url(video)
+
+  defp provider_frame(_), do: nil
 
   defp field_config(edit_video) do
     if edit_video[:schema] && edit_video[:field] do

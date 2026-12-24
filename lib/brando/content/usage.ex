@@ -191,17 +191,18 @@ defmodule Brando.Content.Usage do
   end
 
   @doc """
-  The owners of one video, keeping the galleries and the entries holding a
+  The owners of the videos, keeping the galleries and the entries holding a
   field separate for cache eviction and datasource lookups. Scans each
   Blueprint field once, including gallery fields.
   """
-  def video_owners(video_id) do
-    galleries = for {_, gallery} <- in_galleries(:video, [video_id]), do: gallery
+  def video_owners(ids) do
+    ids = List.wrap(ids)
+    galleries = for {_, gallery} <- in_galleries(:video, ids), uniq: true, do: gallery
     gallery_ids = Enum.map(galleries, &elem(&1, 1))
-    fields = field_owners(:video, [video_id]) ++ field_owners(:gallery, gallery_ids)
+    fields = field_owners(:video, ids) ++ field_owners(:gallery, gallery_ids)
 
     entries =
-      for {kind, ids} <- [video: [video_id], gallery: gallery_ids],
+      for {kind, ids} <- [video: ids, gallery: gallery_ids],
           ids != [],
           {_, entry} <- in_blocks(kind, ids, []) ++ in_vars(kind, ids, []),
           do: entry
