@@ -11402,6 +11402,11 @@ msgstr ""
 msgid "Invalid email or password"
 msgstr ""
 
+#: lib/brando/villain/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid interpolation argument %{name} for t.%{key} [%{language}]"
+msgstr ""
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Invalid job identifier."

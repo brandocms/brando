@@ -57,6 +57,21 @@ defmodule Brando.Villain.TranslationTest do
     end
   end
 
+  test "a nonprintable value inside a list or a map diagnoses the interpolation argument" do
+    code = "{{ t.label | interpolate: text: entry.item }}"
+    module = %Module{id: 1, code: code, translations: %{"label" => %{"en" => "[%{text}]"}}}
+    data = %Brando.Villain.Blocks.HeaderBlock.Data{}
+
+    for value <- [%{"item" => [data]}, ["Title", data]] do
+      page = Map.put(%Page{language: :en}, :item, value)
+
+      assert {:error, [%{kind: :render, message: message}]} =
+               Villain.parse_checked([%{block: block(1)}], page, modules: [module])
+
+      assert message =~ "Invalid interpolation argument text for t.label [en]"
+    end
+  end
+
   defp assert_interpolation(argument, expected, block, children \\ []) do
     output = "{{ t.label | interpolate: text: #{argument} }}"
     code = ~s(<p title="#{output}">#{output}</p>)

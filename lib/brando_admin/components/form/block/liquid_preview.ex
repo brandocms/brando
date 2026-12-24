@@ -250,9 +250,24 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   defp finish(code, [], acc), do: {:ok, Enum.reverse([code | acc])}
   defp finish(_code, [name | _], _acc), do: {:error, {:unclosed_tag, name}}
 
+  # In addition to the editor's entry.field subscriptions, translations
+  # read the language and can take a field by a quoted key.
+  def translation_fields(code) do
+    ["language" | names(~r/\bentry\[\s*['"]([\w-]+\??)['"]\s*\]/, code)]
+  end
+
+  # Only a parent render supplies a child's forloop. The block form also
+  # keeps its original sequence when the editor moves it.
+  def reads_position?(%{translations: texts, code: code}, belongs_to) when map_size(texts) > 0 do
+    (belongs_to == :multi and Regex.match?(~r/\bforloop\b/, code)) or
+      Regex.match?(~r/\bblock(?:\.sequence\b|\[\s*['"]sequence['"]\s*\])/, code)
+  end
+
+  def reads_position?(_module, _belongs_to), do: false
+
   def translation_context(assigns, changeset) do
     module = %{translations: assigns.module_translations, class: assigns.module_class}
-    block = Ecto.Changeset.apply_changes(changeset)
+    block = %{Ecto.Changeset.apply_changes(changeset) | sequence: assigns.list_index}
 
     assigns.entry
     |> Villain.get_base_context()

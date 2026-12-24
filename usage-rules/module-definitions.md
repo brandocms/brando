@@ -192,16 +192,20 @@ itself keep `&shy;` as literal text.
 A fixed string also works as a tag argument, for example
 `{% picture entry.cover { alt: t.cover_alt } %}`. The inline editor shows
 direct outputs such as `{{ t['email'] }}` and named interpolation using
-the current block, its refs and a child's loop position. Use live preview
-for control flow, datasource results and project filters.
+the current block, its refs and the entry. Both `entry.title` and
+`entry['title']` follow edits. After a move, `block.sequence` gives the
+zero-based position and a multi-module child's `forloop.index` counts
+from one. Use live preview for control flow, datasource results and
+project filters.
 
 The file reader and compiled definitions check for duplicate keys or
 languages, empty or missing translations for the site's languages, and
 different sets of placeholder names. They check direct references such
 as `t.greeting` for unknown keys and missing named arguments. If a
-required value resolves to `nil` at render time, the render fails with
-the argument, key and language. A failed background render keeps the
-entry's previous HTML.
+required value is `nil` or cannot be printed, the render fails with
+the argument, key and language. For a header ref, pass its text
+(`refs.h1.data.data.text`). A failed background render keeps the entry's
+previous HTML.
 
 Export writes the dictionary back into the module's `.exs` file. After
 adding a site language, export still works. Fill in the new language

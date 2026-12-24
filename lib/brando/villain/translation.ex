@@ -1,6 +1,8 @@
 defmodule Brando.Villain.Translation do
   @moduledoc false
 
+  use Gettext, backend: Brando.Gettext
+
   alias Brando.Villain.{Markdown, Parser, TemplateView}
   alias Liquex.Context
 
@@ -51,7 +53,7 @@ defmodule Brando.Villain.Translation do
 
     values =
       Map.new(arguments, fn
-        {:keyword, [name, argument]} -> {name, argument_text(argument, context, plain?)}
+        {:keyword, [name, argument]} -> {name, argument_text(argument, context, plain?, value, name)}
         _ -> raise Liquex.Error, "interpolate expects named arguments"
       end)
 
@@ -62,15 +64,30 @@ defmodule Brando.Villain.Translation do
   # A field can cross several views (a child's processed vars, for
   # example). Read it as Liquid prints it, then undo just the output
   # escaping. A literal, including one assigned to a name, was never escaped.
-  defp argument_text(argument, context, false) do
-    value = argument |> TemplateView.eval_markup(context) |> text()
-    if value && TemplateView.read?(argument, context), do: Parser.unescape_var_value(value), else: value
+  defp argument_text(argument, context, plain?, translation, name) do
+    value = if plain?, do: TemplateView.eval_typed(argument, context), else: TemplateView.eval_markup(argument, context)
+    text = text(value, translation, name)
+    if text && !plain? && TemplateView.read?(argument, context), do: Parser.unescape_var_value(text), else: text
   end
 
-  defp argument_text(argument, context, true), do: argument |> TemplateView.eval_typed(context) |> text()
+  defp text(nil, _translation, _name), do: nil
 
-  defp text(nil), do: nil
-  defp text(value), do: Liquex.Render.to_output_string(value)
+  # Liquex also calls String.Chars on values nested inside lists and maps.
+  # Keep its formatting for printable values, including link vars.
+  defp text(value, translation, name) do
+    Liquex.Render.to_output_string(value)
+  rescue
+    error in Protocol.UndefinedError ->
+      if error.protocol != String.Chars, do: reraise(error, __STACKTRACE__)
+
+      reraise Liquex.Error,
+              gettext("Invalid interpolation argument %{name} for t.%{key} [%{language}]",
+                name: name,
+                key: translation.key,
+                language: translation.language
+              ),
+              __STACKTRACE__
+  end
 
   def missing!(%__MODULE__{key: key, language: language}, name),
     do: raise(Liquex.Error, "Missing interpolation argument #{name} for t.#{key} [#{language}]")

@@ -11404,6 +11404,11 @@ msgstr "Ugyldig antall arkiver å beholde."
 msgid "Invalid email or password"
 msgstr "Feil e-post eller passord"
 
+#: lib/brando/villain/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid interpolation argument %{name} for t.%{key} [%{language}]"
+msgstr "Kan ikke vise verdien av %{name} i t.%{key} [%{language}]"
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Invalid job identifier."

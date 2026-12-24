@@ -770,6 +770,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_focus()
     |> maybe_assign_children()
     |> maybe_assign_module()
+    |> remember_translation_seed(assigns)
     |> maybe_assign_container()
     |> maybe_assign_fragment()
     |> maybe_assign_datasource_meta()
@@ -782,6 +783,18 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_unused_collections()
     |> then(&{:ok, &1})
   end
+
+  # A structural update can resend the same parent entry after Form has
+  # delivered newer fields directly to this block. Keep those edits when
+  # rebuilding a translation after a move. A new parent snapshot still wins.
+  defp remember_translation_seed(%{assigns: %{module_translations: texts}} = socket, %{entry: entry})
+       when map_size(texts) > 0,
+       do: assign(socket, :translation_seed, entry)
+
+  defp remember_translation_seed(socket, _assigns), do: socket
+
+  defp reentry_assigns(%{entry: entry} = assigns, %{assigns: %{translation_seed: entry}}),
+    do: Map.drop(assigns, [:form, :children, :entry])
 
   defp reentry_assigns(assigns, socket) do
     if socket.assigns[:block_initialized] do
@@ -1704,6 +1717,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         |> assign_new(:module_class, fn -> module.class end)
         |> assign_new(:module_code, fn -> module.code end)
         |> assign_new(:module_translations, fn -> module.translations end)
+        |> assign_new(:reads_position?, fn -> LiquidPreview.reads_position?(module, socket.assigns.belongs_to) end)
         |> assign_new(:module_type, fn -> module.type end)
         |> assign_new(:heex_compiled_module, fn -> nil end)
         |> assign_new(:module_color, fn -> module.color end)
@@ -1829,7 +1843,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     # Even a fixed translation implicitly reads the entry's language.
     fields = entry_fields_read(socket, module_code)
     translated? = socket.assigns.module_type == :liquid and socket.assigns[:module_translations] not in [nil, %{}]
-    fields = if translated?, do: Enum.uniq(["language" | fields]), else: fields
+    fields = if translated?, do: Enum.uniq(LiquidPreview.translation_fields(module_code) ++ fields), else: fields
 
     case fields do
       [] ->
@@ -1914,7 +1928,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       not assigns.block_initialized ->
         assign_liquid_preview(socket)
 
-      assigns.belongs_to == :multi and (changed?(assigns, :list_index) or changed?(assigns, :list_count)) ->
+      assigns.reads_position? and (changed?(assigns, :list_index) or changed?(assigns, :list_count)) ->
         refresh_translated_preview(socket)
 
       true ->
@@ -2750,29 +2764,23 @@ defmodule BrandoAdmin.Components.Form.Block do
   @doc """
   Returns whether this block can patch its own HTML into the live preview.
 
-  Slots and single-entry modules with children cannot render alone, so
-  the root they belong to is rendered and patched instead
-  (`maybe_update_live_preview_block/1`).
+  Slots, single-entry modules with children and translations that read
+  the current position need their root rendered from the block field.
   """
   def render_live_preview_block?(%{assigns: %{live_preview_active?: true} = assigns}) do
-    assigns[:belongs_to] != :slot && assigns[:type] != :slot &&
+    assigns[:belongs_to] != :slot && assigns[:type] != :slot && !assigns[:reads_position?] &&
       !(assigns[:type] == :module && assigns[:multi] == false && assigns[:has_children?] == true)
   end
 
   def render_live_preview_block?(_socket), do: false
 
-  def maybe_update_live_preview_block(%{assigns: %{live_preview_active?: true, belongs_to: :slot}} = socket),
-    do: preview_root(socket)
-
-  def maybe_update_live_preview_block(%{assigns: %{live_preview_active?: true, type: :slot}} = socket),
-    do: preview_root(socket)
-
-  def maybe_update_live_preview_block(
-        %{assigns: %{live_preview_active?: true, type: :module, multi: false, has_children?: true}} = socket
-      ),
-      do: preview_root(socket)
-
   def maybe_update_live_preview_block(%{assigns: %{live_preview_active?: true}} = socket) do
+    if render_live_preview_block?(socket), do: preview_block(socket), else: preview_root(socket)
+  end
+
+  def maybe_update_live_preview_block(socket), do: socket
+
+  defp preview_block(socket) do
     %{
       form: %{source: changeset},
       belongs_to: belongs_to,
@@ -2794,8 +2802,6 @@ defmodule BrandoAdmin.Components.Form.Block do
 
     socket
   end
-
-  def maybe_update_live_preview_block(socket), do: socket
 
   # The block cannot render on its own, so the root it belongs to is patched
   # instead (`BlockField` "preview_root"). The op this edit emitted reaches the

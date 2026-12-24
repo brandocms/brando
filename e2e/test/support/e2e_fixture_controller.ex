@@ -60,6 +60,35 @@ defmodule E2EFixtureController do
     create_translated_pages()
   end
 
+  defp build_scenario("translated-team") do
+    user = get_admin_user()
+    section = Repo.get_by!(Brando.Content.Module, class: "team-section")
+
+    member =
+      Brando.Content.Module
+      |> Repo.get_by!(class: "team-member")
+      |> Ecto.Changeset.change(
+        translations: %{
+          "member" => %{
+            "en" => "%{name}, %{index} of %{count}",
+            "no" => "%{name}, %{index} av %{count}"
+          }
+        },
+        code:
+          "<h3>{{ t.member | interpolate: name: member_name, index: forloop.index, count: forloop.count }}</h3>"
+      )
+      |> Repo.update!()
+
+    Brando.Cache.Query.evict(member)
+
+    team_page!(user, section, member, {"Contributors", "contributors", "en", :draft}, [
+      "Grace",
+      "Alan"
+    ])
+
+    user
+  end
+
   # A translation-only change for the Release changes table.
   defp build_scenario("module-translation-review") do
     user = create_translated_pages()
@@ -1038,7 +1067,7 @@ defmodule E2EFixtureController do
         },
         code: """
         <section class="newsletter">
-          <h2>{{ t['invite'] | interpolate: title: entry.title }}</h2>
+          <h2>{{ t['invite'] | interpolate: title: entry['title'] }}</h2>
           <input type="email" placeholder="{{ t['email'] }}" aria-label="{{ t.email }}">
           <button type="button">{{ t.Sign_Up }}</button>
         </section>

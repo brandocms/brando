@@ -59,23 +59,139 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert has_element?(view, ".block-liquex-preview h3", "Hello New heading")
     end
 
-    test "multi module children read their own loop position", c do
-      group = Fixtures.module!(c.current_user, "Group", "{{ content }}", multi: true)
-      code = "<h3>{{ t.position | interpolate: index: forloop.index, count: forloop.count }}</h3>"
+    @tag :capture_log
+    test "a ref without a printable value leaves the editor open and the ref editable", c do
+      code = "<h2>{{ t.greeting | interpolate: name: refs.h1.data.data }}</h2>{% ref refs.h1 %}"
+      module = translated_header(c, code)
+      block = insert_block_row!(c, %{module: module, type: :module, refs: Enum.map(module.refs, &ref_row/1)})
+      view = open(c)
+      set(view, block.uid, @refs ++ ["0", "data", "data", "text"], "Still editable")
+      assert render(view) =~ "Still editable"
+    end
 
-      module =
-        Fixtures.module!(c.current_user, "Member", code, parent_id: group.id)
-        |> Ecto.Changeset.change(translations: %{"position" => %{"en" => "%{index} of %{count}"}})
-        |> Repo.update!()
+    for field <- ["entry['title']", ~s(entry[ "title" ])] do
+      test "a translation reading #{field} follows title edits", c do
+        code = "<h2>{{ t['greeting'] | interpolate: name: #{unquote(field)} }}</h2>"
+        insert_block!(c, translated_header(c, code))
+        view = open(c)
+        assert has_element?(view, ".block-liquex-preview h2", "Hello Preview page")
 
-      parent = insert_block_row!(c, %{module: group, type: :module})
-      first = insert_block_row!(c, %{module: module, type: :module_entry, parent: parent})
-      insert_block_row!(c, %{module: module, type: :module_entry, parent: parent, sequence: 1})
+        change_entry(view, "title", "Edited title")
+        assert has_element?(view, ".block-liquex-preview h2", "Hello Edited title")
+      end
+    end
+
+    for location <- [:root, :container] do
+      test "block.sequence follows a move in a #{location} list", c do
+        parent = if unquote(location) == :container, do: insert_root!(c, nil, :container)
+        module = translated_header(c, "<h3>{{ t.greeting | interpolate: name: block.sequence }}</h3>{% ref refs.h1 %}")
+
+        [first, _second] =
+          for n <- 0..1 do
+            insert_block_row!(c, %{
+              module: module,
+              type: :module,
+              parent: parent,
+              refs: Enum.map(module.refs, &ref_row/1),
+              sequence: n
+            })
+          end
+
+        view = open(c)
+        heading = "#base-block-#{first.uid} .block-liquex-preview h3"
+        assert has_element?(view, heading, "Hello 0")
+        view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+        assert has_element?(view, heading, "Hello 1")
+        assert Repo.get!(Brando.Content.Block, first.id).sequence == 0
+
+        key = open_preview(view)
+
+        if parent do
+          set_child(view, first.uid, ["child_block", "refs", "0", "data", "data", "text"], "Edited")
+        else
+          set(view, first.uid, @refs ++ ["0", "data", "data", "text"], "Edited")
+        end
+
+        assert_preview(key, &(&1 =~ "<h3>Hello 1</h3><h1>Edited</h1>"))
+        assert has_element?(view, heading, "Hello 1")
+      end
+    end
+
+    test "multi module children read their own loop position and sequence", c do
+      first = translated_pair(c)
       view = open(c)
       heading = "#child-#{first.uid} .block-liquex-preview h3"
       assert has_element?(view, heading, "1 of 2")
+      assert has_element?(view, heading, "0 / 0")
       view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "1 / 1")
       assert has_element?(view, heading, "2 of 2")
+      assert Repo.get!(Brando.Content.Block, first.id).sequence == 0
+      save(view)
+      assert Repo.get!(Brando.Content.Block, first.id).sequence == 1
+      assert Repo.get!(Brando.Pages.Page, c.page.id).rendered_blocks =~ "1 / 1"
+    end
+
+    test "moving a child keeps the language selected in the form", c do
+      first = translated_pair(c)
+      view = open(c)
+      heading = "#child-#{first.uid} .block-liquex-preview h3"
+      change_entry(view, "language", "no")
+      assert has_element?(view, heading, "1 av 2")
+      view |> element("#block-#{first.uid}-dropdown [data-block-move=down]") |> render_click()
+      assert has_element?(view, heading, "2 av 2")
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "Ada")
+      assert has_element?(view, heading, "Ada 2 av 2")
+    end
+
+    defp change_entry(view, field, value) do
+      path = ["page", field]
+
+      params =
+        view
+        |> render()
+        |> form_params("#page_form_form")
+        |> put_in(path, value)
+        |> Map.put("_target", path)
+
+      view |> element("#page_form_form") |> render_change(params)
+    end
+
+    test "the open preview keeps the child's loop position when its var changes", c do
+      first = translated_pair(c)
+      view = open(c)
+      key = open_preview(view)
+      assert {:ok, document} = Brando.LivePreview.get_cache(key)
+      assert document =~ "Member 1 of 2"
+      set_child(view, first.uid, ["child_block", "vars", "0", "value"], "Ada")
+      assert_preview(key, &(&1 =~ "Ada 1 of 2" and &1 =~ "Member 2 of 2"))
+    end
+
+    defp translated_pair(c) do
+      group = Fixtures.module!(c.current_user, "Group", "{{ content }}", multi: true)
+
+      code = """
+      <h3>{{ t.member | interpolate: name: name, index: forloop.index, count: forloop.count }}
+      {{ t.position | interpolate: index: forloop.index0, sequence: block.sequence }}</h3>
+      """
+
+      name = %{"type" => "string", "key" => "name", "label" => "Name", "value" => "Member"}
+
+      module =
+        Fixtures.module!(c.current_user, "Member", code, parent_id: group.id, vars: [name])
+        |> Ecto.Changeset.change(
+          translations: %{
+            "member" => %{"en" => "%{name} %{index} of %{count}", "no" => "%{name} %{index} av %{count}"},
+            "position" => %{"en" => "%{index} / %{sequence}"}
+          }
+        )
+        |> Repo.update!()
+
+      parent = insert_block_row!(c, %{module: group, type: :module})
+      attrs = %{module: module, type: :module_entry, parent: parent, vars: [name]}
+      first = insert_block_row!(c, attrs)
+      insert_block_row!(c, Map.put(attrs, :sequence, 1))
+      first
     end
 
     defp translated_header(c, code) do
@@ -634,7 +750,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       |> Repo.insert!()
 
     unless parent do
-      Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: c.page.id, block_id: block.id, sequence: 0})
+      Repo.insert!(%Brando.Pages.Page.Blocks{entry_id: c.page.id, block_id: block.id, sequence: block.sequence})
     end
 
     block

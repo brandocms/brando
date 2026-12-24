@@ -32,4 +32,26 @@ test('the preview follows the content language and matches the published newslet
   await expect.poll(() => section.innerHTML()).toBe(norwegian)
   await expect(inline.getByRole('heading')).toHaveText('Abonner på Field Notes')
   await expect(inline.locator('input')).toHaveAttribute('placeholder', 'Din e-post')
+
+  await page.getByLabel('Title', { exact: true }).fill('Stories')
+  await expect(inline.getByRole('heading')).toHaveText('Abonner på Stories')
+  await expect(section.getByRole('heading')).toHaveText('Abonner på Stories')
+})
+
+test('editing a translated child keeps its position in the open preview', async ({ page }) => {
+  const response = await page.request.post('/e2e/setup_fixtures/translated-team')
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto('/admin/pages')
+  await syncLV(page)
+  await page.getByRole('link', { name: 'Contributors', exact: true }).click()
+  await syncLV(page)
+  await toggleLivePreview(page)
+  await waitForPreviewReady(page)
+
+  // Hold this frame. A crash and form recovery can put the edit in a new one.
+  const frame = page.frame({ url: /\/__livepreview\?/ })
+  const headings = frame.locator('[b-tpl="team-section"] h3')
+  await expect(headings).toHaveText(['Grace, 1 of 2', 'Alan, 2 of 2'])
+  await page.locator('.block-children .block-vars').getByLabel('Name', { exact: true }).last().fill('Ada')
+  await expect(headings).toHaveText(['Grace, 1 of 2', 'Ada, 2 of 2'])
 })
