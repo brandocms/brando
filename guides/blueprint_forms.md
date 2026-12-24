@@ -129,17 +129,20 @@ Two editors can type in the same field of a saved entry. Each sees the
 merged text as they work. In rich text a coloured caret shows where the
 other editor is working. Undo acts on your edits. Saving from either tab
 writes the merged text the session held when the form collected it.
-Edits that arrive during the write stay pending for the next save. If
-the server adjusts a value, such as a URI that was already taken, both
-editors see the stored value unless a newer edit arrived.
+Edits that arrive during the write stay pending for the next save.
+If two saves finish out of order and the database holds the older text,
+you can keep typing and save the newer text from either tab. If the
+server adjusts a value, such as a URI that was already taken, both
+editors see the adjustment while it remains stored and no newer edit
+has arrived.
 
 Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
-other editors save it, even when two saves overlap and the first writer
-finishes last. If one save replaces a row, pending edits in other lists
-stay with their own rows. You see text changes immediately. The list
-shows its new order when you leave the field. Each new row has its own
-text and undo history.
+other editors save it. When several editors save the same new row, its
+text and undo history follow the row that survives, even if the save
+notices arrive out of order. Pending edits in other lists stay with
+their own rows. You see text changes immediately. The list shows its
+new order when you leave the field.
 
 Saving a list after removing a row discards that row’s shared text.
 A save by someone who hasn’t seen the new row leaves its text alone.

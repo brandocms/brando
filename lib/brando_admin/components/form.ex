@@ -4738,11 +4738,22 @@ defmodule BrandoAdmin.Components.Form do
   # the new one, the rows it sends are the ones it showed before, and the
   # form keeps its own (`stale_relations/2`).
 
-  # The notice carries the new embedded rows the save wrote, by the keys
-  # the other forms know them by (`RelationRows.written/2`).
-  defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset} = save) do
-    keys = RelationRows.written(changeset, entry)
+  # The new IDs are known as soon as the write returns. Another form
+  # can read them back while this one's after-save callbacks still run.
+  # Publish the save itself only after the callbacks finish.
+  defp record_written_rows(entry, %{mutation_type: :update} = save) do
+    keys = RelationRows.written(save.changeset, entry)
 
+    if keys != %{} and Brando.config(:collaborative_text) == true do
+      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: EditSession.text(pid, {:written, keys})
+    end
+
+    Map.put(save, :written_rows, keys)
+  end
+
+  defp record_written_rows(_, save), do: save
+
+  defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, written_rows: keys} = save) do
     keys =
       with true <- Brando.config(:collaborative_text),
            pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
@@ -4773,8 +4784,8 @@ defmodule BrandoAdmin.Components.Form do
     removed = SharedText.removals(socket)
 
     case EditSession.text(pid, {:saved, entry, mode, removed, seen}) do
-      {:verify, latest} ->
-        verify_text_save(socket, pid, mode, removed, latest)
+      {:verify, request} ->
+        verify_text_save(socket, pid, mode, removed, request)
         SharedText.saved_keys(socket, keys)
 
       _ ->
@@ -4782,10 +4793,10 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp verify_text_save(socket, pid, mode, removed, seen) do
+  defp verify_text_save(socket, pid, mode, removed, request) do
     with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true),
-         {:verify, latest} <- EditSession.text(pid, {:saved, stored, mode, removed, {:verified, seen}}) do
-      verify_text_save(socket, pid, mode, removed, latest)
+         {:verify, retry} <- EditSession.text(pid, {:saved, stored, mode, removed, {:verified, request}}) do
+      verify_text_save(socket, pid, mode, removed, retry)
     end
   end
 
@@ -8307,6 +8318,7 @@ defmodule BrandoAdmin.Components.Form do
               save_target: [:save, :save_redirect_target]
             )
   defp saved_entry_with_blocks(socket, entry, save) do
+    save = record_written_rows(entry, save)
     %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
     translated_singular = Brando.Blueprint.get_singular(schema)
 
@@ -8550,6 +8562,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp saved_entry(socket, entry, save) do
+    save = record_written_rows(entry, save)
     %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
     singular = schema.__naming__().singular
 

@@ -584,7 +584,7 @@ defmodule Brando.EditSession do
       case session.clients do
         %{^pid => client} ->
           fields = MapSet.delete(client.fields, field)
-          client = if field == :shared_text, do: Map.drop(client, [:text_rows, :text_editor]), else: client
+          client = if field == :shared_text, do: Map.drop(client, [:text_rows, :text_editor, :text_written]), else: client
 
           if MapSet.size(fields) == 0,
             do: remove_client(session, pid),
@@ -967,8 +967,13 @@ defmodule Brando.EditSession do
         else: removed
 
     case TextRows.saved(session, entry, mode, removed, seen) do
-      {:verify, _} = request -> {:reply, request, session}
-      {:ok, clients, moves} -> save_text(%{session | clients: clients}, entry, mode, removed, moves)
+      {:verify, latest} ->
+        {:reply, {:verify, Text.verification(seen, latest, entry, mode)}, session}
+
+      {:ok, clients, moves} ->
+        clients = if clients[pid], do: update_in(clients[pid], &Map.delete(&1, :text_written)), else: clients
+        confirmed = Text.confirmed(seen, entry, mode)
+        save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
     end
   end
 
@@ -993,6 +998,13 @@ defmodule Brando.EditSession do
     session = %{session | cursors: cursors, text_save: make_ref()}
     if mode == :outside, do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
+  end
+
+  # Keep only the key-to-ID map while the writer runs its callbacks.
+  # Invalidate any read already in flight without changing a binding yet.
+  defp write_text(session, pid, {:written, keys}) do
+    session = put_in(session.clients[pid][:text_written], keys)
+    {:reply, :ok, %{session | text_save: make_ref()}}
   end
 
   defp write_text(session, pid, {:replace, replacements}) do

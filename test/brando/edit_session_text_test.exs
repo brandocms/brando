@@ -230,6 +230,43 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{value: "draft"}} = EditSession.text(pid, {:bind, key, :plain, "stale"})
   end
 
+  test "a delayed save can normalize only the leaves that still match its own write" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    title = {:bind, @key, :plain, "Title"}
+    {:ok, %{name: name} = first} = EditSession.text(pid, title)
+
+    type = fn key, field, value ->
+      update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, value)
+      :ok = EditSession.text(pid, {:update, key, field.name, update, nil})
+    end
+
+    type.(@key, first, "First ")
+    {older, b, seen} = EditSession.text(pid, :collect)
+    {:ok, second} = EditSession.text(pid, title)
+    type.(@key, second, "New ")
+    uri = {:entry, :uri}
+    {:ok, slug} = EditSession.text(pid, {:bind, uri, :plain, "taken"})
+    type.(uri, slug, "already-")
+    {newer, a, ^seen} = EditSession.text(pid, :collect)
+
+    # A commits first and the backend adjusts its URI. B then writes
+    # only the earlier title and announces before A returns.
+    written = %{newer | uri: "already-taken-1"}
+    stored = Map.merge(written, older)
+    :ok = EditSession.text(pid, {:saved, stored, {:save, b, %{}}, %{}, seen})
+    assert EditSession.text(pid, :values) == newer
+    mode = {:save, a, %{}}
+    assert {:verify, token} = EditSession.text(pid, {:saved, written, mode, %{}, seen})
+    :ok = EditSession.text(pid, {:saved, stored, mode, %{}, {:verified, token}})
+    assert {:ok, %{name: ^name, value: "New First Title"} = next} = EditSession.text(pid, title)
+    assert EditSession.text(pid, :values).uri == written.uri
+    assert {:ok, ^pid, _, %{title: "New First Title"} = pending} = EditSession.join_text(ref, [])
+    refute Map.has_key?(pending, :uri)
+    type.(@key, next, "More ")
+    assert EditSession.text(pid, :values).title == "More New First Title"
+  end
+
   test "a save during verification invalidates the read even when the proposed moves disappear" do
     ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
     row = {:quotes, "new-quote"}
@@ -253,6 +290,33 @@ defmodule Brando.EditSessionTextTest do
     assert {:verify, next} = EditSession.text(pid, {:saved, entry.("current"), save.("old"), %{}, {:verified, token}})
     refute next == token
     :ok = EditSession.text(pid, {:saved, replacement, save.("old"), %{}, {:verified, next}})
+    assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
+  end
+
+  test "a committed row ID invalidates an earlier read before the save notice" do
+    ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "new-quote"}])
+    bind = {:bind, {:entry, {:quotes, "new-quote", :text}}, :plain, "First"}
+    assert {:ok, %{name: name}} = EditSession.text(pid, bind)
+    {:ok, title} = EditSession.text(pid, {:bind, @key, :plain, "Title"})
+    update = edit(%{title | snapshot: Base.decode64!(title.snapshot)}, 0, "New ")
+    :ok = EditSession.text(pid, {:update, @key, title.name, update, nil})
+    {_, versions, _} = EditSession.text(pid, :collect)
+    mode = {:save, versions, %{}}
+    written = %{title: "New Title", quotes: []}
+    assert {:verify, token} = EditSession.text(pid, {:saved, written, mode, %{}, nil})
+
+    # The first read found the older title. While it was in flight, an
+    # insert committed. The second read must still compare with the write.
+    before = %{title: "Title", quotes: []}
+    keys = %{quotes: %{"new-quote" => "id-current"}}
+    :ok = EditSession.text(pid, {:written, keys})
+    assert {:verify, next} = EditSession.text(pid, {:saved, before, mode, %{}, {:verified, token}})
+    refute next == token
+    current = %{before | quotes: [%{id: "current", text: "First"}]}
+    :ok = EditSession.text(pid, {:saved, current, mode, %{}, {:verified, next}})
+    assert EditSession.text(pid, :values).title == "New Title"
+    assert EditSession.text(pid, :promotions) == keys
     assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
   end
 

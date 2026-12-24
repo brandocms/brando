@@ -79,7 +79,7 @@ defmodule Brando.EditSession.Text.Rows do
     end
   end
 
-  defp verify?({:save, _, _}, {:verified, seen}, latest, _, _), do: seen != latest
+  defp verify?({:save, _, _}, {:verified, %{seen: seen}}, latest, _, _), do: seen != latest
 
   defp verify?({:save, _, _}, seen, latest, rows, stored) do
     seen != latest or
@@ -107,8 +107,8 @@ defmodule Brando.EditSession.Text.Rows do
   defp advance_clients(clients, rows, stored, mode, removed) do
     written =
       case mode do
-        {:save, _, keys} -> keys
-        _ -> %{}
+        {:save, _, keys} -> [keys | for({_, %{text_written: pending}} <- clients, do: pending)]
+        _ -> []
       end
 
     moves = moves(written, rows, stored)
@@ -138,7 +138,10 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   defp moves(written, rows, stored) do
-    for {field, keys} <- written,
+    # A scoped read can include a different writer's committed ID before
+    # its notice. Match each candidate by its exact saved ID in this list.
+    for write <- written,
+        {field, keys} <- write,
         {"new-" <> _ = key, "id-" <> _ = id} <- keys,
         local = {field, key},
         Map.has_key?(stored, {field, id}),

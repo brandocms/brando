@@ -182,6 +182,34 @@ defmodule Brando.EditSession.Text do
     for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{}, do: {key, {field.name, field.rev}}
   end
 
+  # Keep the writer's own leaves in the verification request, even if
+  # another save invalidates the read and the form has to repeat it.
+  def verification({:verified, request}, latest, _, _), do: %{request | seen: latest}
+
+  def verification(_, latest, entry, {:save, versions, keys}) do
+    written =
+      for {local, version} <- versions,
+          key = written_key(local, keys),
+          value = stored(entry, key),
+          is_binary(value),
+          into: %{},
+          do: {key, {version, value}}
+
+    %{seen: latest, written: written}
+  end
+
+  # A scoped read supplies the baseline for every leaf. Only a value on
+  # the same row that still matches this write can be its normalization.
+  def confirmed({:verified, %{written: written}}, entry, {:save, _, keys}) do
+    versions = for {key, {version, value}} <- written, stored(entry, key) == value, into: %{}, do: {key, version}
+    {:save, versions, keys}
+  end
+
+  def confirmed(_, _, mode), do: mode
+
+  defp written_key({field, key, leaf}, keys), do: {field, get_in(keys, [field, key]) || key, leaf}
+  defp written_key(key, _), do: key
+
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
   def saved(text, entry, mode, removed \\ %{}, moves \\ %{})

@@ -630,8 +630,8 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
-  # Stop the first writer after its transaction, before the session or
-  # PubSub has heard about it. The second writer can finish its entire save.
+  # Pause after commit, before the public save notice. Other writers
+  # can finish their saves while this callback waits.
   defp pause_after_save(view, root \\ "article") do
     test = self()
 
@@ -655,16 +655,145 @@ defmodule BrandoAdmin.SharedTextTest do
       end)
     end)
 
+    submit_async(view, root)
+  end
+
+  defp submit_async(view, root) do
     params = form_params(render(view), "##{root}_form_form")
-    render_hook(with_target(view, cid), "save_redirect_target", %{})
+    render_hook(with_target(view, cid_of(view, "##{root}_form-el")), "save_redirect_target", %{})
     form = element(view, "##{root}_form_form")
 
-    if root == "article" do
+    if form_assigns(view).has_blocks? do
       render_submit(form, params)
       assert_push_event(view, "b:submit", %{}, 5_000)
     end
 
     Task.async(fn -> render_submit(form, params) end)
+  end
+
+  test "a late callback keeps the title typed after the last writer collected", c do
+    page = Brando.ProposalFixtures.context().identity
+    {a, _} = live_form(c.conn, "/admin/pages/update/#{page.id}")
+    {b, _} = live_form(c.other_conn, "/admin/pages/update/#{page.id}")
+    for view <- [a, b], do: await_selector(view, "[data-block-uid]")
+    %{name: name} = bound = text(b, %{bind: true})
+    assert %{ok: true} = text(b, replace(bound, "First"))
+    await(fn -> shown(a) == "First" end)
+
+    # The inline block render runs after collection and before the write.
+    ref = make_ref()
+    event = [:brando, :villain, :parse_and_render]
+    :ok = :telemetry.attach(ref, event, &__MODULE__.pause_render/4, {self(), b.pid, ref})
+    on_exit(fn -> :telemetry.detach(ref) end)
+    last = submit_async(b, "page")
+    assert_receive {:collected, ^ref}, 5_000
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "New "))
+    await(fn -> shown(a) == "New First" end)
+    first = pause_after_save(a, "page")
+    assert_receive {:written, %{title: "New First"}}, 5_000
+    assert Repo.reload!(page).title == "New First"
+    send(b.pid, {:write, ref})
+    Task.await(last)
+    assert Repo.reload!(page).title == "First"
+    assert %{name: ^name, value: "New First"} = text(b, %{bind: true})
+    send(a.pid, :announce)
+    Task.await(first)
+
+    assert %{name: ^name, value: "New First"} = next = text(b, %{bind: true})
+    assert shown(a) == "New First"
+    assert %{ok: true} = text(b, insert(next, "Still "))
+    await(fn -> shown(a) == "Still New First" end)
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert Repo.reload!(page).title == "Still New First"
+  end
+
+  def pause_render(_, _, _, {test, view, ref}) when view == self() do
+    :telemetry.detach(ref)
+    send(test, {:collected, ref})
+
+    receive do
+      {:write, ^ref} -> :ok
+    after
+      5_000 -> flunk("the first writer never committed")
+    end
+  end
+
+  def pause_render(_, _, _, _), do: :ok
+
+  test "a late callback on a form without blocks keeps pending rich text and its marks", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p><strong>One</strong></p>"})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {a, _} = live_form(c.conn, url, "note_form")
+    {b, _} = live_form(c.other_conn, url, "note_form")
+    path = ~w(note subtitle)
+    %{name: name} = field = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(b, append_rich(field, " two"), path)
+    {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
+    {older, versions, seen} = EditSession.text(pid, :collect)
+    assert older.subtitle == "<p><strong>One</strong> two</p>"
+    assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
+    first = pause_after_save(a, "note")
+    assert_receive {:written, %{subtitle: "<p><strong>One</strong> two three</p>"}}, 5_000
+
+    # Finish the earlier collection through the context while A waits.
+    {:ok, stored} = Brando.RichTextDefaultFormTest.update_note(note.id, older, c.me)
+    assert stored.subtitle == older.subtitle
+    :ok = EditSession.text(pid, {:saved, stored, {:save, versions, %{}}, %{}, seen})
+    send(a.pid, :announce)
+    Task.await(first)
+    assert Repo.reload!(note).subtitle == older.subtitle
+    assert %{name: ^name, value: "<p><strong>One</strong> two three</p>"} = next = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(b, append_rich(next, " four"), path)
+    save(b, "note", form_params(render(b), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == "<p><strong>One</strong> two three four</p>"
+  end
+
+  test "a late callback sees a third writer's replacement before that writer announces", c do
+    {article, a, b, _, key, path} = focused_quote(c)
+    {peer, form} = third_editor(article, path)
+    hold_notice(article, b)
+    %{name: name} = text(peer, %{bind: true}, path)
+    first = pause_after_save(a)
+    assert_receive {:written, %{quotes: [_, _, %{id: x}]}}, 5_000
+    save(peer, "article", article_params(peer))
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => current}}}}
+    assert [_, _, %{id: y}] = Repo.reload!(article).quotes
+    refute y == x
+    assert current == "id-#{y}"
+    assert get_in(article_params(b), ~w(article quotes 2 _key)) == key
+    last = pause_after_save(b)
+    assert_receive {:written, %{quotes: [_, _, %{id: z, text: "First"}]}}, 5_000
+    refute z in [x, y]
+    assert [_, _, %{id: ^z}] = Repo.reload!(article).quotes
+    saved = "id-#{z}"
+    assert %{name: ^name} = bound = text(peer, %{bind: true}, path)
+    assert %{ok: true} = text(peer, insert(bound, "Late "), path)
+    send(a.pid, :announce)
+    Task.await(first)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert EditSession.text(pid, :values) == %{{:quotes, saved, :text} => "Late First"}
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => ^saved}}}} = delayed
+    assert %{name: ^name, value: "Late First"} = next = text(peer, %{bind: true}, path)
+    assert %{ok: true} = text(peer, insert(next, "More "), path)
+    send(b.pid, :announce)
+    Task.await(last)
+    assert_receive {:entry_saved, %{keys: %{quotes: %{^key => ^saved}}}}
+    send(peer.pid, delayed)
+    render_hook(form, "blur", %{"field" => "article[quotes][2][text]"})
+
+    for view <- [a, b, peer] do
+      await(fn ->
+        params = article_params(view)
+        get_in(params, ~w(article quotes 2 id)) == z and get_in(params, path) == "More Late First"
+      end)
+
+      assert %{name: ^name, value: "More Late First"} = text(view, %{bind: true}, path)
+    end
+
+    assert %{ok: true} = text(peer, insert(text(peer, %{bind: true}, path), "Still "), path)
+    save(peer, "article", article_params(peer))
+    assert [_, _, %{id: ^z, text: "Still More Late First"}] = Repo.reload!(article).quotes
+    for {_, client} <- :sys.get_state(pid).clients, do: refute(Map.has_key?(client, :text_written))
   end
 
   test "a late first writer's announcement cannot move the surviving quote back to an obsolete ID", c do
