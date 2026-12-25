@@ -1014,8 +1014,8 @@ defmodule Brando.EditSession do
         {:reply, {:verify, Text.verification(seen, latest, entry, mode)}, session}
 
       {:ok, clients, moves} ->
+        confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session))
         clients = if mode == :outside, do: clients, else: release_rows(clients, pid)
-        confirmed = Text.confirmed(seen, entry, mode)
         save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
     end
   end
@@ -1039,8 +1039,7 @@ defmodule Brando.EditSession do
   defp release_rows(clients, _), do: clients
 
   defp save_text(session, entry, mode, removed, moves) do
-    reconciliation = if mode == :outside, do: {:outside, TextRows.collected(session)}, else: mode
-    {names, text} = Text.saved(session.text, entry, reconciliation, removed, moves)
+    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
 
     cursors =
       Map.new(session.cursors, fn
@@ -1049,7 +1048,7 @@ defmodule Brando.EditSession do
       end)
 
     session = %{session | cursors: cursors, text_save: make_ref(), interrupted_rows: %{}}
-    if mode == :outside, do: tell_text(session, :saved)
+    if match?({:outside, _}, mode), do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
   end
 
@@ -1066,14 +1065,8 @@ defmodule Brando.EditSession do
       versions = Map.take(versions, allowed)
       collected = Map.new(versions, fn {key, {name, rev}} -> {name, {rev, Map.fetch!(values, key)}} end)
 
-      # A form may still have its old base after a peer finishes.
-      # Verify this save against storage (Ecto can omit an undo),
-      # without invalidating other reads before anything is written.
-      if collected == %{} do
-        {:reply, {values, versions, session.text_save}, session}
-      else
-        {:reply, {values, versions, :verify}, put_write(session, pid, %{}, %{}, collected)}
-      end
+      session = if collected == %{}, do: session, else: put_write(session, pid, %{}, %{}, collected)
+      {:reply, {values, versions, session.text_save}, session}
     else
       {:reply, {:check, versions}, session}
     end
@@ -1084,6 +1077,17 @@ defmodule Brando.EditSession do
   defp write_text(session, pid, {:written, keys, versions}) do
     collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
     session = put_write(session, pid, keys, versions, collected)
+    {:reply, :ok, %{session | text_save: make_ref()}}
+  end
+
+  # Record the returned values before callbacks, without publishing a
+  # save. A scoped read already in flight must start again.
+  defp write_text(session, pid, {:committed, keys, versions, returned}) do
+    values = Map.new(returned, fn {_, {{name, _}, value}} -> {name, value} end)
+    collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
+    written = Map.new(collected, fn {name, {rev, _}} -> {name, {rev, values[name]}} end)
+    session = put_write(session, pid, keys, versions, written)
+    session = put_in(session.clients[pid][:text_written][:committed?], true)
     {:reply, :ok, %{session | text_save: make_ref()}}
   end
 

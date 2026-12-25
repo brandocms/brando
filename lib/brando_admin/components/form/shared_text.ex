@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Forms.Input
   alias Brando.EditSession
+  alias Brando.EditSession.Text
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.LockedFields
@@ -150,7 +151,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Only new rows can move, but an outside write can observe any
   # collected field before the writer announces the save.
-  def record_written(pid, keys, save) do
+  def record_written(pid, keys, save, entry \\ nil) do
     collected = get_in(save, [:text_snapshot, :versions]) || %{}
 
     versions =
@@ -160,7 +161,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         rows -> Map.update(rows, {field, id}, %{leaf => version}, &Map.put(&1, leaf, version))
       end
 
-    EditSession.text(pid, {:written, keys, versions})
+    if entry do
+      # An unchanged column in the returned struct can still be the
+      # form's old base. Only a written field can explain a later value.
+      changed = Map.filter(collected, fn {key, _} -> Map.has_key?(save.changeset.changes, parent(key)) end)
+      returned = Text.written(entry, changed, keys)
+      EditSession.text(pid, {:committed, keys, versions, returned})
+    else
+      EditSession.text(pid, {:written, keys, versions})
+    end
   end
 
   def active?(socket), do: not is_nil(membership(socket))

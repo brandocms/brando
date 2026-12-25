@@ -124,18 +124,21 @@ defmodule Brando.EditSession.Text.Rows do
     rows = tracked(session, entry)
     stored = index(entry, rows)
 
-    if verify?(mode, seen, session.text_save, rows, stored) do
+    if verify?(mode, seen, session, rows, stored) do
       {:verify, session.text_save}
     else
       advance_clients(session, rows, stored, mode, removed)
     end
   end
 
-  defp verify?(_, {:verified, %{seen: seen}}, latest, _, _), do: seen != latest
-  defp verify?(:outside, _, _, rows, _), do: map_size(rows) > 0
+  # Either writer's result can include stale columns that Ecto didn't
+  # write. Check the bindings at announcement, including untouched and
+  # locked fields, even when the writer collected no text.
+  defp verify?(_, {:verified, %{seen: seen}}, session, _, _), do: seen != session.text_save
+  defp verify?(:outside, _, session, rows, _), do: map_size(rows) > 0 or entry_bound?(session.text)
 
-  defp verify?({:save, _, _}, seen, latest, rows, stored) do
-    seen != latest or
+  defp verify?({:save, _, _}, seen, session, rows, stored) do
+    seen != session.text_save or entry_bound?(session.text) or
       Enum.any?(rows, fn {{field, key}, row} ->
         id = if match?({:pending, _, _}, row), do: key, else: current(key, row)
         match?("id-" <> _, id) and not Map.has_key?(stored, {field, id})
@@ -143,6 +146,9 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   defp verify?(_, _, _, _, _), do: false
+
+  defp entry_bound?(nil), do: false
+  defp entry_bound?(text), do: Enum.any?(text.fields, fn {key, _} -> match?({:entry, _}, key) end)
 
   defp tracked(session, entry) do
     held = for {_, client} <- session.clients, {key, row} <- client[:text_rows] || %{}, into: %{}, do: {key, row}
@@ -172,12 +178,22 @@ defmodule Brando.EditSession.Text.Rows do
 
     clients =
       Map.new(session.clients, fn
-        {pid, %{text_rows: held} = client} -> {pid, %{client | text_rows: Map.take(current, Map.keys(held))}}
-        other -> other
+        {pid, %{text_rows: held} = client} ->
+          client = %{client | text_rows: Map.take(current, Map.keys(held))}
+          {pid, observe_write(client)}
+
+        other ->
+          other
       end)
 
     {:ok, clients, moves}
   end
+
+  # A read after a successful write has accounted for it. Its callback
+  # may still be running, but a later restore can reuse the same value.
+  # Writers still rendering keep their guards until they write.
+  defp observe_write(%{text_written: %{committed?: true}} = client), do: put_in(client.text_written.collected, %{})
+  defp observe_write(client), do: client
 
   defp index(entry, rows) do
     fields = MapSet.new(rows, fn {{field, _}, _} -> field end)

@@ -673,13 +673,16 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp pause_title_render(c, submit \\ &submit_async/2) do
-    page = Brando.ProposalFixtures.context().identity
+    pause_page_render(c, Brando.ProposalFixtures.context().identity, ~w(page title), "First", submit)
+  end
+
+  defp pause_page_render(c, page, path, value, submit) do
     {a, _} = live_form(c.conn, "/admin/pages/update/#{page.id}")
     {b, _} = live_form(c.other_conn, "/admin/pages/update/#{page.id}")
     for view <- [a, b], do: await_selector(view, "[data-block-uid]")
-    %{name: name} = bound = text(b, %{bind: true})
-    assert %{ok: true} = text(b, replace(bound, "First"))
-    await(fn -> shown(a) == "First" end)
+    %{name: name} = bound = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(b, replace(bound, value), path)
+    await(fn -> get_in(form_params(render(a), "#page_form_form"), path) == value end)
 
     # The inline block render runs after collection and before the write.
     ref = make_ref()
@@ -752,6 +755,44 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{title: "Second", uri: "unrelated"} = Repo.reload!(page)
     refute Map.has_key?(SessionText.dirty(:sys.get_state(pid).text), :title)
     for view <- [a, b], do: assert(%{name: ^name, value: "Second"} = text(view, %{bind: true}))
+  end
+
+  test "a title transfer after a late URI collision keeps the newer URI pending", c do
+    page = Brando.ProposalFixtures.context().identity
+    uri = "collision-#{page.id}"
+    Factory.insert(:page, creator: c.me, title: "Taken", language: page.language, uri: uri)
+    path = ~w(page uri)
+    {_, a, b, name, task, ref} = pause_page_render(c, page, path, uri, &pause_after_save/2)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    later = "later-#{page.id}"
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), later), path)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).uri == later
+    render_hook(with_target(a, cid_of(a, "#page_form-el")), "skip_permalink_redirect", %{})
+    send(b.pid, {:write, ref})
+    suffix = "#{uri}-1"
+    assert_receive {:written, %{uri: ^suffix}}, 5_000
+
+    before_announcement(b, task, fn ->
+      assert %{uri: ^suffix} = stored = Repo.reload!(page)
+      stored |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+      assert %{name: ^name, value: ^later} = text(a, %{bind: true}, path)
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).uri == later
+    end)
+
+    render_hook(with_target(b, cid_of(b, "#page_form-el")), "skip_permalink_redirect", %{})
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: ^later} = text(view, %{bind: true}, path)
+      assert get_in(form_params(render(view), "#page_form_form"), path) == later
+      assert shown(view) == "Outside"
+    end
+
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).uri == later
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert %{title: "Outside", uri: ^later} = Repo.reload!(page)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :uri)
+    for view <- [a, b], do: assert(%{name: ^name, value: ^later} = text(view, %{bind: true}, path))
   end
 
   test "an outside save during rendering preserves an undo after title collection", c do
@@ -830,7 +871,9 @@ defmodule BrandoAdmin.SharedTextTest do
     # Finish the earlier collection through the context while A waits.
     {:ok, stored} = Brando.RichTextDefaultFormTest.update_note(note.id, older, c.me)
     assert stored.subtitle == older.subtitle
-    :ok = EditSession.text(pid, {:saved, stored, {:save, versions, %{}}, %{}, seen})
+    mode = {:save, versions, %{}}
+    assert {:verify, read} = EditSession.text(pid, {:saved, stored, mode, %{}, seen})
+    assert :ok = EditSession.text(pid, {:saved, Repo.reload!(note), mode, %{}, {:verified, read}})
     send(a.pid, :announce)
     Task.await(first)
     assert Repo.reload!(note).subtitle == older.subtitle
@@ -1160,28 +1203,122 @@ defmodule BrandoAdmin.SharedTextTest do
     outside_replacement(c, true)
   end
 
-  defp outside_replacement(c, redeliver?) do
+  test "an outside restore can match the title a previous writer already committed", c do
+    outside_replacement(c, false, "First")
+  end
+
+  defp outside_replacement(c, redeliver?, replacement \\ "Outside") do
     {article, _, a, b} = article_forms(c)
     path = ~w(article title)
-    {_, %{title: "First"}, task} = write_first(a, b, path)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    {old, %{title: "First"}, task} = write_first(a, b, path)
 
-    before_announcement(a, task, fn ->
-      update = replace(text(b, %{bind: true}, path), "Second")
-      assert %{ok: true} = text(b, update, path)
-      save(b, "article", article_params(b))
-      assert %{title: "Second"} = saved = Repo.reload!(article)
-      if redeliver?, do: assert(%{ok: true} = text(b, update, path))
-      saved |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
-      assert %{value: "Outside"} = text(b, %{bind: true}, path)
-    end)
+    name =
+      before_announcement(a, task, fn ->
+        update = replace(text(b, %{bind: true}, path), "Second")
+        assert %{ok: true} = text(b, update, path)
+        save(b, "article", article_params(b))
+        assert %{title: "Second"} = saved = Repo.reload!(article)
+        if redeliver?, do: assert(%{ok: true} = text(b, update, path))
+        saved |> Ecto.Changeset.change(title: replacement) |> Brando.Content.Transfer.update_entry!()
+        assert %{name: name, value: ^replacement} = text(b, %{bind: true}, path)
+        refute name == old
+        refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+        name
+      end)
+
+    assert_saved_title(article, a, b, name, replacement)
+  end
+
+  test "a late callback can observe the outside restore before its notice arrives", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    {old, %{title: "First"}, task} = write_first(a, b, path)
+
+    outside =
+      before_announcement(a, task, fn ->
+        assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Second"), path)
+        save(b, "article", article_params(b))
+        assert %{title: "Second"} = saved = Repo.reload!(article)
+        saved |> Ecto.Changeset.change(title: "First") |> Repo.update!()
+      end)
+
+    assert %{name: name, value: "First"} = text(a, %{bind: true}, path)
+    refute name == old
+    EditSession.sync_saved(outside)
+    assert_saved_title(article, a, b, name, "First")
+  end
+
+  test "an undo after collection stays pending when a form sees an outside commit before its notice", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    {name, %{title: "First"} = saved, task} = write_first(a, b, path)
+
+    outside =
+      before_announcement(a, task, fn ->
+        assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), article.title), path)
+        saved |> Ecto.Changeset.change(title: "Outside") |> Repo.update!()
+      end)
+
+    EditSession.sync_saved(outside)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == article.title
+    for view <- [a, b], do: assert(%{name: ^name, value: "Rows"} = text(view, %{bind: true}, path))
+    save(b, "article", article_params(b))
+    assert Repo.reload!(article).title == article.title
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+  end
+
+  test "a saved title follows an outside commit noticed before the form verifies", c do
+    outside_during_verification(c, :before)
+  end
+
+  test "a saved title follows an outside commit noticed after the form verifies", c do
+    outside_during_verification(c, :after)
+  end
+
+  defp outside_during_verification(c, order) do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    %{name: old} = bound = text(a, %{bind: true}, path)
+    assert %{ok: true} = text(a, replace(bound, "First"), path)
+    save(a, "article", article_params(a))
+    assert %{title: "First"} = saved = Repo.reload!(article)
+    assert %{name: ^old, value: "First"} = text(a, %{bind: true}, path)
+
+    params = put_in(article_params(a), ~w(article year), "2026")
+    a |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article year)))
+    task = pause_after_save(a)
+    assert_receive {:written, %{title: "First", year: 2026}}, 5_000
+
+    # Commit independently and choose when to deliver the post-commit notice.
+    outside =
+      before_announcement(a, task, fn ->
+        outside = saved |> Ecto.Changeset.change(title: "Outside") |> Repo.update!()
+        if order == :before, do: EditSession.sync_saved(outside)
+        outside
+      end)
+
+    assert %{name: name, value: "Outside"} = text(a, %{bind: true}, path)
+    if order == :after, do: EditSession.sync_saved(outside)
+    refute name == old
+    assert_saved_title(article, a, b, name, "Outside")
+    assert Repo.reload!(article).year == 2026
+  end
+
+  defp assert_saved_title(article, a, b, name, title) do
+    path = ~w(article title)
+    pid = EditSession.whereis(EditSession.ref_for(article))
 
     for view <- [a, b] do
-      assert %{value: "Outside"} = text(view, %{bind: true}, path)
-      assert get_in(article_params(view), path) == "Outside"
+      assert %{name: ^name, value: ^title} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == title
     end
 
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
     save(b, "article", article_params(b))
-    assert Repo.reload!(article).title == "Outside"
+    assert Repo.reload!(article).title == title
+    for view <- [a, b], do: assert(%{name: ^name, value: ^title} = text(view, %{bind: true}, path))
   end
 
   @tag :capture_log
@@ -1215,6 +1352,21 @@ defmodule BrandoAdmin.SharedTextTest do
 
     assert %{value: "Changed"} = text(a, %{bind: true}, path)
     assert get_in(article_params(a), path) == "Changed"
+  end
+
+  test "an outside URI change with a stale title leaves the verified page title pristine", c do
+    %{a: a, b: b, page: page} = c
+    %{name: name} = bound = text(a, %{bind: true})
+    assert %{ok: true} = text(a, replace(bound, "First"))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "First"
+    uri = "outside-#{page.id}"
+    stale = page |> Ecto.Changeset.change(uri: uri) |> Brando.Content.Transfer.update_entry!()
+    assert stale.title == page.title
+    assert %{title: "First", uri: ^uri} = Repo.reload!(page)
+    for view <- [a, b], do: assert(%{name: ^name, value: "First"} = text(view, %{bind: true}))
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert %{title: "First", uri: ^uri} = Repo.reload!(page)
   end
 
   test "an outside verification retried after another transfer keeps the newer title", c do
@@ -2543,6 +2695,12 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp locked_subtitle(c) do
+    {article, a, b, path} = subtitle_forms(c)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Pending"), path)
+    {article, a, b, path}
+  end
+
+  defp subtitle_forms(c) do
     attrs = %{title: "Article", slug: "read-only", subtitle: "Before", language: "en", status: "draft"}
     {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
     url = "/admin/articles/update/#{article.id}/no-blocks"
@@ -2551,8 +2709,49 @@ defmodule BrandoAdmin.SharedTextTest do
     {b, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), admin), url, "article_form")
     path = ~w(article subtitle)
     assert %{error: true} = text(b, %{bind: true}, path)
-    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Pending"), path)
     {article, a, b, path}
+  end
+
+  test "a stale form cannot reset a locked subtitle first bound after the peer saved", c do
+    {article, a, b, path} = subtitle_forms(c)
+    hold_notice(article, b)
+    save(a, "article", put_in(article_params(a), path, "Saved"))
+    assert_receive {:entry_saved, _}, 5_000
+    assert %{name: name, value: "Saved"} = text(a, %{bind: true}, path)
+    assert source(b).data.subtitle == "Before"
+    save(b, "article", put_in(article_params(b), ~w(article status), "published"))
+    assert %{status: :published, subtitle: "Saved"} = Repo.reload!(article)
+    assert %{name: ^name, value: "Saved"} = text(a, %{bind: true}, path)
+    save(a, "article", article_params(a))
+    assert %{status: :published, subtitle: "Saved"} = Repo.reload!(article)
+  end
+
+  test "a stale form saving only status cannot rebaseline a locked subtitle", c do
+    {article, a, b, path} = locked_subtitle(c)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    hold_notice(article, b)
+    save(a, "article", article_params(a))
+    assert_receive {:entry_saved, _} = notice, 5_000
+    assert Repo.reload!(article).subtitle == "Pending"
+    assert source(b).data.subtitle == "Before"
+    assert %{name: old, value: "Pending"} = text(a, %{bind: true}, path)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :subtitle)
+
+    save(b, "article", put_in(article_params(b), ~w(article status), "published"))
+    assert %{status: :published, subtitle: "Pending"} = saved = Repo.reload!(article)
+    assert %{error: true} = text(b, %{bind: true}, path)
+    assert %{name: ^old, value: "Pending"} = text(a, %{bind: true}, path)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :subtitle)
+
+    saved |> Ecto.Changeset.change(subtitle: "Outside") |> Brando.Content.Transfer.update_entry!()
+    send(b.pid, notice)
+    assert %{name: name, value: "Outside"} = text(a, %{bind: true}, path)
+    refute name == old
+    assert get_in(article_params(a), path) == "Outside"
+    save(a, "article", article_params(a))
+    assert %{status: :published, subtitle: "Outside"} = Repo.reload!(article)
+    assert %{name: ^name, value: "Outside"} = text(a, %{bind: true}, path)
+    assert %{error: true} = text(b, %{bind: true}, path)
   end
 
   test "checking a title writer's role cannot guard a locked subtitle", c do

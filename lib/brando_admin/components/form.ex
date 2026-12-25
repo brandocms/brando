@@ -4739,13 +4739,13 @@ defmodule BrandoAdmin.Components.Form do
   # the new one, the rows it sends are the ones it showed before, and the
   # form keeps its own (`stale_relations/2`).
 
-  # Confirm the returned IDs and invalidate reads that started before
-  # this write committed. Publish the save only after the callbacks.
+  # Record the returned row IDs and shared values before callbacks so
+  # an earlier read is retried. Publish the save only after the callbacks.
   defp record_written_rows(entry, %{mutation_type: :update} = save) do
     keys = Map.get_lazy(save, :written_rows, fn -> RelationRows.written(save.changeset, entry) end)
 
-    if keys != %{} and Brando.config(:collaborative_text) == true do
-      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: SharedText.record_written(pid, keys, save)
+    if (keys != %{} or save.text_snapshot[:versions] not in [nil, %{}]) and Brando.config(:collaborative_text) == true do
+      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: SharedText.record_written(pid, keys, save, entry)
     end
 
     Map.put(save, :written_rows, keys)

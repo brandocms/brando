@@ -194,26 +194,27 @@ defmodule Brando.EditSession.Text do
 
   def verification(_, latest, _, :outside), do: %{seen: latest}
 
-  def verification(_, latest, entry, {:save, versions, keys}) do
-    written =
-      for {local, version} <- versions,
-          key = written_key(local, keys),
-          value = stored(entry, key),
-          is_binary(value),
-          into: %{},
-          do: {key, {version, value}}
+  def verification(_, latest, entry, {:save, versions, keys}),
+    do: %{seen: latest, written: written(entry, versions, keys)}
 
-    %{seen: latest, written: written}
+  def written(entry, versions, keys) do
+    for {local, version} <- versions,
+        key = written_key(local, keys),
+        value = stored(entry, key),
+        is_binary(value),
+        into: %{},
+        do: {key, {version, value}}
   end
 
   # A scoped read supplies the baseline for every leaf. Only a value on
   # the same row that still matches this write can be its normalization.
-  def confirmed({:verified, %{written: written}}, entry, {:save, _, keys}) do
+  def confirmed({:verified, %{written: written}}, entry, {:save, _, _}, writes) do
     versions = for {key, {version, value}} <- written, stored(entry, key) == value, into: %{}, do: {key, version}
-    {:save, versions, keys}
+    {:verified, versions, writes}
   end
 
-  def confirmed(_, _, mode), do: mode
+  def confirmed(_, _, :outside, writes), do: {:outside, writes}
+  def confirmed(_, _, mode, _), do: mode
 
   defp written_key({field, key, leaf}, keys), do: {field, get_in(keys, [field, key]) || key, leaf}
   defp written_key(key, _), do: key
@@ -281,10 +282,21 @@ defmodule Brando.EditSession.Text do
   defp replace_saved?({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
     do: replace_saved?({:save, rows[{field, id}]}, leaf, binding, value)
 
-  # An undo can equal the old baseline. Even a newer revision a peer
-  # already saved is pending again if an earlier writer just committed
-  # its collected text. A different outside replacement can still win.
-  defp replace_saved?({:outside, _, writes}, _, field, value) do
+  # A form can be the first to read an outside replacement. Apply the
+  # same pristine check before moving the baseline in either case.
+  defp replace_saved?({:verified, versions, writes}, key, field, value) do
+    versions[key] == {field.name, field.rev} or
+      (value != field.value and pristine?(field, value, writes))
+  end
+
+  defp replace_saved?({:outside, _, writes}, _, field, value), do: pristine?(field, value, writes)
+
+  defp replace_saved?({:save, _}, _, %{rev: 0}, _), do: true
+  defp replace_saved?({:save, versions}, key, field, _), do: versions[key] == {field.name, field.rev}
+
+  # An undo can equal the old baseline. A peer's saved revision becomes
+  # pending again if an older write has just landed on top of it.
+  defp pristine?(field, value, writes) do
     field.initial == field.value and
       Enum.all?(writes, fn write ->
         case write[field.name] do
@@ -294,9 +306,6 @@ defmodule Brando.EditSession.Text do
         end
       end)
   end
-
-  defp replace_saved?({:save, _}, _, %{rev: 0}, _), do: true
-  defp replace_saved?({:save, versions}, key, field, _), do: versions[key] == {field.name, field.rev}
 
   # Reset a binding and its Yjs clocks together. Never let a delayed bind
   # choose a new seed from a form that has not seen the replacement yet.

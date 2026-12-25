@@ -149,9 +149,12 @@ save joins the same text, even if other tabs still show the new row
 without its saved ID. If another editor adds a sibling row, you keep
 editing the row you opened.
 
-An outside save updates fields with no pending edits. If you undo a
-change after a form collects the text, even while it renders blocks,
-the undo stays pending until a save stores it. For example, if you
+An outside save updates fields with no pending edits. For example, if
+someone restores an earlier title while a form is finishing a save,
+both editors see the restored title. Saving a different field keeps it.
+
+If you undo a change after a form collects the text, even while it
+renders blocks, the undo stays pending until a save stores it. If you
 restore the original title and save before your tab sees another
 editor’s save, the database may still hold their title. Both tabs keep
 your undo through unrelated updates, and either editor can save it

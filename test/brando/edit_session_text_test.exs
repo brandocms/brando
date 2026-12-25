@@ -216,6 +216,13 @@ defmodule Brando.EditSessionTextTest do
     assert block["description"] == "two one"
   end
 
+  test "block text alone does not require a scoped entry read on save" do
+    {pid, _, _} = block_session()
+    assert {%{}, %{}, seen} = EditSession.text(pid, :collect_for_save)
+    assert :ok = EditSession.text(pid, {:saved, %{}, {:save, %{}, %{}}, %{}, seen})
+    assert :ok = EditSession.text(pid, {:saved, %{}, :outside})
+  end
+
   test "a list validation leaves unrelated values and rows without identities alone" do
     targets = %{["block", {"table_rows", {"id", 1}}, {"vars", {"id", 2}}, "value"] => "latest"}
     rows = [%{"vars" => [%{"id" => 2, "value" => "new row"}]}, nil, "value"]
@@ -258,7 +265,8 @@ defmodule Brando.EditSessionTextTest do
     # only the earlier title and announces before A returns.
     written = %{newer | uri: "already-taken-1"}
     stored = Map.merge(written, older)
-    :ok = EditSession.text(pid, {:saved, stored, {:save, b, %{}}, %{}, seen})
+    assert {:verify, read} = EditSession.text(pid, {:saved, stored, {:save, b, %{}}, %{}, seen})
+    assert :ok = EditSession.text(pid, {:saved, stored, {:save, b, %{}}, %{}, {:verified, read}})
     assert EditSession.text(pid, :values) == newer
     mode = {:save, a, %{}}
     assert {:verify, token} = EditSession.text(pid, {:saved, written, mode, %{}, seen})
@@ -322,7 +330,9 @@ defmodule Brando.EditSessionTextTest do
     :ok = EditSession.text(pid, {:update, @key, name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
     send(pid, {:expire_rows, token})
     assert :sys.replace_state(pid, &%{&1 | grace_ms: 0}).interrupted_rows == %{}
-    :ok = EditSession.text(pid, {:saved, %{title: "Outside"}, :outside})
+    outside = %{title: "Outside"}
+    assert {:verify, read} = EditSession.text(pid, {:saved, outside, :outside})
+    assert :ok = EditSession.text(pid, {:saved, outside, :outside, %{}, {:verified, read}})
     assert {:ok, %{value: "Outside"}} = EditSession.text(pid, bind)
   end
 
@@ -379,6 +389,26 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
   end
 
+  test "a successful scalar write invalidates an outside read before the form callback returns" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    bind = {:bind, @key, :plain, "Title"}
+    {:ok, %{name: name} = field} = EditSession.text(pid, bind)
+    update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "New ")
+    :ok = EditSession.text(pid, {:update, @key, name, update, nil})
+    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {saved, versions, _} = EditSession.text(pid, {:collect_for_save, checked, [:title]})
+
+    before = %{title: "Outside"}
+    assert {:verify, read} = EditSession.text(pid, {:saved, before, :outside})
+    :ok = EditSession.text(pid, {:committed, %{}, %{}, Text.written(saved, versions, %{})})
+    assert {:verify, retry} = EditSession.text(pid, {:saved, before, :outside, %{}, {:verified, read}})
+    refute retry == read
+    assert :ok = EditSession.text(pid, {:saved, saved, :outside, %{}, {:verified, retry}})
+    assert {:ok, %{name: ^name, value: "New Title"}} = EditSession.text(pid, bind)
+    assert Text.dirty(:sys.get_state(pid).text) == %{}
+  end
+
   test "a joiner seeing the new ID invalidates an older verification that missed its commit" do
     ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
     {:ok, pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "new-quote"}])
@@ -427,7 +457,9 @@ defmodule Brando.EditSessionTextTest do
     {values, versions, seen} = EditSession.text(pid, :collect)
     assert values == %{{:quotes, "id-current", :text} => "New Quote"}
     entry = %{quotes: [%{id: "current", text: "New Quote"}]}
-    assert :ok = EditSession.text(pid, {:saved, entry, {:save, versions, %{}}, %{}, seen})
+    mode = {:save, versions, %{}}
+    assert {:verify, read} = EditSession.text(pid, {:saved, entry, mode, %{}, seen})
+    assert :ok = EditSession.text(pid, {:saved, entry, mode, %{}, {:verified, read}})
     assert :sys.get_state(pid).interrupted_rows == %{}
     assert {:ok, %{name: ^name, value: "New Quote"}} = EditSession.text(pid, {:bind, key, :plain, "Quote"})
   end
