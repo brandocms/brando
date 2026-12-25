@@ -208,6 +208,31 @@ With them, three tools that add images to the media library (below):
 `brando_figma_status`, which checks how the site reaches Figma
 ([Connect Figma](#connect-figma)).
 
+### What editors see on an entry
+
+If you can read an entry, its admin toolbar and the website editor sidebar
+show recent activity by connected tools in the current site environment.
+Hover over a robot avatar or focus it to see the tool and the person it
+acts for, for example **Claude · via MCP for Ingrid**. The tool has no
+cursor, field lock or follow button.
+
+The avatar appears when the tool successfully reads the entry, its media
+or translation work, or prepares, previews or cancels a proposal for it.
+Each call extends the avatar's stay to three minutes. Reading a synchronized
+translation's work or proposing a new translation also shows activity on the
+source. Searches and listings add no avatars.
+
+A pending proposal marks only the entries it changes directly. Reading a
+translation source leaves it unmarked. Replacing a shared image file in
+place leaves the entries that use it unmarked too.
+
+The mark stays after the tool leaves and clears when the proposal expires,
+is discarded, cancelled or applied, or is replaced by one that no longer
+changes the entry. The owner can open each proposal in a new tab from the
+mark. Colleagues see only that a proposal is pending. To read it, they need
+a review link the owner explicitly shares and permission to read the entries.
+Opening a review checks current access.
+
 ### Follow up on proposals
 
 Three content tools are offered only to connected tools, not to the

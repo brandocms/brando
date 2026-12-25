@@ -1,0 +1,1 @@
+- The entry toolbar and website editor sidebar show which connected AI tools recently worked on the entry and which proposals await review, with links for their owners.

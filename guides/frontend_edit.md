@@ -80,6 +80,10 @@ The sidebar also says:
 - when a revision of the entry is scheduled to be published, which will
   replace changes made now.
 
+If you can read the entry, the sidebar also shows recent activity by
+[connected tools](mcp.md#what-editors-see-on-an-entry) and proposals
+awaiting review.
+
 A synchronized translation's structure and media follow its source, as in the
 admin: only its text can be edited.
 

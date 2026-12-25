@@ -37,6 +37,7 @@ defmodule Brando.Supervisor do
   @doc "The supervisor's children, in the order they start."
   def children do
     children = [
+      Brando.AgentPresence,
       Brando.MarkdownSources.RateLimiter,
       Brando.MarkdownSources.SignatureCheck,
       Brando.MarkdownSources.ReadSlots,

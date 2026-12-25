@@ -50,6 +50,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Button
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.FilePicker
+  alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.AlternatesDrawer
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.BlockField
@@ -5945,10 +5946,25 @@ defmodule BrandoAdmin.Components.Form do
               </button>
             </nav>
 
-            <.form_presences :if={@layout != :entry} presences={@presences} current_user={@current_user} />
+            <.form_presences
+              :if={@layout != :entry}
+              form_id={@id}
+              presences={@presences}
+              current_user={@current_user}
+              schema={@schema}
+              entry_id={@entry_id && @entry.id}
+              read_generation={@read_generation}
+            />
 
             <div :if={@layout == :entry} class="form-tab-builtins">
-              <.form_presences presences={@presences} current_user={@current_user} />
+              <.form_presences
+                form_id={@id}
+                presences={@presences}
+                current_user={@current_user}
+                schema={@schema}
+                entry_id={@entry_id && @entry.id}
+                read_generation={@read_generation}
+              />
               <%!-- Where the save state goes, while a heavy entry's blocks
                     load. The status mounts once they have, with the
                     recovery state they come with. --%>
@@ -6442,7 +6458,11 @@ defmodule BrandoAdmin.Components.Form do
     """
   end
 
-  attr :presences, :list
+  attr :form_id, :string, required: true
+  attr :schema, :atom, required: true
+  attr :entry_id, :any, required: true
+  attr :read_generation, :integer, required: true
+  attr :presences, :map
   attr :current_user, :map, required: true
 
   # The editors present, each dotted in the colour their field presence has
@@ -6481,6 +6501,15 @@ defmodule BrandoAdmin.Components.Form do
           <.presence_avatar user={user} />
         </button>
       <% end %>
+      <.live_component
+        :if={is_integer(@entry_id)}
+        module={Agents}
+        id={"#{@form_id}-agents"}
+        schema={@schema}
+        entry_id={@entry_id}
+        current_user={@current_user}
+        read_generation={@read_generation}
+      />
     </div>
     """
   end

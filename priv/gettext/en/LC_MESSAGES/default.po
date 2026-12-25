@@ -28,6 +28,11 @@ msgstr ""
 msgid "%{action} is not available for %{resource}"
 msgstr ""
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "%{agent} · for %{name}"
+msgstr ""
+
 #: lib/brando/notifications/message.ex
 #, elixir-autogen, elixir-format
 msgid "%{author} mentioned %{names} in a note on %{title}"
@@ -71,6 +76,11 @@ msgstr ""
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "%{client} via MCP"
+msgstr ""
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "%{client} · via MCP for %{name}"
 msgstr ""
 
 #: lib/brando_admin/components/module_files.ex
@@ -3802,6 +3812,11 @@ msgstr ""
 msgid "Ask the Assistant about “%{query}”"
 msgstr ""
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Ask the owner for a review link."
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask your developer to finish the setup."
@@ -6031,6 +6046,11 @@ msgstr ""
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Connected over MCP"
+msgstr ""
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Connected tool"
 msgstr ""
 
 #: lib/brando_admin/components/activity.ex
@@ -15898,6 +15918,7 @@ msgstr ""
 msgid "Open preview in new window"
 msgstr ""
 
+#: lib/brando_admin/components/form/agents.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
@@ -16522,6 +16543,13 @@ msgstr ""
 msgid "Pending operations"
 msgstr ""
 
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Pending proposal"
+msgid_plural "%{count} pending proposals"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "People"
@@ -17008,6 +17036,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Proposal"
+msgstr ""
+
+#: lib/brando_admin/components/form/agents.ex
+#, elixir-autogen, elixir-format
+msgid "Proposal %{number}"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex

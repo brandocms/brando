@@ -46,7 +46,9 @@ defmodule Brando.MCP.Tools do
   every proposal validated and reviewed.
   """
 
+  alias Brando.AgentPresence
   alias Brando.AI.Agent.Guidance
+  alias Brando.Content.Proposals
   alias Brando.Content.Proposals.Codec
   alias Brando.Content.Proposals.Tools, as: Registry
   alias Brando.Figma.Tools, as: FigmaTools
@@ -151,7 +153,7 @@ defmodule Brando.MCP.Tools do
     }
 
     args = Map.delete(args, "_meta")
-    call = fn -> name |> Registry.call(args, context) |> with_guidance(name) end
+    call = fn -> name |> Registry.call_with_entries(args, context) |> with_guidance(name) end
     called(name, args, auth, tenant, fn -> run(name, context, tenant, call) end)
   end
 
@@ -211,7 +213,14 @@ defmodule Brando.MCP.Tools do
 
     due? = Watch.due?(grant.id)
     link = if due? or name == "prepare_proposal", do: %{watch_url: Watch.url(grant)}, else: %{}
-    {ok?, payload, linked?} = encode_result(fun.(), link)
+
+    {result, entries} =
+      case fun.() do
+        {:ok, {data, entries}} -> {{:ok, data}, entries}
+        result -> {result, []}
+      end
+
+    {ok?, payload, linked?} = encode_result(result, link)
     if linked? or not due?, do: Watch.delivered(grant.id)
 
     duration = System.monotonic_time(:millisecond) - started
@@ -219,6 +228,10 @@ defmodule Brando.MCP.Tools do
 
     recorded =
       MCP.in_tenant(tenant, fn ->
+        for entry <- entries, ok? do
+          AgentPresence.touch(entry, "mcp:#{grant.client_id}", Proposals.client_name(grant.client_name), :mcp, user)
+        end
+
         Brando.Activity.tool_called(grant, user, name,
           ok: ok?,
           token_id: auth.token.id,

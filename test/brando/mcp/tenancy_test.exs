@@ -7,11 +7,14 @@ defmodule Brando.MCP.TenancyTest do
 
   import Brando.MCPHelpers
 
+  alias Brando.AgentPresence
   alias Brando.Authorization.{Boundary, Groups, Migration, Scope}
+  alias Brando.Content.Proposals.Pending
   alias Brando.Environments.Environment
   alias Brando.Factory
   alias Brando.MCP
   alias Brando.MCP.OAuth
+  alias Brando.Pages.Page
   alias Brando.Sites.Site
   alias Brando.Tenant.Cache
 
@@ -195,6 +198,36 @@ defmodule Brando.MCP.TenancyTest do
       end)
     end
 
+    test "the same page id has its own agent and pending proposals per environment", %{
+      user: user,
+      tenants: [live, staging, _]
+    } do
+      id = System.unique_integer([:positive])
+
+      for %{prefix: prefix} <- [live, staging] do
+        :ok = Brando.Environments.Schema.create(prefix)
+        :ok = Brando.TenantCloners.clone_structure("public", prefix)
+        Repo.insert!(Factory.build(:page, creator: user, id: id, status: :draft), prefix: prefix)
+      end
+
+      token = connect_directly(user, staging)["access_token"]
+      target = %{"content_type" => inspect(Page), "id" => id}
+      op = %{"op" => "set_fields", "target" => target, "fields" => %{"title" => "Only in staging"}}
+
+      assert %{"result" => %{"structuredContent" => %{"proposal_id" => proposal}}} =
+               call_tool(staging, token, "prepare_proposal", %{"operations" => [op]})
+
+      MCP.in_tenant(staging, fn ->
+        Brando.EditSessionEditors.await(fn -> AgentPresence.list(Page, id) != [] end)
+        assert [%{id: ^proposal}] = Pending.list(Page, id, user)
+      end)
+
+      MCP.in_tenant(live, fn ->
+        assert AgentPresence.list(Page, id) == []
+        assert Pending.list(Page, id, user) == []
+      end)
+    end
+
     test "resources are matched exactly", %{tenants: [acme | _]} do
       base = MCP.base_url()
       assert {:ok, ^acme} = MCP.tenant_for_resource(base <> "/mcp/acme/production")
@@ -243,6 +276,17 @@ defmodule Brando.MCP.TenancyTest do
       # Taken away mid-session: the next call is refused.
       {:ok, _} = Groups.remove_member(c.scope, group.id, c.user.id)
       assert rpc(c.tenant, tokens["access_token"], "ping").status == 403
+    end
+
+    test "a connected tool refused the page leaves no presence", c do
+      grant(c, ~w(brando.admin.access brando.mcp.connect))
+      page = Factory.insert(:page, creator: c.owner)
+      token = connect_directly(c.user, c.tenant)["access_token"]
+      target = %{"content_type" => inspect(Page), "id" => page.id}
+
+      assert %{"result" => %{"isError" => true}} = call_tool(c.tenant, token, "entry_outline", target)
+      :sys.get_state(AgentPresence)
+      assert AgentPresence.list(Page, page.id) == []
     end
 
     test "no preset group gets brando.mcp.connect" do

@@ -593,6 +593,8 @@
 
   .page-presences {
     margin: 0;
+    align-items: center;
+    row-gap: 4px;
 
     .user-presence > .avatar {
       display: flex;
@@ -854,7 +856,7 @@
      there are several; each avatar names its editor. */
   .form-tab-builtins .page-presences {
     flex: none;
-    flex-wrap: nowrap;
+    max-width: 100%;
     column-gap: 0;
     margin: 0 4px 0 0;
 
