@@ -387,7 +387,7 @@ defmodule Brando.EditSession do
 
   # The writer's struct can have stale embeds or, after a concurrent
   # commit, stale scalars. Refresh what the scoped query actually loads,
-  # keeping preloaded associations and virtual fields from the writer.
+  # including bound associations the writer had loaded. Keep virtual fields.
   defp sync_outside_text(pid, entry) do
     case text(pid, {:saved, entry, :outside}) do
       {:verify, request} -> verify_outside_text(pid, entry, request)
@@ -398,7 +398,9 @@ defmodule Brando.EditSession do
   defp verify_outside_text(pid, %schema{id: id} = entry, request) do
     with %^schema{} = stored <- schema |> Boundary.query(schema) |> Brando.Repo.get(id),
          true <- ref_for(stored) == ref_for(entry),
-         current = Map.merge(entry, Map.take(stored, schema.__schema__(:query_fields))),
+         stored = Brando.Repo.preload(stored, request.associations),
+         fields = schema.__schema__(:query_fields) ++ schema.__schema__(:associations),
+         current = Map.merge(entry, Map.take(stored, fields)),
          {:verify, retry} <- text(pid, {:saved, current, :outside, %{}, {:verified, request}}) do
       verify_outside_text(pid, entry, retry)
     end
@@ -1011,10 +1013,10 @@ defmodule Brando.EditSession do
 
     case TextRows.saved(session, entry, mode, removed, seen) do
       {:verify, latest} ->
-        {:reply, {:verify, Text.verification(seen, latest, entry, mode)}, session}
+        {:reply, {:verify, Text.verification(seen, latest, entry, mode, session.text)}, session}
 
       {:ok, clients, moves} ->
-        confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session))
+        confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
         clients = if mode == :outside, do: clients, else: release_rows(clients, pid)
         save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
     end
@@ -1039,7 +1041,8 @@ defmodule Brando.EditSession do
   defp release_rows(clients, _), do: clients
 
   defp save_text(session, entry, mode, removed, moves) do
-    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
+    {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
+    session = TextRows.observe(session, moves, unloaded)
 
     cursors =
       Map.new(session.cursors, fn
@@ -1047,7 +1050,7 @@ defmodule Brando.EditSession do
         other -> other
       end)
 
-    session = %{session | cursors: cursors, text_save: make_ref(), interrupted_rows: %{}}
+    session = %{session | cursors: cursors, text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
   end
@@ -1063,7 +1066,14 @@ defmodule Brando.EditSession do
     if Enum.all?(versions, fn {key, _} -> is_map_key(checked, key) end) do
       values = Map.take(TextRows.values(client, Text.values(session.text)), allowed)
       versions = Map.take(versions, allowed)
-      collected = Map.new(versions, fn {key, {name, rev}} -> {name, {rev, Map.fetch!(values, key)}} end)
+
+      # A normalization can replace the binding without changing the
+      # field. Keep its session key and the exact version the form took.
+      collected =
+        for {key, version} <- versions,
+            {{:entry, current}, _} <- [TextRows.resolve(client, {:entry, key}, nil)],
+            into: %{},
+            do: {current, {version, :pending}}
 
       session = if collected == %{}, do: session, else: put_write(session, pid, %{}, %{}, collected)
       {:reply, {values, versions, session.text_save}, session}
@@ -1083,9 +1093,9 @@ defmodule Brando.EditSession do
   # Record the returned values before callbacks, without publishing a
   # save. A scoped read already in flight must start again.
   defp write_text(session, pid, {:committed, keys, versions, returned}) do
-    values = Map.new(returned, fn {_, {{name, _}, value}} -> {name, value} end)
+    values = Map.new(returned, fn {_, {version, value}} -> {version, value} end)
     collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
-    written = Map.new(collected, fn {name, {rev, _}} -> {name, {rev, values[name]}} end)
+    written = Map.new(collected, fn {key, {version, _}} -> {key, {version, values[version]}} end)
     session = put_write(session, pid, keys, versions, written)
     session = put_in(session.clients[pid][:text_written][:committed?], true)
     {:reply, :ok, %{session | text_save: make_ref()}}

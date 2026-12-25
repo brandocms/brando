@@ -190,11 +190,22 @@ defmodule Brando.EditSession.Text do
 
   # Keep the writer's own leaves in the verification request, even if
   # another save invalidates the read and the form has to repeat it.
-  def verification({:verified, request}, latest, _, _), do: %{request | seen: latest}
+  def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
 
-  def verification(_, latest, _, :outside), do: %{seen: latest}
+  # The outside writer may have loaded a subform before another editor
+  # saved it. Refresh just the loaded associations with bound leaves.
+  def verification(_, latest, entry, :outside, text) do
+    associations =
+      for {:entry, {field, _, _}} <- Map.keys((text && text.fields) || %{}),
+          is_struct(entry) and field in entry.__struct__.__schema__(:associations),
+          Ecto.assoc_loaded?(Map.fetch!(entry, field)),
+          uniq: true,
+          do: field
 
-  def verification(_, latest, entry, {:save, versions, keys}),
+    %{seen: latest, associations: associations}
+  end
+
+  def verification(_, latest, entry, {:save, versions, keys}, _),
     do: %{seen: latest, written: written(entry, versions, keys)}
 
   def written(entry, versions, keys) do
@@ -222,23 +233,24 @@ defmodule Brando.EditSession.Text do
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
   def saved(text, entry, mode, removed \\ %{}, moves \\ %{})
-  def saved(nil, _, _, _, _), do: {[], nil}
+  def saved(nil, _, _, _, _), do: {[], nil, []}
 
   def saved(text, entry, mode, removed, moves) do
     text = promote(text, moves)
     mode = promote_versions(mode, moves)
 
-    {fields, reset} =
-      Enum.reduce(text.fields, {text.fields, %{}}, fn
+    {fields, reset, unloaded} =
+      Enum.reduce(text.fields, {text.fields, %{}, []}, fn
         {{:entry, key} = id, field}, acc ->
           value = stored(entry, key, mode, removed)
-          record_saved(acc, id, field, value, replace_saved?(mode, key, field, value))
+          record_saved(acc, id, field, value, decision(mode, key, field, value))
 
         _, acc ->
           acc
       end)
 
-    replace(%{text | fields: fields}, reset)
+    {names, text} = replace(%{text | fields: fields}, reset, :saved)
+    {names, text, unloaded}
   end
 
   defp promote(text, moves) when moves == %{}, do: text
@@ -253,10 +265,7 @@ defmodule Brando.EditSession.Text do
     %{text | fields: fields}
   end
 
-  defp promote_versions({:save, versions, _}, moves) when moves == %{}, do: {:save, versions}
-
-  defp promote_versions({:save, versions, _}, moves),
-    do: {:save, Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)}
+  defp promote_versions({:save, versions, _}, moves), do: {:save, Rows.move_keys(versions, moves)}
 
   defp promote_versions(:outside, moves), do: promote_versions({:outside, []}, moves)
 
@@ -267,52 +276,70 @@ defmodule Brando.EditSession.Text do
 
   defp promote_versions(mode, _), do: mode
 
-  defp record_saved(acc, _, _, :unloaded, _), do: acc
-  defp record_saved({fields, reset}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed)}
+  defp record_saved({fields, reset, unloaded}, {:entry, key}, _, :unloaded, _), do: {fields, reset, [key | unloaded]}
+  defp record_saved({fields, reset, unloaded}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed), unloaded}
 
-  defp record_saved({fields, reset}, id, field, value, replace?) do
-    reset = if replace? and value != field.value, do: Map.put(reset, id, value), else: reset
-    field = if replace?, do: Map.put(field, :saved_rev, field.rev), else: field
-    {Map.put(fields, id, %{field | initial: value}), reset}
+  defp record_saved({fields, reset, unloaded}, id, field, value, decision) do
+    reset = if decision == :take and value != field.value, do: Map.put(reset, id, value), else: reset
+
+    field =
+      case decision do
+        :take -> Map.put(field, :saved_rev, field.rev)
+        :keep when value != field.value -> Map.delete(field, :saved_rev)
+        _ -> field
+      end
+
+    {Map.put(fields, id, %{field | initial: value}), reset, unloaded}
   end
 
-  defp replace_saved?(:working_copy, _, _, _), do: true
+  defp decision(:working_copy, _, _, _), do: :take
 
   # An outside writer can be first to see this insert.
-  defp replace_saved?({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
-    do: replace_saved?({:save, rows[{field, id}]}, leaf, binding, value)
+  defp decision({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
+    do: decision({:save, rows[{field, id}]}, leaf, binding, value)
 
   # A form can be the first to read an outside replacement. Apply the
   # same pristine check before moving the baseline in either case.
-  defp replace_saved?({:verified, versions, writes}, key, field, value) do
-    versions[key] == {field.name, field.rev} or
-      (value != field.value and pristine?(field, value, writes))
+  defp decision({:verified, versions, writes}, key, field, value) do
+    cond do
+      versions[key] == {field.name, field.rev} -> :take
+      value == field.value -> :keep
+      true -> outside(key, field, value, writes)
+    end
   end
 
-  defp replace_saved?({:outside, _, writes}, _, field, value), do: pristine?(field, value, writes)
+  defp decision({:outside, _, writes}, key, field, value), do: outside(key, field, value, writes)
 
-  defp replace_saved?({:save, _}, _, %{rev: 0}, _), do: true
-  defp replace_saved?({:save, versions}, key, field, _), do: versions[key] == {field.name, field.rev}
+  defp decision({:save, _}, _, %{rev: 0}, _), do: :take
 
-  # An undo can equal the old baseline. A peer's saved revision becomes
-  # pending again if an older write has just landed on top of it.
-  defp pristine?(field, value, writes) do
-    field.initial == field.value and
-      Enum.all?(writes, fn write ->
-        case write[field.name] do
-          nil -> true
-          {rev, _} when rev == field.rev -> true
-          {_, collected} -> field[:saved_rev] == field.rev and collected != value
-        end
-      end)
+  defp decision({:save, versions}, key, field, _),
+    do: if(versions[key] == {field.name, field.rev}, do: :take, else: :keep)
+
+  # An undo can equal the old baseline. A saved revision is pending
+  # again if an older write landed on top of it. Until the context
+  # returns we may already see its normalization. Move the baseline
+  # but retain the saved revision so a distinct outside value can be
+  # accepted once we know what the earlier writer actually stored.
+  defp outside(key, field, value, writes) do
+    version = {field.name, field.rev}
+    earlier = for write <- writes, {other, result} <- [write[key]], other != version, do: result
+
+    cond do
+      earlier == [] -> if field.initial == field.value, do: :take, else: :keep
+      field[:saved_rev] != field.rev or value in earlier -> :keep
+      :pending in earlier -> :defer
+      true -> :take
+    end
   end
 
   # Reset a binding and its Yjs clocks together. Never let a delayed bind
   # choose a new seed from a form that has not seen the replacement yet.
-  def replace(nil, _), do: {[], nil}
-  def replace(text, changes) when changes == %{}, do: {[], text}
+  def replace(text, changes), do: replace(text, changes, :edit)
 
-  def replace(text, changes) do
+  defp replace(nil, _, _), do: {[], nil}
+  defp replace(text, changes, _) when changes == %{}, do: {[], text}
+
+  defp replace(text, changes, source) do
     {names, next} = drop(text, fn key, _ -> Map.has_key?(changes, key) end)
 
     next =
@@ -325,7 +352,7 @@ defmodule Brando.EditSession.Text do
 
           case bind(acc, key, old.kind, value) do
             {:ok, _, acc} ->
-              update_in(acc.fields[key], &%{&1 | initial: old.initial, target: old.target, rev: 1})
+              update_in(acc.fields[key], &replacement(&1, old, source))
 
             :error ->
               acc
@@ -333,6 +360,13 @@ defmodule Brando.EditSession.Text do
       end)
 
     {names, next}
+  end
+
+  # A normalization starts a new binding on a saved revision. An
+  # explicit edit such as a draft restore still needs to be saved.
+  defp replacement(fresh, old, source) do
+    fresh = %{fresh | initial: old.initial, target: old.target, rev: 1}
+    if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
   end
 
   # A write that didn't give this new embedded row an id says nothing

@@ -795,6 +795,129 @@ defmodule BrandoAdmin.SharedTextTest do
     for view <- [a, b], do: assert(%{name: ^name, value: ^later} = text(view, %{bind: true}, path))
   end
 
+  test "a late write keeps the newer server-adjusted URI on its replacement binding", c do
+    {page, a, b, name, adjusted, older, task} = normalized_uri(c, &submit_async/2)
+    Task.await(task)
+    assert Repo.reload!(page).uri == older
+    assert_pending_uri(page, a, b, name, adjusted)
+  end
+
+  test "a distinct outside URI replaces a normalized one during an earlier writer's callback", c do
+    replace_normalized_uri(c, :after_save)
+  end
+
+  test "a distinct outside URI survives verification before the earlier writer returns", c do
+    replace_normalized_uri(c, :after_commit)
+  end
+
+  defp replace_normalized_uri(c, stage) do
+    submit = if stage == :after_commit, do: &pause_after_commit/2, else: &pause_after_save/2
+    {page, a, b, name, _, older, task} = normalized_uri(c, submit)
+    path = ~w(page uri)
+    outside = "outside-#{page.id}"
+
+    if stage == :after_commit do
+      assert_receive :committed, 5_000
+    else
+      assert_receive {:written, %{uri: ^older}}, 5_000
+    end
+
+    before_announcement(b, task, fn ->
+      assert %{uri: ^older} = stored = Repo.reload!(page)
+      stored |> Ecto.Changeset.change(uri: outside) |> Brando.Content.Transfer.update_entry!()
+
+      if stage == :after_save do
+        assert %{name: fresh, value: ^outside} = text(a, %{bind: true}, path)
+        refute fresh == name
+      end
+    end)
+
+    render_hook(with_target(b, cid_of(b, "#page_form-el")), "skip_permalink_redirect", %{})
+
+    for view <- [a, b] do
+      assert %{name: fresh, value: ^outside} = text(view, %{bind: true}, path)
+      refute fresh == name
+      assert get_in(form_params(render(view), "#page_form_form"), path) == outside
+    end
+
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :uri)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).uri == outside
+  end
+
+  defp normalized_uri(c, submit) do
+    page = Brando.ProposalFixtures.context().identity
+    uri = "collision-#{page.id}"
+    Factory.insert(:page, creator: c.me, title: "Taken", language: page.language, uri: uri)
+    path = ~w(page uri)
+    older = "older-#{page.id}"
+    {_, a, b, old, task, ref} = pause_page_render(c, page, path, older, submit)
+
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), uri), path)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    adjusted = Repo.reload!(page).uri
+    refute adjusted in [uri, page.uri, older]
+    render_hook(with_target(a, cid_of(a, "#page_form-el")), "skip_permalink_redirect", %{})
+    assert %{name: name, value: ^adjusted} = text(a, %{bind: true}, path)
+    refute name == old
+    assert get_in(form_params(render(a), "#page_form_form"), path) == adjusted
+
+    send(b.pid, {:write, ref})
+    {page, a, b, name, adjusted, older, task}
+  end
+
+  test "a callback reading a late collision before the context returns keeps the newer URI", c do
+    page = Brando.ProposalFixtures.context().identity
+    uri = "collision-#{page.id}"
+    Factory.insert(:page, creator: c.me, title: "Taken", language: page.language, uri: uri)
+    path = ~w(page uri)
+    {_, a, b, name, last, ref} = pause_page_render(c, page, path, uri, &pause_after_commit/2)
+    later = "later-#{page.id}"
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), later), path)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).uri == later
+    render_hook(with_target(a, cid_of(a, "#page_form-el")), "skip_permalink_redirect", %{})
+    assert %{name: ^name, value: ^later} = text(a, %{bind: true}, path)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Title only"))
+    first = pause_after_save(a, "page")
+    assert_receive {:written, %{title: "Title only", uri: ^later}}, 5_000
+
+    send(b.pid, {:write, ref})
+    assert_receive :committed, 5_000
+    assert %{uri: adjusted, title: "Title only"} = Repo.reload!(page)
+    refute adjusted in [uri, page.uri, later]
+    send(a.pid, :announce)
+    Task.await(first)
+
+    before_announcement(b, last, fn ->
+      assert %{name: ^name, value: ^later} = text(a, %{bind: true}, path)
+      assert get_in(form_params(render(a), "#page_form_form"), path) == later
+      pid = EditSession.whereis(EditSession.ref_for(page))
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).uri == later
+    end)
+
+    assert_pending_uri(page, a, b, name, later)
+    assert Repo.reload!(page).title == "Title only"
+  end
+
+  defp assert_pending_uri(page, a, b, name, value) do
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    path = ~w(page uri)
+    render_hook(with_target(b, cid_of(b, "#page_form-el")), "skip_permalink_redirect", %{})
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: ^value} = text(view, %{bind: true}, path)
+      assert get_in(form_params(render(view), "#page_form_form"), path) == value
+    end
+
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).uri == value
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert Repo.reload!(page).uri == value
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :uri)
+    for view <- [a, b], do: assert(%{name: ^name, value: ^value} = text(view, %{bind: true}, path))
+  end
+
   test "an outside save during rendering preserves an undo after title collection", c do
     {page, a, b, name, task, ref} = pause_title_render(c)
     pid = EditSession.whereis(EditSession.ref_for(page))
@@ -885,12 +1008,12 @@ defmodule BrandoAdmin.SharedTextTest do
 
   # Stop inside the context, while a committed write is already visible
   # but the form has not yet received its result.
-  defp pause_after_commit(view) do
+  defp pause_after_commit(view, root \\ "article") do
     ref = make_ref()
-    config = {self(), view.pid, ref, Brando.SyncTest.Article.__schema__(:source)}
+    config = {self(), view.pid, ref, form_assigns(view).schema.__schema__(:source)}
     :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.pause_commit/4, config)
     on_exit(fn -> :telemetry.detach(ref) end)
-    submit_async(view, "article")
+    submit_async(view, root)
   end
 
   def pause_commit(_, _, %{source: source, query: "UPDATE " <> _}, {test, view, ref, source}) when view == self() do
@@ -1083,6 +1206,72 @@ defmodule BrandoAdmin.SharedTextTest do
     task = pause_after_save(a)
     assert_receive {:written, written}, 5_000
     {name, written, task}
+  end
+
+  test "a title transfer without items cannot settle a pending item undo", c do
+    item_undo(c, :unloaded)
+  end
+
+  test "a title transfer with stale preloaded items cannot settle a pending item undo", c do
+    item_undo(c, :stale)
+  end
+
+  @tag :capture_log
+  test "a title transfer without items keeps an interrupted writer's item undo during grace", c do
+    item_undo(c, :interrupted)
+  end
+
+  defp item_undo(c, stage) do
+    {article, item, a, b} = article_forms(c)
+    stale = if stage == :stale, do: Repo.preload(article, :items, force: true)
+    path = ~w(article items 0 label)
+    key = {:items, "id-#{item.id}", :label}
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    {name, %{items: [%{label: "First"}]}, task} = write_first(a, b, path)
+    assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Item"), path)
+
+    transfer = fn ->
+      base = stale || Repo.get!(Brando.SyncTest.Article, article.id)
+      result = base |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+      baseline = :sys.get_state(pid).text.fields[{:entry, key}].initial
+
+      if stale do
+        assert [%{label: "Item"}] = result.items
+        assert baseline == "First"
+      else
+        refute Ecto.assoc_loaded?(result.items)
+        assert baseline == "Item"
+      end
+
+      assert Repo.reload!(item).label == "First"
+      assert %{name: ^name, value: "Item"} = text(b, %{bind: true}, path)
+    end
+
+    views =
+      if stage == :interrupted do
+        :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+        fail_callback(a, task)
+        await(fn -> not Map.has_key?(:sys.get_state(pid).clients, a.pid) end)
+        :sys.replace_state(pid, &%{&1 | grace_ms: 0})
+        transfer.()
+        article |> Repo.reload!() |> Repo.preload(:items) |> EditSession.sync_saved()
+        assert :sys.get_state(pid).interrupted_rows == %{}
+        [b]
+      else
+        before_announcement(a, task, transfer)
+        [a, b]
+      end
+
+    for view <- views do
+      assert %{name: ^name, value: "Item"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "Item"
+      assert get_in(article_params(view), ~w(article title)) == "Outside"
+    end
+
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text)[key] == "Item"
+    save(b, "article", article_params(b))
+    assert %{title: "Outside", items: [%{label: "Item"}]} = article |> Repo.reload!() |> Repo.preload(:items)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), key)
   end
 
   test "a title transfer preserves an undo after collection on an existing quote", c do

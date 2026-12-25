@@ -137,8 +137,9 @@ Edits that arrive during the write stay pending for the next save.
 If two saves finish out of order and the database holds the older text,
 you can keep typing and save the newer text from either tab. If the
 server adjusts a value, such as a URI that was already taken, both
-editors see the adjustment while it remains stored and no newer edit
-has arrived.
+editors see the adjusted value unless someone has edited the field
+again. If an older save then writes its URI, the adjusted URI stays
+pending in both tabs for the next save.
 
 Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
@@ -158,8 +159,10 @@ renders blocks, the undo stays pending until a save stores it. If you
 restore the original title and save before your tab sees another
 editor’s save, the database may still hold their title. Both tabs keep
 your undo through unrelated updates, and either editor can save it
-again. Once the text is saved, receiving the same edit again doesn’t
-make it pending or prevent an outside update.
+again. This also applies to an undo in a subform row when an outside
+update changes only the entry title. Once the text is saved, receiving
+the same edit again doesn’t make it pending or prevent an outside
+update.
 
 You see text changes immediately. The list shows its new order when
 you leave the field. If you submit just as the list is redrawn, the

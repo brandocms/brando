@@ -48,7 +48,7 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   # If the writer dies mid-call we cannot tell whether it committed.
-  # Retain possible IDs and collected revisions until a save or expiry.
+  # Retain possible IDs and collected revisions until observed or expired.
   def interrupted(session, pid) do
     case session.clients[pid][:text_written] do
       nil ->
@@ -62,9 +62,9 @@ defmodule Brando.EditSession.Text.Rows do
     end
   end
 
-  def collected(session) do
-    active = for {_, %{text_written: write}} <- session.clients, do: write.collected
-    active ++ for {_, write} <- session.interrupted_rows, do: write.collected
+  def collected(session, moves) do
+    active = for {_, %{text_written: write}} <- session.clients, do: move_keys(write.collected, moves)
+    active ++ for {_, write} <- session.interrupted_rows, do: move_keys(write.collected, moves)
   end
 
   defp known(clients, key) do
@@ -179,8 +179,7 @@ defmodule Brando.EditSession.Text.Rows do
     clients =
       Map.new(session.clients, fn
         {pid, %{text_rows: held} = client} ->
-          client = %{client | text_rows: Map.take(current, Map.keys(held))}
-          {pid, observe_write(client)}
+          {pid, %{client | text_rows: Map.take(current, Map.keys(held))}}
 
         other ->
           other
@@ -189,11 +188,33 @@ defmodule Brando.EditSession.Text.Rows do
     {:ok, clients, moves}
   end
 
-  # A read after a successful write has accounted for it. Its callback
-  # may still be running, but a later restore can reuse the same value.
-  # Writers still rendering keep their guards until they write.
-  defp observe_write(%{text_written: %{committed?: true}} = client), do: put_in(client.text_written.collected, %{})
-  defp observe_write(client), do: client
+  # A read settles only the leaves it loaded. A later restore may reuse
+  # an observed value while its writer is still in a callback. Writers
+  # whose results are unknown keep their collection across row moves.
+  def observe(session, moves, unloaded) do
+    clients =
+      Map.new(session.clients, fn
+        {pid, %{text_written: write} = client} ->
+          keys = move_keys(write.collected, moves)
+          remaining = if write[:committed?], do: Map.take(keys, unloaded), else: keys
+          {pid, put_in(client.text_written.collected, remaining)}
+
+        other ->
+          other
+      end)
+
+    interrupted =
+      for {token, write} <- session.interrupted_rows,
+          remaining = Map.take(move_keys(write.collected, moves), unloaded),
+          remaining != %{},
+          into: %{},
+          do: {token, %{rows: %{}, collected: remaining}}
+
+    %{session | clients: clients, interrupted_rows: interrupted}
+  end
+
+  def move_keys(keys, moves) when moves == %{}, do: keys
+  def move_keys(keys, moves), do: Map.new(keys, fn {key, value} -> {move(key, moves), value} end)
 
   defp index(entry, rows) do
     fields = MapSet.new(rows, fn {{field, _}, _} -> field end)

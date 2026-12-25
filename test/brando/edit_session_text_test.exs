@@ -300,7 +300,7 @@ defmodule Brando.EditSessionTextTest do
     assert {values, versions, _} = EditSession.text(pid, {:collect_for_save, both, [:title]})
     assert values == %{title: "New Title"}
     assert %{title: {name, 2}} = versions
-    assert :sys.get_state(pid).clients[self()].text_written.collected == %{name => {2, "New Title"}}
+    assert :sys.get_state(pid).clients[self()].text_written.collected == %{title: {{name, 2}, :pending}}
     :ok = EditSession.text(pid, :release_rows)
   end
 
@@ -334,6 +334,22 @@ defmodule Brando.EditSessionTextTest do
     assert {:verify, read} = EditSession.text(pid, {:saved, outside, :outside})
     assert :ok = EditSession.text(pid, {:saved, outside, :outside, %{}, {:verified, read}})
     assert {:ok, %{value: "Outside"}} = EditSession.text(pid, bind)
+  end
+
+  test "a second read cannot settle the late write of an interrupted writer whose result never arrived" do
+    {:ok, original, text} = Text.bind(Text.new(), @key, :plain, "Title")
+    {:ok, first, text} = Text.update(text, @key, original.name, edit(original, 0, "First "))
+    older = Text.versions(text)
+    {:ok, newer, text} = Text.update(text, @key, first.name, edit(first, 0, "New "))
+    {[], saved, []} = Text.saved(text, %{title: newer.value}, {:save, Text.versions(text), %{}})
+
+    # The first read sees the commit during grace. A later one has no
+    # result from that writer to identify a distinct outside replacement.
+    write = %{title: {older.title, :pending}}
+    {[], pending, []} = Text.saved(saved, %{title: first.value}, {:outside, [write]})
+    assert Text.dirty(pending) == %{title: newer.value}
+    {[], still_pending, []} = Text.saved(pending, %{title: first.value}, :outside)
+    assert Text.dirty(still_pending) == %{title: newer.value}
   end
 
   test "a save during verification invalidates the read even when the proposed moves disappear" do
@@ -469,7 +485,7 @@ defmodule Brando.EditSessionTextTest do
     {:ok, field, text} = Text.bind(Text.new(), key, :plain, "Before")
     versions = Text.versions(text)
     {:ok, _, text} = Text.update(text, key, field.name, edit(field, 0, "Late "))
-    {[name], saved} = Text.saved(text, %{items: [%{id: 2, label: "Other"}]}, {:save, versions})
+    {[name], saved, []} = Text.saved(text, %{items: [%{id: 2, label: "Other"}]}, {:save, versions})
     assert name == field.name
     assert Text.values(saved) == %{}
     assert :error = Text.update(saved, key, field.name, edit(field, 0, "Again "))
