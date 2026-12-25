@@ -2813,7 +2813,7 @@ defmodule BrandoAdmin.Components.Form do
     owned = owned_assets(socket)
     current = socket.assigns.form.source
 
-    {params, shared, snapshot} = SharedText.overlay(params, socket, stale, purpose)
+    {params, shared, snapshot} = SharedText.overlay(params, socket, stale, purpose, target)
     stored = snapshot[:stored] || %{}
     entry = Map.merge(entry, stored)
 

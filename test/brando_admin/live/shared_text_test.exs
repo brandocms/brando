@@ -1254,6 +1254,50 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(note).subtitle == "<p>One\ntwo edit</p>"
   end
 
+  @tag :capture_log
+  test "a rejected title save before the first rich binding cannot strip the untouched subtitle", c do
+    html = "<p>One\ntwo</p>"
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: html})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {plain, _} = live_form(c.other_conn, url <> "/plain", "note_form")
+    path = ~w(note subtitle)
+    selector = ~s(input[name="note[subtitle]"][readonly])
+    refute has_element?(plain, selector)
+
+    params =
+      plain
+      |> render()
+      |> form_params("#note_form_form")
+      |> put_in(path, "<p>Onetwo</p>")
+      |> put_in(~w(note title), "")
+
+    save(plain, "note", params, false)
+    assert {_, [validation: :required]} = source(plain).errors[:title]
+    assert Repo.reload!(note).subtitle == html
+    {rich, _} = live_form(c.conn, url, "note_form")
+    assert %{kind: :rich, value: ^html} = text(rich, %{bind: true}, path)
+    await_selector(plain, selector)
+
+    corrected = put_in(params, ~w(note title), "Corrected")
+    plain |> element("#note_form_form") |> render_change(Map.put(corrected, "_target", ~w(note title)))
+    save(plain, "note", corrected, false)
+    assert %{title: "Corrected", subtitle: ^html} = Repo.reload!(note)
+  end
+
+  test "a single-line copy without line breaks is an edit only when the subtitle is targeted", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>One\ntwo</p>"})
+    {plain, _} = live_form(c.other_conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")
+    path = ~w(note subtitle)
+    params = plain |> render() |> form_params("#note_form_form") |> put_in(path, "<p>Onetwo</p>")
+    form = element(plain, "#note_form_form")
+
+    render_change(form, Map.put(params, "_target", ~w(note title)))
+    refute :subtitle in form_assigns(plain).unshipped_fields
+    render_change(form, Map.put(params, "_target", path))
+    save(plain, "note", params, false)
+    assert Repo.reload!(note).subtitle == "<p>Onetwo</p>"
+  end
+
   test "a plain subtitle with no retained value still accepts and checks edits", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
     {plain, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")

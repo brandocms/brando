@@ -46,6 +46,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         entry: entry,
         ref: ref,
         form: socket.assigns.form_blueprint,
+        mixed: mixed_fields(entry.__struct__, socket.assigns.form_blueprint),
         rows: rows
       }
 
@@ -283,17 +284,19 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # Only plain inputs which another form can open as rich text need to
   # wait for the first binding. Ordinary text can merge typing on connect.
   def mixed_inputs(schema, form) do
-    fields =
-      for alternative <- schema.__forms__(),
-          alternative.name != form.name,
-          tab <- alternative.tabs,
-          group <- tab.fields,
-          %Input{type: :rich_text, name: key} <- group.fields,
-          %Input{name: ^key, type: type} when type != :rich_text <- [Forms.get_field(key, form)],
-          uniq: true,
-          do: key
+    fields = mixed_fields(schema, form)
+    if fields != [], do: Enum.map_join(fields, " ", &elem(&1, 0))
+  end
 
-    if fields != [], do: Enum.join(fields, " ")
+  defp mixed_fields(schema, form) do
+    for alternative <- schema.__forms__(),
+        alternative.name != form.name,
+        tab <- alternative.tabs,
+        group <- tab.fields,
+        %Input{type: :rich_text, name: key} <- group.fields,
+        %Input{name: ^key, type: type} when type != :rich_text <- [Forms.get_field(key, form)],
+        uniq: true,
+        do: {key, type}
   end
 
   # Tiptap handles its own read-only notice and needs to stay bound for
@@ -435,7 +438,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         do: pair
   end
 
-  defp leaves(%{name: key, type: type}, :string) when type in [:text, :textarea, :slug, :email, :url, :phone, :rich_text],
+  @single_line [:text, :slug, :email, :url, :phone]
+  defp leaves(%{name: key, type: type}, :string) when type in @single_line or type in [:textarea, :rich_text],
     do: [{[to_string(key)], {key, type}}]
 
   defp leaves(%{name: key, type: type, opts: opts}, I18nString) when type in [:i18n_text, :i18n_textarea] do
@@ -491,9 +495,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The browser may have submitted the form before the merged value reached
   # its DOM (or while the other editor's validate is still debounced).
-  def overlay(params, socket, stale \\ [], purpose \\ :collect)
+  def overlay(params, socket, stale \\ [], purpose \\ :collect, target \\ nil)
 
-  def overlay(params, socket, stale, purpose) when is_map(params) do
+  def overlay(params, socket, stale, purpose, target) when is_map(params) do
     with %{} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions, seen} <- collect(socket, member, stale, purpose) do
@@ -501,6 +505,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # but keep edits accepted before the first rich binding locked the
       # field. That binding has no shared revision to collect yet.
       source = socket.assigns.form.source
+      params = keep_line_breaks(params, source, member.mixed, target)
       params = Enum.reduce(socket.assigns.read_only_text, params, &keep_change(&1, &2, source))
 
       # An outside restore can reach the session before the form sees
@@ -518,7 +523,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  def overlay(params, _, _, _), do: {params, [], %{}}
+  def overlay(params, _, _, _, _), do: {params, [], %{}}
+
+  # Even before the first binding, a single-line input echoes the HTML
+  # without CR or LF. A failed submit would retain that copy as an edit.
+  defp keep_line_breaks(params, source, mixed, target) do
+    for {key, type} = input <- mixed,
+        type in @single_line and key != target,
+        value = Changeset.get_field(source, key),
+        copy = params[to_string(key)],
+        is_binary(value) and copy != value and copy == String.replace(value, ["\r", "\n"], ""),
+        reduce: params do
+      params -> keep_change(input, params, source)
+    end
+  end
 
   defp keep_change({key, _} = input, params, source) do
     case Changeset.fetch_change(source, key) do
