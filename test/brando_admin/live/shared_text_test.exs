@@ -1227,6 +1227,33 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(note).subtitle == "<p>Stored edit</p>"
   end
 
+  test "a locked single-line input cannot strip a pristine rich subtitle on validate or save", c do
+    html = "<p>One\ntwo</p>"
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: html})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {rich, _} = live_form(c.conn, url, "note_form")
+    path = ~w(note subtitle)
+    assert %{kind: :rich, value: ^html} = field = text(rich, %{bind: true}, path)
+    {plain, _} = live_form(c.other_conn, url <> "/plain", "note_form")
+    assert has_element?(plain, ~s(input[name="note[subtitle]"][readonly]))
+
+    params =
+      plain
+      |> render()
+      |> form_params("#note_form_form")
+      |> put_in(path, "<p>Onetwo</p>")
+      |> put_in(~w(note title), "Renamed")
+
+    plain |> element("#note_form_form") |> render_change(Map.put(params, "_target", ~w(note title)))
+    assert Ecto.Changeset.get_field(source(plain), :subtitle) == html
+    refute :subtitle in form_assigns(plain).unshipped_fields
+    save(plain, "note", params, false)
+    assert %{title: "Renamed", subtitle: ^html} = Repo.reload!(note)
+    assert %{ok: true} = text(rich, append_rich(field, " edit"), path)
+    save(plain, "note", params, false)
+    assert Repo.reload!(note).subtitle == "<p>One\ntwo edit</p>"
+  end
+
   test "a plain subtitle with no retained value still accepts and checks edits", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
     {plain, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")
@@ -3316,6 +3343,36 @@ defmodule BrandoAdmin.SharedTextTest do
     article |> Ecto.Changeset.change(subtitle: restored) |> Repo.update!() |> EditSession.sync_saved()
     assert %{unsupported: _, value: ^restored} = text(rich, %{bind: true}, path)
     restored
+  end
+
+  test "a fresh session refuses a pending suggestion when the initial rich subtitle cannot bind", c do
+    {article, plain, rich} = subtitle_actions(c)
+    restored = retain_subtitle(article, rich)
+    previous = await_joined(rich, article)
+    monitor = Process.monitor(previous)
+    GenServer.stop(plain.pid)
+    GenServer.stop(rich.pid)
+    assert_receive {:DOWN, ^monitor, :process, ^previous, :normal}
+    {fresh, _} = live_form(c.other_conn, "/admin/articles/update/#{article.id}/notes", "article_form")
+    assert await_joined(fresh, article) != previous
+    fresh |> element(@shorten) |> render_click()
+    await_selector(fresh, "#{@panel} .ai-proposal[data-status=ready]")
+    assert %{unsupported: _} = text(fresh, %{bind: true}, ~w(article subtitle))
+
+    # Accept can be in transit when the binding reply closes the panel.
+    Phoenix.LiveView.send_update(fresh.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      event: "accept_field_action",
+      field_name: "article[subtitle]",
+      field: :subtitle,
+      original: restored,
+      text: "Shorter"
+    )
+
+    settle(fresh)
+    assert Ecto.Changeset.get_field(source(fresh), :subtitle) == restored
+    refute has_element?(fresh, @shorten)
+    refute has_element?(fresh, @panel)
   end
 
   test "a retained subtitle hides Shorten and any open suggestion on the plain input", c do

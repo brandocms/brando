@@ -1177,9 +1177,10 @@ defmodule Brando.EditSession do
   end
 
   defp bind_text(session, pid, key, kind, value, target) do
-    previous = session.text && session.text.fields[key]
+    text = session.text || Text.new()
+    previous = text.fields[key]
 
-    case Text.bind(session.text || Text.new(), key, kind, value) do
+    case Text.bind(text, key, kind, value) do
       {:ok, field, text} ->
         if is_nil(previous), do: announce_binding(session, pid, key, kind)
         cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
@@ -1188,7 +1189,7 @@ defmodule Brando.EditSession do
         {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
 
       :error ->
-        {:reply, failed_bind(previous, key, kind), session}
+        failed_bind(session, text, key, kind, value)
     end
   end
 
@@ -1197,10 +1198,21 @@ defmodule Brando.EditSession do
   defp announce_binding(session, pid, {:entry, key}, :rich) when is_atom(key), do: tell_text(session, :rich_bound, pid)
   defp announce_binding(_, _, _, _), do: :ok
 
-  defp failed_bind(%{kind: :rich, snapshot: _} = field, {:entry, key}, :plain) when is_atom(key),
+  defp failed_bind(session, text, {:entry, key} = id, :rich, value)
+       when is_atom(key) and is_binary(value) and not is_map_key(text.fields, id) do
+    {field, text} = Text.retain(text, id, value)
+    tell_text(session, :rich_bound)
+    {:reply, {:read_only, Map.take(field, [:name, :value])}, %{session | text: text}}
+  end
+
+  defp failed_bind(session, text, key, kind, _) do
+    {:reply, binding_error(text.fields[key], key, kind), session}
+  end
+
+  defp binding_error(%{kind: :rich, snapshot: _} = field, {:entry, key}, :plain) when is_atom(key),
     do: {:incompatible, Map.take(field, [:name, :value])}
 
-  defp failed_bind(field, _, _) do
+  defp binding_error(field, _, _) do
     if Text.retained?(field), do: {:read_only, Map.take(field, [:name, :value])}, else: :error
   end
 

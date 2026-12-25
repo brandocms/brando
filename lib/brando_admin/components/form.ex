@@ -5810,6 +5810,7 @@ defmodule BrandoAdmin.Components.Form do
         aria-busy={!@blocks_ready? && "true"}
         phx-hook="Brando.Form"
         data-text-session={@text_session || nil}
+        data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
         data-draft-enabled={@draft_enabled? && "true"}

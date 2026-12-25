@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3]
 
   alias Brando.Authorization.Boundary
+  alias Brando.Blueprint.Forms
   alias Brando.Blueprint.Forms.Input
   alias Brando.EditSession
   alias Brando.EditSession.Text
@@ -279,6 +280,22 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp incompatible, do: gettext("This field is shared as rich text. It is read-only in this form.")
 
+  # Only plain inputs which another form can open as rich text need to
+  # wait for the first binding. Ordinary text can merge typing on connect.
+  def mixed_inputs(schema, form) do
+    fields =
+      for alternative <- schema.__forms__(),
+          alternative.name != form.name,
+          tab <- alternative.tabs,
+          group <- tab.fields,
+          %Input{type: :rich_text, name: key} <- group.fields,
+          %Input{name: ^key, type: type} when type != :rich_text <- [Forms.get_field(key, form)],
+          uniq: true,
+          do: key
+
+    if fields != [], do: Enum.join(fields, " ")
+  end
+
   # Tiptap handles its own read-only notice and needs to stay bound for
   # the next reset. Both kinds of input must also hide field actions.
   defp lock(:retained, _type), do: unsupported()
@@ -480,12 +497,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions, seen} <- collect(socket, member, stale, purpose) do
+      # Even a read-only single-line input submits its value without line
+      # breaks. Ignore that copy before overlaying any actual shared edits.
+      params = Enum.reduce(socket.assigns.read_only_text, params, &drop_input/2)
+
       # An outside restore can reach the session before the form sees
       # :saved. Only pristine retained HTML belongs on the cast's base.
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
       params = Enum.reduce(edits, params, &overlay_field(&1, &2, socket.assigns.form.source))
-      params = Enum.reduce(stored, params, fn {key, _}, acc -> Map.delete(acc, to_string(key)) end)
+      params = Enum.reduce(stored, params, &drop_input/2)
       stored = Map.new(stored)
       snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored}
       {params, Enum.map(Map.keys(versions), &parent/1), snapshot}
@@ -496,6 +517,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def overlay(params, _, _, _), do: {params, [], %{}}
+
+  defp drop_input({key, _}, params), do: Map.delete(params, to_string(key))
 
   # A save asks for permission before collecting text. Validation
   # only reads the values and can filter the reply locally.

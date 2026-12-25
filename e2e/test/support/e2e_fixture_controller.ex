@@ -2791,6 +2791,11 @@ defmodule E2EFixtureController do
     send_resp(conn, 200, "")
   end
 
+  def collaborative_text(conn, %{"action" => "stored", "id" => id}) do
+    project = Repo.get!(E2eProject.Projects.Project, id)
+    json(conn, Map.take(project, [:title, :introduction]))
+  end
+
   def collaborative_text(conn, %{"action" => "restore", "id" => id, "introduction" => html}) do
     project =
       E2eProject.Projects.Project

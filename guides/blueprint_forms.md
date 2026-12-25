@@ -194,7 +194,9 @@ When a note crosses the edge of a link, button or jump anchor, Brando
 keeps the link or anchor intact and marks both parts of the note with
 the same note ID.
 
-You can type while a plain input connects. Brando uses the browser’s
+You can type while a plain input connects unless another form uses rich
+text for the same field. In that case the plain input waits for the
+session to confirm it can accept plain text. Brando uses the browser’s
 selection and the other editor’s latest deletion to distinguish edits
 to repeated characters. Several separate edits before the input connects
 can still be ambiguous. Check the merged text before saving in that case.
@@ -231,8 +233,10 @@ needed. The ordinary editor opens no text document or extra connection.
   editing when someone restores supported content. To edit the original
   HTML, open the form with sharing disabled.
 * While the session shares a field as rich text, a form that shows it as
-  a plain input marks it read-only. Use the rich text editor to make
-  changes. Read-only fields cannot run or accept AI suggestions.
+  a plain input marks it read-only. Saving other fields preserves line
+  breaks even when the plain input can show only one line. Use the rich
+  text editor to make changes. Read-only fields cannot run or accept AI
+  suggestions, including when you reopen an entry with unsupported formatting.
 * The entry session starts each field with the form’s text on first use.
   If another editor has already saved a new row and your form is still
   showing the temporary row, the field starts with the saved text.

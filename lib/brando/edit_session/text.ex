@@ -34,6 +34,13 @@ defmodule Brando.EditSession.Text do
     %{name: Ecto.UUID.generate(), kind: kind, value: value, initial: value, rev: 0, target: []}
   end
 
+  # Like a restore that cannot seed a document, a refused first seed has
+  # a reset identity but no editable snapshot. It has no edits to collect.
+  def retain(text, key, value) do
+    field = new_field(:rich, value)
+    {field, put_in(text.fields[key], field)}
+  end
+
   defp seed(text, key, kind, value) when is_binary(value) do
     stage = document()
     field = new_field(kind, value)

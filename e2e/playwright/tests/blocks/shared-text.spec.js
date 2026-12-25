@@ -745,6 +745,104 @@ test.describe('Shared text', () => {
     await expect(input).not.toBeEditable()
   })
 
+  test('a delayed plain binding waits for the field type and keeps a peer’s rich edit', async ({ page, secondUserPage: other }) => {
+    const original = '<p>Original garden</p>'
+    const url = await project(page, original)
+    let captured = false
+    other.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+      if (typeof payload === 'string' && payload.includes('draft_capture')) captured = true
+    }))
+    await other.goto(url.replace('/update/', '/plain/'))
+    await syncLV(other)
+    await holdBind(other)
+    const input = other.locator('input[name="project[introduction]"]')
+    await input.press('ControlOrMeta+a')
+    await other.waitForFunction(() => !!window.sendBind)
+    await other.keyboard.type('Local garden')
+    await expect(input).not.toBeEditable()
+    await expect(input).toHaveValue(original)
+    await page.goto(url)
+    const rich = intro(page).locator('.tiptap-text')
+    await expect.poll(() => rich.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await expect(rich).toHaveValue(original)
+    await editor(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' in bloom')
+    await other.waitForFunction(() => window.peerArrived)
+    await other.evaluate(() => { window.sendBind() })
+    await expect.poll(() => input.evaluate(el => !el.brandoText)).toBe(true)
+    await expect(input).not.toBeEditable()
+    expect(captured).toBe(false)
+    await expect(input).toHaveValue('<p>Original garden in bloom</p>')
+    await expect(rich).toHaveValue('<p>Original garden in bloom</p>')
+    await save(other)
+    await page.reload()
+    await expect(rich).toHaveValue('<p>Original garden in bloom</p>')
+  })
+
+  test('a plain input that can also show rich text unlocks on a plain binding', async ({ page }) => {
+    const url = await project(page, '<p>Original garden</p>')
+    const plain = url.replace('/update/', '/plain/')
+    await page.goto(plain)
+    await syncLV(page)
+    await holdBind(page)
+    const input = page.locator('input[name="project[introduction]"]')
+    await input.focus()
+    await page.waitForFunction(() => !!window.sendBind)
+    await expect(input).not.toBeEditable()
+    await page.evaluate(() => { window.sendBind() })
+    await ready(input)
+    await expect(input).toBeEditable()
+    await input.fill('<p>Local garden</p>')
+    await save(page)
+    await page.goto(plain)
+    await expect(input).toHaveValue('<p>Local garden</p>')
+  })
+
+  test('a title save through a locked plain input keeps an untouched rich line break', async ({ page, secondUserPage: other }) => {
+    const introduction = '<p>One\ntwo</p>'
+    const url = await project(page, introduction)
+    const stored = async () => {
+      const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id: url.split('/').at(-1) } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      return response.json()
+    }
+    await page.goto(url)
+    const rich = intro(page).locator('.tiptap-text')
+    await expect.poll(() => rich.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await other.goto(url.replace('/update/', '/plain/'))
+    await syncLV(other)
+    const input = other.locator('input[name="project[introduction]"]')
+    await expect(input).not.toBeEditable()
+    const submitted = await input.evaluate(el => new FormData(el.form).get(el.name))
+    expect(submitted).toBe('<p>Onetwo</p>')
+    expect((await stored()).introduction).toBe(introduction)
+    await ready(title(other))
+    await title(other).fill('A new title')
+    await save(other)
+    const saved = await stored()
+    await flag(page, 'off')
+    await page.reload()
+    await syncLV(page)
+    await expect(title(page)).toHaveValue('A new title')
+    expect(saved).toEqual({ title: 'A new title', introduction })
+    await expect(rich).toHaveValue(introduction)
+  })
+
+  test('a read-only rich editor omits AI actions on first binding', async ({ page }) => {
+    expect((await page.request.post('/e2e/field-ai/on')).ok()).toBe(true)
+    try {
+      const url = await project(page, legacy)
+      await page.goto(url)
+      await expect(intro(page).getByRole('status')).toBeVisible()
+      await expect(intro(page).locator('.tiptap[contenteditable=false]')).toHaveText('Restored garden')
+      const field = page.locator('.field-wrapper', { has: intro(page) })
+      await expect(page.getByRole('button', { name: 'Write with AI', exact: true }).first()).toBeVisible()
+      await expect(field.getByRole('button', { name: 'Write from the content' })).toHaveCount(0)
+    } finally {
+      expect((await page.request.post('/e2e/field-ai/off')).ok()).toBe(true)
+    }
+  })
+
   test('an unrelated save preserves unknown rich content', async ({ page }) => {
     const content = '<p class="unknown" data-legacy="original">Visit <strong>Havglimt</strong>.</p>'
     const url = await project(page, content)

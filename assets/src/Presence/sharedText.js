@@ -16,6 +16,7 @@ const plain = input => input.matches?.('textarea, input[type=text], input[type=e
 export function sharedText(hook) {
   const bindings = new Map()
   const root = hook.el
+  const mixed = new Set(root.dataset.textMixed?.split(' '))
   const events = new AbortController()
   const on = (name, fn) => root.addEventListener(name, fn, { signal: events.signal })
 
@@ -24,6 +25,7 @@ export function sharedText(hook) {
     if (!field) return
     bindings.delete(input)
     delete input.brandoText
+    if (field.waiting) input.readOnly = false
     field.pending?.destroy()
     field.binding?.destroy()
     field.doc?.destroy()
@@ -44,8 +46,21 @@ export function sharedText(hook) {
     const key = identity(input)
     const field = { input, path, tiptap, current: () => input.isConnected && identity(input) === key }
     if (!tiptap) field.pending = plainText(input)
-    field.reconcile = () => {
-      if (field.current()) return true
+    // A plain input cannot merge typing into a rich document. Wait only
+    // when another form can bind this same column as rich text.
+    if (!tiptap && form === hook.$form && path.length === 2 && mixed.has(path[1])) {
+      field.waiting = true
+      input.readOnly = true
+    }
+    field.reconcile = to => {
+      if (field.current()) {
+        // A server lock takes over from our temporary read-only state.
+        if (field.waiting && to) {
+          field.waiting = !to.readOnly
+          to.readOnly = true
+        }
+        return true
+      }
       release(input)
       // Let morphdom install the new row's value before binding again.
       queueMicrotask(() => {
@@ -70,7 +85,10 @@ export function sharedText(hook) {
         if (tiptap) {
           field.name = reply.name
           tiptap.startEditor(null, reply.unsupported)
-        } else release(input)
+        } else {
+          field.waiting = false
+          release(input)
+        }
         return
       }
       if (!reply?.snapshot || reply.kind !== (tiptap ? 'rich' : 'plain')) {
@@ -99,6 +117,10 @@ export function sharedText(hook) {
         input.value = reply.value
         tiptap.startEditor(field.binding)
       } else {
+        if (field.waiting) {
+          field.waiting = false
+          input.readOnly = false
+        }
         field.binding = field.pending
         field.pending = null
         field.binding.bind(doc, reply.name, reply.deletion)
