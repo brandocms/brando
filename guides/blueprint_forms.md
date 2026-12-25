@@ -152,7 +152,16 @@ editing the row you opened.
 
 An outside save updates fields with no pending edits. For example, if
 someone restores an earlier title while a form is finishing a save,
-both editors see the restored title. Saving a different field keeps it.
+both editors see the restored title. If the form fails validation,
+the restored title and the errors on other inputs stay visible. Saving
+a different field keeps the title. When the outside save includes
+subform rows, both editors see the updated text even if they first
+opened the field while Brando was checking that save.
+
+If a writer disconnects before reporting what it stored, Brando may
+be unable to tell whether an older save or an outside update changed
+the field. Both tabs keep the newer text pending for the next save,
+even if another writer finishes in the meantime.
 
 If you undo a change after a form collects the text, even while it
 renders blocks, the undo stays pending until a save stores it. If you

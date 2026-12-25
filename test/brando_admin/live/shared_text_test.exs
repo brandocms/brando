@@ -659,7 +659,7 @@ defmodule BrandoAdmin.SharedTextTest do
     submit_async(view, root)
   end
 
-  defp submit_async(view, root) do
+  defp submit_async(view, root, final \\ &Function.identity/1) do
     params = form_params(render(view), "##{root}_form_form")
     render_hook(with_target(view, cid_of(view, "##{root}_form-el")), "save_redirect_target", %{})
     form = element(view, "##{root}_form_form")
@@ -669,7 +669,7 @@ defmodule BrandoAdmin.SharedTextTest do
       assert_push_event(view, "b:submit", %{}, 5_000)
     end
 
-    Task.async(fn -> render_submit(form, params) end)
+    Task.async(fn -> render_submit(form, final.(params)) end)
   end
 
   defp pause_title_render(c, submit \\ &submit_async/2) do
@@ -692,6 +692,167 @@ defmodule BrandoAdmin.SharedTextTest do
     last = submit.(b, "page")
     assert_receive {:collected, ^ref}, 5_000
     {page, a, b, name, last, ref}
+  end
+
+  @tag :capture_log
+  test "a refused earlier save lets both forms take the outside title", c do
+    {page, a, b, name, pid} = refuse_earlier_save(c, false)
+    assert %{name: fresh, value: "Outside"} = text(a, %{bind: true})
+    refute name == fresh
+    assert %{name: ^fresh, value: "Outside"} = text(b, %{bind: true})
+    for view <- [a, b], do: assert(shown(view) == "Outside")
+    assert source(b).errors[:uri]
+    assert get_in(form_params(render(b), "#page_form_form"), ~w(page uri)) == ""
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+    uri = "unrelated-#{page.id}"
+    save(a, "page", put_in(form_params(render(a), "#page_form_form"), ~w(page uri), uri))
+    assert %{title: "Outside", uri: ^uri} = Repo.reload!(page)
+  end
+
+  @tag :capture_log
+  test "a refused earlier save preserves typing since the outside title was read", c do
+    {page, a, b, name, pid} = refuse_earlier_save(c, true)
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Third"} = text(view, %{bind: true})
+      assert shown(view) == "Third"
+    end
+
+    assert source(b).errors[:uri]
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Third"
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "Third"
+  end
+
+  defp refuse_earlier_save(c, edit?) do
+    submit = fn view, root -> submit_async(view, root, &put_in(&1, ~w(page uri), "")) end
+    {page, a, b, name, task, ref} = pause_title_render(c, submit)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+
+    try do
+      assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Second"))
+      save(a, "page", form_params(render(a), "#page_form_form"))
+      assert %{title: "Second"} = saved = Repo.reload!(page)
+      saved |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+      assert Repo.reload!(page).title == "Outside"
+      assert %{name: ^name, value: "Second"} = bound = text(a, %{bind: true})
+      if edit?, do: assert(%{ok: true} = text(a, replace(bound, "Third")))
+    after
+      send(b.pid, {:write, ref})
+      Task.await(task)
+    end
+
+    assert_push_event(b, "b:alert", %{type: "error"})
+    refute Map.has_key?(:sys.get_state(pid).clients[b.pid], :text_written)
+    assert Repo.reload!(page).title == "Outside"
+    {page, a, b, name, pid}
+  end
+
+  test "a different writer's return cannot settle the last commit of an interrupted writer", c do
+    interrupted_title(c, :before_read)
+  end
+
+  test "a writer lost after a deferred read keeps the later title pending after grace", c do
+    interrupted_title(c, :after_read)
+  end
+
+  defp interrupted_title(%{page: page, a: a, b: b}, stage) do
+    alias Ecto.Changeset
+
+    ref = EditSession.ref_for(page)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+    %{name: name} = bound = text(a, %{bind: true})
+    assert %{ok: true} = text(a, replace(bound, "First"))
+    test = self()
+
+    first =
+      Task.async(fn ->
+        {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+        {%{title: "First"} = values, _, _} = collect_title(pid)
+        send(test, :first_collected)
+        assert_receive :commit, 5_000
+        page |> Changeset.change(values) |> Repo.update!()
+        send(test, :first_written)
+        assert_receive :exit, 5_000
+      end)
+
+    assert_receive :first_collected, 5_000
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Middle"))
+    {%{title: "Middle"} = values, versions, seen} = collect_title(pid)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Latest"))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "Latest"
+
+    # Both contexts write before either reports its result.
+    middle = page |> Changeset.change(values) |> Repo.update!()
+    assert Repo.reload!(page).title == "Middle"
+    send(first.pid, :commit)
+    assert_receive :first_written, 5_000
+    if stage == :before_read, do: lose_writer(first, pid)
+    assert %{title: "First"} = stored = Repo.reload!(page)
+    stored |> Changeset.change(uri: "other-#{page.id}") |> Brando.Content.Transfer.update_entry!()
+    assert %{name: ^name, value: "Latest"} = text(a, %{bind: true})
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Latest"
+
+    if stage == :after_read do
+      lose_writer(first, pid)
+      [token] = Map.keys(:sys.get_state(pid).interrupted_rows)
+      send(pid, {:expire_rows, token})
+    end
+
+    returned = Brando.EditSession.Text.written(middle, versions, %{})
+    :ok = EditSession.text(pid, {:committed, %{}, %{}, returned})
+    mode = {:save, versions, %{}}
+    {:verify, read} = EditSession.text(pid, {:saved, middle, mode, %{}, seen})
+    assert %{title: "First"} = stored = Repo.reload!(page)
+    :ok = EditSession.text(pid, {:saved, stored, mode, %{}, {:verified, read}})
+    assert :sys.get_state(pid).interrupted_rows == %{}
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{title: "Latest"}
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Latest"} = text(view, %{bind: true})
+      assert shown(view) == "Latest"
+    end
+
+    save(b, "page", form_params(render(b), "#page_form_form"))
+    assert Repo.reload!(page).title == "Latest"
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{}
+  end
+
+  defp lose_writer(writer, pid) do
+    send(writer.pid, :exit)
+    Task.await(writer)
+    await(fn -> not Map.has_key?(:sys.get_state(pid).clients, writer.pid) end)
+    :sys.replace_state(pid, &%{&1 | grace_ms: 0})
+  end
+
+  test "a committed collection released without a read cannot be refused by the next submit", %{page: page, a: a} do
+    {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(page), [])
+    %{name: name} = bound = text(a, %{bind: true})
+    assert %{ok: true} = text(a, replace(bound, "First"))
+    {values, versions, _} = collect_title(pid)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Latest"))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "Latest"
+
+    stored = page |> Ecto.Changeset.change(values) |> Repo.update!()
+    EditSession.sync_saved(stored)
+    returned = Brando.EditSession.Text.written(stored, versions, %{})
+    :ok = EditSession.text(pid, {:committed, %{}, %{}, returned})
+    :ok = EditSession.text(pid, :release_rows)
+    assert %{name: ^name, value: "Latest"} = text(a, %{bind: true})
+
+    # A timed out collection is released by cast from the same process.
+    assert {%{title: "Latest"}, _, _} = collect_title(pid)
+    GenServer.cast(pid, {:release_rows, self()})
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{title: "Latest"}
+    assert %{name: ^name, value: "Latest"} = text(a, %{bind: true})
+  end
+
+  defp collect_title(pid) do
+    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    EditSession.text(pid, {:collect_for_save, checked, [:title]})
   end
 
   test "a late callback keeps the title typed after the last writer collected", c do
@@ -1558,23 +1719,31 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{title: "First", uri: ^uri} = Repo.reload!(page)
   end
 
+  test "outside verification covers an item first bound while the scoped read is running", c do
+    {article, item, a, b} = article_forms(c)
+    path = ~w(article items 0 label)
+    assert %{value: "Rows"} = text(a, %{bind: true}, ~w(article title))
+    item |> Ecto.Changeset.change(label: "Changed") |> Repo.update!()
+    {writer, ref} = pause_outside_read(Repo.preload(article, :items, force: true))
+    assert %{name: old, value: "Item"} = text(b, %{bind: true}, path)
+    send(writer.pid, {:write, ref})
+    Task.await(writer)
+
+    assert %{name: name, value: "Changed"} = bound = text(b, %{bind: true}, path)
+    refute old == name
+    assert %{name: ^name, value: "Changed"} = text(a, %{bind: true}, path)
+    for view <- [a, b], do: assert(get_in(article_params(view), path) == "Changed")
+    assert %{ok: true} = text(b, insert(bound, "Still "), path)
+    await(fn -> get_in(article_params(a), path) == "Still Changed" end)
+    save(a, "article", article_params(a))
+    assert Repo.reload!(item).label == "Still Changed"
+  end
+
   test "an outside verification retried after another transfer keeps the newer title", c do
     {article, _, a, b} = article_forms(c)
     title = ~w(article title)
     assert %{value: "Rows"} = text(a, %{bind: true}, title)
-    test = self()
-    ref = make_ref()
-    on_exit(fn -> :telemetry.detach(ref) end)
-
-    first =
-      Task.async(fn ->
-        written = article |> Ecto.Changeset.change(title: "First") |> Repo.update!()
-        config = {test, self(), ref, Brando.SyncTest.Article.__schema__(:source)}
-        :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.pause_verification/4, config)
-        EditSession.sync_saved(written)
-      end)
-
-    assert_receive {:collected, ^ref}, 5_000
+    {first, ref} = pause_outside_read(article |> Ecto.Changeset.change(title: "First") |> Repo.update!())
     article |> Ecto.Changeset.change(title: "Second") |> Brando.Content.Transfer.update_entry!()
     assert %{name: name, value: "Second"} = text(b, %{bind: true}, title)
     send(first.pid, {:write, ref})
@@ -1587,6 +1756,22 @@ defmodule BrandoAdmin.SharedTextTest do
 
     save(a, "article", article_params(a))
     assert Repo.reload!(article).title == "Second"
+  end
+
+  defp pause_outside_read(written) do
+    test = self()
+    ref = make_ref()
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    writer =
+      Task.async(fn ->
+        config = {test, self(), ref, Brando.SyncTest.Article.__schema__(:source)}
+        :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.pause_verification/4, config)
+        EditSession.sync_saved(written)
+      end)
+
+    assert_receive {:collected, ^ref}, 5_000
+    {writer, ref}
   end
 
   def pause_verification(_, _, %{source: source, query: "SELECT " <> _}, {test, writer, ref, source})

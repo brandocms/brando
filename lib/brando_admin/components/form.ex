@@ -8505,6 +8505,20 @@ defmodule BrandoAdmin.Components.Form do
     )
   end
 
+  # The final submit can be the first time we see a cleared input.
+  # Keep its param and error through queued save notices just as a
+  # validate before the shared save would have done.
+  defp put_rejected_form(socket, changeset, save) do
+    socket = put_form(socket, to_form(changeset, []))
+
+    if save.text_snapshot[:versions] in [nil, %{}] do
+      socket
+    else
+      uncast = for {field, _} <- changeset.errors, uncast?(changeset, field), into: uncast_fields(socket), do: field
+      assign(socket, :uncast_fields, uncast)
+    end
+  end
+
   defp failed_save_with_blocks(socket, changeset, save) do
     changeset = SharedText.Rows.rejected(changeset, save)
     log_rejected_save(changeset)
@@ -8524,7 +8538,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:all_blocks_received?, false)
      |> clear_blocks_root_changesets()
      |> reset_transformer_changesets()
-     |> put_form(to_form(changeset, []))
+     |> put_rejected_form(changeset, save)
      |> push_errors(changeset, save.form_blueprint, save.schema)}
   end
 
@@ -8553,7 +8567,7 @@ defmodule BrandoAdmin.Components.Form do
          |> assign(:processing, false)
          |> assign(:minor_save?, false)
          |> reset_transformer_changesets()
-         |> put_form(to_form(changeset, []))
+         |> put_rejected_form(changeset, save)
          |> push_errors(changeset, form_blueprint, schema)}
 
       # A synchronized translation that changed what its source controls. The

@@ -188,25 +188,28 @@ defmodule Brando.EditSession.Text do
     for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{}, do: {key, {field.name, field.rev}}
   end
 
-  # Keep the writer's own leaves in the verification request, even if
-  # another save invalidates the read and the form has to repeat it.
-  def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
+  # A retry sees the scoped read, which can lack a subform the original
+  # writer loaded. Only refresh those with a binding, including late binds.
+  def verification(seen, latest, entry, :outside, text) do
+    loaded =
+      case seen do
+        {:verified, request} -> request.loaded
+        _ -> loaded_associations(entry)
+      end
 
-  # The outside writer may have loaded a subform before another editor
-  # saved it. Refresh just the loaded associations with bound leaves.
-  def verification(_, latest, entry, :outside, text) do
-    associations =
-      for {:entry, {field, _, _}} <- Map.keys((text && text.fields) || %{}),
-          is_struct(entry) and field in entry.__struct__.__schema__(:associations),
-          Ecto.assoc_loaded?(Map.fetch!(entry, field)),
-          uniq: true,
-          do: field
-
-    %{seen: latest, associations: associations}
+    %{seen: latest, loaded: loaded, associations: Rows.bound_associations(text, loaded)}
   end
+
+  # Keep the writer's own leaves if another save invalidates the read.
+  def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
 
   def verification(_, latest, entry, {:save, versions, keys}, _),
     do: %{seen: latest, written: written(entry, versions, keys)}
+
+  defp loaded_associations(%schema{} = entry),
+    do: Enum.filter(schema.__schema__(:associations), &Ecto.assoc_loaded?(Map.fetch!(entry, &1)))
+
+  defp loaded_associations(_), do: []
 
   def written(entry, versions, keys) do
     for {local, version} <- versions,
@@ -282,10 +285,13 @@ defmodule Brando.EditSession.Text do
   defp record_saved({fields, reset, unloaded}, id, field, value, decision) do
     reset = if decision == :take and value != field.value, do: Map.put(reset, id, value), else: reset
 
+    field = Map.delete(field, :deferred)
+
     field =
       case decision do
         :take -> Map.put(field, :saved_rev, field.rev)
         :keep when value != field.value -> Map.delete(field, :saved_rev)
+        {:defer, writers} when value != field.value -> Map.put(field, :deferred, writers)
         _ -> field
       end
 
@@ -322,14 +328,38 @@ defmodule Brando.EditSession.Text do
   # accepted once we know what the earlier writer actually stored.
   defp outside(key, field, value, writes) do
     version = {field.name, field.rev}
-    earlier = for write <- writes, {other, result} <- [write[key]], other != version, do: result
+
+    earlier =
+      for {token, write} <- writes, {other, result} <- [write[key]], other != version, into: %{}, do: {token, result}
 
     cond do
-      earlier == [] -> if field.initial == field.value, do: :take, else: :keep
-      field[:saved_rev] != field.rev or value in earlier -> :keep
-      :pending in earlier -> :defer
-      true -> :take
+      earlier == %{} -> if field.initial == field.value, do: :take, else: :keep
+      field[:saved_rev] != field.rev or value in Map.values(earlier) -> :keep
+      # A missing result (e.g. after grace) cannot be ruled out by a
+      # different writer returning. Keep this revision pending.
+      Enum.any?(Map.get(field, :deferred, []), &(not is_map_key(earlier, &1))) -> :keep
+      true -> defer(for {token, :pending} <- earlier, do: token)
     end
+  end
+
+  defp defer([]), do: :take
+  defp defer(tokens), do: {:defer, tokens}
+
+  # Reconsider only the observation that this collection delayed, on
+  # the very same saved revision. Its scoped value is already in initial.
+  def refused(text, token, collected) do
+    {fields, reset, []} =
+      for {key, {_, :pending}} <- collected,
+          id = {:entry, key},
+          %{deferred: tokens} = field <- [text.fields[id]],
+          token in tokens,
+          reduce: {text.fields, %{}, []} do
+        acc ->
+          decision = if field.saved_rev == field.rev, do: defer(List.delete(tokens, token)), else: :keep
+          record_saved(acc, id, field, field.initial, decision)
+      end
+
+    replace(%{text | fields: fields}, reset, :saved)
   end
 
   # Reset a binding and its Yjs clocks together. Never let a delayed bind

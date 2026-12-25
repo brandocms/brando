@@ -597,7 +597,7 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_cast({:release_rows, pid}, session), do: {:noreply, %{session | clients: release_rows(session.clients, pid)}}
+  def handle_cast({:release_rows, pid}, session), do: {:noreply, release_rows(session, pid)}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 
@@ -1017,14 +1017,12 @@ defmodule Brando.EditSession do
 
       {:ok, clients, moves} ->
         confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
-        clients = if mode == :outside, do: clients, else: release_rows(clients, pid)
+        clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
         save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
     end
   end
 
-  defp text_request(session, pid, :release_rows) do
-    {:reply, :ok, %{session | clients: release_rows(session.clients, pid)}}
-  end
+  defp text_request(session, pid, :release_rows), do: {:reply, :ok, release_rows(session, pid)}
 
   defp text_request(session, pid, request) do
     with %{read_only: false, fields: fields} <- session.clients[pid],
@@ -1035,10 +1033,25 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp release_rows(clients, pid) when is_map_key(clients, pid),
+  # A normal return without a commit, or the ordered cancellation of
+  # a timed-out collection, rules out this write. A DOWN never does.
+  defp release_rows(session, pid) do
+    write = session.clients[pid][:text_written]
+    session = %{session | clients: drop_write(session.clients, pid)}
+
+    if write && !write[:committed?] && write.collected != %{} do
+      {names, text} = Text.refused(session.text, write.token, write.collected)
+      if names != [], do: tell_text(session, :saved)
+      replace_text(session, names, text)
+    else
+      session
+    end
+  end
+
+  defp drop_write(clients, pid) when is_map_key(clients, pid),
     do: update_in(clients[pid], &Map.delete(&1, :text_written))
 
-  defp release_rows(clients, _), do: clients
+  defp drop_write(clients, _), do: clients
 
   defp save_text(session, entry, mode, removed, moves) do
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
@@ -1153,8 +1166,11 @@ defmodule Brando.EditSession do
     end
   end
 
+  # The collection, reserved IDs, returned values and any grace timer
+  # belong to one save. The same editor's next save gets a fresh token.
   defp put_write(session, pid, keys, versions, collected) do
-    put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected})
+    token = get_in(session.clients, [pid, :text_written, :token]) || make_ref()
+    put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected, token: token})
   end
 
   defp bind_text(session, pid, key, kind, value, target) do

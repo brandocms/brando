@@ -55,7 +55,7 @@ defmodule Brando.EditSession.Text.Rows do
         session
 
       write ->
-        token = make_ref()
+        token = write.token
         Process.send_after(self(), {:expire_rows, token}, session.grace_ms)
         rows = pending_ids(session.clients, write, %{})
         put_in(session.interrupted_rows[token], %{rows: rows, collected: write.collected})
@@ -63,8 +63,8 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   def collected(session, moves) do
-    active = for {_, %{text_written: write}} <- session.clients, do: move_keys(write.collected, moves)
-    active ++ for {_, write} <- session.interrupted_rows, do: move_keys(write.collected, moves)
+    active = for {_, %{text_written: write}} <- session.clients, do: {write.token, move_keys(write.collected, moves)}
+    active ++ for {token, write} <- session.interrupted_rows, do: {token, move_keys(write.collected, moves)}
   end
 
   defp known(clients, key) do
@@ -131,9 +131,20 @@ defmodule Brando.EditSession.Text.Rows do
     end
   end
 
+  def bound_associations(nil, _), do: []
+  def bound_associations(_, []), do: []
+
+  def bound_associations(text, loaded) do
+    for {:entry, {field, _, _}} <- Map.keys(text.fields), field in loaded, uniq: true, do: field
+  end
+
   # Either writer's result can include stale columns that Ecto didn't
   # write. Check the bindings at announcement, including untouched and
   # locked fields, even when the writer collected no text.
+  defp verify?(:outside, {:verified, request}, session, _, _) do
+    request.seen != session.text_save or bound_associations(session.text, request.loaded -- request.associations) != []
+  end
+
   defp verify?(_, {:verified, %{seen: seen}}, session, _, _), do: seen != session.text_save
   defp verify?(:outside, _, session, rows, _), do: map_size(rows) > 0 or entry_bound?(session.text)
 

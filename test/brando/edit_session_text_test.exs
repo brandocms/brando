@@ -346,10 +346,36 @@ defmodule Brando.EditSessionTextTest do
     # The first read sees the commit during grace. A later one has no
     # result from that writer to identify a distinct outside replacement.
     write = %{title: {older.title, :pending}}
-    {[], pending, []} = Text.saved(saved, %{title: first.value}, {:outside, [write]})
+    {[], pending, []} = Text.saved(saved, %{title: first.value}, {:outside, [{make_ref(), write}]})
     assert Text.dirty(pending) == %{title: newer.value}
     {[], still_pending, []} = Text.saved(pending, %{title: first.value}, :outside)
     assert Text.dirty(still_pending) == %{title: newer.value}
+  end
+
+  test "a retried outside read adds only a newly bound association the writer loaded" do
+    ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    {:ok, title} = EditSession.text(pid, {:bind, @key, :plain, "Title"})
+    stored = %Brando.SyncTest.Article{title: "Title"}
+    written = %{stored | items: [], author: nil}
+    verify = fn entry, request -> EditSession.text(pid, {:saved, entry, :outside, %{}, {:verified, request}}) end
+    {:verify, first} = EditSession.text(pid, {:saved, written, :outside})
+    assert first.associations == []
+    {:verify, other} = EditSession.text(pid, {:saved, stored, :outside})
+    assert :ok = verify.(stored, other)
+    assert {:verify, retry} = verify.(stored, first)
+    assert retry.associations == []
+
+    bind = {:bind, {:entry, {:items, "id-1", :label}}, :plain, "Old"}
+    {:ok, _} = EditSession.text(pid, bind)
+    assert {:verify, covered} = verify.(stored, retry)
+    assert covered.associations == [:items]
+
+    update = edit(%{title | snapshot: Base.decode64!(title.snapshot)}, 0, "New ")
+    assert :ok = EditSession.text(pid, {:update, @key, title.name, update, nil})
+    assert :ok = verify.(%{stored | items: [%{id: 1, label: "Fresh"}]}, covered)
+    assert {:ok, %{value: "Fresh"}} = EditSession.text(pid, bind)
+    assert Text.dirty(:sys.get_state(pid).text) == %{title: "New Title"}
   end
 
   test "a save during verification invalidates the read even when the proposed moves disappear" do
