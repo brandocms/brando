@@ -12272,6 +12272,11 @@ msgstr "Lenkemål"
 msgid "Link label"
 msgstr "Lenketekst"
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Link preview and block editor"
+msgstr "Koble forhåndsvisningen til blokkredigeringen"
+
 #: lib/brando_admin/components/form/input/render_var.ex
 #, elixir-autogen, elixir-format
 msgid "Link settings"

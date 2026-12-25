@@ -461,6 +461,24 @@ test.describe('Live preview iframe script', () => {
     expect(await page.evaluate(() => window.__mutations)).toEqual(['alt'])
     expect(errors).toEqual([])
   })
+
+  test('patching a multi and then its container keeps the entry inside both sets of markers', async ({ page }) => {
+    const block = (uid, html) => `<!-- [+:B<${uid}>] -->${html}<!-- [-:B<${uid}>] -->`
+    const section = (uid, html) => `<section><!-- [+:C<${uid}>] -->\n${html}<!-- [-:C<${uid}>] --></section>`
+    const entry = block('entry', '<p>one</p>')
+    const team = block('team', section('team', entry))
+    const errors = await load(page, block('container', section('container', team)))
+
+    for (const uid of ['team', 'container']) {
+      await push(page, 'update_block', { uid, rendered_html: section(uid, '[$ content $]'), has_children: true })
+    }
+    await expect(page.locator('section > section > p')).toHaveText('one')
+    expect(await page.evaluate(() => [...window.BrandoBlockPatch.buildRegistry().keys()])).toEqual(['container', 'team', 'entry'])
+    await push(page, 'update_block', { uid: 'entry', rendered_html: '<p>two</p>', has_children: false })
+    await expect(page.locator('section > section > p')).toHaveText('two')
+    expect(errors).toEqual([])
+  })
+
   // A root rendered whole for a block that cannot render on its own: the
   // blocks inside it keep their elements and keep receiving their own patches.
   test('a root patched whole keeps the blocks inside it patchable', async ({ page }) => {
