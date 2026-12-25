@@ -1123,8 +1123,7 @@ defmodule Brando.HTML do
           <strong>{@label} assets not built</strong>
           <p>
             There is no <code>priv/static/{@manifest}</code>. Build them with <code>pnpm build</code>
-            in <code>{@dir}</code>, or set <code>config :{@otp_app}, hmr: true</code>
-            to use its Vite dev server.
+            in <code>{@dir}</code>, or set <code>config :{@otp_app}, hmr: true</code> to use its Vite dev server.
           </p>
         <% end %>
       </div>
@@ -1165,8 +1164,7 @@ defmodule Brando.HTML do
     <strong>Vite for {@name} did not start</strong>
     <p>
       It exited with status {@status} before it was ready; its output is in the <code>mix phx.server</code>
-      terminal. Restart <code>mix phx.server</code>
-      once it is fixed.
+      terminal. Restart <code>mix phx.server</code> once it is fixed.
     </p>
     """
   end
@@ -1178,8 +1176,7 @@ defmodule Brando.HTML do
     <strong>Vite for {@name} stopped</strong>
     <p>
       It exited with status {@status}; its output is in the <code>mix phx.server</code>
-      terminal. Restart <code>mix phx.server</code>
-      once it is fixed.
+      terminal. Restart <code>mix phx.server</code> once it is fixed.
     </p>
     """
   end

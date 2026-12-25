@@ -965,8 +965,8 @@ defmodule Brando.Environments do
   end
 
   # Lifeline can discard the last attempt during the copy. A concurrent
-  # stager can also make a cancelled job available again by id, but only
-  # an explicit retry clears cancelled_at.
+  # stager before Oban 2.24.3 can also make a cancelled job available again
+  # by id, but only an explicit retry clears cancelled_at.
   defp lock_reviewed_job!(nil), do: :ok
 
   defp lock_reviewed_job!(id) do

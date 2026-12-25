@@ -1,1 +1,1 @@
-- BrandoJS uses Jupiter `5.0.0-beta.24`, the version the install templates pin.
+- Jupiter `5.0.0-beta.26` in BrandoJS and the generated frontend and backend: items can stack at the edges of a looper (`LooperStack`).
