@@ -919,6 +919,21 @@ msgstr ""
 msgid "Go to sitemap"
 msgstr ""
 
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
+msgid "Google sign-in is configured"
+msgstr ""
+
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
+msgid "Google sign-in is off"
+msgstr ""
+
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
+msgid "Google sign-in is off. Missing or invalid settings include %{keys}."
+msgstr ""
+
 #: lib/brando/doctor/source.ex
 #, elixir-autogen, elixir-format
 msgid "Hex"
@@ -1793,6 +1808,11 @@ msgstr ""
 msgid "image"
 msgstr ""
 
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
+msgid "incomplete Google sign-in settings"
+msgstr ""
+
 #: lib/brando/doctor/checks/image_configs.ex
 #, elixir-autogen, elixir-format
 msgid "it already matches (mix brando.images.adopt records that)"
@@ -2334,6 +2354,11 @@ msgstr ""
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
 msgid "set `config :brando, Brando.Mailer, from: …` to an address your mail provider sends for"
+msgstr ""
+
+#: lib/brando/doctor/checks/configuration.ex
+#, elixir-autogen, elixir-format
+msgid "set client_id, client_secret and a list of Workspace domains in config :brando, Brando.Users.Google"
 msgstr ""
 
 #: lib/brando/doctor/checks/encryption_secret.ex

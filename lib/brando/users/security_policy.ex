@@ -37,7 +37,7 @@ defmodule Brando.Users.SecurityPolicy do
 
   defp require_enrollment(policy, before_ids) do
     for user <- without_two_factor(policy) do
-      Brando.Users.revoke_sessions(user)
+      Brando.Users.revoke_password_sessions(user)
       unless MapSet.member?(before_ids, user.id), do: Brando.Users.notify_security(user, :two_factor_required)
     end
 
@@ -90,8 +90,7 @@ defmodule Brando.Users.SecurityPolicy do
 
   @doc """
   How many active users `policy` requires two-factor authentication of who
-  have not set it up: they set it up at their next sign-in, and their current
-  sessions end when the policy is saved.
+  have not set it up. They set it up at their next password sign-in.
   """
   @spec without_two_factor_count(t()) :: non_neg_integer()
   def without_two_factor_count(%__MODULE__{} = policy) do
@@ -145,10 +144,10 @@ defmodule Brando.Users.SecurityPolicy do
   have two-factor authentication themselves before a policy that applies to
   them, so that saving it does not end their own session.
 
-  The users it applies to who have not set two-factor authentication up are
-  logged out at once (their open admin views are disconnected), and those it
-  did not apply to before are emailed that they will set it up at their next
-  login.
+  For users who still need to enroll, saving ends password sessions and
+  pending password sign-ins. Google sessions already meet the policy.
+  Newly covered users who need to enroll receive an email about setup at
+  their next password sign-in.
 
   Returns `{:ok, policy}`, `{:error, changeset}`, or `{:error, reason}`:
   `:forbidden` or `:enroll_first`.

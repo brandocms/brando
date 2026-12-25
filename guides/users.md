@@ -1,6 +1,6 @@
 # User accounts and sessions
 
-<!-- llms-description: Admin accounts: creating editors, sign-in and sessions, password resets, two-factor, passkeys, lockout and deactivation. -->
+<!-- llms-description: Admin accounts: creating editors, sign-in with Google Workspace or a password, sessions, password resets, two-factor, passkeys, lockout and deactivation. -->
 
 Authentication establishes who signed in; [authorization](authorization.md)
 determines what that account can do. A successful password check is not proof of
@@ -95,7 +95,7 @@ the group membership while the editor remains open.
 
 ## Understand sign-in and session lifetime
 
-The login controller queries an **active, non-deleted** account by email and
+For a password sign-in the controller queries an **active, non-deleted** account by email and
 verifies its password. The separate `Brando.Users.can_login?/1` helper only checks
 a legacy role value; it does not check activity, deletion, or group/site access.
 It is not a complete authentication guard.
@@ -105,7 +105,7 @@ renews/clears the browser session, and records `last_login`. The optional signed
 remember-me cookie and session-token validity are **60 days**. Token lookup also
 requires that the account remains active and non-deleted. `last_seen` records
 when the last tracked admin presence session goes away, so it answers a different
-question from the last password sign-in.
+question from the last sign-in.
 
 Signing out is a `DELETE /admin/logout` with the CSRF token: the account
 menu's **Log out** sends one. `GET /admin/logout` only asks "Sign out?", so a
@@ -130,6 +130,77 @@ while the session does, so a disconnected socket cannot reconnect with it.
 A live preview page connects with a token of its own, which joins only that
 preview's channel and lasts 15 minutes (see [Live preview](live_preview.md));
 ending the session disconnects it too.
+
+## Sign in with Google Workspace
+
+Google sign-in is off by default. When configured, **Sign in with Google**
+appears above the password form. A user chooses their Workspace account
+and returns to the admin with the same permissions, site selection and
+first-login password change as when signing in with a password.
+**Activity → Security** records the sign-in method.
+
+List only Workspace domains where you enforce two-step verification at
+Google. A Google sign-in for a listed domain satisfies Brando's second
+factor for that session, even if the user has no Brando factor. It never
+enrols a factor. Password sign-in stays available to everyone and follows
+the installation's usual two-factor policy. A sensitive action still asks
+for the Brando password, an authenticator code or a passkey. Google can
+sign in silently, so that sign-in starts no confirmation window.
+
+Create each Brando account first. Brando checks the signed ID token's
+`hd` (hosted domain) against the list and matches the verified email to
+exactly one existing account, ignoring case. It never creates an account
+or changes an email. Unknown, ambiguous, inactive, deleted and locked
+accounts and unlisted domains get the same refusal as a wrong password.
+The usual sign-in limits apply. Before reassigning a Workspace email,
+deactivate its old Brando account and revoke access on every installation
+that used it. Whoever holds that address can otherwise sign in as its owner.
+
+### Set up the OAuth client
+
+1. In [Google Cloud](https://developers.google.com/identity/openid-connect/openid-connect#setup),
+   select a project, configure the consent screen and audience, and create
+   an OAuth client of type **Web application**. Brando requests only
+   `openid` and `email`.
+2. Under **Authorized redirect URIs**, add the exact public callback for
+   each admin host, such as `https://admin.example.com/admin/login/google/callback`.
+   Include any path prefix and nonstandard port. For an admin mounted at
+   `/cms/admin`, the callback path is `/cms/admin/login/google/callback`.
+   Use HTTPS in production. Behind a proxy, preserve the request host and
+   set the Phoenix endpoint's URL to the public scheme and port. In `:multi`
+   the admin answers only on the endpoint host, so register just that host.
+   In `:none` and `:single` add each host where you offer the admin. A local
+   example is
+   `http://localhost:4000/admin/login/google/callback`.
+3. To share one client across installations, add each installation's
+   callback to it and supply the same credentials to each server. Share
+   only across servers you trust with the same secret. For separate
+   credentials and rotation, create a client for each installation.
+4. Store the credentials in the server's environment and configure the
+   installation in `config/runtime.exs`.
+
+```elixir
+config :brando, Brando.Users.Google,
+  client_id: System.get_env("GOOGLE_CLIENT_ID"),
+  client_secret: System.get_env("GOOGLE_CLIENT_SECRET"),
+  domains: ["example.com", "example.org"]
+```
+
+Use exact Workspace domain names. Subdomains need their own entries.
+Restart the application. If a credential or the domain list is missing,
+the button stays hidden and `mix brando.doctor` reports the incomplete
+settings. [Assent](https://hexdocs.pm/assent/Assent.Strategy.OIDC.html)
+handles the authorization code flow with PKCE, state and a nonce. Finish
+in the same browser within five minutes. Brando discards the Google tokens
+after checking the ID token and issues its own revocable session.
+
+Disabling Google sign-in or removing a domain prevents new Google sign-ins
+for the affected accounts. Existing Brando sessions stay active until they
+expire, the user signs out or someone revokes them. To end them immediately,
+a superuser can choose **Log out everywhere** on another user's form.
+For your own account, open **Security** and choose **Log out other sessions**
+if you have more than one. Both commands also end password sessions and
+disconnect tools connected through MCP. Sign out of your current session last.
 
 ## Reset a forgotten password
 
@@ -230,10 +301,12 @@ done by the system:
 Sign-in policy** (`/admin/users/sign-in-policy`): nobody, everyone, or the
 users of some roles (with group authorization, some groups). Users are shared
 by every site, so the policy is the installation's (`Brando.Users.SecurityPolicy`).
-A user it applies to who has not set it up is logged out when the policy is
-saved, emailed, and sets it up at their next login, before they get a session. A
-superuser must use two-factor authentication before saving a policy that
-applies to them.
+For users who still need to set up two-factor authentication, saving the
+policy ends their password sessions and pending password sign-ins. Google
+sessions stay active because they already meet the policy. Brando emails
+newly covered users who need to set it up. They do so the next time they
+log in with a password, before they get a session. A superuser must set up
+two-factor authentication before saving a policy that applies to them.
 
 **Secrets at rest.** The TOTP secret is encrypted with `Brando.Crypto`
 (XChaCha20-Poly1305) and recovery codes are stored as keyed hashes, with keys
@@ -279,8 +352,8 @@ challenge is random, valid for five minutes, and answers once
 
 ## Confirming it is you again
 
-Some actions ask for the password, a code from the app or a passkey again when
-the session last gave one more than ten minutes ago, even inside a valid
+Some actions ask for the password, a code from the app or a passkey when
+the session has given none of them in the last ten minutes, even inside a valid
 session (`BrandoAdmin.Reauth`): setting up the app, adding or removing a
 passkey, logging out a session, the user form (creating users, changing email
 or role, resetting another user's password or two-factor authentication,
@@ -318,9 +391,10 @@ LiveView once the confirmation has run out, and leaves for the confirm page
 when it runs out while the screen is open (a LiveComponent's events, such as
 the user form's Save, do not pass through the LiveView, so the screen is not
 left open past the window). A controller route uses `plug :require_recent_auth`. The window is
-configurable (`config :brando, BrandoAdmin.Reauth, window_minutes: 10`). When
-the session last confirmed is kept with the session in `users_tokens`; logging
-in counts as confirming.
+configurable (`config :brando, BrandoAdmin.Reauth, window_minutes: 10`).
+Brando stores the last confirmation with the session in `users_tokens`.
+Signing in with a password or passkey starts the confirmation window.
+After Google sign-in, the first sensitive action requires confirmation.
 
 ## Sessions
 

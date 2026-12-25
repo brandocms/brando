@@ -70,10 +70,14 @@ defmodule Brando.Users.Throttle do
   """
   @spec check_login(String.t() | nil, String.t()) :: :ok | {:error, :rate_limited, non_neg_integer()}
   def check_login(ip, email) do
-    with :ok <- hit({:login_ip, ip}, :login_per_ip) do
-      hit({:login_account, normalize(email)}, :login_per_account)
-    end
+    with :ok <- check_login_ip(ip), do: check_login_account(email)
   end
+
+  @doc "Counts the attempt before contacting Google, when the email is still unknown."
+  def check_login_ip(ip), do: hit({:login_ip, ip}, :login_per_ip)
+
+  @doc "Completes the same check once the provider has verified an email."
+  def check_login_account(email), do: hit({:login_account, normalize(email)}, :login_per_account)
 
   @doc "Counts a two-factor code from `ip`. As `check_login/2`."
   @spec check_two_factor(String.t() | nil) :: :ok | {:error, :rate_limited, non_neg_integer()}

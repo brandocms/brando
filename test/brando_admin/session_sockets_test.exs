@@ -76,8 +76,8 @@ defmodule BrandoAdmin.SessionSocketsTest do
 
   # Two sessions of `user`, each with its admin socket connected
   defp two_sessions(user) do
-    for _ <- 1..2 do
-      session = Users.generate_user_session_token(user)
+    for method <- [:google, :password] do
+      session = Users.generate_user_session_token(user, %{method: method})
       token = socket_token(user, session)
       assert {:ok, socket} = connect_admin(token)
       %{session: session, id: Users.token_id(session), token: token, transport: transport(socket.id)}
