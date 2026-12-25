@@ -145,10 +145,12 @@ save joins the same text, even if other tabs still show the new row
 without its saved ID. If another editor adds a sibling row, you keep
 editing the row you opened.
 
-An outside save updates fields with no pending edits. An undo you make
-after a form collected your text stays pending for the next save, even
-when it returns the field to its original text and an outside save
-arrives in the meantime.
+An outside save updates fields with no pending edits. If you undo a
+change after a form collects the text, even while it renders blocks,
+the undo stays pending until a save stores it. This also applies when
+you restore the original text and another editor saves at the same
+time. Once the text is saved, receiving the same edit again doesn’t
+make it pending or prevent an outside update.
 
 You see text changes immediately. The list shows its new order when
 you leave the field. If you submit just as the list is redrawn, the

@@ -2779,7 +2779,7 @@ defmodule BrandoAdmin.Components.Form do
   defp cast_entry_params(socket, entry, params, stale, superuser?) do
     %{schema: schema} = socket.assigns
     params = LockedFields.lock_row_params(params, schema, socket.assigns[:form_blueprint], superuser?, entry)
-    {changeset, _, snapshot} = cast_entry_edit(socket, entry, params, nil, stale, superuser?)
+    {changeset, _, snapshot} = cast_entry_edit(socket, entry, params, nil, stale, superuser?, :collect_for_save)
     {changeset, snapshot}
   end
 
@@ -2807,13 +2807,13 @@ defmodule BrandoAdmin.Components.Form do
   # from the form (another editor's, which entered it with no cast) is
   # checked too.
   @decorate span("brando.form.cast", schema: [:socket, :assigns, :schema], entry_id: [:entry, :id])
-  defp cast_entry_edit(socket, entry, params, target, stale, superuser?) do
+  defp cast_entry_edit(socket, entry, params, target, stale, superuser?, purpose \\ :collect) do
     %{schema: schema, current_user: current_user} = socket.assigns
     blueprint = socket.assigns[:form_blueprint]
     owned = owned_assets(socket)
     current = socket.assigns.form.source
 
-    {params, shared, snapshot} = SharedText.overlay(params, socket, stale)
+    {params, shared, snapshot} = SharedText.overlay(params, socket, stale, purpose)
 
     params =
       params

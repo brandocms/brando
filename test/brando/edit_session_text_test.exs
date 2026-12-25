@@ -34,6 +34,7 @@ defmodule Brando.EditSessionTextTest do
         end)
 
       assert Text.values(result) == %{title: "A🌱B"}
+      assert result.fields[@key].rev == 2
     end
   end
 
@@ -66,13 +67,16 @@ defmodule Brando.EditSessionTextTest do
       :ok = Yex.Text.delete(chars, index, 1)
       request = {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil}
       :ok = EditSession.text(pid, request)
+      assert {_, %{title: {_, 1}}, _} = EditSession.text(pid, :collect)
       :ok = EditSession.text(pid, request)
+      assert {_, %{title: {_, 1}}, _} = EditSession.text(pid, :collect)
       assert {:ok, %{value: "aaa", deletion: [^index, 1]}} = EditSession.text(pid, bind)
 
       :ok = Yex.Text.delete(chars, 1, 1)
       :ok = Yex.Text.insert(chars, 1, "a")
       :ok = EditSession.text(pid, {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
       assert {:ok, %{value: "aaa"} = rebound} = EditSession.text(pid, bind)
+      assert {_, %{title: {_, 2}}, _} = EditSession.text(pid, :collect)
       refute rebound[:deletion]
     end
   end
@@ -265,6 +269,35 @@ defmodule Brando.EditSessionTextTest do
     refute Map.has_key?(pending, :uri)
     type.(@key, next, "More ")
     assert EditSession.text(pid, :values).title == "More New First Title"
+  end
+
+  test "a writer lost after collection protects an undo only until grace expires" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+    bind = {:bind, @key, :plain, "Title"}
+    {:ok, %{name: name} = first} = EditSession.text(pid, bind)
+    doc = Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(first.snapshot))
+    chars = Doc.get_text(doc, name)
+    :ok = Yex.Text.insert(chars, 0, "New ")
+    :ok = EditSession.text(pid, {:update, @key, name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
+
+    writer =
+      Task.async(fn ->
+        {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+        assert {%{title: "New Title"}, _, _} = EditSession.text(pid, :collect_for_save)
+      end)
+
+    Task.await(writer)
+    Brando.EditSessionEditors.await(fn -> not Map.has_key?(:sys.get_state(pid).clients, writer.pid) end)
+    [token] = Map.keys(:sys.get_state(pid).interrupted_rows)
+    :ok = Yex.Text.delete(chars, 0, 4)
+    :ok = EditSession.text(pid, {:update, @key, name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
+    send(pid, {:expire_rows, token})
+    assert :sys.replace_state(pid, &%{&1 | grace_ms: 0}).interrupted_rows == %{}
+    :ok = EditSession.text(pid, {:saved, %{title: "Outside"}, :outside})
+    assert {:ok, %{value: "Outside"}} = EditSession.text(pid, bind)
   end
 
   test "a save during verification invalidates the read even when the proposed moves disappear" do

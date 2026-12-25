@@ -948,12 +948,14 @@ defmodule Brando.EditSession do
     }
   end
 
-  defp text_request(session, pid, :collect) do
+  defp text_snapshot(session, pid) do
     client = session.clients[pid]
     values = TextRows.values(client, Text.values(session.text))
     versions = TextRows.values(client, Text.versions(session.text))
-    {:reply, {values, versions, session.text_save}, session}
+    {values, versions, session.text_save}
   end
+
+  defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
 
   defp text_request(session, pid, :values) do
     {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
@@ -1039,12 +1041,26 @@ defmodule Brando.EditSession do
     {:reply, :ok, replace_text(session, names, text)}
   end
 
-  # Keep the collected revisions during the write. Only new IDs
-  # invalidate a read before the save itself is announced.
+  # Guard the snapshot in the same call that reads it. Casting and
+  # inline rendering may both run before the form has row IDs to report.
+  defp write_text(session, pid, :collect_for_save) do
+    {_, versions, _} = snapshot = text_snapshot(session, pid)
+
+    if versions == %{} do
+      {:reply, snapshot, session}
+    else
+      # When another writer may have committed, Ecto can omit an undo
+      # that matches this form's stale base. Verify both saves against
+      # storage before treating either returned struct as authoritative.
+      session = if TextRows.collected(session) == [], do: session, else: %{session | text_save: make_ref()}
+      {:reply, snapshot, put_write(session, pid, %{}, %{}, Map.new(Map.values(versions)))}
+    end
+  end
+
   defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}, %{}})
 
   defp write_text(session, pid, {:written, keys, versions, collected}) do
-    session = put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected})
+    session = put_write(session, pid, keys, versions, collected)
     {:reply, :ok, if(keys == %{}, do: session, else: %{session | text_save: make_ref()})}
   end
 
@@ -1098,6 +1114,10 @@ defmodule Brando.EditSession do
     else
       _ -> {:reply, :error, session}
     end
+  end
+
+  defp put_write(session, pid, keys, versions, collected) do
+    put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected})
   end
 
   defp bind_text(session, pid, key, kind, value, target) do

@@ -55,13 +55,19 @@ defmodule Brando.EditSession.Text do
          stage = document(),
          :ok <- Yex.apply_update(stage, field.snapshot),
          vector = Yex.encode_state_vector!(stage),
+         {:ok, before} <- Yex.snapshot(stage),
          :ok <- Yex.apply_update(stage, update),
          {:ok, nil} <- Doc.get_pending_update(stage),
          {:ok, nil} <- Doc.get_pending_ds(stage),
          [] <- Doc.subdocs(stage),
          {:ok, value} <- read(stage, field),
-         [{^name, _}] <- Doc.root_refs(stage) do
-      commit(text, key, %{field | value: value, rev: field.rev + 1}, stage, vector)
+         [{^name, _}] <- Doc.root_refs(stage),
+         {:ok, current} <- Yex.snapshot(stage) do
+      # A deletion alone leaves the state vector unchanged. Replacing
+      # identical text leaves the value unchanged. Compare both the
+      # vector and delete set before advancing the field revision.
+      field = if Yex.Snapshot.equal?(before, current), do: field, else: %{field | value: value, rev: field.rev + 1}
+      commit(text, key, field, stage, vector)
     else
       _ -> :error
     end

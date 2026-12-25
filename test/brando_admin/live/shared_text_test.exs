@@ -672,7 +672,7 @@ defmodule BrandoAdmin.SharedTextTest do
     Task.async(fn -> render_submit(form, params) end)
   end
 
-  test "a late callback keeps the title typed after the last writer collected", c do
+  defp pause_title_render(c) do
     page = Brando.ProposalFixtures.context().identity
     {a, _} = live_form(c.conn, "/admin/pages/update/#{page.id}")
     {b, _} = live_form(c.other_conn, "/admin/pages/update/#{page.id}")
@@ -688,6 +688,11 @@ defmodule BrandoAdmin.SharedTextTest do
     on_exit(fn -> :telemetry.detach(ref) end)
     last = submit_async(b, "page")
     assert_receive {:collected, ^ref}, 5_000
+    {page, a, b, name, last, ref}
+  end
+
+  test "a late callback keeps the title typed after the last writer collected", c do
+    {page, a, b, name, last, ref} = pause_title_render(c)
     assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "New "))
     await(fn -> shown(a) == "New First" end)
     first = pause_after_save(a, "page")
@@ -706,6 +711,50 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> shown(a) == "Still New First" end)
     save(b, "page", form_params(render(b), "#page_form_form"))
     assert Repo.reload!(page).title == "Still New First"
+  end
+
+  test "an outside save during rendering preserves an undo after title collection", c do
+    {page, a, b, name, task, ref} = pause_title_render(c)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    title = page.title
+
+    try do
+      assert %{ok: true} = text(a, replace(text(a, %{bind: true}), title))
+      assert shown(a) == title
+      page |> Ecto.Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+      assert Repo.reload!(page).title == "Outside"
+      assert %{name: ^name, value: ^title} = text(a, %{bind: true})
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == title
+    after
+      send(b.pid, {:write, ref})
+      Task.await(task)
+    end
+
+    assert Repo.reload!(page).title == "First"
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: ^title} = text(view, %{bind: true})
+      assert shown(view) == title
+    end
+
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == title
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+  end
+
+  @tag :capture_log
+  test "validation and a rejected save leave no guard against a later outside title", %{a: a, page: page} do
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), ""))
+    params = form_params(render(a), "#page_form_form")
+    a |> element("#page_form_form") |> render_change(Map.put(params, "_target", ~w(page title)))
+    refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
+    save(a, "page", params)
+    assert source(a).errors[:title]
+    refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), page.title))
+    page |> Ecto.Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+    assert %{value: "Outside"} = text(a, %{bind: true})
   end
 
   def pause_render(_, _, _, {test, view, ref}) when view == self(), do: pause_writer(test, ref)
@@ -1006,20 +1055,61 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{value: "Replacement"} = text(b, %{bind: true}, path)
   end
 
+  test "a peer save that omitted the title undo leaves it pending through an outside transfer", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    {name, %{title: "First"}, task} = write_first(a, b, path)
+
+    before_announcement(a, task, fn ->
+      assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Rows"), path)
+      save(b, "article", article_params(b))
+      # The undo matches B's old base, so Ecto leaves A's title in place.
+      assert Repo.reload!(article).title == "First"
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
+      article |> Ecto.Changeset.change(slug: "outside") |> Brando.Content.Transfer.update_entry!()
+      assert %{name: ^name, value: "Rows"} = text(b, %{bind: true}, path)
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
+    end)
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Rows"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "Rows"
+    end
+
+    save(b, "article", article_params(b))
+    assert %{title: "Rows", slug: "outside"} = Repo.reload!(article)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+  end
+
   test "an earlier callback cannot block an outside replacement of a title already saved by a peer", c do
+    outside_replacement(c, false)
+  end
+
+  test "redelivering a peer's saved update still lets an outside replacement through", c do
+    outside_replacement(c, true)
+  end
+
+  defp outside_replacement(c, redeliver?) do
     {article, _, a, b} = article_forms(c)
     path = ~w(article title)
     {_, %{title: "First"}, task} = write_first(a, b, path)
 
     before_announcement(a, task, fn ->
-      assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Second"), path)
+      update = replace(text(b, %{bind: true}, path), "Second")
+      assert %{ok: true} = text(b, update, path)
       save(b, "article", article_params(b))
       assert %{title: "Second"} = saved = Repo.reload!(article)
+      if redeliver?, do: assert(%{ok: true} = text(b, update, path))
       saved |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
       assert %{value: "Outside"} = text(b, %{bind: true}, path)
     end)
 
-    assert %{value: "Outside"} = text(a, %{bind: true}, path)
+    for view <- [a, b] do
+      assert %{value: "Outside"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "Outside"
+    end
+
     save(b, "article", article_params(b))
     assert Repo.reload!(article).title == "Outside"
   end

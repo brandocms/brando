@@ -123,17 +123,22 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # The writer owns at most one set of IDs. These are candidates only:
-  # another save must actually see an ID before it can promote the row.
-  # A normal return settles the write, including a refusal. If a callback
-  # raises, let the session's monitor handle the uncertain commit.
+  # Add candidate IDs to the writer's collected revisions. Another save
+  # must see an ID before it can promote the row. A normal return releases
+  # the collection even on validation failure. If a callback raises, let
+  # the session's monitor handle the uncertain commit.
   def with_row_ids(socket, changeset, save, store) do
     with %{pid: pid} <- membership(socket),
-         true <- changeset.valid?,
-         {prepared, keys} <- Rows.assign_ids(changeset),
+         {prepared, keys} <- if(changeset.valid?, do: Rows.assign_ids(changeset), else: {changeset, %{}}),
          true <- keys != %{} or get_in(save, [:text_snapshot, :versions]) not in [nil, %{}] do
-      record_written(pid, keys, save)
-      save = if keys == %{}, do: save, else: Map.put(save, :written_rows, keys)
+      save =
+        if keys == %{} do
+          save
+        else
+          record_written(pid, keys, save)
+          Map.put(save, :written_rows, keys)
+        end
+
       result = store.(prepared, save)
       EditSession.text(pid, :release_rows)
       result
@@ -411,12 +416,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The browser may have submitted the form before the merged value reached
   # its DOM (or while the other editor's validate is still debounced).
-  def overlay(params, socket, stale \\ [])
+  def overlay(params, socket, stale \\ [], purpose \\ :collect)
 
-  def overlay(params, socket, stale) when is_map(params) do
+  def overlay(params, socket, stale, purpose) when is_map(params) do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
-         {values, versions, seen} <- EditSession.text(pid, :collect) do
+         {values, versions, seen} <- EditSession.text(pid, purpose) do
       {rows, fields} = permitted(socket, member, values)
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
       # A stale relation is kept from the previous form after casting.
@@ -425,13 +430,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       rows = Enum.reject(rows, fn {{field, _, _}, _} -> field in stale end)
       keys = Enum.map(rows ++ fields, &elem(&1, 0))
       snapshot = %{versions: Map.take(versions, keys), seen: seen}
+
+      if purpose == :collect_for_save and snapshot.versions != versions, do: restrict_collection(pid, snapshot)
+
       {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), snapshot}
     else
       _ -> {params, [], %{}}
     end
   end
 
-  def overlay(params, _, _), do: {params, [], %{}}
+  def overlay(params, _, _, _), do: {params, [], %{}}
+
+  # Only guard revisions this form can actually submit.
+  defp restrict_collection(pid, %{versions: versions}) when versions == %{}, do: EditSession.text(pid, :release_rows)
+  defp restrict_collection(pid, snapshot), do: record_written(pid, %{}, %{text_snapshot: snapshot})
 
   defp parent({field, _, _}), do: field
   defp parent({field, _}), do: field
