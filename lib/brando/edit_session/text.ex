@@ -186,6 +186,8 @@ defmodule Brando.EditSession.Text do
   # another save invalidates the read and the form has to repeat it.
   def verification({:verified, request}, latest, _, _), do: %{request | seen: latest}
 
+  def verification(_, latest, _, :outside), do: %{seen: latest}
+
   def verification(_, latest, entry, {:save, versions, keys}) do
     written =
       for {local, version} <- versions,
@@ -249,6 +251,11 @@ defmodule Brando.EditSession.Text do
   defp promote_versions({:save, versions, _}, moves),
     do: {:save, Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)}
 
+  defp promote_versions(:outside, moves) do
+    rows = Map.new(moves, fn {{field, _}, move} -> {{field, move.id}, move.versions} end)
+    {:outside, rows}
+  end
+
   defp promote_versions(mode, _), do: mode
 
   defp record_saved(acc, _, _, :unloaded, _), do: acc
@@ -260,7 +267,13 @@ defmodule Brando.EditSession.Text do
   end
 
   defp replace_saved?(:working_copy, _, _), do: true
-  defp replace_saved?(:outside, _, field), do: field.initial == field.value
+
+  # An outside writer can be first to see this insert. An undo after
+  # collection can equal the old baseline without being pristine.
+  defp replace_saved?({:outside, rows}, {field, id, leaf}, binding) when is_map_key(rows, {field, id}),
+    do: replace_saved?({:save, rows[{field, id}]}, leaf, binding)
+
+  defp replace_saved?({:outside, _}, _, field), do: field.initial == field.value
   defp replace_saved?({:save, _}, _, %{rev: 0}), do: true
   defp replace_saved?({:save, versions}, key, field), do: versions[key] == {field.name, field.rev}
 

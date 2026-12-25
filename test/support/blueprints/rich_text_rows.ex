@@ -462,4 +462,14 @@ defmodule Brando.RichTextRows do
   end
 
   mutation :update, Disagreeing
+
+  # SharedTextTest can reject a valid form inside the database write.
+  defoverridable update_disagreeing: 2
+
+  def update_disagreeing(changeset, user) do
+    case Process.delete({__MODULE__, :prepare_update}) do
+      nil -> super(changeset, user)
+      prepare -> super(Ecto.Changeset.prepare_changes(changeset, prepare), user)
+    end
+  end
 end

@@ -201,6 +201,12 @@ needed. The ordinary editor opens no text document or extra connection.
 * The entry session starts each field with the form’s text on first use.
   If another editor has already saved a new row and your form is still
   showing the temporary row, the field starts with the saved text.
+  If a save fails validation, a new row stays in the form for correction.
+  Edits and undos accepted after a save collected the row remain pending
+  for the next save, even if another change reaches the entry first.
+  If the writer disconnects after storing the row but before announcing
+  the save, an editor opening it during the session’s grace period can
+  continue in the same shared field.
   The session holds one Yjs document in memory, scoped by tenant, entry
   and language. Browser bindings receive only the field they open over
   the existing LiveView connection. Block order and nesting stay in the

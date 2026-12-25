@@ -64,6 +64,7 @@ defmodule Brando.EditSession do
   use GenServer, restart: :temporary
   use Brando.Tracing.Decorator
 
+  alias Brando.Authorization.Boundary
   alias Brando.EditSession.Data
   alias Brando.EditSession.Text
   alias Brando.EditSession.Text.Rows, as: TextRows
@@ -363,7 +364,7 @@ defmodule Brando.EditSession do
 
   defp rebase_all(%schema{id: id} = entry, mode) do
     if pid = whereis(ref_for(entry)) do
-      if mode == :carry and Brando.config(:collaborative_text) == true, do: text(pid, {:saved, entry, :outside})
+      if mode == :carry and Brando.config(:collaborative_text) == true, do: sync_outside_text(pid, entry)
       if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
     end
 
@@ -372,6 +373,25 @@ defmodule Brando.EditSession do
     error ->
       Logger.error("[EditSession] rebase after a save failed: " <> Exception.message(error))
       :ok
+  end
+
+  # A title-only update can return the embedded lists of the struct
+  # it started from. Verify in the writer's scope, outside the session,
+  # before treating a missing row as a removal.
+  defp sync_outside_text(pid, entry) do
+    case text(pid, {:saved, entry, :outside}) do
+      {:verify, request} -> verify_outside_text(pid, entry, request)
+      result -> result
+    end
+  end
+
+  defp verify_outside_text(pid, %schema{id: id} = entry, request) do
+    with %^schema{} = stored <- schema |> Boundary.query(schema) |> Brando.Repo.get(id),
+         true <- ref_for(stored) == ref_for(entry),
+         current = Map.merge(entry, Map.take(stored, schema.__schema__(:embeds))),
+         {:verify, retry} <- text(pid, {:saved, current, :outside, %{}, {:verified, request}}) do
+      verify_outside_text(pid, entry, retry)
+    end
   end
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
@@ -939,6 +959,10 @@ defmodule Brando.EditSession do
     {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
   end
 
+  defp text_request(session, pid, :joined_ids) do
+    {:reply, TextRows.joined_ids(session.clients[pid]), session}
+  end
+
   defp text_request(session, pid, :promotions) do
     {:reply, TextRows.promotions(session.clients[pid]), session}
   end
@@ -1016,8 +1040,10 @@ defmodule Brando.EditSession do
 
   # Register IDs before writing and again on return. Invalidate any
   # read already in flight without changing a binding yet.
-  defp write_text(session, pid, {:written, keys}) do
-    session = put_in(session.clients[pid][:text_written], keys)
+  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}})
+
+  defp write_text(session, pid, {:written, keys, versions}) do
+    session = put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions})
     {:reply, :ok, %{session | text_save: make_ref()}}
   end
 

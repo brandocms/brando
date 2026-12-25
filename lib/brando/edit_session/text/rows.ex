@@ -34,30 +34,30 @@ defmodule Brando.EditSession.Text.Rows do
   # the document address needs translating, in both directions.
   defp candidates(session, written \\ %{}) do
     interrupted = Enum.reduce(session.interrupted_rows, %{}, fn {_, rows}, acc -> Map.merge(acc, rows) end)
-    writes = [written | for({_, %{text_written: keys}} <- session.clients, do: keys)]
+    writes = [%{keys: written, versions: %{}} | for({_, %{text_written: write}} <- session.clients, do: write)]
     Enum.reduce(writes, interrupted, &pending_ids(session.clients, &1, &2))
   end
 
-  defp pending_ids(clients, written, acc) do
+  defp pending_ids(clients, %{keys: written, versions: versions}, acc) do
     for {field, keys} <- written,
         {"new-" <> _ = key, "id-" <> _ = id} <- keys,
         previous = current(key, known(clients, {field, key})),
         previous not in [id, :removed],
         into: acc,
-        do: {{field, id}, {:pending, previous}}
+        do: {{field, id}, {:pending, previous, Map.get(versions, {field, id}, %{})}}
   end
 
   # If the writer dies mid-call we cannot tell whether it committed.
-  # Retain only the possible IDs until the next save or session grace.
+  # Retain possible IDs and collected revisions until a save or expiry.
   def interrupted(session, pid) do
     case session.clients[pid][:text_written] do
       nil ->
         session
 
-      keys ->
+      write ->
         token = make_ref()
         Process.send_after(self(), {:expire_rows, token}, session.grace_ms)
-        put_in(session.interrupted_rows[token], pending_ids(session.clients, keys, %{}))
+        put_in(session.interrupted_rows[token], pending_ids(session.clients, write, %{}))
     end
   end
 
@@ -125,12 +125,13 @@ defmodule Brando.EditSession.Text.Rows do
     end
   end
 
-  defp verify?({:save, _, _}, {:verified, %{seen: seen}}, latest, _, _), do: seen != latest
+  defp verify?(_, {:verified, %{seen: seen}}, latest, _, _), do: seen != latest
+  defp verify?(:outside, _, _, rows, _), do: map_size(rows) > 0
 
   defp verify?({:save, _, _}, seen, latest, rows, stored) do
     seen != latest or
       Enum.any?(rows, fn {{field, key}, row} ->
-        id = if match?({:pending, _}, row), do: key, else: current(key, row)
+        id = if match?({:pending, _, _}, row), do: key, else: current(key, row)
         match?("id-" <> _, id) and not Map.has_key?(stored, {field, id})
       end)
   end
@@ -185,16 +186,16 @@ defmodule Brando.EditSession.Text.Rows do
   # The same exact-ID match that let a joiner bind now moves the
   # document. The joiner may outlive an interrupted writer's grace.
   defp moves(candidates, rows, stored) do
-    for {{field, id} = destination, {:pending, previous}} <- Map.merge(rows, candidates),
+    for {{field, id} = destination, {:pending, previous, versions}} <- Map.merge(rows, candidates),
         Map.has_key?(stored, destination),
         not Map.has_key?(stored, {field, previous}),
         into: %{},
-        do: {{field, previous}, id}
+        do: {{field, previous}, %{id: id, versions: versions}}
   end
 
   defp advance({field, key}, row, moves, stored, mode, removed) do
     previous = current(key, row)
-    id = Map.get(moves, {field, previous}, previous)
+    id = destination(moves, field, previous)
 
     cond do
       id == :removed -> :removed
@@ -205,15 +206,23 @@ defmodule Brando.EditSession.Text.Rows do
     end
   end
 
-  defp current(_, {:pending, key}), do: key
+  defp current(_, {:pending, key, _}), do: key
   defp current(_, %{id: id}), do: "id-#{id}"
   defp current(_, :removed), do: :removed
   defp current(key, _), do: key
 
+  # An editor joining on a committed ID can receive the old row in
+  # another editor's reply to its join, before any save notice.
+  def joined_ids(client) do
+    for {{field, id}, {:pending, previous, _}} <- client[:text_rows] || %{}, reduce: %{} do
+      ids -> Map.update(ids, field, %{previous => id}, &Map.put(&1, previous, id))
+    end
+  end
+
   # A nil destination supersedes a held ID when that row was deleted
   # before the form could take the list.
   def promotions(client) do
-    for {{field, key}, row} <- client[:text_rows] || %{}, not match?({:pending, _}, row), row != :local, reduce: %{} do
+    for {{field, key}, row} <- client[:text_rows] || %{}, not match?({:pending, _, _}, row), row != :local, reduce: %{} do
       keys ->
         id = if row != :removed, do: "id-#{row.id}"
         Map.update(keys, field, %{key => id}, &Map.put(&1, key, id))
@@ -223,7 +232,7 @@ defmodule Brando.EditSession.Text.Rows do
   def resolve(client, {:entry, {field, key, leaf}} = local, value) do
     case get_in(client, [:text_rows, {field, key}]) do
       :removed -> {nil, nil}
-      {:pending, previous} -> {{:entry, {field, previous, leaf}}, value}
+      {:pending, previous, _} -> {{:entry, {field, previous, leaf}}, value}
       %{id: id} = row -> {{:entry, {field, "id-#{id}", leaf}}, Map.get(row, leaf)}
       _ -> {local, value}
     end
@@ -231,7 +240,9 @@ defmodule Brando.EditSession.Text.Rows do
 
   def resolve(_, key, value), do: {key, value}
 
-  def move({field, key, leaf}, moves), do: {field, Map.get(moves, {field, key}, key), leaf}
+  defp destination(moves, field, key), do: moves[{field, key}][:id] || key
+
+  def move({field, key, leaf}, moves), do: {field, destination(moves, field, key), leaf}
   def move(key, _), do: key
 
   def local(client, {field, id, leaf} = key) do

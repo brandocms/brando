@@ -73,6 +73,52 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   defp assign_id(row, ids), do: {row, ids}
 
+  # A late write error returns the prepared changeset to the form. Only
+  # undo IDs we supplied. An existing ID, even on an insert, belongs to
+  # the caller. Keep the returned rows and their validation errors.
+  def rejected(changeset, %{written_rows: keys, changeset: original}) do
+    for {field, ids} <- keys, rows when is_list(rows) <- [changeset.changes[field]], reduce: changeset do
+      changeset ->
+        generated =
+          for %Changeset{action: :insert} = row <- List.wrap(original.changes[field]),
+              is_nil(Changeset.get_field(row, :id)),
+              id = ids[SubformHelpers.row_key(row)],
+              into: MapSet.new(),
+              do: id
+
+        put_in(changeset.changes[field], Enum.map(rows, &clear_id(&1, generated)))
+    end
+  end
+
+  def rejected(changeset, _), do: changeset
+
+  defp clear_id(%Changeset{data: %{id: nil}, changes: %{id: id}} = row, generated) do
+    if "id-#{id}" in generated, do: Changeset.delete_change(row, :id), else: row
+  end
+
+  defp clear_id(row, _), do: row
+
+  # The joining form has the committed row. Carry the peer's pending
+  # changes on that row, leaving the rest of its list alone.
+  def joined(changes, entry, ids) do
+    Enum.map(changes, fn
+      %{field: field, value: rows} = change when is_list(rows) and is_map_key(ids, field) ->
+        saved = Map.new(Map.get(entry, field) || [], &{SubformHelpers.row_key(&1), &1})
+        by_previous = Map.new(ids[field], fn {previous, id} -> {previous, saved[id]} end)
+        %{change | value: Enum.map(rows, &on_joined_row(&1, by_previous[SubformHelpers.row_key(&1)]))}
+
+      change ->
+        change
+    end)
+  end
+
+  defp on_joined_row(row, nil), do: row
+
+  defp on_joined_row(%Changeset{} = row, saved),
+    do: %{row | data: saved, changes: Map.delete(row.changes, :id), action: :update}
+
+  defp on_joined_row(_, saved), do: saved
+
   # Only this form's existing rows may keep their temporary keys. A key
   # supplied for an extra row might still name a peer's promoted row, or
   # turn up in a delayed save notice after everyone took the saved list.

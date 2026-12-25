@@ -411,6 +411,7 @@ defmodule BrandoAdmin.Components.Form do
   # Field changes another editor shipped: the fields they changed. A change
   # to the field we are in waits until we leave it (see "Entry field sync").
   def update(%{event: "apply_remote_field_changes", changes: changes} = message, socket) do
+    changes = if message[:clocks], do: SharedText.joined_rows(socket, changes), else: changes
     {:ok, socket |> receive_field_changes(changes) |> merge_clocks(message[:clocks])}
   end
 
@@ -4744,7 +4745,7 @@ defmodule BrandoAdmin.Components.Form do
     keys = Map.get_lazy(save, :written_rows, fn -> RelationRows.written(save.changeset, entry) end)
 
     if keys != %{} and Brando.config(:collaborative_text) == true do
-      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: EditSession.text(pid, {:written, keys})
+      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: SharedText.record_written(pid, keys, save)
     end
 
     Map.put(save, :written_rows, keys)
@@ -8502,6 +8503,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp failed_save_with_blocks(socket, changeset, save) do
+    changeset = SharedText.Rows.rejected(changeset, save)
     log_rejected_save(changeset)
     send(self(), {:progress_popup, "Saving entry failed..."})
     if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
@@ -8531,6 +8533,7 @@ defmodule BrandoAdmin.Components.Form do
         saved_entry(socket, entry, save)
 
       {:error, %Changeset{} = changeset} ->
+        changeset = SharedText.Rows.rejected(changeset, save)
         log_rejected_save(changeset)
 
         # A rejected save leaves the editor on the form by definition, so this

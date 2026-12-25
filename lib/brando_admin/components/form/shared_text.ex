@@ -125,21 +125,32 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The writer owns at most one set of IDs. These are candidates only:
   # another save must actually see an ID before it can promote the row.
-  # Keep them through the callbacks and release them on every exit.
+  # A normal return settles the write, including a refusal. If a callback
+  # raises, let the session's monitor handle the uncertain commit.
   def with_row_ids(socket, changeset, save, store) do
     with %{pid: pid} <- membership(socket),
          true <- changeset.valid?,
          {prepared, keys} when map_size(keys) > 0 <- Rows.assign_ids(changeset) do
-      EditSession.text(pid, {:written, keys})
+      record_written(pid, keys, save)
 
-      try do
-        store.(prepared, Map.put(save, :written_rows, keys))
-      after
-        EditSession.text(pid, :release_rows)
-      end
+      result = store.(prepared, Map.put(save, :written_rows, keys))
+      EditSession.text(pid, :release_rows)
+      result
     else
       _ -> store.(changeset, save)
     end
+  end
+
+  # Only these rows can move before the writer announces its save.
+  def record_written(pid, keys, save) do
+    versions =
+      for {{field, key, leaf}, version} <- get_in(save, [:text_snapshot, :versions]) || %{},
+          id = get_in(keys, [field, key]),
+          reduce: %{} do
+        rows -> Map.update(rows, {field, id}, %{leaf => version}, &Map.put(&1, leaf, version))
+      end
+
+    EditSession.text(pid, {:written, keys, versions})
   end
 
   def active?(socket), do: not is_nil(membership(socket))
@@ -207,6 +218,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def removals(socket) do
     Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
+  end
+
+  def joined_rows(socket, changes) do
+    with %{pid: pid} <- membership(socket),
+         true <- Enum.any?(changes, &is_list(&1.value)),
+         ids when is_map(ids) and map_size(ids) > 0 <- EditSession.text(pid, :joined_ids) do
+      Rows.joined(changes, socket.assigns.form.source.data, ids)
+    else
+      _ -> changes
+    end
   end
 
   def saved_keys(socket, keys) do
