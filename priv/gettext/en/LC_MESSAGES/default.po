@@ -1943,6 +1943,11 @@ msgstr ""
 msgid "A module that blocks use was not deleted. Delete on its row lists the entries using it."
 msgstr ""
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "A module with translations cannot have a variable named t."
+msgstr ""
+
 #: lib/brando_admin/live/users/user_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "A new password was set for %{email}. They choose their own the next time they log in."
@@ -6420,6 +6425,11 @@ msgstr ""
 #: lib/brando_admin/components/assets/provider_library_panel.ex
 #, elixir-autogen, elixir-format
 msgid "Could not check which sites use these videos. Try again in a moment."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Could not collect the shared text. Nothing was saved. Try saving again."
 msgstr ""
 
 #: lib/brando_admin/components/environment_review.ex
@@ -11397,6 +11407,11 @@ msgstr ""
 #: lib/brando_admin/controllers/user_session_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Invalid email or password"
+msgstr ""
+
+#: lib/brando/villain/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid interpolation argument %{name} for t.%{key} [%{language}]"
 msgstr ""
 
 #: lib/brando_admin/live/sites/environment_live.ex
@@ -24113,6 +24128,11 @@ msgstr ""
 msgid "This field is locked"
 msgstr ""
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared as rich text. It is read-only in this form."
+msgstr ""
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This field’s footnote module set has no suitable modules. Add a Text module to it first."
@@ -24475,6 +24495,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "This suggestion was already reviewed"
+msgstr ""
+
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This text contains formatting that shared editing cannot preserve. It is read-only."
 msgstr ""
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
@@ -24841,6 +24866,11 @@ msgstr ""
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Translations can't be created: this content type can't be copied."
+msgstr ""
+
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Translations need Liquid."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex

@@ -7,7 +7,21 @@ defmodule Brando.Content.Definition.Importer do
 
   alias Brando.Authorization.Boundary
   alias Brando.Content.{Block, Blocks, Container, Module, ModuleDiff, Palette, Ref, Var}
-  alias Brando.Content.Definition.{Baselines, Drops, Error, Model, Params, Plan, References, Renames, Snapshot, Value}
+
+  alias Brando.Content.Definition.{
+    Baselines,
+    Drops,
+    Error,
+    Model,
+    Params,
+    Plan,
+    References,
+    Renames,
+    Snapshot,
+    Translations,
+    Value
+  }
+
   alias Brando.Content.Definitions
   alias Brando.Query.Mutations
   alias Brando.Repo
@@ -1152,16 +1166,17 @@ defmodule Brando.Content.Definition.Importer do
   # Compiling runs the template's code, unquote fragments at once: only a
   # superuser's, read now, in both authorization modes, even for a plan that
   # saves nothing.
-  defp validate_template!(%{"uid" => uid, "type" => "heex", "code" => code}, actor) do
+  defp validate_template!(%{"uid" => uid, "type" => "heex", "code" => code} = definition, actor) do
     if not Boundary.superuser?(actor), do: Error.raise!("authorization", "forbidden")
+    Translations.validate!(definition, :source)
     compile_template!(uid, code)
   end
 
-  defp validate_template!(%{"uid" => uid, "code" => code}, _actor) do
+  defp validate_template!(%{"uid" => uid, "code" => code} = definition, _actor) do
     parser = Brando.config(Brando.Villain, :liquex_parser) || Brando.Villain.LiquexParser
 
     case Liquex.parse(code, parser) do
-      {:ok, _} -> :ok
+      {:ok, document} -> Translations.validate!(definition, {:parsed, document})
       error -> Error.raise!(uid, "invalid Liquid template: #{inspect(error)}")
     end
   end

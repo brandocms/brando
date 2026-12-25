@@ -160,12 +160,14 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   defp new_key(%{@key => key}) when is_binary(key) and key != "", do: key
   defp new_key(_params), do: nil
 
+  def generate_row_key, do: "new-" <> Brando.Utils.generate_uid()
+
   @doc """
   A row to add: a changeset of `entry` (a struct or a changeset) with a key
   of its own. See `new_row/3` for a map of attributes.
   """
   def new_row(%Changeset{} = changeset),
-    do: %{changeset | params: Map.put(changeset.params || %{}, @key, "new-" <> Brando.Utils.generate_uid())}
+    do: %{changeset | params: Map.put(changeset.params || %{}, @key, generate_row_key())}
 
   def new_row(%_{} = entry), do: entry |> Changeset.change() |> new_row()
 

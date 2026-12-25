@@ -1943,6 +1943,11 @@ msgstr "En media-, bilde- eller videoreferanse i undermodulen."
 msgid "A module that blocks use was not deleted. Delete on its row lists the entries using it."
 msgstr "En modul som blokker bruker, ble ikke slettet. Slett i raden dens viser oppføringene som bruker den."
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "A module with translations cannot have a variable named t."
+msgstr "En modul med oversettelser kan ikke ha en variabel som heter t."
+
 #: lib/brando_admin/live/users/user_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "A new password was set for %{email}. They choose their own the next time they log in."
@@ -6421,6 +6426,11 @@ msgstr "Kunne ikke sjekke om mottakeren kan lese oppføringen"
 #, elixir-autogen, elixir-format
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr "Kunne ikke sjekke hvilke nettsteder som bruker disse videoene. Prøv igjen om litt."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Could not collect the shared text. Nothing was saved. Try saving again."
+msgstr "Kunne ikke hente den delte teksten. Ingenting ble lagret. Prøv å lagre på nytt."
 
 #: lib/brando_admin/components/environment_review.ex
 #, elixir-autogen, elixir-format
@@ -11398,6 +11408,11 @@ msgstr "Ugyldig antall arkiver å beholde."
 #, elixir-autogen, elixir-format
 msgid "Invalid email or password"
 msgstr "Feil e-post eller passord"
+
+#: lib/brando/villain/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Invalid interpolation argument %{name} for t.%{key} [%{language}]"
+msgstr "Kan ikke vise verdien av %{name} i t.%{key} [%{language}]"
 
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
@@ -24115,6 +24130,11 @@ msgstr "Denne eksporten er ikke tilgjengelig."
 msgid "This field is locked"
 msgstr "Dette feltet er låst"
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared as rich text. It is read-only in this form."
+msgstr "Dette feltet deles som rik tekst. Det er skrivebeskyttet i dette skjemaet."
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This field’s footnote module set has no suitable modules. Add a Text module to it first."
@@ -24478,6 +24498,11 @@ msgstr "Dette nettstedet kjører ingen notifications-kø, så varsler til Slack,
 #, elixir-autogen, elixir-format
 msgid "This suggestion was already reviewed"
 msgstr "Dette forslaget er allerede gjennomgått"
+
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This text contains formatting that shared editing cannot preserve. It is read-only."
+msgstr "Teksten har formatering som ikke kan bevares ved samtidig redigering. Den er skrivebeskyttet."
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
@@ -24844,6 +24869,11 @@ msgstr "Oversettelser"
 #, elixir-autogen, elixir-format
 msgid "Translations can't be created: this content type can't be copied."
 msgstr "Oversettelser kan ikke opprettes: denne innholdstypen kan ikke kopieres."
+
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Translations need Liquid."
+msgstr "Oversettelser krever Liquid."
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format

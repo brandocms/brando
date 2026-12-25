@@ -179,7 +179,11 @@ export default (hooks) => {
         for (const className of SORTABLE_RUNTIME_CLASSES) {
           if (from.classList.contains(className)) to.classList.add(className)
         }
-        if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
+        if (from.brandoText && from.brandoText.reconcile(to) && from.name === to.name) {
+          to.value = from.value
+          if (from.tagName === 'TEXTAREA') to.textContent = from.value
+          else to.setAttribute('value', from.value)
+        } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
         if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)
       },
     },

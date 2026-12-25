@@ -1,0 +1,1 @@
+- With groups enabled, identifier pickers, search results and translation links use the authorized site and environment even when the process has another tenant selected.

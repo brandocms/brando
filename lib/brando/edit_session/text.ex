@@ -1,0 +1,490 @@
+defmodule Brando.EditSession.Text do
+  @moduledoc """
+  The text roots of one edit session. Only the session process touches the
+  document. A browser gets a projection of one field, never the entry's
+  state vector, delete set or the contents of neighbouring fields.
+
+  Yjs updates can name several roots, delete items by client and clock alone,
+  and leave operations pending for items yet to arrive. Decode against the
+  field's snapshot in a disposable transaction document first. Only commit a
+  complete, single-root update with disjoint client clocks, after validating
+  the merged value. No browser-supplied path or HTML goes into the store.
+  """
+
+  alias Brando.EditSession.RichText
+  alias Brando.EditSession.Text.Rows
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias Yex.Doc
+
+  defstruct [:doc, fields: %{}, clients: %{}]
+
+  def new, do: %__MODULE__{doc: document()}
+
+  defp document, do: Doc.with_options(%Doc.Options{offset_kind: :utf16})
+
+  def bind(text, key, kind, value) do
+    case text.fields do
+      %{^key => %{kind: ^kind, snapshot: _} = field} -> {:ok, field, text}
+      %{^key => _} -> :error
+      _ -> seed(text, key, kind, value || "")
+    end
+  end
+
+  defp new_field(kind, value) do
+    %{name: Ecto.UUID.generate(), kind: kind, value: value, initial: value, rev: 0, target: []}
+  end
+
+  # Like a restore that cannot seed a document, a refused first seed has
+  # a reset identity but no editable snapshot. It has no edits to collect.
+  def retain(text, key, value) do
+    field = new_field(:rich, value)
+    {field, put_in(text.fields[key], field)}
+  end
+
+  defp seed(text, key, kind, value) when is_binary(value) do
+    stage = document()
+    field = new_field(kind, value)
+
+    with :ok <- initialize(stage, field) do
+      commit(text, key, field, stage, nil)
+    end
+  end
+
+  defp seed(_, _, _, _), do: :error
+
+  defp initialize(doc, %{kind: :rich, name: name, value: value}),
+    do: RichText.seed(Doc.get_xml_fragment(doc, name), value)
+
+  defp initialize(doc, %{kind: :plain, name: name, value: value}) do
+    Yex.Text.insert(Doc.get_text(doc, name), 0, value)
+  end
+
+  def update(text, key, name, encoded) when is_binary(encoded) and byte_size(encoded) <= 1_400_000 do
+    with %{name: ^name, snapshot: snapshot} = field <- text.fields[key],
+         {:ok, update} <- Base.decode64(encoded),
+         stage = document(),
+         :ok <- Yex.apply_update(stage, snapshot),
+         vector = Yex.encode_state_vector!(stage),
+         {:ok, before} <- Yex.snapshot(stage),
+         :ok <- Yex.apply_update(stage, update),
+         {:ok, nil} <- Doc.get_pending_update(stage),
+         {:ok, nil} <- Doc.get_pending_ds(stage),
+         [] <- Doc.subdocs(stage),
+         {:ok, value} <- read(stage, field),
+         [{^name, _}] <- Doc.root_refs(stage),
+         {:ok, current} <- Yex.snapshot(stage) do
+      # A deletion alone leaves the state vector unchanged. Replacing
+      # identical text leaves the value unchanged. Compare both the
+      # vector and delete set before advancing the field revision.
+      field = if Yex.Snapshot.equal?(before, current), do: field, else: %{field | value: value, rev: field.rev + 1}
+      commit(text, key, field, stage, vector)
+    else
+      _ -> :error
+    end
+  rescue
+    _ -> :error
+  end
+
+  def update(_, _, _, _), do: :error
+
+  defp read(doc, %{kind: :rich, name: name}), do: RichText.read(Doc.get_xml_fragment(doc, name))
+
+  defp read(doc, %{kind: :plain, name: name}) do
+    case Yex.Text.to_delta(Doc.get_text(doc, name)) do
+      [] ->
+        {:ok, ""}
+
+      [%{insert: value} = op] when is_binary(value) and map_size(op) == 1 ->
+        if String.contains?(value, <<0>>), do: :error, else: {:ok, value}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp commit(text, key, field, stage, vector) do
+    {:ok, clocks} = Yex.decode_state_vector(Yex.encode_state_vector!(stage))
+    clients = Map.keys(clocks)
+    name = field.name
+
+    with true <- Enum.all?(clients, &(Map.get(text.clients, &1, name) == name)),
+         {:ok, snapshot} <- Yex.encode_state_as_update(stage),
+         {:ok, delta} <- Yex.encode_state_as_update(stage, vector),
+         {:ok, field} <- apply_delta(text.doc, field, delta, text.fields[key]) do
+      owners = Enum.reduce(clients, text.clients, &Map.put(&2, &1, name))
+      field = Map.put(field, :snapshot, snapshot)
+      fields = Map.put(text.fields, key, field)
+      {:ok, Map.put(field, :delta, delta), %{text | clients: owners, fields: fields}}
+    else
+      _ -> :error
+    end
+  end
+
+  # A focused client may still be waiting for its first snapshot. Two
+  # different deletions in "aaaa" both leave "aaa". Keep only the last
+  # single deletion's UTF-16 range, as applied by Yrs, for the bind reply.
+  # Redelivering a deletion raises no event. Replacing a character with
+  # the same character does, even though the string hasn't changed.
+  defp apply_delta(doc, %{kind: :plain} = field, delta, %{value: old})
+       when byte_size(field.value) < byte_size(old) or (field.value == old and is_map_key(field, :deletion)) do
+    ref = Yex.SharedType.observe(Doc.get_text(doc, field.name))
+
+    try do
+      with :ok <- Yex.apply_update(doc, delta) do
+        deletion =
+          receive do
+            {:observe_event, ^ref, %{delta: [%{delete: n}]}, _, _} -> [0, n]
+            {:observe_event, ^ref, %{delta: [%{retain: at}, %{delete: n}]}, _, _} -> [at, n]
+            {:observe_event, ^ref, _, _, _} -> nil
+          after
+            0 -> field[:deletion]
+          end
+
+        {:ok, Map.put(field, :deletion, deletion)}
+      end
+    after
+      Yex.SharedType.unobserve(ref)
+    end
+  end
+
+  defp apply_delta(doc, field, delta, _) do
+    with :ok <- Yex.apply_update(doc, delta), do: {:ok, Map.delete(field, :deletion)}
+  end
+
+  def dirty(nil), do: %{}
+
+  def dirty(text) do
+    for {{:entry, key}, %{initial: initial, value: value}} <- text.fields, initial != value, into: %{}, do: {key, value}
+  end
+
+  def block_values(nil, _, _), do: []
+
+  def block_values(text, field, uid) do
+    for {{:block, ^field, ^uid, path}, %{rev: rev, value: value}} <- text.fields, rev > 0, do: {path, value}
+  end
+
+  def track_target(text, {:block, _, _, _} = key, target) when is_list(target),
+    do: put_in(text.fields[key].target, Ops.text_target(target))
+
+  def track_target(text, _, _), do: text
+
+  def validate(text, field, {:set_fields, uid, changes, :validate}, revision) do
+    targets =
+      for {{:block, ^field, ^uid, _}, %{rev: rev, target: target, value: value}} <- (text && text.fields) || %{},
+          rev > 0,
+          into: %{},
+          do: {target, value}
+
+    changes = Enum.map(changes, &Ops.protect_text(&1, targets))
+    {:set_fields, uid, changes, revision}
+  end
+
+  def reconcile(nil, _, _), do: {[], nil}
+
+  def reconcile(text, field, state) do
+    changes =
+      for {{:block, ^field, uid, path} = key, binding} <- text.fields,
+          value = Ops.text_value(state, uid, path, binding.target),
+          value not in [:error, {:ok, binding.value}],
+          into: %{},
+          do: {key, if(value == :removed, do: :removed, else: elem(value, 1))}
+
+    replace(text, changes)
+  end
+
+  # A rich binding cannot also be opened as plain text. Without a
+  # snapshot even the rich editor can only display the retained HTML.
+  def rich_fields(nil), do: %{}
+
+  def rich_fields(text) do
+    for {{:entry, key}, %{kind: :rich} = field} <- text.fields, is_atom(key), into: %{} do
+      {key, if(retained?(field), do: :retained, else: :rich)}
+    end
+  end
+
+  def retained?(%{kind: :rich} = field), do: not Map.has_key?(field, :snapshot)
+  def retained?(_), do: false
+
+  def versions(nil), do: %{}
+
+  def versions(text) do
+    for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{} do
+      # An earlier write can land after a working copy. Its replacement
+      # is then pending like any other edit, even without a Yjs snapshot.
+      stored? = is_atom(key) and retained?(field) and field.initial == field.value
+      {key, if(stored?, do: :stored, else: {field.name, field.rev})}
+    end
+  end
+
+  # A retry sees the scoped read, which can lack a subform the original
+  # writer loaded. Only refresh those with a binding, including late binds.
+  def verification(seen, latest, entry, :outside, text) do
+    loaded =
+      case seen do
+        {:verified, request} -> request.loaded
+        _ -> loaded_associations(entry)
+      end
+
+    %{seen: latest, loaded: loaded, associations: Rows.bound_associations(text, loaded)}
+  end
+
+  # Keep the writer's own leaves if another save invalidates the read.
+  def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
+
+  def verification(_, latest, entry, {:save, versions, keys}, _),
+    do: %{seen: latest, written: written(entry, versions, keys)}
+
+  defp loaded_associations(%schema{} = entry),
+    do: Enum.filter(schema.__schema__(:associations), &Ecto.assoc_loaded?(Map.fetch!(entry, &1)))
+
+  defp loaded_associations(_), do: []
+
+  def written(entry, versions, keys) do
+    for {local, version} <- versions,
+        key = written_key(local, keys),
+        value = stored(entry, key),
+        is_binary(value),
+        into: %{},
+        do: {key, {version, value}}
+  end
+
+  # A scoped read supplies the baseline for every leaf. Only a value on
+  # the same row that still matches this write can be its normalization.
+  def confirmed({:verified, %{written: written}}, entry, {:save, _, _}, writes) do
+    versions = for {key, {version, value}} <- written, stored(entry, key) == value, into: %{}, do: {key, version}
+    {:verified, versions, writes}
+  end
+
+  def confirmed(_, _, :outside, writes), do: {:outside, writes}
+  def confirmed(_, _, mode, _), do: mode
+
+  defp written_key({field, key, leaf}, keys), do: {field, get_in(keys, [field, key]) || key, leaf}
+  defp written_key(key, _), do: key
+
+  # A save covers only the roots and revisions it collected. An edit that
+  # arrived later is still pending, even if it restored the original text.
+  def saved(text, entry, mode, removed \\ %{}, moves \\ %{})
+  def saved(nil, _, _, _, _), do: {[], nil, []}
+
+  def saved(text, entry, mode, removed, moves) do
+    text = promote(text, moves)
+    mode = promote_versions(mode, moves)
+
+    {fields, reset, unloaded} =
+      Enum.reduce(text.fields, {text.fields, %{}, []}, fn
+        {{:entry, key} = id, field}, acc ->
+          value = stored(entry, key, mode, removed)
+          record_saved(acc, id, field, value, decision(mode, key, field, value))
+
+        _, acc ->
+          acc
+      end)
+
+    {names, text} = replace(%{text | fields: fields}, reset, :saved)
+    {names, text, unloaded}
+  end
+
+  defp promote(text, moves) when moves == %{}, do: text
+
+  defp promote(text, moves) do
+    fields =
+      Map.new(text.fields, fn
+        {{:entry, key}, field} -> {{:entry, Rows.move(key, moves)}, field}
+        other -> other
+      end)
+
+    %{text | fields: fields}
+  end
+
+  defp promote_versions({:save, versions, _}, moves), do: {:save, Rows.move_keys(versions, moves)}
+
+  defp promote_versions(:outside, moves), do: promote_versions({:outside, []}, moves)
+
+  defp promote_versions({:outside, writes}, moves) do
+    rows = Map.new(moves, fn {{field, _}, move} -> {{field, move.id}, move.versions} end)
+    {:outside, rows, writes}
+  end
+
+  defp promote_versions(mode, _), do: mode
+
+  defp record_saved({fields, reset, unloaded}, {:entry, key}, _, :unloaded, _), do: {fields, reset, [key | unloaded]}
+  defp record_saved({fields, reset, unloaded}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed), unloaded}
+
+  defp record_saved({fields, reset, unloaded}, id, field, value, decision) do
+    reset = if decision == :take and value != field.value, do: Map.put(reset, id, value), else: reset
+
+    field = Map.delete(field, :deferred)
+
+    field =
+      case decision do
+        :take -> Map.put(field, :saved_rev, field.rev)
+        :keep when value != field.value -> Map.delete(field, :saved_rev)
+        {:defer, writers} when value != field.value -> Map.put(field, :deferred, writers)
+        _ -> field
+      end
+
+    {Map.put(fields, id, %{field | initial: value}), reset, unloaded}
+  end
+
+  defp decision(:working_copy, _, _, _), do: :take
+
+  # An outside writer can be first to see this insert.
+  defp decision({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
+    do: decision({:save, rows[{field, id}]}, leaf, binding, value)
+
+  # A form can be the first to read an outside replacement. Apply the
+  # same pristine check before moving the baseline in either case.
+  defp decision({:verified, versions, writes}, key, field, value) do
+    cond do
+      versions[key] == {field.name, field.rev} -> :take
+      value == field.value -> :keep
+      true -> outside(key, field, value, writes)
+    end
+  end
+
+  defp decision({:outside, _, writes}, key, field, value), do: outside(key, field, value, writes)
+
+  defp decision({:save, _}, _, %{rev: 0}, _), do: :take
+
+  defp decision({:save, versions}, key, field, _),
+    do: if(versions[key] == {field.name, field.rev}, do: :take, else: :keep)
+
+  # An undo can equal the old baseline. A saved revision is pending
+  # again if an older write landed on top of it. Until the context
+  # returns we may already see its normalization. Move the baseline
+  # but retain the saved revision so a distinct outside value can be
+  # accepted once we know what the earlier writer actually stored.
+  defp outside(key, field, value, writes) do
+    version = {field.name, field.rev}
+
+    earlier =
+      for {token, write} <- writes, {other, result} <- [write[key]], other != version, into: %{}, do: {token, result}
+
+    cond do
+      earlier == %{} -> if field.initial == field.value, do: :take, else: :keep
+      field[:saved_rev] != field.rev or value in Map.values(earlier) -> :keep
+      # A missing result (e.g. after grace) cannot be ruled out by a
+      # different writer returning. Keep this revision pending.
+      Enum.any?(Map.get(field, :deferred, []), &(not is_map_key(earlier, &1))) -> :keep
+      true -> defer(for {token, :pending} <- earlier, do: token)
+    end
+  end
+
+  defp defer([]), do: :take
+  defp defer(tokens), do: {:defer, tokens}
+
+  # Reconsider only the observation that this collection delayed, on
+  # the very same saved revision. Its scoped value is already in initial.
+  def refused(text, token, collected) do
+    {fields, reset, []} =
+      for {key, {_, :pending}} <- collected,
+          id = {:entry, key},
+          %{deferred: tokens} = field <- [text.fields[id]],
+          token in tokens,
+          reduce: {text.fields, %{}, []} do
+        acc ->
+          decision = if field.saved_rev == field.rev, do: defer(List.delete(tokens, token)), else: :keep
+          record_saved(acc, id, field, field.initial, decision)
+      end
+
+    replace(%{text | fields: fields}, reset, :saved)
+  end
+
+  # Reset a binding and its Yjs clocks together. Never let a delayed bind
+  # choose a new seed from a form that has not seen the replacement yet.
+  def replace(text, changes), do: replace(text, changes, :edit)
+
+  defp replace(nil, _, _), do: {[], nil}
+  defp replace(text, changes, _) when changes == %{}, do: {[], text}
+
+  defp replace(text, changes, source) do
+    {names, next} = drop(text, fn key, _ -> Map.has_key?(changes, key) end)
+
+    next =
+      Enum.reduce(Map.take(changes, Map.keys(text.fields)), next, fn
+        {_, :removed}, acc ->
+          acc
+
+        {key, value}, acc ->
+          old = text.fields[key]
+
+          case bind(acc, key, old.kind, value) do
+            {:ok, _, acc} ->
+              update_in(acc.fields[key], &replacement(&1, old, source))
+
+            :error when source == :saved and old.kind == :rich and is_binary(value) ->
+              # Keep the exact saved HTML for form overlays even if it cannot
+              # seed Yjs. Without a snapshot no stale form can bind or edit it.
+              put_in(acc.fields[key], replacement(new_field(:rich, value), old, source))
+
+            :error ->
+              acc
+          end
+      end)
+
+    {names, next}
+  end
+
+  # A normalization starts a new binding on a saved revision. An
+  # explicit edit such as a draft restore still needs to be saved.
+  defp replacement(fresh, old, source) do
+    fresh = %{fresh | initial: old.initial, target: old.target, rev: 1}
+    if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
+  end
+
+  # A write that didn't give this new embedded row an id says nothing
+  # about it. Another editor can still be adding it to their list.
+  defp stored(%schema{} = entry, {field, "new-" <> _ = key, _} = local, mode, removed) when mode != :working_copy do
+    if match?(%{cardinality: :many}, schema.__schema__(:embed, field)) and key not in (removed[field] || []),
+      do: :unloaded,
+      else: stored(entry, local)
+  end
+
+  defp stored(entry, key, _mode, _removed), do: stored(entry, key)
+
+  defp stored(entry, {field, key, leaf}) do
+    case Map.get(entry, field) do
+      %Ecto.Association.NotLoaded{} ->
+        :unloaded
+
+      rows ->
+        case Enum.find(List.wrap(rows), &("id-#{&1.id}" == key)) do
+          nil -> :removed
+          row -> Map.get(row, leaf) || ""
+        end
+    end
+  end
+
+  defp stored(entry, {key, language}) do
+    case Brando.Type.I18nString.cast(Map.get(entry, key)) do
+      {:ok, values} -> values[language] || ""
+      :error -> ""
+    end
+  end
+
+  defp stored(entry, key), do: Map.get(entry, key) || ""
+
+  def values(nil), do: %{}
+
+  def values(text) do
+    for {{:entry, key}, %{rev: rev, value: value}} <- text.fields, rev > 0, into: %{}, do: {key, value}
+  end
+
+  def drop(nil, _predicate), do: {[], nil}
+
+  def drop(text, predicate) do
+    {drop, keep} = Enum.split_with(text.fields, fn {key, field} -> predicate.(key, field) end)
+
+    if drop == [] do
+      {[], text}
+    else
+      # Rebuild from the surviving snapshots so replaced roots and their
+      # tombstones can be freed while other editors keep their undo history.
+      next = new()
+      names = MapSet.new(keep, fn {_, field} -> field.name end)
+      for {_, %{snapshot: snapshot}} <- keep, do: :ok = Yex.apply_update(next.doc, snapshot)
+      clients = Map.filter(text.clients, fn {_, name} -> MapSet.member?(names, name) end)
+      {Enum.map(drop, fn {_, field} -> field.name end), %{next | fields: Map.new(keep), clients: clients}}
+    end
+  end
+end

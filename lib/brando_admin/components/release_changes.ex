@@ -554,12 +554,14 @@ defmodule BrandoAdmin.Components.ReleaseChanges do
   defp mark(:changed), do: "~"
   defp mark(_), do: ""
 
+  defp effect(%{kind: :field, key: "t." <> _}), do: gettext("Blocks re-render")
   defp effect(%{kind: :field}), do: gettext("None")
   defp effect(%{kind: :var, change: :added}), do: gettext("Blocks get the default")
   defp effect(%{kind: :ref, change: :added}), do: gettext("Blocks get the ref, empty or with its default")
   defp effect(%{change: :removed}), do: gettext("Blocks keep what they hold until it is resolved")
   defp effect(_), do: gettext("Blocks re-render")
 
+  defp field_label("t." <> _ = key), do: key
   defp field_label("name"), do: gettext("Name")
   defp field_label("namespace"), do: gettext("Namespace")
   defp field_label("help_text"), do: gettext("Help text")

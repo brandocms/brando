@@ -5,6 +5,23 @@ defmodule BrandoAdmin.Components.ReleaseChangesTest do
 
   alias BrandoAdmin.Components.ReleaseChanges
 
+  test "a translation identifies the exact key and the effect of changing it" do
+    here = %{"class" => "old", "translations" => %{"Sign_Up" => %{"en" => "Join"}}}
+    release = %{"class" => "new", "translations" => %{"Sign_Up" => %{"en" => "Register"}}}
+    structure = Brando.Content.Definitions.Release.Review.structure(here, release)
+
+    rows =
+      render_component(&ReleaseChanges.structure/1, name: "Signup", structure: structure)
+      |> Floki.parse_fragment!()
+      |> Floki.find("tbody tr")
+      |> Enum.map(fn row ->
+        {row |> Floki.find(".release-struct-key > span:last-child") |> Floki.text(),
+         row |> Floki.find(".release-struct-effect") |> Floki.text()}
+      end)
+
+    assert rows == [{"Class", "None"}, {"t.Sign_Up [en]", "Blocks re-render"}]
+  end
+
   defp row(uid, children),
     do: %{uid: uid, namespace: "02 Media", title: "Image", children: children, status: :update}
 

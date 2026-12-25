@@ -27,6 +27,12 @@ defmodule Brando.EditSession do
     empty: each replica notices (`:DOWN`), joins a new session seeded from
     its own state and casts again the ops the old one never confirmed.
 
+  With `config :brando, :collaborative_text, true`, entry forms also join
+  for text. The first binding seeds a field in the entry's ephemeral Yjs
+  document. A block text edit goes through the same reducer and revision
+  order as a structural change. Entry inputs read merged values at cast
+  time, including when the saving browser still shows a previous value.
+
   ## Saves
 
   The session holds unsaved state, never a second copy of the saved entry.
@@ -58,7 +64,10 @@ defmodule Brando.EditSession do
   use GenServer, restart: :temporary
   use Brando.Tracing.Decorator
 
+  alias Brando.Authorization.Boundary
   alias Brando.EditSession.Data
+  alias Brando.EditSession.Text
+  alias Brando.EditSession.Text.Rows, as: TextRows
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.PubSub
@@ -155,17 +164,34 @@ defmodule Brando.EditSession do
   """
   @spec join(ref(), term(), {Ops.t(), Ops.t()}, keyword()) :: {:ok, map()} | {:error, term()}
   def join(ref, field, {%Ops{} = base, %Ops{} = state}, opts \\ []) do
-    message = {:join, self(), field, base, state, opts}
+    join_session(ref, {:join, self(), field, base, state, opts})
+  end
 
-    with {:ok, pid} <- ensure_started(ref) do
-      try do
-        GenServer.call(pid, message)
-      catch
-        # Stopped between the lookup and the call (end of a grace period).
-        :exit, _ ->
-          with {:ok, pid} <- ensure_started(ref), do: GenServer.call(pid, message)
-      end
-    end
+  @doc "Join the entry's text session, including forms that have no block fields."
+  def join_text(ref, opts), do: join_session(ref, {:join_text, self(), opts})
+
+  defp join_session(ref, message, retry? \\ true) do
+    with {:ok, pid} <- ensure_started(ref), do: GenServer.call(pid, message)
+  catch
+    # A grace timer can stop the process between lookup and call.
+    :exit, _ -> if retry?, do: join_session(ref, message, false), else: {:error, :no_session}
+  end
+
+  @doc "One field operation, in the same mailbox as the block ops and save reads."
+  def text(pid, request) do
+    GenServer.call(pid, {:text, self(), request})
+  catch
+    :exit, _ when request == :collect_for_save ->
+      :unavailable
+
+    :exit, _ when elem(request, 0) == :collect_for_save ->
+      # A timed-out call is still queued. Release it in mailbox order,
+      # before this editor can register another save or leave.
+      GenServer.cast(pid, {:release_rows, self()})
+      :unavailable
+
+    :exit, _ ->
+      :error
   end
 
   defp ensure_started(%{key: key, topic: topic}) do
@@ -347,9 +373,9 @@ defmodule Brando.EditSession do
   def save_failed(_entry), do: :ok
 
   defp rebase_all(%schema{id: id} = entry, mode) do
-    with pid when is_pid(pid) <- whereis(ref_for(entry)),
-         true <- schema.has_trait(Brando.Trait.Blocks) do
-      rebase_fields(pid, schema, id, mode)
+    if pid = whereis(ref_for(entry)) do
+      if mode == :carry and Brando.config(:collaborative_text) == true, do: sync_outside_text(pid, entry)
+      if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
     end
 
     :ok
@@ -357,6 +383,27 @@ defmodule Brando.EditSession do
     error ->
       Logger.error("[EditSession] rebase after a save failed: " <> Exception.message(error))
       :ok
+  end
+
+  # The writer's struct can have stale embeds or, after a concurrent
+  # commit, stale scalars. Refresh what the scoped query actually loads,
+  # including bound associations the writer had loaded. Keep virtual fields.
+  defp sync_outside_text(pid, entry) do
+    case text(pid, {:saved, entry, :outside}) do
+      {:verify, request} -> verify_outside_text(pid, entry, request)
+      result -> result
+    end
+  end
+
+  defp verify_outside_text(pid, %schema{id: id} = entry, request) do
+    with %^schema{} = stored <- schema |> Boundary.query(schema) |> Brando.Repo.get(id),
+         true <- ref_for(stored) == ref_for(entry),
+         stored = Brando.Repo.preload(stored, request.associations),
+         fields = schema.__schema__(:query_fields) ++ schema.__schema__(:associations),
+         current = Map.merge(entry, Map.take(stored, fields)),
+         {:verify, retry} <- text(pid, {:saved, current, :outside, %{}, {:verified, request}}) do
+      verify_outside_text(pid, entry, retry)
+    end
   end
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
@@ -393,6 +440,13 @@ defmodule Brando.EditSession do
        topic: topic,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
+       text: nil,
+       # A save or a new row ID invalidates a read independently of
+       # each text root's revision. A collection records both.
+       text_save: make_ref(),
+       text_removals: %{},
+       interrupted_rows: %{},
+       cursors: %{},
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
        touched: %{},
@@ -411,6 +465,19 @@ defmodule Brando.EditSession do
   end
 
   @impl true
+  def handle_call({:join_text, pid, opts}, _from, session) do
+    session = if opts[:read_only], do: clear_cursor(session, pid), else: session
+    session = track(session, pid, :shared_text, opts)
+    session = TextRows.track(session, pid, opts[:rows] || [])
+    session = put_in(session.clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
+    values = TextRows.values(session.clients[pid], Text.dirty(session.text))
+    {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
+  end
+
+  def handle_call({:text, pid, request}, _from, session) do
+    text_request(session, pid, request)
+  end
+
   def handle_call({:join, pid, field, base, held, opts}, _from, session) do
     how = if detached?(session, field, pid) and opts[:rebase] == true, do: :wrote_working_copy, else: :join
     {reply, session} = do_join(track(session, pid, field, opts), pid, field, base, held, opts, how)
@@ -471,6 +538,12 @@ defmodule Brando.EditSession do
     do: {:noreply, put_version(session, Data.reset_version(session.data), pid)}
 
   def handle_cast({:op, pid, field, op, seq}, session) do
+    op =
+      case op do
+        {:set_fields, _, _, :validate} -> Text.validate(session.text, field, op, Data.rev(session.data, field))
+        _ -> op
+      end
+
     result =
       if read_only?(session, pid),
         do: {:error, :read_only},
@@ -488,6 +561,8 @@ defmodule Brando.EditSession do
           op: op,
           origin: {pid, seq}
         })
+
+        session = reconcile_text(session, field)
 
         # an insert that brings back removed work settles its rescue
         {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
@@ -514,11 +589,15 @@ defmodule Brando.EditSession do
   end
 
   def handle_cast({:read_only, pid, read_only}, session) do
+    session = if read_only, do: clear_cursor(session, pid), else: session
+
     case session.clients do
       %{^pid => _} -> {:noreply, put_in(session.clients[pid].read_only, read_only)}
       _ -> {:noreply, session}
     end
   end
+
+  def handle_cast({:release_rows, pid}, session), do: {:noreply, release_rows(session, pid)}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 
@@ -534,20 +613,23 @@ defmodule Brando.EditSession do
   end
 
   def handle_cast({:leave, pid, field}, session) do
+    session = if field == :shared_text, do: clear_cursor(session, pid), else: session
+
     session =
       case session.clients do
         %{^pid => client} ->
           fields = MapSet.delete(client.fields, field)
+          client = if field == :shared_text, do: Map.drop(client, [:text_rows, :text_editor, :text_written]), else: client
 
           if MapSet.size(fields) == 0,
             do: remove_client(session, pid),
-            else: put_in(session.clients[pid].fields, fields)
+            else: put_in(session.clients[pid], %{client | fields: fields})
 
         _ ->
           session
       end
 
-    {:noreply, maybe_schedule_stop(session)}
+    {:noreply, session |> TextRows.prune() |> maybe_schedule_stop()}
   end
 
   @impl true
@@ -558,7 +640,11 @@ defmodule Brando.EditSession do
         data: Data.drop_client(session.data, {:detached, pid})
     }
 
-    {:noreply, session |> remove_client(pid) |> maybe_schedule_stop()}
+    {:noreply, session |> TextRows.interrupted(pid) |> remove_client(pid) |> TextRows.prune() |> maybe_schedule_stop()}
+  end
+
+  def handle_info({:expire_rows, token}, session) do
+    {:noreply, update_in(session.interrupted_rows, &Map.delete(&1, token))}
   end
 
   def handle_info({:rescue_timeout, field, group, token}, session) do
@@ -593,6 +679,7 @@ defmodule Brando.EditSession do
         # join's reply (`joiner_info/5`).
         session = %{session | data: data}
         broadcast_state(session, field, pid, :joined, conflicts, [])
+        session = reconcile_text(session, field)
         {session, conflicts}
     end
   end
@@ -668,7 +755,15 @@ defmodule Brando.EditSession do
 
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
     broadcast_state(session, field, origin, reason, conflicts, rescues)
-    session
+
+    # A normal save replays all later ops onto the same rows. Keep those
+    # bindings (including undo history) across the new database ids.
+    replace? = mode == :carry or match?({:client, {:detached, _}}, mode)
+
+    reset_text(session, fn
+      {:block, ^field, uid, _}, _ -> replace? or not Ops.known?(Data.state(data, field), uid)
+      _, _ -> false
+    end)
   end
 
   # The field's whole state, for every replica: after a rebase, or when a
@@ -867,6 +962,318 @@ defmodule Brando.EditSession do
     }
   end
 
+  defp text_snapshot(session, pid) do
+    client = session.clients[pid]
+    values = TextRows.values(client, Text.values(session.text))
+    versions = TextRows.values(client, Text.versions(session.text))
+    {values, versions, session.text_save}
+  end
+
+  defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
+
+  defp text_request(session, _, :rich_fields), do: {:reply, Text.rich_fields(session.text), session}
+
+  defp text_request(session, pid, :values) do
+    {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
+  end
+
+  defp text_request(session, pid, :joined_ids) do
+    {:reply, TextRows.joined_ids(session.clients[pid]), session}
+  end
+
+  defp text_request(session, pid, :promotions) do
+    {:reply, TextRows.promotions(session.clients[pid]), session}
+  end
+
+  defp text_request(session, pid, :recoverable_rows) do
+    if is_map(session.clients[pid][:text_rows]),
+      do: {:reply, TextRows.recoverable(session, pid), session},
+      else: {:reply, :error, session}
+  end
+
+  defp text_request(session, pid, {:rows, keys, removed}) do
+    if is_map(session.clients[pid][:text_rows]) do
+      session = TextRows.track(session, pid, keys)
+      {:reply, :ok, TextRows.discard(session, pid, removed)}
+    else
+      {:reply, :error, session}
+    end
+  end
+
+  defp text_request(session, _pid, {:block_values, field, uid}) do
+    {:reply, Text.block_values(session.text, field, uid), session}
+  end
+
+  defp text_request(session, pid, {:saved, entry, mode}),
+    do: text_request(session, pid, {:saved, entry, mode, %{}, session.text_save})
+
+  defp text_request(session, pid, {:saved, entry, mode, removed, seen}) do
+    removed =
+      if match?({:save, _, _}, mode),
+        do: TextRows.removals(session, pid, removed),
+        else: removed
+
+    case TextRows.saved(session, entry, mode, removed, seen) do
+      {:verify, latest} ->
+        {:reply, {:verify, Text.verification(seen, latest, entry, mode, session.text)}, session}
+
+      {:ok, clients, moves} ->
+        confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
+        clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
+        save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
+    end
+  end
+
+  defp text_request(session, pid, :release_rows), do: {:reply, :ok, release_rows(session, pid)}
+
+  defp text_request(session, pid, request) do
+    with %{read_only: false, fields: fields} <- session.clients[pid],
+         true <- MapSet.member?(fields, :shared_text) do
+      write_text(session, pid, request)
+    else
+      _ -> {:reply, :error, session}
+    end
+  end
+
+  # A normal return without a commit, or the ordered cancellation of
+  # a timed-out collection, rules out this write. A DOWN never does.
+  defp release_rows(session, pid) do
+    write = session.clients[pid][:text_written]
+    session = %{session | clients: drop_write(session.clients, pid)}
+
+    if write && !write[:committed?] && write.collected != %{} do
+      {names, text} = Text.refused(session.text, write.token, write.collected)
+      if names != [], do: tell_text(session, :saved)
+      replace_text(session, names, text)
+    else
+      session
+    end
+  end
+
+  defp drop_write(clients, pid) when is_map_key(clients, pid),
+    do: update_in(clients[pid], &Map.delete(&1, :text_written))
+
+  defp drop_write(clients, _), do: clients
+
+  defp save_text(session, entry, mode, removed, moves) do
+    {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
+    session = TextRows.observe(session, moves, unloaded)
+
+    cursors =
+      Map.new(session.cursors, fn
+        {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
+        other -> other
+      end)
+
+    session = %{session | cursors: cursors, text_save: make_ref()}
+    if match?({:outside, _}, mode), do: tell_text(session, :saved)
+    {:reply, :ok, replace_text(session, names, text)}
+  end
+
+  defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
+
+  # Check access in the form, then take the current values and guard
+  # them together. Only a new key needs another access check.
+  defp write_text(session, pid, {:collect_for_save, checked, allowed}) do
+    client = session.clients[pid]
+    versions = TextRows.values(client, Text.versions(session.text))
+
+    if Enum.all?(versions, fn {key, _} -> is_map_key(checked, key) end) do
+      values = Map.take(TextRows.values(client, Text.values(session.text)), allowed)
+      versions = Map.take(versions, allowed)
+
+      # A normalization can replace the binding without changing the
+      # field. Keep its session key and the exact version the form took.
+      collected =
+        for {key, version} <- versions,
+            version != :stored,
+            {{:entry, current}, _} <- [TextRows.resolve(client, {:entry, key}, nil)],
+            into: %{},
+            do: {current, {version, :pending}}
+
+      session = if collected == %{}, do: session, else: put_write(session, pid, %{}, %{}, collected)
+      {:reply, {values, versions, session.text_save}, session}
+    else
+      {:reply, {:check, versions}, session}
+    end
+  end
+
+  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}})
+
+  defp write_text(session, pid, {:written, keys, versions}) do
+    collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
+    session = put_write(session, pid, keys, versions, collected)
+    {:reply, :ok, %{session | text_save: make_ref()}}
+  end
+
+  # Record the returned values before callbacks, without publishing a
+  # save. A scoped read already in flight must start again.
+  defp write_text(session, pid, {:committed, keys, versions, returned}) do
+    values = Map.new(returned, fn {_, {version, value}} -> {version, value} end)
+    collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
+    written = Map.new(collected, fn {key, {version, _}} -> {key, {version, values[version]}} end)
+    session = put_write(session, pid, keys, versions, written)
+    session = put_in(session.clients[pid][:text_written][:committed?], true)
+    {:reply, :ok, %{session | text_save: make_ref()}}
+  end
+
+  defp write_text(session, pid, {:replace, replacements}) do
+    changes =
+      for {key, value} <- replacements,
+          {current, _} = TextRows.resolve(session.clients[pid], {:entry, key}, nil),
+          current != nil,
+          into: %{},
+          do: {current, value}
+
+    {names, text} = Text.replace(session.text, changes)
+    {:reply, :ok, replace_text(session, names, text)}
+  end
+
+  defp write_text(session, pid, {:bind, key, kind, value}) do
+    write_text(session, pid, {:bind, key, kind, value, nil})
+  end
+
+  defp write_text(session, pid, {:bind, key, kind, value, target}) do
+    {key, value} = TextRows.resolve(session.clients[pid], key, value)
+
+    if text_target?(session, pid, key),
+      do: bind_text(session, pid, key, kind, value, target),
+      else: {:reply, :error, session}
+  end
+
+  defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
+    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
+
+    with %{fields: %{^key => %{name: ^name, kind: :rich, snapshot: _}}} <- session.text,
+         true <- text_target?(session, pid, key) do
+      payload = %{name: name, user: user, cursor: cursor}
+      tell_text(session, {:cursor, key, payload, pid})
+      cursors = if cursor, do: Map.put(session.cursors, pid, {key, payload}), else: Map.delete(session.cursors, pid)
+      {:reply, :ok, %{session | cursors: cursors}}
+    else
+      _ -> {:reply, :error, session}
+    end
+  end
+
+  defp write_text(session, pid, {:update, key, name, encoded, path}) do
+    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
+
+    with true <- text_target?(session, pid, key),
+         {:ok, field, text} <- Text.update(session.text, key, name, encoded),
+         {:ok, session} <- put_text(session, key, path, field.value, pid) do
+      change = %{name: name, update: Base.encode64(field.delta), value: field.value}
+      tell_text(session, {:change, key, change, pid})
+      {:reply, :ok, %{session | text: Text.track_target(text, key, path)}}
+    else
+      _ -> {:reply, :error, session}
+    end
+  end
+
+  # The collection, reserved IDs, returned values and any grace timer
+  # belong to one save. The same editor's next save gets a fresh token.
+  defp put_write(session, pid, keys, versions, collected) do
+    token = get_in(session.clients, [pid, :text_written, :token]) || make_ref()
+    put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected, token: token})
+  end
+
+  defp bind_text(session, pid, key, kind, value, target) do
+    text = session.text || Text.new()
+    previous = text.fields[key]
+
+    case Text.bind(text, key, kind, value) do
+      {:ok, field, text} ->
+        if is_nil(previous), do: announce_binding(session, pid, key, kind)
+        cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
+        reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
+        reply = if field[:deletion], do: Map.put(reply, :deletion, field.deletion), else: reply
+        {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
+
+      :error ->
+        failed_bind(session, text, key, kind, value)
+    end
+  end
+
+  # An alternate plain form can already be open when the rich editor
+  # first claims the field. It must lock before focus.
+  defp announce_binding(session, pid, {:entry, key}, :rich) when is_atom(key), do: tell_text(session, :rich_bound, pid)
+  defp announce_binding(_, _, _, _), do: :ok
+
+  defp failed_bind(session, text, {:entry, key} = id, :rich, value)
+       when is_atom(key) and is_binary(value) and not is_map_key(text.fields, id) do
+    {field, text} = Text.retain(text, id, value)
+    tell_text(session, :rich_bound)
+    {:reply, {:read_only, Map.take(field, [:name, :value])}, %{session | text: text}}
+  end
+
+  defp failed_bind(session, text, key, kind, _) do
+    {:reply, binding_error(text.fields[key], key, kind), session}
+  end
+
+  defp binding_error(%{kind: :rich, snapshot: _} = field, {:entry, key}, :plain) when is_atom(key),
+    do: {:incompatible, Map.take(field, [:name, :value])}
+
+  defp binding_error(field, _, _) do
+    if Text.retained?(field), do: {:read_only, Map.take(field, [:name, :value])}, else: :error
+  end
+
+  defp text_target?(_session, _pid, nil), do: false
+  defp text_target?(_session, _pid, {:entry, _}), do: true
+
+  defp text_target?(session, pid, {:block, field, uid, _}) do
+    state = Data.state(session.data, field)
+    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and Ops.known?(state, uid)
+  end
+
+  defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
+
+  defp put_text(session, {:block, field, uid, _}, path, value, pid) do
+    op = {:set_field, uid, path, value, Data.rev(session.data, field)}
+
+    with {:ok, data} <- Data.apply_op(session.data, field, op) do
+      # Every replica (including the sender) consumes the merged value.
+      broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, origin: :text})
+      touched = Map.update(session.touched, pid, MapSet.new([uid]), &MapSet.put(&1, uid))
+      {:ok, %{session | data: data, touched: touched}}
+    end
+  end
+
+  defp reconcile_text(%{text: nil} = session, _), do: session
+
+  defp reconcile_text(session, field) do
+    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field))
+    replace_text(session, names, text)
+  end
+
+  defp reset_text(%{text: nil} = session, _predicate), do: session
+
+  defp reset_text(session, predicate) do
+    {names, text} = Text.drop(session.text, predicate)
+    replace_text(session, names, text)
+  end
+
+  defp replace_text(session, names, text) do
+    if names != [], do: tell_text(session, {:reset, names})
+    cursors = Map.reject(session.cursors, fn {_, {_, cursor}} -> cursor.name in names end)
+    TextRows.prune(%{session | text: text, cursors: cursors})
+  end
+
+  defp clear_cursor(session, pid) do
+    case Map.pop(session.cursors, pid) do
+      {nil, _} ->
+        session
+
+      {{key, payload}, cursors} ->
+        tell_text(session, {:cursor, key, %{payload | cursor: nil}, pid})
+        %{session | cursors: cursors}
+    end
+  end
+
+  defp tell_text(session, message, except \\ nil) do
+    for {pid, client} <- session.clients, pid != except, MapSet.member?(client.fields, :shared_text) do
+      send(pid, {:edit_text, self(), TextRows.message(client, message)})
+    end
+  end
+
   defp read_only?(session, pid) do
     match?(%{^pid => %{read_only: true}}, session.clients)
   end
@@ -941,6 +1348,8 @@ defmodule Brando.EditSession do
   defp detached?(session, field, pid), do: Data.marked?(session.data, field, {:detached, pid})
 
   defp remove_client(session, pid) do
+    session = clear_cursor(session, pid)
+
     case Map.pop(session.clients, pid) do
       {nil, _} ->
         session

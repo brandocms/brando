@@ -44,6 +44,20 @@ defmodule Brando.Content.TransferContractsTest do
     assert Contracts.check!(block(), old, module!(false)) == :ok
   end
 
+  test "translations are part of the definition, including keys named like schema fields" do
+    module = module!(false)
+    previous = Contracts.normalized(module)
+    assert Contracts.same_definition?(module, previous)
+    translated = %{module | translations: %{"id" => %{"en" => "Identifier"}, "sequence" => %{"en" => "Order"}}}
+    definition = Contracts.normalized(translated)
+
+    assert definition["translations"] == translated.translations
+    refute Contracts.same_definition?(translated, previous)
+    assert Contracts.differences(%{"kind" => "module", "definition" => previous}, translated) == ["translations"]
+    assert Contracts.same_definition?(translated, definition)
+    assert Contracts.check!(block(), Contracts.capture(module), translated) == :ok
+  end
+
   test "multi true is still a different contract" do
     assert_raise Brando.Content.Transfer.Error, ~r/multi/, fn ->
       Contracts.check!(block(), Contracts.capture(module!(nil)), module!(true))

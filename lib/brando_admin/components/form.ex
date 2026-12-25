@@ -79,6 +79,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.RowEdits
   alias BrandoAdmin.Components.Form.SavedElsewhere
   alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TabNotice
   alias BrandoAdmin.Components.Form.Translation
   alias BrandoAdmin.Components.Form.TranslationFill
@@ -143,6 +144,8 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:unsent_clocks, %{})
      |> assign(:blocks_detached?, false)
      |> assign(:working_copy, nil)
+     |> assign(:text_session, nil)
+     |> assign(:read_only_text, %{})
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
@@ -245,8 +248,7 @@ defmodule BrandoAdmin.Components.Form do
   # since the action ran (another editor's, say) unless the editor said to
   # replace it.
   def update(%{event: "accept_field_action", field_name: name, field: field, text: text} = message, socket) do
-    with {[_ | _], type, opts} <- field_ai_actions(socket, field),
-         false <- FieldActions.locked?(opts, socket.assigns.current_user),
+    with {_, type} <- field_ai_actions(socket, field),
          {:ok, path, key, string_path} <- parse_form_field_name(name, socket.assigns.singular) do
       panel = field_action_panel(socket, field, message[:panel])
 
@@ -323,6 +325,7 @@ defmodule BrandoAdmin.Components.Form do
         else: socket
 
     socket = if editing?, do: socket, else: cancel_review(socket)
+    socket = if changed?, do: join_text(socket), else: socket
     {:ok, tab_access_copies(socket, message, changed?)}
   end
 
@@ -392,9 +395,23 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket}
   end
 
+  def update(%{event: "edit_text", pid: pid, message: :saved}, socket) do
+    if SharedText.joined?(socket, pid),
+      do: {:ok, take_saved_entry(socket, %{keys: nil, tabs: []})},
+      else: {:ok, socket}
+  end
+
+  def update(%{event: "edit_text", pid: pid, message: message}, socket) do
+    {socket, changes} = SharedText.receive_message(socket, pid, message)
+    {:ok, socket |> apply_remote(changes) |> recheck_text_errors(changes)}
+  end
+
+  def update(%{event: "text_session_down"}, socket), do: {:ok, join_text(socket)}
+
   # Field changes another editor shipped: the fields they changed. A change
   # to the field we are in waits until we leave it (see "Entry field sync").
   def update(%{event: "apply_remote_field_changes", changes: changes} = message, socket) do
+    changes = SharedText.joined_rows(socket, changes)
     {:ok, socket |> receive_field_changes(changes) |> merge_clocks(message[:clocks])}
   end
 
@@ -409,7 +426,7 @@ defmodule BrandoAdmin.Components.Form do
   # fields draw again, and inputs that keep read decisions decide anew.
   def update(%{event: "recheck_reads"}, socket) do
     {:ok,
-     assign(socket,
+     assign(join_text(socket),
        read_generation: Brando.Authorization.Boundary.read_generation(),
        impact_review: nil,
        impact_collection: nil
@@ -966,6 +983,7 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
+    |> SharedText.detach()
     |> assign(:blocks_detached?, true)
     |> assign(:working_copy, Map.get(message, :revision))
     |> reset_locked_values()
@@ -974,6 +992,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_locked_server_assets(Map.keys(changeset.changes))
     |> rebuild_preview_relations()
     |> assign_entry_for_blocks()
+    |> reset_block_entries()
     |> clear_blocks_root_changesets()
     |> force_svelte_remounts(:all)
     |> Drafts.dirty()
@@ -991,6 +1010,7 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:working_copy, nil)
     |> assign_read_entry(updated_entry)
     |> assign_refreshed_form()
+    |> join_text()
     |> remount_block_fields()
     |> assign_entry_for_blocks()
     |> clear_blocks_root_changesets()
@@ -2743,6 +2763,15 @@ defmodule BrandoAdmin.Components.Form do
 
   defp pending_rows(socket), do: socket.assigns[:pending_rows] || %{}
 
+  # Ordinary browser submissions echo keys this form issued. Recovery
+  # rebuilds the previous form, whose keys are not on the new socket yet.
+  defp submitted_rows(socket, params, recovery? \\ false) do
+    {params, listed} =
+      if recovery?, do: {params, %{}}, else: PendingRows.correct(params, pending_rows(socket), socket.assigns.form.source)
+
+    {SharedText.submitted_rows(socket, params, recovery?), listed}
+  end
+
   # A save decides on the editor's superuser standing as stored now
   # (`save_superuser?/1`), for the entry's fields and its rows'. The rows'
   # locked inputs are cast as the server gives them, so the rows' own
@@ -2750,7 +2779,8 @@ defmodule BrandoAdmin.Components.Form do
   defp cast_entry_params(socket, entry, params, stale, superuser?) do
     %{schema: schema} = socket.assigns
     params = LockedFields.lock_row_params(params, schema, socket.assigns[:form_blueprint], superuser?, entry)
-    socket |> cast_entry_edit(entry, params, nil, stale, superuser?) |> elem(0)
+    {changeset, _, snapshot} = cast_entry_edit(socket, entry, params, nil, stale, superuser?, :collect_for_save)
+    {changeset, snapshot}
   end
 
   defp save_superuser?(socket), do: Brando.Authorization.Boundary.superuser?(socket.assigns.current_user)
@@ -2777,11 +2807,15 @@ defmodule BrandoAdmin.Components.Form do
   # from the form (another editor's, which entered it with no cast) is
   # checked too.
   @decorate span("brando.form.cast", schema: [:socket, :assigns, :schema], entry_id: [:entry, :id])
-  defp cast_entry_edit(socket, entry, params, target, stale, superuser?) do
+  defp cast_entry_edit(socket, entry, params, target, stale, superuser?, purpose \\ :collect) do
     %{schema: schema, current_user: current_user} = socket.assigns
     blueprint = socket.assigns[:form_blueprint]
     owned = owned_assets(socket)
     current = socket.assigns.form.source
+
+    {params, shared, snapshot} = SharedText.overlay(params, socket, stale, purpose, target)
+    stored = snapshot[:stored] || %{}
+    entry = Map.merge(entry, stored)
 
     params =
       params
@@ -2793,9 +2827,11 @@ defmodule BrandoAdmin.Components.Form do
     |> schema.changeset(params, current_user)
     |> derive_locked_slugs(entry, params, socket, superuser?)
     |> reapply_owned_assets(owned, current)
-    |> drop_echoes(current, replaced_values(socket), target)
+    |> drop_echoes(current, Map.drop(replaced_values(socket), shared), target)
     |> keep_fields(current, stale)
-    |> then(fn {changeset, echoed} -> {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed} end)
+    |> then(fn {changeset, echoed} ->
+      {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), Map.keys(stored) ++ echoed, snapshot}
+    end)
   end
 
   # The rich text of the changeset the form saves, by the default form, as
@@ -3144,7 +3180,9 @@ defmodule BrandoAdmin.Components.Form do
   # `@form` in the template: `assign/3` only marks it changed when the list
   # does, so a keystroke doesn't re-render every block field. Hidden block
   # fields stay mounted, since saving waits for each one's changesets.
-  defp put_form(socket, form) do
+  defp put_form(socket, form, received \\ []) do
+    SharedText.keep_row_bindings(socket, form.source, received)
+
     hidden_block_fields =
       case socket.assigns do
         %{form_blueprint: %{blocks: blocks}} ->
@@ -3370,6 +3408,11 @@ defmodule BrandoAdmin.Components.Form do
   # A value equal to the saved one leaves no change, and the form shows a
   # field's param before its saved value: the param this editor's browser
   # sent for the field goes, or the field keeps showing what it typed.
+  defp apply_field_change(cs, %{field: field, value: rows, rows?: true}, _) do
+    cs = SubformHelpers.put_entries(cs, field, rows)
+    %{cs | params: drop_param(cs.params, field)}
+  end
+
   defp apply_field_change(cs, %{field: field, value: value, assoc?: assoc?}, asset_fk_map) do
     cs =
       if assoc? do
@@ -3551,10 +3594,15 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    socket
+    join_text(socket)
   end
 
   defp announce_join(socket), do: socket
+
+  defp join_text(socket) do
+    {socket, changes} = SharedText.join(socket)
+    apply_remote(socket, changes)
+  end
 
   # The fields this editor changed whose value the other editors don't
   # hold. A field typed back to what they hold has nothing to ship, and
@@ -3722,13 +3770,15 @@ defmodule BrandoAdmin.Components.Form do
   # A change the form makes itself (an asset chosen, a subform row added, a
   # recovery copy restored): the fields it changed are this editor's to ship,
   # and the other editors see them marked until they do.
-  defp put_local_form(socket, form) do
+  defp put_local_form(socket, form, mode \\ :edit) do
     previous = socket.assigns.form.source
+    changed = changed_fields(socket, previous, form.source)
 
     socket =
       socket
+      |> SharedText.reset_fields(changed, form.source, mode)
       |> put_form(form)
-      |> mark_local(changed_fields(socket, previous, form.source))
+      |> mark_local(changed)
       |> mark_relations(changed_relations(socket, previous, form.source))
       |> change_rows(previous, form.source)
 
@@ -3860,11 +3910,10 @@ defmodule BrandoAdmin.Components.Form do
     {changeset, socket, []}
   end
 
-  # A relation the recovered form holds otherwise than the entry is the
-  # tab's own, as it was before the reconnect: relations don't ship. If its
-  # rows were saved otherwise since the form was built (its recovered base,
-  # `_relation_bases`, is not the entry's), the form keeps the recovered
-  # rows and asks which to keep (`relation_conflicts`), and keeps asking
+  # Relations don't ship. When the entry's rows changed since the form was
+  # built (`_relation_bases`), a browser still showing that base takes the
+  # saved rows. If both changed, the form keeps the recovered rows and
+  # asks which to keep (`relation_conflicts`), and keeps asking
   # after another reconnect (`conflict_bases`). A page rendered without
   # bases asks nothing.
   defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params}) do
@@ -3885,6 +3934,22 @@ defmodule BrandoAdmin.Components.Form do
           into: %{},
           do: {field, base}
 
+    # A fresh disconnect clears __offline_edits. A conflict left unanswered
+    # still counts as an edit, even if the editor typed the original value.
+    unanswered = List.wrap(params["_relation_conflicts"])
+
+    unchanged =
+      for {field, base} <- conflict_bases,
+          field not in offline,
+          Atom.to_string(field) not in unanswered,
+          not Keyword.has_key?(changeset.errors, field),
+          not RelationRows.invalid?(changeset, field),
+          RelationRows.base(changeset, field) == base,
+          do: field
+
+    changeset = Enum.reduce(unchanged, changeset, &keep_field(&2, previous, &1))
+    recovered = recovered -- unchanged
+    conflict_bases = Map.drop(conflict_bases, unchanged)
     conflicts = Enum.filter(recovered, &Map.has_key?(conflict_bases, &1))
 
     socket =
@@ -4136,6 +4201,23 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :row_edits, edits)
   end
 
+  # A shared keystroke bypasses phx-change. Revalidate a previously
+  # rejected field only while it has an error, preserving the other errors.
+  defp recheck_text_errors(socket, changes) do
+    current = socket.assigns.form.source
+    fields = for %{field: key, assoc?: false} <- changes, Keyword.has_key?(current.errors, key), do: key
+
+    if fields == [] do
+      socket
+    else
+      params = Map.new(fields, &{to_string(&1), get_field(current, &1)})
+      checked = socket.assigns.schema.changeset(current.data, params, socket.assigns.current_user)
+      errors = Keyword.drop(current.errors, fields) ++ Keyword.take(checked.errors, fields)
+      valid? = errors == [] and Enum.all?(Map.values(current.changes), &valid_change?/1)
+      put_form(socket, to_form(%{current | errors: errors, valid?: valid?}, []))
+    end
+  end
+
   defp apply_remote(socket, []), do: socket
 
   defp apply_remote(socket, changes) do
@@ -4155,12 +4237,15 @@ defmodule BrandoAdmin.Components.Form do
     assets = for field <- fields, {name, _schema} <- [asset_fk_map[field]], do: name
     relations = remote_relations(changeset.data.__struct__, fields)
 
+    # A shared leaf is not a replacement for the rows of a held save.
+    replaced_fields = fields -- for(%{field: field, rows?: true} <- changes, do: field)
+
     socket
-    |> put_form(to_form(changeset, []))
+    |> put_form(to_form(changeset, []), replaced_fields)
     |> assign(:replaced_values, replaced)
     |> assign(:unshipped_fields, MapSet.difference(unshipped_fields(socket), MapSet.new(fields)))
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
-    |> assign(:held_remote, Map.drop(held_remote(socket), fields))
+    |> assign(:held_remote, Map.drop(held_remote(socket), replaced_fields))
     |> mark_synced(changes)
     |> own_changed_assets(fields)
     |> Drafts.dirty()
@@ -4311,13 +4396,50 @@ defmodule BrandoAdmin.Components.Form do
       |> Enum.split_with(&(not focused_field?(socket, &1.field) or (saving? and Map.has_key?(&1, :saved_rows))))
 
     unshipped = unshipped_fields(socket)
-    {saves, _changes} = Enum.split_with(left, &Map.has_key?(&1, :saved_rows))
+    saves = Enum.filter(left, &Map.has_key?(&1, :saved_rows))
+    saves = refresh_promoted_rows(socket, saves, saving?)
 
-    socket
-    |> assign(:held_remote, Map.new(still_in, &{&1.field, &1}))
-    |> take_held_rows(saves)
-    |> apply_remote(Enum.reject(left, &(MapSet.member?(unshipped, &1.field) or not Map.has_key?(&1, :value))))
+    socket =
+      socket
+      |> assign(:held_remote, Map.new(still_in, &{&1.field, &1}))
+      |> take_held_rows(saves)
+      |> apply_remote(Enum.reject(left, &(MapSet.member?(unshipped, &1.field) or not Map.has_key?(&1, :value))))
+
+    case saves do
+      [] -> socket
+      _ -> apply_remote(socket, SharedText.after_save(socket, Enum.map(saves, & &1.field)))
+    end
   end
+
+  # A second save can replace the ID in a held notice before its own
+  # notice arrives. The first writer can also submit the retired ID.
+  # Read back only when the session knows a newer mapping, and take just
+  # those lists through the ordinary held-row merge.
+  defp refresh_promoted_rows(_, [], false), do: []
+
+  defp refresh_promoted_rows(socket, saves, saving?) do
+    held = Map.new(saves, &{&1.field, &1})
+
+    stale =
+      for {field, keys} <- SharedText.promotions(socket),
+          stale_promotion?(held[field], keys, saving?),
+          do: {field, Map.merge(held[field][:keys] || %{}, keys)}
+
+    with [_ | _] <- stale,
+         {:ok, entry} <- fetch_entry(entry_source(socket), skip_blocks: true) do
+      Enum.reduce(stale, held, fn {field, keys}, lists ->
+        Map.put(lists, field, %{field: field, saved_rows: Map.fetch!(entry, field), keys: keys, kept?: false})
+      end)
+      |> Map.values()
+    else
+      _ -> saves
+    end
+  end
+
+  defp stale_promotion?(nil, keys, saving?), do: saving? and SharedText.replaced_row?(keys)
+
+  defp stale_promotion?(held, keys, _),
+    do: Enum.any?(keys, fn {key, id} -> Map.fetch(held.keys || %{}, key) != {:ok, id} end)
 
   # The saved rows of a list the editor was in when the save came. A list
   # whose rows they changed (`RowEdits`) takes their edits on top of the
@@ -4344,7 +4466,7 @@ defmodule BrandoAdmin.Components.Form do
 
       {changeset, renamed} =
         cond do
-          RowEdits.any?(edits, field) ->
+          RowEdits.any?(edits, field) or SharedText.replaced_row?(held.keys) ->
             RelationRows.keep_list(saved, previous, field, RowEdits.get(edits, field), held.keys)
 
           held.kept? or MapSet.member?(unshipped_fields(socket), field) ->
@@ -4619,9 +4741,31 @@ defmodule BrandoAdmin.Components.Form do
   # the new one, the rows it sends are the ones it showed before, and the
   # form keeps its own (`stale_relations/2`).
 
-  # The notice carries the new embedded rows the save wrote, by the keys
-  # the other forms know them by (`RelationRows.written/2`).
-  defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, changeset: changeset}) do
+  # Record the returned row IDs and shared values before callbacks so
+  # an earlier read is retried. Publish the save only after the callbacks.
+  defp record_written_rows(entry, %{mutation_type: :update} = save) do
+    keys = Map.get_lazy(save, :written_rows, fn -> RelationRows.written(save.changeset, entry) end)
+
+    if (keys != %{} or save.text_snapshot[:versions] not in [nil, %{}]) and Brando.config(:collaborative_text) == true do
+      if pid = EditSession.whereis(EditSession.ref_for(entry)), do: SharedText.record_written(pid, keys, save, entry)
+    end
+
+    Map.put(save, :written_rows, keys)
+  end
+
+  defp record_written_rows(_, save), do: save
+
+  defp announce_save(socket, %{id: id} = entry, %{mutation_type: :update, written_rows: keys} = save) do
+    keys =
+      with true <- Brando.config(:collaborative_text),
+           pid when is_pid(pid) <- EditSession.whereis(EditSession.ref_for(entry)) do
+        snapshot = save.text_snapshot
+        mode = if socket.assigns[:blocks_detached?], do: :working_copy, else: {:save, snapshot[:versions] || %{}, keys}
+        announce_text_save(socket, pid, entry, mode, keys, snapshot[:seen])
+      else
+        _ -> keys
+      end
+
     Phoenix.PubSub.broadcast(
       Brando.pubsub(),
       Brando.Tenant.Topic.entry("field_sync", socket.assigns.schema, id),
@@ -4629,12 +4773,34 @@ defmodule BrandoAdmin.Components.Form do
        %{
          tab: BrandoAdmin.Presence.tab(),
          user_id: socket.assigns.current_user.id,
-         keys: RelationRows.written(changeset, entry)
+         keys: keys
        }}
     )
   end
 
   defp announce_save(_socket, _entry, _save), do: :ok
+
+  # Reconcile every surviving key against the same scoped read. The
+  # session may have a newer ID (or a removal) for the other keys.
+  defp announce_text_save(socket, pid, entry, mode, keys, seen) do
+    removed = SharedText.removals(socket)
+
+    case EditSession.text(pid, {:saved, entry, mode, removed, seen}) do
+      {:verify, request} ->
+        verify_text_save(socket, pid, mode, removed, request)
+        SharedText.saved_keys(socket, keys)
+
+      _ ->
+        keys
+    end
+  end
+
+  defp verify_text_save(socket, pid, mode, removed, request) do
+    with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true),
+         {:verify, retry} <- EditSession.text(pid, {:saved, stored, mode, removed, {:verified, request}}) do
+      verify_text_save(socket, pid, mode, removed, retry)
+    end
+  end
 
   # Not while this form saves: its own save rebuilds it, and if the save
   # fails the form takes the other save then (`take_after_save/1`), with the
@@ -4654,7 +4820,7 @@ defmodule BrandoAdmin.Components.Form do
     case fetch_entry(entry_source(socket), skip_blocks: true) do
       {:ok, entry} ->
         received = received_lists(socket)
-        opts = [keep: &(&1 not in received), keys: notice.keys, tabs: notice.tabs]
+        opts = [keep: &(&1 not in received), keys: SharedText.saved_keys(socket, notice.keys), tabs: notice.tabs]
 
         socket
         |> take_saved_entry(with_form_blocks(entry, socket.assigns.entry), opts)
@@ -4678,7 +4844,15 @@ defmodule BrandoAdmin.Components.Form do
   # none (`nil`).
   defp merge_keys(nil, keys), do: keys
   defp merge_keys(keys, nil), do: keys
-  defp merge_keys(keys, more), do: Map.merge(keys, more, fn _field, a, b -> Map.merge(a, b) end)
+
+  defp merge_keys(keys, more) do
+    Map.merge(keys, more, fn
+      _field, a, b when is_map(b) -> Map.merge(a, b)
+      # A held list already has just this field's keys. A repeated
+      # notice gives the row's id again.
+      _row, _, id -> id
+    end)
+  end
 
   # `keep` narrows the unsaved fields the form keeps (`discard_entry_edits/1`,
   # and the embedded lists the form only received, `received_lists/1`);
@@ -4695,7 +4869,12 @@ defmodule BrandoAdmin.Components.Form do
     keyed? = &RelationRows.embedded_rows?(saved, previous, opened, &1)
 
     # The lists this editor changed rows of are theirs whoever sent them last
-    listed = for field <- embed_fields(socket), RowEdits.any?(edits, field), keyed?.(field), do: field
+    listed =
+      for field <- embed_fields(socket),
+          RowEdits.any?(edits, field) or SharedText.replaced_row?(keys[field]),
+          keyed?.(field),
+          do: field
+
     kept = socket |> unsaved_edits(previous, saved, fields, belongs_to, relations) |> Enum.filter(opts[:keep])
     kept = Enum.uniq(kept ++ listed)
     ones = Enum.filter(kept, &(&1 not in embed_fields(socket) and keyed?.(&1)))
@@ -4748,6 +4927,7 @@ defmodule BrandoAdmin.Components.Form do
     |> force_svelte_remounts(changed)
     |> send_remote_fields_to_blocks(changeset, changed ++ merged)
     |> preview_changed_fields(changed ++ merged)
+    |> then(&apply_remote(&1, SharedText.after_save(&1)))
     |> broadcast_dirty_fields()
   end
 
@@ -5629,6 +5809,8 @@ defmodule BrandoAdmin.Components.Form do
         ]}
         aria-busy={!@blocks_ready? && "true"}
         phx-hook="Brando.Form"
+        data-text-session={@text_session || nil}
+        data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
         data-draft-enabled={@draft_enabled? && "true"}
@@ -5946,6 +6128,7 @@ defmodule BrandoAdmin.Components.Form do
               name="_relation_bases"
               value={relation_bases(@entry, @schema, @form_blueprint, @conflict_bases)}
             />
+            <input :for={field <- @relation_conflicts} type="hidden" name="_relation_conflicts[]" value={field} />
             <div :for={{id, messages} <- @undrawn_errors} id={"#{id}-error"} class="field-errors" hidden>
               <span :for={message <- messages} class="field-error">{message}</span>
             </div>
@@ -6017,6 +6200,7 @@ defmodule BrandoAdmin.Components.Form do
 
             <.form_tabs
               tabs={@body_tabs}
+              read_only_text={@read_only_text}
               active_tab={@active_tab}
               current_user={@current_user}
               form={@form}
@@ -6371,6 +6555,7 @@ defmodule BrandoAdmin.Components.Form do
       <div class="row">
         <.tab_fields
           tab={tab}
+          read_only_text={@read_only_text}
           current_user={@current_user}
           schema={@schema}
           form={@form}
@@ -6440,6 +6625,7 @@ defmodule BrandoAdmin.Components.Form do
           relations={@relations}
           form={@form}
           fieldset={fieldset}
+          read_only_text={@read_only_text}
           current_user={@current_user}
           form_cid={@form_cid}
           form_id={@form_id}
@@ -6610,6 +6796,8 @@ defmodule BrandoAdmin.Components.Form do
       when is_binary(form) and is_list(target),
       do: handle_event("validate", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)
 
+  def handle_event("shared_text", params, socket), do: {:reply, SharedText.event(socket, params), socket}
+
   def handle_event("validate", params, socket), do: validate(params, socket, false)
 
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
@@ -6618,7 +6806,16 @@ defmodule BrandoAdmin.Components.Form do
   # offline (`offline_fields/2`); other recovered values go out with the
   # oldest clock, so any newer edit from the other editors wins
   # (`share_recovered/3`). A value already received from them stays.
-  def handle_event("recover_form", params, socket), do: validate(params, socket, true)
+  def handle_event("recover_form", params, socket) do
+    # A live shared root may already hold a newer peer edit. Keep the raw
+    # offline form as a separate recovery copy before applying that overlay.
+    socket =
+      if SharedText.active?(socket) and offline_fields(socket, params) != [],
+        do: Drafts.offline(socket, :main, params),
+        else: socket
+
+    validate(params, socket, true)
+  end
 
   def handle_event("open_block_upload_folder_browser", params, socket) do
     # upload_name is an opaque correlation key from the UploadTrigger hook —
@@ -6879,14 +7076,16 @@ defmodule BrandoAdmin.Components.Form do
     block_map = socket.assigns.block_map
 
     {entry_params, _listed_rows} =
-      PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
+      submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
 
+    {cast, snapshot} =
+      cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), superuser?)
+
     changeset =
-      socket
-      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params), superuser?)
+      cast
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
 
@@ -6921,6 +7120,7 @@ defmodule BrandoAdmin.Components.Form do
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
 
     save = %{
+      text_snapshot: snapshot,
       schema: schema,
       current_user: current_user,
       form_blueprint: form_blueprint,
@@ -6933,9 +7133,11 @@ defmodule BrandoAdmin.Components.Form do
 
     # A background render that stored while this one rendered gets another
     # after the save
-    fence
-    |> Blocks.store_fenced(rendered_changeset, &save_entry(socket, context, mutation_type, singular, &1))
-    |> stored_with_blocks(socket, save)
+    SharedText.with_row_ids(socket, rendered_changeset, save, fn prepared, save ->
+      fence
+      |> Blocks.store_fenced(prepared, &save_entry(socket, context, mutation_type, singular, &1, snapshot))
+      |> stored_with_blocks(socket, save)
+    end)
   end
 
   def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
@@ -6978,14 +7180,16 @@ defmodule BrandoAdmin.Components.Form do
     save_redirect_target = save_target(socket)
 
     {entry_params, _listed_rows} =
-      PendingRows.correct(Map.get(params, singular), pending_rows(socket), socket.assigns.form.source)
+      submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
     superuser? = save_superuser?(socket)
 
+    {cast, snapshot} =
+      cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), superuser?)
+
     changeset =
-      socket
-      |> cast_entry_params(entry_or_default, entry_params, stale_relations(socket, params), superuser?)
+      cast
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
       |> assoc_all_transformer_fields(socket.assigns.transformer_changesets, form_blueprint)
@@ -6999,6 +7203,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = Translation.put_acknowledged(socket, params)
 
     save = %{
+      text_snapshot: snapshot,
       schema: schema,
       current_user: current_user,
       form_blueprint: form_blueprint,
@@ -7011,50 +7216,11 @@ defmodule BrandoAdmin.Components.Form do
     changeset = guard_review(socket.assigns[:review_guard], changeset, current_user, :save)
     socket = assign(socket, :review_guard, nil)
 
-    case save_entry(socket, context, mutation_type, singular, changeset) do
-      {:ok, entry} ->
-        saved_entry(socket, entry, save)
-
-      {:error, %Changeset{} = changeset} ->
-        log_rejected_save(changeset)
-
-        # A rejected save leaves the editor on the form by definition, so this
-        # path always renders the button and must clear `processing`: errors
-        # under a spinner that never stops (say a `one_of` listing_image/
-        # listing_video constraint) read as "saving is broken" rather than
-        # "fix these fields".
-        #
-        # The next save collects the transformer rows again, as a failed
-        # save with blocks does: the editor may have corrected a row this
-        # save refused.
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:minor_save?, false)
-         |> reset_transformer_changesets()
-         |> put_form(to_form(changeset, []))
-         |> push_errors(changeset, form_blueprint, schema)}
-
-      # A synchronized translation that changed what its source controls. The
-      # block-editor clause above refuses it the same way; without this an
-      # entry without blocks crashed the form instead.
-      {:error, {:source_controlled, paths}} ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> reset_transformer_changesets()
-         |> source_controlled_error(paths)}
-
-      # The context refused the account: a role or grant that may not write
-      # this entry, or Postgres cancelled the save. The form stays open with
-      # what was typed.
-      {:error, reason} when reason in [:forbidden, :try_again] ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> reset_transformer_changesets()
-         |> refused_save_error(reason)}
-    end
+    SharedText.with_row_ids(socket, changeset, save, fn prepared, save ->
+      socket
+      |> save_entry(context, mutation_type, singular, prepared, snapshot)
+      |> stored_without_blocks(socket, save)
+    end)
   end
 
   def handle_event(
@@ -7361,8 +7527,7 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("run_field_action", %{"field" => field, "action" => action} = params, socket) do
     with {:ok, field_atom} <- safe_to_existing_atom(field),
          {:ok, action_atom} <- safe_to_existing_atom(action),
-         {actions, type, opts} <- field_ai_actions(socket, field_atom),
-         false <- FieldActions.locked?(opts, socket.assigns.current_user),
+         {actions, type} <- field_ai_actions(socket, field_atom),
          %BlueprintForms.AIAction{} = ai_action <- Enum.find(actions, &(&1.name == action_atom)),
          true <- FieldAction.available?(ai_action) do
       panel = field_action_panel(socket, field_atom, params["panel"])
@@ -8106,7 +8271,7 @@ defmodule BrandoAdmin.Components.Form do
   defp stored_with_blocks({:error, {:source_controlled, paths}}, socket, _save),
     do: source_controlled_save_with_blocks(socket, paths)
 
-  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again],
+  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again, :text_unavailable],
     do: refused_save_with_blocks(socket, reason)
 
   defp stored_with_blocks({:error, {:module_in_trash, _} = reason}, socket, _save),
@@ -8121,6 +8286,7 @@ defmodule BrandoAdmin.Components.Form do
               save_target: [:save, :save_redirect_target]
             )
   defp saved_entry_with_blocks(socket, entry, save) do
+    save = record_written_rows(entry, save)
     %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
     translated_singular = Brando.Blueprint.get_singular(schema)
 
@@ -8251,6 +8417,7 @@ defmodule BrandoAdmin.Components.Form do
     # entry's edit session.
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
+    |> join_text()
     |> reload_all_blocks(:changed)
     |> refresh_translation(stale?)
     |> push_patch(to: update_url)
@@ -8275,6 +8442,7 @@ defmodule BrandoAdmin.Components.Form do
     # entry's edit session.
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
+    |> join_text()
     |> reload_all_blocks(:changed)
     |> refresh_translation(stale?)
   end
@@ -8327,6 +8495,9 @@ defmodule BrandoAdmin.Components.Form do
 
   defp refused_save_text(:forbidden), do: gettext("You do not have permission for this action.")
 
+  defp refused_save_text(:text_unavailable),
+    do: gettext("Could not collect the shared text. Nothing was saved. Try saving again.")
+
   defp refused_save_text(:try_again),
     do: gettext("Another change to the same content was saved at the same moment, and nothing was saved. Save again.")
 
@@ -8339,7 +8510,22 @@ defmodule BrandoAdmin.Components.Form do
     )
   end
 
+  # The final submit can be the first time we see a cleared input.
+  # Keep its param and error through queued save notices just as a
+  # validate before the shared save would have done.
+  defp put_rejected_form(socket, changeset, save) do
+    socket = put_form(socket, to_form(changeset, []))
+
+    if is_map(save.text_snapshot[:versions]) do
+      uncast = for {field, _} <- changeset.errors, uncast?(changeset, field), into: uncast_fields(socket), do: field
+      assign(socket, :uncast_fields, uncast)
+    else
+      socket
+    end
+  end
+
   defp failed_save_with_blocks(socket, changeset, save) do
+    changeset = SharedText.Rows.rejected(changeset, save)
     log_rejected_save(changeset)
     send(self(), {:progress_popup, "Saving entry failed..."})
     if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
@@ -8357,11 +8543,62 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:all_blocks_received?, false)
      |> clear_blocks_root_changesets()
      |> reset_transformer_changesets()
-     |> put_form(to_form(changeset, []))
+     |> put_rejected_form(changeset, save)
      |> push_errors(changeset, save.form_blueprint, save.schema)}
   end
 
+  defp stored_without_blocks(result, socket, save) do
+    %{schema: schema, form_blueprint: form_blueprint} = save
+
+    case result do
+      {:ok, entry} ->
+        saved_entry(socket, entry, save)
+
+      {:error, %Changeset{} = changeset} ->
+        changeset = SharedText.Rows.rejected(changeset, save)
+        log_rejected_save(changeset)
+
+        # A rejected save leaves the editor on the form by definition, so this
+        # path always renders the button and must clear `processing`: errors
+        # under a spinner that never stops (say a `one_of` listing_image/
+        # listing_video constraint) read as "saving is broken" rather than
+        # "fix these fields".
+        #
+        # The next save collects the transformer rows again, as a failed
+        # save with blocks does: the editor may have corrected a row this
+        # save refused.
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> assign(:minor_save?, false)
+         |> reset_transformer_changesets()
+         |> put_rejected_form(changeset, save)
+         |> push_errors(changeset, form_blueprint, schema)}
+
+      # A synchronized translation that changed what its source controls. The
+      # block-editor clause above refuses it the same way; without this an
+      # entry without blocks crashed the form instead.
+      {:error, {:source_controlled, paths}} ->
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> reset_transformer_changesets()
+         |> source_controlled_error(paths)}
+
+      # The context refused the account: a role or grant that may not write
+      # this entry, or Postgres cancelled the save. The form stays open with
+      # what was typed.
+      {:error, reason} when reason in [:forbidden, :try_again, :text_unavailable] ->
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> reset_transformer_changesets()
+         |> refused_save_error(reason)}
+    end
+  end
+
   defp saved_entry(socket, entry, save) do
+    save = record_written_rows(entry, save)
     %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
     singular = schema.__naming__().singular
 
@@ -8433,9 +8670,11 @@ defmodule BrandoAdmin.Components.Form do
     |> reset_transformer_changesets()
     |> assign(:entry_id, entry.id)
     |> assign(:working_copy, nil)
+    |> assign(:blocks_detached?, false)
     |> assign_refreshed_entry()
     |> assign_refreshed_form()
     |> hand_saved_rows_to_transformers(entry)
+    |> join_text()
     |> refresh_translation(stale?)
   end
 
@@ -9180,6 +9419,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
+          |> SharedText.detach()
           |> assign(:blocks_detached?, true)
           |> assign(:working_copy, working_copy["revision"])
           |> put_revision_locked_values(revised),
@@ -9194,7 +9434,7 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
-    |> put_local_form(form)
+    |> put_local_form(form, :restore)
     |> put_assets_on_entry(changeset, assets)
     |> rebuild_preview_relations()
     |> disown_locked_assets()
@@ -9342,7 +9582,7 @@ defmodule BrandoAdmin.Components.Form do
               entry_id: [:changeset, :data, :id],
               mutation: :mutation_type
             )
-  defp save_entry(socket, context, mutation_type, singular, changeset) do
+  defp save_entry(socket, context, mutation_type, singular, changeset, snapshot) do
     entry_id = get_field(changeset, :id)
     user = socket.assigns.current_user
 
@@ -9358,8 +9598,17 @@ defmodule BrandoAdmin.Components.Form do
         else: {:ok, changeset}
 
     case check do
-      {:ok, changeset} -> apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)])
-      error -> error
+      {:ok, changeset} ->
+        # Without a snapshot the browser may still have an earlier value.
+        # Keep any validation errors, but never write that fallback cast.
+        cond do
+          not SharedText.may_save?(socket) -> {:error, :forbidden}
+          snapshot[:unavailable?] -> {:error, if(changeset.valid?, do: :text_unavailable, else: changeset)}
+          true -> apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)])
+        end
+
+      error ->
+        error
     end
   rescue
     # Postgres cancelled the save to break a wait on the same rows (another
@@ -10197,6 +10446,17 @@ defmodule BrandoAdmin.Components.Form do
   # copy of one of its revisions loaded).
   def assign_entry_for_blocks(socket), do: socket
 
+  # Loading a revision can restore the exact snapshot already held by Form.
+  # Blocks may have received field edits since then, so the unchanged assign
+  # alone cannot reset their previews.
+  defp reset_block_entries(socket) do
+    Enum.each(socket.assigns.blocks_wanting_entry, fn {{mod, id}, _fields} ->
+      send_update(mod, id: id, event: "replace_entry", entry: socket.assigns.entry_for_blocks)
+    end)
+
+    socket
+  end
+
   @doc """
   Assigns a stripped down entry to be used in block fields
   """
@@ -10390,7 +10650,12 @@ defmodule BrandoAdmin.Components.Form do
   defp alt_suggestion_panel(_params), do: nil
 
   defp field_ai_actions(socket, field) do
-    FieldAction.for_field(socket.assigns.schema, socket.assigns.form_blueprint, field)
+    {actions, type, opts} = FieldAction.for_field(socket.assigns.schema, socket.assigns.form_blueprint, field)
+
+    unless actions == [] or FieldActions.locked?(opts, socket.assigns.current_user) or
+             SharedText.locked?(socket, field, type) do
+      {actions, type}
+    end
   end
 
   # The values of the fields an AI action reads, as a function to call later:
@@ -11976,15 +12241,14 @@ defmodule BrandoAdmin.Components.Form do
 
     # Rows added or removed since the browser last drew them (`PendingRows`).
     # Recovery is the browser's own rows, so nothing is pending after it.
-    {entry_params, listed_rows} =
-      if recovery?,
-        do: {Map.get(params, singular), %{}},
-        else: PendingRows.correct(Map.get(params, singular), pending_rows(socket), previous)
+    {entry_params, listed_rows} = submitted_rows(socket, Map.get(params, singular), recovery?)
 
     listed_rows = Map.drop(listed_rows, stale)
     entry_or_default = entry || struct(schema)
 
-    {changeset, echoed} = cast_entry_edit(socket, entry_or_default, entry_params, target, stale, superuser?(socket))
+    {changeset, echoed, _snapshot} =
+      cast_entry_edit(socket, entry_or_default, entry_params, target, stale, superuser?(socket))
+
     changeset = Map.put(changeset, :action, :validate)
 
     edit = %{previous: previous, echoed: echoed, target: target, params: params, entry_params: entry_params}

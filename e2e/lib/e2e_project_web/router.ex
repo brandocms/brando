@@ -62,6 +62,7 @@ defmodule E2eProjectWeb.Router do
       get "/webhook-receiver/:inbox", E2EWebhookReceiverController, :list
       post "/mcp/:action", E2EFixtureController, :mcp
       post "/field-ai/:action", E2EFixtureController, :field_ai
+      post "/collaborative-text/:action", E2EFixtureController, :collaborative_text
       post "/synchronized-pages/:action", E2EFixtureController, :synchronized_pages
       post "/translated-page", E2EFixtureController, :translated_page
       post "/alt-text-image", E2EFixtureController, :alt_text_image
@@ -104,6 +105,7 @@ defmodule E2eProjectWeb.Router do
       live "/projects", ProjectListLive
       live "/projects/create", ProjectFormLive, :create
       live "/projects/update/:entry_id", ProjectFormLive, :update
+      live "/projects/plain/:entry_id", PlainProjectFormLive, :update
       live "/projects/locked/:entry_id", LockedProjectFormLive, :update
       live "/inline_rows/update/:entry_id", InlineRowFormLive, :update
       live "/inline_rows/client/:entry_id", InlineRowClientFormLive, :update

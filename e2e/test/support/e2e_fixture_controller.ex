@@ -56,6 +56,63 @@ defmodule E2EFixtureController do
     create_dated_meta_page()
   end
 
+  defp build_scenario("module-translations") do
+    create_translated_pages()
+  end
+
+  defp build_scenario("translated-team") do
+    user = get_admin_user()
+
+    section =
+      Brando.Content.Module
+      |> Repo.get_by!(class: "team-section")
+      |> Ecto.Changeset.change(
+        code: ~s(<section b-tpl="team-section"><h2>{{ entry.title }}</h2>{{ content }}</section>)
+      )
+      |> Repo.update!()
+
+    Brando.Cache.Query.evict(section)
+
+    member =
+      Brando.Content.Module
+      |> Repo.get_by!(class: "team-member")
+      |> Ecto.Changeset.change(
+        translations: %{
+          "member" => %{
+            "en" => "%{name}, %{index} of %{count}",
+            "no" => "%{name}, %{index} av %{count}"
+          }
+        },
+        code:
+          "<h3>{{ t.member | interpolate: name: member_name, index: forloop.index, count: forloop.count }}</h3>"
+      )
+      |> Repo.update!()
+
+    Brando.Cache.Query.evict(member)
+
+    team_page!(user, section, member, {"Contributors", "contributors", "en", :draft}, [
+      "Grace",
+      "Alan"
+    ])
+
+    user
+  end
+
+  # A translation-only change for the Release changes table.
+  defp build_scenario("module-translation-review") do
+    user = create_translated_pages()
+    dir = Definitions.Release.path()
+    File.rm_rf!(dir)
+    {:ok, _} = Definitions.export(dir, user)
+    File.rm(Path.join(dir, "modules.lock.json"))
+    {:ok, _} = Definitions.Release.plan(version: "2026.12.24-1")
+
+    module = Repo.get_by!(Brando.Content.Module, class: "newsletter")
+    file = release_file!(dir, module)
+    File.write!(file, String.replace(File.read!(file), "Sign me up", "Subscribe"))
+    user
+  end
+
   defp build_scenario("template-video-page") do
     create_template_video_page()
   end
@@ -676,7 +733,7 @@ defmodule E2EFixtureController do
   end
 
   # The block alone on a published page at `uri`, rendered
-  defp publish_block!(module, block, user, title, uri) do
+  defp publish_block!(module, block, user, title, uri, language \\ :en) do
     import Ecto.Query, only: [from: 2]
 
     Repo.update_all(
@@ -690,7 +747,7 @@ defmodule E2EFixtureController do
       Repo.insert!(%Pages.Page{
         title: title,
         uri: uri,
-        language: :en,
+        language: language,
         status: :published,
         template: "default.html",
         creator_id: user.id
@@ -998,6 +1055,48 @@ defmodule E2EFixtureController do
     Repo.insert!(struct(Pages.Page.Blocks, %{entry_id: page.id, block_id: block.id, sequence: 0}))
 
     Blocks.render_entry(Pages.Page, page.id)
+    user
+  end
+
+  defp create_translated_pages do
+    user = get_admin_user()
+
+    module =
+      Repo.insert!(%Brando.Content.Module{
+        uid: Ecto.UUID.generate(),
+        type: :liquid,
+        name: %{"en" => "Newsletter", "no" => "Nyhetsbrev"},
+        class: "newsletter",
+        namespace: %{"en" => "Content"},
+        help_text: %{},
+        translations: %{
+          "invite" => %{"en" => "Subscribe to %{title}", "no" => "Abonner på %{title}"},
+          "email" => %{"en" => "Your email", "no" => "Din e-post"},
+          "Sign_Up" => %{"en" => "Sign me up", "no" => "Meld meg på"}
+        },
+        code: """
+        <section class="newsletter">
+          <h2>{{ t['invite'] | interpolate: title: entry['title'] }}</h2>
+          <input type="email" placeholder="{{ t['email'] }}" aria-label="{{ t.email }}">
+          <button type="button">{{ t.Sign_Up }}</button>
+        </section>
+        """
+      })
+
+    Brando.Cache.Query.evict_schema(Brando.Content.Module)
+
+    for {language, uri} <- [en: "newsletter", no: "nyhetsbrev"] do
+      block =
+        Repo.insert!(%Brando.Content.Block{
+          type: :module,
+          module_id: module.id,
+          uid: Utils.generate_uid(),
+          creator_id: user.id
+        })
+
+      publish_block!(module, block, user, "Field Notes", uri, language)
+    end
+
     user
   end
 
@@ -2680,6 +2779,42 @@ defmodule E2EFixtureController do
 
     MCP.Watch.finished(grant_id, "e2e-import", details, {:error, :fixture})
     json(conn, %{images: images})
+  end
+
+  def collaborative_text(conn, %{"action" => "on"}) do
+    Application.put_env(:brando, :collaborative_text, true)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "off"}) do
+    Application.delete_env(:brando, :collaborative_text)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "stored", "id" => id}) do
+    project = Repo.get!(E2eProject.Projects.Project, id)
+    json(conn, Map.take(project, [:title, :introduction]))
+  end
+
+  def collaborative_text(conn, %{"action" => "restore", "id" => id, "introduction" => html}) do
+    project =
+      E2eProject.Projects.Project
+      |> Repo.get!(id)
+      |> Ecto.Changeset.change(introduction: html)
+      |> Repo.update!()
+
+    :ok = Brando.EditSession.sync_saved(project)
+    json(conn, %{introduction: Repo.reload!(project).introduction})
+  end
+
+  def collaborative_text(conn, %{"action" => "memory", "id" => id}) do
+    page = Brando.Repo.get!(Pages.Page, id)
+    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(page))
+    :erlang.garbage_collect(pid)
+    {:memory, bytes} = Process.info(pid, :memory)
+    state = :sys.get_state(pid)
+    snapshots = if state.text, do: Enum.sum(for {_, %{snapshot: data}} <- state.text.fields, do: byte_size(data)), else: 0
+    json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text)})
   end
 
   # Pages as synchronized translations, which have a trash (the SyncTest

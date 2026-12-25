@@ -55,20 +55,20 @@ defmodule Brando.Content.Blocks do
     {Content.fetch_module(id, origin), origin, id}
   end
 
-  defp new_module_block({module, module_origin, module_id}, user_id, parent_id, source, type) do
-    refs =
-      (module.refs || [])
-      |> remove_pk_from_refs()
-      |> Enum.map(fn ref ->
-        %Ref{
-          name: ref.name,
-          description: ref.description,
-          data: ref.data,
-          sequence: ref.sequence,
-          uid: Utils.generate_uid()
-        }
-      end)
+  @doc "Copy the module's defaults into refs owned by a block."
+  def new_module_refs(refs) do
+    Enum.map(refs || [], fn ref ->
+      %Ref{
+        name: ref.name,
+        description: ref.description,
+        data: ref.data,
+        sequence: ref.sequence,
+        uid: Utils.generate_uid()
+      }
+    end)
+  end
 
+  defp new_module_block({module, module_origin, module_id}, user_id, parent_id, source, type) do
     %Block{}
     |> Changeset.change(%{
       uid: Utils.generate_uid(),
@@ -85,7 +85,7 @@ defmodule Brando.Content.Blocks do
       table_rows: []
     })
     |> Changeset.put_assoc(:vars, remove_pk_from_vars(module.vars))
-    |> Changeset.put_assoc(:refs, refs)
+    |> Changeset.put_assoc(:refs, new_module_refs(module.refs))
     |> Map.put(:action, :insert)
   end
 

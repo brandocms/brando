@@ -47,6 +47,12 @@ The import is retry-safe: it preserves edited preset grants and records each
 legacy assignment it imports. Re-running does not resurrect memberships removed
 through the group editor. New capabilities require an explicit group edit.
 
+[Shared text editing](blueprint_forms.md#editing-text-together) uses the
+entry's read and update permissions in either mode. The editor must also
+have the editing tab and access to the individual form input. In groups
+mode, shared edits and deliveries check the current record against the
+policy. An ownership transfer can revoke access while the form is open.
+
 ## Preparing and moving configuration
 
 **Configuration → Utilities** exposes authorization tools only to active
@@ -270,6 +276,12 @@ ordinary frontend queries are not filtered by permissions. Custom administration
 reads should use `Authorization.scope/3` or `Boundary.with_scope/2`. Query caches
 are bypassed for scoped admin reads to prevent public cached results from escaping
 resource filters.
+
+With groups, scoped identifier lookups and admin search read metadata from the
+environment in the scope, even when the process has another tenant selected.
+They apply the source entries' read policies before counting and paging results.
+In a site scope, pass the resolved environment to `Scope.site/3`. A site scope
+without a valid environment and an installation scope return no identifiers.
 
 A screen about one thing that names another entry (a link picker, where an image
 is used) asks `Boundary.readable_entries/1` which of them the viewer may read,

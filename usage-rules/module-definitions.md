@@ -145,6 +145,76 @@ the admin: planning compiles them, and rendering executes their expressions.
 Planning or applying modules takes a superuser (or `:system`). Only import
 definitions and templates from trusted authors.
 
+A `translations` section gives a module its own strings. Each `text` takes
+a key and a keyword list of content languages. For example, a newsletter
+can use the same text as the placeholder and the accessible name of a field.
+
+```elixir
+translations do
+  text "email", en: "Your email", no: "Din e-post"
+  text "submit", en: "Sign me up", no: "Meld meg på"
+
+  text "greeting",
+    en: "Welcome to %{company}, %{name}!",
+    no: "Hei, %{name}! Velkommen til %{company}."
+end
+
+template_file :liquid, "newsletter.liquid"
+```
+
+In `newsletter.liquid`, use `t.key` directly for a fixed string. For a
+sentence with placeholders, pass each value by name to `interpolate` as
+the first filter.
+
+```liquid
+<p>{{ t.greeting | interpolate: name: entry.title, company: identity.name }}</p>
+<input type="email" placeholder="{{ t.email }}" aria-label="{{ t.email }}">
+<button type="submit">{{ t.submit }}</button>
+```
+
+The entry's language selects the text, with the site's default language
+as fallback. The editor's language has no effect. A child module has its
+own dictionary, even when its parent uses the same key. A module without
+translations may use a var named `t`. Declaring both is an error. A module
+with translations requires a Liquid template. Remove the dictionary and
+its references before switching to HEEx.
+The inline tag `{% t no 'Hei' %}` also works alongside a dictionary.
+
+Use Liquid identifiers for keys and placeholder names. Each language can
+reorder and repeat placeholders. Brando substitutes values once, so a
+name containing `%{company}` stays that way. Strings and values print as
+escaped text, including in double-quoted attributes. Markup and Liquid
+inside them stay literal. No extra `escape` filter is needed. A field such
+as `entry.title` keeps the characters it prints directly, including a soft
+hyphen written as `&shy;`. A quoted Liquid argument and the translation
+itself keep `&shy;` as literal text.
+
+A fixed string also works as a tag argument, for example
+`{% picture entry.cover { alt: t.cover_alt } %}`. The inline editor shows
+direct outputs such as `{{ t['email'] }}` and named interpolation using
+the current block, its refs and the entry. Both `entry.title` and
+`entry['title']` follow edits. After a move, `block.sequence` gives the
+zero-based position, including through `block[field_name]` when the field
+name is `sequence`. A multi-module child's `forloop.index` counts from
+one. Use live preview for control flow, datasource results and project
+filters.
+
+The file reader and compiled definitions check for duplicate keys or
+languages, empty or missing translations for the site's languages, and
+different sets of placeholder names. They check direct references such
+as `t.greeting` for unknown keys and missing named arguments. If a
+required value is `nil` or cannot be printed, Live Preview and frontend
+edit mode leave the interpolation blank until the value is usable. For
+a header ref, pass its text (`refs.h1.data.data.text`). On save or a
+background render, the error names the argument, key and language and
+the entry keeps its previous HTML.
+
+Export writes the dictionary back into the module's `.exs` file. After
+adding a site language, export still works. Fill in the new language
+before importing. A translation-only edit appears as a render change
+in the plan. Import, the development watcher and release apply advance
+the module version and queue the entries that use it for rendering.
+
 `ref :name, :type` declares a normal content ref. Available types include
 `:header`, `:text`, `:picture`, `:media`, `:video`, `:gallery`, `:file`, `:blocks`,
 `:html`, `:markdown`, `:markdown_source`, `:svg`, `:map`, `:input` and `:comment`.

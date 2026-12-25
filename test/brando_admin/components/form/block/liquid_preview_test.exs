@@ -4,6 +4,19 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreviewTest do
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
 
+  test "only translated modules track sequence and dynamic block keys for moves" do
+    translations = %{"position" => %{"en" => "%{index}"}}
+
+    for key <- [".sequence", "['sequence']", ~s([ "sequence" ]), "[ field_name ]"] do
+      code = "{{ t.position | interpolate: index: block#{key} }}"
+      assert LiquidPreview.reads_position?(%{translations: translations, code: code}, :root)
+      refute LiquidPreview.reads_position?(%{translations: %{}, code: code}, :root)
+    end
+
+    code = "{{ t.position | interpolate: index: block[ 'description' ] }}"
+    refute LiquidPreview.reads_position?(%{translations: translations, code: code}, :root)
+  end
+
   @regions [
     {"if", "if visible", "endif"},
     {"unless", "unless hidden", "endunless"},

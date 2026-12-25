@@ -196,26 +196,43 @@ defmodule Brando.Villain.TemplateView do
   `eval/2`, with an argument that is a variable `{% assign %}` or a loop
   (`{% for %}`, `{% tablerow %}`) gave escaped plain text read as the text it
   stands for (`assign/4`, `loop/4`): so a field passed through `assign`, or a
-  string of a list a loop reads, is escaped once, as the field passed directly is. Any other
+  string of a list a loop reads, is escaped once, as the field passed directly is.
+  A module dictionary lookup also gives the text as typed. Any other
   expression (`q.size`) reads the value assigned. For a tag argument that
   escapes what it prints (picture's `alt`, `route`); every other argument
   reads with `eval/2`.
   """
   @spec eval_typed(term(), Context.t()) :: term()
   def eval_typed(argument, %Context{} = context) do
-    with name when is_binary(name) <- variable(argument),
-         text when is_binary(text) or is_list(text) <- mark(context, name) do
-      eval(argument, Context.push_scope(context, %{name => text}))
-    else
-      _ -> eval(argument, context)
+    case typed_binding(argument, context) do
+      {name, value} -> eval(argument, Context.push_scope(context, %{name => value}))
+      nil -> eval(argument, context)
     end
   end
 
-  # The name of the variable an argument is, read as itself
-  defp variable([argument]), do: variable(argument)
-  defp variable({:keyword, [_key, value]}), do: variable(value)
-  defp variable({:field, [key: name]}), do: name
-  defp variable(_argument), do: nil
+  defp typed_binding([argument], context), do: typed_binding(argument, context)
+  defp typed_binding({:keyword, [_key, value]}, context), do: typed_binding(value, context)
+
+  defp typed_binding({:field, [key: name]}, context) do
+    text = mark(context, name)
+    if is_binary(text) or is_list(text), do: {name, text}
+  end
+
+  # A direct dictionary lookup, including bracket access. An ordinary
+  # variable's q.size still reads the assigned, escaped value.
+  defp typed_binding({:field, [{:key, name}, _key]}, context) do
+    dictionary = mark(context, name)
+    if is_map(dictionary), do: {name, dictionary}
+  end
+
+  defp typed_binding(_argument, _context), do: nil
+
+  @doc "Bind escaped module texts, keeping their typed values for tag arguments."
+  def assign_dictionary(%Context{private: private} = context, name, dictionary) do
+    escaped = Map.new(dictionary, fn {key, value} -> {key, Parser.escape_var_value(value)} end)
+    names = Map.get(private, @typed_texts, %{}) |> Map.put(name, %{escaped => dictionary})
+    Context.assign(%{context | private: Map.put(private, @typed_texts, names)}, name, escaped)
+  end
 
   @doc """
   Whether `expression`, the right side of an `{% assign %}` with its filters

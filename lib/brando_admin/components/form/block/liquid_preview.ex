@@ -1,6 +1,9 @@
 defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   @moduledoc false
 
+  alias Brando.Villain
+  alias Brando.Villain.TemplateAdapter
+
   # Regions whose contents depend on evaluation. The preview shows none of
   # their branches, as Liquid would show at most one of them.
   @regions ~w(if unless case for tablerow capture hide)
@@ -28,7 +31,8 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
 
   @doc """
   Removes the Liquid the block editor's preview cannot show, without
-  evaluating expressions.
+  evaluating control flow. With a translation context, the editor resolves
+  direct translation outputs in the visible parts of the template.
 
   Complete `if`, `unless`, `case`, `for`, `tablerow`, `capture` and `hide`
   regions go with all their branches. Comments go with their bodies. A raw
@@ -40,10 +44,10 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   Quoted strings, output tokens, and raw/comment bodies cannot change the region
   stack. Malformed boundaries return an error, never partially stripped HTML.
   """
-  @spec strip_logic(String.t()) :: {:ok, String.t()} | {:error, error()}
-  def strip_logic(code) do
+  @spec strip_logic(String.t(), Liquex.Context.t() | nil) :: {:ok, String.t()} | {:error, error()}
+  def strip_logic(code, context \\ nil) do
     with {:ok, segments} <- scan(code, [], []) do
-      {:ok, Regex.replace(@cleanup, render(segments, :preview), "")}
+      {:ok, Regex.replace(@cleanup, render(segments, :preview, context), "")}
     end
   end
 
@@ -246,11 +250,69 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   defp finish(code, [], acc), do: {:ok, Enum.reverse([code | acc])}
   defp finish(_code, [name | _], _acc), do: {:error, {:unclosed_tag, name}}
 
-  defp render(segments, view) do
+  # A dynamic key such as entry[name] can change with the block's vars
+  # after registration. Only those modules need every entry field.
+  def translation_fields(code, fields) do
+    if Regex.match?(~r/\bentry\[\s*[^\s'"\]]/, code) do
+      :all
+    else
+      quoted = names(~r/\bentry\[\s*['"]([\w-]+\??)['"]\s*\]/, code)
+      Enum.uniq(["language" | quoted ++ fields])
+    end
+  end
+
+  # Only a parent render supplies a child's forloop. The block form also
+  # keeps its original sequence when the editor moves it. A dynamic key
+  # such as block[field_name] can resolve to sequence.
+  def reads_position?(%{translations: texts, code: code}, belongs_to) when map_size(texts) > 0 do
+    (belongs_to == :multi and Regex.match?(~r/\bforloop\b/, code)) or
+      Regex.match?(~r/\bblock(?:\.sequence\b|\[\s*(?:['"]sequence['"]\s*\]|[^\s'"\]]))/, code)
+  end
+
+  def reads_position?(_module, _belongs_to), do: false
+
+  def translation_context(assigns, changeset) do
+    module = %{translations: assigns.module_translations, class: assigns.module_class}
+    block = %{Ecto.Changeset.apply_changes(changeset) | sequence: assigns.list_index}
+
+    assigns.entry
+    |> Villain.get_base_context()
+    |> TemplateAdapter.Liquex.preview_context(module, block)
+    |> add_forloop(assigns)
+  rescue
+    # An older module can lack both the current and the new default language.
+    Liquex.Error -> nil
+  end
+
+  defp add_forloop(context, %{belongs_to: :multi, list_index: index, list_count: count}),
+    do: Liquex.Context.assign(context, "forloop", %{"index" => index + 1, "index0" => index, "count" => count})
+
+  defp add_forloop(context, _assigns), do: context
+
+  # Only a direct translation and its named arguments. The editor never
+  # executes the rest of a template's logic or a project's filters.
+  defp translate(token, context) do
+    with true <- Regex.match?(~r/^\{\{-?\s*t[.\[]/, token),
+         {:ok, [{{:tag, Liquex.Tag.ObjectTag}, [field: [{:key, "t"}, key], filters: filters] = expression}]} <-
+           Liquex.parse(token),
+         true <- match?({:key, _}, key) or match?({:accessor, {:literal, name}} when is_binary(name), key),
+         true <- filters == [] or match?([filter: ["interpolate", {:arguments, _}]], filters) do
+      {text, _} = Liquex.Tag.ObjectTag.render(expression, %{context | filter_module: Villain.Filters})
+      text
+    else
+      _ -> token
+    end
+  rescue
+    # An argument can be empty while the editor is filling it in.
+    Liquex.Error -> ""
+  end
+
+  defp render(segments, view, context \\ nil) do
     segments
     |> Enum.map(fn
       {preview, _source} when view == :preview -> preview
       {_preview, source} -> source
+      "{{" <> _ = token when not is_nil(context) -> translate(token, context)
       text -> text
     end)
     |> IO.iodata_to_binary()

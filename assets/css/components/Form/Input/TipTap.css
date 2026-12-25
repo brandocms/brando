@@ -365,3 +365,32 @@
   }
   .tiptap-wrapper .tiptap-menu { gap: 2px; }
 }
+
+.tiptap .collaboration-carets__caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline-start: 2px solid var(--caret-color);
+  pointer-events: none;
+  user-select: none;
+
+  > span {
+    position: absolute;
+    inset-block-end: 100%;
+    inset-inline-start: -2px;
+    animation: brando-caret-label 180ms ease-in 2s forwards;
+    z-index: 2;
+    max-width: min(12rem, 40vw);
+    overflow: hidden;
+    padding: 2px 6px;
+    border-radius: 4px 4px 4px 0;
+    background: var(--caret-color);
+    color: var(--brando-ink-inverse);
+    font: 500 var(--brando-text-xs)/1.4 var(--brando-font-sans);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@keyframes brando-caret-label {
+  to { opacity: 0; }
+}

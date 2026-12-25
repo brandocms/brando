@@ -168,7 +168,7 @@ defmodule BrandoAdmin.Search do
         total: result.total,
         facets: Map.new(result.facets, fn {schema, count} -> {keys[schema], count} end),
         # An index nobody has built finds nothing for anyone: say so, not "no match".
-        empty_index: result.total == 0 and is_nil(Repo.one(from(d in Document, select: d.id, limit: 1)))
+        empty_index: result.total == 0 and Boundary.search_index_empty?()
       }
     end)
   rescue

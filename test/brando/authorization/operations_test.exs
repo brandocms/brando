@@ -105,11 +105,42 @@ defmodule Brando.Authorization.OperationsTest do
     assert Catalog.get(:publish, Page)
   end
 
+  test "a standalone sort can join a CTE named after the physical identifier table", c do
+    import Ecto.Query, only: [from: 2, with_cte: 3]
+
+    {:ok, page} = Content.create_identifier(Page, c.page)
+
+    order = fn query ->
+      ranks = from(i in Content.Identifier, prefix: "public", select_merge: %{title: "Sort key"})
+
+      from(i in query,
+        prefix: "public",
+        join: r in {"content_identifiers", Content.Identifier},
+        on: r.id == i.id,
+        order_by: r.title,
+        select_merge: %{url: r.title}
+      )
+      |> with_cte("content_identifiers", as: ^ranks)
+    end
+
+    Boundary.with_scope(c.scope, fn ->
+      assert {:ok, [%{url: "Sort key"} = result]} = Content.list_identifiers(Page, %{order: order})
+      assert result.title == page.title
+    end)
+  end
+
   test "identifier searches honor source permissions before returning metadata", c do
     {:ok, page} = Content.create_identifier(Page, c.page)
     profile = Repo.insert!(%Content.Identifier{schema: Brando.Users.User, entry_id: c.user.id})
 
+    Boundary.with_scope(c.scope, fn ->
+      assert {:ok, [^profile]} = Content.list_identifiers(Brando.Users.User, %{})
+      assert is_nil(profile.__meta__.prefix)
+    end)
+
     Boundary.with_scope(Scope.standalone(c.user), fn ->
+      refute Boundary.identifier_exists?(page.id)
+      refute Boundary.search_index_empty?()
       assert {:ok, []} = Content.list_identifiers(Page, %{})
       assert {:ok, []} = Content.list_identifiers(%{})
     end)
@@ -117,6 +148,8 @@ defmodule Brando.Authorization.OperationsTest do
     group = grant(c, ~w(brando.admin.access brando.pages.read brando.profile.read))
 
     Boundary.with_scope(Scope.standalone(c.user), fn ->
+      assert Boundary.identifier_exists?(profile.id)
+      assert Boundary.search_index_empty?()
       assert {:ok, [^page]} = Content.list_identifiers(Page, %{})
       assert {:ok, [^page]} = Content.list_identifiers([Brando.Users.User, Page], %{})
       assert {:ok, [^page]} = Content.list_identifiers([profile.id, page.id])
@@ -128,6 +161,28 @@ defmodule Brando.Authorization.OperationsTest do
       end
 
       assert {:ok, []} = Content.list_identifiers(Page, %{order: revoke})
+    end)
+  end
+
+  test "identifier status counts honor a revocation during the list's custom sort", c do
+    {:ok, %{status: :draft}} = Content.create_identifier(Page, c.page)
+    group = grant(c, ~w(brando.admin.access brando.pages.read))
+
+    revoke = fn query ->
+      send(self(), :sorted)
+      assert {:ok, :ok} = Groups.remove_member(c.scope, group.id, c.user.id)
+      query
+    end
+
+    Boundary.with_scope(Scope.standalone(c.user), fn ->
+      args = %{paginate: true, limit: 1, status_counts: true}
+      assert {:ok, %{status_counts: %{draft: 1}}} = Content.list_identifiers(args)
+      assert {:ok, page} = Content.list_identifiers(Map.put(args, :order, revoke))
+      assert_received :sorted
+      refute_received :sorted
+      assert page.entries == []
+      assert page.pagination_meta.total_entries == 0
+      assert page.status_counts.draft == 0
     end)
   end
 

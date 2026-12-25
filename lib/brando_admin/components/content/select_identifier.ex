@@ -532,14 +532,17 @@ defmodule BrandoAdmin.Components.Content.SelectIdentifier do
 
   defp selected_creator(nil), do: nil
 
-  defp selected_creator(%{schema: schema, entry_id: entry_id}) do
+  defp selected_creator(%{schema: schema, entry_id: entry_id} = identifier) do
     import Ecto.Query, only: [from: 2]
 
     if schema.has_trait(Brando.Trait.Creator) do
-      # Read only the selected entry's creator; avoid loading its blocks/assets.
+      # User and avatar are shared. Only the entry follows the identifier.
+      prefix = schema.__schema__(:prefix) || identifier.__meta__.prefix
+
       Brando.Repo.one(
         from user in Brando.Users.User,
           join: entry in ^schema,
+          prefix: ^prefix,
           on: entry.creator_id == user.id,
           where: entry.id == ^entry_id,
           preload: [:avatar]

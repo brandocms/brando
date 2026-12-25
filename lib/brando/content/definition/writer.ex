@@ -197,6 +197,7 @@ defmodule Brando.Content.Definition.Writer do
     media_drop = media_drop(definition)
     refs = section("refs", Enum.map(definition["refs"] || [], &ref/1))
     vars = section("vars", Enum.map(definition["vars"] || [], &var/1))
+    translations = translations(definition)
     children = section("children", Enum.map(definition["children"] || [], &["    child ", literal(&1), "\n"]))
     colors = section("colors", Enum.map(definition["colors"] || [], &color/1))
 
@@ -206,7 +207,20 @@ defmodule Brando.Content.Definition.Writer do
         else: ""
 
     source =
-      IO.iodata_to_binary([header, kind, attributes, table, media_drop, refs, vars, children, colors, template, "end\n"])
+      IO.iodata_to_binary([
+        header,
+        kind,
+        attributes,
+        table,
+        media_drop,
+        refs,
+        vars,
+        translations,
+        children,
+        colors,
+        template,
+        "end\n"
+      ])
 
     source = source |> Code.format_string!(locals_without_parens: locals(), line_length: 100) |> IO.iodata_to_binary()
     files = [{name <> ".exs", source <> "\n"}]
@@ -223,10 +237,25 @@ defmodule Brando.Content.Definition.Writer do
 
   defp media_drop(_definition), do: ""
 
-  defp fields("module"), do: Model.module_fields() -- [:type, :code, :media_drop_child, :media_drop_ref]
+  defp fields("module"), do: Model.module_fields() -- [:type, :code, :translations, :media_drop_child, :media_drop_ref]
   defp fields("table_template"), do: [:uid, :name]
   defp fields("palette"), do: ~w(uid name namespace key global instructions)a
   defp fields("container"), do: (Model.container_fields() -- [:type, :code]) ++ [:palette]
+
+  defp translations(%{"translations" => texts}) when is_map(texts),
+    do: section("translations", Enum.map(Enum.sort(texts), &translation/1))
+
+  defp translations(_definition), do: ""
+
+  defp translation({key, languages}) do
+    values =
+      Enum.map_join(Enum.sort(languages), ", ", fn {language, text} ->
+        name = if Regex.match?(~r/^[a-zA-Z_][a-zA-Z_0-9]*$/, language), do: language, else: literal(language)
+        name <> ": " <> literal(text)
+      end)
+
+    ["    text ", literal(key), ", ", values, "\n"]
+  end
 
   defp color(color) do
     [
@@ -306,6 +335,6 @@ defmodule Brando.Content.Definition.Writer do
       ~w(kind uid name namespace help_text class svg color write_with_ai multi sequence datasource datasource_module datasource_type datasource_query table_template media_drop description active collapsed config default assets label placeholder instructions width placement new_row options settings key global palette allow_custom_palette palette_namespace)a,
       &{&1, 1}
     ) ++
-      [ref: 2, var: 2, child: 1, color: 2, template_file: 2]
+      [ref: 2, var: 2, text: 2, child: 1, color: 2, template_file: 2]
   end
 end

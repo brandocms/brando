@@ -43,10 +43,12 @@ async function typeLoseConnectionAndResume(page, field, typed, nextValidate) {
   // Deliberate: idle past the window in which a patch keeps the input as typed
   await page.waitForTimeout(PENDING_INPUT_MS + 500)
 
+  const instance = await editor.elementHandle()
   await dropConnection(page)
   await restoreConnection(page)
 
   await expect(editor).toHaveText(before + typed)
+  expect(await editor.evaluate((el, original) => el === original, instance)).toBe(true)
   await expect(field.locator('input.tiptap-text')).toHaveValue(`<p>${before + typed}</p>`)
   // The rejoin may take the focus; focusing the editor again puts the
   // cursor back where the editor's selection is

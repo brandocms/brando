@@ -119,8 +119,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           {:insert, uid(), position(), params()}
           | {:insert_child, parent :: uid(), uid(), position(), params()}
           | {:update, uid(), params()}
-          | {:set_field, uid(), field_path(), term(), rev :: non_neg_integer() | nil}
-          | {:set_fields, uid(), [{field_path(), term()}], rev :: non_neg_integer() | nil}
+          | {:set_field, uid(), field_path(), term(), rev :: non_neg_integer() | :validate | nil}
+          | {:set_fields, uid(), [{field_path(), term()}], rev :: non_neg_integer() | :validate | nil}
           | {:move, uid(), position()}
           | {:move, uid(), to :: neighbours(), from :: neighbours()}
           | {:reorder, [uid()]}
@@ -1617,6 +1617,190 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # children the snapshot is otherwise most of a keystroke's cost.
   defp fields_snapshot(changeset),
     do: changeset |> without_children() |> snapshot_params() |> drop_unedited(:top)
+
+  @doc """
+  Resolve a text input on the server's form to its field op and its stable
+  name. The index only looks up the current row. The name survives a save
+  giving new rows database ids and a move changing all their indices.
+  """
+  def text_field(changeset, raw) do
+    snapshot = fields_snapshot(changeset)
+    text_path(snapshot, raw, [], [])
+  end
+
+  defp text_path(%{"block" => block}, ["block" | rest], [], []) do
+    text_path(block, rest, ["block"], [])
+  end
+
+  defp text_path(%{} = block, [key], path, []) when key in ["anchor", "description"] do
+    {:ok, [key], :plain, block[key], path ++ [key]}
+  end
+
+  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) and is_binary(index) do
+    with rows when is_list(rows) <- map[key],
+         {i, ""} when i >= 0 <- Integer.parse(index),
+         %{} = row <- Enum.at(rows, i),
+         false <- row["placement"] in [:hidden, "hidden"],
+         {_, field} <- List.keyfind(@rel_identities, key, 0),
+         name when name not in [nil, ""] <- row[to_string(field)],
+         1 <- Enum.count(rows, &(&1[to_string(field)] == name)),
+         true <- Enum.all?(rows, &(identity(&1, key) != :none)) do
+      skeleton = Enum.map(rows, &identity_map(identity(&1, key)))
+      step = {:at, key, identity(row, key), skeleton}
+      text_path(row, rest, path ++ [step], stable ++ [{key, name}])
+    else
+      _ -> :error
+    end
+  end
+
+  defp text_path(%{"type" => type, "value" => value}, ["value"], path, stable)
+       when type in [:rich_text, "rich_text"] do
+    {:ok, stable ++ ["value"], :rich, value, path ++ ["value"]}
+  end
+
+  defp text_path(%{"type" => type, "value" => value}, ["value"], path, stable)
+       when type in [:string, :text, "string", "text"] do
+    {:ok, stable ++ ["value"], :plain, value, path ++ ["value"]}
+  end
+
+  defp text_path(%{"data" => %{"type" => type, "data" => %{} = data} = ref}, ["data", "data", field], path, stable) do
+    with kind when kind in [:plain, :rich] <- ref_input(type, field) do
+      {:ok, stable ++ [field], kind, data[field], path ++ [{:map, "data", ref}, "data", field]}
+    end
+  end
+
+  defp text_path(_, _, _, _), do: :error
+
+  # Only rendered, editable leaves. In particular, HTML templates and
+  # Markdown are code fields, even though the stored attribute is :text.
+  defp ref_input(type, field) when type in [:header, "header"] and field in ~w(text id link), do: :plain
+  defp ref_input(type, "text") when type in [:comment, "comment"], do: :plain
+  defp ref_input(type, "text") when type in [:text, "text"], do: :rich
+  defp ref_input(type, "title") when type in [:picture, "picture", :video, "video"], do: :rich
+  defp ref_input(type, field) when type in [:picture, "picture"] and field in ~w(alt credits link), do: :plain
+  defp ref_input(type, field) when type in [:file, "file"] and field in ~w(title label description class), do: :plain
+  defp ref_input(_, _), do: :error
+
+  # A validation may have been assembled before a later text op reached
+  # the session. Mark it so the session can distinguish it from a deliberate
+  # reset, which goes through the same field reducer.
+  def validation({:set_field, uid, path, value, _}), do: {:set_fields, uid, [{path, value}], :validate}
+  def validation({:set_fields, uid, changes, _}), do: {:set_fields, uid, changes, :validate}
+  def validation(op), do: op
+
+  # No list skeletons or ref defaults in binding state. Retain just the
+  # row identities so a saved id and its stable key both find the leaf.
+  def text_target(path) do
+    Enum.map(path, fn
+      {:at, key, identity, _} -> {key, identity}
+      {:map, key, _} -> key
+      step -> step
+    end)
+  end
+
+  # A list op carries entire rows. Even a sequence change can make the
+  # reducer take a stale cell along with the move. Protect both sides of
+  # the comparison so this alone never makes an unchanged row look edited.
+  def protect_text(change, targets) when targets == %{}, do: change
+
+  def protect_text({path, {:list, before, after_list}}, targets) do
+    prefix = text_target(path)
+    {path, {:list, protect_rows(before, prefix, targets), protect_rows(after_list, prefix, targets)}}
+  end
+
+  # A newly added table row only has a form key. Its first validation
+  # can replace the whole list, including identifiable, already bound rows.
+  def protect_text({path, rows} = change, targets) when is_list(rows) do
+    if List.last(path) in ~w(table_rows vars refs),
+      do: {path, protect_rows(rows, text_target(path), targets)},
+      else: change
+  end
+
+  def protect_text({path, value}, targets), do: {path, Map.get(targets, text_target(path), value)}
+
+  defp protect_rows(rows, path, targets) do
+    {key, parent} = List.pop_at(path, -1)
+
+    Enum.map(rows, fn row ->
+      case identity(row, key) do
+        :none -> row
+        id -> protect_row(row, parent ++ [{key, id}], targets)
+      end
+    end)
+  end
+
+  defp protect_row(row, path, targets) do
+    Map.new(row, fn
+      {"vars", vars} when is_list(vars) -> {"vars", protect_rows(vars, path ++ ["vars"], targets)}
+      {"data", data} when is_map(data) -> {"data", protect_row(data, path ++ ["data"], targets)}
+      {key, value} -> {key, Map.get(targets, path ++ [key], value)}
+    end)
+  end
+
+  def text_value(state, uid, stable, target) do
+    if known?(state, uid) do
+      diff = Map.get(state.diffs, uid, %{})
+      read_leaf(Map.get(diff, "block", diff), stable, Map.new(for {key, id} <- target, do: {key, id}))
+    else
+      :removed
+    end
+  end
+
+  defp read_leaf(map, [{key, name} | rest], ids) when is_map_key(map, key) do
+    {_, field} = List.keyfind(@rel_identities, key, 0)
+
+    matches = fn row ->
+      row[to_string(field)] == name or (ids[key] != nil and same_item?(row, ids[key]))
+    end
+
+    case Enum.find(List.wrap(map[key]), matches) do
+      nil -> :removed
+      row -> read_leaf(row, rest, ids)
+    end
+  end
+
+  defp read_leaf(%{"data" => %{"data" => data}}, [key], _), do: Map.fetch(data, key)
+  defp read_leaf(map, [key], _), do: Map.fetch(map, key)
+  defp read_leaf(_, _, _), do: :error
+
+  @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
+  def overlay_text(params, edits, source \\ nil) do
+    snapshot = if source, do: fields_snapshot(source), else: %{}
+
+    Enum.reduce(edits, params, fn {path, value}, acc ->
+      overlay_leaf(acc, snapshot, path, value)
+    end)
+  end
+
+  defp overlay_leaf(%{"block" => block} = map, snapshot, path, value),
+    do: %{map | "block" => overlay_leaf(block, snapshot["block"] || %{}, path, value)}
+
+  defp overlay_leaf(%{} = map, snapshot, [{key, name} | rest], value) when is_map_key(map, key) do
+    {_, field} = List.keyfind(@rel_identities, key, 0)
+    field = to_string(field)
+    trusted = Enum.find(snapshot[key] || [], %{}, &(&1[field] == name))
+
+    update = fn row ->
+      if same_text_row?(row, trusted, field, name), do: overlay_leaf(row, trusted, rest, value), else: row
+    end
+
+    Map.update!(map, key, fn
+      %{} = rows -> Map.new(rows, fn {index, row} -> {index, update.(row)} end)
+      rows when is_list(rows) -> Enum.map(rows, update)
+      other -> other
+    end)
+  end
+
+  defp overlay_leaf(%{"data" => %{"data" => %{} = data}} = map, _, [key], value) when is_map_key(data, key),
+    do: put_in(map, ["data", "data", key], value)
+
+  defp overlay_leaf(%{} = map, _, [key], value) when is_map_key(map, key), do: Map.put(map, key, value)
+  defp overlay_leaf(map, _, _, _), do: map
+
+  defp same_text_row?(%{"id" => id}, trusted, _, _) when id not in [nil, ""],
+    do: to_string(id) == to_string(trusted["id"])
+
+  defp same_text_row?(row, _, field, name), do: is_map(row) and row[field] == name
 
   defp without_children(%Changeset{changes: changes, data: data} = changeset) do
     changes =
