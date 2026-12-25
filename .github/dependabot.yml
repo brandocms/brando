@@ -1,113 +1,102 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://help.github.com/github/administering-a-repository/configuration-options-for-dependency-updates
-
 version: 2
+
+# Keep major upgrades separate from the weekly minor and patch batches.
+# Dependabot handles security updates in separate groups as alerts arrive.
 updates:
-- package-ecosystem: npm
-  directory: "/priv/templates/brando.install/assets/frontend/"
-  schedule:
-    interval: weekly
-    time: '00:00'
-  open-pull-requests-limit: 10
-  allow:
-  - dependency-type: production
-  reviewers:
-  - tmjoen
-  assignees:
-  - tmjoen
-  labels:
-  - dependencies
-  commit-message:
-    prefix: fix
-    prefix-development: chore
-    include: scope
-    
-- package-ecosystem: npm
-  directory: "/priv/templates/brando.install/assets/backend/"
-  schedule:
-    interval: weekly
-    time: '00:00'
-  open-pull-requests-limit: 10
-  allow:
-  - dependency-type: production
-  reviewers:
-  - tmjoen
-  assignees:
-  - tmjoen
-  labels:
-  - dependencies
-  commit-message:
-    prefix: fix
-    prefix-development: chore
-    include: scope
-    
-# BrandoJS and the E2E backend that builds it: the pnpm lockfiles the admin
-# bundle is actually built from. The templates above have no lockfile; each
-# application generates its own.
-- package-ecosystem: npm
-  directory: "/assets/"
-  schedule:
-    interval: weekly
-    time: '00:00'
-  open-pull-requests-limit: 10
-  allow:
-  - dependency-type: production
-  # Tiptap's packages share one @tiptap/core and must move together: bumping
-  # one alone locks two cores.
-  groups:
-    tiptap:
-      patterns:
-      - "@tiptap/*"
-  reviewers:
-  - tmjoen
-  assignees:
-  - tmjoen
-  labels:
-  - dependencies
-  commit-message:
-    prefix: fix
-    prefix-development: chore
-    include: scope
+  - package-ecosystem: npm
+    # The five pnpm lockfiles and both lockfile-free install templates.
+    # The default includes devDependencies (Vite, Svelte and Playwright).
+    directories:
+      - /assets
+      - /e2e/assets/backend
+      - /e2e/assets/frontend
+      - /e2e/playwright
+      - /scripts/igniter_smoke
+      - /priv/templates/brando.install/assets/backend
+      - /priv/templates/brando.install/assets/frontend
+    schedule:
+      interval: weekly
+      time: "00:00"
+    open-pull-requests-limit: 10
+    groups:
+      # One PR per shared package across directories. A beta-to-beta bump
+      # can leave major.minor.patch unchanged, so don't filter by update type.
+      shared-prereleases:
+        group-by: dependency-name
+        patterns:
+          - "@brandocms/jupiter"
+          - "@brandocms/europacss-cli"
+          - "@brandocms/vite-plugin-europacss"
+      # Move all Tiptap packages together, even for majors, to keep one core.
+      tiptap:
+        patterns: ["@tiptap/*"]
+      npm-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      tiptap-security:
+        applies-to: security-updates
+        patterns: ["@tiptap/*"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+        # Leave fixes for coordinated pins in individual PRs so they don't
+        # block other security fixes while we align the manifests.
+        exclude-patterns: ["phoenix", "phoenix_live_view", "@brandocms/brandojs"]
+    # Multi-ecosystem PRs cannot enforce equal versions. For each Phoenix
+    # or LiveView bump, including security fixes, update assets/package.json,
+    # mix.exs and e2e/mix.exs together. Refresh the lockfiles and run
+    # scripts/release-version check. The update-types below ignore only
+    # routine bumps, leaving alerts and security PRs enabled.
+    ignore:
+      - dependency-name: phoenix
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: phoenix_live_view
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # scripts/release-version bump owns the backend template's exact pin.
+      - dependency-name: "@brandocms/brandojs"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+    assignees: [tmjoen]
+    labels: [dependencies]
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
 
-- package-ecosystem: npm
-  directory: "/e2e/assets/backend/"
-  schedule:
-    interval: weekly
-    time: '00:00'
-  open-pull-requests-limit: 10
-  allow:
-  - dependency-type: production
-  reviewers:
-  - tmjoen
-  assignees:
-  - tmjoen
-  labels:
-  - dependencies
-  commit-message:
-    prefix: fix
-    prefix-development: chore
-    include: scope
+  - package-ecosystem: mix
+    directories: ["/", "/e2e"]
+    schedule:
+      interval: weekly
+      time: "00:00"
+    open-pull-requests-limit: 10
+    # GitHub's dependency graph doesn't cover Hex. hex-audit.yml checks
+    # both lockfiles for advisories, including transitive dependencies.
+    groups:
+      mix-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # Keep these exact pins in sync with npm as described above.
+    ignore:
+      - dependency-name: phoenix
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: phoenix_live_view
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+    assignees: [tmjoen]
+    labels: [dependencies]
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
 
-- package-ecosystem: mix
-  directory: "/"
-  schedule:
-    interval: daily
-    time: '00:00'
-  open-pull-requests-limit: 10
-  reviewers:
-  - tmjoen
-  assignees:
-  - tmjoen
-  labels:
-  - dependencies
-  commit-message:
-    prefix: fix
-    prefix-development: chore
-    include: scope
-    
-- package-ecosystem: "github-actions"
-  directory: "/"
-  schedule:
-    interval: "weekly"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
