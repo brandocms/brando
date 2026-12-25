@@ -409,10 +409,11 @@ defmodule Brando.EditSession do
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
        text: nil,
-       # Changes only on a successful save, independently of each
-       # text root's revision. A collection records both.
+       # A save or a new row ID invalidates a read independently of
+       # each text root's revision. A collection records both.
        text_save: make_ref(),
        text_removals: %{},
+       interrupted_rows: %{},
        cursors: %{},
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
@@ -435,10 +436,10 @@ defmodule Brando.EditSession do
   def handle_call({:join_text, pid, opts}, _from, session) do
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
-    clients = TextRows.track(session.clients, pid, opts[:rows] || [])
-    clients = put_in(clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
-    values = TextRows.values(clients[pid], Text.dirty(session.text))
-    {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(%{session | clients: clients})}
+    session = TextRows.track(session, pid, opts[:rows] || [])
+    session = put_in(session.clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
+    values = TextRows.values(session.clients[pid], Text.dirty(session.text))
+    {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
   end
 
   def handle_call({:text, pid, request}, _from, session) do
@@ -605,7 +606,11 @@ defmodule Brando.EditSession do
         data: Data.drop_client(session.data, {:detached, pid})
     }
 
-    {:noreply, session |> remove_client(pid) |> TextRows.prune() |> maybe_schedule_stop()}
+    {:noreply, session |> TextRows.interrupted(pid) |> remove_client(pid) |> TextRows.prune() |> maybe_schedule_stop()}
+  end
+
+  def handle_info({:expire_rows, token}, session) do
+    {:noreply, update_in(session.interrupted_rows, &Map.delete(&1, token))}
   end
 
   def handle_info({:rescue_timeout, field, group, token}, session) do
@@ -946,8 +951,8 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, {:rows, keys, removed}) do
     if is_map(session.clients[pid][:text_rows]) do
-      clients = TextRows.track(session.clients, pid, keys)
-      {:reply, :ok, TextRows.discard(%{session | clients: clients}, pid, removed)}
+      session = TextRows.track(session, pid, keys)
+      {:reply, :ok, TextRows.discard(session, pid, removed)}
     else
       {:reply, :error, session}
     end
@@ -971,10 +976,14 @@ defmodule Brando.EditSession do
         {:reply, {:verify, Text.verification(seen, latest, entry, mode)}, session}
 
       {:ok, clients, moves} ->
-        clients = if clients[pid], do: update_in(clients[pid], &Map.delete(&1, :text_written)), else: clients
+        clients = if mode == :outside, do: clients, else: release_rows(clients, pid)
         confirmed = Text.confirmed(seen, entry, mode)
         save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
     end
+  end
+
+  defp text_request(session, pid, :release_rows) do
+    {:reply, :ok, %{session | clients: release_rows(session.clients, pid)}}
   end
 
   defp text_request(session, pid, request) do
@@ -986,6 +995,11 @@ defmodule Brando.EditSession do
     end
   end
 
+  defp release_rows(clients, pid) when is_map_key(clients, pid),
+    do: update_in(clients[pid], &Map.delete(&1, :text_written))
+
+  defp release_rows(clients, _), do: clients
+
   defp save_text(session, entry, mode, removed, moves) do
     {names, text} = Text.saved(session.text, entry, mode, removed, moves)
 
@@ -995,13 +1009,13 @@ defmodule Brando.EditSession do
         other -> other
       end)
 
-    session = %{session | cursors: cursors, text_save: make_ref()}
+    session = %{session | cursors: cursors, text_save: make_ref(), interrupted_rows: %{}}
     if mode == :outside, do: tell_text(session, :saved)
     {:reply, :ok, replace_text(session, names, text)}
   end
 
-  # Keep only the key-to-ID map while the writer runs its callbacks.
-  # Invalidate any read already in flight without changing a binding yet.
+  # Register IDs before writing and again on return. Invalidate any
+  # read already in flight without changing a binding yet.
   defp write_text(session, pid, {:written, keys}) do
     session = put_in(session.clients[pid][:text_written], keys)
     {:reply, :ok, %{session | text_save: make_ref()}}

@@ -49,6 +49,30 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
         do: field
   end
 
+  # Use the same IDs Ecto would generate inside the write, but make
+  # them known before a committed row can be read by another editor.
+  def assign_ids(%Changeset{data: %schema{}, changes: changes} = source) do
+    for field <- lists(schema),
+        rows when is_list(rows) <- [changes[field]],
+        reduce: {source, %{}} do
+      {source, keys} ->
+        {rows, ids} = Enum.map_reduce(rows, %{}, &assign_id/2)
+        if ids == %{}, do: {source, keys}, else: {put_in(source.changes[field], rows), Map.put(keys, field, ids)}
+    end
+  end
+
+  defp assign_id(%Changeset{action: :insert, data: %schema{id: nil}} = row, ids) do
+    with "new-" <> _ = key <- SubformHelpers.row_key(row),
+         {:id, _, :binary_id} <- schema.__schema__(:autogenerate_id) do
+      id = Changeset.get_field(row, :id) || Brando.Repo.repo().__adapter__().autogenerate(:embed_id)
+      {Changeset.put_change(row, :id, id), Map.put(ids, key, "id-#{id}")}
+    else
+      _ -> {row, ids}
+    end
+  end
+
+  defp assign_id(row, ids), do: {row, ids}
+
   # Only this form's existing rows may keep their temporary keys. A key
   # supplied for an extra row might still name a peer's promoted row, or
   # turn up in a delayed save notice after everyone took the saved list.

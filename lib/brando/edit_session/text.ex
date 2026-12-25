@@ -216,7 +216,8 @@ defmodule Brando.EditSession.Text do
   def saved(nil, _, _, _, _), do: {[], nil}
 
   def saved(text, entry, mode, removed, moves) do
-    {text, mode} = promote(text, mode, moves)
+    text = promote(text, moves)
+    mode = promote_versions(mode, moves)
 
     {fields, reset} =
       Enum.reduce(text.fields, {text.fields, %{}}, fn
@@ -231,20 +232,24 @@ defmodule Brando.EditSession.Text do
     replace(%{text | fields: fields}, reset)
   end
 
-  defp promote(text, {:save, versions, _}, moves) when moves == %{}, do: {text, {:save, versions}}
+  defp promote(text, moves) when moves == %{}, do: text
 
-  defp promote(text, {:save, versions, _}, moves) do
+  defp promote(text, moves) do
     fields =
       Map.new(text.fields, fn
         {{:entry, key}, field} -> {{:entry, Rows.move(key, moves)}, field}
         other -> other
       end)
 
-    versions = Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)
-    {%{text | fields: fields}, {:save, versions}}
+    %{text | fields: fields}
   end
 
-  defp promote(text, mode, _), do: {text, mode}
+  defp promote_versions({:save, versions, _}, moves) when moves == %{}, do: {:save, versions}
+
+  defp promote_versions({:save, versions, _}, moves),
+    do: {:save, Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)}
+
+  defp promote_versions(mode, _), do: mode
 
   defp record_saved(acc, _, _, :unloaded, _), do: acc
   defp record_saved({fields, reset}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed)}

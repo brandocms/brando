@@ -320,6 +320,59 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
   end
 
+  test "a joiner seeing the new ID invalidates an older verification that missed its commit" do
+    ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "new-quote"}])
+    local = {:entry, {:quotes, "new-quote", :text}}
+    {:ok, %{name: name}} = EditSession.text(pid, {:bind, local, :plain, "Quote"})
+    :ok = EditSession.text(pid, {:written, %{quotes: %{"new-quote" => "id-current"}}})
+    mode = {:save, %{}, %{}}
+    before = %Brando.SyncTest.Article{quotes: []}
+    assert {:verify, token} = EditSession.text(pid, {:saved, before, mode, %{}, nil})
+    key = {:entry, {:quotes, "id-current", :text}}
+    {:ok, ^pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "id-current"}])
+    bind = {:bind, key, :plain, "Quote"}
+    assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
+    assert {:verify, next} = EditSession.text(pid, {:saved, before, mode, %{}, {:verified, token}})
+    stored = %{before | quotes: [%{id: "current", text: "Quote"}]}
+    assert :ok = EditSession.text(pid, {:saved, stored, mode, %{}, {:verified, next}})
+    assert {:ok, %{name: ^name}} = EditSession.text(pid, bind)
+  end
+
+  test "a joiner can save the committed quote after its writer exits before announcing" do
+    ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "new-quote"}])
+    local = {:entry, {:quotes, "new-quote", :text}}
+    {:ok, %{name: name}} = EditSession.text(pid, {:bind, local, :plain, "Quote"})
+
+    # The test environment normally expires grace immediately. Exercise
+    # the join before expiry, then deliver the timeout before the save.
+    :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+
+    writer =
+      Task.async(fn ->
+        {:ok, ^pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "new-quote"}])
+        :ok = EditSession.text(pid, {:written, %{quotes: %{"new-quote" => "id-current"}}})
+      end)
+
+    Task.await(writer)
+    Brando.EditSessionEditors.await(fn -> not Map.has_key?(:sys.get_state(pid).clients, writer.pid) end)
+    key = {:entry, {:quotes, "id-current", :text}}
+    {:ok, ^pid, _, _} = EditSession.join_text(ref, rows: [{:quotes, "id-current"}])
+    assert {:ok, %{name: ^name} = field} = EditSession.text(pid, {:bind, key, :plain, "Quote"})
+    [token] = Map.keys(:sys.get_state(pid).interrupted_rows)
+    send(pid, {:expire_rows, token})
+    assert :sys.replace_state(pid, &%{&1 | grace_ms: 0}).interrupted_rows == %{}
+    update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "New ")
+    assert :ok = EditSession.text(pid, {:update, key, name, update, nil})
+    {values, versions, seen} = EditSession.text(pid, :collect)
+    assert values == %{{:quotes, "id-current", :text} => "New Quote"}
+    entry = %{quotes: [%{id: "current", text: "New Quote"}]}
+    assert :ok = EditSession.text(pid, {:saved, entry, {:save, versions, %{}}, %{}, seen})
+    assert :sys.get_state(pid).interrupted_rows == %{}
+    assert {:ok, %{name: ^name, value: "New Quote"}} = EditSession.text(pid, {:bind, key, :plain, "Quote"})
+  end
+
   test "a removed row drops its binding even if an edit arrived after collection" do
     key = {:entry, {:items, "id-1", :label}}
     {:ok, field, text} = Text.bind(Text.new(), key, :plain, "Before")

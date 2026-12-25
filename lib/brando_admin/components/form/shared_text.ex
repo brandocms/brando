@@ -123,6 +123,25 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  # The writer owns at most one set of IDs. These are candidates only:
+  # another save must actually see an ID before it can promote the row.
+  # Keep them through the callbacks and release them on every exit.
+  def with_row_ids(socket, changeset, save, store) do
+    with %{pid: pid} <- membership(socket),
+         true <- changeset.valid?,
+         {prepared, keys} when map_size(keys) > 0 <- Rows.assign_ids(changeset) do
+      EditSession.text(pid, {:written, keys})
+
+      try do
+        store.(prepared, Map.put(save, :written_rows, keys))
+      after
+        EditSession.text(pid, :release_rows)
+      end
+    else
+      _ -> store.(changeset, save)
+    end
+  end
+
   def active?(socket), do: not is_nil(membership(socket))
 
   def event(socket, %{"path" => path} = params) when is_list(path) do
@@ -365,14 +384,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The browser may have submitted the form before the merged value reached
   # its DOM (or while the other editor's validate is still debounced).
-  def overlay(params, socket) when is_map(params) do
+  def overlay(params, socket, stale \\ [])
+
+  def overlay(params, socket, stale) when is_map(params) do
     with %{pid: pid} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions, seen} <- EditSession.text(pid, :collect) do
       {rows, fields} = permitted(socket, member, values)
       params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
-      # A save through a restricted form cannot settle edits to fields
-      # it did not collect, even when their revision has not changed.
+      # A stale relation is kept from the previous form after casting.
+      # Its old value cannot acknowledge a shared revision, any more
+      # than a restricted form can acknowledge an input it never saw.
+      rows = Enum.reject(rows, fn {{field, _, _}, _} -> field in stale end)
       keys = Enum.map(rows ++ fields, &elem(&1, 0))
       snapshot = %{versions: Map.take(versions, keys), seen: seen}
       {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), snapshot}
@@ -381,7 +404,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  def overlay(params, _), do: {params, [], %{}}
+  def overlay(params, _, _), do: {params, [], %{}}
 
   defp parent({field, _, _}), do: field
   defp parent({field, _}), do: field

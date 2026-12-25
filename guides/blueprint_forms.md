@@ -140,9 +140,15 @@ Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
 other editors save it. When several editors save the same new row, its
 text and undo history follow the row that survives, even if the save
-notices arrive out of order. Pending edits in other lists stay with
-their own rows. You see text changes immediately. The list shows its
-new order when you leave the field.
+notices arrive out of order. An editor who opens the entry during a
+save joins the same text, even if other tabs still show the new row
+without its saved ID. A change to another field from outside the form
+also keeps pending text on the surviving row.
+
+You see text changes immediately. The list shows its new order when
+you leave the field. If you submit just as the list is redrawn, the
+form skips the old list. Shared edits it skipped stay pending for
+the next save. Other lists can still be saved.
 
 Saving a list after removing a row discards that row’s shared text.
 A save by someone who hasn’t seen the new row leaves its text alone.

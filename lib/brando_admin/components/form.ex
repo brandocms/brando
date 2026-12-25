@@ -2812,7 +2812,7 @@ defmodule BrandoAdmin.Components.Form do
     owned = owned_assets(socket)
     current = socket.assigns.form.source
 
-    {params, shared, snapshot} = SharedText.overlay(params, socket)
+    {params, shared, snapshot} = SharedText.overlay(params, socket, stale)
 
     params =
       params
@@ -4738,11 +4738,10 @@ defmodule BrandoAdmin.Components.Form do
   # the new one, the rows it sends are the ones it showed before, and the
   # form keeps its own (`stale_relations/2`).
 
-  # The new IDs are known as soon as the write returns. Another form
-  # can read them back while this one's after-save callbacks still run.
-  # Publish the save itself only after the callbacks finish.
+  # Confirm the returned IDs and invalidate reads that started before
+  # this write committed. Publish the save only after the callbacks.
   defp record_written_rows(entry, %{mutation_type: :update} = save) do
-    keys = RelationRows.written(save.changeset, entry)
+    keys = Map.get_lazy(save, :written_rows, fn -> RelationRows.written(save.changeset, entry) end)
 
     if keys != %{} and Brando.config(:collaborative_text) == true do
       if pid = EditSession.whereis(EditSession.ref_for(entry)), do: EditSession.text(pid, {:written, keys})
@@ -7127,9 +7126,11 @@ defmodule BrandoAdmin.Components.Form do
 
     # A background render that stored while this one rendered gets another
     # after the save
-    fence
-    |> Blocks.store_fenced(rendered_changeset, &save_entry(socket, context, mutation_type, singular, &1))
-    |> stored_with_blocks(socket, save)
+    SharedText.with_row_ids(socket, rendered_changeset, save, fn prepared, save ->
+      fence
+      |> Blocks.store_fenced(prepared, &save_entry(socket, context, mutation_type, singular, &1))
+      |> stored_with_blocks(socket, save)
+    end)
   end
 
   def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
@@ -7208,50 +7209,11 @@ defmodule BrandoAdmin.Components.Form do
     changeset = guard_review(socket.assigns[:review_guard], changeset, current_user, :save)
     socket = assign(socket, :review_guard, nil)
 
-    case save_entry(socket, context, mutation_type, singular, changeset) do
-      {:ok, entry} ->
-        saved_entry(socket, entry, save)
-
-      {:error, %Changeset{} = changeset} ->
-        log_rejected_save(changeset)
-
-        # A rejected save leaves the editor on the form by definition, so this
-        # path always renders the button and must clear `processing`: errors
-        # under a spinner that never stops (say a `one_of` listing_image/
-        # listing_video constraint) read as "saving is broken" rather than
-        # "fix these fields".
-        #
-        # The next save collects the transformer rows again, as a failed
-        # save with blocks does: the editor may have corrected a row this
-        # save refused.
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:minor_save?, false)
-         |> reset_transformer_changesets()
-         |> put_form(to_form(changeset, []))
-         |> push_errors(changeset, form_blueprint, schema)}
-
-      # A synchronized translation that changed what its source controls. The
-      # block-editor clause above refuses it the same way; without this an
-      # entry without blocks crashed the form instead.
-      {:error, {:source_controlled, paths}} ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> reset_transformer_changesets()
-         |> source_controlled_error(paths)}
-
-      # The context refused the account: a role or grant that may not write
-      # this entry, or Postgres cancelled the save. The form stays open with
-      # what was typed.
-      {:error, reason} when reason in [:forbidden, :try_again] ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> reset_transformer_changesets()
-         |> refused_save_error(reason)}
-    end
+    SharedText.with_row_ids(socket, changeset, save, fn prepared, save ->
+      socket
+      |> save_entry(context, mutation_type, singular, prepared)
+      |> stored_without_blocks(socket, save)
+    end)
   end
 
   def handle_event(
@@ -8559,6 +8521,55 @@ defmodule BrandoAdmin.Components.Form do
      |> reset_transformer_changesets()
      |> put_form(to_form(changeset, []))
      |> push_errors(changeset, save.form_blueprint, save.schema)}
+  end
+
+  defp stored_without_blocks(result, socket, save) do
+    %{schema: schema, form_blueprint: form_blueprint} = save
+
+    case result do
+      {:ok, entry} ->
+        saved_entry(socket, entry, save)
+
+      {:error, %Changeset{} = changeset} ->
+        log_rejected_save(changeset)
+
+        # A rejected save leaves the editor on the form by definition, so this
+        # path always renders the button and must clear `processing`: errors
+        # under a spinner that never stops (say a `one_of` listing_image/
+        # listing_video constraint) read as "saving is broken" rather than
+        # "fix these fields".
+        #
+        # The next save collects the transformer rows again, as a failed
+        # save with blocks does: the editor may have corrected a row this
+        # save refused.
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> assign(:minor_save?, false)
+         |> reset_transformer_changesets()
+         |> put_form(to_form(changeset, []))
+         |> push_errors(changeset, form_blueprint, schema)}
+
+      # A synchronized translation that changed what its source controls. The
+      # block-editor clause above refuses it the same way; without this an
+      # entry without blocks crashed the form instead.
+      {:error, {:source_controlled, paths}} ->
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> reset_transformer_changesets()
+         |> source_controlled_error(paths)}
+
+      # The context refused the account: a role or grant that may not write
+      # this entry, or Postgres cancelled the save. The form stays open with
+      # what was typed.
+      {:error, reason} when reason in [:forbidden, :try_again] ->
+        {:noreply,
+         socket
+         |> assign(:processing, false)
+         |> reset_transformer_changesets()
+         |> refused_save_error(reason)}
+    end
   end
 
   defp saved_entry(socket, entry, save) do
