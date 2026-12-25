@@ -708,7 +708,10 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(page).title == "Still New First"
   end
 
-  def pause_render(_, _, _, {test, view, ref}) when view == self() do
+  def pause_render(_, _, _, {test, view, ref}) when view == self(), do: pause_writer(test, ref)
+  def pause_render(_, _, _, _), do: :ok
+
+  defp pause_writer(test, ref) do
     :telemetry.detach(ref)
     send(test, {:collected, ref})
 
@@ -718,8 +721,6 @@ defmodule BrandoAdmin.SharedTextTest do
       5_000 -> flunk("the first writer never committed")
     end
   end
-
-  def pause_render(_, _, _, _), do: :ok
 
   test "a late callback on a form without blocks keeps pending rich text and its marks", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p><strong>One</strong></p>"})
@@ -942,6 +943,157 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{name: ^name, value: "<p>First more</p>"} = text(view, %{bind: true}, path)
   end
 
+  defp write_first(a, b, path) do
+    %{name: name} = field = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(b, replace(field, "First"), path)
+    await(fn -> get_in(article_params(a), path) == "First" end)
+    task = pause_after_save(a)
+    assert_receive {:written, written}, 5_000
+    {name, written, task}
+  end
+
+  test "a title transfer preserves an undo after collection on an existing quote", c do
+    {article, _, a, b} = article_forms(c)
+    [quote, sibling] = article.quotes
+    path = ~w(article quotes 0 text)
+    title = ~w(article title)
+    pristine = text(b, %{bind: true}, title)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    key = {:quotes, "id-#{quote.id}", :text}
+    {name, %{quotes: [%{text: "First"}, _]}, task} = write_first(a, b, path)
+
+    before_announcement(a, task, fn ->
+      assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Start"), path)
+      result = article |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+      assert result.quotes == article.quotes
+      assert [%{text: "First"}, _] = Repo.reload!(article).quotes
+      await(fn -> get_in(article_params(b), title) == "Outside" end)
+      assert %{value: "Outside"} = fresh = text(b, %{bind: true}, title)
+      refute fresh.name == pristine.name
+      assert %{name: ^name, value: "Start"} = text(b, %{bind: true}, path)
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text)[key] == "Start"
+    end)
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Start"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "Start"
+    end
+
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text)[key] == "Start"
+    save(b, "article", article_params(b))
+    assert %{title: "Outside", quotes: [^quote, ^sibling]} = Repo.reload!(article)
+    assert %{name: ^name, value: "Start"} = text(a, %{bind: true}, path)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), key)
+  end
+
+  test "an outside write preserves a title undo while the form save is still in flight", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    {name, %{title: "First"} = written, task} = write_first(a, b, path)
+
+    before_announcement(a, task, fn ->
+      assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Rows"), path)
+      written |> Ecto.Changeset.change(slug: "outside") |> Brando.Content.Transfer.update_entry!()
+      assert %{name: ^name, value: "Rows"} = text(b, %{bind: true}, path)
+    end)
+
+    assert %{name: ^name, value: "Rows"} = text(a, %{bind: true}, path)
+    save(b, "article", article_params(b))
+    assert %{title: "Rows", slug: "outside"} = Repo.reload!(article)
+
+    # Once saved, this same binding is pristine despite its nonzero revision.
+    article |> Repo.reload!() |> Ecto.Changeset.change(title: "Replacement") |> Brando.Content.Transfer.update_entry!()
+    assert %{value: "Replacement"} = text(b, %{bind: true}, path)
+  end
+
+  test "an earlier callback cannot block an outside replacement of a title already saved by a peer", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    {_, %{title: "First"}, task} = write_first(a, b, path)
+
+    before_announcement(a, task, fn ->
+      assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Second"), path)
+      save(b, "article", article_params(b))
+      assert %{title: "Second"} = saved = Repo.reload!(article)
+      saved |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+      assert %{value: "Outside"} = text(b, %{bind: true}, path)
+    end)
+
+    assert %{value: "Outside"} = text(a, %{bind: true}, path)
+    save(b, "article", article_params(b))
+    assert Repo.reload!(article).title == "Outside"
+  end
+
+  @tag :capture_log
+  test "a callback failure keeps a later undo on an existing row during grace", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article quotes 0 text)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+    {name, %{quotes: [%{text: "First"}, _]}, task} = write_first(a, b, path)
+    assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Start"), path)
+    fail_callback(a, task)
+    await(fn -> not Map.has_key?(:sys.get_state(pid).clients, a.pid) end)
+    :sys.replace_state(pid, &%{&1 | grace_ms: 0})
+    article |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+    assert %{name: ^name, value: "Start"} = text(b, %{bind: true}, path)
+    assert :sys.get_state(pid).interrupted_rows == %{}
+    save(b, "article", article_params(b))
+    assert %{title: "Outside", quotes: [%{text: "Start"}, _]} = Repo.reload!(article)
+  end
+
+  test "outside verification keeps a loaded association alongside the refreshed article fields", c do
+    {article, item, a, _} = article_forms(c)
+    path = ~w(article items 0 label)
+    assert %{value: "Item"} = text(a, %{bind: true}, path)
+    item |> Ecto.Changeset.change(label: "Changed") |> Repo.update!()
+
+    article
+    |> Repo.preload(:items, force: true)
+    |> Ecto.Changeset.change(title: "Outside")
+    |> Brando.Content.Transfer.update_entry!()
+
+    assert %{value: "Changed"} = text(a, %{bind: true}, path)
+    assert get_in(article_params(a), path) == "Changed"
+  end
+
+  test "an outside verification retried after another transfer keeps the newer title", c do
+    {article, _, a, b} = article_forms(c)
+    title = ~w(article title)
+    assert %{value: "Rows"} = text(a, %{bind: true}, title)
+    test = self()
+    ref = make_ref()
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    first =
+      Task.async(fn ->
+        written = article |> Ecto.Changeset.change(title: "First") |> Repo.update!()
+        config = {test, self(), ref, Brando.SyncTest.Article.__schema__(:source)}
+        :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.pause_verification/4, config)
+        EditSession.sync_saved(written)
+      end)
+
+    assert_receive {:collected, ^ref}, 5_000
+    article |> Ecto.Changeset.change(title: "Second") |> Brando.Content.Transfer.update_entry!()
+    assert %{name: name, value: "Second"} = text(b, %{bind: true}, title)
+    send(first.pid, {:write, ref})
+    Task.await(first)
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Second"} = text(view, %{bind: true}, title)
+      assert get_in(article_params(view), title) == "Second"
+    end
+
+    save(a, "article", article_params(a))
+    assert Repo.reload!(article).title == "Second"
+  end
+
+  def pause_verification(_, _, %{source: source, query: "SELECT " <> _}, {test, writer, ref, source})
+      when writer == self(),
+      do: pause_writer(test, ref)
+
+  def pause_verification(_, _, _, _), do: :ok
+
   test "outside saves preserve an undo accepted after the new quote was collected", c do
     {article, a, b, form, key, path} = focused_quote(c)
     %{name: name} = bound = text(b, %{bind: true}, path)
@@ -1002,6 +1154,33 @@ defmodule BrandoAdmin.SharedTextTest do
 
   @tag :capture_log
   test "a raised after_save leaves the committed replacement bound for a joining editor", c do
+    c |> interrupted_write() |> save_interrupted_quote()
+  end
+
+  @tag :capture_log
+  test "a sibling broadcast after expiry keeps the committed ID through an outside transfer", c do
+    {article, a, peer, path, name, z, pid} = joined = interrupted_write(c)
+    a |> element(".add-entry-button") |> render_click()
+    key = get_in(article_params(a), ~w(article quotes 1 _key))
+    assert "new-" <> _ = key
+    await(fn -> get_in(article_params(peer), ~w(article quotes 1 _key)) == key end)
+    assert get_in(article_params(peer), ~w(article quotes 0 id)) == z
+    article |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
+
+    for view <- [a, peer] do
+      await(fn -> get_in(article_params(view), ~w(article title)) == "Outside" end)
+      assert get_in(article_params(view), ~w(article quotes 0 id)) == z
+      assert %{name: ^name, value: "<p>First late more</p>"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "<p>First late more</p>"
+    end
+
+    assert get_in(article_params(a), ~w(article quotes 1 _key)) == key
+    assert Map.keys(:sys.get_state(pid).text.fields) == [{:entry, {:quotes, "id-#{z}", :text}}]
+    save_interrupted_quote(joined)
+    assert Repo.reload!(article).title == "Outside"
+  end
+
+  defp interrupted_write(c) do
     {article, a, b, path, name, z, task} = writing_quote(c, true)
     pid = EditSession.whereis(EditSession.ref_for(article))
     :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
@@ -1029,9 +1208,18 @@ defmodule BrandoAdmin.SharedTextTest do
     assert :sys.replace_state(pid, &%{&1 | grace_ms: 0}).interrupted_rows == %{}
     assert %{ok: true} = text(peer, append_rich(next, " more"), path)
     await(fn -> get_in(article_params(a), path) == "<p>First late more</p>" end)
+
+    {article, a, peer, path, name, z, pid}
+  end
+
+  defp save_interrupted_quote({article, a, peer, path, name, z, pid}) do
     save(peer, "article", article_params(peer))
     assert [%{id: ^z, text: "<p>First late more</p>"}] = Repo.reload!(article).quotes
-    assert %{name: ^name, value: "<p>First late more</p>"} = text(a, %{bind: true}, path)
+
+    for view <- [a, peer] do
+      assert %{name: ^name, value: "<p>First late more</p>"} = text(view, %{bind: true}, path)
+    end
+
     assert Map.keys(:sys.get_state(pid).text.fields) == [{:entry, {:quotes, "id-#{z}", :text}}]
   end
 

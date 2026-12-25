@@ -411,7 +411,7 @@ defmodule BrandoAdmin.Components.Form do
   # Field changes another editor shipped: the fields they changed. A change
   # to the field we are in waits until we leave it (see "Entry field sync").
   def update(%{event: "apply_remote_field_changes", changes: changes} = message, socket) do
-    changes = if message[:clocks], do: SharedText.joined_rows(socket, changes), else: changes
+    changes = SharedText.joined_rows(socket, changes)
     {:ok, socket |> receive_field_changes(changes) |> merge_clocks(message[:clocks])}
   end
 

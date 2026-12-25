@@ -142,8 +142,13 @@ other editors save it. When several editors save the same new row, its
 text and undo history follow the row that survives, even if the save
 notices arrive out of order. An editor who opens the entry during a
 save joins the same text, even if other tabs still show the new row
-without its saved ID. A change to another field from outside the form
-also keeps pending text on the surviving row.
+without its saved ID. If another editor adds a sibling row, you keep
+editing the row you opened.
+
+An outside save updates fields with no pending edits. An undo you make
+after a form collected your text stays pending for the next save, even
+when it returns the field to its original text and an outside save
+arrives in the meantime.
 
 You see text changes immediately. The list shows its new order when
 you leave the field. If you submit just as the list is redrawn, the
@@ -202,8 +207,6 @@ needed. The ordinary editor opens no text document or extra connection.
   If another editor has already saved a new row and your form is still
   showing the temporary row, the field starts with the saved text.
   If a save fails validation, a new row stays in the form for correction.
-  Edits and undos accepted after a save collected the row remain pending
-  for the next save, even if another change reaches the entry first.
   If the writer disconnects after storing the row but before announcing
   the save, an editor opening it during the session’s grace period can
   continue in the same shared field.

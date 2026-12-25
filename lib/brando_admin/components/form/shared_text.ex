@@ -130,10 +130,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def with_row_ids(socket, changeset, save, store) do
     with %{pid: pid} <- membership(socket),
          true <- changeset.valid?,
-         {prepared, keys} when map_size(keys) > 0 <- Rows.assign_ids(changeset) do
+         {prepared, keys} <- Rows.assign_ids(changeset),
+         true <- keys != %{} or get_in(save, [:text_snapshot, :versions]) not in [nil, %{}] do
       record_written(pid, keys, save)
-
-      result = store.(prepared, Map.put(save, :written_rows, keys))
+      save = if keys == %{}, do: save, else: Map.put(save, :written_rows, keys)
+      result = store.(prepared, save)
       EditSession.text(pid, :release_rows)
       result
     else
@@ -141,16 +142,19 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # Only these rows can move before the writer announces its save.
+  # Only new rows can move, but an outside write can observe any
+  # collected field before the writer announces the save.
   def record_written(pid, keys, save) do
+    collected = get_in(save, [:text_snapshot, :versions]) || %{}
+
     versions =
-      for {{field, key, leaf}, version} <- get_in(save, [:text_snapshot, :versions]) || %{},
+      for {{field, key, leaf}, version} <- collected,
           id = get_in(keys, [field, key]),
           reduce: %{} do
         rows -> Map.update(rows, {field, id}, %{leaf => version}, &Map.put(&1, leaf, version))
       end
 
-    EditSession.text(pid, {:written, keys, versions})
+    EditSession.text(pid, {:written, keys, versions, Map.new(Map.values(collected))})
   end
 
   def active?(socket), do: not is_nil(membership(socket))
@@ -219,6 +223,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def removals(socket) do
     Map.new(socket.assigns[:row_edits] || %{}, fn {field, edits} -> {field, edits.removed} end)
   end
+
+  def joined_rows(%{assigns: %{text_session: nil}}, changes), do: changes
 
   def joined_rows(socket, changes) do
     with %{pid: pid} <- membership(socket),

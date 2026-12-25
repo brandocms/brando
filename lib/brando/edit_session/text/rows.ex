@@ -33,7 +33,7 @@ defmodule Brando.EditSession.Text.Rows do
   # returns from the context. Its form already has the saved seed. Only
   # the document address needs translating, in both directions.
   defp candidates(session, written \\ %{}) do
-    interrupted = Enum.reduce(session.interrupted_rows, %{}, fn {_, rows}, acc -> Map.merge(acc, rows) end)
+    interrupted = Enum.reduce(session.interrupted_rows, %{}, fn {_, write}, acc -> Map.merge(acc, write.rows) end)
     writes = [%{keys: written, versions: %{}} | for({_, %{text_written: write}} <- session.clients, do: write)]
     Enum.reduce(writes, interrupted, &pending_ids(session.clients, &1, &2))
   end
@@ -57,8 +57,14 @@ defmodule Brando.EditSession.Text.Rows do
       write ->
         token = make_ref()
         Process.send_after(self(), {:expire_rows, token}, session.grace_ms)
-        put_in(session.interrupted_rows[token], pending_ids(session.clients, write, %{}))
+        rows = pending_ids(session.clients, write, %{})
+        put_in(session.interrupted_rows[token], %{rows: rows, collected: write.collected})
     end
+  end
+
+  def collected(session) do
+    active = for {_, %{text_written: write}} <- session.clients, do: write.collected
+    active ++ for {_, write} <- session.interrupted_rows, do: write.collected
   end
 
   defp known(clients, key) do
@@ -211,8 +217,8 @@ defmodule Brando.EditSession.Text.Rows do
   defp current(_, :removed), do: :removed
   defp current(key, _), do: key
 
-  # An editor joining on a committed ID can receive the old row in
-  # another editor's reply to its join, before any save notice.
+  # Until a save confirms the committed ID, another editor can send
+  # its predecessor in a join reply or any later list change.
   def joined_ids(client) do
     for {{field, id}, {:pending, previous, _}} <- client[:text_rows] || %{}, reduce: %{} do
       ids -> Map.update(ids, field, %{previous => id}, &Map.put(&1, previous, id))

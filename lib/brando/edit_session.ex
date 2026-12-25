@@ -375,9 +375,9 @@ defmodule Brando.EditSession do
       :ok
   end
 
-  # A title-only update can return the embedded lists of the struct
-  # it started from. Verify in the writer's scope, outside the session,
-  # before treating a missing row as a removal.
+  # The writer's struct can have stale embeds or, after a concurrent
+  # commit, stale scalars. Refresh what the scoped query actually loads,
+  # keeping preloaded associations and virtual fields from the writer.
   defp sync_outside_text(pid, entry) do
     case text(pid, {:saved, entry, :outside}) do
       {:verify, request} -> verify_outside_text(pid, entry, request)
@@ -388,7 +388,7 @@ defmodule Brando.EditSession do
   defp verify_outside_text(pid, %schema{id: id} = entry, request) do
     with %^schema{} = stored <- schema |> Boundary.query(schema) |> Brando.Repo.get(id),
          true <- ref_for(stored) == ref_for(entry),
-         current = Map.merge(entry, Map.take(stored, schema.__schema__(:embeds))),
+         current = Map.merge(entry, Map.take(stored, schema.__schema__(:query_fields))),
          {:verify, retry} <- text(pid, {:saved, current, :outside, %{}, {:verified, request}}) do
       verify_outside_text(pid, entry, retry)
     end
@@ -1025,7 +1025,8 @@ defmodule Brando.EditSession do
   defp release_rows(clients, _), do: clients
 
   defp save_text(session, entry, mode, removed, moves) do
-    {names, text} = Text.saved(session.text, entry, mode, removed, moves)
+    reconciliation = if mode == :outside, do: {:outside, TextRows.collected(session)}, else: mode
+    {names, text} = Text.saved(session.text, entry, reconciliation, removed, moves)
 
     cursors =
       Map.new(session.cursors, fn
@@ -1038,13 +1039,13 @@ defmodule Brando.EditSession do
     {:reply, :ok, replace_text(session, names, text)}
   end
 
-  # Register IDs before writing and again on return. Invalidate any
-  # read already in flight without changing a binding yet.
-  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}})
+  # Keep the collected revisions during the write. Only new IDs
+  # invalidate a read before the save itself is announced.
+  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}, %{}})
 
-  defp write_text(session, pid, {:written, keys, versions}) do
-    session = put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions})
-    {:reply, :ok, %{session | text_save: make_ref()}}
+  defp write_text(session, pid, {:written, keys, versions, collected}) do
+    session = put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected})
+    {:reply, :ok, if(keys == %{}, do: session, else: %{session | text_save: make_ref()})}
   end
 
   defp write_text(session, pid, {:replace, replacements}) do

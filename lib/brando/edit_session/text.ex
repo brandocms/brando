@@ -251,9 +251,11 @@ defmodule Brando.EditSession.Text do
   defp promote_versions({:save, versions, _}, moves),
     do: {:save, Map.new(versions, fn {key, version} -> {Rows.move(key, moves), version} end)}
 
-  defp promote_versions(:outside, moves) do
+  defp promote_versions(:outside, moves), do: promote_versions({:outside, []}, moves)
+
+  defp promote_versions({:outside, writes}, moves) do
     rows = Map.new(moves, fn {{field, _}, move} -> {{field, move.id}, move.versions} end)
-    {:outside, rows}
+    {:outside, rows, writes}
   end
 
   defp promote_versions(mode, _), do: mode
@@ -263,17 +265,24 @@ defmodule Brando.EditSession.Text do
 
   defp record_saved({fields, reset}, id, field, value, replace?) do
     reset = if replace? and value != field.value, do: Map.put(reset, id, value), else: reset
+    field = if replace?, do: Map.put(field, :saved_rev, field.rev), else: field
     {Map.put(fields, id, %{field | initial: value}), reset}
   end
 
   defp replace_saved?(:working_copy, _, _), do: true
 
-  # An outside writer can be first to see this insert. An undo after
-  # collection can equal the old baseline without being pristine.
-  defp replace_saved?({:outside, rows}, {field, id, leaf}, binding) when is_map_key(rows, {field, id}),
+  # An outside writer can be first to see this insert.
+  defp replace_saved?({:outside, rows, _}, {field, id, leaf}, binding) when is_map_key(rows, {field, id}),
     do: replace_saved?({:save, rows[{field, id}]}, leaf, binding)
 
-  defp replace_saved?({:outside, _}, _, field), do: field.initial == field.value
+  # An undo after collection can equal the old baseline without being
+  # pristine. A peer can also have saved that revision already while
+  # the earlier writer is still running its callbacks.
+  defp replace_saved?({:outside, _, writes}, _, field) do
+    field.initial == field.value and
+      (field[:saved_rev] == field.rev or Enum.all?(writes, &(Map.get(&1, field.name, field.rev) == field.rev)))
+  end
+
   defp replace_saved?({:save, _}, _, %{rev: 0}), do: true
   defp replace_saved?({:save, versions}, key, field), do: versions[key] == {field.name, field.rev}
 
