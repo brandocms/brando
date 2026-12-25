@@ -129,6 +129,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # the session's monitor handle the uncertain commit.
   def with_row_ids(socket, changeset, save, store) do
     with %{pid: pid} <- membership(socket),
+         nil <- get_in(save, [:text_snapshot, :unavailable?]),
          {prepared, keys} <- if(changeset.valid?, do: Rows.assign_ids(changeset), else: {changeset, %{}}),
          true <- keys != %{} or get_in(save, [:text_snapshot, :versions]) not in [nil, %{}] do
       save =
@@ -159,7 +160,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         rows -> Map.update(rows, {field, id}, %{leaf => version}, &Map.put(&1, leaf, version))
       end
 
-    EditSession.text(pid, {:written, keys, versions, Map.new(Map.values(collected))})
+    EditSession.text(pid, {:written, keys, versions})
   end
 
   def active?(socket), do: not is_nil(membership(socket))
@@ -385,7 +386,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp changes(_socket, _member, values) when values == %{}, do: []
 
   defp changes(socket, member, values) do
-    {rows, fields} = permitted(socket, member, values)
+    allowed = permitted(socket, member, values, [])
+    {rows, fields} = Enum.split_with(allowed, fn {key, _} -> match?({_, _, _}, key) end)
     source = socket.assigns.form.source
 
     values =
@@ -402,16 +404,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     scalar ++ Rows.changes(source, rows)
   end
 
-  defp permitted(socket, member, values) do
+  defp permitted(_, _, values, _) when values == %{}, do: []
+
+  defp permitted(socket, member, values, stale) do
     inputs = inputs(member)
-    {rows, fields} = Enum.split_with(values, fn {key, _} -> match?({_, _, _}, key) end)
 
-    rows =
-      for {key, value} <- rows,
-          Rows.permitted(socket.assigns.form.source, member, key),
-          do: {key, value}
-
-    {rows, Enum.filter(fields, fn {key, _} -> Map.has_key?(inputs, path(key)) end)}
+    Enum.filter(values, fn
+      # A stale list stays as it was on this form. Its old value cannot
+      # acknowledge a shared revision.
+      {{field, _, _} = key, _} -> field not in stale and Rows.permitted(socket.assigns.form.source, member, key)
+      {key, _} -> Map.has_key?(inputs, path(key))
+    end)
   end
 
   # The browser may have submitted the form before the merged value reached
@@ -419,31 +422,35 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def overlay(params, socket, stale \\ [], purpose \\ :collect)
 
   def overlay(params, socket, stale, purpose) when is_map(params) do
-    with %{pid: pid} = member <- membership(socket),
+    with %{} = member <- membership(socket),
          {:ok, _} <- readable(member),
-         {values, versions, seen} <- EditSession.text(pid, purpose) do
-      {rows, fields} = permitted(socket, member, values)
-      params = Enum.reduce(fields, params, &overlay_field(&1, &2, socket.assigns.form.source))
-      # A stale relation is kept from the previous form after casting.
-      # Its old value cannot acknowledge a shared revision, any more
-      # than a restricted form can acknowledge an input it never saw.
-      rows = Enum.reject(rows, fn {{field, _, _}, _} -> field in stale end)
-      keys = Enum.map(rows ++ fields, &elem(&1, 0))
-      snapshot = %{versions: Map.take(versions, keys), seen: seen}
-
-      if purpose == :collect_for_save and snapshot.versions != versions, do: restrict_collection(pid, snapshot)
-
-      {Enum.reduce(rows, params, &Rows.overlay/2), Enum.map(keys, &parent/1), snapshot}
+         {values, versions, seen} <- collect(socket, member, stale, purpose) do
+      params = Enum.reduce(values, params, &overlay_field(&1, &2, socket.assigns.form.source))
+      {params, Enum.map(Map.keys(versions), &parent/1), %{versions: versions, seen: seen}}
     else
+      :unavailable -> {params, [], %{unavailable?: true}}
       _ -> {params, [], %{}}
     end
   end
 
   def overlay(params, _, _, _), do: {params, [], %{}}
 
-  # Only guard revisions this form can actually submit.
-  defp restrict_collection(pid, %{versions: versions}) when versions == %{}, do: EditSession.text(pid, :release_rows)
-  defp restrict_collection(pid, snapshot), do: record_written(pid, %{}, %{text_snapshot: snapshot})
+  # A save asks for permission before collecting text. Validation
+  # only reads the values and can filter the reply locally.
+  defp collect(socket, member, stale, request) do
+    case EditSession.text(member.pid, request) do
+      {:check, versions} ->
+        keys = for {key, _} <- permitted(socket, member, versions, stale), do: key
+        collect(socket, member, stale, {:collect_for_save, versions, keys})
+
+      {values, versions, seen} when request == :collect ->
+        allowed = permitted(socket, member, values, stale)
+        {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen}
+
+      result ->
+        result
+    end
+  end
 
   defp parent({field, _, _}), do: field
   defp parent({field, _}), do: field
@@ -468,6 +475,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     do: BrandoAdmin.Components.Form.Input.SubformHelpers.current_entries(source, field) == rows
 
   defp unchanged?(source, %{field: field, value: value}), do: Changeset.get_field(source, field) == value
+
+  defp overlay_field({{_, _, _}, _} = row, params, _), do: Rows.overlay(row, params)
 
   defp overlay_field({{field, language}, value}, params, source) do
     key = to_string(field)

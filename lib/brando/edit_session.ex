@@ -181,7 +181,17 @@ defmodule Brando.EditSession do
   def text(pid, request) do
     GenServer.call(pid, {:text, self(), request})
   catch
-    :exit, _ -> :error
+    :exit, _ when request == :collect_for_save ->
+      :unavailable
+
+    :exit, _ when elem(request, 0) == :collect_for_save ->
+      # A timed-out call is still queued. Release it in mailbox order,
+      # before this editor can register another save or leave.
+      GenServer.cast(pid, {:release_rows, self()})
+      :unavailable
+
+    :exit, _ ->
+      :error
   end
 
   defp ensure_started(%{key: key, topic: topic}) do
@@ -584,6 +594,8 @@ defmodule Brando.EditSession do
       _ -> {:noreply, session}
     end
   end
+
+  def handle_cast({:release_rows, pid}, session), do: {:noreply, %{session | clients: release_rows(session.clients, pid)}}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 
@@ -1041,27 +1053,38 @@ defmodule Brando.EditSession do
     {:reply, :ok, replace_text(session, names, text)}
   end
 
-  # Guard the snapshot in the same call that reads it. Casting and
-  # inline rendering may both run before the form has row IDs to report.
-  defp write_text(session, pid, :collect_for_save) do
-    {_, versions, _} = snapshot = text_snapshot(session, pid)
+  defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
 
-    if versions == %{} do
-      {:reply, snapshot, session}
+  # Check access in the form, then take the current values and guard
+  # them together. Only a new key needs another access check.
+  defp write_text(session, pid, {:collect_for_save, checked, allowed}) do
+    client = session.clients[pid]
+    versions = TextRows.values(client, Text.versions(session.text))
+
+    if Enum.all?(versions, fn {key, _} -> is_map_key(checked, key) end) do
+      values = Map.take(TextRows.values(client, Text.values(session.text)), allowed)
+      versions = Map.take(versions, allowed)
+      collected = Map.new(versions, fn {key, {name, rev}} -> {name, {rev, Map.fetch!(values, key)}} end)
+
+      # A form may still have its old base after a peer finishes.
+      # Verify this save against storage (Ecto can omit an undo),
+      # without invalidating other reads before anything is written.
+      if collected == %{} do
+        {:reply, {values, versions, session.text_save}, session}
+      else
+        {:reply, {values, versions, :verify}, put_write(session, pid, %{}, %{}, collected)}
+      end
     else
-      # When another writer may have committed, Ecto can omit an undo
-      # that matches this form's stale base. Verify both saves against
-      # storage before treating either returned struct as authoritative.
-      session = if TextRows.collected(session) == [], do: session, else: %{session | text_save: make_ref()}
-      {:reply, snapshot, put_write(session, pid, %{}, %{}, Map.new(Map.values(versions)))}
+      {:reply, {:check, versions}, session}
     end
   end
 
-  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}, %{}})
+  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}})
 
-  defp write_text(session, pid, {:written, keys, versions, collected}) do
+  defp write_text(session, pid, {:written, keys, versions}) do
+    collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
     session = put_write(session, pid, keys, versions, collected)
-    {:reply, :ok, if(keys == %{}, do: session, else: %{session | text_save: make_ref()})}
+    {:reply, :ok, %{session | text_save: make_ref()}}
   end
 
   defp write_text(session, pid, {:replace, replacements}) do

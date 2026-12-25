@@ -271,6 +271,31 @@ defmodule Brando.EditSessionTextTest do
     assert EditSession.text(pid, :values).title == "More New First Title"
   end
 
+  test "a save takes edits made during access checks and asks about newly edited fields" do
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
+    {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    assert {%{}, %{}, _} = EditSession.text(pid, :collect_for_save)
+
+    type = fn key, value ->
+      {:ok, field} = EditSession.text(pid, {:bind, key, :plain, ""})
+      update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, value)
+      :ok = EditSession.text(pid, {:update, key, field.name, update, nil})
+    end
+
+    type.(@key, "Title")
+    assert {:check, first} = EditSession.text(pid, :collect_for_save)
+    type.({:entry, :uri}, "another")
+    assert {:check, both} = EditSession.text(pid, {:collect_for_save, first, [:title]})
+    assert Map.has_key?(both, :uri)
+    refute Map.has_key?(:sys.get_state(pid).clients[self()], :text_written)
+    type.(@key, "New ")
+    assert {values, versions, _} = EditSession.text(pid, {:collect_for_save, both, [:title]})
+    assert values == %{title: "New Title"}
+    assert %{title: {name, 2}} = versions
+    assert :sys.get_state(pid).clients[self()].text_written.collected == %{name => {2, "New Title"}}
+    :ok = EditSession.text(pid, :release_rows)
+  end
+
   test "a writer lost after collection protects an undo only until grace expires" do
     ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
@@ -286,7 +311,8 @@ defmodule Brando.EditSessionTextTest do
     writer =
       Task.async(fn ->
         {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
-        assert {%{title: "New Title"}, _, _} = EditSession.text(pid, :collect_for_save)
+        {:check, versions} = EditSession.text(pid, :collect_for_save)
+        assert {%{title: "New Title"}, _, _} = EditSession.text(pid, {:collect_for_save, versions, [:title]})
       end)
 
     Task.await(writer)

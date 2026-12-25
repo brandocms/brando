@@ -7129,7 +7129,7 @@ defmodule BrandoAdmin.Components.Form do
     # after the save
     SharedText.with_row_ids(socket, rendered_changeset, save, fn prepared, save ->
       fence
-      |> Blocks.store_fenced(prepared, &save_entry(socket, context, mutation_type, singular, &1))
+      |> Blocks.store_fenced(prepared, &save_entry(socket, context, mutation_type, singular, &1, snapshot))
       |> stored_with_blocks(socket, save)
     end)
   end
@@ -7212,7 +7212,7 @@ defmodule BrandoAdmin.Components.Form do
 
     SharedText.with_row_ids(socket, changeset, save, fn prepared, save ->
       socket
-      |> save_entry(context, mutation_type, singular, prepared)
+      |> save_entry(context, mutation_type, singular, prepared, snapshot)
       |> stored_without_blocks(socket, save)
     end)
   end
@@ -8266,7 +8266,7 @@ defmodule BrandoAdmin.Components.Form do
   defp stored_with_blocks({:error, {:source_controlled, paths}}, socket, _save),
     do: source_controlled_save_with_blocks(socket, paths)
 
-  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again],
+  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again, :text_unavailable],
     do: refused_save_with_blocks(socket, reason)
 
   defp stored_with_blocks({:error, {:module_in_trash, _} = reason}, socket, _save),
@@ -8490,6 +8490,9 @@ defmodule BrandoAdmin.Components.Form do
 
   defp refused_save_text(:forbidden), do: gettext("You do not have permission for this action.")
 
+  defp refused_save_text(:text_unavailable),
+    do: gettext("Could not collect the shared text. Nothing was saved. Try saving again.")
+
   defp refused_save_text(:try_again),
     do: gettext("Another change to the same content was saved at the same moment, and nothing was saved. Save again.")
 
@@ -8566,7 +8569,7 @@ defmodule BrandoAdmin.Components.Form do
       # The context refused the account: a role or grant that may not write
       # this entry, or Postgres cancelled the save. The form stays open with
       # what was typed.
-      {:error, reason} when reason in [:forbidden, :try_again] ->
+      {:error, reason} when reason in [:forbidden, :try_again, :text_unavailable] ->
         {:noreply,
          socket
          |> assign(:processing, false)
@@ -9560,7 +9563,7 @@ defmodule BrandoAdmin.Components.Form do
               entry_id: [:changeset, :data, :id],
               mutation: :mutation_type
             )
-  defp save_entry(socket, context, mutation_type, singular, changeset) do
+  defp save_entry(socket, context, mutation_type, singular, changeset, snapshot) do
     entry_id = get_field(changeset, :id)
     user = socket.assigns.current_user
 
@@ -9577,9 +9580,13 @@ defmodule BrandoAdmin.Components.Form do
 
     case check do
       {:ok, changeset} ->
-        if SharedText.may_save?(socket),
-          do: apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)]),
-          else: {:error, :forbidden}
+        # Without a snapshot the browser may still have an earlier value.
+        # Keep any validation errors, but never write that fallback cast.
+        cond do
+          not SharedText.may_save?(socket) -> {:error, :forbidden}
+          snapshot[:unavailable?] -> {:error, if(changeset.valid?, do: :text_unavailable, else: changeset)}
+          true -> apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)])
+        end
 
       error ->
         error

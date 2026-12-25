@@ -127,8 +127,12 @@ Give `BrandoAdmin.Components.Form`:
 
 Two editors can type in the same field of a saved entry. Each sees the
 merged text as they work. In rich text a coloured caret shows where the
-other editor is working. Undo acts on your edits. Saving from either tab
-writes the merged text the session held when the form collected it.
+other editor is working. Undo acts on your edits. Each form saves the
+merged text of the fields it can write. Saving a form with a locked
+field leaves that field open to changes from other writers.
+If the editor cannot collect the shared text in time, the form stays
+open and nothing is saved. Try saving again.
+
 Edits that arrive during the write stay pending for the next save.
 If two saves finish out of order and the database holds the older text,
 you can keep typing and save the newer text from either tab. If the
@@ -147,9 +151,11 @@ editing the row you opened.
 
 An outside save updates fields with no pending edits. If you undo a
 change after a form collects the text, even while it renders blocks,
-the undo stays pending until a save stores it. This also applies when
-you restore the original text and another editor saves at the same
-time. Once the text is saved, receiving the same edit again doesn’t
+the undo stays pending until a save stores it. For example, if you
+restore the original title and save before your tab sees another
+editor’s save, the database may still hold their title. Both tabs keep
+your undo through unrelated updates, and either editor can save it
+again. Once the text is saved, receiving the same edit again doesn’t
 make it pending or prevent an outside update.
 
 You see text changes immediately. The list shows its new order when

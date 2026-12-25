@@ -6427,6 +6427,11 @@ msgstr "Kunne ikke sjekke om mottakeren kan lese oppføringen"
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr "Kunne ikke sjekke hvilke nettsteder som bruker disse videoene. Prøv igjen om litt."
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Could not collect the shared text. Nothing was saved. Try saving again."
+msgstr "Kunne ikke hente den delte teksten. Ingenting ble lagret. Prøv å lagre på nytt."
+
 #: lib/brando_admin/components/environment_review.ex
 #, elixir-autogen, elixir-format
 msgid "Could not compare these environments."

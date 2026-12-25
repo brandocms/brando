@@ -231,7 +231,7 @@ defmodule Brando.EditSession.Text do
       Enum.reduce(text.fields, {text.fields, %{}}, fn
         {{:entry, key} = id, field}, acc ->
           value = stored(entry, key, mode, removed)
-          record_saved(acc, id, field, value, replace_saved?(mode, key, field))
+          record_saved(acc, id, field, value, replace_saved?(mode, key, field, value))
 
         _, acc ->
           acc
@@ -275,22 +275,28 @@ defmodule Brando.EditSession.Text do
     {Map.put(fields, id, %{field | initial: value}), reset}
   end
 
-  defp replace_saved?(:working_copy, _, _), do: true
+  defp replace_saved?(:working_copy, _, _, _), do: true
 
   # An outside writer can be first to see this insert.
-  defp replace_saved?({:outside, rows, _}, {field, id, leaf}, binding) when is_map_key(rows, {field, id}),
-    do: replace_saved?({:save, rows[{field, id}]}, leaf, binding)
+  defp replace_saved?({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
+    do: replace_saved?({:save, rows[{field, id}]}, leaf, binding, value)
 
-  # An undo after collection can equal the old baseline without being
-  # pristine. A peer can also have saved that revision already while
-  # the earlier writer is still running its callbacks.
-  defp replace_saved?({:outside, _, writes}, _, field) do
+  # An undo can equal the old baseline. Even a newer revision a peer
+  # already saved is pending again if an earlier writer just committed
+  # its collected text. A different outside replacement can still win.
+  defp replace_saved?({:outside, _, writes}, _, field, value) do
     field.initial == field.value and
-      (field[:saved_rev] == field.rev or Enum.all?(writes, &(Map.get(&1, field.name, field.rev) == field.rev)))
+      Enum.all?(writes, fn write ->
+        case write[field.name] do
+          nil -> true
+          {rev, _} when rev == field.rev -> true
+          {_, collected} -> field[:saved_rev] == field.rev and collected != value
+        end
+      end)
   end
 
-  defp replace_saved?({:save, _}, _, %{rev: 0}), do: true
-  defp replace_saved?({:save, versions}, key, field), do: versions[key] == {field.name, field.rev}
+  defp replace_saved?({:save, _}, _, %{rev: 0}, _), do: true
+  defp replace_saved?({:save, versions}, key, field, _), do: versions[key] == {field.name, field.rev}
 
   # Reset a binding and its Yjs clocks together. Never let a delayed bind
   # choose a new seed from a form that has not seen the replacement yet.

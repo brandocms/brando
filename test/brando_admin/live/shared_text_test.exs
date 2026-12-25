@@ -672,7 +672,7 @@ defmodule BrandoAdmin.SharedTextTest do
     Task.async(fn -> render_submit(form, params) end)
   end
 
-  defp pause_title_render(c) do
+  defp pause_title_render(c, submit \\ &submit_async/2) do
     page = Brando.ProposalFixtures.context().identity
     {a, _} = live_form(c.conn, "/admin/pages/update/#{page.id}")
     {b, _} = live_form(c.other_conn, "/admin/pages/update/#{page.id}")
@@ -686,7 +686,7 @@ defmodule BrandoAdmin.SharedTextTest do
     event = [:brando, :villain, :parse_and_render]
     :ok = :telemetry.attach(ref, event, &__MODULE__.pause_render/4, {self(), b.pid, ref})
     on_exit(fn -> :telemetry.detach(ref) end)
-    last = submit_async(b, "page")
+    last = submit.(b, "page")
     assert_receive {:collected, ^ref}, 5_000
     {page, a, b, name, last, ref}
   end
@@ -711,6 +711,47 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> shown(a) == "Still New First" end)
     save(b, "page", form_params(render(b), "#page_form_form"))
     assert Repo.reload!(page).title == "Still New First"
+  end
+
+  test "a transfer during an older write's callback keeps the newer saved title", c do
+    late_title_write(c, false)
+  end
+
+  test "redelivery before the older write commits still keeps the newer saved title", c do
+    late_title_write(c, true)
+  end
+
+  defp late_title_write(c, redeliver?) do
+    alias Brando.EditSession.Text, as: SessionText
+
+    {page, a, b, name, task, ref} = pause_title_render(c, &pause_after_save/2)
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    update = replace(text(a, %{bind: true}), "Second")
+    assert %{ok: true} = text(a, update)
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "Second"
+    if redeliver?, do: assert(%{ok: true} = text(a, update))
+
+    send(b.pid, {:write, ref})
+    assert_receive {:written, %{title: "First"}}, 5_000
+
+    before_announcement(b, task, fn ->
+      assert %{title: "First"} = stored = Repo.reload!(page)
+      stored |> Ecto.Changeset.change(uri: "unrelated") |> Repo.update!() |> EditSession.sync_saved()
+      assert %{name: ^name, value: "Second"} = text(a, %{bind: true})
+      assert SessionText.dirty(:sys.get_state(pid).text).title == "Second"
+    end)
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Second"} = text(view, %{bind: true})
+      assert shown(view) == "Second"
+    end
+
+    assert SessionText.dirty(:sys.get_state(pid).text).title == "Second"
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert %{title: "Second", uri: "unrelated"} = Repo.reload!(page)
+    refute Map.has_key?(SessionText.dirty(:sys.get_state(pid).text), :title)
+    for view <- [a, b], do: assert(%{name: ^name, value: "Second"} = text(view, %{bind: true}))
   end
 
   test "an outside save during rendering preserves an undo after title collection", c do
@@ -1077,6 +1118,35 @@ defmodule BrandoAdmin.SharedTextTest do
       assert get_in(article_params(view), path) == "Rows"
     end
 
+    save(b, "article", article_params(b))
+    assert %{title: "Rows", slug: "outside"} = Repo.reload!(article)
+    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+  end
+
+  test "a peer awaiting the first save notice can omit its undo after the writer finishes", c do
+    {article, _, a, b} = article_forms(c)
+    path = ~w(article title)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    hold_notice(article, b)
+    {name, %{title: "First"}, task} = write_first(a, b, path)
+    assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Rows"), path)
+    send(a.pid, :announce)
+    Task.await(task)
+    assert_receive {:entry_saved, _} = notice, 5_000
+    refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
+    assert source(b).data.title == "Rows"
+    save(b, "article", article_params(b))
+    assert Repo.reload!(article).title == "First"
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
+    article |> Ecto.Changeset.change(slug: "outside") |> Brando.Content.Transfer.update_entry!()
+
+    for view <- [a, b] do
+      assert %{name: ^name, value: "Rows"} = text(view, %{bind: true}, path)
+      assert get_in(article_params(view), path) == "Rows"
+    end
+
+    send(b.pid, notice)
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
     save(b, "article", article_params(b))
     assert %{title: "Rows", slug: "outside"} = Repo.reload!(article)
     refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
@@ -2463,6 +2533,16 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   test "saving through a form that locks a field leaves the authorized writer's edit pending", c do
+    {article, a, b, path} = locked_subtitle(c)
+    params = b |> render() |> form_params("#article_form_form") |> put_in(~w(article title), "Renamed")
+    save(b, "article", params)
+    assert %{title: "Renamed", subtitle: "Before"} = Repo.reload!(article)
+    assert text(a, %{bind: true}, path).value == "Pending"
+    save(a, "article", form_params(render(a), "#article_form_form"))
+    assert Repo.reload!(article).subtitle == "Pending"
+  end
+
+  defp locked_subtitle(c) do
     attrs = %{title: "Article", slug: "read-only", subtitle: "Before", language: "en", status: "draft"}
     {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
     url = "/admin/articles/update/#{article.id}/no-blocks"
@@ -2472,13 +2552,133 @@ defmodule BrandoAdmin.SharedTextTest do
     path = ~w(article subtitle)
     assert %{error: true} = text(b, %{bind: true}, path)
     assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Pending"), path)
-    params = b |> render() |> form_params("#article_form_form") |> put_in(~w(article title), "Renamed")
-    save(b, "article", params)
-    assert %{title: "Renamed", subtitle: "Before"} = Repo.reload!(article)
-    assert text(a, %{bind: true}, path).value == "Pending"
-    save(a, "article", form_params(render(a), "#article_form_form"))
-    assert Repo.reload!(article).subtitle == "Pending"
+    {article, a, b, path}
   end
+
+  test "checking a title writer's role cannot guard a locked subtitle", c do
+    replace_locked_subtitle(c, :checking)
+  end
+
+  test "a title writer in its callback does not guard a locked subtitle", c do
+    replace_locked_subtitle(c, :callback)
+  end
+
+  defp replace_locked_subtitle(c, stage) do
+    {article, a, b, path} = locked_subtitle(c)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    title = ~w(article title)
+    assert %{ok: true} = text(b, replace(text(b, %{bind: true}, title), "Renamed"), title)
+    await(fn -> get_in(article_params(a), title) == "Renamed" end)
+    ref = make_ref()
+
+    task =
+      if stage == :checking do
+        config = {self(), b.pid, ref, pid}
+        :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.pause_role/4, config)
+        on_exit(fn -> :telemetry.detach(ref) end)
+        task = submit_async(b, "article")
+        assert_receive {:collected, ^ref}, 5_000
+        task
+      else
+        task = pause_after_save(b)
+        assert_receive {:written, %{title: "Renamed"}}, 5_000
+        task
+      end
+
+    try do
+      assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Before"), path)
+      article |> Repo.reload!() |> Ecto.Changeset.change(subtitle: "Outside") |> Brando.Content.Transfer.update_entry!()
+      assert %{value: "Outside"} = text(a, %{bind: true}, path)
+    after
+      send(b.pid, if(stage == :checking, do: {:write, ref}, else: :announce))
+      Task.await(task)
+    end
+
+    assert %{title: "Renamed", subtitle: "Outside"} = Repo.reload!(article)
+    assert %{value: "Outside"} = text(a, %{bind: true}, path)
+    assert %{error: true} = text(b, %{bind: true}, path)
+    save(a, "article", article_params(a))
+    assert Repo.reload!(article).subtitle == "Outside"
+  end
+
+  def pause_role(_, _, %{source: "users"}, {test, writer, ref, pid}) when writer == self() do
+    if :sys.get_state(pid).clients[writer][:text_written], do: pause_writer(test, ref)
+  end
+
+  def pause_role(_, _, _, _), do: :ok
+
+  @tag :capture_log
+  test "a collection that times out cannot install a guard after a rejected submit", %{a: a, page: page} do
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "Pending"))
+    params = put_in(form_params(render(a), "#page_form_form"), ~w(page uri), "")
+    a |> element("#page_form_form") |> render_change(Map.put(params, "_target", ~w(page uri)))
+    assert source(a).errors[:uri]
+    time_out_collection(a, pid)
+    assert %{title: "Pending"} = EditSession.text(pid, :values)
+
+    assert source(a).errors[:uri]
+    assert Repo.reload!(page).title == page.title
+    refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), page.title))
+    page |> Ecto.Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+    assert %{value: "Outside"} = text(a, %{bind: true})
+  end
+
+  @tag :capture_log
+  test "a collection timeout cannot save an empty required shared title", %{a: a, page: page, me: me} do
+    Brando.endpoint().subscribe("user:#{me.id}")
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    assert %{ok: true} = text(a, replace(text(a, %{bind: true}), ""))
+    assert shown(a) == ""
+    time_out_collection(a, pid)
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error}}
+    assert Repo.reload!(page).title == page.title
+    refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
+    assert %{value: ""} = field = text(a, %{bind: true})
+    assert %{ok: true} = text(a, insert(field, "Ready"))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "Ready"
+  end
+
+  defp time_out_collection(a, pid) do
+    writer = a.pid
+    test = self()
+    ref = make_ref()
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    # Stop just the collection. Earlier requests (e.g. promoted rows)
+    # must finish and the editor must stay joined after the rejection.
+    pause = fn
+      _, {:in, {:"$gen_call", _, {:text, ^writer, {:collect_for_save, _, _}}}}, _ ->
+        config = {writer, pid, ref}
+        :ok = :telemetry.attach(ref, [:brando_integration, :repo, :query], &__MODULE__.resume_session/4, config)
+
+        receive do
+          ^ref ->
+            send(test, {:resumed, ref})
+            :done
+        after
+          10_000 -> :done
+        end
+
+      state, _, _ ->
+        state
+    end
+
+    :ok = :sys.install(pid, {pause, nil})
+    task = submit_async(a, "page")
+    Task.await(task, 10_000)
+    assert_receive {:resumed, ^ref}
+  end
+
+  # The first query after the timed-out call comes from checking the save.
+  def resume_session(_, _, _, {writer, pid, ref}) when writer == self() do
+    :telemetry.detach(ref)
+    send(pid, ref)
+  end
+
+  def resume_session(_, _, _, _), do: :ok
 
   test "a rich paste with a refused link never reaches the other editor or the save", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Before</p>"})
