@@ -723,6 +723,26 @@ test.describe('Shared text', () => {
     await other.goto(plain)
     await expect(title(other)).toHaveValue('Garden by the sea')
     await expect(input).toHaveValue(legacy)
+
+    // The rich editor can bind again, but the alternate input still cannot
+    // edit that document. Keep this form open across the second restore.
+    await expect(input).not.toBeEditable()
+    await restore(page, url, '<p>New</p>')
+    await expect(editor(page)).toHaveText('New')
+    await expect(input).toHaveValue('<p>New</p>')
+    await input.focus()
+    await expect(input).toBeFocused()
+    await other.keyboard.type('changed')
+    await expect(input).not.toBeEditable()
+    await expect(other.locator('.field-wrapper').filter({ has: input }).getByRole('status')).toBeVisible()
+    await expect(input).toHaveValue('<p>New</p>')
+    await ready(title(other))
+    await title(other).fill('A new garden')
+    await save(other)
+    await other.goto(plain)
+    await expect(title(other)).toHaveValue('A new garden')
+    await expect(input).toHaveValue('<p>New</p>')
+    await expect(input).not.toBeEditable()
   })
 
   test('an unrelated save preserves unknown rich content', async ({ page }) => {

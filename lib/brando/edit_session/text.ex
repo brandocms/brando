@@ -185,23 +185,27 @@ defmodule Brando.EditSession.Text do
     replace(text, changes)
   end
 
-  # A saved rich replacement without a document can be displayed but
-  # cannot participate in a write. Keep its key in the access check.
-  def read_only?(%{kind: :rich} = field), do: not Map.has_key?(field, :snapshot)
-  def read_only?(_), do: false
+  # A rich binding cannot also be opened as plain text. Without a
+  # snapshot even the rich editor can only display the retained HTML.
+  def rich_fields(nil), do: %{}
 
-  def read_only_fields(nil), do: []
-
-  def read_only_fields(text) do
-    for {{:entry, key}, field} <- text.fields, is_atom(key), read_only?(field), do: key
+  def rich_fields(text) do
+    for {{:entry, key}, %{kind: :rich} = field} <- text.fields, is_atom(key), into: %{} do
+      {key, if(retained?(field), do: :retained, else: :rich)}
+    end
   end
+
+  def retained?(%{kind: :rich} = field), do: not Map.has_key?(field, :snapshot)
+  def retained?(_), do: false
 
   def versions(nil), do: %{}
 
   def versions(text) do
     for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{} do
-      version = if is_atom(key) and read_only?(field), do: :stored, else: {field.name, field.rev}
-      {key, version}
+      # An earlier write can land after a working copy. Its replacement
+      # is then pending like any other edit, even without a Yjs snapshot.
+      stored? = is_atom(key) and retained?(field) and field.initial == field.value
+      {key, if(stored?, do: :stored, else: {field.name, field.rev})}
     end
   end
 

@@ -325,16 +325,9 @@ defmodule BrandoAdmin.SharedTextTest do
     {view, _} = live_form(conn, "/admin/rich-notes/update/#{note.id}", "note_form")
     path = ~w(note title)
     field = text(view, %{bind: true}, path)
-    view |> with_target(cid_of(view, "#note_form-el")) |> render_hook("store_revision", %{})
-
-    await(fn ->
-      Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
-    end)
-
+    store_note_revision(view, note)
     assert %{ok: true} = text(view, insert(field, "Discard "), path)
-    drawer = cid_of(view, "#note_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
-    refute has_element?(view, "[data-text-session]")
+    select_note_revision(view)
     params = form_params(render(view), "#note_form_form")
     save(view, "note", put_in(params, path, ""), false)
     refute has_element?(view, "[data-text-session]")
@@ -346,6 +339,20 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{ok: true} = text(view, insert(rebound, "New "), path)
     save(view, "note", params, false)
     assert Repo.reload!(note).title == "New Revised"
+  end
+
+  defp store_note_revision(view, note) do
+    view |> with_target(cid_of(view, "#note_form-el")) |> render_hook("store_revision", %{})
+
+    await(fn ->
+      Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
+    end)
+  end
+
+  defp select_note_revision(view) do
+    drawer = cid_of(view, "#note_form-revisions-drawer-tab-activity")
+    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    refute has_element?(view, "[data-text-session]")
   end
 
   test "a row edit accepted while saving remains in both forms for the next save", c do
@@ -1202,6 +1209,24 @@ defmodule BrandoAdmin.SharedTextTest do
     refute render(omitted) =~ "Outside"
   end
 
+  test "a plain input open before the first rich binding locks and follows the rich edits", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {plain, _} = live_form(c.other_conn, url <> "/plain", "note_form")
+    selector = ~s(input[name="note[subtitle]"][readonly])
+    refute has_element?(plain, selector)
+    {rich, _} = live_form(c.conn, url, "note_form")
+    path = ~w(note subtitle)
+    field = text(rich, %{bind: true}, path)
+    await_selector(plain, selector)
+    assert %{unsupported: _, value: "<p>Stored</p>"} = reply = text(plain, %{bind: true}, path)
+    refute Map.has_key?(reply, :snapshot)
+    assert %{ok: true} = text(rich, append_rich(field, " edit"), path)
+    await(fn -> get_in(form_params(render(plain), "#note_form_form"), path) == "<p>Stored edit</p>" end)
+    save(plain, "note", form_params(render(plain), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == "<p>Stored edit</p>"
+  end
+
   test "a plain subtitle with no retained value still accepts and checks edits", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
     {plain, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")
@@ -1218,6 +1243,82 @@ defmodule BrandoAdmin.SharedTextTest do
     {view, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}", "note_form")
     assert %{snapshot: _} = text(view, %{bind: true}, ~w(note subtitle))
     {note, view, EditSession.whereis(EditSession.ref_for(note))}
+  end
+
+  test "a retained working copy stays pending when an earlier subtitle write commits last", c do
+    restored = ~s(<p data-version="legacy">Restored</p>)
+    {note, a, pid} = bound_note(c)
+    url = "/admin/rich-notes/update/#{note.id}"
+    {b, _} = live_form(c.other_conn, url, "note_form")
+    path = ~w(note subtitle)
+    store_note_revision(a, note)
+    assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " earlier"), path)
+    {:ok, ^pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
+    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {older, versions, seen} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
+    assert older.subtitle == "<p>Stored earlier</p>"
+
+    select_note_revision(a)
+    save(a, "note", put_in(form_params(render(a), "#note_form_form"), path, restored), false)
+    assert Repo.reload!(note).subtitle == restored
+    assert %{unsupported: _, value: ^restored} = text(a, %{bind: true}, path)
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{}
+
+    {:ok, stored} = Brando.RichTextDefaultFormTest.update_note(note.id, older, c.me)
+    returned = Brando.EditSession.Text.written(stored, versions, %{})
+    :ok = EditSession.text(pid, {:committed, %{}, %{}, returned})
+    mode = {:save, versions, %{}}
+    {:verify, read} = EditSession.text(pid, {:saved, stored, mode, %{}, seen})
+    :ok = EditSession.text(pid, {:saved, Repo.reload!(note), mode, %{}, {:verified, read}})
+    assert Repo.reload!(note).subtitle == older.subtitle
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{subtitle: restored}
+
+    for view <- [a, b] do
+      send(view.pid, {:edit_text, pid, :saved})
+      await(fn -> source(view).data.subtitle == older.subtitle end)
+      assert get_in(form_params(render(view), "#note_form_form"), path) == restored
+      assert %{unsupported: _, value: ^restored} = text(view, %{bind: true}, path)
+    end
+
+    params = form_params(render(b), "#note_form_form")
+    save(b, "note", put_in(params, ~w(note title), "Renamed"), false)
+    assert %{title: "Renamed", subtitle: ^restored} = Repo.reload!(note)
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{}
+
+    for view <- [a, b] do
+      await(fn -> source(view).data.title == "Renamed" end)
+      assert get_in(form_params(render(view), "#note_form_form"), path) == restored
+      GenServer.stop(view.pid)
+    end
+
+    kill_session(note)
+    {fresh, _} = live_form(c.conn, url, "note_form")
+    assert await_joined(fresh, note) != pid
+    assert get_in(form_params(render(fresh), "#note_form_form"), path) == restored
+    assert %{unsupported: _} = text(fresh, %{bind: true}, path)
+  end
+
+  @tag :capture_log
+  test "a retained subtitle alone keeps the final submit's required error through a saved notice", c do
+    restored = ~s(<p data-version="legacy">Restored</p>)
+    {note, view, pid} = bound_note(c)
+    saved = note |> Ecto.Changeset.change(subtitle: restored) |> Repo.update!()
+    :ok = EditSession.sync_saved(saved)
+    await(fn -> source(view).data.subtitle == restored end)
+    assert %{subtitle: :stored} = Brando.EditSession.Text.versions(:sys.get_state(pid).text)
+
+    params = form_params(render(view), "#note_form_form")
+    save(view, "note", put_in(params, ~w(note title), ""), false)
+    assert source(view).params["title"] == ""
+    assert {_, [validation: :required]} = source(view).errors[:title]
+    saved |> Ecto.Changeset.change(title: "Other") |> Repo.update!() |> EditSession.sync_saved()
+    await(fn -> source(view).data.title == "Other" end)
+    assert source(view).params["title"] == ""
+    assert {_, [validation: :required]} = source(view).errors[:title]
+    assert get_in(form_params(render(view), "#note_form_form"), ~w(note subtitle)) == restored
+    save(view, "note", put_in(params, ~w(note title), "Corrected"), false)
+    assert %{title: "Corrected", subtitle: ^restored} = Repo.reload!(note)
+    refute source(view).errors[:title]
   end
 
   test "a refused earlier save lets both forms take outside HTML the shared editor cannot represent", c do
@@ -3192,6 +3293,121 @@ defmodule BrandoAdmin.SharedTextTest do
     assert fresh.value == restored
     save(b, "note", form_params(render(b), "#note_form_form"), false)
     assert Repo.reload!(note).subtitle == restored
+  end
+
+  @shorten "button[phx-value-field=subtitle][phx-value-action=shorten]"
+  @panel "[data-testid=field-ai-suggestion]"
+
+  defp subtitle_actions(c) do
+    Brando.AIStub.configure()
+    Brando.AIStub.reply("Shorter")
+    attrs = %{title: "Article", slug: "article", subtitle: "<p>Before</p>", language: "en", status: "draft"}
+    {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
+    url = "/admin/articles/update/#{article.id}"
+    {plain, _} = live_form(c.conn, url, "article_form")
+    {rich, _} = live_form(c.other_conn, url <> "/notes", "article_form")
+    {article, plain, rich}
+  end
+
+  defp retain_subtitle(article, rich) do
+    path = ~w(article subtitle)
+    assert %{kind: :rich} = text(rich, %{bind: true}, path)
+    restored = ~s(<p data-version="legacy">Restored</p>)
+    article |> Ecto.Changeset.change(subtitle: restored) |> Repo.update!() |> EditSession.sync_saved()
+    assert %{unsupported: _, value: ^restored} = text(rich, %{bind: true}, path)
+    restored
+  end
+
+  test "a retained subtitle hides Shorten and any open suggestion on the plain input", c do
+    {article, plain, rich} = subtitle_actions(c)
+    plain |> element(@shorten) |> render_click()
+    await_selector(plain, "#{@panel} .ai-proposal[data-status=ready]")
+    assert has_element?(plain, "#{@panel} button", "Accept")
+    restored = retain_subtitle(article, rich)
+    await_selector(plain, "textarea[name='article[subtitle]'][readonly]")
+    await(fn -> Ecto.Changeset.get_field(source(plain), :subtitle) == restored end)
+    refute has_element?(plain, @shorten)
+    refute has_element?(plain, @panel)
+    await(fn -> not has_element?(rich, @shorten) end)
+
+    article |> Ecto.Changeset.change(subtitle: "<p>New</p>") |> Repo.update!() |> EditSession.sync_saved()
+    await_selector(rich, @shorten)
+    assert %{kind: :rich, value: "<p>New</p>"} = text(rich, %{bind: true}, ~w(article subtitle))
+    await(fn -> Ecto.Changeset.get_field(source(plain), :subtitle) == "<p>New</p>" end)
+    refute has_element?(plain, @shorten)
+  end
+
+  test "a retained subtitle refuses Shorten before the plain form sees the restore", c do
+    {article, plain, rich} = subtitle_actions(c)
+    test = self()
+
+    Brando.AIStub.reply(fn _ ->
+      send(test, :ran)
+      "Shorter"
+    end)
+
+    restore_before_notice(article, rich, plain)
+    plain |> element(@shorten) |> render_click()
+    refute_receive :ran, 500
+    refute has_element?(plain, "#{@panel} .ai-proposal")
+  end
+
+  test "a retained subtitle refuses Accept before the plain form sees the restore", c do
+    accept_before_notice(c, "Accept")
+  end
+
+  test "a retained subtitle refuses Replace before the plain form sees the restore", c do
+    accept_before_notice(c, "Replace")
+  end
+
+  defp accept_before_notice(c, action) do
+    {article, plain, rich} = subtitle_actions(c)
+    plain |> element(@shorten) |> render_click()
+    await_selector(plain, "#{@panel} .ai-proposal[data-status=ready]")
+
+    if action == "Replace" do
+      plain |> form("#article_form_form") |> render_change(%{"article" => %{"subtitle" => "Changed"}})
+      plain |> element("#{@panel} button", "Accept") |> render_click()
+      await_selector(plain, "#{@panel} [data-testid=field-ai-conflict]")
+    end
+
+    path = ~w(article subtitle)
+    before = Ecto.Changeset.get_field(source(plain), :subtitle)
+    restored = restore_before_notice(article, rich, plain)
+    plain |> element("#{@panel} button", action) |> render_click()
+    settle(plain)
+    assert Ecto.Changeset.get_field(source(plain), :subtitle) == before
+    assert %{unsupported: _, value: ^restored} = text(rich, %{bind: true}, path)
+  end
+
+  defp restore_before_notice(article, rich, plain) do
+    pid = EditSession.whereis(EditSession.ref_for(article))
+
+    # The suggestion click can already be in transit while the session
+    # has switched to the retained field. Hold its notices until then.
+    :sys.suspend(plain.pid)
+
+    try do
+      restored = retain_subtitle(article, rich)
+
+      :sys.replace_state(plain.pid, fn state ->
+        hold_until_reset(pid)
+        state
+      end)
+
+      restored
+    after
+      :sys.resume(plain.pid)
+    end
+  end
+
+  defp hold_until_reset(pid) do
+    receive do
+      {:edit_text, ^pid, {:reset, _}} -> :ok
+      {:edit_text, ^pid, _} -> hold_until_reset(pid)
+    after
+      5_000 -> flunk("missing reset")
+    end
   end
 
   test "accepting a field suggestion resets the binding before a stale submit", c do

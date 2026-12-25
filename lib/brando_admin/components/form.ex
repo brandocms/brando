@@ -248,8 +248,7 @@ defmodule BrandoAdmin.Components.Form do
   # since the action ran (another editor's, say) unless the editor said to
   # replace it.
   def update(%{event: "accept_field_action", field_name: name, field: field, text: text} = message, socket) do
-    with {[_ | _], type, opts} <- field_ai_actions(socket, field),
-         false <- FieldActions.locked?(opts, socket.assigns.current_user),
+    with {_, type} <- field_ai_actions(socket, field),
          {:ok, path, key, string_path} <- parse_form_field_name(name, socket.assigns.singular) do
       panel = field_action_panel(socket, field, message[:panel])
 
@@ -7527,8 +7526,7 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("run_field_action", %{"field" => field, "action" => action} = params, socket) do
     with {:ok, field_atom} <- safe_to_existing_atom(field),
          {:ok, action_atom} <- safe_to_existing_atom(action),
-         {actions, type, opts} <- field_ai_actions(socket, field_atom),
-         false <- FieldActions.locked?(opts, socket.assigns.current_user),
+         {actions, type} <- field_ai_actions(socket, field_atom),
          %BlueprintForms.AIAction{} = ai_action <- Enum.find(actions, &(&1.name == action_atom)),
          true <- FieldAction.available?(ai_action) do
       panel = field_action_panel(socket, field_atom, params["panel"])
@@ -8517,11 +8515,11 @@ defmodule BrandoAdmin.Components.Form do
   defp put_rejected_form(socket, changeset, save) do
     socket = put_form(socket, to_form(changeset, []))
 
-    if save.text_snapshot[:versions] in [nil, %{}] do
-      socket
-    else
+    if is_map(save.text_snapshot[:versions]) do
       uncast = for {field, _} <- changeset.errors, uncast?(changeset, field), into: uncast_fields(socket), do: field
       assign(socket, :uncast_fields, uncast)
+    else
+      socket
     end
   end
 
@@ -10651,7 +10649,12 @@ defmodule BrandoAdmin.Components.Form do
   defp alt_suggestion_panel(_params), do: nil
 
   defp field_ai_actions(socket, field) do
-    FieldAction.for_field(socket.assigns.schema, socket.assigns.form_blueprint, field)
+    {actions, type, opts} = FieldAction.for_field(socket.assigns.schema, socket.assigns.form_blueprint, field)
+
+    unless actions == [] or FieldActions.locked?(opts, socket.assigns.current_user) or
+             SharedText.locked?(socket, field, type) do
+      {actions, type}
+    end
   end
 
   # The values of the fields an AI action reads, as a function to call later:

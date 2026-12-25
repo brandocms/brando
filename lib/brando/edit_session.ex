@@ -971,7 +971,7 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
 
-  defp text_request(session, _, :read_only_fields), do: {:reply, Text.read_only_fields(session.text), session}
+  defp text_request(session, _, :rich_fields), do: {:reply, Text.rich_fields(session.text), session}
 
   defp text_request(session, pid, :values) do
     {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
@@ -1177,18 +1177,31 @@ defmodule Brando.EditSession do
   end
 
   defp bind_text(session, pid, key, kind, value, target) do
+    previous = session.text && session.text.fields[key]
+
     case Text.bind(session.text || Text.new(), key, kind, value) do
       {:ok, field, text} ->
+        if is_nil(previous), do: announce_binding(session, pid, key, kind)
         cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
         reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
         reply = if field[:deletion], do: Map.put(reply, :deletion, field.deletion), else: reply
         {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
 
       :error ->
-        field = session.text && session.text.fields[key]
-        reply = if Text.read_only?(field), do: {:read_only, Map.take(field, [:name, :value])}, else: :error
-        {:reply, reply, session}
+        {:reply, failed_bind(previous, key, kind), session}
     end
+  end
+
+  # An alternate plain form can already be open when the rich editor
+  # first claims the field. It must lock before focus.
+  defp announce_binding(session, pid, {:entry, key}, :rich) when is_atom(key), do: tell_text(session, :rich_bound, pid)
+  defp announce_binding(_, _, _, _), do: :ok
+
+  defp failed_bind(%{kind: :rich, snapshot: _} = field, {:entry, key}, :plain) when is_atom(key),
+    do: {:incompatible, Map.take(field, [:name, :value])}
+
+  defp failed_bind(field, _, _) do
+    if Text.retained?(field), do: {:read_only, Map.take(field, [:name, :value])}, else: :error
   end
 
   defp text_target?(_session, _pid, nil), do: false
@@ -1243,8 +1256,8 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp tell_text(session, message) do
-    for {pid, client} <- session.clients, MapSet.member?(client.fields, :shared_text) do
+  defp tell_text(session, message, except \\ nil) do
+    for {pid, client} <- session.clients, pid != except, MapSet.member?(client.fields, :shared_text) do
       send(pid, {:edit_text, self(), TextRows.message(client, message)})
     end
   end

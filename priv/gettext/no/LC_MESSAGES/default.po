@@ -24130,6 +24130,11 @@ msgstr "Denne eksporten er ikke tilgjengelig."
 msgid "This field is locked"
 msgstr "Dette feltet er låst"
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared as rich text. It is read-only in this form."
+msgstr "Dette feltet deles som rik tekst. Det er skrivebeskyttet i dette skjemaet."
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This field’s footnote module set has no suitable modules. Add a Text module to it first."

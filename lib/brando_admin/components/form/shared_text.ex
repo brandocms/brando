@@ -277,19 +277,42 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp unsupported, do: gettext("This text contains formatting that shared editing cannot preserve. It is read-only.")
 
-  # A named form can draw the same rich column as an ordinary input.
-  # Lock it before focus, so typing can't race its first bind reply.
+  defp incompatible, do: gettext("This field is shared as rich text. It is read-only in this form.")
+
+  # Tiptap handles its own read-only notice and needs to stay bound for
+  # the next reset. Both kinds of input must also hide field actions.
+  defp lock(:retained, _type), do: unsupported()
+  defp lock(:rich, type) when type != :rich_text, do: incompatible()
+  defp lock(_, _), do: nil
+
   defp read_only_inputs(socket, member) do
-    fields =
-      case EditSession.text(member.pid, :read_only_fields) do
-        [_ | _] = keys ->
-          for {_, {key, type}} <- inputs(member), key in keys, type != :rich_text, into: %{}, do: {key, unsupported()}
+    case EditSession.text(member.pid, :rich_fields) do
+      fields when map_size(fields) > 0 ->
+        messages =
+          for {_, {key, type}} <- inputs(member), message = lock(fields[key], type), into: %{}, do: {key, message}
 
-        _ ->
-          %{}
-      end
+        assign(socket, :read_only_text, messages)
 
-    assign(socket, :read_only_text, fields)
+      %{} ->
+        assign(socket, :read_only_text, %{})
+
+      _ ->
+        socket
+    end
+  end
+
+  # A click or an acceptance can precede the notification that locks
+  # this form. Check the current binding as well as the rendered state.
+  def locked?(%{assigns: %{read_only_text: fields}}, field, _) when is_map_key(fields, field), do: true
+
+  def locked?(socket, field, type) do
+    with %{pid: pid} <- membership(socket),
+         %{} = fields <- EditSession.text(pid, :rich_fields) do
+      not is_nil(lock(fields[field], type))
+    else
+      nil -> false
+      :error -> true
+    end
   end
 
   defp request(pid, key, kind, value, target, %{"bind" => true, user: user}) do
@@ -299,6 +322,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
       {:read_only, reply} ->
         Map.put(reply, :unsupported, unsupported())
+
+      {:incompatible, reply} ->
+        Map.put(reply, :unsupported, incompatible())
 
       :error when kind == :rich ->
         %{unsupported: unsupported()}
@@ -455,8 +481,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, _} <- readable(member),
          {values, versions, seen} <- collect(socket, member, stale, purpose) do
       # An outside restore can reach the session before the form sees
-      # :saved. Its read-only HTML belongs on the cast's base, never in
-      # params where the rich-text check would normalize it as an edit.
+      # :saved. Only pristine retained HTML belongs on the cast's base.
+      # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
       params = Enum.reduce(edits, params, &overlay_field(&1, &2, socket.assigns.form.source))
       params = Enum.reduce(stored, params, fn {key, _}, acc -> Map.delete(acc, to_string(key)) end)
@@ -557,6 +583,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     if origin != self() and visible, do: {push_event(socket, "b:text:cursor", payload), []}, else: {socket, []}
   end
+
+  defp deliver(socket, member, :rich_bound), do: {read_only_inputs(socket, member), []}
 
   defp deliver(socket, member, {:reset, names}) do
     socket = read_only_inputs(socket, member)
