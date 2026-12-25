@@ -224,8 +224,9 @@ needed. The ordinary editor opens no text document or extra connection.
   write. Opening a revision as a working copy takes that form out of the
   shared document until the editor returns to the saved entry.
 * Stored rich text that the shared editor cannot represent stays read-only.
-  Saving other fields preserves the original HTML. To edit that content,
-  open the form with sharing disabled.
+  Saving other fields preserves the original HTML, even if someone restores
+  it while another save is in progress and that save fails validation.
+  To edit that content, open the form with sharing disabled.
 * The entry session starts each field with the form’s text on first use.
   If another editor has already saved a new row and your form is still
   showing the temporary row, the field starts with the saved text.

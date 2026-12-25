@@ -39,6 +39,18 @@ defmodule Brando.EditSessionRichTextTest do
     assert {:ok, "<p>Hello</p>"} = RichText.read(Doc.get_xml_fragment(text.doc, field.name))
   end
 
+  test "resetting a sibling keeps unsupported saved HTML without recreating its document" do
+    html = ~s(<p data-version="legacy">Outside</p>)
+    {:ok, rich, text} = Text.bind(Text.new(), @key, :rich, "<p>Old</p>")
+    {:ok, title, text} = Text.bind(text, {:entry, :title}, :plain, "Title")
+    {[_], saved, []} = Text.saved(text, %{title: title.value, introduction: html}, :outside)
+    {[_], reset} = Text.replace(saved, %{{:entry, :title} => "Changed"})
+    assert Text.values(reset) == %{introduction: html, title: "Changed"}
+    assert Text.dirty(reset) == %{title: "Changed"}
+    assert :error = Text.bind(reset, @key, :rich, rich.value)
+    assert [{_, _}] = Doc.root_refs(reset.doc)
+  end
+
   test "formatting and an insertion from different clients merge in either order" do
     {:ok, field, _} = Text.bind(Text.new(), @key, :rich, "<p>Walk here</p>")
 

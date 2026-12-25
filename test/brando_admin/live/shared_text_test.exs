@@ -1137,6 +1137,82 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
+  test "a refused earlier save lets both forms take outside HTML the shared editor cannot represent", c do
+    outside = ~s(<p data-version="legacy">Outside</p>)
+    assert :error = Brando.EditSession.RichText.seed(Yex.Doc.get_xml_fragment(Yex.Doc.new(), "check"), outside)
+    {note, a, b, pid, field} = deferred_subtitle(c, outside)
+    path = ~w(note subtitle)
+    name = field.name
+    stale = form_params(render(a), "#note_form_form")
+    assert get_in(stale, path) == field.value
+    assert :ok = EditSession.text(pid, :release_rows)
+
+    # A bind can reach the session before the reset reaches the form.
+    assert :error = EditSession.text(pid, {:bind, {:entry, :subtitle}, :rich, field.value})
+
+    for view <- [a, b] do
+      assert_push_event(view, "b:text:reset", %{names: [^name]}, 5_000)
+      assert get_in(form_params(render(view), "#note_form_form"), path) == outside
+      assert %{unsupported: _} = text(view, %{bind: true}, path)
+    end
+
+    assert %{error: true} = text(a, append_rich(field, " stale"), path)
+    save(a, "note", put_in(stale, ~w(note title), "Renamed"), false)
+    assert %{title: "Renamed", subtitle: ^outside} = stored = Repo.reload!(note)
+    GenServer.stop(a.pid)
+    {reloaded, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}", "note_form")
+    assert get_in(form_params(render(reloaded), "#note_form_form"), path) == outside
+    assert %{unsupported: _} = text(reloaded, %{bind: true}, path)
+
+    stored |> Ecto.Changeset.change(subtitle: "<p>New</p>") |> Repo.update!() |> EditSession.sync_saved()
+    await(fn -> Ecto.Changeset.get_field(source(b), :subtitle) == "<p>New</p>" end)
+    assert %{value: "<p>New</p>"} = fresh = text(b, %{bind: true}, path)
+    assert %{ok: true} = text(b, append_rich(fresh, " edit"), path)
+    save(b, "note", form_params(render(b), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == "<p>New edit</p>"
+  end
+
+  test "typing after an outside subtitle was read stays pending when the earlier save is refused", c do
+    {note, a, b, pid, field} = deferred_subtitle(c, "<p>Outside</p>")
+    path = ~w(note subtitle)
+    name = field.name
+    assert %{ok: true} = text(a, append_rich(field, " later"), path)
+    assert :ok = EditSession.text(pid, :release_rows)
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{subtitle: "<p>One two three later</p>"}
+    assert %{name: ^name, value: "<p>One two three later</p>"} = text(b, %{bind: true}, path)
+    save(b, "note", form_params(render(b), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == "<p>One two three later</p>"
+  end
+
+  defp deferred_subtitle(c, outside) do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>One</p>"})
+    url = "/admin/rich-notes/update/#{note.id}"
+    {a, _} = live_form(c.conn, url, "note_form")
+    {b, _} = live_form(c.other_conn, url, "note_form")
+    path = ~w(note subtitle)
+    assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " two"), path)
+    {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
+    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    assert {%{subtitle: "<p>One two</p>"}, _, _} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
+    assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
+    save(a, "note", form_params(render(a), "#note_form_form"), false)
+    assert %{subtitle: "<p>One two three</p>"} = saved = Repo.reload!(note)
+    saved |> Ecto.Changeset.change(subtitle: outside) |> Repo.update!() |> EditSession.sync_saved()
+    assert Repo.reload!(note).subtitle == outside
+
+    # Both forms have read the outside value and carried the deferred revision over it.
+    for view <- [a, b] do
+      await(fn ->
+        assigns = form_assigns(view)
+        assigns.form.source.data.subtitle == outside and assigns.synced_values[:subtitle] == saved.subtitle
+      end)
+    end
+
+    field = text(a, %{bind: true}, path)
+    assert field.value == saved.subtitle
+    {note, a, b, pid, field}
+  end
+
   test "a late callback on a form without blocks keeps pending rich text and its marks", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p><strong>One</strong></p>"})
     url = "/admin/rich-notes/update/#{note.id}"

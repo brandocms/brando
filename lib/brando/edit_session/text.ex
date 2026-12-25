@@ -24,16 +24,19 @@ defmodule Brando.EditSession.Text do
 
   def bind(text, key, kind, value) do
     case text.fields do
-      %{^key => %{kind: ^kind} = field} -> {:ok, field, text}
+      %{^key => %{kind: ^kind, snapshot: _} = field} -> {:ok, field, text}
       %{^key => _} -> :error
       _ -> seed(text, key, kind, value || "")
     end
   end
 
+  defp new_field(kind, value) do
+    %{name: Ecto.UUID.generate(), kind: kind, value: value, initial: value, rev: 0, target: []}
+  end
+
   defp seed(text, key, kind, value) when is_binary(value) do
-    name = Ecto.UUID.generate()
     stage = document()
-    field = %{name: name, kind: kind, value: value, initial: value, rev: 0, target: []}
+    field = new_field(kind, value)
 
     with :ok <- initialize(stage, field) do
       commit(text, key, field, stage, nil)
@@ -50,10 +53,10 @@ defmodule Brando.EditSession.Text do
   end
 
   def update(text, key, name, encoded) when is_binary(encoded) and byte_size(encoded) <= 1_400_000 do
-    with %{name: ^name} = field <- text.fields[key],
+    with %{name: ^name, snapshot: snapshot} = field <- text.fields[key],
          {:ok, update} <- Base.decode64(encoded),
          stage = document(),
-         :ok <- Yex.apply_update(stage, field.snapshot),
+         :ok <- Yex.apply_update(stage, snapshot),
          vector = Yex.encode_state_vector!(stage),
          {:ok, before} <- Yex.snapshot(stage),
          :ok <- Yex.apply_update(stage, update),
@@ -384,6 +387,11 @@ defmodule Brando.EditSession.Text do
             {:ok, _, acc} ->
               update_in(acc.fields[key], &replacement(&1, old, source))
 
+            :error when source == :saved and old.kind == :rich and is_binary(value) ->
+              # Keep the exact saved HTML for form overlays even if it cannot
+              # seed Yjs. Without a snapshot no stale form can bind or edit it.
+              put_in(acc.fields[key], replacement(new_field(:rich, value), old, source))
+
             :error ->
               acc
           end
@@ -449,7 +457,7 @@ defmodule Brando.EditSession.Text do
       # tombstones can be freed while other editors keep their undo history.
       next = new()
       names = MapSet.new(keep, fn {_, field} -> field.name end)
-      for {_, field} <- keep, do: :ok = Yex.apply_update(next.doc, field.snapshot)
+      for {_, %{snapshot: snapshot}} <- keep, do: :ok = Yex.apply_update(next.doc, snapshot)
       clients = Map.filter(text.clients, fn {_, name} -> MapSet.member?(names, name) end)
       {Enum.map(drop, fn {_, field} -> field.name end), %{next | fields: Map.new(keep), clients: clients}}
     end

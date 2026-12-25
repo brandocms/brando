@@ -1141,7 +1141,7 @@ defmodule Brando.EditSession do
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
     {key, _} = TextRows.resolve(session.clients[pid], key, nil)
 
-    with %{fields: %{^key => %{name: ^name, kind: :rich}}} <- session.text,
+    with %{fields: %{^key => %{name: ^name, kind: :rich, snapshot: _}}} <- session.text,
          true <- text_target?(session, pid, key) do
       payload = %{name: name, user: user, cursor: cursor}
       tell_text(session, {:cursor, key, payload, pid})

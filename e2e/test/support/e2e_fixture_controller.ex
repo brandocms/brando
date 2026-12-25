@@ -2797,7 +2797,7 @@ defmodule E2EFixtureController do
     :erlang.garbage_collect(pid)
     {:memory, bytes} = Process.info(pid, :memory)
     state = :sys.get_state(pid)
-    snapshots = if state.text, do: Enum.sum(for {_, f} <- state.text.fields, do: byte_size(f.snapshot)), else: 0
+    snapshots = if state.text, do: Enum.sum(for {_, %{snapshot: data}} <- state.text.fields, do: byte_size(data)), else: 0
     json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text)})
   end
 
