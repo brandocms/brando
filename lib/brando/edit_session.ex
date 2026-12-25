@@ -971,6 +971,8 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
 
+  defp text_request(session, _, :read_only_fields), do: {:reply, Text.read_only_fields(session.text), session}
+
   defp text_request(session, pid, :values) do
     {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
   end
@@ -1084,6 +1086,7 @@ defmodule Brando.EditSession do
       # field. Keep its session key and the exact version the form took.
       collected =
         for {key, version} <- versions,
+            version != :stored,
             {{:entry, current}, _} <- [TextRows.resolve(client, {:entry, key}, nil)],
             into: %{},
             do: {current, {version, :pending}}
@@ -1182,7 +1185,9 @@ defmodule Brando.EditSession do
         {:reply, {:ok, reply}, %{session | text: Text.track_target(text, key, target)}}
 
       :error ->
-        {:reply, :error, session}
+        field = session.text && session.text.fields[key]
+        reply = if Text.read_only?(field), do: {:read_only, Map.take(field, [:name, :value])}, else: :error
+        {:reply, reply, session}
     end
   end
 

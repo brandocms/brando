@@ -224,9 +224,12 @@ needed. The ordinary editor opens no text document or extra connection.
   write. Opening a revision as a working copy takes that form out of the
   shared document until the editor returns to the saved entry.
 * Stored rich text that the shared editor cannot represent stays read-only.
-  Saving other fields preserves the original HTML, even if someone restores
-  it while another save is in progress and that save fails validation.
-  To edit that content, open the form with sharing disabled.
+  If someone restores such a value while the shared field is open, the
+  editor shows the restored text. A form that shows the same field as a
+  plain input also marks it read-only. Saving other fields preserves the
+  original HTML, even if a save was in progress and fails validation.
+  Tiptap resumes editing when someone restores supported content. To edit
+  the original HTML, open the form with sharing disabled.
 * The entry session starts each field with the form’s text on first use.
   If another editor has already saved a new row and your form is still
   showing the temporary row, the field starts with the saved text.

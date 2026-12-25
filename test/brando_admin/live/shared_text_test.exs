@@ -1137,6 +1137,89 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
+  test "a title save before the outside notice keeps unsupported stored HTML byte for byte", c do
+    outside = "<table><tr><td>Outside</td></tr></table>"
+    assert {:ok, "<table><tbody><tr><td>Outside</td></tr></tbody></table>"} = Brando.RichText.sanitize_html(outside)
+    assert :error = Brando.EditSession.RichText.seed(Yex.Doc.get_xml_fragment(Yex.Doc.new(), "check"), outside)
+    {note, view, pid} = bound_note(c)
+    stale = form_params(render(view), "#note_form_form")
+    stored = note |> Ecto.Changeset.change(subtitle: outside) |> Repo.update!()
+    assert Repo.reload!(note).subtitle == outside
+
+    # The session has seen the restore, but the form still casts on the old note.
+    :sys.replace_state(view.pid, fn state ->
+      :ok = EditSession.sync_saved(stored)
+
+      receive do
+        {:edit_text, ^pid, :saved} -> state
+      after
+        5_000 -> flunk("the outside save was never delivered")
+      end
+    end)
+
+    path = ~w(note subtitle)
+    assert source(view).data.subtitle == note.subtitle
+    assert get_in(stale, path) == note.subtitle
+    assert %{unsupported: _, value: ^outside} = text(view, %{bind: true}, path)
+    save(view, "note", put_in(stale, ~w(note title), "Renamed"), false)
+    assert %{title: "Renamed", subtitle: ^outside} = Repo.reload!(note)
+    GenServer.stop(view.pid)
+    {reloaded, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}", "note_form")
+    params = form_params(render(reloaded), "#note_form_form")
+    assert get_in(params, ~w(note title)) == "Renamed"
+    assert get_in(params, path) == outside
+    assert %{unsupported: _} = text(reloaded, %{bind: true}, path)
+  end
+
+  test "a plain input for a retained rich subtitle reports the read-only value and keeps it on submit", c do
+    outside = ~s(<p data-version="legacy">Outside</p>)
+    {note, rich, _pid} = bound_note(c)
+    note |> Ecto.Changeset.change(subtitle: outside) |> Repo.update!() |> EditSession.sync_saved()
+    path = ~w(note subtitle)
+    assert %{unsupported: _} = text(rich, %{bind: true}, path)
+
+    {plain, _} = live_form(c.other_conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")
+    assert has_element?(plain, ~s(input[type="text"][name="note[subtitle]"][readonly]))
+    assert has_element?(plain, "#note_subtitle-instructions [role=status]")
+    assert %{unsupported: message, value: ^outside} = binding = text(plain, %{bind: true}, path)
+    assert is_binary(message)
+    refute Map.has_key?(binding, :snapshot)
+    params = form_params(render(plain), "#note_form_form")
+    assert get_in(params, path) == outside
+    typed = put_in(params, path, "New subtitle")
+    plain |> element("#note_form_form") |> render_change(Map.put(typed, "_target", path))
+    assert get_in(form_params(render(plain), "#note_form_form"), path) == outside
+    refute Map.has_key?(source(plain).changes, :subtitle)
+    refute :subtitle in form_assigns(plain).unshipped_fields
+    save(plain, "note", typed, false)
+    assert Repo.reload!(note).subtitle == outside
+    save(plain, "note", put_in(params, ~w(note title), "Renamed"), false)
+    assert %{title: "Renamed", subtitle: ^outside} = Repo.reload!(note)
+
+    GenServer.stop(plain.pid)
+    {omitted, _} = live_form(c.other_conn, "/admin/rich-notes/update/#{note.id}/omitted", "note_form")
+    assert %{error: true} == text(omitted, %{bind: true}, path)
+    refute render(omitted) =~ "Outside"
+  end
+
+  test "a plain subtitle with no retained value still accepts and checks edits", c do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
+    {plain, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}/plain", "note_form")
+    refute has_element?(plain, ~s(input[name="note[subtitle]"][readonly]))
+    path = ~w(note subtitle)
+    assert %{kind: :plain} = field = text(plain, %{bind: true}, path)
+    assert %{ok: true} = text(plain, replace(field, "<p>a<br/>b</p>"), path)
+    save(plain, "note", form_params(render(plain), "#note_form_form"), false)
+    assert Repo.reload!(note).subtitle == "<p>a<br>b</p>"
+  end
+
+  defp bound_note(c) do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
+    {view, _} = live_form(c.conn, "/admin/rich-notes/update/#{note.id}", "note_form")
+    assert %{snapshot: _} = text(view, %{bind: true}, ~w(note subtitle))
+    {note, view, EditSession.whereis(EditSession.ref_for(note))}
+  end
+
   test "a refused earlier save lets both forms take outside HTML the shared editor cannot represent", c do
     outside = ~s(<p data-version="legacy">Outside</p>)
     assert :error = Brando.EditSession.RichText.seed(Yex.Doc.get_xml_fragment(Yex.Doc.new(), "check"), outside)
@@ -1148,12 +1231,16 @@ defmodule BrandoAdmin.SharedTextTest do
     assert :ok = EditSession.text(pid, :release_rows)
 
     # A bind can reach the session before the reset reaches the form.
-    assert :error = EditSession.text(pid, {:bind, {:entry, :subtitle}, :rich, field.value})
+    assert {:read_only, %{name: retained, value: ^outside} = reply} =
+             EditSession.text(pid, {:bind, {:entry, :subtitle}, :rich, field.value})
+
+    refute Map.has_key?(reply, :snapshot)
+    refute retained == name
 
     for view <- [a, b] do
       assert_push_event(view, "b:text:reset", %{names: [^name]}, 5_000)
       assert get_in(form_params(render(view), "#note_form_form"), path) == outside
-      assert %{unsupported: _} = text(view, %{bind: true}, path)
+      assert %{unsupported: _, name: ^retained, value: ^outside} = text(view, %{bind: true}, path)
     end
 
     assert %{error: true} = text(a, append_rich(field, " stale"), path)

@@ -167,6 +167,16 @@ defmodule E2eProject.Projects.Project do
   end
 
   forms do
+    # A second editor can open the same rich column in a plain text input.
+    form :plain do
+      tab gettext("Content") do
+        fieldset do
+          input :title, :text, label: t("Title")
+          input :introduction, :text, label: t("Introduction")
+        end
+      end
+    end
+
     # The inputs the inline row fixture can't hold, declared locked
     # (locked-inputs.spec.js). Opened at /admin/projects/projects/locked/:entry_id.
     form :locked do

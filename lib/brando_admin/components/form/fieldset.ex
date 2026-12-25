@@ -20,6 +20,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
   def render(assigns) do
     assigns =
       assigns
+      |> assign_new(:read_only_text, fn -> %{} end)
       |> assign_new(:read_generation, fn -> nil end)
       |> assign_new(:source_locked, fn -> false end)
 
@@ -41,6 +42,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
         form={@form}
         relations={@relations}
         input={input}
+        read_only_message={@read_only_text[input.name]}
         current_user={@current_user}
         form_cid={@form_cid}
         form_id={@form_id}

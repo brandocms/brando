@@ -145,6 +145,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:blocks_detached?, false)
      |> assign(:working_copy, nil)
      |> assign(:text_session, nil)
+     |> assign(:read_only_text, %{})
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
@@ -2814,6 +2815,8 @@ defmodule BrandoAdmin.Components.Form do
     current = socket.assigns.form.source
 
     {params, shared, snapshot} = SharedText.overlay(params, socket, stale, purpose)
+    stored = snapshot[:stored] || %{}
+    entry = Map.merge(entry, stored)
 
     params =
       params
@@ -2828,7 +2831,7 @@ defmodule BrandoAdmin.Components.Form do
     |> drop_echoes(current, Map.drop(replaced_values(socket), shared), target)
     |> keep_fields(current, stale)
     |> then(fn {changeset, echoed} ->
-      {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed, snapshot}
+      {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), Map.keys(stored) ++ echoed, snapshot}
     end)
   end
 
@@ -6197,6 +6200,7 @@ defmodule BrandoAdmin.Components.Form do
 
             <.form_tabs
               tabs={@body_tabs}
+              read_only_text={@read_only_text}
               active_tab={@active_tab}
               current_user={@current_user}
               form={@form}
@@ -6551,6 +6555,7 @@ defmodule BrandoAdmin.Components.Form do
       <div class="row">
         <.tab_fields
           tab={tab}
+          read_only_text={@read_only_text}
           current_user={@current_user}
           schema={@schema}
           form={@form}
@@ -6620,6 +6625,7 @@ defmodule BrandoAdmin.Components.Form do
           relations={@relations}
           form={@form}
           fieldset={fieldset}
+          read_only_text={@read_only_text}
           current_user={@current_user}
           form_cid={@form_cid}
           form_id={@form_id}

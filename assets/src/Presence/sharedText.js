@@ -63,6 +63,16 @@ export function sharedText(hook) {
     }
     push({ bind: true }, reply => {
       if (bindings.get(input) !== field || !field.reconcile()) return
+      if (reply?.unsupported && reply.name) {
+        // The saved patch arrived while the old binding owned the input.
+        // Keep only the replacement's identity to follow its next reset.
+        input.value = reply.value
+        if (tiptap) {
+          field.name = reply.name
+          tiptap.startEditor(null, reply.unsupported)
+        } else release(input)
+        return
+      }
       if (!reply?.snapshot || reply.kind !== (tiptap ? 'rich' : 'plain')) {
         release(input)
         if (tiptap) tiptap.startEditor(null, reply?.unsupported)
@@ -109,7 +119,7 @@ export function sharedText(hook) {
 
   const updates = hook.handleEvent('b:text', ({ name, update }) => {
     for (const field of bindings.values()) {
-      if (field.name === name) field.binding.remote(() => Y.applyUpdate(field.doc, decode(update), remote))
+      if (field.name === name) field.binding?.remote(() => Y.applyUpdate(field.doc, decode(update), remote))
     }
   })
   const cursors = hook.handleEvent('b:text:cursor', payload => {
@@ -119,7 +129,7 @@ export function sharedText(hook) {
   })
   const reset = hook.handleEvent('b:text:reset', ({ names }) => {
     for (const [input, field] of bindings) {
-      if (names.includes(field.name)) {
+      if (names.includes(field.name) && field.reconcile()) {
         release(input)
         if (field.tiptap) field.tiptap.restartEditor()
         else if (input.isConnected) bind(input)

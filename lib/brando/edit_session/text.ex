@@ -185,10 +185,24 @@ defmodule Brando.EditSession.Text do
     replace(text, changes)
   end
 
+  # A saved rich replacement without a document can be displayed but
+  # cannot participate in a write. Keep its key in the access check.
+  def read_only?(%{kind: :rich} = field), do: not Map.has_key?(field, :snapshot)
+  def read_only?(_), do: false
+
+  def read_only_fields(nil), do: []
+
+  def read_only_fields(text) do
+    for {{:entry, key}, field} <- text.fields, is_atom(key), read_only?(field), do: key
+  end
+
   def versions(nil), do: %{}
 
   def versions(text) do
-    for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{}, do: {key, {field.name, field.rev}}
+    for {{:entry, key}, field} <- text.fields, field.rev > 0, into: %{} do
+      version = if is_atom(key) and read_only?(field), do: :stored, else: {field.name, field.rev}
+      {key, version}
+    end
   end
 
   # A retry sees the scoped read, which can lack a subform the original

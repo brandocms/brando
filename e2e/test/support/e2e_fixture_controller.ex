@@ -2791,6 +2791,17 @@ defmodule E2EFixtureController do
     send_resp(conn, 200, "")
   end
 
+  def collaborative_text(conn, %{"action" => "restore", "id" => id, "introduction" => html}) do
+    project =
+      E2eProject.Projects.Project
+      |> Repo.get!(id)
+      |> Ecto.Changeset.change(introduction: html)
+      |> Repo.update!()
+
+    :ok = Brando.EditSession.sync_saved(project)
+    json(conn, %{introduction: Repo.reload!(project).introduction})
+  end
+
   def collaborative_text(conn, %{"action" => "memory", "id" => id}) do
     page = Brando.Repo.get!(Pages.Page, id)
     pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(page))

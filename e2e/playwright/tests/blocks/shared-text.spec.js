@@ -656,6 +656,75 @@ test.describe('Shared text', () => {
     await expect(field(other).locator('.tiptap-text')).toHaveValue('<p>HEEx body online peer again</p>')
   })
 
+  const legacy = '<p data-version="legacy">Restored garden</p>'
+  const restore = async (page, url, introduction) => {
+    const response = await page.request.post('/e2e/collaborative-text/restore', {
+      data: { id: url.split('/').at(-1), introduction },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    expect((await response.json()).introduction).toBe(introduction)
+  }
+
+  test('a mounted editor follows a read-only restore and binds again after a supported one', async ({ page, secondUserPage: other }) => {
+    const url = await project(page, '<p>Original garden</p>')
+    await page.goto(url)
+    const input = intro(page).locator('.tiptap-text')
+    await expect(editor(page)).toHaveText('Original garden')
+    await expect.poll(() => input.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await ready(title(page))
+    const titleBinding = await title(page).evaluate(el => el.brandoText.name)
+    await other.goto(url.replace('/update/', '/locked/'))
+    const locked = other.locator('[data-tiptap-readonly=true] .tiptap')
+    await expect(locked).toHaveText('Original garden')
+
+    // As on release of a refused save, the saved patch precedes the binding reset.
+    await restore(page, url, legacy)
+    await expect(intro(page).getByRole('status')).toBeVisible()
+    await expect(intro(page).locator('.tiptap[contenteditable=false]')).toHaveText('Restored garden')
+    await expect(input).toHaveValue(legacy)
+    expect(await title(page).evaluate(el => el.brandoText.name)).toBe(titleBinding)
+    await expect(locked).toHaveText('Restored garden')
+    await expect(locked).toHaveJSProperty('isContentEditable', false)
+
+    await restore(page, url, '<p>New garden</p>')
+    await expect(editor(page)).toHaveText('New garden')
+    await expect(intro(page).getByRole('status')).toBeHidden()
+    await expect(input).toHaveValue('<p>New garden</p>')
+    await expect(locked).toHaveText('New garden')
+    await expect(locked).toHaveJSProperty('isContentEditable', false)
+    await editor(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' in bloom')
+    await save(page)
+    await page.goto(url)
+    await expect(input).toHaveValue('<p>New garden in bloom</p>')
+  })
+
+  test('a plain input shows the restored rich value as read-only while the title stays editable', async ({ page, secondUserPage: other }) => {
+    const url = await project(page, '<p>Original garden</p>')
+    await page.goto(url)
+    await expect(editor(page)).toHaveText('Original garden')
+    await restore(page, url, legacy)
+    await expect(intro(page).getByRole('status')).toBeVisible()
+
+    const plain = url.replace('/update/', '/plain/')
+    await other.goto(plain)
+    await syncLV(other)
+    const input = other.locator('input[name="project[introduction]"]')
+    await expect(input).toHaveValue(legacy)
+    await expect(input).not.toBeEditable()
+    await expect(other.locator('.field-wrapper').filter({ has: input }).getByRole('status')).toBeVisible()
+    await input.focus()
+    await expect(input).not.toBeEditable()
+    await other.keyboard.type('changed')
+    await expect(input).toHaveValue(legacy)
+    await ready(title(other))
+    await title(other).fill('Garden by the sea')
+    await save(other)
+    await other.goto(plain)
+    await expect(title(other)).toHaveValue('Garden by the sea')
+    await expect(input).toHaveValue(legacy)
+  })
+
   test('an unrelated save preserves unknown rich content', async ({ page }) => {
     const content = '<p class="unknown" data-legacy="original">Visit <strong>Havglimt</strong>.</p>'
     const url = await project(page, content)
