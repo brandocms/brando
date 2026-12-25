@@ -497,15 +497,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{} = member <- membership(socket),
          {:ok, _} <- readable(member),
          {values, versions, seen} <- collect(socket, member, stale, purpose) do
-      # Even a read-only single-line input submits its value without line
-      # breaks. Ignore that copy before overlaying any actual shared edits.
-      params = Enum.reduce(socket.assigns.read_only_text, params, &drop_input/2)
+      # A read-only single-line input loses line breaks. Ignore its copy,
+      # but keep edits accepted before the first rich binding locked the
+      # field. That binding has no shared revision to collect yet.
+      source = socket.assigns.form.source
+      params = Enum.reduce(socket.assigns.read_only_text, params, &keep_change(&1, &2, source))
 
       # An outside restore can reach the session before the form sees
       # :saved. Only pristine retained HTML belongs on the cast's base.
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
-      params = Enum.reduce(edits, params, &overlay_field(&1, &2, socket.assigns.form.source))
+      params = Enum.reduce(edits, params, &overlay_field(&1, &2, source))
       params = Enum.reduce(stored, params, &drop_input/2)
       stored = Map.new(stored)
       snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored}
@@ -517,6 +519,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def overlay(params, _, _, _), do: {params, [], %{}}
+
+  defp keep_change({key, _} = input, params, source) do
+    case Changeset.fetch_change(source, key) do
+      {:ok, value} -> Map.put(params, to_string(key), value)
+      :error -> drop_input(input, params)
+    end
+  end
 
   defp drop_input({key, _}, params), do: Map.delete(params, to_string(key))
 

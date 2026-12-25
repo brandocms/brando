@@ -3345,6 +3345,31 @@ defmodule BrandoAdmin.SharedTextTest do
     restored
   end
 
+  test "a title save keeps a suggestion accepted before the first rich binding locks the subtitle", c do
+    {article, plain, rich} = subtitle_actions(c)
+    plain |> element(@shorten) |> render_click()
+    await_selector(plain, "#{@panel} .ai-proposal[data-status=ready]")
+    plain |> element("#{@panel} button", "Accept") |> render_click()
+
+    for view <- [plain, rich] do
+      await(fn -> Ecto.Changeset.get_field(source(view), :subtitle) == "Shorter" end)
+    end
+
+    assert %{unsupported: _, value: "Shorter"} = text(rich, %{bind: true}, ~w(article subtitle))
+    await_selector(plain, "textarea[name='article[subtitle]'][readonly]")
+    params = put_in(article_params(plain), ~w(article title), "Renamed")
+    plain |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article title)))
+    assert Ecto.Changeset.get_field(source(plain), :subtitle) == "Shorter"
+    save(plain, "article", put_in(params, ~w(article subtitle), article.subtitle))
+    assert %{title: "Renamed", subtitle: "Shorter"} = Repo.reload!(article)
+
+    for view <- [plain, rich] do
+      await(fn -> source(view).data.title == "Renamed" end)
+      assert source(view).data.subtitle == "Shorter"
+      assert get_in(article_params(view), ~w(article subtitle)) == "Shorter"
+    end
+  end
+
   test "a fresh session refuses a pending suggestion when the initial rich subtitle cannot bind", c do
     {article, plain, rich} = subtitle_actions(c)
     restored = retain_subtitle(article, rich)
