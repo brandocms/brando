@@ -1,24 +1,25 @@
 <style>
-  #wrapper {
-      display: table;
-      width: 100%;
-      height: 100%;
-      position: fixed;
-      top: 0;
-      left: 0;
-  }
-
-  .password {
-     display: table-cell;
-     text-align: center;
-     vertical-align: middle;
-  }
+  body { margin: 0; background: #fafbf9; color: #272b2a; font: 16px system-ui, sans-serif; }
+  main { display: grid; align-content: center; width: min(320px, 85%); min-height: 100svh; margin: auto; }
+  h1 { font-size: 24px; font-weight: 500; margin: 0 0 24px; }
+  form { display: grid; gap: 8px; }
+  input, button { font: inherit; border: 1px solid #bacabd; border-radius: 6px; padding: 10px; }
+  button { margin-top: 8px; color: white; background: #254e3f; cursor: pointer; }
+  [role=alert] { color: #8c4232; }
 </style>
-
-<div id="wrapper">
-    <form class="password" action="" method="post">
-      <p>UNDER CONSTRUCTION.</p>
-      <p><input name="password" type="password" /></p>
-      <p><input type="submit" value="Enter with password" /></p>
-    </form>
-</div>
+<main>
+  <h1>{Gettext.gettext(Brando.Gettext, "Password protection")}</h1>
+  <form :if={@password?} method="post" action="/coming-soon">
+    <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+    <label for="lockdown-password">{Gettext.gettext(Brando.Gettext, "Password")}</label>
+    <input
+      id="lockdown-password"
+      name="password"
+      type="password"
+      autocomplete="current-password"
+      required
+    />
+    <p :if={@failed?} role="alert">{Gettext.gettext(Brando.Gettext, "Wrong password")}</p>
+    <button type="submit">{Gettext.gettext(Brando.Gettext, "Open site")}</button>
+  </form>
+</main>

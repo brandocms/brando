@@ -52,6 +52,12 @@ defmodule E2EFixtureController do
     create_norwegian_admin_user()
   end
 
+  defp build_scenario("lockdown-site-admin") do
+    page = Repo.get_by!(Pages.Page, uri: "index", language: :en)
+    {:ok, _} = Blocks.render_entry(Pages.Page, page.id)
+    create_norwegian_admin_user(:admin)
+  end
+
   defp build_scenario("dated-meta-page") do
     create_dated_meta_page()
   end
@@ -2102,13 +2108,13 @@ defmodule E2EFixtureController do
     |> Repo.insert!()
   end
 
-  defp create_norwegian_admin_user do
+  defp create_norwegian_admin_user(role \\ :superuser) do
     user =
       Repo.insert!(%Users.User{
         name: "Norsk administrator",
         email: "norwegian-admin@brandocms.com",
         password: Bcrypt.hash_pwd_salt("brandocms"),
-        role: :superuser,
+        role: role,
         language: :no,
         config: %Users.UserConfig{content_language: :en}
       })

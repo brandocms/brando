@@ -342,6 +342,9 @@ defmodule Brando.Router do
       end
 
     quote do
+      @doc false
+      def __brando_lockdown__?, do: unquote(lockdown_routes?(env.module, routes))
+
       unquote(pipes)
 
       unquote(clauses)
@@ -362,6 +365,54 @@ defmodule Brando.Router do
       end
     end
   end
+
+  # Phoenix records pipeline names on each route, but the plugs themselves
+  # are only available here, while the router is being compiled. Check the
+  # actual public pipelines, including applications with their own names.
+  defp lockdown_routes?(router, routes) do
+    pages = Enum.filter(routes, &((&1.verb in [:get, :*] and &1.path == "/") or catchall?(&1)))
+    protected? = fn route -> Enum.any?(route.pipe_through, &lockdown_pipeline?(router, &1)) end
+    pages != [] and Enum.all?(pages, protected?) and visitor_form?(routes, pages, protected?)
+  end
+
+  defp visitor_form?(routes, pages, protected?) do
+    before_catchall = Enum.take_while(routes, &(not catchall?(&1)))
+    form = Enum.find(before_catchall, &(&1.verb == :get and &1.helper == "lockdown" and &1.plug_opts == :index))
+    available? = fn route -> not protected?.(route) and covers_hosts?(route, pages) end
+
+    not is_nil(form) and available?.(form) and
+      Enum.any?(routes, &(&1.verb == :post and &1.path == form.path and available?.(&1)))
+  end
+
+  # An empty scope matches every host. Phoenix treats a trailing dot as
+  # a prefix, so a form on "www." also serves a page on "www.example.org".
+  defp covers_hosts?(%{hosts: []}, _pages), do: true
+
+  defp covers_hosts?(%{hosts: hosts}, pages) do
+    Enum.all?(pages, fn page ->
+      page.hosts != [] and Enum.all?(page.hosts, fn host -> Enum.any?(hosts, &matches_host?(&1, host)) end)
+    end)
+  end
+
+  defp matches_host?(scope, host),
+    do: scope == host or (String.ends_with?(scope, ".") and String.starts_with?(host, scope))
+
+  defp catchall?(route), do: route.verb in [:get, :*] and String.starts_with?(route.path, "/*")
+
+  defp lockdown_pipeline?(_router, Brando.Plug.Lockdown), do: true
+
+  defp lockdown_pipeline?(router, name) when is_atom(name) do
+    # An ordinary function plug can call Lockdown conditionally. Only a
+    # declared Phoenix pipeline establishes that the plug always runs.
+    with true <- name in Module.get_attribute(router, :phoenix_pipeline_scopes, []),
+         {:v1, :def, _, [{_, _, _, body}]} <- Module.get_definition(router, {name, 2}) do
+      Enum.any?(Macro.prewalker(body), &match?({{:., _, [Brando.Plug.Lockdown, :call]}, _, [_, _]}, &1))
+    else
+      _ -> false
+    end
+  end
+
+  defp lockdown_pipeline?(_router, _name), do: false
 
   defp build_match_without_admin(route, {pipes, known}, env) do
     {pipe_name, pipes, known} =

@@ -3667,6 +3667,13 @@ the first active superuser should not own the new site. The task:
 7. removes the entire partial site if data, media, or Staging creation fails
    (with `--move`, only when the move itself fails; see below).
 
+If **Password protection** is on in Utilities, the new site receives its
+own lock before the content arrives. This also applies to `--move` and a
+site kept for recovery. The standalone lock stays in place for rollback.
+Visitors must enter the password again. Keep the runtime password configured
+and verify access in a fresh session before cutover. An application-wide
+`lockdown: true` remains separate from the switch.
+
 The media copy rejects symlinks and special files so it cannot cross a tenant
 storage boundary. Provisioning also refuses to reuse an existing
 `media/{site_key}` or `sites/{site_key}` directory; a failed setup never removes
@@ -3802,6 +3809,12 @@ site `acme`.
      --source-schema=import_acme --source-media=/srv/import/acme-media \
      --creator-email=admin@example.com
    ```
+
+   This import leaves the source installation's locks and passwords behind.
+   If the site must be private, keep its domains off the destination until
+   you have set the destination's visitor password, enabled
+   [Password protection](installation.md#lockdown) for the new site in
+   Utilities and checked access in a fresh session.
 
    The task first compares the source's tenant tables with this
    installation's. When the source has a table this installation does not, a

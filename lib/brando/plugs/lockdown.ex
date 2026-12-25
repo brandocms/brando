@@ -3,7 +3,8 @@ defmodule Brando.Plug.Lockdown do
   @attempt_window :timer.minutes(15)
 
   @moduledoc """
-  Basic plug for locking down websites under development
+  Protects the public site while a site administrator has switched on
+  password protection in Configuration → Utilities.
 
   While locked, visitors are redirected to `lockdown_path(conn, :index)`,
   which `mix brando.gen.site` routes to `YourWeb.CMS.LockdownController` at
@@ -24,13 +25,12 @@ defmodule Brando.Plug.Lockdown do
   ## Configure
 
       config :brando,
-        lockdown: true,
-        lockdown_password: "my_pass",
-        lockdown_until: ~U[2040-01-13 13:00:00Z]
+        lockdown_password: System.get_env("LOCKDOWN_PASSWORD")
 
-  `lockdown_password` and `lockdown_until` are optional. Without a password
-  (or with an empty one), only users with access to the admin see the site.
-  Past `lockdown_until`, the site is open.
+  An administrator needs a configured password to enable the switch.
+  Existing `lockdown: true` configuration protects every site independently
+  until `lockdown_until` (indefinitely when omitted). Signed build requests
+  render the actual pages. Files served before the router are outside the plug.
 
   You can also add the password as a query string to set a cookie that allows browsing.
 
@@ -48,16 +48,59 @@ defmodule Brando.Plug.Lockdown do
   import Plug.Conn, only: [halt: 1]
 
   alias Brando.Authorization.Engine
+  alias Brando.Authorization.Scope
+  alias Brando.Sites.Lockdown, as: SiteLock
+  alias Brando.SSG.Context
+  alias Brando.Tenant
   alias Brando.Users
 
   def init(options), do: options
 
   def call(conn, _) do
-    if Brando.config(:lockdown) do
-      allowed?(conn)
-    else
-      conn
+    # The generated router runs this plug before CMS.SiteContext.
+    conn = if Tenant.enabled?(), do: Brando.Plug.Tenant.call(conn, []), else: conn
+
+    cond do
+      conn.halted or Context.build_request?(conn) -> conn
+      preview?(conn) -> conn
+      Tenant.enabled?() and is_nil(site(conn)) -> conn |> Plug.Conn.send_resp(404, "Not found") |> halt()
+      true -> check_access(conn, site(conn))
     end
+  end
+
+  defp preview?(conn) do
+    conn.private[:brando_live_preview] == true or
+      conn.private[:brando_preview_host] == true or
+      match?(["__p__", _key], conn.path_info)
+  end
+
+  defp site(conn), do: conn.assigns[:current_site]
+
+  defp check_access(conn, site) do
+    case SiteLock.id(site && site.id) do
+      nil -> if SiteLock.configured?(), do: allowed?(conn, site, configured_grant(site)), else: conn
+      lock_id -> allowed?(conn, site, lock_id)
+    end
+  end
+
+  @doc """
+  Remembers a successful password check on the lockdown page. A visitor's
+  grant is local to this site and ends when its administrator lifts the lock.
+  """
+  def authorize_session(conn) do
+    site = site(conn)
+    grant = SiteLock.id(site && site.id) || configured_grant(site)
+    remember(conn, grant)
+  end
+
+  # Keep the standalone session value issued by earlier controllers.
+  defp configured_grant(nil), do: true
+  defp configured_grant(site), do: "site:#{site.id}"
+
+  defp remember(conn, grant) do
+    conn
+    |> Plug.Conn.configure_session(renew: true)
+    |> Plug.Conn.put_session(:lockdown_authorized, grant)
   end
 
   @doc """
@@ -65,12 +108,7 @@ defmodule Brando.Plug.Lockdown do
   empty password lets no visitor in by password.
   """
   @spec password() :: String.t() | nil
-  def password do
-    case Brando.config(:lockdown_password) do
-      password when is_binary(password) and password != "" -> password
-      _ -> nil
-    end
-  end
+  defdelegate password(), to: SiteLock
 
   @doc """
   Whether `given` is the configured `lockdown_password`, with no limit on
@@ -109,63 +147,46 @@ defmodule Brando.Plug.Lockdown do
     end
   end
 
-  defp allowed?(%{private: %{brando_live_preview: true}} = conn), do: conn
-
-  # Shared preview links are for people without an admin account; the key in
-  # the link is what grants access.
-  defp allowed?(%{path_info: ["__p__", _preview_key]} = conn), do: conn
-
-  # As is the token in a build preview's link on a static site's preview host,
-  # where `Brando.Plug.Tenant` lets nothing else through
-  defp allowed?(%{private: %{brando_preview_host: true}} = conn), do: conn
-
-  defp allowed?(conn) do
+  defp allowed?(conn, site, grant) do
+    # A custom pipeline can run before the browser's :fetch_session.
+    conn = if conn.private[:plug_session_fetch], do: Plug.Conn.fetch_session(conn), else: conn
     session = conn.private[:plug_session] || %{}
 
     cond do
-      admin?(session["user_token"]) ->
+      admin?(session["user_token"], site) ->
         conn
 
-      session["lockdown_authorized"] == true ->
+      session["lockdown_authorized"] == grant ->
         conn
 
       key(conn) != nil and password?(conn, key(conn)) ->
-        Plug.Conn.put_session(conn, :lockdown_authorized, true)
+        remember(conn, grant)
 
       true ->
-        lockdown(conn)
+        conn
+        # The static builder must never follow this redirect into the visitor form.
+        |> Plug.Conn.put_resp_header("x-brando-lockdown", "1")
+        |> redirect(to: Brando.helpers().lockdown_path(conn, :index))
+        |> halt()
     end
   end
 
   defp key(%{query_params: %{"key" => key}}), do: key
   defp key(_conn), do: nil
 
-  # The session the admin's sign-in writes (BrandoAdmin.UserAuth): whoever
-  # can open /admin sees the locked site. In legacy mode that is any active
-  # signed-in user; with groups, an account with backend access.
-  defp admin?(token) when is_binary(token) do
+  # A session on another site does not grant access to this one.
+  defp admin?(token, site) when is_binary(token) do
     case Users.get_user_by_session_token(token) do
       nil -> false
-      user -> not Engine.enabled?() or Engine.backend_access?(user)
+      user -> backend_access?(user, site)
     end
   end
 
-  defp admin?(_token), do: false
-  defp lockdown(conn), do: check_lockdown_date(conn, Brando.config(:lockdown_until))
+  defp admin?(_token, _site), do: false
 
-  defp check_lockdown_date(conn, nil) do
-    conn
-    |> redirect(to: Brando.helpers().lockdown_path(conn, :index))
-    |> halt()
-  end
+  defp backend_access?(user, nil), do: not Engine.enabled?() or Engine.can?(Scope.standalone(user), :access, :backend)
 
-  defp check_lockdown_date(conn, lockdown_until) do
-    if DateTime.after?(lockdown_until, DateTime.utc_now()) do
-      conn
-      |> redirect(to: Brando.helpers().lockdown_path(conn, :index))
-      |> halt()
-    else
-      conn
-    end
+  defp backend_access?(user, site) do
+    if Tenant.mode() == :multi or Engine.enabled?(), do: Tenant.Access.can_access?(user, site), else: true
   end
 end
