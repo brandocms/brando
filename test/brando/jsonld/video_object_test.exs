@@ -115,6 +115,12 @@ defmodule Brando.JSONLD.Schema.VideoObjectTest do
       assert node.thumbnailUrl == "http://localhost/media/images/videos/thumbnails/xlarge/poster.jpg"
     end
 
+    test "a protocol-relative poster keeps its own host and takes the site's scheme" do
+      video = video(type: :mux, meta: %{"mux" => %{"playback_id" => "abc123"}})
+      node = VideoObject.build(video, poster: "//cdn.example/cover.jpg")
+      assert node.thumbnailUrl == "http://cdn.example/cover.jpg"
+    end
+
     test "a block's title names the video" do
       node =
         [type: :mux, title: nil, meta: %{"mux" => %{"playback_id" => "abc123"}}]

@@ -120,7 +120,7 @@ defmodule Brando.DatasourcesTest do
   end
 
   test "list datasources" do
-    assert Brando.Datasource.list_datasources() == {:ok, []}
+    assert Brando.Datasource.list_datasources() == {:ok, [to_string(Brando.SyncTest.Article)]}
   end
 
   test "list datasource keys" do

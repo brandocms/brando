@@ -285,13 +285,20 @@ window.BrandoBlockPatch = (function () {
   // may replace. The container carries every setting, so a change shows after
   // the site's player has replaced the `<video>` too.
   const PLAYER_ATTRIBUTES = [
-    'data-src', 'data-autoplay', 'data-controls', 'data-loop', 'data-muted', 'data-preload', 'data-progress',
+    'data-src', 'data-poster', 'data-autoplay', 'data-controls', 'data-loop', 'data-muted', 'data-preload', 'data-progress',
   ]
   const VIDEO_ATTRIBUTES = ['autoplay', 'loop', 'muted', 'controls']
 
+  // The cover picture can change under a fixed poster. Compare its source,
+  // ignoring sizes and loading attributes the site's lazy loader changes.
+  function coverSource(player) {
+    const image = player.querySelector('[data-cover] picture > img')
+    return image && (image.dataset.srcset || image.dataset.src || image.srcset || image.src)
+  }
+
   /**
    * A booted video player showing what the new HTML says: the same source,
-   * played the same way. It is kept as it is; a changed source or playback
+   * poster and playback settings. A changed source, poster or playback
    * setting replaces it. The `<video>` is compared only while it is still the
    * server's.
    * @param {Element} fromEl - The element in the page
@@ -301,7 +308,8 @@ window.BrandoBlockPatch = (function () {
   function isUnchangedPlayer(fromEl, toEl) {
     if (!fromEl.hasAttribute('data-smart-video') ||
         !(fromEl.hasAttribute('data-booted') || fromEl.hasAttribute('data-view-type')) ||
-        PLAYER_ATTRIBUTES.some(name => fromEl.getAttribute(name) !== toEl.getAttribute(name))) {
+        PLAYER_ATTRIBUTES.some(name => fromEl.getAttribute(name) !== toEl.getAttribute(name)) ||
+        coverSource(fromEl) !== coverSource(toEl)) {
       return false
     }
 
@@ -339,19 +347,9 @@ window.BrandoBlockPatch = (function () {
       },
 
       skipFromChildren(fromEl, toEl) {
-        // Preserve a live video player's internals while it shows what the new
-        // HTML says (`isUnchangedPlayer`). A container counts as booted if EITHER
-        // the live-preview stub (data-booted) OR the host frontend's real player
-        // (data-view-type, set by SmartVideo on init) has claimed it. The frontend
-        // boots on full load and marks the container with data-view-type — NOT
-        // data-booted — so a full-body rerender that only checked data-booted
-        // would re-morph the container, tear out the mounted player, and leave a
-        // gray box. Checking both markers keeps booted videos intact across
-        // rerender while still re-rendering ones whose source or playback
-        // settings actually changed.
-        if (isUnchangedPlayer(fromEl, toEl)) {
-          return true
-        }
+        // Compare players only in onBeforeElUpdated. Here morphdom has
+        // already copied the incoming attributes, so even a changed poster
+        // would compare equal and leave the old player beside the new one.
         // Iframes are opaque — never morph their children. A `<noscript>` is
         // text in the page but parsed elements in the new HTML, so morphing
         // its children would put a live `<video src>` in it, and it would load.

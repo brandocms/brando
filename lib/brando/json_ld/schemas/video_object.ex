@@ -8,7 +8,7 @@ defmodule Brando.JSONLD.Schema.VideoObject do
   them is missing rather than emitting a node Google would flag:
 
     * `name` — the video's title, or the title a video block gives it.
-    * `thumbnailUrl` — the video's thumbnail image, else the provider's
+    * `thumbnailUrl` — the video element's poster, the video's thumbnail image, or the provider's
       poster frame (Mux, Bunny, Cloudflare Stream, Vimeo). Signed Mux and
       Cloudflare videos have no public poster frame.
     * `uploadDate` — when the video was added to Brando.
@@ -52,19 +52,25 @@ defmodule Brando.JSONLD.Schema.VideoObject do
 
     * `:name` - a title that takes precedence over the video's own, such as a
       video block's title override.
+    * `:poster` - an explicit poster URL from the block.
   """
   @spec build(term(), keyword()) :: t() | nil
   def build(video, opts \\ [])
 
   def build(%Video{status: status} = video, opts) when status in [:ready, nil] do
+    content_url = content_url(video)
+    # Iframes and unavailable streams have no video element to take a poster.
+    # An upload can render from its path before the file is preloaded.
+    poster = if content_url || video.type == :upload, do: absolute(opts[:poster])
+
     node = %__MODULE__{
       "@id": id(video),
       name: present(Keyword.get(opts, :name)) || present(video.title),
       description: present(video.caption),
-      thumbnailUrl: thumbnail_url(video),
+      thumbnailUrl: poster || thumbnail_url(video),
       uploadDate: Brando.JSONLD.to_datetime(video.inserted_at),
       duration: duration(video.duration),
-      contentUrl: content_url(video),
+      contentUrl: content_url,
       embedUrl: embed_url(video),
       width: video.width,
       height: video.height
@@ -120,14 +126,12 @@ defmodule Brando.JSONLD.Schema.VideoObject do
     |> then(&("PT" <> &1))
   end
 
-  defp thumbnail_url(%Video{thumbnail: %Brando.Images.Image{} = image}) do
-    case Brando.JSONLD.Schema.ImageObject.build(image) do
-      %{url: url} when is_binary(url) -> url
-      _ -> nil
+  defp thumbnail_url(video) do
+    case Helpers.cover_image(video) do
+      nil -> video |> Helpers.thumbnail_url() |> absolute()
+      image -> Brando.JSONLD.Schema.ImageObject.build(image).url
     end
   end
-
-  defp thumbnail_url(video), do: video |> Helpers.thumbnail_url() |> absolute()
 
   defp content_url(%Video{type: :upload, file: %Brando.Files.File{}} = video), do: playback_url(video)
   defp content_url(%Video{type: :upload}), do: nil
@@ -162,6 +166,7 @@ defmodule Brando.JSONLD.Schema.VideoObject do
 
   defp absolute("http://" <> _ = url), do: url
   defp absolute("https://" <> _ = url), do: url
+  defp absolute("//" <> _ = url), do: Utils.hostname() |> URI.merge(url) |> URI.to_string()
   defp absolute("/" <> _ = path), do: Utils.hostname(path)
   defp absolute(_), do: nil
 

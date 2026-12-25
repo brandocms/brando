@@ -121,6 +121,14 @@ defmodule E2EFixtureController do
     create_captioned_video_page()
   end
 
+  defp build_scenario("video-covers") do
+    create_video_covers_page(false)
+  end
+
+  defp build_scenario("video-explicit-poster") do
+    create_video_covers_page(true)
+  end
+
   # The E2E admin itself in Norwegian, so it still sees what it owns
   # (assistant proposals, drafts). Rolled back with the sandbox.
   defp build_scenario("admin-language-no") do
@@ -1129,6 +1137,55 @@ defmodule E2EFixtureController do
       })
 
     publish_block!(module, block, user, "Template video", "template-video")
+    user
+  end
+
+  # The same Bunny video with a shared library thumbnail and a cover
+  # chosen for this block alone. Both images are local to the fixture.
+  defp create_video_covers_page(explicit_poster?) do
+    user = get_admin_user()
+    module = Repo.get_by!(Brando.Content.Module, class: "video-player")
+    shared = create_labelled_image("shared-cover", {900, 900}, "Location", [35, 84, 70])
+    cover = create_labelled_image("block-cover", {900, 900}, "Studio", [38, 63, 92])
+
+    if explicit_poster? do
+      ref = Repo.get_by!(Brando.Content.Ref, module_id: module.id, name: "video")
+      updated = put_in(ref.data.data.poster, "/media/" <> shared.path)
+      Repo.update!(Ecto.Changeset.change(ref, data: updated.data))
+    end
+
+    video =
+      Repo.insert!(%Brando.Videos.Video{
+        type: :bunny,
+        title: "An interview with the director",
+        meta: %{"bunny" => %{"video_guid" => Ecto.UUID.generate()}},
+        thumbnail_id: shared.id,
+        config_target: "default",
+        width: 1280,
+        height: 720,
+        creator_id: user.id
+      })
+
+    block =
+      Repo.insert!(%Brando.Content.Block{
+        type: :module,
+        module_id: module.id,
+        uid: Utils.generate_uid(),
+        creator_id: user.id,
+        refs: [
+          %Brando.Content.Ref{
+            name: "video",
+            uid: Utils.generate_uid(),
+            video_id: video.id,
+            data: %Brando.Villain.Blocks.VideoBlock{
+              type: "video",
+              data: %Brando.Villain.Blocks.VideoBlock.Data{cover_image_id: cover.id}
+            }
+          }
+        ]
+      })
+
+    publish_block!(module, block, user, "Director interview", "director-interview")
     user
   end
 

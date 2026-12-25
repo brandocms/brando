@@ -1184,11 +1184,11 @@ defmodule BrandoAdmin.Components.VideoPicker do
   defp video_type_label(type), do: type |> to_string() |> String.capitalize()
 
   defp video_preview(assigns) do
-    thumbnail_url =
-      Brando.Videos.Helpers.thumbnail_url(assigns.video) ||
-        Brando.Videos.Helpers.derive_external_thumbnail_url(assigns.video)
-
-    assigns = assign(assigns, :thumbnail_url, thumbnail_url)
+    assigns =
+      assign(assigns,
+        cover: Brando.Videos.Helpers.cover_image(assigns.video),
+        thumbnail_url: Brando.Videos.Helpers.provider_thumbnail_url(assigns.video)
+      )
 
     ~H"""
     <div
@@ -1198,8 +1198,8 @@ defmodule BrandoAdmin.Components.VideoPicker do
     >
       <.icon name="film" />
       <%= cond do %>
-        <% @video.thumbnail -> %>
-          <Content.image image={@video.thumbnail} size={:smallest} />
+        <% @cover -> %>
+          <Content.image image={@cover} size={:smallest} />
         <% @thumbnail_url -> %>
           <img src={@thumbnail_url} loading="lazy" />
         <% @video.type == :upload && @video.file -> %>

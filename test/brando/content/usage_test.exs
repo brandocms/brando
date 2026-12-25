@@ -278,11 +278,65 @@ defmodule Brando.Content.UsageTest do
       BrandoIntegration.Repo.query!(~s(CREATE SCHEMA "#{@block_prefix}"))
 
       for table <-
-            ~w(images videos files pages pages_blocks pages_alternates content_blocks content_refs content_vars content_table_rows content_identifiers galleries_gallery_objects) do
+            ~w(images videos files pages pages_blocks pages_alternates content_blocks content_refs content_vars content_table_rows content_identifiers content_block_identifiers content_modules galleries_gallery_objects synctest_articles) do
         BrandoIntegration.Repo.query!(~s|CREATE TABLE "#{@block_prefix}".#{table} (LIKE public.#{table} INCLUDING ALL)|)
       end
 
       %{user: Factory.insert(:random_user)}
+    end
+
+    test "video renders and cached field owners stay in the current environment", c do
+      alias Brando.Cache.Query
+      alias Brando.SyncTest.Article
+      alias Brando.Tenant
+
+      preserve_query_cache(Article)
+      other = "tenant_usage_preview"
+      id = System.unique_integer([:positive])
+      query = {:single, Article.__schema__(:source), %{matches: %{id: id}}}
+
+      for prefix <- [other, @block_prefix] do
+        Tenant.with_prefix(prefix, fn -> Query.put(Query.hash_query(query), prefix, :infinite, id) end)
+      end
+
+      Tenant.with_prefix(@block_prefix, fn ->
+        video = Brando.Repo.insert!(Factory.build(:video))
+        Brando.Repo.insert!(%Article{id: id, title: "Film", slug: "film", clip_id: video.id, creator_id: c.user.id})
+
+        identifier =
+          Brando.Repo.insert!(%Brando.Content.Identifier{
+            schema: Article,
+            entry_id: id,
+            title: "Film",
+            language: :en,
+            status: :published,
+            updated_at: DateTime.utc_now(:second)
+          })
+
+        page =
+          Brando.Repo.insert!(%Page{
+            title: "Here",
+            uri: "here",
+            template: "default.html",
+            language: :en,
+            creator_id: c.user.id
+          })
+
+        block = Brando.Repo.insert!(%Block{type: :module, source: Page.Blocks, uid: Brando.Utils.generate_uid()})
+        Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+        Brando.Repo.insert!(%Brando.Content.BlockIdentifier{block_id: block.id, identifier_id: identifier.id})
+
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          jobs = Brando.Content.Blocks.render_entries_with_video_id(video.id)
+          assert Enum.all?(jobs, fn {:ok, job} -> job.args["tenant_prefix"] == @block_prefix end)
+          entries = for {:ok, job} <- jobs, do: {job.args["schema"], job.args["entry_id"]}
+          assert Enum.sort(entries) == Enum.sort([{to_string(Article), id}, {to_string(Page), page.id}])
+        end)
+
+        assert {:miss, _, _} = Query.try_cache(query, true)
+      end)
+
+      assert {:hit, ^other} = Tenant.with_prefix(other, fn -> Query.try_cache(query, true) end)
     end
 
     test "a block's variables and refs use their images, videos and files in the site's own schema", c do
