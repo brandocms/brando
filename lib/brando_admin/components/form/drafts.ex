@@ -189,7 +189,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  def capture(socket, params), do: do_capture(socket, params, nil)
+  def capture(socket, params) do
+    if offline?(socket),
+      do: do_capture(socket, offline_params(socket, params), :offline),
+      else: do_capture(socket, params, nil)
+  end
 
   defp block_forms(params) do
     Map.new(params["blocks"] || %{}, fn {uid, encoded} ->
@@ -384,7 +388,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     if kind == :offline do
       BrandoAdmin.LiveView.Form.Tabs.offer_copy()
-      socket |> assign(:offline_main, nil) |> assign(:offline_blocks, %{}) |> rotate()
+      socket = socket |> assign(:offline_main, nil) |> assign(:offline_blocks, %{}) |> rotate()
+      if socket.assigns.tab_editing?, do: refresh_candidates(socket), else: socket
     else
       socket
     end

@@ -6427,6 +6427,11 @@ msgstr "Kunne ikke sjekke om mottakeren kan lese oppføringen"
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr "Kunne ikke sjekke hvilke nettsteder som bruker disse videoene. Prøv igjen om litt."
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Could not collect the shared text. Nothing was saved. Try saving again."
+msgstr "Kunne ikke hente den delte teksten. Ingenting ble lagret. Prøv å lagre på nytt."
+
 #: lib/brando_admin/components/environment_review.ex
 #, elixir-autogen, elixir-format
 msgid "Could not compare these environments."
@@ -24125,6 +24130,11 @@ msgstr "Denne eksporten er ikke tilgjengelig."
 msgid "This field is locked"
 msgstr "Dette feltet er låst"
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared as rich text. It is read-only in this form."
+msgstr "Dette feltet deles som rik tekst. Det er skrivebeskyttet i dette skjemaet."
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This field’s footnote module set has no suitable modules. Add a Text module to it first."
@@ -24488,6 +24498,11 @@ msgstr "Dette nettstedet kjører ingen notifications-kø, så varsler til Slack,
 #, elixir-autogen, elixir-format
 msgid "This suggestion was already reviewed"
 msgstr "Dette forslaget er allerede gjennomgått"
+
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This text contains formatting that shared editing cannot preserve. It is read-only."
+msgstr "Teksten har formatering som ikke kan bevares ved samtidig redigering. Den er skrivebeskyttet."
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format

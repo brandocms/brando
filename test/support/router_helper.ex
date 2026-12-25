@@ -394,6 +394,13 @@ defmodule BrandoAdmin.TransformerSaveTest.ReelFormLive do
   def render(assigns), do: Brando.Test.LiveViews.form(assigns, "reel_form", "Reel")
 end
 
+defmodule BrandoAdmin.RichTextRows.DisagreeingFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.RichTextRows.Disagreeing
+
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "disagreeing_form", "Rows", name: :plain)
+end
+
 # Any form of the note, by the live action (RichTextDefaultFormTest)
 defmodule BrandoAdmin.RichTextDefaultFormTest.NoteFormLive do
   @moduledoc false
@@ -550,6 +557,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/reels/create", BrandoAdmin.TransformerSaveTest.ReelFormLive, :create
     live "/reels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ReelFormLive, :update
     live "/showreels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ShowreelFormLive, :update
+    live "/rich-rows/update/:entry_id", BrandoAdmin.RichTextRows.DisagreeingFormLive, :update
     live "/rich-notes/update/:entry_id", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :default
     live "/rich-notes/update/:entry_id/omitted", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :omitted
     live "/rich-notes/update/:entry_id/plain", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :plain

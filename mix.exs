@@ -302,6 +302,7 @@ defmodule Brando.Mixfile do
       # liveview
       {:phoenix_live_view, "1.2.16"},
       {:phoenix_html, "~> 4.4"},
+      {:y_ex, "~> 0.15.0"},
 
       # hashing/passwords
       {:bcrypt_elixir, "~> 3.0 or ~> 4.0"},

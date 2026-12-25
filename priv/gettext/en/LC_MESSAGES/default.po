@@ -6427,6 +6427,11 @@ msgstr ""
 msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Could not collect the shared text. Nothing was saved. Try saving again."
+msgstr ""
+
 #: lib/brando_admin/components/environment_review.ex
 #, elixir-autogen, elixir-format
 msgid "Could not compare these environments."
@@ -24123,6 +24128,11 @@ msgstr ""
 msgid "This field is locked"
 msgstr ""
 
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared as rich text. It is read-only in this form."
+msgstr ""
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This field’s footnote module set has no suitable modules. Add a Text module to it first."
@@ -24485,6 +24495,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "This suggestion was already reviewed"
+msgstr ""
+
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "This text contains formatting that shared editing cannot preserve. It is read-only."
 msgstr ""
 
 #: lib/brando_admin/live_view/listing/delete_description.ex

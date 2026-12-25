@@ -30,6 +30,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
       |> assign(:custom_component, Map.get(assigns.input, :component))
       |> assign_new(:form_cid, fn -> nil end)
       |> assign_new(:form_id, fn -> nil end)
+      |> assign_new(:read_only_message, fn -> nil end)
       |> assign_new(:read_generation, fn -> nil end)
       |> assign_new(:source_locked, fn -> false end)
 
@@ -87,14 +88,14 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
         <Primitives.input
           field={@form[@input.name]}
           label={@label}
-          instructions={@instructions}
+          instructions={if @read_only_message && @input.type != :rich_text, do: read_only_notice(@read_only_message)}
           placeholder={@placeholder}
-          opts={user_opts(@input, @current_user)}
+          opts={user_opts(@input, @current_user, @read_only_message)}
           type={@input.type}
           current_user={@current_user}
           form_id={@form_id}
           target={@form_cid}
-          ai_actions={@input.actions}
+          ai_actions={if @read_only_message, do: [], else: @input.actions}
         />
       <% end %>
     <% end %>
@@ -103,9 +104,21 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
 
   # A top-level input renders locked exactly when a save ignores it
   # (`LockedFields`)
-  defp user_opts(input, user) do
+  defp user_opts(input, _user, message) when is_binary(message) and input.type != :rich_text do
+    (input.opts || []) |> Keyword.delete(:instructions) |> Keyword.put(:locked, true)
+  end
+
+  defp user_opts(input, user, _) do
     locked? = LockedFields.locked_input?(input, BrandoAdmin.Authorization.superuser?(user))
     Keyword.put(input.opts || [], :locked, locked?)
+  end
+
+  defp read_only_notice(message) do
+    assigns = %{message: message}
+
+    ~H"""
+    <span role="status">{@message}</span>
+    """
   end
 
   defp hidden?(%BlueprintInput{opts: opts}, form), do: Visibility.hidden?(opts, form)

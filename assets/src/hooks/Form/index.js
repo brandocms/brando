@@ -18,6 +18,7 @@ export default (app) => ({
   mounted() {
     this.skipKeydown = this.el.hasAttribute('data-skip-keydown')
     this.$form = this.el.querySelector('form.main-form')
+    this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
     this.draftRecovery = draftRecovery(this)
@@ -188,7 +189,9 @@ export default (app) => ({
         // Lock the field wrapper — sticky: the form re-renders on every
         // validate and a plain classList.add would be wiped by the patch
         const fieldWrapper = fieldPresence.closest('.field-wrapper')
-        if (fieldWrapper) {
+        const shared = this.textEpoch && !fieldWrapper?.querySelector('.code-editor') &&
+          fieldWrapper?.querySelector('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone], .tiptap-text')
+        if (fieldWrapper && !shared) {
           this.js().addClass(fieldWrapper, 'field-locked')
         }
       }
@@ -209,7 +212,21 @@ export default (app) => ({
       })
   },
 
+  textSession(epoch = this.el.dataset.textSession) {
+    if ((epoch ?? null) === (this.textEpoch ?? null)) return
+    this.textEpoch = epoch
+    this.sharedText?.destroy()
+    this.sharedText = null
+    this.el.brandoSession = epoch && import('../../Presence/sharedText').then(({ sharedText }) => {
+      if (this.textEpoch === epoch && this.el.isConnected && !this.sharedText) this.sharedText = sharedText(this)
+      return this.sharedText
+    })
+    this.el.dispatchEvent(new Event('brando:text-session'))
+  },
+
   updated() {
+    this.textSession()
+    this.sharedText?.updated()
     this.tabs.updated()
     this.draftRecovery?.updated()
     this.updateToolbarOffset()
@@ -219,6 +236,7 @@ export default (app) => ({
   },
 
   destroyed() {
+    this.textSession(null)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()
@@ -261,10 +279,12 @@ export default (app) => ({
   },
 
   disconnected() {
+    this.textSession(null)
     this.draftRecovery?.disconnected()
     this.trackOfflineEdits(true)
   },
   reconnected() {
+    this.textSession()
     this.draftRecovery?.reconnected()
     this.trackOfflineEdits(false)
   },

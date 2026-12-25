@@ -244,9 +244,8 @@ defmodule Brando.RichTextRows.Disagreeing do
   @moduledoc false
   # Forms that disagree on a field, at the top and in each kind of row, and
   # fields only named forms draw (Brando.Villain.RichTextTemplateReadsTest,
-  # Brando.Villain.RichTextRowsPrintingTest). Only structs are built; the
-  # tables are there because a moved identifier's links are looked for in
-  # every Blueprint with rich text.
+  # Brando.Villain.RichTextRowsPrintingTest). SharedTextTest saves two
+  # independent embedded lists through the named plain form.
   use Brando.Blueprint,
     application: "Brando",
     domain: "RichTextRows",
@@ -442,5 +441,35 @@ defmodule Brando.RichTextRows.DisagreeingItem do
 
   relations do
     relation :disagreeing, :belongs_to, module: Brando.RichTextRows.Disagreeing
+  end
+end
+
+defmodule Brando.RichTextRows do
+  @moduledoc false
+  use BrandoAdmin, :context
+  use Brando.Query
+
+  import Ecto.Query, only: [from: 1, from: 2, where: 3, limit: 2]
+
+  alias Brando.RichTextRows.Disagreeing
+
+  query :single, Disagreeing, do: fn query -> from(q in query) end
+
+  matches Disagreeing do
+    fn
+      {:id, id}, query -> from q in query, where: q.id == ^id
+    end
+  end
+
+  mutation :update, Disagreeing
+
+  # SharedTextTest can reject a valid form inside the database write.
+  defoverridable update_disagreeing: 2
+
+  def update_disagreeing(changeset, user) do
+    case Process.delete({__MODULE__, :prepare_update}) do
+      nil -> super(changeset, user)
+      prepare -> super(Ecto.Changeset.prepare_changes(changeset, prepare), user)
+    end
   end
 end

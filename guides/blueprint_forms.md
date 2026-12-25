@@ -123,6 +123,137 @@ Give `BrandoAdmin.Components.Form`:
 * slots: the optional `:instructions` and `:footer`. A `:header` slot is
   accepted and not shown.
 
+## Editing text together
+
+Two editors can type in the same field of a saved entry. Each sees the
+merged text as they work. In rich text a coloured caret shows where the
+other editor is working. Undo acts on your edits. Each form saves the
+merged text of the fields it can write. Saving a form with a locked
+field leaves that field open to changes from other writers.
+If the editor cannot collect the shared text in time, the form stays
+open and nothing is saved. Try saving again.
+
+Edits that arrive during the write stay pending for the next save.
+If two saves finish out of order and the database holds the older text,
+you can keep typing and save the newer text from either tab. If the
+server adjusts a value, such as a URI that was already taken, both
+editors see the adjusted value unless someone has edited the field
+again. If an older save then writes its URI, the adjusted URI stays
+pending in both tabs for the next save.
+
+Shared text follows its row when you reorder a table or save a new
+subform row. You can open another field in that row or keep typing while
+other editors save it. When several editors save the same new row, its
+text and undo history follow the row that survives, even if the save
+notices arrive out of order. An editor who opens the entry during a
+save joins the same text, even if other tabs still show the new row
+without its saved ID. If another editor adds a sibling row, you keep
+editing the row you opened.
+
+An outside save updates fields with no pending edits. For example, if
+someone restores an earlier title while a form is finishing a save,
+both editors see the restored title. If the form fails validation,
+the restored title and the errors on other inputs stay visible. Saving
+a different field keeps the title. When the outside save includes
+subform rows, both editors see the updated text even if they first
+opened the field while Brando was checking that save.
+
+If a writer disconnects before reporting what it stored, Brando may
+be unable to tell whether an older save or an outside update changed
+the field. Both tabs keep the newer text pending for the next save,
+even if another writer finishes in the meantime.
+
+If you undo a change after a form collects the text, even while it
+renders blocks, the undo stays pending until a save stores it. If you
+restore the original title and save before your tab sees another
+editor’s save, the database may still hold their title. Both tabs keep
+your undo through unrelated updates, and either editor can save it
+again. This also applies to an undo in a subform row when an outside
+update changes only the entry title. Once the text is saved, receiving
+the same edit again doesn’t make it pending or prevent an outside
+update.
+
+You see text changes immediately. The list shows its new order when
+you leave the field. If you submit just as the list is redrawn, the
+form skips the old list. Shared edits it skipped stay pending for
+the next save. Other lists can still be saved.
+
+Saving a list after removing a row discards that row’s shared text.
+A save by someone who hasn’t seen the new row leaves its text alone.
+If your tab receives a removal just before you disconnect, Brando
+recovers offline edits to that unsaved row in a new row, even if nobody
+had opened the field before you went offline. A removal received only
+in a waiting tab leaves the editing tab’s recovery alone.
+
+Restoring a recovery copy also restores the text of rows you removed
+locally, including fields left empty in the copy. A translation fill
+replaces the text in the affected fields. Other rows keep their editing
+history.
+
+When a note crosses the edge of a link, button or jump anchor, Brando
+keeps the link or anchor intact and marks both parts of the note with
+the same note ID.
+
+You can type while a plain input connects unless another form uses rich
+text for the same field. In that case the plain input waits for the
+session to confirm it can accept plain text. Brando uses the browser’s
+selection and the other editor’s latest deletion to distinguish edits
+to repeated characters. Several separate edits before the input connects
+can still be ambiguous. Check the merged text before saving in that case.
+
+This feature is off by default. To try it, rebuild the application's
+backend assets with the matching Brando release, set the following option
+and restart the application. Have editors save and close their forms
+before switching it on or off.
+
+```elixir
+config :brando, :collaborative_text, true
+```
+
+Start on a single node with two accounts and check your own forms,
+including restricted accounts, rich text styles and recovery copies.
+Editors of the same entry need to reach the same node. To turn sharing
+off, remove the option or set it to `false`. No database migration is
+needed. The ordinary editor opens no text document or extra connection.
+
+* Brando shares plain and localized text inputs, textareas and Tiptap fields in the entry
+  form and in keyed subform rows. In blocks it shares text variables,
+  including table cells and child blocks, headings, body text, comments,
+  descriptions, anchors and text overrides on media references. CodeMirror
+  keeps field presence and the last value sent. Controls in custom forms,
+  transformer editors and rows without a stable key keep their usual sync.
+* The server checks access on every edit. Only the active editing tab can
+  write. Opening a revision as a working copy takes that form out of the
+  shared document until the editor returns to the saved entry.
+* Stored rich text that the shared editor cannot represent stays read-only.
+  If someone restores such a value while the shared field is open, the
+  editor shows the restored text. Saving other fields preserves the
+  original HTML. If an earlier save overwrites a restored working copy,
+  the restored text stays pending for the next save. Tiptap resumes
+  editing when someone restores supported content. To edit the original
+  HTML, open the form with sharing disabled.
+* While the session shares a field as rich text, a form that shows it as
+  a plain input marks it read-only. Saving other fields preserves line
+  breaks even when the plain input can show only one line. Use the rich
+  text editor to make changes. Read-only fields cannot run or accept AI
+  suggestions, including when you reopen an entry with unsupported formatting.
+* The entry session starts each field with the form’s text on first use.
+  If another editor has already saved a new row and your form is still
+  showing the temporary row, the field starts with the saved text.
+  If a save fails validation, a new row stays in the form for correction.
+  If the writer disconnects after storing the row but before announcing
+  the save, an editor opening it during the session’s grace period can
+  continue in the same shared field.
+  The session holds one Yjs document in memory, scoped by tenant, entry
+  and language. Browser bindings receive only the field they open over
+  the existing LiveView connection. Block order and nesting stay in the
+  ordered block store.
+  When the last editor leaves and the session's grace period expires, its
+  text history goes away. The saved columns hold ordinary strings and HTML.
+  When an editor reconnects with offline changes, Brando keeps the
+  submitted form in a recovery copy before applying shared text. Check
+  that copy for unsent edits. Brando does not rebase them automatically.
+
 ## The form
 
 ```elixir

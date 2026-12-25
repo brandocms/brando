@@ -88,11 +88,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   def connect(socket) do
     params = (connected?(socket) && get_connect_params(socket)) || %{}
 
-    tab =
-      case params["brando_tab"] do
-        tab when is_binary(tab) and byte_size(tab) in 1..64 -> tab
-        _ -> Ecto.UUID.generate()
-      end
+    browser_tab = browser_tab(params["brando_tab"])
 
     seq =
       case params["brando_tab_seq"] do
@@ -100,8 +96,13 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
         _ -> 0
       end
 
-    assign(socket, :tab_connect, %{tab: tab, seq: seq})
+    # A generated claim ID lasts only for this connection. Only the
+    # browser's own ID can identify a tab again during recovery.
+    assign(socket, :tab_connect, %{tab: browser_tab || Ecto.UUID.generate(), seq: seq, browser_tab: browser_tab})
   end
+
+  defp browser_tab(tab) when is_binary(tab) and byte_size(tab) in 1..64, do: tab
+  defp browser_tab(_), do: nil
 
   @doc """
   Track this tab on the entry's topic and take its mode. Called once the
@@ -405,7 +406,15 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   def publish(socket, state, extra \\ nil) do
     previous = current()
     generation = if state.mode == previous.mode, do: Map.get(previous, :generation, 0), else: make_ref()
-    access = %{mode: state.mode, other: state.other, closed?: state.closed?, generation: generation}
+
+    access = %{
+      mode: state.mode,
+      other: state.other,
+      closed?: state.closed?,
+      generation: generation,
+      browser_tab: get_in(socket.assigns, [:tab_connect, :browser_tab])
+    }
+
     Process.put(@key, access)
 
     if form_id = form_id(socket) do

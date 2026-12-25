@@ -2781,6 +2781,42 @@ defmodule E2EFixtureController do
     json(conn, %{images: images})
   end
 
+  def collaborative_text(conn, %{"action" => "on"}) do
+    Application.put_env(:brando, :collaborative_text, true)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "off"}) do
+    Application.delete_env(:brando, :collaborative_text)
+    send_resp(conn, 200, "")
+  end
+
+  def collaborative_text(conn, %{"action" => "stored", "id" => id}) do
+    project = Repo.get!(E2eProject.Projects.Project, id)
+    json(conn, Map.take(project, [:title, :introduction]))
+  end
+
+  def collaborative_text(conn, %{"action" => "restore", "id" => id, "introduction" => html}) do
+    project =
+      E2eProject.Projects.Project
+      |> Repo.get!(id)
+      |> Ecto.Changeset.change(introduction: html)
+      |> Repo.update!()
+
+    :ok = Brando.EditSession.sync_saved(project)
+    json(conn, %{introduction: Repo.reload!(project).introduction})
+  end
+
+  def collaborative_text(conn, %{"action" => "memory", "id" => id}) do
+    page = Brando.Repo.get!(Pages.Page, id)
+    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(page))
+    :erlang.garbage_collect(pid)
+    {:memory, bytes} = Process.info(pid, :memory)
+    state = :sys.get_state(pid)
+    snapshots = if state.text, do: Enum.sum(for {_, %{snapshot: data}} <- state.text.fields, do: byte_size(data)), else: 0
+    json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text)})
+  end
+
   # Pages as synchronized translations, which have a trash (the SyncTest
   # article deletes for real). Application env outlives the sandbox, so a spec
   # that turns it on turns it off again after each test.
