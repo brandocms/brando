@@ -154,8 +154,12 @@ defmodule Brando.EditSessionTextTest do
   test "a join queued behind the grace timer joins the replacement process" do
     ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]), :en)
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
+    # Deliver the stop message ourselves below. The zero-grace test
+    # timer could otherwise stop the session before we suspend it.
+    :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
     EditSession.leave(pid, :shared_text)
-    %{stop_timer: {token, _}} = :sys.get_state(pid)
+    %{stop_timer: {token, timer}} = :sys.get_state(pid)
+    Process.cancel_timer(timer)
     :sys.suspend(pid)
 
     try do
