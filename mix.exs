@@ -300,7 +300,7 @@ defmodule Brando.Mixfile do
       {:ecto_sql, "~> 3.14"},
 
       # liveview
-      {:phoenix_live_view, "1.2.16"},
+      {:phoenix_live_view, "1.2.18"},
       {:phoenix_html, "~> 4.4"},
       {:y_ex, "~> 0.15.0"},
 
