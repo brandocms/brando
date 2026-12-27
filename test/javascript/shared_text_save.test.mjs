@@ -42,12 +42,12 @@ function setup(t) {
       return session
     }
     const session = connect()
-    const open = name => {
+    const open = (name, tiptap) => {
       const input = Object.assign(new EventTarget(), {
         name: 'entry[' + name + ']', value: '', form, isConnected: true,
         matches: () => true, closest: () => null,
       })
-      session.bind(input)
+      session.bind(input, tiptap)
       const emit = type => {
         const event = new Event(type, { bubbles: true })
         input.dispatchEvent(event)
@@ -168,6 +168,28 @@ for (const reason of ['epoch changed', 'removed', 'reused row', 'rejected', 'mis
     assert.deepEqual(sent, [{ form: 'title=Original' }])
   })
 }
+
+test('a removed caption cancels its pending reset and cannot clear the replacement editor', async t => {
+  const { open, save, sent, notices, session } = setup(t)()
+  const tiptap = { startEditor: t.mock.fn(), clearEditor: t.mock.fn() }
+  const caption = open('caption', tiptap)
+  caption.type('')
+  await save({ mode: 'new' })
+  assert.deepEqual(sent, [])
+
+  // The reply is in flight when the same input is used for another row.
+  caption.answer()
+  session.release(caption.input)
+  caption.input.value = '<p>Replacement</p>'
+  session.bind(caption.input, tiptap)
+  await Promise.resolve()
+  assert.equal(tiptap.startEditor.mock.callCount(), 0)
+  assert.equal(tiptap.clearEditor.mock.callCount(), 0)
+  assert.equal(caption.input.value, '<p>Replacement</p>')
+  assert.deepEqual(notices, ['retry'])
+  save()
+  assert.deepEqual(sent, [{ form: 'title=Original' }])
+})
 
 test('a rejected import cancels a pending save once and a retry sends the edit with the new choice', async t => {
   const { promise, reject } = Promise.withResolvers()

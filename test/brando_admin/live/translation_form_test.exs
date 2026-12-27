@@ -507,6 +507,38 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert %{work_items: [%{kind: :review}]} = Translations.get_pending_version(Article, c.target.id)
     end
 
+    test "a refused recovery copy's minor save leaves translation review on for a reviewed save", c do
+      view = open(c.conn, c.source.id)
+      type_title(view, "Ny tittel")
+      main = view |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
+
+      view
+      |> with_target(cid_of(view, "#article_form-el"))
+      |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
+
+      assert_push_event(view, "b:draft-saved", %{id: "article_form"})
+      kill_live(view)
+
+      view = open(c.conn, c.source.id)
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      refute has_element?(view, "[data-testid=draft-panel]")
+      {:ok, _} = Brando.Content.update_module(c.module, %{multi: true, help_text: %{"en" => "Help"}}, c.current_user)
+      save_source(view, choose_minor_save(view))
+      assert has_element?(view, "[data-testid=draft-panel] [role=alert]")
+      assert load(c.source.id).title == "Tittel"
+
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+      view |> element("button[phx-click*='review_entry']") |> render_click()
+      accept = "#article_form-impact [phx-value-mode=push_submit]"
+      await_selector(view, accept)
+      view |> element(accept) |> render_click()
+      assert_push_event(view, "b:submit", %{token: token, collect: true})
+      save_source(view, %{"token" => token})
+      assert load(c.source.id).title == "Ny tittel"
+      assert %{work_items: [%{kind: :review}]} = Translations.get_pending_version(Article, c.target.id)
+    end
+
     test "a minor save of the source asks for no review of changed text", %{conn: conn} = c do
       [join] = load(c.source.id).entry_blocks
       set_text(join.block, "Første avsnitt, rettet")

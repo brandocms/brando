@@ -133,6 +133,8 @@ field leaves that field open to changes from other writers.
 If the editor cannot collect the shared text in time, the form stays
 open and nothing is saved. Try saving again.
 
+If you press Save again while Brando collects the entry or waits for
+your browser to send the form, the first save keeps its destination.
 Edits that arrive during the write stay pending for the next save.
 If two saves finish out of order and the database holds the older text,
 you can keep typing and save the newer text from either tab. If the
@@ -201,6 +203,9 @@ you edited is still connecting, Brando sends your latest edit before
 collecting the entry. If the field fails to connect, Brando cancels
 that save and asks you to try again. Saving again retries a failed
 download of the shared editor. Check the merged text before you save.
+A rich text editor that was still loading when the connection dropped
+opens after you reconnect. You can reset a caption to its default while
+the editor loads. Saving waits for the reset to reach the shared text.
 
 Brando uses the browser’s selection and the other editor’s latest
 deletion to distinguish edits to repeated characters. Several separate

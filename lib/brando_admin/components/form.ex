@@ -1579,6 +1579,15 @@ defmodule BrandoAdmin.Components.Form do
 
   defp assign_settings_save_target(socket), do: socket
 
+  defp requested_save_mode(socket, params) do
+    cond do
+      params["mode"] == "minor" and Translation.source?(socket.assigns.translation) -> :minor
+      params["mode"] == "new" and can_create_new?(socket.assigns.schema) -> :new
+      params["stay"] == true -> :stay
+      true -> :default
+    end
+  end
+
   # A reviewed write and the menu choices override the destination for
   # this save only. An ordinary submit keeps the form's own destination.
   defp save_target(%{assigns: %{review_guard: {_, _}}}), do: :self
@@ -5392,7 +5401,9 @@ defmodule BrandoAdmin.Components.Form do
       socket
       |> assign(:all_blocks_received?, true)
       |> assign(:all_transformers_received?, true)
-      |> assign(:save_collecting_since, nil)
+      # Keep the first save's destination and rows until the browser
+      # answers. A second shortcut cannot stand in for the token.
+      |> assign(:save_collecting_since, System.monotonic_time(:millisecond))
       |> assign(:save_token, token)
       |> push_event("b:submit", %{token: token})
     else
@@ -6811,7 +6822,7 @@ defmodule BrandoAdmin.Components.Form do
         # A stale frontend or translation clears processing on refusal.
         # The incoming socket tells us whether this submit collected rows.
         if result.assigns[:save_token] == :submit,
-          do: {:noreply, discard_submit(assign(result, :save_mode, nil), socket.assigns.processing)},
+          do: {:noreply, discard_submit(result, socket.assigns.processing)},
           else: {:noreply, result}
     end
   end
@@ -6822,15 +6833,11 @@ defmodule BrandoAdmin.Components.Form do
     if collecting_save?(socket) do
       {:noreply, socket}
     else
-      mode =
-        cond do
-          params["mode"] == "minor" and Translation.source?(socket.assigns.translation) -> :minor
-          params["mode"] == "new" and can_create_new?(socket.assigns.schema) -> :new
-          params["stay"] == true -> :stay
-          true -> nil
-        end
+      # A missed continuation must never let a retry write the old rows.
+      socket = if is_integer(socket.assigns[:save_token]), do: discard_submit(socket), else: socket
 
-      {:noreply, result} = handle_event("save", Plug.Conn.Query.decode(form), assign(socket, :save_mode, mode))
+      socket = assign(socket, :save_mode, requested_save_mode(socket, params))
+      {:noreply, result} = handle_event("save", Plug.Conn.Query.decode(form), socket)
 
       # Only a collection needs the choice on the next round trip. Even an
       # early refusal (e.g. an open drawer) must leave a native submit free.
@@ -6993,6 +7000,15 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, finish_permalink_redirect(socket)}
   end
 
+  # Enter in a field is a native submit. It cannot finish a button or
+  # shortcut save either, even one using the form's default destination.
+  def handle_event("save", params, %{assigns: %{save_mode: mode, save_token: token}} = socket)
+      when not is_nil(mode) and is_integer(token) do
+    if collecting_save?(socket),
+      do: {:noreply, socket},
+      else: handle_event("save", params, discard_submit(socket))
+  end
+
   # The browser never answered a reviewed b:submit. This is an ordinary
   # save, so don't reuse either its guard or the rows it collected.
   def handle_event("save", params, %{assigns: %{review_guard: guard, save_token: token}} = socket)
@@ -7047,18 +7063,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case Drafts.check_save(socket) do
       {:error, socket} ->
-        # The save stops here: the session stops keeping what it read, and
-        # the next save collects the blocks again.
-        if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
-
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:all_blocks_received?, false)
-         |> assign(:save_token, nil)
-         |> assign(:review_guard, nil)
-         |> clear_blocks_root_changesets()
-         |> take_after_save()}
+        {:noreply, discard_submit(socket, true)}
 
       :ok ->
         {:noreply, result} = handle_event("save", params, assign(socket, :draft_save_checked?, true))
@@ -7111,7 +7116,7 @@ defmodule BrandoAdmin.Components.Form do
       ) do
     # A save held for the list the editor is in is taken first: the form
     # writes the rows it shows from then on.
-    socket = socket |> assign(:save_token, nil) |> apply_held_remote(true)
+    socket = socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote(true)
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     current_user = socket.assigns.current_user
@@ -7187,7 +7192,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
-    if collecting_save?(socket), do: {:noreply, socket}, else: collect_for_save(socket)
+    if is_nil(socket.assigns[:save_token]) and collecting_save?(socket),
+      do: {:noreply, socket},
+      else: collect_for_save(socket)
   end
 
   def handle_event(
@@ -7203,7 +7210,8 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply,
      socket
      |> ship_all_field_changes()
-     |> assign(:processing, true)}
+     |> assign(:processing, true)
+     |> assign(:save_collecting_since, System.monotonic_time(:millisecond))}
   end
 
   @decorate span("brando.form.save",
@@ -7217,7 +7225,9 @@ defmodule BrandoAdmin.Components.Form do
       ) do
     # The token of the `b:submit` this write answers is used up, as in the
     # save with blocks: the same token again is a save that wrote already.
-    socket = socket |> assign(:save_token, nil) |> apply_held_remote(true) |> ship_all_field_changes()
+    socket =
+      socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote(true) |> ship_all_field_changes()
+
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     current_user = socket.assigns.current_user
@@ -9070,11 +9080,9 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # A save asks every block field for its blocks, then writes once they all
-  # answered (`event_tag_received/2`). A second save while the first is
-  # collecting (a button press and ⌘S) is the same save. A collection that
-  # never finishes stops counting after a while, so a save can be tried
-  # again.
+  # Repeated saves are one request while collecting rows and while
+  # waiting for the browser to answer `b:submit`. Each round can time out,
+  # so a lost reply leaves the editor free to try again.
   @save_collect_ms 10_000
 
   defp collecting_save?(socket) do
@@ -9101,7 +9109,7 @@ defmodule BrandoAdmin.Components.Form do
   defp discard_submit(socket), do: discard_submit(socket, socket.assigns.processing)
 
   defp discard_submit(socket, collected?) do
-    socket = assign(socket, save_token: nil, review_guard: nil)
+    socket = assign(socket, save_token: nil, review_guard: nil, save_mode: nil)
 
     if collected? do
       if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)

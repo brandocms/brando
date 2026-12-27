@@ -196,11 +196,42 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     cid = form_cid(a)
 
     a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
-    assert_push_event(a, "b:submit", %{})
-    a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
+    assert_push_event(a, "b:submit", %{token: token})
+    a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
 
     await(fn -> Repo.get!(Page, c.identity.id).title == "Pushed" end)
     assert Map.new(texts(c.identity))[first] == "<p>Saved by a pushed save</p>"
+  end
+
+  for request <- [:shortcut, :submit] do
+    @tag request: request
+    test "a #{request} after collection leaves the first destination and the next edit intact", c do
+      [first | _] = c.uids
+      view = open(c.conn, c.identity)
+      type(view, first, "<p>First save</p>")
+      before = revisions(c.identity)
+      push_save(view, "page_form", %{"stay" => true})
+      assert_push_event(view, "b:submit", %{token: token})
+
+      type(view, first, "<p>Edited while saving</p>")
+
+      case c.request do
+        :shortcut -> push_save(view, "page_form", %{})
+        :submit -> view |> form("#page_form_form") |> render_submit()
+      end
+
+      assert revisions(c.identity) == before
+
+      push_save(view, "page_form", %{"token" => token})
+      idle(view)
+      assert Map.new(texts(c.identity))[first] == "<p>First save</p>"
+      assert shown_text(view, first) == "<p>Edited while saving</p>"
+      push_save(view, "page_form", %{})
+      assert_push_event(view, "b:submit", %{token: next})
+      push_save(view, "page_form", %{"token" => next})
+      assert_redirect(view, "/admin/pages")
+      assert Map.new(texts(c.identity))[first] == "<p>Edited while saving</p>"
+    end
   end
 
   # A save whose new URL opens the redirect prompt must not leave the edit

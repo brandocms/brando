@@ -35,7 +35,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     })
   }
 
-  const unsent = field => field.pending && field.changed
+  const unsent = field => (field.pending && field.changed) || field.pendingClear
   const waiting = () => composing || (epoch && (!library ||
     [...bindings.values()].some(field => unsent(field) && field.reconcile())))
   function resume() {
@@ -139,6 +139,10 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
           // The saved patch arrived while the old binding owned the input.
           // Keep only the replacement's identity to follow its next reset.
           input.value = reply.value
+          if (field.pendingClear) {
+            field.pendingClear = null
+            cancel()
+          }
           if (tiptap) {
             field.name = reply.name
             tiptap.startEditor(null, reply.unsupported)
@@ -198,6 +202,16 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       // The ordinary debounced phx-change would send a stale whole value.
       e.stopPropagation()
       field.changed = true
+      // Reset to default can clear a caption before its editor exists.
+      // Apply that command to the bound document before releasing Save.
+      if (field.tiptap && !field.binding && e.target.value === '') {
+        field.pendingClear = () => {
+          if (bindings.get(field.input) !== field || !field.reconcile()) return
+          field.pendingClear = null
+          if (!field.tiptap.clearEditor()) return cancel()
+          resume()
+        }
+      }
       field.binding?.input?.()
     })
     handles.push(hook.handleEvent('b:text', ({ name, update }) => {

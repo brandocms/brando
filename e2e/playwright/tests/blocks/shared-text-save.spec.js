@@ -57,6 +57,72 @@ function observeSave(socket, { reviewed = false } = {}) {
 
 test.afterEach(async ({ page }) => sharing(page, 'off'))
 
+test('a second shortcut after collection keeps the first destination and the later block edit', async ({ page }) => {
+  const socket = await replies(page)
+  const url = await createEntry(page)
+  await page.goto(url)
+  await syncLV(page)
+  const { order, written } = observeSave(socket)
+  const input = headline(page)
+  await input.fill('First save')
+  // Hold the continuation after the server took its snapshot. Changes and
+  // a second request still reach the server while the editor waits.
+  socket.hold()
+  const collected = socket.received(frame => frame.includes('b:submit'))
+  await page.keyboard.press('ControlOrMeta+s')
+  await collected
+  await input.fill('Edited while saving')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await expect.poll(() => order).toEqual(['validate', 'collect', 'validate', 'collect'])
+  socket.release()
+  await written
+  await expect.poll(async () => {
+    const response = await page.request.get('/coastal-gardens')
+    expect(response.ok()).toBe(true)
+    return response.text()
+  }).toContain('<h2 class="heex-headline">First save</h2>')
+  await syncLV(page)
+  await expect(page).toHaveURL(url)
+  await expect(input).toHaveValue('Edited while saving')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto(url)
+  await syncLV(page)
+  await expect(input).toHaveValue('Edited while saving')
+  await page.goto('/coastal-gardens')
+  await expect(page.locator('.heex-headline')).toHaveText('Edited while saving')
+})
+
+test('resetting a caption while its shared editor connects clears the override before saving', async ({ page }) => {
+  const socket = await replies(page)
+  for (const fixture of ['captioned-video-page', 'norwegian-admin-user']) {
+    expect((await page.request.post('/e2e/setup_fixtures/' + fixture)).ok()).toBe(true)
+  }
+  await sharing(page, 'on')
+  await page.goto('/admin/pages')
+  await syncLV(page)
+  await page.getByRole('link', { name: 'Captioned video', exact: true }).click()
+  await syncLV(page)
+  const clip = page.locator('[b-ref="clip"]')
+  await clip.getByRole('button', { name: 'Konfigurer', exact: true }).click()
+  const caption = clip.locator('.tiptap-wrapper')
+  await expect(caption.locator('.tiptap-text')).toHaveValue('<p>A caption</p>')
+  const { order, written } = observeSave(socket)
+  socket.hold()
+  await caption.locator('.tiptap-activate').click()
+  await expect.poll(() => order).toEqual(['bind'])
+  await caption.getByRole('button', { name: 'Tilbakestill til standard' }).click()
+  await expect(caption.locator('.tiptap-text')).toHaveValue('')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  socket.release()
+  await written
+  expect(order).toEqual(['bind', 'update', 'collect', 'write'])
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto('/captioned-video')
+  await expect(page.locator('.captioned-video [data-smart-video]')).toBeVisible()
+  await expect(page.locator('.captioned-video')).not.toContainText('A caption')
+})
+
 for (const action of ['save and continue', 'save and close', 'save button']) {
   test(action + ' includes a block edit made before its shared text connected', async ({ page }) => {
     const socket = await replies(page)
