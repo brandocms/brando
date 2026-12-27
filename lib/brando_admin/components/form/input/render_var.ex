@@ -2337,6 +2337,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     params = %{
       event: "update_block_var",
       var_key: var_key,
+      var_index: socket.assigns[:var] && socket.assigns.var.index,
       var_type: var_type,
       data: data
     }

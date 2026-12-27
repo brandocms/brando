@@ -397,7 +397,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     %{var_key: var_key, var_type: var_type, data: data} = params
 
     socket
-    |> update_changeset_data_block_var(var_key, var_type, data)
+    |> update_changeset_data_block_var(var_key, var_type, data, params[:var_index])
     |> update_liquex_block_var(var_key, var_type, data)
     |> then(&{:ok, &1})
   end
@@ -1357,24 +1357,27 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
   end
 
-  def update_changeset_data_block_var(socket, var_key, type, data)
+  def update_changeset_data_block_var(socket, var_key, type, data, index \\ nil)
+
+  def update_changeset_data_block_var(socket, var_key, type, data, index)
       when type in [:file, :image, :video, :gallery] do
     # Write the foreign key (:file_id / :image_id) — the field the input renders
     # from (extract_value/2) and the changeset persists. The payload has no :type
     # key, so `Map.get(data, :type)` would always write nil and reset the var.
     fk = :"#{type}_id"
+    control = if is_integer(index), do: {var_key, index}, else: var_key
 
     socket
-    |> update_var_in_changeset(var_key, fk, Map.get(data, fk))
-    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, var_key, fk))
+    |> update_var_in_changeset(%{key: var_key, index: index}, fk, Map.get(data, fk))
+    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, control, fk))
   end
 
-  def update_changeset_data_block_var(socket, var_key, :link, data) do
+  def update_changeset_data_block_var(socket, var_key, :link, data, index) do
     identifier = Map.get(data, :identifier)
-    update_var_in_changeset(socket, var_key, :identifier, identifier)
+    update_var_in_changeset(socket, %{key: var_key, index: index}, :identifier, identifier)
   end
 
-  def update_changeset_data_block_var(socket, _, _, _), do: socket
+  def update_changeset_data_block_var(socket, _, _, _, _), do: socket
 
   # The commit must land in the changeset's CHANGES (nested put_assoc), not in
   # changeset.data — a data write renders correctly (hidden inputs pick it up)
@@ -1406,17 +1409,24 @@ defmodule BrandoAdmin.Components.Form.Block do
     rows = SubformHelpers.current_entries(block, :table_rows)
 
     with index when is_integer(index) <- Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)),
-         {row, path} <- put_var_change(Enum.at(rows, index), var_key, field, value) do
+         {row, path} <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value) do
       updated = List.replace_at(rows, index, row)
       {Changeset.put_assoc(block, :table_rows, updated), ["table_rows", to_string(index) | path]}
     end
   end
 
-  defp put_var_change(owner, var_key, data_key, data_value) do
+  defp put_var_change(owner, %{key: var_key, index: position}, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
     vars = SubformHelpers.current_entries(owner, :vars)
-    index = Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
+    # A module can have two controls with the same key. The form's index
+    # distinguishes them. Older callbacks and table cells only name the key.
+    at_position = is_integer(position) && Enum.at(vars, position)
+
+    index =
+      if at_position && Changeset.get_field(at_position, :key) == var_key,
+        do: position,
+        else: Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
 
     if index do
       updated = List.update_at(vars, index, &put_var_value(&1, data_key, data_value))

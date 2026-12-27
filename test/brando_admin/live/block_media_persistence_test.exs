@@ -199,6 +199,41 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert Enum.find(collected.vars, &(&1.key == "image")).image_id == image.id
     end
 
+    test "variables sharing a key keep their own picks through a stale sibling edit", c do
+      {view, uri} = open_create(c)
+
+      module =
+        Fixtures.module!(c.current_user, "Repeated key", "{{ notes }}",
+          vars: [
+            %{type: "image", key: "photo", label: "First"},
+            %{type: "image", key: "photo", label: "Second"},
+            %{type: "file", key: "photo", label: "Download"},
+            %{type: "string", key: "notes", label: "Notes", value: ""}
+          ]
+        )
+
+      uid = insert(view, module)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      [first, second] = for _ <- 1..2, do: image!(c)
+      file = file!(c)
+      [a, b, download] = view |> render() |> Floki.parse_document!() |> Floki.attribute(var_field("photo"), "id")
+
+      for {id, event, asset} <- [{a, "select_image", first}, {b, "select_image", second}, {download, "select_file", file}] do
+        view |> with_target(cid_of(view, "#" <> id)) |> render_click(event, %{"id" => to_string(asset.id)})
+        settle(view)
+      end
+
+      assert asset_id(view, uid, "#" <> a) == to_string(first.id)
+      assert asset_id(view, uid, "#" <> b) == to_string(second.id)
+      assert asset_id(view, uid, "#" <> download) == to_string(file.id)
+      edit_notes(view, uid, before, 3)
+      save(view)
+
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      [left, right, document, notes] = saved_block(page, uid).vars
+      assert {left.image_id, right.image_id, document.file_id, notes.value} == {first.id, second.id, file.id, "Edited"}
+    end
+
     test "a sibling edit sent before the picks reach a new block's hidden inputs keeps each asset", c do
       {view, uri} = open_create(c)
 

@@ -977,8 +977,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp restore_var_media(%{"vars" => vars} = params, %{vars: current}, owned, target)
        when is_map(vars) and is_list(current) and is_map(owned) do
     media =
-      for var <- current, fk = owned[var.key], into: %{} do
-        {var_identity(var.id, var.key), {to_string(fk), to_string(Map.fetch!(var, fk))}}
+      for {var, index} <- Enum.with_index(current), fk = owned[{var.key, index}] || owned[var.key], into: %{} do
+        {var_identity(var.id, var.key, index), {to_string(fk), to_string(Map.fetch!(var, fk))}}
       end
 
     Map.put(params, "vars", Map.new(vars, &restore_var_id(&1, media, target)))
@@ -986,11 +986,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp restore_var_media(params, _block, _owned, _target), do: params
 
-  defp var_identity(id, key) when id in [nil, ""], do: {:key, key}
-  defp var_identity(id, _key), do: {:id, to_string(id)}
+  defp var_identity(id, key, index) when id in [nil, ""], do: {:key, key, to_string(index)}
+  defp var_identity(id, _key, _index), do: {:id, to_string(id)}
 
   defp restore_var_id({index, %{} = var} = row, media, target) do
-    case media[var_identity(var["id"], var["key"])] do
+    case media[var_identity(var["id"], var["key"], index)] do
       {fk, value} when target != ["vars", index, fk] ->
         {index, Map.put(var, fk, value)}
 
