@@ -25,10 +25,15 @@ export function trackFieldEdits(input) {
     if (target !== row || !payload?.params || payload.field !== input.name.match(FIELD)?.[1]) return
     const value = new URLSearchParams(payload.params).get(input.name)
     if (value === null) return
-    sent.set(value, lockComplete)
-    lockComplete.then(() => {
-      if (sent.get(value) === lockComplete) sent.delete(value)
-    })
+    // Ecto tests String.trim_leading(value) for emptiness. A blank edit
+    // can come back as nil (data-value=""), but indentation survives.
+    const echoes = /^\p{White_Space}+$/u.test(value) ? [value, ''] : [value]
+    for (const echo of echoes) {
+      sent.set(echo, lockComplete)
+      lockComplete.then(() => {
+        if (sent.get(echo) === lockComplete) sent.delete(echo)
+      })
+    }
   }
   row.addEventListener('phx:push:update_field', onPush)
   return {

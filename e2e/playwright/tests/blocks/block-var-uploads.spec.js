@@ -93,3 +93,45 @@ test('typing Notes before a picked image arrives saves both on the first write',
   await expect(notes).toHaveValue('New notes')
   await expect(image).toHaveAttribute('data-asset-id', String(id))
 })
+
+test('saving between a replacement and its removal keeps the image removed', async ({ page }) => {
+  const { socket, image, id } = await pickImageBeforeReply(page)
+  socket.release()
+  await expect(image).toHaveAttribute('data-asset-id', String(id))
+  await syncLV(page)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+  await page.reload()
+  await syncLV(page)
+  await expect(image).toHaveAttribute('data-asset-id', String(id))
+
+  const { id: replacement } = await seededMedia(page, 'image', 'default', ['image2.jpg'])
+  const menu = image.locator('.media-action-menu > .media-button')
+  await menu.click()
+  await image.getByRole('button', { name: 'Velg bilde', exact: true }).click()
+  const pick = page.locator(`#image-picker .image-picker__image[phx-value-id="${replacement}"]`)
+  await expect(pick).toBeVisible()
+  await syncLV(page)
+
+  socket.hold()
+  const selected = socket.replyTo('select_image')
+  const removed = socket.received(socket.replyTo('reset_image'))
+  await pick.click()
+  await menu.click()
+  await image.getByRole('button', { name: 'Fjern', exact: true }).click()
+  await removed
+
+  // The first patch publishes the replacement while Remove is still in flight.
+  const published = socket.sent(message => message.includes('"validate_block"'))
+  socket.releaseThrough(selected)
+  await published
+  await expect(image).toHaveAttribute('data-asset-id', String(replacement))
+  const saved = socket.received(message => message.includes('b:draft-reset'))
+  await page.keyboard.press('ControlOrMeta+s')
+  socket.release()
+  await saved
+  await page.reload()
+  await syncLV(page)
+  await expect(image.getByRole('button', { name: 'Legg til', exact: true })).toBeVisible()
+  await expect(image).not.toHaveAttribute('data-asset-id', /./)
+})

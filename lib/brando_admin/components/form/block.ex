@@ -402,6 +402,15 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> then(&{:ok, &1})
   end
 
+  def update(%{event: "update_table_media", row_key: row_key, var_key: var_key, field: fk, value: id}, socket) do
+    owned = put_in(socket.assigns[:owned_row_media] || %{}, [Access.key(row_key, %{}), var_key], fk)
+
+    socket
+    |> update_var_in_changeset({row_key, var_key}, fk, id)
+    |> assign(:owned_row_media, owned)
+    |> then(&{:ok, &1})
+  end
+
   # An upload into a variable of a table row (`Render.table/1`) names the
   # row by its key: the rows may have been reordered while it uploaded. It
   # is delivered again to the variable's component in that row, wherever
@@ -1354,23 +1363,15 @@ defmodule BrandoAdmin.Components.Form.Block do
     # from (extract_value/2) and the changeset persists. The payload has no :type
     # key, so `Map.get(data, :type)` would always write nil and reset the var.
     fk = :"#{type}_id"
-    asset_id = Map.get(data, fk)
-    uid = socket.assigns.uid
-    changeset = socket.assigns.form.source
-    belongs_to = socket.assigns.belongs_to
 
     socket
-    |> update_var_in_changeset(var_key, belongs_to, changeset, uid, fk, asset_id)
+    |> update_var_in_changeset(var_key, fk, Map.get(data, fk))
     |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, var_key, fk))
   end
 
   def update_changeset_data_block_var(socket, var_key, :link, data) do
     identifier = Map.get(data, :identifier)
-    uid = socket.assigns.uid
-    changeset = socket.assigns.form.source
-    belongs_to = socket.assigns.belongs_to
-
-    update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, :identifier, identifier)
+    update_var_in_changeset(socket, var_key, :identifier, identifier)
   end
 
   def update_changeset_data_block_var(socket, _, _, _), do: socket
@@ -1380,13 +1381,15 @@ defmodule BrandoAdmin.Components.Form.Block do
   # but Repo.update never persists it, so an upload/pick followed directly by
   # save was silently lost. It only "worked" when a later edit in the same
   # block re-submitted the hidden input as a real change.
-  defp update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, data_key, data_value) do
+  defp update_var_in_changeset(socket, var_key, data_key, data_value) do
+    %{form: %{source: changeset}, belongs_to: belongs_to, uid: uid} = socket.assigns
     # A newly inserted block can hold its vars only in changes. Commit the
     # pick there before collection, even if the hidden input has yet to publish.
     block = get_block_changeset(changeset, belongs_to)
+    relation = if is_tuple(var_key), do: :table_rows, else: :vars
 
-    if block && is_list(Changeset.get_change(block, :vars, block.data.vars)) do
-      updated = put_var_change_on_block(block, var_key, data_key, data_value)
+    if block && is_list(Changeset.get_change(block, relation, Map.fetch!(block.data, relation))) do
+      updated = put_var_change(block, var_key, data_key, data_value)
       changeset = update_block_changeset(changeset, updated, belongs_to)
       assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to))
     else
@@ -1394,12 +1397,25 @@ defmodule BrandoAdmin.Components.Form.Block do
     end
   end
 
-  defp put_var_change_on_block(block_cs, var_key, data_key, data_value) do
+  defp put_var_change(block, {row_key, var_key}, field, value) do
+    rows = SubformHelpers.current_entries(block, :table_rows)
+
+    case Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)) do
+      nil ->
+        block
+
+      index ->
+        updated = List.update_at(rows, index, &put_var_change(&1, var_key, field, value))
+        Changeset.put_assoc(block, :table_rows, updated)
+    end
+  end
+
+  defp put_var_change(owner, var_key, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
     updated_var_changesets =
-      block_cs
-      |> Changeset.get_assoc(:vars)
+      owner
+      |> SubformHelpers.current_entries(:vars)
       |> Enum.map(fn var_cs ->
         if Changeset.get_field(var_cs, :key) == var_key do
           put_var_value(var_cs, data_key, data_value)
@@ -1408,7 +1424,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         end
       end)
 
-    Changeset.put_assoc(block_cs, :vars, updated_var_changesets)
+    Changeset.put_assoc(owner, :vars, updated_var_changesets)
   end
 
   # Link vars store the identifier struct for display, but the FK is what persists.

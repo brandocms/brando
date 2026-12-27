@@ -82,6 +82,18 @@ test('a code editor recognizes only its own field echoes until the row unlocks',
   last.resolve()
   await last.promise
   assert.equal(edits.has('A'), false)
+
+  // Ecto casts an entirely blank string to nil but keeps indentation on code.
+  const blank = push('key', ' \t\n\u0085')
+  assert.equal(edits.has(''), true)
+  blank.resolve()
+  await blank.promise
+  push('key', '  B')
+  push('key', '\uFEFF')
+  assert.equal(edits.has(''), false)
+  assert.equal(edits.has('B'), false)
+  assert.equal(edits.has('  B'), true)
+
   edits.destroy()
   push('key', 'B')
   assert.equal(edits.has('B'), false)

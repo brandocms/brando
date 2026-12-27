@@ -2318,6 +2318,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   def on_change(%{assigns: %{on_change: nil}} = socket, data) do
     case var_fk_change(data) do
       {field, value} ->
+        commit_table_media(socket.assigns, field, value)
+
         push_event(socket, "b:validate", %{
           target: socket.assigns.var[field].name,
           value: value || ""
@@ -2342,6 +2344,15 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     on_change.(params)
     socket
   end
+
+  # A table cell also belongs to a block. Its input may not have received
+  # the patch by the time the editor asks the block field for its changes.
+  defp commit_table_media(%{table_row: %{target: target, key: key}, type: type, key: var}, field, value)
+       when is_binary(key) and type in @media_types do
+    send_update(target, event: "update_table_media", row_key: key, var_key: var, field: field, value: value)
+  end
+
+  defp commit_table_media(_assigns, _field, _value), do: :ok
 
   defp var_fk_change(%{image_id: image_id}), do: {:image_id, image_id}
   defp var_fk_change(%{file_id: file_id}), do: {:file_id, file_id}

@@ -212,6 +212,9 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       end
 
       BlockMedia.deliver(view, uid, ~s([data-kind="block_var_gallery"]), first)
+      # Galleries go through a delivery queue. Post the original, stale form
+      # only once the gallery choice has actually reached the variable.
+      await_selector(view, ~s|[data-kind="block_var_gallery"] input[name$="[gallery_id]"]:not([value=""])|)
       edit_notes(view, uid, before, 5)
       save(view)
 
@@ -244,6 +247,28 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert vars["notes"].value == "Edited"
       assert vars["image"].image_id == replacement.id
       assert is_nil(vars["file"].file_id)
+    end
+
+    test "a replacement automatically published after removal stays removed", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      BlockMedia.deliver(view, uid, var_field("image"), image!(c))
+      save(view)
+
+      view = open(c)
+      replacement = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), replacement)
+      selector = "#entry_block_form-#{uid}"
+      target = ~w(entry_block block vars 0 image_id)
+      before = form_params(render(view), selector)
+      assert get_in(before, target) == to_string(replacement.id)
+      view |> with_target(cid_of(view, var_field("image"))) |> render_click("reset_image", %{})
+      settle(view)
+
+      params = Map.merge(before, %{"_target" => target, "_publish_input" => "true"})
+      view |> element(selector) |> render_change(params)
+      save(view)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
     end
 
     test "a media input can restore its earlier value without changing a sibling block", c do

@@ -45,7 +45,8 @@ export async function serverLatency(page) {
 // resolves `sent(predicate)` / `received(predicate)` with the next matching
 // frame going to / coming from the server, including a held reply.
 // releaseThrough(predicate) delivers through the first matching held frame
-// while leaving later replies on hold.
+// while leaving later replies on hold. replyTo(event) matches the server
+// reply to the next push of that event, even if other replies interleave.
 export const replies = async page => {
   const sockets = []
   const outgoing = [], incoming = []
@@ -53,6 +54,7 @@ export const replies = async page => {
     for (const wait of waiting.splice(0)) wait.predicate(String(message)) ? wait.resolve() : waiting.push(wait)
   }
   let holding = false
+  const sent = predicate => new Promise(resolve => outgoing.push({ predicate, resolve }))
   await page.routeWebSocket('**/live/websocket*', socket => {
     const entry = { socket, held: [] }
     sockets.push(entry)
@@ -79,7 +81,20 @@ export const replies = async page => {
       holding = false
       for (const entry of sockets) entry.held.splice(0).forEach(message => entry.socket.send(message))
     },
-    sent: predicate => new Promise(resolve => outgoing.push({ predicate, resolve })),
+    sent,
     received: predicate => new Promise(resolve => incoming.push({ predicate, resolve })),
+    replyTo(event) {
+      let ref
+      sent(message => {
+        const [, id, , type, frame] = JSON.parse(message)
+        if (type !== 'event' || frame.event !== event) return false
+        ref = id
+        return true
+      })
+      return message => {
+        const [, id, , type] = JSON.parse(message)
+        return type === 'phx_reply' && id === ref
+      }
+    },
   }
 }

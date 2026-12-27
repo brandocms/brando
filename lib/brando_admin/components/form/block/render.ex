@@ -3186,6 +3186,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                           module={RenderVar}
                           id={row_var_id(@uid, table_row, var)}
                           var={var}
+                          table_row={%{target: @target, key: SubformHelpers.row_key(table_row)}}
                           upload_component_id={SubformHelpers.row_key(table_row) && @block_id}
                           render={:all}
                           form_id={@form_id}

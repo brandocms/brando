@@ -51,17 +51,7 @@ function editsUntilSave(socket) {
 }
 
 function firstEditReply(socket) {
-  let editRef
-  socket.sent(message => {
-    const [, ref, , event, frame] = JSON.parse(message)
-    if (event !== 'event' || frame.event !== 'update_field') return false
-    editRef = ref
-    return true
-  })
-  return socket.received(message => {
-    const [, ref, , event] = JSON.parse(message)
-    return event === 'phx_reply' && ref === editRef
-  })
+  return socket.received(socket.replyTo('update_field'))
 }
 
 test('a blockless save sends held transformer text before collecting without waiting for a reply', async ({ page }) => {
@@ -150,11 +140,12 @@ for (const [name, delay, close] of [['notes', '300', 'button'], ['key', '1000', 
   })
 }
 
-for (const editNotes of [false, true]) {
-  test(`an earlier grid code reply preserves typing after ${editNotes ? 'editing' : 'focusing'} another field`, async ({ page }) => {
+for (const [firstText, editNotes] of [['A', false], ['A', true], ['  ', true]]) {
+  const normalized = firstText === '  '
+  test(`an earlier grid code reply${normalized ? ' for blank code' : ''} preserves typing after ${editNotes ? 'editing' : 'focusing'} another field`, async ({ page }) => {
     const socket = await replies(page)
     await page.clock.install()
-    const url = await createClient(page, {}, 'grid')
+    const url = await createClient(page, normalized ? { key: 'old' } : {}, 'grid')
     await openFirstCard(page)
     const input = field(rows(page), 'key')
     await expect(input).toHaveAttribute('phx-debounce', '1000')
@@ -165,7 +156,8 @@ for (const editNotes of [false, true]) {
     const { edits, saved } = editsUntilSave(socket)
     socket.hold()
     const first = firstEditReply(socket)
-    await page.keyboard.type('A')
+    if (normalized) await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type(firstText)
     await editor('notes').locator('.cm-content').focus()
     await first
     // A second edit holds the first patch behind the same row's newer lock.
@@ -175,11 +167,11 @@ for (const editNotes of [false, true]) {
     if (other) await other
     await page.keyboard.press('End')
     await page.keyboard.type('B')
-    await expect(input).toHaveValue('AB')
+    await expect(input).toHaveValue(firstText + 'B')
     socket.release()
-    await expect(editor('key')).toHaveAttribute('data-value', 'A')
-    await expect(content).toHaveText('AB')
-    await expect(input).toHaveValue('AB')
+    await expect(editor('key')).toHaveAttribute('data-value', normalized ? '' : firstText)
+    await expect(content).toHaveText(firstText + 'B')
+    await expect(input).toHaveValue(firstText + 'B')
     await page.keyboard.press('End')
     await page.keyboard.type('C')
     await page.keyboard.press('Escape')
@@ -188,13 +180,13 @@ for (const editNotes of [false, true]) {
     await page.getByTestId('submit').click()
     await saved
     const values = edits.map(edit => new URLSearchParams(edit.params).get(`transformer_item[${edit.field}]`))
-    expect(values).toEqual(editNotes ? ['A', 'N', 'ABC'] : ['A', 'ABC'])
+    expect(values).toEqual([firstText, ...(editNotes ? ['N'] : []), firstText + 'BC'])
     await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
     await page.goto(url)
     await syncLV(page)
     await openFirstCard(page)
-    await expect(input).toHaveValue('ABC')
-    await expect(content).toHaveText('ABC')
+    await expect(input).toHaveValue(firstText + 'BC')
+    await expect(content).toHaveText(firstText + 'BC')
     await expect(field(rows(page), 'notes')).toHaveValue(editNotes ? 'N' : '')
   })
 }

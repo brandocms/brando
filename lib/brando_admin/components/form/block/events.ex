@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
@@ -549,7 +550,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event("validate_block", %{"_target" => params_target, "child_block" => params}, socket) do
+  def handle_block_event("validate_block", %{"_target" => params_target, "child_block" => params} = event, socket) do
     params = SharedText.overlay_block(params, socket)
     form = socket.assigns.form
     changeset = form.source
@@ -582,7 +583,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end)
 
-    params = restore_media(params, applied_block, socket.assigns[:owned_var_media], params_target)
+    params = restore_media(params, applied_block, socket, media_target(event))
 
     updated_changeset =
       block_for_changeset
@@ -618,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> then(&{:halt, &1})
   end
 
-  def handle_block_event("validate_block", %{"_target" => params_target, "entry_block" => params}, socket) do
+  def handle_block_event("validate_block", %{"_target" => params_target, "entry_block" => params} = event, socket) do
     params = SharedText.overlay_block(params, socket)
     form = socket.assigns.form
     changeset = form.source
@@ -686,7 +687,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end
 
-    params = restore_media(params, applied_block, socket.assigns[:owned_var_media], params_target)
+    params = restore_media(params, applied_block, socket, media_target(event))
 
     updated_changeset =
       block_for_changeset
@@ -921,16 +922,54 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp var_struct_to_map(var) when is_map(var), do: var
 
+  # PublishInput echoes a server change that may have been superseded by
+  # another pick or removal. Only a direct edit can override that choice.
+  defp media_target(%{"_publish_input" => "true"}), do: nil
+  defp media_target(%{"_target" => ["entry_block", "block" | path]}), do: path
+  defp media_target(%{"_target" => ["child_block" | path]}), do: path
+  defp media_target(_event), do: nil
+
   # Root params nest the block one level down. Children are block-shaped already.
-  defp restore_media(%{"block" => nested} = params, %{block: inner}, owned, target) when is_map(nested) do
-    Map.put(params, "block", restore_media(nested, inner, owned, target))
+  defp restore_media(%{"block" => nested} = params, %{block: inner}, socket, target) when is_map(nested) do
+    Map.put(params, "block", restore_media(nested, inner, socket, target))
   end
 
-  defp restore_media(params, applied, owned, target) do
+  defp restore_media(params, applied, socket, target) do
     params
     |> restore_programmatic_ref_media(applied)
-    |> restore_var_media(applied, owned, target)
+    |> restore_var_media(applied, socket.assigns[:owned_var_media], target)
+    |> restore_row_media(socket, target)
   end
+
+  # The changesets still have the keys of new rows. The applied structs
+  # have lost them, and a row's position can change during a reorder.
+  defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned} = assigns}, target)
+       when is_map(rows) do
+    current =
+      assigns.form.source
+      |> Block.get_block_changeset(assigns.belongs_to)
+      |> SubformHelpers.current_entries(:table_rows)
+      |> Map.new(&{SubformHelpers.row_key(&1), &1})
+
+    restored =
+      Map.new(rows, fn {index, row} ->
+        key = PendingRows.param_key(row)
+
+        if owned[key] && current[key] do
+          applied = Changeset.apply_changes(current[key])
+          {index, restore_var_media(row, applied, owned[key], row_target(target, index))}
+        else
+          {index, row}
+        end
+      end)
+
+    Map.put(params, "table_rows", restored)
+  end
+
+  defp restore_row_media(params, _socket, _target), do: params
+
+  defp row_target(["table_rows", index | path], index), do: path
+  defp row_target(_target, _index), do: nil
 
   # A sibling can post the hidden id from before a pick, upload or removal.
   # Use this block's current form for those ids, including a cleared one.
@@ -952,9 +991,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp restore_var_id({index, %{} = var} = row, media, target) do
     case media[var_identity(var["id"], var["key"])] do
-      {fk, value}
-      when target != ["entry_block", "block", "vars", index, fk] and
-             target != ["child_block", "vars", index, fk] ->
+      {fk, value} when target != ["vars", index, fk] ->
         {index, Map.put(var, fk, value)}
 
       _ ->
