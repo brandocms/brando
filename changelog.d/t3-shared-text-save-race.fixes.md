@@ -2,7 +2,7 @@
 
 - Saving waits for the final character when you use a shortcut while composing text with an input method editor.
 
-- Pressing Save again while Brando collects the entry keeps the first save’s destination and leaves later block edits available for the next save.
+- Brando saves once if you press Save again during collection and keeps the editor open for edits you make in the meantime.
 
 - Shared rich text opens after a connection drops during startup, and resetting a caption while the editor loads clears the override on save.
 

@@ -109,6 +109,7 @@ export default function saveForm(hook, form, { token, stay, mode, collect } = {}
     form.dispatchEvent(new CustomEvent('brando:save', { bubbles: true }))
 
     const value = { form: formPayload(form) }
+    if (form.brandoInputRevision !== undefined) value.input_revision = form.brandoInputRevision
     if (token !== undefined) value.token = token
     if (stay) value.stay = true
     if (mode) value.mode = mode

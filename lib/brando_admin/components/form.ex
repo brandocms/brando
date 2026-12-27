@@ -205,7 +205,9 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:deliver_topic, deliver_topic)}
   end
 
-  def update(%{event: "draft_dirty"}, socket), do: {:ok, Drafts.dirty(socket)}
+  # A local block op after collection belongs to the next save. Leaving
+  # now would discard it when this editor's session expires.
+  def update(%{event: "draft_dirty"}, socket), do: {:ok, socket |> keep_open_after_edit() |> Drafts.dirty()}
 
   # A picture block's "Suggest alt text": the block doesn't know the entry's
   # language, the form does. The text goes back to the block, which keeps it
@@ -1594,6 +1596,12 @@ defmodule BrandoAdmin.Components.Form do
   defp save_target(%{assigns: %{save_mode: :new}}), do: :new
   defp save_target(%{assigns: %{save_mode: mode}}) when mode in [:stay, :minor], do: :self
   defp save_target(socket), do: socket.assigns.save_redirect_target
+
+  defp keep_open_after_edit(%{assigns: %{save_mode: mode, save_token: token}} = socket)
+       when is_integer(token) and mode in [:default, :new],
+       do: assign(socket, :save_mode, :stay)
+
+  defp keep_open_after_edit(socket), do: socket
 
   defp default_save_target(%{assigns: %{layout: :settings}}), do: :self
   defp default_save_target(socket), do: FrontendEditor.save_target(socket)
@@ -6805,7 +6813,7 @@ defmodule BrandoAdmin.Components.Form do
              not (event == "open_live_preview" and socket.assigns.live_preview_active?),
       do: {:noreply, socket}
 
-  def handle_event("save_form", %{"form" => form, "token" => token}, socket) when is_binary(form) do
+  def handle_event("save_form", %{"form" => form, "token" => token} = request, socket) when is_binary(form) do
     cond do
       not is_integer(token) or token != socket.assigns[:save_token] ->
         {:noreply, socket}
@@ -6814,6 +6822,13 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply, cancel_review(socket)}
 
       true ->
+        # An edit waiting for its debounce or shared binding may not have
+        # reached the block field yet. The first request owns the baseline.
+        socket =
+          if request["input_revision"] != socket.assigns[:save_input_revision],
+            do: keep_open_after_edit(socket),
+            else: socket
+
         # A collection or a write consumes this token. An early return
         # leaves it in place, so release all the rows that submit collected.
         params = Plug.Conn.Query.decode(form)
@@ -6836,7 +6851,9 @@ defmodule BrandoAdmin.Components.Form do
       # A missed continuation must never let a retry write the old rows.
       socket = if is_integer(socket.assigns[:save_token]), do: discard_submit(socket), else: socket
 
-      socket = assign(socket, :save_mode, requested_save_mode(socket, params))
+      socket =
+        assign(socket, save_mode: requested_save_mode(socket, params), save_input_revision: params["input_revision"])
+
       {:noreply, result} = handle_event("save", Plug.Conn.Query.decode(form), socket)
 
       # Only a collection needs the choice on the next round trip. Even an

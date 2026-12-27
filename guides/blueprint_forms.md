@@ -134,8 +134,11 @@ If the editor cannot collect the shared text in time, the form stays
 open and nothing is saved. Try saving again.
 
 If you press Save again while Brando collects the entry or waits for
-your browser to send the form, the first save keeps its destination.
-Edits that arrive during the write stay pending for the next save.
+your browser to send the form, only the first save runs. If you type
+during that time, Brando keeps the editor open even if you chose
+**Save and close** or **Save and create new**. Save again to include
+any block edits you made after Brando collected the blocks.
+
 If two saves finish out of order and the database holds the older text,
 you can keep typing and save the newer text from either tab. If the
 server adjusts a value, such as a URI that was already taken, both

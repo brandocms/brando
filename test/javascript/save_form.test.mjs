@@ -47,6 +47,16 @@ test('⌘S says in the same push to stay, instead of pushing that from the hook 
   assert.deepEqual(s.pushed, [{ el: s.saveSource, event: 'save_form', value: { form: 'page%5Btitle%5D=Title', stay: true } }])
 })
 
+test('the collection and its write report the input revision even when a second shortcut intervenes', t => {
+  const s = setup(t)
+  s.form.brandoInputRevision = 1
+  saveForm(s.hook, s.form)
+  s.form.brandoInputRevision++
+  saveForm(s.hook, s.form, { stay: true })
+  saveForm(s.hook, s.form, { token: 7 })
+  assert.deepEqual(s.pushed.map(({ value }) => value.input_revision), [1, 2, 2])
+})
+
 test('marks the form submitted, so errors show for untouched fields, and tells the recovery copy', t => {
   const s = setup(t)
   saveForm(s.hook, s.form)

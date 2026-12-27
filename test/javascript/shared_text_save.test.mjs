@@ -27,6 +27,7 @@ function setup(t) {
     })
     const hook = {
       el: root, $form: form, handleEvent() {}, removeHandleEvent() {},
+      markInput: t.mock.fn(),
       saveRefused: () => notices.push('retry'),
       pushEventTo(_target, event, payload) {
         if (event === 'save_form') return sent.push(payload)
@@ -61,7 +62,7 @@ function setup(t) {
         answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
       }
     }
-    return { root, form, sent, notices, open, session, connect, save: opts => saveForm(hook, form, opts) }
+    return { root, form, sent, notices, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -82,6 +83,23 @@ test('a repeated save collects once, after edits made while waiting, and reads t
   next.answer()
   await Promise.resolve()
   assert.deepEqual(sent, ['first', 'first', 'next', { form: 'title=Latest', stay: true }])
+})
+
+test('only this editor’s shared updates count as input during a save', async t => {
+  const { open, markInput, session } = setup(t)()
+  const field = open('headline')
+  await session.ready
+  field.answer()
+  await Promise.resolve()
+  const other = new Y.Doc()
+  other.getText('headline').insert(0, 'Peer')
+  field.input.brandoText.remote(Buffer.from(Y.encodeStateAsUpdate(other)).toString('base64'))
+  assert.equal(field.input.value, 'Peer')
+  assert.equal(markInput.mock.callCount(), 0)
+  field.type('Peer and me')
+  assert.equal(markInput.mock.callCount(), 1)
+  field.emit('compositionstart')
+  assert.equal(markInput.mock.callCount(), 2)
 })
 
 test('a tokened write and a separate form never wait behind a new edit', async t => {

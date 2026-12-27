@@ -21,6 +21,15 @@ export default (app) => ({
     this.$form = this.el.querySelector('form.main-form')
     this.saveRequested = ({ detail }) => saveForm(this, this.$form, detail)
     this.el.addEventListener('brando:save-entry', this.saveRequested)
+    // The continuation can overtake a debounced validation or a bind.
+    // Count local input even in a widget that stops the event bubbling.
+    // Bound documents report their own local changes, including undo.
+    this.$form.brandoInputRevision = 0
+    this.trackInput = ({ target }) => {
+      if (target.brandoText?.binding) return
+      if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
+    }
+    this.el.addEventListener('input', this.trackInput, true)
     this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
@@ -215,6 +224,10 @@ export default (app) => ({
       })
   },
 
+  markInput() {
+    this.$form.brandoInputRevision++
+  },
+
   saveRefused() {
     app.toast.notification('error', this.el.dataset.textUnavailable)
   },
@@ -242,6 +255,7 @@ export default (app) => ({
   destroyed() {
     this.textSession(null)
     this.el.removeEventListener('brando:save-entry', this.saveRequested)
+    this.el.removeEventListener('input', this.trackInput, true)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()

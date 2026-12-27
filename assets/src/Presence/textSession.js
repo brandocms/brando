@@ -110,6 +110,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     input.brandoText = field
 
     function push(payload, reply) {
+      if (payload.update) hook.markInput()
       return hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { path, ...payload }, reply)
     }
 
@@ -174,7 +175,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
   // contenteditable editors, independently of any shared binding.
   on('compositionstart', ({ target }) => {
     const control = target.name && (target.form === hook.$form || target.form?.getAttribute('phx-change') === 'validate_block')
-    if (control || target.isContentEditable) composing = { target, key: identity(target) }
+    if (control || target.isContentEditable) {
+      // A closing save may resume before the first shared update goes out.
+      hook.markInput()
+      composing = { target, key: identity(target) }
+    }
   })
   on('compositionend', ({ target }) => {
     if (composing?.target !== target) return

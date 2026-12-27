@@ -57,41 +57,93 @@ function observeSave(socket, { reviewed = false } = {}) {
 
 test.afterEach(async ({ page }) => sharing(page, 'off'))
 
-test('a second shortcut after collection keeps the first destination and the later block edit', async ({ page }) => {
-  const socket = await replies(page)
-  const url = await createEntry(page)
-  await page.goto(url)
-  await syncLV(page)
-  const { order, written } = observeSave(socket)
-  const input = headline(page)
-  await input.fill('First save')
-  // Hold the continuation after the server took its snapshot. Changes and
-  // a second request still reach the server while the editor waits.
-  socket.hold()
-  const collected = socket.received(frame => frame.includes('b:submit'))
-  await page.keyboard.press('ControlOrMeta+s')
-  await collected
-  await input.fill('Edited while saving')
-  await page.keyboard.press('ControlOrMeta+Shift+s')
-  await expect.poll(() => order).toEqual(['validate', 'collect', 'validate', 'collect'])
-  socket.release()
-  await written
-  await expect.poll(async () => {
-    const response = await page.request.get('/coastal-gardens')
-    expect(response.ok()).toBe(true)
-    return response.text()
-  }).toContain('<h2 class="heex-headline">First save</h2>')
-  await syncLV(page)
-  await expect(page).toHaveURL(url)
-  await expect(input).toHaveValue('Edited while saving')
-  await page.keyboard.press('ControlOrMeta+Shift+s')
-  await expect(page).toHaveURL(/\/admin\/pages$/)
-  await page.goto(url)
-  await syncLV(page)
-  await expect(input).toHaveValue('Edited while saving')
-  await page.goto('/coastal-gardens')
-  await expect(page.locator('.heex-headline')).toHaveText('Edited while saving')
-})
+for (const [first, second] of [['continue', 'close'], ['close', 'continue'], ['close'], ['create new']]) {
+  const saves = second ? first + ' then ' + second : first
+  test('save and ' + saves + ' keeps edits made after collection', async ({ page }) => {
+    const socket = await replies(page)
+    const url = await createEntry(page)
+    await page.goto(url)
+    await syncLV(page)
+    const { order, written } = observeSave(socket)
+    const input = headline(page)
+    await input.fill('First save')
+    // Keep the server’s snapshot in flight while the editor keeps typing.
+    socket.hold()
+    const collected = socket.received(frame => frame.includes('b:submit'))
+    if (first === 'create new') {
+      await page.getByTestId('split-dropdown-button').click()
+      await page.getByRole('button', { name: 'Lagre og opprett ny' }).click()
+    } else {
+      await page.keyboard.press(first === 'continue' ? 'ControlOrMeta+s' : 'ControlOrMeta+Shift+s')
+    }
+    await collected
+    await input.fill('Edited while saving')
+    if (second) {
+      await page.keyboard.press(second === 'continue' ? 'ControlOrMeta+s' : 'ControlOrMeta+Shift+s')
+      await expect.poll(() => order).toEqual(['validate', 'collect', 'validate', 'collect'])
+    }
+    socket.release()
+    await written
+    await expect.poll(async () => {
+      const response = await page.request.get('/coastal-gardens')
+      expect(response.ok()).toBe(true)
+      return response.text()
+    }).toContain('<h2 class="heex-headline">First save</h2>')
+    await syncLV(page)
+    await expect(page).toHaveURL(url)
+    await expect(input).toHaveValue('Edited while saving')
+    await expect(input).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+Shift+s')
+    await expect(page).toHaveURL(/\/admin\/pages$/)
+    await page.goto(url)
+    await syncLV(page)
+    await expect(input).toHaveValue('Edited while saving')
+    await page.goto('/coastal-gardens')
+    await expect(page.locator('.heex-headline')).toHaveText('Edited while saving')
+  })
+}
+
+for (const pending of ['shared text binding', 'composition']) {
+  test('save and close keeps a later edit waiting for ' + pending, async ({ page }) => {
+    const socket = await replies(page)
+    await openEntry(page)
+    const input = headline(page)
+    const ime = pending === 'composition' && await page.context().newCDPSession(page)
+    if (ime) {
+      await input.focus()
+      await expect.poll(() => input.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+      await input.press('ControlOrMeta+a')
+    }
+
+    const { order, written } = observeSave(socket)
+    socket.hold()
+    const collected = socket.received(frame => frame.includes('b:submit'))
+    await page.keyboard.press('ControlOrMeta+Shift+s')
+    await collected
+    if (ime) {
+      await ime.send('Input.imeSetComposition', { text: 'ご', selectionStart: 1, selectionEnd: 1 })
+      await expect(input).toHaveValue('ご')
+    } else {
+      await input.fill('Connecting while saving')
+      await expect.poll(() => order).toEqual(['collect', 'bind'])
+    }
+
+    // No text update has gone out yet. The first write must finish while
+    // the editor still holds the character or waits for its bind reply.
+    const saved = socket.received(frame => frame.includes('b:draft-reset') || frame.includes('live_redirect'))
+    socket.release()
+    await written
+    await saved
+    await syncLV(page)
+    if (ime) await ime.send('Input.insertText', { text: '語' })
+    const text = ime ? '語' : 'Connecting while saving'
+    await expect(input).toHaveValue(text)
+    await page.keyboard.press('ControlOrMeta+Shift+s')
+    await expect(page).toHaveURL(/\/admin\/pages$/)
+    await page.goto('/coastal-gardens')
+    await expect(page.locator('.heex-headline')).toHaveText(text)
+  })
+}
 
 test('resetting a caption while its shared editor connects clears the override before saving', async ({ page }) => {
   const socket = await replies(page)
