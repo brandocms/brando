@@ -601,6 +601,78 @@ for it. A literal version, inline or in `@version`, moves; an existing
 `VERSION` is kept, and `mix.exs` reads it when the two agree, with a notice when
 they don't. A `mix.exs` that computes its version another way is left as it is.
 
+### LiveView WebSocket compression
+
+Brando's editor and public LiveViews share `/live`. With Bandit 1.x from
+1.15, `mix brando.install` enables `permessage-deflate` there. It checks
+`mix.lock`, the endpoint and the listener configuration first. If it
+cannot verify them, finds conflicting settings or sees another compressed
+socket, it leaves compression as it is and prints instructions. Other
+adapters keep their own settings.
+
+For an existing Bandit site, **deploy the socket and listener changes
+together**. Repeated submissions of the same form can exceed Bandit's
+default inflate ratio of 25 and disconnect the editor during a save.
+
+1. Add `compress` and `max_frame_size` to the existing `websocket` options in
+   the endpoint. Keep all other options, including the session, `:uri` on a
+   multi-site installation, any [visitor information](forms.md) and any
+   `longpoll` transport. WebSockAdapter supplies a frame limit of its own
+   when the socket omits it, overriding the listener.
+
+   ```elixir
+   socket "/live", Phoenix.LiveView.Socket,
+     websocket: [
+       connect_info: [session: @session_options],
+       compress: true,
+       max_frame_size: 1_000_000
+     ]
+   ```
+
+2. Merge both limits below into the [Bandit WebSocket options](https://hexdocs.pm/bandit/Bandit.html#t:websocket_options/0)
+   of **each** HTTP and HTTPS listener serving the endpoint. Keep the
+   site's port, binding, TLS options and other settings. Only configure
+   listeners the site already uses. The example below shows two
+   listeners in `config/runtime.exs` with the site’s existing port and TLS
+   file paths.
+
+   ```elixir
+   config :my_app, MyAppWeb.Endpoint,
+     http: [
+       :inet6,
+       port: port,
+       websocket_options: [max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200]
+     ],
+     https: [
+       port: 443,
+       keyfile: keyfile,
+       certfile: certfile,
+       websocket_options: [max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200]
+     ]
+   ```
+
+   Check the final settings in each environment. A list with a bare
+   `:inet6` replaces the whole compile-time listener list at runtime.
+   A listener with `compress: false` disables negotiation. The ratio applies
+   to every compressed socket on the listener, so check their frame limits
+   too. The fragmented message limit applies to **all** sockets, including
+   uncompressed ones, unless a socket sets its own
+   `max_fragmented_message_size`.
+
+The two sizes bound incoming frames and messages split over several frames
+before inflation. Keep **each size × the ratio at or below 200,000,000**
+bytes. This bounds nominal expansion. Memory use also includes compression
+state for each connection. Clients that do not negotiate compression
+send the full message under the same size limits. Allow room for the frame
+header and test the site's largest forms, first recovery copies and upload
+chunks in both modes. Very repetitive input can also exceed the ratio.
+
+Run `mix brando.doctor --verbose` in the configured application or open
+[System check](doctor.md) in the running admin. In the browser's Network
+panel, look for `permessage-deflate` in the `Sec-WebSocket-Extensions`
+response header of `/live/websocket`. Save twice and check that the
+connection stays open and both edits stick.
+
 ### Toolchain pins
 
 Brando is tested with phx_new 1.8.13, igniter_new 0.5.28, Phoenix 1.8.18,

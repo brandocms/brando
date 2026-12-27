@@ -30,6 +30,18 @@ defmodule E2eProject.EndpointBindingTest do
     end
   end
 
+  test "the /live frame limit and the listener limits survive runtime configuration" do
+    {"/live", Phoenix.LiveView.Socket, opts} = List.keyfind(Endpoint.__sockets__(), "/live", 0)
+    assert opts[:websocket][:compress]
+    assert opts[:websocket][:max_frame_size] == 1_000_000
+
+    for env <- [:test, :e2e, :dev, :staging, :prod] do
+      http = booted_config(env)[Endpoint][:http]
+      assert http[:websocket_options][:max_fragmented_message_size] == 1_000_000
+      assert http[:websocket_options][:max_inflate_ratio] == 200
+    end
+  end
+
   test "the running server listens on loopback and nowhere else" do
     assert {:ok, {@loopback, port}} = Endpoint.server_info(:http)
 

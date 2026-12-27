@@ -15,6 +15,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.Assets
     alias Mix.Brando.Igniter.Dependencies
     alias Mix.Brando.Igniter.Files
+    alias Mix.Brando.Igniter.Install.Compression
     alias Mix.Brando.Igniter.Install.Configuration
     alias Mix.Brando.Igniter.Install.Deployment
     alias Mix.Brando.Igniter.Install.Docker
@@ -438,6 +439,7 @@ if Code.ensure_loaded?(Igniter) do
       |> Source.ensure_call(endpoint, :socket, [2, 3], "/admin/socket", admin_socket(tenancy_mode), before_router)
       |> admin_socket_origin_notice(endpoint, tenancy_mode)
       |> live_socket_uri(endpoint, tenancy_mode)
+      |> Compression.plan(project)
       |> Source.ensure_call(
         endpoint,
         :socket,

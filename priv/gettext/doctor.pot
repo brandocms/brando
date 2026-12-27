@@ -761,6 +761,16 @@ msgstr ""
 msgid "Background jobs in tests"
 msgstr ""
 
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "Bandit can disconnect an editor during a save or allow oversized messages. Set %{socket} on /live and websocket_options: %{listener} on each listener together. Check the frame limits of other compressed sockets too."
+msgstr ""
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "Bandit compression on /live is off"
+msgstr ""
+
 #: lib/brando/doctor/checks/block_uids.ex
 #, elixir-autogen, elixir-format
 msgid "Block uids"
@@ -967,6 +977,11 @@ msgstr ""
 #: lib/brando/doctor/checks/editor_liquid.ex
 #, elixir-autogen, elixir-format
 msgid "Liquid in editor text"
+msgstr ""
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "LiveView WebSocket"
 msgstr ""
 
 #: lib/brando/doctor/checks/locked_embed_inputs.ex
@@ -1450,6 +1465,11 @@ msgstr ""
 msgid "call page_routes() in the router's browser scope"
 msgstr ""
 
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "check WebSocket compression limits on %{listeners}"
+msgstr ""
+
 #: lib/brando/doctor/checks/admin_assets.ex
 #, elixir-autogen, elixir-format
 msgid "check out the BrandoJS revision that matches Brando"
@@ -1515,6 +1535,16 @@ msgstr ""
 #: lib/brando/doctor/checks/versions.ex
 #, elixir-autogen, elixir-format
 msgid "commit %{commit} from %{url}"
+msgstr ""
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "compression and message limits configured on /live"
+msgstr ""
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "compression on /live needs Bandit 1.x from 1.15"
 msgstr ""
 
 #: lib/brando/doctor/checks/configuration.ex
@@ -2534,6 +2564,11 @@ msgstr ""
 #: lib/brando/doctor/checks/migrations.ex
 #, elixir-autogen, elixir-format
 msgid "up to date"
+msgstr ""
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "upgrade Bandit or turn off compression on /live"
 msgstr ""
 
 #: lib/brando/doctor/checks/node.ex

@@ -202,12 +202,11 @@ end
 `connect_meta/1` reads the visitor's IP address and user agent for the rate
 limit and the stored submission, so the socket must give them. `:x_headers`
 carries the visitor's address behind a reverse proxy (see `Brando.ClientIP`);
-without it, every visitor counts as the proxy:
-
-```elixir
-socket "/live", Phoenix.LiveView.Socket,
-  websocket: [connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]]
-```
+without it, every visitor counts as the proxy. In the endpoint's `/live`
+socket, give each enabled transport
+`connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]`.
+Keep any other entries, including `:uri` with several sites, and preserve the
+[WebSocket compression settings](installation.md#liveview-websocket-compression).
 
 With tenancy enabled, mount the LiveView with `Brando.Tenant.FrontendLiveView`
 (see [Tenancy and environments](tenancy_and_environments.md#router-and-request-context)).

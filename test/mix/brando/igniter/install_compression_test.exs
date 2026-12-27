@@ -1,0 +1,193 @@
+defmodule Mix.Brando.Igniter.InstallCompressionTest do
+  # Igniter formats with the project's configuration in the application environment.
+  use ExUnit.Case, async: false
+
+  import Brando.IgniterCase.Install, only: [project: 1, install: 2]
+
+  alias Brando.IgniterCase
+  alias Config.Reader
+  alias Mix.Brando.Igniter.Install.Compression
+
+  @endpoint "lib/studio_web/endpoint.ex"
+  @base "config/config.exs"
+  @runtime "config/runtime.exs"
+  @dev "config/dev.exs"
+  @project %{otp_app: :studio, endpoint: StudioWeb.Endpoint}
+  @https ~s([port: 4443, keyfile: "key.pem", certfile: "cert.pem", http_options: [compress: false]])
+  @websocket "[timeout: 45_000, connect_info: [:peer_data, session: @session_options]]"
+
+  defp files do
+    %{
+      "mix.lock" => ~S|%{"bandit": {:hex, :bandit, "1.16.0", "checksum", [:mix], [], "hexpm", "checksum"}}|,
+      @base => ~S"""
+      import Config
+      config :brando, Brando.Crypto, secret: System.get_env("BRANDO_ENCRYPTION_SECRET")
+      config :studio, StudioWeb.Endpoint, adapter: Bandit.PhoenixAdapter
+      import_config "#{config_env()}.exs"
+      """,
+      @dev => """
+      import Config
+      config :studio, StudioWeb.Endpoint, http: [ip: {127, 0, 0, 1}, port: 4100]
+      """,
+      "config/prod.exs" => """
+      import Config
+      config :studio, StudioWeb.Endpoint, http: [port: 4000]
+      """,
+      @runtime => """
+      import Config
+      if config_env() == :prod do
+        port = 4101
+        config :studio, StudioWeb.Endpoint,
+          http: [:inet6, port: port, websocket_options: [log_protocol_errors: false]],
+          https: #{@https}
+      end
+      config :studio, Other.Endpoint, http: [port: 4567]
+      """,
+      @endpoint => """
+      defmodule StudioWeb.Endpoint do
+        use Phoenix.Endpoint, otp_app: :studio
+        @session_options [store: :cookie, key: "_studio_key", signing_salt: "preserve-this-salt"]
+        socket "/live", Phoenix.LiveView.Socket,
+          websocket: #{@websocket},
+          longpoll: [connect_info: [session: @session_options]]
+        socket "/other", StudioWeb.OtherSocket, websocket: [timeout: 10_000]
+        plug Plug.Static, at: "/", from: :studio, only: ~w(assets)
+        plug Plug.Session, @session_options
+        plug StudioWeb.Router
+      end
+      """
+    }
+  end
+
+  test "a fresh install pairs /live with every listener and a rerun is a no-op" do
+    plan = files() |> project() |> install(["--tenancy-mode", "multi"])
+    assert plan.issues == []
+    refute Enum.any?(plan.notices, &(&1 =~ "/live compression"))
+    source = plan |> IgniterCase.source(@endpoint) |> Code.string_to_quoted!()
+
+    {_, sockets} =
+      Macro.prewalk(source, %{}, fn
+        {:socket, _, [path, _, opts]} = node, sockets -> {node, Map.put(sockets, path, opts)}
+        node, sockets -> {node, sockets}
+      end)
+
+    socket = sockets["/live"][:websocket]
+    assert socket[:compress] == true
+    assert socket[:max_frame_size] == 1_000_000
+    assert socket[:timeout] == 45_000
+    assert [:uri, :peer_data, session: {:@, _, [{:session_options, _, _}]}] = socket[:connect_info]
+    assert [connect_info: [:uri, session: _]] = sockets["/live"][:longpoll]
+    assert sockets["/other"] == [websocket: [timeout: 10_000]]
+    refute sockets["/__livepreview/socket"][:websocket][:compress]
+
+    dev = boot_config(plan, :dev)[StudioWeb.Endpoint]
+    assert dev[:http][:ip] == {127, 0, 0, 1}
+    assert dev[:http][:port] == 4100
+    refute dev[:https]
+
+    prod = boot_config(plan, :prod)
+    assert prod[Other.Endpoint][:http] == [port: 4567]
+    http = prod[StudioWeb.Endpoint][:http]
+    https = prod[StudioWeb.Endpoint][:https]
+    assert :inet6 in http
+    assert http[:port] == 4101
+    assert http[:websocket_options][:log_protocol_errors] == false
+    assert https[:keyfile] == "key.pem"
+    assert https[:certfile] == "cert.pem"
+    assert https[:port] == 4443
+    assert https[:http_options] == [compress: false]
+
+    for listener <- [dev[:http], http, https] do
+      ws = listener[:websocket_options]
+      assert ws[:max_fragmented_message_size] == 1_000_000
+      assert ws[:max_inflate_ratio] == 200
+    end
+
+    rerun = plan |> IgniterCase.apply_and_reload() |> install([])
+    assert rerun.issues == []
+    refute Enum.any?(rerun.notices, &(&1 =~ "/live compression"))
+    Igniter.Test.assert_unchanged(rerun, [@endpoint, @dev, @runtime, "config/prod.exs"])
+  end
+
+  # Merge the same two layers as Mix and a release, including the runtime
+  # list that replaces the compile-time HTTP settings in production.
+  defp boot_config(plan, env) do
+    path = "config/#{env}.exs"
+    config = Reader.eval!(path, IgniterCase.source(plan, path), env: env)
+    runtime = Reader.eval!(@runtime, IgniterCase.source(plan, @runtime), env: env)
+    Reader.merge(config, runtime)[:studio]
+  end
+
+  test "an HTTPS-only site keeps HTTP disabled and existing socket and listener settings" do
+    files =
+      files()
+      |> Map.drop([@dev, "config/prod.exs"])
+      |> Map.put(@runtime, """
+      import Config
+      config :studio, StudioWeb.Endpoint,
+        http: false,
+        https: [:inet6, port: 4443, websocket_options: [max_frame_size: 500_000, deflate_options: [level: 4]]]
+      """)
+
+    plan = files |> project() |> Compression.plan(@project)
+    assert plan.notices == []
+    config = Reader.eval!(@runtime, IgniterCase.source(plan, @runtime))[:studio][StudioWeb.Endpoint]
+    assert config[:http] == false
+    assert :inet6 in config[:https]
+    options = config[:https][:websocket_options]
+    assert options[:max_frame_size] == 500_000
+    assert options[:deflate_options] == [level: 4]
+    assert options[:max_inflate_ratio] == 200
+    assert options[:max_fragmented_message_size] == 1_000_000
+  end
+
+  test "a missing lock or no active listener leaves the socket alone" do
+    for absent <- [["mix.lock"], [@dev, "config/prod.exs", @runtime]] do
+      files() |> Map.drop(absent) |> assert_untouched()
+    end
+  end
+
+  test "no partial edits for an unknown adapter, version, socket or listener, or conflicting settings" do
+    for {file, current, replacement} <- [
+          {"mix.lock", "1.16.0", "1.14.1"},
+          {"mix.lock", ":hex", ":git"},
+          {@base, "Bandit.PhoenixAdapter", "Phoenix.Endpoint.Cowboy2Adapter"},
+          {@base, "Bandit.PhoenixAdapter", "adapter()"},
+          {@base, "adapter: Bandit.PhoenixAdapter", "url: [host: \"localhost\"]"},
+          {@base, "config :studio, StudioWeb.Endpoint, adapter: Bandit.PhoenixAdapter",
+           "if config_env() == :dev, do: config(:studio, StudioWeb.Endpoint, adapter: Bandit.PhoenixAdapter)"},
+          {@base, ~S|"#{config_env()}.exs"|, "override_path()"},
+          {@runtime, "http: [:inet6", "adapter: Phoenix.Endpoint.Cowboy2Adapter, http: [:inet6"},
+          {@runtime, "config :studio, StudioWeb.Endpoint", "Config.config :studio, StudioWeb.Endpoint"},
+          {@runtime, @https, "listener()"},
+          {@runtime, "[log_protocol_errors: false]", "socket_options()"},
+          {@runtime, "log_protocol_errors: false", "max_inflate_ratio: 25"},
+          {@runtime, "log_protocol_errors: false", "max_inflate_ratio: configured_ratio()"},
+          {@runtime, "log_protocol_errors: false", "max_inflate_ratio: 200.0"},
+          {@runtime, "log_protocol_errors: false", "max_fragmented_message_size: 8_000_000"},
+          {@runtime, "log_protocol_errors: false", "compress: false"},
+          {@endpoint, "plug StudioWeb.Router", "def init(_, config), do: {:ok, config}"},
+          {@endpoint, "timeout: 45_000", "max_fragmented_message_size: 2_000_000"},
+          {@endpoint, "timeout: 45_000", "max_frame_size: 5_000_000"},
+          {@endpoint, "timeout: 45_000", "compress: false"},
+          {@endpoint, @websocket, "@opts"},
+          {@endpoint, @websocket, "false"},
+          {@endpoint, ~s(socket "/other"), ~s(Phoenix.Endpoint.socket "/other")},
+          {@endpoint, "timeout: 10_000", "compress: true"}
+        ] do
+      files() |> Map.update!(file, &String.replace(&1, current, replacement)) |> assert_untouched()
+    end
+  end
+
+  defp assert_untouched(files) do
+    plan = files |> project() |> Compression.plan(@project)
+    assert plan.issues == []
+    assert [notice] = plan.notices
+    assert notice =~ "compress: true"
+    assert notice =~ "max_frame_size"
+    assert notice =~ "max_inflate_ratio"
+    assert notice =~ "max_fragmented_message_size"
+    assert notice =~ "runtime.exs"
+    Igniter.Test.assert_unchanged(plan)
+  end
+end

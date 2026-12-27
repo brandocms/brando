@@ -52,9 +52,12 @@ defmodule E2eProjectWeb.Endpoint do
     websocket: [check_origin: false, connect_info: [:user_agent]],
     longpoll: false
 
-  socket "/live",
-         Phoenix.LiveView.Socket,
-         websocket: [connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]]
+  socket "/live", Phoenix.LiveView.Socket,
+    websocket: [
+      connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options],
+      compress: true,
+      max_frame_size: 1_000_000
+    ]
 
   # Serve at "/" the static files from "priv/static" directory.
   #
