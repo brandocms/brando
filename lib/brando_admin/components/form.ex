@@ -6319,6 +6319,7 @@ defmodule BrandoAdmin.Components.Form do
         />
 
         <.live_preview
+          has_blocks?={@has_blocks?}
           live_preview_active?={@live_preview_active?}
           live_preview_cache_key={@live_preview_cache_key}
           live_preview_target={@live_preview_target}
@@ -11162,6 +11163,17 @@ defmodule BrandoAdmin.Components.Form do
           <div class="live-preview-targets">
             <div class="live-preview-actions">
               <span class="live-preview-heading">{gettext("Live preview")}</span>
+              <button
+                :if={@has_blocks?}
+                type="button"
+                class="live-preview-link"
+                aria-label={gettext("Link preview and block editor")}
+                data-tooltip={gettext("Link preview and block editor")}
+                aria-pressed="true"
+              >
+                <.icon name="link" />
+                <.icon name="unlink" />
+              </button>
               <button
                 type="button"
                 class="live-preview-refresh"

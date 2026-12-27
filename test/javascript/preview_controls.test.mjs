@@ -31,7 +31,7 @@ test('marks its form while previewing, through sticky JS', t => {
   const previous = globalThis.window
   t.after(() => { globalThis.window = previous })
   globalThis.window = { addEventListener() {} }
-  const form = { classes: new Set() }
+  const form = { classes: new Set(), addEventListener() {} }
   const element = { addEventListener() {}, querySelector() { return element }, closest: selector => (selector === '.brando-form' ? form : null) }
   const js = { addClass: (el, name) => el.classes.add(name), removeClass: (el, name) => el.classes.delete(name) }
   const hook = { ...preview({}), el: element, handleEvent() {}, js: () => js }
@@ -44,4 +44,33 @@ test('marks its form while previewing, through sticky JS', t => {
   const formless = { ...preview({}), el: { ...element, closest: () => null }, handleEvent() {}, js: () => js }
   formless.mounted()
   assert.doesNotThrow(() => formless.markPreviewing(true))
+})
+
+test('only an active, linked preview accepts a selection from its own sandbox', t => {
+  const previous = globalThis.window
+  t.after(() => { globalThis.window = previous })
+  globalThis.window = new EventTarget()
+  const frame = {}
+  const element = Object.assign(new EventTarget(), {
+    contentWindow: frame,
+    querySelector() { return this },
+    closest() { return null },
+  })
+  const selected = []
+  const hook = { ...preview({}), el: element, handleEvent() {}, openBlock(uid) { selected.push(uid) } }
+  hook.mounted()
+  const data = { source: 'brando-live-preview', type: 'select-block', uid: 'child' }
+  const selection = { origin: 'null', source: frame, data }
+  hook.message(selection)
+  hook.active = true
+  hook.message({ ...selection, origin: 'https://example.org' })
+  hook.message({ ...selection, source: {} })
+  hook.message({ ...selection, data: { ...data, source: 'other' } })
+  hook.linked = false
+  hook.message(selection)
+  assert.deepEqual(selected, [])
+  hook.linked = true
+  hook.message(selection)
+  assert.deepEqual(selected, ['child'])
+  hook.destroyed()
 })

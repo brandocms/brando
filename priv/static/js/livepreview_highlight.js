@@ -1,11 +1,15 @@
 /**
- * Brando live preview: block outlines for a content proposal's page preview.
+ * Brando live preview: block outlines for the editor, proposals and releases.
  *
  * The page is sandboxed, so the admin page that frames it (the
  * `Brando.ProposalPreview` hook) cannot reach into it. It posts the blocks to
  * outline instead:
  *
  *   { source: 'brando-admin', type: 'highlight', uids: [...], show: true, scroll: true }
+ *
+ * The entry editor (`Brando.LivePreview`) sends `link-blocks` with the
+ * focused uid and whether the link is enabled. Only that preview handles
+ * pointer events and tells the editor which block was clicked.
  *
  * The release review (`Brando.ReleasePreview`) sends `marks` instead of
  * plain uids: `[{uid, kind: 'changed' | 'failed', label}]`, drawn in amber or
@@ -25,8 +29,13 @@
   const page = window.BrandoBlockPatch.shield(document)
   const view = window.BrandoBlockPatch.shield(window)
   const OVERLAY_CLASS = 'brando-proposal-highlight'
+  const LINK_CLASS = 'brando-preview-highlight'
   const LABEL_CLASS = 'brando-proposal-highlight-label'
-  const OVERLAYS = `.${OVERLAY_CLASS}, .${LABEL_CLASS}`
+  const OVERLAYS = `.${OVERLAY_CLASS}, .${LABEL_CLASS}, .${LINK_CLASS}`
+  // Embedded documents consume their own clicks. Only the linked editor
+  // needs those clicks to land on the enclosing map or video block instead.
+  const embedStyle = page.createElement('style')
+  embedStyle.textContent = '[data-lp-key] iframe, iframe[data-lp-key] { pointer-events: none !important; }'
   let state = { uids: [], show: false }
   let observer = null
 
@@ -34,8 +43,21 @@
     const data = event.data
     // Only from the admin page framing this one, on the origin it was served from
     if (window.parent === window || event.source !== window.parent || event.origin !== location.origin) return
-    if (!data || data.source !== 'brando-admin' || data.type !== 'highlight') return
+    if (data?.source !== 'brando-admin') return
+    if (data.type === 'link-blocks') {
+      const enabled = data.enabled === true
+      const uid = enabled && typeof data.uid === 'string' ? data.uid : null
+      const sameBlock = uid === state.uids[0] || uid === state.clicked
+      if (enabled && !embedStyle.isConnected) page.head.appendChild(embedStyle)
+      if (!enabled) embedStyle.remove()
+      state = { linked: enabled, show: enabled, uids: uid ? [uid] : [] }
+      highlight(!!uid && data.scroll === true, sameBlock)
+      if (enabled) watchLayout()
+      return
+    }
+    if (data.type !== 'highlight') return
 
+    embedStyle.remove()
     page.documentElement.classList.add('is-updated-live-preview')
     const marks = Array.isArray(data.marks) ? data.marks : null
     state = {
@@ -46,6 +68,73 @@
     }
     highlight(data.scroll === true)
     watchLayout()
+  })
+
+  // Usually the nearest key wins. Bare Liquid text has no element to key,
+  // and a top-level iframe now passes its clicks to its parent. Test just
+  // those direct children against their markers, without wrapping the output.
+  let positionTarget = null
+  let pendingMove = null
+  function blockAt({ target, clientX, clientY }) {
+    positionTarget = null
+    const hit = rect => clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom
+    const open = []
+    for (const child of target.childNodes) {
+      if (child.nodeType === Node.COMMENT_NODE) {
+        const value = child.nodeValue.trim()
+        if (value.startsWith('[+:B<')) open.push(window.BrandoBlockPatch.markerUid(value))
+        else if (value.startsWith('[-:B<')) open.pop()
+      } else if (open.length && child.nodeType === Node.TEXT_NODE && child.nodeValue.trim()) {
+        positionTarget = target
+        const range = page.createRange()
+        range.selectNodeContents(child)
+        if (Array.from(range.getClientRects()).some(hit)) return open.at(-1)
+      } else if (open.length && child.nodeName === 'IFRAME') {
+        positionTarget = target
+        if (hit(child.getBoundingClientRect())) return open.at(-1)
+      }
+    }
+    return target.closest('[data-lp-key]')?.dataset.lpKey.split(':')[0]
+  }
+
+  function hover(uid) {
+    if (!state.linked || state.hover === uid) return
+    state.hover = uid
+    highlight(false)
+  }
+
+  page.addEventListener('pointerover', event => {
+    if (state.linked && event.pointerType !== 'touch') hover(blockAt(event))
+  }, true)
+  // Siblings without their own pointer target share a single pointerover.
+  // Recheck only those parents, at most once per animation frame.
+  page.addEventListener('pointermove', event => {
+    if (!state.linked || event.pointerType === 'touch' || event.target !== positionTarget) return
+    if (!pendingMove) requestAnimationFrame(() => {
+      const move = pendingMove
+      pendingMove = null
+      if (state.linked && move?.target === positionTarget) hover(blockAt(move))
+    })
+    pendingMove = event
+  }, true)
+  page.addEventListener('pointerout', event => {
+    positionTarget = null
+    if (!event.relatedTarget) hover(null)
+  }, true)
+  page.addEventListener('click', event => {
+    if (!state.linked || event.button !== 0) return
+    const uid = blockAt(event)
+    if (!uid) return
+    event.preventDefault()
+    event.stopPropagation()
+    state.clicked = uid
+    window.parent.postMessage({ source: 'brando-live-preview', type: 'select-block', uid }, location.origin)
+  }, true)
+
+  // A patch can move the block without changing the page height, or replace
+  // the body with the outlines in it. Re-measure without scrolling again.
+  page.addEventListener('brando:livepreview:patched', () => {
+    if (state.linked) highlight(false)
   })
 
   function watchLayout() {
@@ -64,18 +153,19 @@
     page.addEventListener('load', later, true)
   }
 
-  function highlight(scroll) {
+  function highlight(scroll, sameBlock = false) {
     if (!page.body) return
     page.querySelectorAll(OVERLAYS).forEach(node => node.remove())
     if (!state.show) return
 
-    const found = state.uids.map((uid, index) => ({ uid, rect: blockRect(uid), mark: state.marks && state.marks[index] }))
+    const uids = state.hover && !state.uids.includes(state.hover) ? [...state.uids, state.hover] : state.uids
+    const found = uids.map((uid, index) => ({ uid, rect: blockRect(uid), mark: state.marks && state.marks[index] }))
     const rects = found.filter(item => item.rect)
 
     // Labels go outside their block, clear of the page's content (`placeLabel`)
     const taken = rects.some(item => item.mark && item.mark.label) ? contentRects() : []
 
-    rects.forEach(({ rect, mark }) => {
+    rects.forEach(({ uid, rect, mark }) => {
       const colors = mark ? MARK_COLORS[mark.kind] || MARK_COLORS.changed : null
       // Kept inside the viewport, so a full-width block shows its sides too.
       // A block wholly beside it (a carousel's hidden slide) gets no outline.
@@ -83,7 +173,12 @@
       const right = Math.min(rect.right + window.scrollX + 6, window.scrollX + page.documentElement.clientWidth - LINE)
       if (right <= left) return
       const box = page.createElement('div')
-      box.className = OVERLAY_CLASS
+      box.className = state.linked ? LINK_CLASS : OVERLAY_CLASS
+      if (state.linked) {
+        box.dataset.blockUid = uid
+        // A full-width block can have text right up against the edge.
+        box.style.opacity = uid === state.uids[0] ? '0.75' : '0.45'
+      }
       box.setAttribute('aria-hidden', 'true')
       const outline = { top: rect.top + window.scrollY - 6, left, width: Math.max(right - left, 0), height: rect.height + 12 }
       Object.assign(box.style, {
@@ -92,7 +187,7 @@
         left: `${outline.left}px`,
         width: `${outline.width}px`,
         height: `${outline.height}px`,
-        outline: `${LINE}px solid ${colors ? colors.line : '#2f7d5b'}`,
+        outline: `${state.linked ? 2 : LINE}px solid ${colors ? colors.line : '#2f7d5b'}`,
         outlineOffset: '0',
         borderRadius: '6px',
         background: colors ? 'transparent' : 'rgba(47, 125, 91, 0.06)',
@@ -136,7 +231,17 @@
     const target = focused || rects[0]
 
     if ((scroll || focused) && target) {
-      window.scrollTo({ top: Math.max(target.rect.top + window.scrollY - 80, 0), behavior: 'instant' })
+      let offset = 80
+      if (state.linked) {
+        const { top, bottom } = target.rect
+        if (target.uid !== state.uids[0] || (top >= 0 && bottom <= view.innerHeight)) return
+        if (top <= 0 && bottom >= view.innerHeight) return
+        // A preview click echoes back as field focus. Preserve the part the
+        // editor clicked or was reading while switching fields in this block.
+        if (sameBlock && bottom > 0 && top < view.innerHeight) return
+        offset = Math.min(offset, view.innerHeight / 4)
+      }
+      window.scrollTo({ top: Math.max(target.rect.top + window.scrollY - offset, 0), behavior: 'instant' })
     }
   }
 

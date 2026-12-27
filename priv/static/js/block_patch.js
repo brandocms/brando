@@ -473,9 +473,10 @@ window.BrandoBlockPatch = (function () {
   /**
    * Map nested content within block elements
    * @param {Array} blockElements - Array of element objects
+   * @param {string} ownerUid - The block whose content slot is being patched
    * @returns {Array} - Elements with their children mapped
    */
-  function mapNestedContent(blockElements) {
+  function mapNestedContent(blockElements, ownerUid) {
     return blockElements.map(blockEl => {
       const element = blockEl.element
       const childNodes = []
@@ -486,16 +487,20 @@ window.BrandoBlockPatch = (function () {
       while ((curNode = iterator.nextNode())) {
         if (curNode.nodeValue.trim().startsWith('[+:C')) {
           const uid = markerUid(curNode.nodeValue)
+          // A multi inside a container has its own slot. Moving its contents
+          // a second time would pull them out of the multi.
+          if (ownerUid && uid !== ownerUid) continue
 
           // Collect children until closing comment
           let sibling = curNode.nextSibling
           let safety = 0
           while (sibling && safety++ < 10000) {
-            if (sibling.nodeType === NODE_TYPES.COMMENT && sibling.nodeValue.trim().startsWith(`[-:C<${uid}`)) {
-              blockEl.childInsertionPoint = sibling
+            if (sibling.nodeType === NODE_TYPES.COMMENT && sibling.nodeValue.trim() === `[-:C<${uid}>]`) {
               break
             } else {
-              childNodes.push(sibling)
+              // morphdom can reuse the first child's opening comment as the
+              // slot's closing comment. Keep the marker text and live elements.
+              childNodes.push(sibling.nodeType === NODE_TYPES.ELEMENT ? sibling : sibling.cloneNode())
             }
             sibling = sibling.nextSibling
           }
@@ -610,7 +615,7 @@ window.BrandoBlockPatch = (function () {
 
     // Update children map if needed
     if (has_children) {
-      block.elements = mapNestedContent(block.elements)
+      block.elements = mapNestedContent(block.elements, uid)
     }
 
     // Handle new blocks (no existing elements)
@@ -640,10 +645,6 @@ window.BrandoBlockPatch = (function () {
             const childInsertionPoint = findContentInsertionMarker(existingEl.element)
             if (childInsertionPoint) {
               existingEl.children.forEach(child => {
-                // Skip boundary comments
-                if (child.nodeType === NODE_TYPES.COMMENT && child.nodeValue.trim().startsWith(`[-:C<${block.uid}`)) {
-                  return
-                }
                 childInsertionPoint.parentNode.insertBefore(child, childInsertionPoint)
               })
               childInsertionPoint.remove()

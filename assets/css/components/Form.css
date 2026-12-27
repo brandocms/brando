@@ -33,6 +33,42 @@
     user-select: none;
   }
 
+  /* The 320px minimum beside the form leaves no room to edit on a phone.
+     Keep the linked field and the preview in view, even at the last block. */
+  @media (max-width: 767px) {
+    --preview-height: 42dvh;
+
+    &.is-previewing .form-content { padding-bottom: var(--preview-height); }
+
+    /* Nested half-width variables otherwise leave only a few characters of
+       the focused input visible beside its label. */
+    &.is-previewing .block-vars .block-vars-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+
+      .variable + .variable {
+        border-left: 0;
+        border-top: 1px solid var(--vars-line);
+      }
+    }
+
+    .live-preview-wrapper {
+      position: fixed;
+      inset: auto 0 0 auto;
+      z-index: 10;
+      margin: 0;
+    }
+
+    .live-preview-wrapper .live-preview {
+      height: var(--preview-height);
+      border-left: 0;
+      border-top: 1px solid var(--brando-line);
+
+      .live-preview-divider { display: none; }
+      .live-preview-targets { padding: 8px 12px; gap: 8px; }
+    }
+  }
+
   .live-preview {
     position: sticky;
     top: 0px;
@@ -101,6 +137,10 @@
         display: flex;
         align-items: center;
         gap: 6px;
+
+        @media (pointer: coarse) {
+          button { min-width: var(--brando-control-touch); min-height: var(--brando-control-touch); }
+        }
       }
 
       .live-preview-heading {
@@ -130,6 +170,15 @@
         &:focus-visible { outline: 2px solid var(--brando-accent); outline-offset: -3px; }
       }
 
+      .live-preview-link[aria-pressed="true"] {
+        color: var(--brando-accent);
+        background: var(--brando-surface-selected);
+        border-color: var(--brando-line-strong);
+        .lucide-unlink { display: none; }
+      }
+
+      .live-preview-link[aria-pressed="false"] .lucide-link { display: none; }
+
       .live-preview-targets-buttons {
         align-self: center;
         width: 100%;
@@ -151,6 +200,11 @@
           &:last-child { border-radius: 0 7px 7px 0; border-right-width: 1px; }
           &:hover { color: var(--brando-ink); background: var(--brando-surface-hover); }
           &[aria-pressed="true"] { background: var(--brando-surface-selected); color: var(--brando-accent); }
+          @media (max-width: 767px) {
+            flex-direction: row;
+            min-height: var(--brando-control-touch);
+            padding: 6px;
+          }
         }
       }
     }

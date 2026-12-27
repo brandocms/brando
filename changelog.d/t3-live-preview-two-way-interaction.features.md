@@ -1,0 +1,1 @@
+- Click a block in live preview to open it in the editor, or focus a field in the editor to find its block in the preview.

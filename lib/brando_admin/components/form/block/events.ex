@@ -79,6 +79,16 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   def handle_block_event("open_footnote", params, socket),
     do: {:halt, Block.open_footnote(socket, params)}
 
+  # Preview cancels an in-flight open on the owner itself. Forwarding
+  # through the slot's send_update could close a later selection.
+  def handle_block_event("close_block_slot", %{"slot_uid" => uid}, socket) when is_binary(uid) do
+    if socket.assigns.open_slot_uid == uid do
+      {:halt, assign(socket, :open_slot_uid, nil)}
+    else
+      {:halt, socket}
+    end
+  end
+
   def handle_block_event("close_block_slot", _, socket) do
     send_to_ref(socket.assigns.parent_ref, %{event: "close_slot"})
     {:halt, socket}
