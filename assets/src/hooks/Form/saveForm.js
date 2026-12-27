@@ -121,6 +121,10 @@ export default function saveForm(hook, form, { token, stay, mode, collect } = {}
   // Impact review also gives the first request a token. Only a write
   // after collection must bypass typing that belongs to the next save.
   if (token === undefined || collect) return flushPendingEdits(form, push, saveForm)
-  flushChanges(formRoot(form))
+  // A shortcut still waiting on this edit was pressed during collection.
+  // Coalesce it now, before the write releases the server's save guard.
+  const root = formRoot(form)
+  root?.brandoSession?.cancelDeferred(saveForm)
+  flushChanges(root)
   push()
 }

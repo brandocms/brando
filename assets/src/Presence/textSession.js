@@ -247,6 +247,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       deferred.set(key, action)
       return true
     },
+    cancelDeferred(key) { deferred.delete(key) },
     updated() {
       checkComposition()
       for (const field of bindings.values()) field.reconcile()

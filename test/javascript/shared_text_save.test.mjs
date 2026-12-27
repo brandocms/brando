@@ -102,13 +102,30 @@ test('only this editor’s shared updates count as input during a save', async t
   assert.equal(markInput.mock.callCount(), 2)
 })
 
-test('a tokened write and a separate form never wait behind a new edit', async t => {
+test('a write drops a repeated shortcut waiting on a bind but keeps the edit and other actions', async t => {
+  const { open, form, sent, save } = setup(t)()
+  await save({ stay: true })
+  const field = open('headline')
+  field.type('Edited')
+  await save()
+  flushPendingEdits(form, () => sent.push('preview'), 'preview')
+  await save({ token: 7 })
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, [
+    { form: 'title=Original', stay: true }, { form: 'title=Original', token: 7 }, 'headline', 'preview',
+  ])
+  await save()
+  assert.deepEqual(sent.at(-1), { form: 'title=Original' })
+})
+
+test('a tokened write leaves a later save and a separate form free', async t => {
   const editor = setup(t)
   const one = editor(), two = editor()
   const field = one.open('pending')
   field.type('pending')
-  await one.save()
   await one.save({ token: 7 })
+  await one.save()
   await two.save()
   assert.deepEqual(one.sent, [{ form: 'title=Original', token: 7 }])
   assert.deepEqual(two.sent, [{ form: 'title=Original' }])

@@ -40,7 +40,7 @@ async function openEntry(page) {
   await expect(headline(page)).toHaveValue('HEEx headline')
 }
 
-function observeSave(socket, { reviewed = false } = {}) {
+function observeSave(socket, { reviewed = false, writes = 1 } = {}) {
   const order = []
   const written = socket.sent(message => {
     const [, , , type, frame] = JSON.parse(message)
@@ -53,8 +53,9 @@ function observeSave(socket, { reviewed = false } = {}) {
     if (frame.event === 'save_form') {
       const collect = frame.value.token == null || (reviewed && !order.includes('collect'))
       order.push(collect ? 'collect' : 'write')
+      if (!collect) writes--
     }
-    return order.at(-1) === 'write'
+    return writes === 0
   })
   return { order, written }
 }
@@ -137,8 +138,14 @@ for (const [first, second] of [['continue', 'close'], ['close', 'continue'], ['c
   })
 }
 
-for (const pending of ['shared text binding', 'composition']) {
-  test('save and close keeps a later edit waiting for ' + pending, async ({ page }) => {
+for (const [pending, first, repeat] of [
+  ['shared text binding', 'close'],
+  ['composition', 'close'],
+  ['shared text binding', 'continue', true],
+  ['composition', 'close', true],
+]) {
+  const action = 'save and ' + first + (repeat ? ' then save and close' : '')
+  test(action + ' keeps a later edit waiting for ' + pending, async ({ page }) => {
     const socket = await replies(page)
     await openEntry(page)
     const input = headline(page)
@@ -149,10 +156,10 @@ for (const pending of ['shared text binding', 'composition']) {
       await input.press('ControlOrMeta+a')
     }
 
-    const { order, written } = observeSave(socket)
+    const { order, written } = observeSave(socket, { writes: 2 })
     socket.hold()
     const collected = socket.received(frame => frame.includes('b:submit'))
-    await page.keyboard.press('ControlOrMeta+Shift+s')
+    await page.keyboard.press(first === 'continue' ? 'ControlOrMeta+s' : 'ControlOrMeta+Shift+s')
     await collected
     if (ime) {
       await ime.send('Input.imeSetComposition', { text: 'ご', selectionStart: 1, selectionEnd: 1 })
@@ -162,18 +169,25 @@ for (const pending of ['shared text binding', 'composition']) {
       await expect.poll(() => order).toEqual(['collect', 'bind'])
     }
 
+    if (repeat) await page.keyboard.press('ControlOrMeta+Shift+s')
+
     // No text update has gone out yet. The first write must finish while
     // the editor still holds the character or waits for its bind reply.
     const saved = socket.received(frame => frame.includes('b:draft-reset') || frame.includes('live_redirect'))
     socket.release()
-    await written
     await saved
     await syncLV(page)
     if (ime) await ime.send('Input.insertText', { text: '語' })
     const text = ime ? '語' : 'Connecting while saving'
     await expect(input).toHaveValue(text)
+    await expect.poll(() => order).toContain('update')
+    const firstSave = ime ? ['collect', 'write', 'update'] : ['collect', 'bind', 'write', 'update']
+    expect(order).toEqual(firstSave)
+    await expect(page).toHaveURL(/\/update\//)
     await page.keyboard.press('ControlOrMeta+Shift+s')
     await expect(page).toHaveURL(/\/admin\/pages$/)
+    await written
+    expect(order).toEqual([...firstSave, 'collect', 'write'])
     await page.goto('/coastal-gardens')
     await expect(page.locator('.heex-headline')).toHaveText(text)
   })
