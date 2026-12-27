@@ -380,7 +380,7 @@ test('clicking a module endnote opens its closed footnote drawer', async ({ page
   await expect(note).toBeFocused()
   await note.fill('En norsk kilde.')
   const frame = await previewAfterClosing(page, drawer)
-  await frame.locator('[data-footnote-body]').getByText('En norsk kilde.').click()
+  await clickPreviewContent(frame.locator('[data-footnote-body]').getByText('En norsk kilde.'))
   await expect(note).toBeFocused()
 })
 

@@ -120,7 +120,7 @@ test('a delayed region open yields to a newer field, unlink or another selection
   const pending = page.locator('.block-region-entry.phx-click-loading, .block-slot-drawer.phx-hook-loading')
   const selectThen = async next => {
     latency.set(1200)
-    await frame.getByText('First sidebar block').click()
+    await clickPreviewContent(frame.getByText('First sidebar block'))
     await expect(pending).toHaveCount(1)
     await expect(drawer).toHaveCount(0)
     await next.click()
