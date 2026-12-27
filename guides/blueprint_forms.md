@@ -639,13 +639,14 @@ input :parent_id, :select,
   options_depends_on: [:id, :language]
 ```
 
-For a select or radio group whose options function reads no fields, set
-`options_depends_on: []`. Brando can then skip that input when another
-field changes. Without a declared list the input receives the current
-form on every edit, so the function can read any field when it runs.
+The list controls automatic reloads. Opening or explicitly refreshing
+a picker gives its options function the current form, including fields
+outside the list.
 
 Radios have no cache: their function runs whenever the input renders, so
 keep it to a constant list or one built from config, not a query.
+For a radio group whose options function reads no fields, set
+`options_depends_on: []` to skip it on edits to other inputs.
 
 ### Select
 

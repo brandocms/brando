@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Fields
   alias BrandoAdmin.Components.Form.FieldState
+  alias BrandoAdmin.Components.Form.Input.Select
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
   alias Phoenix.LiveView.Diff
@@ -71,12 +72,16 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
   end
 
   defp patch(render, inputs, before, after_form) do
+    {diff, _, _} = update_fields(render, inputs, before, after_form)
+    Jason.encode!(diff)
+  end
+
+  defp update_fields(render, inputs, before, after_form) do
     socket = assign(%Socket{}, form: before, inputs: inputs)
     {_, prints, components} = Diff.render(socket, render.(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
 
     socket = socket |> Phoenix.LiveView.Utils.clear_changed() |> assign(:form, after_form)
-    {patch, _, _} = Diff.render(socket, render.(socket.assigns), prints, components)
-    Jason.encode!(patch)
+    Diff.render(socket, render.(socket.assigns), prints, components)
   end
 
   defp page(attrs) do
@@ -130,6 +135,39 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     assert patch(&entry/1, inputs, before, page(title: "New", template: "x")) =~ "New/"
   end
 
+  for refresh <- [:open, :force] do
+    test "a select's #{refresh} reads fields outside the automatic refresh list" do
+      options = fn form, _ ->
+        label = "#{form[:json_ld_type].value} in #{form[:language].value}"
+        send(self(), {:loaded, label})
+        [%{value: "x", label: label}]
+      end
+
+      {dependencies, attrs, expected} =
+        case unquote(refresh) do
+          :open -> {[:language], [json_ld_type: "Article"], "Article in en"}
+          :force -> {[:json_ld_type], [language: "no"], "WebPage in no"}
+        end
+
+      inputs = [input(:template, :select, options: options, options_depends_on: dependencies)]
+      initial = [template: "x", language: "en", json_ld_type: "WebPage"]
+      {diff, _, {components, _, _}} = update_fields(&entry/1, inputs, page(initial), page(Keyword.merge(initial, attrs)))
+      assert_received {:loaded, "WebPage in en"}
+      refute_received {:loaded, _}
+      refute Jason.encode!(diff) =~ "page_template"
+
+      [{_, {Select, _, assigns, _, _}}] = Map.to_list(components)
+      socket = %Socket{assigns: assigns}
+
+      case unquote(refresh) do
+        :open -> Select.handle_event("toggle_modal", %{}, socket)
+        :force -> Select.update(%{action: :force_refresh_options}, socket)
+      end
+
+      assert_received {:loaded, ^expected}
+    end
+  end
+
   test "an options function sees the latest form unless it declares its dependencies" do
     dynamic = fn form, _ -> [%{value: "x", label: "For #{form[:title].value}"}] end
     fixed = fn _, _ -> [%{value: "x", label: "Fixed"}] end
@@ -165,6 +203,60 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     refute FieldState.for_input(before, image) == state
     refute FieldState.for_input(%{after_form | errors: [meta_image_id: {"bad image", []}]}, image) == state
     assert FieldState.for_input(page(meta_image_id: 2, title: "New title"), image) == state
+  end
+
+  test "a row can switch between two conditional declarations of the same input" do
+    inputs = [input(:title, :text, show_if: {:kind, "line"}), input(:title, :textarea, show_if: {:kind, "paragraph"})]
+    form = fn kind -> to_form(Changeset.change(%Document{rows: [%Row{kind: kind, title: "Body"}]}), as: :document) end
+    patch = patch(&rows/1, inputs, form.("line"), form.("paragraph"))
+    assert patch =~ "textarea"
+    assert patch =~ "Body"
+    assert patch =~ "data-hidden"
+  end
+
+  test "a string list retains interior blanks even when both lists cast to the same value" do
+    form = fn rows ->
+      %Brando.Sites.Service{}
+      |> Changeset.cast(%{"alternate_names" => rows}, [:alternate_names])
+      |> to_form(as: :service, action: :validate)
+    end
+
+    before = form.(["First", "Second"])
+    after_form = form.(["First", "", "Second"])
+    assert before[:alternate_names].value == after_form[:alternate_names].value
+    diff = patch(&entry/1, [input(:alternate_names, :string_list)], before, after_form)
+    assert diff =~ "Second"
+    # Three rows and the trailing input for adding another.
+    assert diff =~ "Alternate names, row 4"
+  end
+
+  test "a changeset that keeps the previous choice corrects the control the editor clicked" do
+    form = fn choice ->
+      %Page{}
+      |> Changeset.cast(choice, [:json_ld_type, :has_url, :status])
+      |> Changeset.change(json_ld_type: "Article", has_url: false, status: :draft)
+      |> to_form(as: :page, action: :validate)
+    end
+
+    choices = [%{label: "Article", value: "Article"}, %{label: "Profile", value: "ProfilePage"}]
+    before = form.(%{"json_ld_type" => "Article", "has_url" => "false", "status" => "draft"})
+    after_form = form.(%{"json_ld_type" => "ProfilePage", "has_url" => "true", "status" => "published"})
+
+    inputs = [
+      input(:json_ld_type, :radios, options: choices),
+      input(:json_ld_type, :select, options: choices),
+      input(:has_url, :toggle),
+      input(:has_url, :checkbox),
+      input(:status, :status),
+      input(:status, :status, compact: true)
+    ]
+
+    for input <- inputs do
+      assert before[input.name].value == after_form[input.name].value
+      diff = patch(&entry/1, [input], before, after_form)
+      assert diff =~ "page_#{input.name}"
+      if input.type in [:radios, :status], do: assert(diff =~ "checked")
+    end
   end
 
   test "a saved or unsaved row redraws its own cells and keeps the column of a hidden input" do

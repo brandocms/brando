@@ -302,6 +302,43 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Queues a validation and the next event before the view can patch its
+  inputs. As with `queue_clicks/3`, LiveViewTest would normally wait for a
+  reply in between. The callback can queue a click or send an update.
+  """
+  def queue_validation_then(view, [singular | _] = path, value, next) do
+    cid = cid_of(view, "##{singular}_form-el")
+
+    params =
+      view
+      |> Phoenix.LiveViewTest.render()
+      |> form_params("##{singular}_form_form")
+      |> put_in(path, value)
+      |> Map.put("_target", path)
+      |> Plug.Conn.Query.encode()
+
+    push = fn cid, type, event, value ->
+      send(view.pid, %Phoenix.Socket.Message{
+        topic: "lv:" <> view.id,
+        event: "event",
+        ref: to_string(System.unique_integer()),
+        payload: %{"type" => type, "event" => event, "value" => value, "cid" => cid}
+      })
+    end
+
+    :sys.suspend(view.pid)
+
+    try do
+      push.(cid, "form", "validate", params)
+      next.(fn target, event, payload -> push.(target, "click", event, payload) end)
+    after
+      :sys.resume(view.pid)
+    end
+
+    settle(view)
+  end
+
+  @doc """
   Waits until the LiveView has handled the events in its mailbox and the
   updates they sent itself, and the client proxy has their diffs; returns the
   rendered view.

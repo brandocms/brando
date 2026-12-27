@@ -21,9 +21,12 @@ defmodule BrandoAdmin.Components.Form.Subform do
   # prop read_generation, :integer — the form's (`Fieldset`): a change draws
   #   the rows again, so their inputs that keep read decisions decide anew
 
-  # A row's own field (a multi select in it) changed: replace that row in the
-  # form's latest list, not in the copy this subform last rendered with.
-  # `remote` when the change is another editor's picks.
+  def update(%{action: :put_selection, key: key, field: field, entries: entries, remote: remote}, socket) do
+    {:noreply, socket} = SubformHelpers.send_op(socket, {:put_selection, key, field, entries}, remote: remote)
+    {:ok, socket}
+  end
+
+  # A custom row input can also send a complete row changeset.
   def update(%{action: :update_changeset, key: key, updated_changeset: updated_changeset} = message, socket) do
     op = {:replace, key, updated_changeset}
     {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: message[:remote] == true)

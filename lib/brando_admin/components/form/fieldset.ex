@@ -42,8 +42,8 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
       <legend :if={@fieldset.label}>{g(@form.source.data.__struct__, @fieldset.label)}</legend>
       {if @fieldset.component, do: @fieldset.component.(assigns)}
       <Fieldset.Field.render
-        :for={{input, state} <- FieldState.inputs(@form, @fieldset.fields)}
-        :key={input.name}
+        :for={{index, input, state} <- FieldState.inputs(@form, @fieldset.fields)}
+        :key={index}
         form={@current_form}
         state={state}
         relations={@relations}

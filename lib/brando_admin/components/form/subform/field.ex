@@ -21,14 +21,16 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   # change to them redraws the other cells.
   def list(assigns) do
     row = Map.drop(assigns, [:__changed__, :sub_form, :inputs])
-    cells = for {input, state} <- FieldState.inputs(assigns.sub_form, assigns.inputs), do: {input, state, row}
+
+    cells =
+      for {index, input, state} <- FieldState.inputs(assigns.sub_form, assigns.inputs), do: {index, input, state, row}
 
     assigns = assigns |> assign(:cells, cells) |> Map.put(:current_form, assigns.sub_form)
 
     ~H"""
     <.render
-      :for={{input, state, row} <- @cells}
-      :key={input.name}
+      :for={{index, input, state, row} <- @cells}
+      :key={index}
       input={input}
       state={state}
       sub_form={@current_form}

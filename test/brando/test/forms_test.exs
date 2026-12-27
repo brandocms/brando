@@ -33,6 +33,15 @@ defmodule Brando.Test.FormsTest do
     assert Brando.Repo.get!(Article, article.id).title == "After"
   end
 
+  test "fill_form returns the fields and errors drawn by validation", %{conn: conn, current_user: user} do
+    article = insert_entry(Article, %{title: "Before", featured: false}, user: user)
+    {view, html} = open_form(conn, article, path: "/admin/articles/update/#{article.id}/partial")
+    refute html =~ ~s(name="article[subtitle]")
+    html = fill_form(view, Article, featured: true, title: "")
+    assert html =~ ~s(name="article[subtitle]")
+    assert %{title: [_ | _]} = form_errors(html, Article)
+  end
+
   # The failed save is logged.
   @tag :capture_log
   test "returns the validation errors the form shows", %{conn: conn, current_user: user} do

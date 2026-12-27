@@ -28,6 +28,14 @@ export default (app) => ({
     this.follow = follow(this)
     this.notes = notes(this)
     app.notes = this.notes
+    // A conditional field can mount in a patch confined to Fields.
+    // The form hook gets no updated() for that patch.
+    this.$form.brandoDecorateField = wrapper => {
+      const label = wrapper.querySelector(':scope > .label-wrapper > [data-field-presence]')
+      if (!label) return
+      this.dirtyFields.decorateField(label)
+      this.notes.decorateField(label)
+    }
     // A block name too long for its header ends in an ellipsis (Block.css);
     // hovering it shows it whole. Set as it is hovered, so a patch that drops
     // the title costs nothing and the next hover has the current name.
@@ -240,6 +248,7 @@ export default (app) => ({
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()
+    delete this.$form.brandoDecorateField
     this.notes?.destroy()
     this.el.removeEventListener('mouseover', this.onBlockNameHover)
     if (app.notes === this.notes) app.notes = null

@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
   alias Brando.Exception.BlueprintError
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.CreateEntry
   alias BrandoAdmin.Components.Form.Input.Options
@@ -47,7 +48,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     ~H"""
     <div>
       <Primitives.field_base
-        field={@field}
+        field={@display_field}
         label={@label}
         instructions={@instructions}
         class={@class}
@@ -55,7 +56,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
         locked={@locked}
       >
         <:value>{if @selected_option, do: Options.label_text(@select_label), else: gettext("No selection")}</:value>
-        <Input.input type={:hidden} field={@field} value={@selected_option} publish={@publish} />
+        <Input.input type={:hidden} field={@display_field} value={@selected_option} publish={@publish} />
         <Input.input
           :if={@origin_field}
           type={:hidden}
@@ -330,6 +331,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     {:ok,
      socket
      |> assign(assigns)
+     |> assign_display_field()
      |> prepare_input_component()
      |> assign_input_options(opening?)
      |> assign(:selected_option, selected_option)
@@ -349,6 +351,14 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign_relation_schema(assigns.field)
      |> maybe_register_mutation_listener()
      |> assign(:initial_run, false)}
+  end
+
+  # Keep the current form for loading options. The label and hidden
+  # input only need this field and its errors.
+  defp assign_display_field(%{assigns: assigns} = socket) do
+    if assigns[:display_field] && FieldState.choice(assigns.display_field) == FieldState.choice(assigns.field),
+      do: socket,
+      else: assign(socket, :display_field, assigns.field)
   end
 
   def assign_input_options(socket, force? \\ false) do

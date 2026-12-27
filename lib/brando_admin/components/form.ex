@@ -1297,15 +1297,17 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket |> put_local_form(form) |> Drafts.dirty()}
   end
 
-  # Another editor's multi-select picks (`multi_select_changed`).
-  def update(%{action: :update_changeset, changeset: updated_changeset, remote: true}, socket) do
-    {:ok, socket |> put_received_form(to_form(updated_changeset, [])) |> Drafts.dirty()}
-  end
+  # A picker may still hold the form from before a validation. Apply
+  # only the picks, whether local or from another editor.
+  def update(%{action: :update_changeset} = message, socket) do
+    updated =
+      case message[:selection] do
+        {field, entries} -> SubformHelpers.put_entries(socket.assigns.form.source, field, entries)
+        nil -> Map.fetch!(message, :changeset)
+      end
 
-  def update(%{action: :update_changeset, changeset: updated_changeset}, socket) do
-    updated_form = to_form(updated_changeset, [])
-
-    {:ok, socket |> put_local_form(updated_form) |> Drafts.dirty()}
+    put = if message[:remote], do: &put_received_form/2, else: &put_local_form/2
+    {:ok, socket |> put.(to_form(updated, [])) |> Drafts.dirty()}
   end
 
   # Gallery picker writes. The gallery components hand back a replacement

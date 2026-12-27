@@ -95,6 +95,9 @@ defmodule Brando.Test.Forms do
     view
     |> LiveViewTest.form("##{opts[:form_id] || form_id(schema)}_form")
     |> LiveViewTest.render_change(form_params(schema, attrs))
+
+    # The reply can precede the entry fields' queued validation patch.
+    LiveViewTest.render(view)
   end
 
   @doc ~S|`attrs` as the form posts them: `%{"project" => %{"title" => …}}`.|

@@ -819,12 +819,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     case previous do
       {previous_root, previous_field}
       when not is_nil(previous_root) and {previous_root, previous_field} != {root, field} ->
-        if MapSet.member?(socket.assigns.deferred_roots, previous_root),
-          do:
-            {:ok,
-             socket
-             |> update(:deferred_roots, &MapSet.delete(&1, previous_root))
-             |> refresh_roots([previous_root], :force)},
+        {targets, remaining} = Map.pop(socket.assigns.deferred_roots, previous_root)
+        socket = assign(socket, :deferred_roots, remaining)
+
+        if targets,
+          do: {:ok, refresh_roots(socket, [previous_root], :force, %{previous_root => targets})},
           else: {:ok, socket}
 
       _ ->
@@ -915,7 +914,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:refreshed_at, %{})
-    |> assign(:deferred_roots, MapSet.new())
+    |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
     |> assign(:remote_shown, nil)
@@ -1675,7 +1674,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> assign(:remote_preview_dirty?, true)
         |> update(:remote_shown, &(&1 || old))
-        |> queue_refresh(refresh_targets(changed, opts[:op], new))
+        |> queue_refresh(refresh_targets(changed, opts[:op]))
       else
         Enum.reduce(changed, socket, &put_seed_form(&2, &1, materialized_form(&2, new, &1)))
       end
@@ -1701,15 +1700,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp hint_uids({:reorder, _uids}), do: []
   defp hint_uids(_op), do: :all
 
-  # A shared keystroke comes back through the session as a field op. A
-  # leaf owns its form: replacing its root would also replace every sibling.
-  # A move, rebase or other structural change still needs the whole root.
-  defp refresh_targets([root], op, ops) when elem(op, 0) in [:set_field, :set_fields] do
-    uid = elem(op, 1)
-    if Map.get(ops.child_order, uid, []) == [], do: [uid], else: [root]
-  end
+  # A field op only touches the named block, even when it has children.
+  # Keep this distinct from a structural refresh of the very same root.
+  defp refresh_targets([_root], op) when elem(op, 0) in [:set_field, :set_fields], do: [{:field, elem(op, 1)}]
 
-  defp refresh_targets(roots, _op, _ops), do: roots
+  defp refresh_targets(roots, _op), do: roots
+
+  defp target_uid({:field, uid}), do: uid
+  defp target_uid(root), do: root
 
   defp queue_refresh(socket, targets) do
     socket = update(socket, :remote_refresh, &MapSet.union(&1, MapSet.new(targets)))
@@ -1739,15 +1737,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     targets =
       socket.assigns.remote_refresh
-      |> Enum.filter(&Ops.known?(ops, &1))
-      |> Enum.group_by(&Ops.root_of(ops, &1))
+      |> Enum.filter(&Ops.known?(ops, target_uid(&1)))
+      |> Enum.group_by(&Ops.root_of(ops, target_uid(&1)))
 
     focus = socket.assigns.local_focus
     {in_use, others} = Enum.split_with(Map.keys(targets), &(&1 == focus))
 
     socket
     |> assign(:remote_refresh, MapSet.new())
-    |> update(:deferred_roots, &MapSet.union(&1, MapSet.new(in_use)))
+    |> update(:deferred_roots, &Map.merge(&1, Map.take(targets, in_use), fn _, old, new -> Enum.uniq(old ++ new) end))
     |> release_moved_away()
     |> refresh_roots(others, true, targets)
     |> refresh_roots(in_use, :skip_focused, targets)
@@ -1803,7 +1801,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     refreshed_at = (socket.assigns[:refreshed_at] || %{})[root]
 
     if refreshed_at && System.monotonic_time(:millisecond) - refreshed_at < 300,
-      do: queue_refresh(socket, [root]),
+      do: queue_refresh(socket, refresh_targets([root], op)),
       else: socket
   end
 
@@ -2395,7 +2393,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # shown once more when the editor leaves the field.
   defp refresh_filled_root(%{assigns: %{local_focus: root}} = socket, root) do
     socket
-    |> update(:deferred_roots, &MapSet.put(&1, root))
+    |> update(:deferred_roots, &Map.put(&1, root, [root]))
     |> refresh_roots([root], :skip_focused)
   end
 
@@ -2586,32 +2584,43 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
     form = materialized_form(socket, socket.assigns.block_ops, root_uid)
 
-    {form, remount} =
-      if remount == :force,
-        do: {%{form | options: Keyword.put(form.options, :rendered_at, System.unique_integer())}, true},
-        else: {form, remount}
-
-    # A whole-root refresh in the same batch subsumes the child updates.
+    # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
     if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus) do
-      send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: form, remount_js: remount)
+      replace_block(socket, root_uid, form, remount, true)
     else
-      root = Changeset.get_assoc(form.source, :block, :struct)
-
-      for uid <- targets do
-        child = find_block_by_uid([root], uid)
-        child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
-
-        send_update(Block,
-          id: component_id(socket.assigns.block_ops, uid),
-          event: "replace_form",
-          form: child_form,
-          remount_js: remount
-        )
-      end
+      if {:field, root_uid} in targets, do: replace_block(socket, root_uid, form, remount, false)
+      replace_child_fields(socket, form, remount, List.delete(targets, {:field, root_uid}))
     end
 
     if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
+  end
+
+  defp replace_child_fields(_socket, _form, _remount, []), do: :ok
+
+  defp replace_child_fields(socket, form, remount, targets) do
+    root = Changeset.get_assoc(form.source, :block, :struct)
+
+    # A deferred refresh can outlive a move or removal.
+    for {:field, uid} <- targets, child = find_block_by_uid([root], uid) do
+      child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
+      replace_block(socket, uid, child_form, remount, false)
+    end
+  end
+
+  defp replace_block(socket, uid, form, remount, cascade?) do
+    form =
+      if remount == :force,
+        do: %{form | options: Keyword.put(form.options, :rendered_at, System.unique_integer())},
+        else: form
+
+    send_update(Block,
+      id: component_id(socket.assigns.block_ops, uid),
+      event: "replace_form",
+      form: form,
+      remount_js: if(remount == :force, do: true, else: remount),
+      cascade?: cascade?
+    )
   end
 
   # The op chokepoint for this editor's own mutations (structural or

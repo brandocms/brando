@@ -474,29 +474,8 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   def update(%{event: "replace_form", form: form} = msg, socket) do
     belongs_to = socket.assigns.belongs_to
-    current_user_id = socket.assigns.current_user_id
-    id = socket.assigns.id
     changeset = form.source
     block_cs = get_block_changeset(changeset, belongs_to)
-
-    children =
-      case Changeset.get_field(block_cs, :children) do
-        children when is_list(children) -> children
-        _not_loaded -> []
-      end
-
-    children_forms = Enum.map(children, &to_change_form(&1, %{}, current_user_id))
-
-    for child_form <- children_forms do
-      child_uid = Changeset.get_field(child_form.source, :uid)
-
-      send_update(__MODULE__,
-        id: "#{id}-child-#{child_uid}",
-        event: "replace_form",
-        form: child_form,
-        saved?: msg[:saved?]
-      )
-    end
 
     if msg[:saved?], do: announce_saved_rows(socket.assigns[:form], block_cs, belongs_to)
 
@@ -511,10 +490,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:form_has_changes, false)
     |> assign(:active, Changeset.get_field(block_cs, :active))
     |> assign(:deleted, Changeset.get_field(block_cs, :marked_as_deleted))
-    |> assign(:children_forms, Map.new(children_forms, &{Changeset.get_field(&1.source, :uid), &1}))
-    |> assign(:block_list, Enum.map(children, & &1.uid))
-    |> assign(:changesets, Enum.map(children, &{&1.uid, nil}))
-    |> assign(:has_children?, children != [])
+    |> replace_children(block_cs, msg)
     |> assign(:slot_name, Changeset.get_field(block_cs, :slot_name))
     |> assign(:slot_kind, Changeset.get_field(block_cs, :slot_kind))
     |> assign(:slot_module_set, Changeset.get_field(block_cs, :slot_module_set))
@@ -1321,16 +1297,46 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp hidden_field_value(false), do: "false"
   defp hidden_field_value(value), do: value
 
-  # remount_js on a replace_form: re-boot JS widgets after THIS update's
-  # patch — pushed from the Block so the event and the patch share one frame
-  defp maybe_push_remount(socket, %{remount_js: true}) do
-    push_event(socket, "b:component:remount_block", %{uid: socket.assigns.uid})
+  # A field-only change cannot move, add or remove children. Their forms
+  # belong to them and other changes in the batch reach them directly.
+  defp replace_children(socket, _block_cs, %{cascade?: false}), do: socket
+
+  defp replace_children(socket, block_cs, msg) do
+    %{current_user_id: current_user_id, id: id} = socket.assigns
+
+    children =
+      case Changeset.get_field(block_cs, :children) do
+        children when is_list(children) -> children
+        _not_loaded -> []
+      end
+
+    children_forms = Enum.map(children, &to_change_form(&1, %{}, current_user_id))
+
+    for child_form <- children_forms do
+      child_uid = Changeset.get_field(child_form.source, :uid)
+
+      send_update(__MODULE__,
+        id: "#{id}-child-#{child_uid}",
+        event: "replace_form",
+        form: child_form,
+        saved?: msg[:saved?]
+      )
+    end
+
+    socket
+    |> assign(:children_forms, Map.new(children_forms, &{Changeset.get_field(&1.source, :uid), &1}))
+    |> assign(:block_list, Enum.map(children, & &1.uid))
+    |> assign(:changesets, Enum.map(children, &{&1.uid, nil}))
+    |> assign(:has_children?, children != [])
   end
 
-  # Another editor's change to a block this editor works in: the widget with
-  # the focus keeps what is being typed.
-  defp maybe_push_remount(socket, %{remount_js: :skip_focused}) do
-    push_event(socket, "b:component:remount_block", %{uid: socket.assigns.uid, skip_focused: true})
+  # remount_js on a replace_form: re-boot JS widgets after THIS update's
+  # patch — pushed from the Block so the event and the patch share one frame
+  defp maybe_push_remount(socket, %{remount_js: mode} = msg) when mode in [true, :skip_focused] do
+    opts = %{uid: socket.assigns.uid}
+    opts = if msg[:cascade?] == false, do: Map.put(opts, :own_form, true), else: opts
+    opts = if mode == :skip_focused, do: Map.put(opts, :skip_focused, true), else: opts
+    push_event(socket, "b:component:remount_block", opts)
   end
 
   defp maybe_push_remount(socket, _msg), do: socket

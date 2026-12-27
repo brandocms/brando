@@ -15,13 +15,15 @@ defmodule BrandoAdmin.Components.Form.FieldState do
 
   @simple ~w(checkbox code color date datetime disclosed_text email hidden hidden_i18n
     i18n_text i18n_textarea number override_text override_toggle_group phone
-    slug status status_compact string_list text textarea toggle)a
+    slug status status_compact text textarea toggle)a
 
   def inputs(form, inputs) do
-    for input <- inputs do
+    # A declaration keeps its position even when show_if hides it. Two
+    # mutually exclusive inputs can edit the same field.
+    Enum.with_index(inputs, fn input, index ->
       state = for_input(form, input)
-      {if(state.hidden?, do: input, else: render_options(input, form)), state}
-    end
+      {index, if(state.hidden?, do: input, else: render_options(input, form)), state}
+    end)
   end
 
   def for_input(form, input) do
@@ -30,7 +32,7 @@ defmodule BrandoAdmin.Components.Form.FieldState do
     else
       %{
         hidden?: false,
-        field: value(form[input.name]),
+        field: input_value(input, form[input.name]),
         row: SubformHelpers.row_key(form),
         dependencies: dependencies(input, form)
       }
@@ -45,9 +47,22 @@ defmodule BrandoAdmin.Components.Form.FieldState do
 
   defp render_options(input, _form), do: input
 
+  defp input_value(%{type: type}, field) when type in [:radios, :select, :checkbox, :toggle, :status, :status_compact],
+    do: choice(field)
+
+  defp input_value(_, field), do: value(field)
+
+  # A choice can be normalized back to its previous value. The browser
+  # still needs that value when it just submitted a different one.
+  @doc false
+  def choice(field), do: {value(field), field.form.params[to_string(field.field)]}
+
   defp value(field), do: {field.id, field.name, field.value, field.errors, field.errors != [] and used_input?(field)}
 
   defp dependencies(%{type: type}, _) when type in @simple, do: nil
+
+  # Casting drops the blank lines string_list_rows/1 keeps while editing.
+  defp dependencies(%{name: name, type: :string_list}, form), do: form.params[to_string(name)]
 
   # On rejoin TipTap holds its document through both the saved and the
   # recovered form. It needs the validation patch even when recovery kept
@@ -65,8 +80,13 @@ defmodule BrandoAdmin.Components.Form.FieldState do
 
   defp dependencies(%{type: type, opts: opts}, form) when type in [:select, :radios] do
     case opts[:options] do
+      # A select consults the current form on open and on forced refresh.
+      # options_depends_on only controls automatic reloads.
+      fun when is_function(fun) and type == :select ->
+        form
+
       fun when is_function(fun) ->
-        # A provider without a declared list can read anything on open.
+        # A radio provider without a declared list can read any field.
         case Keyword.fetch(opts, :options_depends_on) do
           {:ok, fields} -> Enum.map(fields, &form[&1].value)
           :error -> form

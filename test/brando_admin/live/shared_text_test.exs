@@ -1667,7 +1667,8 @@ defmodule BrandoAdmin.SharedTextTest do
     assert "new-" <> _ = key = get_in(params.(), key_path)
     %{name: name} = bound = text(view, %{bind: true}, path)
     assert %{ok: true} = text(view, append_rich(bound, "First"), path)
-    assert get_in(params.(), path) == "<p>First</p>"
+    # The text session acknowledges the edit before the fields draw it.
+    await(fn -> get_in(params.(), path) == "<p>First</p>" end)
     assert form_assigns(view).row_edits.quotes.typed == %{}
     assert key in form_assigns(view).row_edits.quotes.added
     context = entry.__struct__.__modules__().context

@@ -1534,7 +1534,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       end
 
     # A subform passes its rows' inputs no `on_change`: the picks reach the
-    # form in the row's changeset below.
+    # form through the row's subform below.
     if relation && on_change do
       on_change.(%{
         event: "update_entry_relation",
@@ -1544,21 +1544,25 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       })
     end
 
-    updated_changeset = update_relation(changeset, field.field, selected_options, relation_type)
-
+    # Validation may already have changed a sibling input before its
+    # patch reaches this picker. Let the form put just the selection on
+    # its current changeset, including in the row identified by its key.
     if subform_id do
       send_update(BrandoAdmin.Components.Form.Subform,
         id: subform_id,
         key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(form),
-        action: :update_changeset,
-        updated_changeset: updated_changeset,
+        action: :put_selection,
+        field: field.field,
+        entries: selected_options,
         remote: remote?
       )
     else
       on_change.(%{
         action: :update_changeset,
         path: path,
-        changeset: updated_changeset,
+        selection: {field.field, selected_options},
+        # Standalone pickers also use this callback.
+        changeset: update_relation(changeset, field.field, selected_options, relation_type),
         remote: remote?
       })
     end

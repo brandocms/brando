@@ -160,6 +160,29 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       {:ok, conn: superuser(conn)}
     end
 
+    test "a queued clear keeps the row label typed just before it", c do
+      view = open(c.conn, c.article, "item_entries")
+      picker = cid_of(view, "#article_items_0_related_entries-field-wrapper")
+      path = ["article", "items", "0", "label"]
+      queue_validation_then(view, path, "New label", fn click -> click.(picker, "clear_all", %{}) end)
+      assert row_links(view) == []
+      assert get_in(params(view), path) == "New label"
+    end
+
+    test "a queued entry pick keeps the title typed just before it", c do
+      view = open(c.conn, c.article, "policy_entries")
+      view |> element("#article_related_entries-field-wrapper button", "Select entries") |> render_click()
+      picker = cid_of(view, "#article_related_entries-field-wrapper")
+      path = ["article", "title"]
+
+      queue_validation_then(view, path, "New title", fn click ->
+        click.(picker, "select_identifier", %{"id" => c.picked.id})
+      end)
+
+      assert field_text(view, "#article_related_entries-field-wrapper .identifier-list") =~ @picked
+      assert get_in(params(view), path) == "New title"
+    end
+
     test "a pick goes to the row and is saved with it", %{conn: conn} = c do
       view = open(conn, c.article, "item_entries")
       view |> element("#article_items_0_related_entries-field-wrapper button", "Select entries") |> render_click()

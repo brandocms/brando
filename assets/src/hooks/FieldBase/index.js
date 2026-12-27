@@ -2,6 +2,7 @@ import { flushInput } from '../Form/saveForm'
 
 export default (app) => ({
   mounted() {
+    this.el.closest('form.main-form')?.brandoDecorateField?.(this.el)
     this.field = this.el.querySelector('[data-watch-focus]')
     if (this.field) {
       this._handleFocus = this.handleFocus.bind(this)
