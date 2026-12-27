@@ -956,6 +956,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # A failed create leaves the edits in the ordinary store. The retry
+  # collects that store afresh.
+  defp maybe_join_session(%{assigns: %{creating?: false, entry: %{id: nil}}} = socket, _mounted?),
+    do: assign(socket, :pending_create, nil)
+
   defp maybe_join_session(socket, _mounted?), do: socket
 
   defp join_session(socket, opts) do
@@ -963,11 +968,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     ref = EditSession.ref_for(entry)
     subscribe_session(ref)
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
-    # What this editor shows. On a fresh open that is the rows; a replica
-    # coming back to a replaced session holds unsaved work, which the
-    # session carries onto its state (a fresh joiner may have seeded it from
-    # the database first).
-    held = Keyword.get(opts, :held, base)
+    held = held_on_join(socket.assigns[:pending_create], base, opts)
     join_opts = [user_id: user.id, read_only: read_only?(socket), changed: Keyword.get(opts, :changed, [])]
     # the rows `held` was built on, for the copies of removed blocks
     loaded = socket.assigns.entry_blocks
@@ -1019,6 +1020,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # A first save gave the blocks their row ids. Apply only the ops since
+  # collection to those rows. A fresh open holds the rows themselves, and
+  # a replica rejoining after a crash holds its own unsaved work.
+  defp held_on_join(%Replica{} = pending, base, _opts), do: Replica.displayed(%{pending | confirmed: base})
+  defp held_on_join(nil, base, opts), do: Keyword.get(opts, :held, base)
+
   defp adopt_session(socket, ref, info, opts) do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
@@ -1031,7 +1038,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # Sequence numbers start again in a new session: an undo or redo sent to
     # the old one names none of its ops
     socket
-    |> assign(edit_session: replica, reverts: %{})
+    |> assign(edit_session: replica, reverts: %{}, pending_create: nil)
     |> show_state(Replica.displayed(replica), :all,
       mounted?: Keyword.get(opts, :mounted?, true),
       also: Keyword.get(opts, :also, [])
@@ -1095,6 +1102,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       EditSession.submit(session, socket.assigns.block_field, op, seq)
       assign(socket, :edit_session, replica)
     end
+  end
+
+  defp submit_to_session(%{assigns: %{pending_create: %Replica{} = pending}} = socket, op) do
+    {pending, _seq} = Replica.local(pending, op)
+    assign(socket, :pending_create, pending)
   end
 
   defp submit_to_session(socket, _op), do: socket
@@ -1599,6 +1611,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       _ -> {socket.assigns.block_ops, assign(socket, :save_rev, nil)}
     end
   end
+
+  # No edit session can log the ops between collection and the first
+  # write. Keep them pending here and replay them on the saved rows (with
+  # their new ids) when the field joins for the first time.
+  defp session_ops_for(%{assigns: %{entry: %{id: nil}}} = socket, :save),
+    do: {socket.assigns.block_ops, assign(socket, :pending_create, %Replica{})}
 
   defp session_ops_for(socket, _tag), do: {session_ops(socket), socket}
 

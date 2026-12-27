@@ -39,20 +39,27 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     draft = &put_in(&1, ["page", "status"], "draft")
     push_save(a, "page_form", %{"stay" => true}, draft)
     assert_push_event(a, "b:submit", %{token: token}, 5_000)
+    type(a, second, "Beta edited during the first save")
     push_save(a, "page_form", %{"token" => token}, draft)
     "/admin/pages/update/" <> id = assert_patch(a)
     page = Repo.get!(Brando.Pages.Page, id)
+    assert Enum.map(rows(page), &hd(&1.block.refs).data.data.text) == ["Alpha", "Beta"]
 
     {b, _html} = live_form(c.other_conn, "/admin/pages/update/#{id}")
     await_selector(b, "[data-block-uid]")
     assert shown_text(b, first) == "Alpha"
+    assert shown_text(b, second) == "Beta edited during the first save"
 
     type(a, first, "Alpha edited by A")
     await(fn -> shown_text(b, first) == "Alpha edited by A" end)
 
     # B saves without having touched anything
     save(b)
-    assert Enum.map(rows(page), &hd(&1.block.refs).data.data.text) == ["Alpha edited by A", "Beta"]
+
+    assert Enum.map(rows(page), &hd(&1.block.refs).data.data.text) == [
+             "Alpha edited by A",
+             "Beta edited during the first save"
+           ]
   end
 
   test "a child deleted by one editor leaves the other's at once", c do

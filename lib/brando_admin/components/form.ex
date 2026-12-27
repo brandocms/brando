@@ -6304,6 +6304,7 @@ defmodule BrandoAdmin.Components.Form do
             source_locked={Translation.locked?(@translation)}
             source_url={Translation.source_url(@translation)}
             session_detached?={@blocks_detached?}
+            creating?={is_nil(@entry_id) and @processing}
           />
 
           <Primitives.submit_button

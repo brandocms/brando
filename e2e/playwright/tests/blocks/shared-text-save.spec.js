@@ -9,7 +9,7 @@ const sharing = async (page, action) => {
 
 const headline = page => page.locator('.entry-block').getByLabel('Headline', { exact: true })
 
-async function createEntry(page) {
+async function unsavedEntry(page) {
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
   await page.goto('/admin/pages/create')
   await syncLV(page)
@@ -20,6 +20,10 @@ async function createEntry(page) {
   await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
   await page.getByRole('button', { name: 'HEEx-paritet', exact: true }).click()
   await expect(headline(page)).toHaveValue('HEEx headline')
+}
+
+async function createEntry(page) {
+  await unsavedEntry(page)
   await page.getByTestId('split-dropdown-button').click()
   await page.getByRole('button', { name: 'Lagre og redigér videre' }).click()
   await expect(page).toHaveURL(/\/update\//)
@@ -56,6 +60,36 @@ function observeSave(socket, { reviewed = false } = {}) {
 }
 
 test.afterEach(async ({ page }) => sharing(page, 'off'))
+
+test('the first save of a new page keeps a block edit validated after collection', async ({ page }) => {
+  const socket = await replies(page)
+  await unsavedEntry(page)
+  const input = headline(page)
+  const { order, written } = observeSave(socket)
+  await input.fill('First save')
+  socket.hold()
+  const collected = socket.received(frame => frame.includes('b:submit'))
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await collected
+  await input.fill('Edited while saving')
+  // Blur so the new value reaches the block store before the first join.
+  await input.blur()
+  await expect.poll(() => order).toEqual(['validate', 'collect', 'validate'])
+  socket.release()
+  await written
+  await expect(page).toHaveURL(/\/update\//)
+  await syncLV(page)
+  const url = page.url()
+  const response = await page.request.get('/coastal-gardens')
+  expect(response.ok()).toBe(true)
+  expect(await response.text()).toContain('<h2 class="heex-headline">First save</h2>')
+  await expect(input).toHaveValue('Edited while saving')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await page.goto(url)
+  await syncLV(page)
+  await expect(input).toHaveValue('Edited while saving')
+})
 
 for (const [first, second] of [['continue', 'close'], ['close', 'continue'], ['close'], ['create new']]) {
   const saves = second ? first + ' then ' + second : first
