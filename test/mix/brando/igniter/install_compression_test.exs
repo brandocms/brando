@@ -9,10 +9,11 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
   alias Mix.Brando.Igniter.Install.Compression
 
   @endpoint "lib/studio_web/endpoint.ex"
+  @application "lib/studio/application.ex"
   @base "config/config.exs"
   @runtime "config/runtime.exs"
   @dev "config/dev.exs"
-  @project %{otp_app: :studio, endpoint: StudioWeb.Endpoint}
+  @project %{otp_app: :studio, endpoint: StudioWeb.Endpoint, application_module: Studio.Application}
   @https ~s([port: 4443, keyfile: "key.pem", certfile: "cert.pem", http_options: [compress: false]])
   @websocket "[timeout: 45_000, connect_info: [:peer_data, session: @session_options]]"
 
@@ -50,7 +51,6 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
         socket "/live", Phoenix.LiveView.Socket,
           websocket: #{@websocket},
           longpoll: [connect_info: [session: @session_options]]
-        socket "/other", StudioWeb.OtherSocket, websocket: [timeout: 10_000]
         plug Plug.Static, at: "/", from: :studio, only: ~w(assets)
         plug Plug.Session, @session_options
         plug StudioWeb.Router
@@ -77,8 +77,8 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
     assert socket[:timeout] == 45_000
     assert [:uri, :peer_data, session: {:@, _, [{:session_options, _, _}]}] = socket[:connect_info]
     assert [connect_info: [:uri, session: _]] = sockets["/live"][:longpoll]
-    assert sockets["/other"] == [websocket: [timeout: 10_000]]
-    refute sockets["/__livepreview/socket"][:websocket][:compress]
+    assert sockets["/__livepreview/socket"][:websocket] == [check_origin: false]
+    refute sockets["/admin/socket"][:websocket][:compress]
 
     dev = boot_config(plan, :dev)[StudioWeb.Endpoint]
     assert dev[:http][:ip] == {127, 0, 0, 1}
@@ -109,6 +109,81 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
     Igniter.Test.assert_unchanged(rerun, [@endpoint, @dev, @runtime, "config/prod.exs"])
   end
 
+  test "a listener in the endpoint child or calculated startup options leave all limits alone" do
+    for {startup, preserved} <- [
+          {"https: #{@https}", "key.pem"},
+          {"Application.fetch_env!(:studio, :endpoint_opts)", ":endpoint_opts"}
+        ] do
+      plan =
+        files()
+        |> Map.drop([@runtime, "config/prod.exs"])
+        |> Map.put(@application, application(startup))
+        |> project()
+        |> install([])
+
+      assert plan.issues == []
+      assert Enum.any?(plan.notices, &(&1 =~ "/live compression" and &1 =~ "startup options"))
+      refute IgniterCase.source(plan, @endpoint) =~ "compress: true"
+      refute IgniterCase.source(plan, @dev) =~ "max_inflate_ratio"
+      assert IgniterCase.source(plan, @application) =~ preserved
+    end
+  end
+
+  defp application(startup) do
+    """
+    defmodule Studio.Application do
+      use Application
+      def start(_type, _args) do
+        children = [Studio.Repo, {StudioWeb.Endpoint, #{startup}}]
+        Supervisor.start_link(children, strategy: :one_for_one)
+      end
+    end
+    """
+  end
+
+  test "unrelated startup options and a longpoll-only socket do not affect the WebSocket limits" do
+    plan =
+      with_socket(~s(socket "/poll", StudioWeb.OtherSocket, websocket: false, longpoll: true))
+      |> Map.put(@application, application("server: true"))
+      |> project()
+      |> Compression.plan(@project, true)
+
+    assert plan.notices == []
+    assert IgniterCase.source(plan, @endpoint) =~ "compress: true"
+  end
+
+  test "other WebSockets keep their listener's fragmented message limit even without compression" do
+    for custom <- [
+          ~s(socket "/other", StudioWeb.OtherSocket),
+          ~s(socket "/other", StudioWeb.OtherSocket, websocket: [timeout: 10_000]),
+          ~s(socket "/admin/socket", StudioWeb.OtherSocket, websocket: true),
+          ~s(Phoenix.Endpoint.socket "/other", StudioWeb.OtherSocket),
+          ~s(socket "/__livepreview/socket", BrandoAdmin.LivePreviewSocket, websocket: [compress: true])
+        ] do
+      custom |> with_socket() |> assert_untouched()
+    end
+  end
+
+  defp with_socket(socket) do
+    Map.update!(files(), @endpoint, &String.replace(&1, "plug StudioWeb.Router", socket <> "\n  plug StudioWeb.Router"))
+  end
+
+  test "rerunning the installer for AI leaves existing uncompressed sites alone" do
+    installed =
+      files()
+      |> Map.delete("mix.lock")
+      |> project()
+      |> install([])
+      |> Igniter.create_new_file("mix.lock", files()["mix.lock"])
+      |> IgniterCase.apply_and_reload()
+
+    refute IgniterCase.source(installed, @endpoint) =~ "compress: true"
+    rerun = install(installed, ["--ai"])
+    assert rerun.issues == []
+    assert IgniterCase.source(rerun, "mix.exs") =~ "req_llm"
+    Igniter.Test.assert_unchanged(rerun, [@endpoint, @dev, @runtime, "config/prod.exs"])
+  end
+
   # Merge the same two layers as Mix and a release, including the runtime
   # list that replaces the compile-time HTTP settings in production.
   defp boot_config(plan, env) do
@@ -129,7 +204,7 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
         https: [:inet6, port: 4443, websocket_options: [max_frame_size: 500_000, deflate_options: [level: 4]]]
       """)
 
-    plan = files |> project() |> Compression.plan(@project)
+    plan = files |> project() |> Compression.plan(@project, true)
     assert plan.notices == []
     config = Reader.eval!(@runtime, IgniterCase.source(plan, @runtime))[:studio][StudioWeb.Endpoint]
     assert config[:http] == false
@@ -167,20 +242,20 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
           {@runtime, "log_protocol_errors: false", "max_fragmented_message_size: 8_000_000"},
           {@runtime, "log_protocol_errors: false", "compress: false"},
           {@endpoint, "plug StudioWeb.Router", "def init(_, config), do: {:ok, config}"},
+          {@endpoint, "timeout: 45_000", "max_fragmented_message_size: 1_000_000"},
+          {@endpoint, "timeout: 45_000", "max_inflate_ratio: 200"},
           {@endpoint, "timeout: 45_000", "max_fragmented_message_size: 2_000_000"},
           {@endpoint, "timeout: 45_000", "max_frame_size: 5_000_000"},
           {@endpoint, "timeout: 45_000", "compress: false"},
           {@endpoint, @websocket, "@opts"},
-          {@endpoint, @websocket, "false"},
-          {@endpoint, ~s(socket "/other"), ~s(Phoenix.Endpoint.socket "/other")},
-          {@endpoint, "timeout: 10_000", "compress: true"}
+          {@endpoint, @websocket, "false"}
         ] do
       files() |> Map.update!(file, &String.replace(&1, current, replacement)) |> assert_untouched()
     end
   end
 
   defp assert_untouched(files) do
-    plan = files |> project() |> Compression.plan(@project)
+    plan = files |> project() |> Compression.plan(@project, true)
     assert plan.issues == []
     assert [notice] = plan.notices
     assert notice =~ "compress: true"

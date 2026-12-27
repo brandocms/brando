@@ -16,8 +16,11 @@ if Code.ensure_loaded?(Igniter) do
     # Plan the endpoint and *all* listeners before changing any file. A
     # listener alone raises the inflation allowance for other sockets, and
     # the socket alone can disconnect an editor in the middle of a save.
-    def plan(igniter, project) do
+    def plan(igniter, _project, false), do: igniter
+
+    def plan(igniter, project, true) do
       with true <- supported_bandit?(igniter),
+           true <- listeners_in_config?(igniter, project),
            {:ok, {igniter, source, module}} <- ProjectModule.find_module(igniter, project.endpoint),
            {:ok, body} <- Common.move_to_do_block(module),
            {:ok, socket} <- live_socket(body),
@@ -25,6 +28,26 @@ if Code.ensure_loaded?(Igniter) do
         Enum.reduce([{source.path, socket} | changes], igniter, &apply_change/2)
       else
         _ -> notice(igniter, project.endpoint)
+      end
+    end
+
+    # Phoenix merges the endpoint child's options into its defaults before
+    # applying the configuration files. Only the latter are edited here.
+    defp listeners_in_config?(igniter, project) do
+      with {:ok, {_, _, module}} <- ProjectModule.find_module(igniter, project.application_module),
+           {:ok, start} <- CodeFunction.move_to_def(module, :start, 2, target: :at),
+           [assignment] <- Zipper.find_all(Zipper.subtree(start), &match?({:=, _, [{:children, _, _}, _]}, &1)),
+           {:=, _, [_, children]} when is_list(children) <- plain(assignment.node) do
+        Enum.any?(children, fn
+          {module, opts} ->
+            Common.nodes_equal?(module, project.endpoint) and keywords?(opts) and
+              Keyword.take(opts, [:http, :https, :adapter]) == []
+
+          child ->
+            Common.nodes_equal?(child, project.endpoint)
+        end)
+      else
+        _ -> false
       end
     end
 
@@ -50,32 +73,49 @@ if Code.ensure_loaded?(Igniter) do
       with :error <- CodeFunction.move_to_def(body, :init, 2),
            {:ok, socket} <- Source.find_call(body, :socket, [3], "/live"),
            true <- CodeFunction.argument_equals?(socket, 1, Phoenix.LiveView.Socket),
-           true <- other_sockets_uncompressed?(body, socket.node),
+           true <- known_websockets?(body, socket.node),
            {:ok, opts} <- CodeFunction.move_to_nth_argument(socket, 2),
            true <- keywords?(plain(opts.node)),
-           {:ok, websocket} <- CodeKeyword.get_key(opts, :websocket) do
-        # A socket's own fragmented message limit overrides the listener.
-        add_options(websocket, LiveSocket.socket_options(), LiveSocket.listener_options())
+           {:ok, websocket} <- CodeKeyword.get_key(opts, :websocket),
+           # Phoenix rejects these Bandit listener options on a socket.
+           :error <- CodeKeyword.get_key(websocket, :max_fragmented_message_size),
+           :error <- CodeKeyword.get_key(websocket, :max_inflate_ratio) do
+        add_options(websocket, LiveSocket.socket_options(), [])
       else
         _ -> :error
       end
     end
 
-    # The ratio is listener-wide. A second compressed socket might still
-    # have WebSockAdapter's 10 MB frame default.
-    defp other_sockets_uncompressed?(body, live) do
+    # Every WebSocket inherits the listener's fragmented message limit,
+    # even if it never negotiates compression.
+    defp known_websockets?(body, live) do
       body
       |> Zipper.subtree()
       |> Zipper.find_all(&socket_call?/1)
       |> Enum.all?(fn socket ->
         case plain(socket.node) do
-          {:socket, _, [path, _]} when is_binary(path) -> path != "/live"
-          {:socket, _, ["/live", _, _]} -> socket.node == live
-          {:socket, _, [path, _, opts]} when is_binary(path) -> keywords?(opts) and uncompressed?(opts[:websocket])
-          _ -> false
+          {:socket, _, ["/live", _, _]} ->
+            socket.node == live
+
+          {:socket, _, [path, _]} ->
+            brando_socket?(socket, path)
+
+          {:socket, _, [path, _, opts]} when is_binary(path) ->
+            keywords?(opts) and
+              (opts[:websocket] == false or (brando_socket?(socket, path) and uncompressed?(opts[:websocket])))
+
+          _ ->
+            false
         end
       end)
     end
+
+    defp brando_socket?(socket, "/admin/socket"), do: CodeFunction.argument_equals?(socket, 1, BrandoAdmin.AdminSocket)
+
+    defp brando_socket?(socket, "/__livepreview/socket"),
+      do: CodeFunction.argument_equals?(socket, 1, BrandoAdmin.LivePreviewSocket)
+
+    defp brando_socket?(_, _), do: false
 
     defp socket_call?({:socket, _, args}), do: is_list(args)
     defp socket_call?({{:., _, [_, :socket]}, _, _}), do: true
@@ -241,12 +281,15 @@ if Code.ensure_loaded?(Igniter) do
       Igniter.add_notice(igniter, """
       Left /live compression unchanged in #{inspect(endpoint)}. The installer needs a
       Bandit 1.x release from 1.15 in mix.lock, a literal adapter, socket and listener
-      settings, and no other compressed sockets. For Bandit, deploy these changes together.
+      settings, no listeners in the endpoint child, and no custom WebSockets.
+      For Bandit, deploy these changes together.
       * Merge #{inspect(LiveSocket.socket_options())} into the /live WebSocket options.
       * Merge websocket_options: #{inspect(LiveSocket.listener_options())} into every HTTP and
-        HTTPS listener, including replacements in config/runtime.exs such as [:inet6, ...].
-      Keep all other options. Check frame and fragment limits on other compressed sockets
-      sharing the listener. Run mix brando.doctor --verbose after configuring the endpoint.
+        HTTPS listener, including endpoint startup options and replacements in
+        config/runtime.exs such as [:inet6, ...].
+      Keep all other options. Check the frame limits on other compressed sockets.
+      The fragmented message limit affects every WebSocket, even without compression.
+      Run mix brando.doctor --verbose after configuring the endpoint.
       See https://hexdocs.pm/brando/installation.html#liveview-websocket-compression
       """)
     end

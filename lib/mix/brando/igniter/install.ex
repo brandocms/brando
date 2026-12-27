@@ -69,6 +69,7 @@ if Code.ensure_loaded?(Igniter) do
         |> Mix.Brando.Igniter.Install.Migrations.plan(project)
         |> application(project)
         |> endpoint(project, tenancy.mode)
+        |> Compression.plan(project, fresh?)
         |> router(project)
         |> public_site(project, options, fresh?)
         # Last: Rewrite rereads the formatters when .formatter.exs changes, and
@@ -439,7 +440,6 @@ if Code.ensure_loaded?(Igniter) do
       |> Source.ensure_call(endpoint, :socket, [2, 3], "/admin/socket", admin_socket(tenancy_mode), before_router)
       |> admin_socket_origin_notice(endpoint, tenancy_mode)
       |> live_socket_uri(endpoint, tenancy_mode)
-      |> Compression.plan(project)
       |> Source.ensure_call(
         endpoint,
         :socket,

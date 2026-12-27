@@ -603,12 +603,20 @@ they don't. A `mix.exs` that computes its version another way is left as it is.
 
 ### LiveView WebSocket compression
 
-Brando's editor and public LiveViews share `/live`. With Bandit 1.x from
-1.15, `mix brando.install` enables `permessage-deflate` there. It checks
-`mix.lock`, the endpoint and the listener configuration first. If it
-cannot verify them, finds conflicting settings or sees another compressed
-socket, it leaves compression as it is and prints instructions. Other
-adapters keep their own settings.
+Brando's editor shares the endpoint's `/live` socket with the site's own
+public LiveViews. On a new installation with Bandit 1.x from 1.15,
+`mix brando.install` enables `permessage-deflate` there. It checks
+`mix.lock`, the endpoint, its startup options and the listener configuration
+first. It leaves compression unchanged and prints instructions if it finds a
+custom WebSocket, a listener in the endpoint child, conflicting settings or
+settings it cannot verify. Rerunning the installer keeps the site's current
+compression settings.
+
+Budget for every open compressed connection, including public LiveViews.
+In a [test with 400 open sockets](https://github.com/brandocms/brando/pull/4386),
+compression added about 209–232 KiB of server memory per socket across
+active and idle measurements. This measured the transport alone, without
+mounted editors. Memory use varies with traffic and the server's allocator.
 
 For an existing Bandit site, **deploy the socket and listener changes
 together**. Repeated submissions of the same form can exceed Bandit's
@@ -651,21 +659,31 @@ default inflate ratio of 25 and disconnect the editor during a save.
      ]
    ```
 
-   Check the final settings in each environment. A list with a bare
-   `:inet6` replaces the whole compile-time listener list at runtime.
+   Check the final settings in each environment, including any HTTP or
+   HTTPS defaults passed to the endpoint in the application's supervision
+   tree. A list with a bare `:inet6` replaces the whole compile-time
+   listener list at runtime.
    A listener with `compress: false` disables negotiation. The ratio applies
    to every compressed socket on the listener, so check their frame limits
-   too. The fragmented message limit applies to **all** sockets, including
-   uncompressed ones, unless a socket sets its own
-   `max_fragmented_message_size`.
+   too. The fragmented message limit applies to **all** WebSockets on the
+   listener, including uncompressed ones. Phoenix 1.8.18 rejects
+   `max_fragmented_message_size` as a socket option. If another socket
+   needs larger fragmented messages, keep compression off until you can
+   accommodate both workloads.
 
 The two sizes bound incoming frames and messages split over several frames
 before inflation. Keep **each size × the ratio at or below 200,000,000**
-bytes. This bounds nominal expansion. Memory use also includes compression
-state for each connection. Clients that do not negotiate compression
-send the full message under the same size limits. Allow room for the frame
-header and test the site's largest forms, first recovery copies and upload
-chunks in both modes. Very repetitive input can also exceed the ratio.
+bytes. Clients that do not negotiate compression send the full message
+under the same size limits. Allow room for the frame header and test the
+site's largest forms and initial recovery copies in both modes. An oversized
+recovery message can disconnect an editor repeatedly as the browser
+reconnects and tries to restore the form.
+
+Before enabling compression, test local LiveView uploads in real browsers,
+including those on the site's public pages. Try both the largest and the
+most repetitive files the site accepts, with and without compression.
+A text attachment with one zero per line can exceed the inflate ratio
+in a single 64,000-byte upload chunk and disconnect the socket.
 
 Run `mix brando.doctor --verbose` in the configured application or open
 [System check](doctor.md) in the running admin. In the browser's Network
