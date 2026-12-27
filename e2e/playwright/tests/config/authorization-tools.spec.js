@@ -20,7 +20,8 @@ test('shows useful invalid-file feedback, focuses the preview and fits narrow sc
   await expect(page.getByRole('alert')).toContainText('not valid JSON')
   await expect(page.locator('#authorization-import-preview')).toHaveCount(0)
 
-  await file.setInputFiles({ name: 'reviewed-groups.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(reviewed)) })
+  // Two highly compressible LiveView chunks outside the UploadManager queue.
+  await file.setInputFiles({ name: 'reviewed-groups.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(reviewed).padStart(128_000)) })
   await page.getByRole('button', { name: 'Preview import' }).click()
   await expect(page.locator('#authorization-import-preview')).toContainText('Campaign reviewers')
   await expect(page.locator('#import-preview-title')).toBeFocused()

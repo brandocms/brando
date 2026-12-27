@@ -74,6 +74,11 @@ if (!window.BrandoUploads) {
   }
 }
 
+function cancelled(ref) {
+  updateUpload(ref, { status: 'cancelled' })
+  settleUpload(ref, { status: 'cancelled' })
+}
+
 export default (app) => ({
   mounted() {
     this._directXhrs = {}
@@ -85,7 +90,7 @@ export default (app) => ({
     // slots release locally.
     this._maxTransfers = Math.max(1, parseInt(this.el.dataset.maxConcurrentTransfers || '3', 10) || 3)
     this._transferQueue = []
-    this._activeTransfers = new Set()
+    this._activeTransfers = new Map()
     this._activeGroups = new Map()
 
     this.handleEvent('b:uploads:state', ({ ref, ...state }) => {
@@ -96,8 +101,7 @@ export default (app) => ({
     this.handleEvent('b:uploads:released', ({ ref }) => this.releaseSlot(ref))
 
     this.handleEvent('b:uploads:cancel', ({ ref }) => {
-      updateUpload(ref, { status: 'cancelled' })
-      settleUpload(ref, { status: 'cancelled' })
+      cancelled(ref)
       this._transferQueue = this._transferQueue.filter((task) => task.ref !== ref)
       const xhr = this._directXhrs[ref]
       if (xhr) {
@@ -110,11 +114,26 @@ export default (app) => ({
     window.BrandoUploads._attach(this)
   },
 
+  reconnected() {
+    // A remounted manager has no intake records or upload channels for the
+    // old server transfers. Drop waiting ones before freeing any slots.
+    // Direct PUTs have their own persisted intents and can still complete.
+    this._transferQueue = this._transferQueue.filter(task => {
+      if (task.kind === 'server') cancelled(task.ref)
+      return task.kind !== 'server'
+    })
+    for (const [ref, kind] of this._activeTransfers) {
+      if (kind !== 'server') continue
+      cancelled(ref)
+      this.releaseSlot(ref)
+    }
+  },
+
   destroyed() {
     Object.values(this._directXhrs).forEach((xhr) => xhr.abort())
     this._directXhrs = {}
     this._transferQueue = []
-    this._activeTransfers = new Set()
+    this._activeTransfers = new Map()
     this._activeGroups = new Map()
     window.BrandoUploads._detach(this)
   },
@@ -167,7 +186,7 @@ export default (app) => ({
       const index = this._transferQueue.findIndex(task => !task.group || !Array.from(this._activeGroups.values()).includes(task.group))
       if (index === -1) break
       const [task] = this._transferQueue.splice(index, 1)
-      this._activeTransfers.add(task.ref)
+      this._activeTransfers.set(task.ref, task.kind)
       if (task.group) this._activeGroups.set(task.ref, task.group)
 
       if (task.kind === 'server') {
@@ -183,6 +202,13 @@ export default (app) => ({
     if (this._activeTransfers.delete(ref)) {
       this.pumpTransfers()
     }
+  },
+
+  timeoutEntry(entryRef) {
+    const queue = this.el.querySelector('input[name="queue"]')
+    if (!queue?.dataset.phxActiveRefs?.split(',').includes(entryRef)) return false
+    this.pushEvent('cancel_item', { entry_ref: entryRef, reason: 'timeout' }, () => {})
+    return true
   },
 
   // Client-direct transport: PUT the bytes straight to the presigned URL with

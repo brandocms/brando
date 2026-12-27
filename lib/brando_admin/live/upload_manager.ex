@@ -52,6 +52,7 @@ defmodule BrandoAdmin.UploadManager do
      |> assign(:items, %{})
      |> assign(:order, [])
      |> assign(:open?, true)
+     |> attach_hook(:track_transfers, :after_render, &track_transfers/1)
      |> allow_upload(:queue,
        accept: :any,
        max_entries: @max_entries,
@@ -93,9 +94,7 @@ defmodule BrandoAdmin.UploadManager do
     end
   end
 
-  # Entries that error without ever completing (validation backstop, transport
-  # failure) never reach handle_progress — sweep them here or their transfer
-  # slots stay wedged and the drawer row sticks at :uploading. Resurrected
+  # Entries rejected at validation never reach handle_progress. Resurrected
   # entries are swept first, because they are what silently fills the config.
   def handle_event("validate_queue", _params, socket) do
     {:noreply, socket |> drop_resurrected_entries() |> sweep_entry_errors()}
@@ -228,6 +227,15 @@ defmodule BrandoAdmin.UploadManager do
     {:noreply, update(socket, :open?, &(!&1))}
   end
 
+  # A client timeout can beat the channel's own timer. The upload channel
+  # knows only its entry ref. Leave the item for track_transfers to fail.
+  def handle_event("cancel_item", %{"entry_ref" => ref, "reason" => "timeout"}, socket) do
+    case Enum.find(socket.assigns.uploads.queue.entries, &(&1.ref == ref)) do
+      %{preflighted?: true, cancelled?: false, done?: false} = entry -> {:noreply, cancel_transfer(socket, entry)}
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("cancel_item", %{"ref" => ref}, socket) do
     socket =
       case Map.get(socket.assigns.items, ref) do
@@ -241,7 +249,7 @@ defmodule BrandoAdmin.UploadManager do
           socket =
             case find_entry(socket, ref) do
               nil -> socket
-              entry -> cancel_upload(socket, :queue, entry.ref)
+              entry -> cancel_transfer(socket, entry)
             end
 
           push_event(socket, "b:uploads:cancel", %{ref: ref})
@@ -300,6 +308,14 @@ defmodule BrandoAdmin.UploadManager do
   def handle_event(event, params, socket) do
     Logger.warning("==> UploadManager: unhandled event #{inspect(event)}: #{inspect(params)}")
     {:noreply, socket}
+  end
+
+  defp cancel_transfer(socket, entry) do
+    cancel_upload(socket, :queue, entry.ref)
+  catch
+    # The channel timed out first. LiveView will remove it on :DOWN.
+    :exit, {reason, {GenServer, :call, [_, :cancel, _]}} when reason in [:noproc, {:shutdown, :closed}] ->
+      socket
   end
 
   defp sweep_entry_errors(socket) do
@@ -496,7 +512,29 @@ defmodule BrandoAdmin.UploadManager do
 
   ## Progress — runs in the manager's own process; only the drawer re-renders.
 
+  # On a size error or a timeout LiveView drops the entry when its channel
+  # closes, without a final progress callback. Watch the preflighted entries
+  # so we can release the slot even if the first chunk never succeeded.
+  defp track_transfers(socket) do
+    refs = for entry <- socket.assigns.uploads.queue.entries, entry.preflighted?, do: ref_from_entry(entry)
+
+    for ref <- Map.get(socket.private, :transfers, []) -- refs do
+      send(self(), {:upload_closed, ref})
+    end
+
+    put_private(socket, :transfers, refs)
+  end
+
   defp handle_progress(:queue, entry, socket) do
+    # A failed writer retains its entry and reports the error here, without
+    # another change event on the queue form.
+    case upload_errors(socket.assigns.uploads.queue, entry) do
+      [] -> advance_transfer(socket, entry)
+      _errors -> {:noreply, sweep_entry_errors(socket)}
+    end
+  end
+
+  defp advance_transfer(socket, entry) do
     case Map.get(socket.assigns.items, ref_from_entry(entry)) do
       nil ->
         # Untracked entry (shouldn't happen) — free both the LiveView slot
@@ -771,6 +809,17 @@ defmodule BrandoAdmin.UploadManager do
     Logger.debug("==> UploadManager: no deliver_topic for item #{item.ref}; asset ##{asset.id} kept in library")
 
     :ok
+  end
+
+  def handle_info({:upload_closed, ref}, socket) do
+    case socket.assigns.items[ref] do
+      %{transport: :server, status: status} when status in [:queued, :uploading] ->
+        {:noreply, socket |> push_released(ref) |> mark_item_error(ref, gettext("Could not store uploaded file"))}
+
+      # Consumed, failed or cancelled by the editor. The slot is already free.
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   ## Oban ImageProcessor broadcasts on `Brando.Images.image_topic/1` — flip :processing → :done.
@@ -1086,6 +1135,7 @@ defmodule BrandoAdmin.UploadManager do
   defp upload_error_label(reason) when reason in [:too_large, :too_many_files, :not_accepted],
     do: Brando.Uploads.Store.error_to_string(reason)
 
+  defp upload_error_label({:writer_failure, _reason}), do: gettext("Could not store uploaded file")
   defp upload_error_label(reason), do: inspect(reason)
 
   defp drop_item(socket, ref) do

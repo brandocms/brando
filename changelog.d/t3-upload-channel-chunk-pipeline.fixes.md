@@ -1,0 +1,1 @@
+- Files with repetitive data upload intact over compressed admin WebSockets, and interrupted uploads free their slots for the next files.
