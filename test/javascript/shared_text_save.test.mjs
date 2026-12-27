@@ -1,0 +1,168 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
+import { sharedText } from '../../assets/src/Presence/sharedText.js'
+import saveForm, { flushPendingEdits } from '../../assets/src/hooks/Form/saveForm.js'
+
+// A form with real Y.Text bindings. Only bind replies are delivered: an
+// already sent update must never need its acknowledgement to let a save go.
+function setup(t) {
+  const previous = globalThis.document
+  globalThis.document = new EventTarget()
+  t.after(() => { globalThis.document = previous })
+  t.mock.method(globalThis, 'FormData', function (form) { return [['title', form.title]] })
+
+  return function editor() {
+    const sent = [], handlers = {}, requests = new Map()
+    const root = {
+      dataset: { textSession: 'first' },
+      contains: el => !!el?.isConnected,
+      querySelector: () => null,
+      addEventListener: (event, fn) => { handlers[event] = fn },
+    }
+    const form = Object.assign(new EventTarget(), {
+      id: 'entry', title: 'Original', elements: [], dataset: { saveEvent: 'save_form' },
+      closest: () => root, isConnected: true, getAttribute: () => null,
+    })
+    const hook = {
+      el: root, $form: form, handleEvent() {}, removeHandleEvent() {},
+      pushEventTo(_target, event, payload) {
+        if (event === 'save_form') return sent.push(payload)
+        const name = payload.path.at(-1)
+        if (payload.bind) return new Promise(resolve => requests.set(name, resolve))
+        sent.push(name)
+      },
+    }
+    const connect = () => {
+      const session = sharedText(hook)
+      root.brandoSession = Promise.resolve(session)
+      t.after(() => session.destroy())
+      return session
+    }
+    const session = connect()
+    const open = name => {
+      const input = Object.assign(new EventTarget(), {
+        name: 'entry[' + name + ']', value: '', form, isConnected: true,
+        matches: () => true, closest: () => null,
+      })
+      session.bind(input)
+      const emit = type => {
+        const event = new Event(type, { bubbles: true })
+        input.dispatchEvent(event)
+        handlers[type](event)
+      }
+      const snapshot = Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString('base64')
+      const reply = { name, kind: 'plain', snapshot }
+      return {
+        input, emit,
+        type(value) { input.value = value; emit('input') },
+        answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
+      }
+    }
+    return { root, form, sent, open, session, connect, save: opts => saveForm(hook, form, opts) }
+  }
+}
+
+test('a repeated save collects once, after edits made while waiting, and reads the form then', async t => {
+  const { open, save, form, sent } = setup(t)()
+  const first = open('first')
+  first.type('a')
+  await save({ stay: true })
+  await save({ stay: true })
+  const next = open('next')
+  next.type('b')
+  open('untouched')
+  first.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['first'])
+  first.type('again')
+  document.addEventListener('brando:flush', () => { form.title = 'Latest' })
+  next.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['first', 'first', 'next', { form: 'title=Latest', stay: true }])
+})
+
+test('a tokened write and a separate form never wait behind a new edit', async t => {
+  const editor = setup(t)
+  const one = editor(), two = editor()
+  const field = one.open('pending')
+  field.type('pending')
+  await one.save()
+  await one.save({ token: 7 })
+  await two.save()
+  assert.deepEqual(one.sent, [{ form: 'title=Original', token: 7 }])
+  assert.deepEqual(two.sent, [{ form: 'title=Original' }])
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(one.sent.slice(1), ['pending', { form: 'title=Original' }])
+})
+
+test('another collection shares the flush, with its own latest request and no save side effects', async t => {
+  const { open, form, sent, save } = setup(t)()
+  const field = open('headline')
+  field.type('Edited')
+  form.addEventListener('brando:save', () => sent.push('saving'))
+  flushPendingEdits(form, () => sent.push('first target'), 'preview')
+  flushPendingEdits(form, () => sent.push('last target'), 'preview')
+  await save()
+  assert.deepEqual(sent, [])
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['headline', 'last target', 'saving', { form: 'title=Original' }])
+})
+
+test('collection waits for an IME edit past the bind reply and sees the committed value', async t => {
+  const { open, form, sent } = setup(t)()
+  const field = open('headline')
+  field.emit('compositionstart')
+  field.type('ご')
+  await flushPendingEdits(form, () => sent.push(field.input.value))
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  field.input.value = '語'
+  field.emit('compositionend')
+  await Promise.resolve()
+  assert.deepEqual(sent, ['headline', '語'])
+})
+
+test('a dropped connection cannot submit from the old session, even if its reply arrives after rejoining', async t => {
+  const { open, root, session, connect, save, sent } = setup(t)()
+  const field = open('headline')
+  field.type('Unsaved')
+  await save()
+  session.destroy()
+  root.brandoSession = null
+  await save()
+  connect()
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  await save()
+  assert.deepEqual(sent, [{ form: 'title=Original' }])
+})
+
+for (const reason of ['epoch changed', 'removed', 'reused row', 'rejected', 'missing target', 'refused', 'invalid snapshot']) {
+  test(reason + ' cancels the waiting save and leaves the next attempt free', async t => {
+    const { open, root, session, connect, save, sent } = setup(t)()
+    const field = open('headline')
+    field.type('Unsaved')
+    await save()
+    if (reason === 'epoch changed') root.dataset.textSession = 'second'
+    if (reason === 'removed') field.input.isConnected = false
+    if (reason === 'reused row') field.input.name = 'entry[other]'
+    const failure = {
+      rejected: [{ status: 'rejected', reason: 'lost' }],
+      'missing target': [],
+      refused: [{ status: 'fulfilled', value: { reply: { error: true } } }],
+      'invalid snapshot': [{ status: 'fulfilled', value: { reply: { name: 'headline', kind: 'plain', snapshot: '!' } } }],
+    }
+    field.answer(failure[reason])
+    await Promise.resolve()
+    assert.deepEqual(sent, [])
+    assert.equal(field.input.brandoText, undefined)
+    if (reason === 'epoch changed') { session.destroy(); connect() }
+    await save()
+    assert.deepEqual(sent, [{ form: 'title=Original' }])
+  })
+}

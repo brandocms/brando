@@ -81,7 +81,8 @@ export default () => ({
 
     // A save asks for what is held back (`Form/pendingChange.js`), so the
     // text typed last reaches the transformer before the save collects it.
-    this.onFlush = () => {
+    this.onFlush = event => {
+      if (event.detail?.root && !event.detail.root.contains(this.el)) return
       Object.entries(this.pending).forEach(([field, push]) => {
         clearTimeout(this.timers[field])
         delete this.pending[field]

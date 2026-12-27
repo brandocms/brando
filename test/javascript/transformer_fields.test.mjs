@@ -86,6 +86,19 @@ test('textarea translations debounce and keep sibling values, including an expli
   assert.deepEqual(params(calls[0]), [[en.name, ''], [no.name, no.value]])
 })
 
+test('a collection leaves another form’s held transformer edit alone', t => {
+  const { calls, row, tick } = setup(t)
+  const a = input('title', 'A'), b = input('title', 'B')
+  const first = row('first', [a]), second = row('second', [b])
+  change(first, a)
+  change(second, b)
+  const root = { contains: el => el === first.el }
+  document.dispatchEvent(new CustomEvent('brando:flush', { detail: { root } }))
+  assert.deepEqual(calls.map(call => call.dom_id), ['first'])
+  tick(300)
+  assert.deepEqual(calls.map(call => call.dom_id), ['first', 'second'])
+})
+
 test('array edits send every current member and preserve a final empty control when cleared', t => {
   const { calls, row } = setup(t)
   const controls = [input('aliases][', 'One'), input('aliases][', 'Two'), input('aliases][', '')]

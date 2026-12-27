@@ -14,7 +14,7 @@ function setup(t, { saveEvent = 'save_form', active = null } = {}) {
   const pushed = []
   const dispatched = []
   const saveSource = { id: 'page_form-save-source' }
-  const wrapper = { querySelector: selector => (selector === '[data-save-source]' ? saveSource : null) }
+  const wrapper = { contains: el => el !== null, querySelector: selector => (selector === '[data-save-source]' ? saveSource : null) }
   const inputs = [{ name: 'page[title]' }, { name: 'page[uri]' }]
   const form = {
     dataset: saveEvent ? { saveEvent } : {},
@@ -80,6 +80,17 @@ test('widgets that hold a change back are asked for it before the save is pushed
   saveForm(s.hook, s.form)
   assert.deepEqual(s.flushed.map(({ event, pushedBefore }) => [event.type, pushedBefore]), [['brando:flush', 0]])
   assert.equal(s.pushed.length, 1)
+})
+
+test('a collection scopes the widget flush and leaves focus in another form alone', t => {
+  const events = []
+  const input = { tagName: 'INPUT', dispatchEvent: event => events.push(event) }
+  const s = setup(t, { active: input })
+  const root = s.form.closest()
+  root.contains = el => el !== input
+  saveForm(s.hook, s.form)
+  assert.equal(s.flushed[0].event.detail?.root, root)
+  assert.deepEqual(events, [])
 })
 
 test('a form that takes no save event is submitted', t => {

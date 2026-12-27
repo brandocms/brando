@@ -42,8 +42,10 @@ const holdBind = async other => {
       hook.handleEvent('b:text', () => { window.peerArrived = true })
       const push = hook.pushEventTo.bind(hook)
       hook.pushEventTo = (...args) => {
-        if (args[1] === 'shared_text' && args[2].bind) window.sendBind = () => push(...args)
-        else return push(...args)
+        if (args[1] === 'shared_text' && args[2].bind) {
+          return new Promise(resolve => { window.sendBind = () => resolve(push(...args)) })
+        }
+        return push(...args)
       }
     })
   })

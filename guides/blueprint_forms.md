@@ -196,10 +196,15 @@ the same note ID.
 
 You can type while a plain input connects unless another form uses rich
 text for the same field. In that case the plain input waits for the
-session to confirm it can accept plain text. Brando uses the browser’s
-selection and the other editor’s latest deletion to distinguish edits
-to repeated characters. Several separate edits before the input connects
-can still be ambiguous. Check the merged text before saving in that case.
+session to confirm it can accept plain text. If you save while a field
+you edited is still connecting, Brando sends your latest edit before
+collecting the entry. If the field fails to connect, Brando cancels
+that save. Check your edits and save again.
+
+Brando uses the browser’s selection and the other editor’s latest
+deletion to distinguish edits to repeated characters. Several separate
+edits before the input connects can still be ambiguous. Check the merged
+text before saving in that case.
 
 This feature is off by default. To try it, rebuild the application's
 backend assets with the matching Brando release, set the following option

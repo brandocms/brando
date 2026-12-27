@@ -30,7 +30,10 @@ export default app => ({
 
     // A save asks for the colour picked in the last moments
     // (`Form/pendingChange.js`).
-    this.onFlush = () => this.change?.flush()
+    this.onFlush = event => {
+      if (event.detail?.root && !event.detail.root.contains(this.el)) return
+      this.change?.flush()
+    }
     document.addEventListener(FLUSH_EVENT, this.onFlush)
   },
 
