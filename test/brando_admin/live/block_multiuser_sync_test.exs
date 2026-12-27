@@ -90,6 +90,46 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert saved_ref.data.data.text == "Beta edited during the first save"
   end
 
+  test "undo during the first save keeps the new table row's identity across a peer's save", c do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: Brando.Utils.generate_uid(), name: "Names"})
+
+    Repo.insert!(%Brando.Content.Var{
+      type: :string,
+      key: "name",
+      label: %{"en" => "Name"},
+      table_template_id: template.id,
+      sequence: 0
+    })
+
+    table =
+      Fixtures.module!(c.user, "Names", "{% for row in table_rows %}{{ row.name }}{% endfor %}",
+        table_template_id: template.id
+      )
+
+    a = create(c.conn)
+    uid = insert(a, table)
+    a |> element("#block-#{uid} [data-testid=add-table-row]") |> render_click()
+    settle(a)
+    set(a, uid, ["entry_block", "block", "table_rows", "0", "vars", "0", "value"], "Alba")
+
+    token = collect(a)
+    delete_block(a, uid)
+    a |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+    await_selector(a, "#entry_block_form-#{uid}")
+    page = finish_create(a, token)
+    assert [%{block: %{table_rows: [original]}}] = rows(page)
+    assert original.sync_uid
+    assert [%{value: "Alba"}] = original.vars
+
+    b = open(c.other_conn, page)
+    save(b)
+
+    assert [%{block: %{table_rows: [saved]}}] = rows(page)
+    assert {saved.id, saved.sync_uid} == {original.id, original.sync_uid}
+    assert [%{value: "Alba"}] = saved.vars
+    assert hd(saved.vars).id == hd(original.vars).id
+  end
+
   test "a child moved during the first save stays in its new row when the old one is deleted", c do
     {section, member} = team(c.user)
     a = create(c.conn)

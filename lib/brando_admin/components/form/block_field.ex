@@ -1026,25 +1026,33 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp held_on_join(%Replica{pending: []}, base, _opts), do: base
 
   defp held_on_join(%Replica{} = pending, base, _opts) do
-    # The bin captured an unsaved subtree. An undo must bring back the
-    # identities the save just wrote, even for children. Blocks added
-    # after collection still have no rows.
-    ops =
-      Enum.map(pending.pending, fn
-        {seq, {:restore, snapshot}} ->
-          statuses = Map.merge(snapshot.statuses, Map.take(base.statuses, snapshot.uids))
-          ids = Map.take(base.db_ids, snapshot.uids)
-          {seq, {:restore, %{snapshot | statuses: statuses, db_ids: ids}}}
-
-        op ->
-          op
-      end)
-
-    # A restored block locates its neighbours by their keys at collection.
-    Replica.displayed(%{pending | confirmed: Ops.adopt_keys(base, pending.confirmed), pending: ops})
+    saved = Ops.adopt_keys(base, pending.confirmed)
+    {held, _bin} = Enum.reduce(pending.pending, {saved, %{}}, &replay_create_op/2)
+    held
   end
 
   defp held_on_join(nil, base, opts), do: Keyword.get(opts, :held, base)
+
+  # Take the bin snapshot at the same point in the replay. The original
+  # one predates the save, including the ids and sync uids of table rows.
+  # A delete before collection has no saved rows and keeps its own snapshot.
+  defp replay_create_op({_seq, op}, {state, bin} = current) do
+    {op, bin} = replay_bin(op, state, bin)
+
+    case Ops.apply_op(state, op) do
+      {:ok, next} -> {next, bin}
+      {:error, _reason} -> current
+    end
+  end
+
+  defp replay_bin({:delete, uid} = op, state, bin), do: {op, Map.put(bin, uid, Ops.bin_snapshot(state, uid))}
+
+  defp replay_bin({:restore, %{uids: [uid | _]} = original}, _state, bin) do
+    {snapshot, bin} = Map.pop(bin, uid, original)
+    {{:restore, snapshot}, bin}
+  end
+
+  defp replay_bin(op, _state, bin), do: {op, bin}
 
   defp adopt_session(socket, ref, info, opts) do
     monitor = Process.monitor(info.session)
