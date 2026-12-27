@@ -43,8 +43,10 @@ const holdBind = async other => {
       hook.handleEvent('b:text', () => { window.peerArrived = true })
       const push = hook.pushEventTo.bind(hook)
       hook.pushEventTo = (...args) => {
-        if (args[1] === 'shared_text' && args[2].bind) window.sendBind = () => push(...args)
-        else return push(...args)
+        if (args[1] === 'shared_text' && args[2].bind) {
+          return new Promise(resolve => { window.sendBind = () => resolve(push(...args)) })
+        }
+        return push(...args)
       }
     })
   })
@@ -140,6 +142,34 @@ test.describe('Shared text', () => {
     await expect(title(page)).toHaveValue('Coastal gardens 🌱')
     await expect(header(page)).toHaveValue('Visit An island garden')
     await expect(headline(page)).toHaveValue('Summer by the sea')
+  })
+
+  test('an editor awaiting the shared text module joins the replacement session after reconnect', async ({ page }) => {
+    const url = await project(page, '<p>Through the garden</p>')
+    await routeLiveSocket(page)
+    const { promise, resolve } = Promise.withResolvers()
+    const requested = page.waitForRequest('**/__sharedText-*.js')
+    await page.route('**/__sharedText-*.js', async route => {
+      await promise
+      await route.continue()
+    }, { times: 1 })
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await requested
+    await syncLV(page)
+    const input = intro(page).locator('.tiptap-text')
+    await expect.poll(() => input.evaluate(el => !!el.brandoText)).toBe(true)
+    await input.evaluate(el => { window.firstInput = el; window.firstBinding = el.brandoText })
+    await dropConnection(page)
+    await restoreConnection(page)
+    resolve()
+    await expect.poll(() => input.evaluate(el => el === window.firstInput &&
+      el.brandoText !== window.firstBinding && !!el.brandoText?.binding)).toBe(true)
+    await expect(editor(page)).toHaveText('Through the garden')
+    await editor(page).press('ControlOrMeta+End')
+    await page.keyboard.insertText(' by the sea')
+    await save(page)
+    await page.goto(url)
+    await expect(editor(page)).toHaveText('Through the garden by the sea')
   })
 
   test('rich text and carets follow concurrent edits, marks and undo', async ({ page, secondUserPage: other }, testInfo) => {

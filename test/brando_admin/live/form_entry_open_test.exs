@@ -54,6 +54,50 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       refute_push_event(view, "b:draft-dirty", _, 100)
     end
 
+    for stage <- [:initial, :continuation] do
+      @tag stage: stage
+      test "Save and create new refused on the #{stage} request leaves a native submit free to close",
+           %{conn: conn, current_user: user, stage: stage} do
+        image = Factory.insert(:image, creator: user, focal: %Brando.Images.Focal{x: 50, y: 50}, status: :processed)
+        page = Factory.insert(:page, creator: user, meta_image_id: image.id)
+        {view, _} = live_form(conn, "/admin/pages/update/#{page.id}")
+        options = %{"mode" => "new"}
+
+        options =
+          if stage == :continuation do
+            push_save(view, "page_form", options)
+            assert_push_event(view, "b:submit", %{token: token})
+            %{"token" => token}
+          else
+            options
+          end
+
+        view |> element("#page_meta_image-media button[phx-click*=open_image]") |> render_click()
+        push_save(view, "page_form", options)
+        assert_push_event(view, "b:alert", %{type: "error"})
+        view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("save_image", %{})
+        assert {:ok, "/admin/pages"} = Brando.Test.save_form(view, Page)
+      end
+    end
+
+    test "when the browser loses a continuation a retry collects fresh rows with its own destination", c do
+      {view, _} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+      push_save(view, "page_form", %{"mode" => "new"})
+      assert_push_event(view, "b:submit", %{token: token})
+
+      # Move just the collection's clock back past the retry window.
+      assigns = form_assigns(view)
+      socket = %Phoenix.LiveView.Socket{assigns: Map.put(assigns, :__changed__, %{})}
+      socket = Phoenix.Component.assign(socket, :save_collecting_since, System.monotonic_time(:millisecond) - 11_000)
+      params = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+      {:noreply, retry} = Form.handle_event("save_form", %{"form" => params, "stay" => true}, socket)
+      assert retry.assigns.processing
+      refute retry.assigns.all_blocks_received?
+      assert is_nil(retry.assigns.block_changesets.blocks)
+      assert retry.assigns.save_mode == :stay
+      assert {:noreply, ^retry} = Form.handle_event("save_form", %{"form" => params, "token" => token}, retry)
+    end
+
     test "an entry without blocks opens at once", c do
       {:ok, _view, html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
 
@@ -311,8 +355,8 @@ defmodule BrandoAdmin.FormEntryOpenTest do
 
       assert {:noreply, ^socket} = Form.handle_event("save_form", %{"stay" => true, "form" => ""}, socket)
 
-      for event <- ["push_submit", "push_submit_redirect", "push_submit_new", "push_submit_minor"],
-          do: assert({:noreply, ^socket} = Form.handle_event(event, %{}, socket))
+      for mode <- ["new", "minor"],
+          do: assert({:noreply, ^socket} = Form.handle_event("save_form", %{"mode" => mode, "form" => ""}, socket))
     end
 
     test "no recovery copy is captured", %{socket: socket} do

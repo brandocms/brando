@@ -350,6 +350,16 @@ async function previewNotes(page) {
   return getPreviewFrame(page)
 }
 
+async function clickPreviewContent(target) {
+  // After resizing the preview, Chromium can still send the click to the
+  // outer frame. Wait for the pointer to reach the target inside it.
+  await expect.poll(async () => {
+    await target.hover()
+    return target.evaluate(el => el.matches(':hover'))
+  }).toBe(true)
+  await target.click()
+}
+
 test('clicking a filled image ref focuses its visible configuration button', async ({ page }) => {
   const drawer = await articleWithNotes(page)
   await page.getByRole('button', { name: 'Further reading Rediger blokker · Footnotes' }).click()
@@ -359,7 +369,7 @@ test('clicking a filled image ref focuses its visible configuration button', asy
   await picture.locator('.file-input').setInputFiles('./fixtures/image.jpg')
   await expect(picture.locator('img')).toBeVisible({ timeout: 30000 })
   const frame = await previewAfterClosing(page, drawer)
-  await frame.locator('.article-sidebar img').click()
+  await clickPreviewContent(frame.locator('.article-sidebar img'))
   await expect(picture.getByRole('button', { name: 'Konfigurer', exact: true })).toBeFocused()
 
   // Only Replace and the destructive Remove are still available.
@@ -368,7 +378,7 @@ test('clicking a filled image ref focuses its visible configuration button', asy
   })
   await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
   await expect(drawer).toHaveCount(0)
-  await frame.locator('.article-sidebar img').click()
+  await clickPreviewContent(frame.locator('.article-sidebar img'))
   await expect(picture.getByRole('button', { name: 'Erstatt', exact: true })).toBeFocused()
 })
 

@@ -42,19 +42,27 @@ export async function serverLatency(page) {
 }
 
 // Holds the server's frames from `hold()` until `release()`, in order, and
-// resolves `sent(predicate)` with the next frame to the server it matches.
+// resolves `sent(predicate)` / `received(predicate)` with the next matching
+// frame going to / coming from the server, including a held reply.
 export const replies = async page => {
   const sockets = []
-  const waiting = []
+  const outgoing = [], incoming = []
+  const notify = (waiting, message) => {
+    for (const wait of waiting.splice(0)) wait.predicate(String(message)) ? wait.resolve() : waiting.push(wait)
+  }
   let holding = false
   await page.routeWebSocket('**/live/websocket*', socket => {
     const entry = { socket, held: [] }
     sockets.push(entry)
     const server = socket.connectToServer()
-    server.onMessage(message => (holding ? entry.held.push(message) : socket.send(message)))
+    server.onMessage(message => {
+      notify(incoming, message)
+      if (holding) entry.held.push(message)
+      else socket.send(message)
+    })
     socket.onMessage(message => {
       server.send(message)
-      for (const wait of waiting.splice(0)) wait.predicate(String(message)) ? wait.resolve() : waiting.push(wait)
+      notify(outgoing, message)
     })
   })
   return {
@@ -63,6 +71,7 @@ export const replies = async page => {
       holding = false
       for (const entry of sockets) entry.held.splice(0).forEach(message => entry.socket.send(message))
     },
-    sent: predicate => new Promise(resolve => waiting.push({ predicate, resolve })),
+    sent: predicate => new Promise(resolve => outgoing.push({ predicate, resolve })),
+    received: predicate => new Promise(resolve => incoming.push({ predicate, resolve })),
   }
 }

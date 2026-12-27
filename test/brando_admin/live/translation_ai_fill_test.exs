@@ -491,11 +491,9 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert title(view) == "EN Tittel"
       assert has_element?(view, "#{item("title")}[data-ai='filled']")
 
-      view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
+      push_save(view, "article_form", %{"stay" => true})
+      assert_push_event(view, "b:submit", %{token: token})
+      push_save(view, "article_form", %{"token" => token})
       await(fn -> held_version(view) not in [nil, held] end)
 
       refute has_element?(view, "#translation-panel [data-ai]")

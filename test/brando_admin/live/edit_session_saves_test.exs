@@ -196,11 +196,56 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     cid = form_cid(a)
 
     a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
-    assert_push_event(a, "b:submit", %{})
-    a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form)})
+    assert_push_event(a, "b:submit", %{token: token})
+    a |> with_target(cid) |> render_hook("save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
 
     await(fn -> Repo.get!(Page, c.identity.id).title == "Pushed" end)
     assert Map.new(texts(c.identity))[first] == "<p>Saved by a pushed save</p>"
+  end
+
+  for request <- [:close, :continue, :submit] do
+    @tag request: request
+    test "a second save (#{request}) after collection keeps the next edit on the form", c do
+      [first | _] = c.uids
+      view = open(c.conn, c.identity)
+      type(view, first, "<p>First save</p>")
+      before = revisions(c.identity)
+      push_save(view, "page_form", %{"stay" => c.request != :continue})
+      assert_push_event(view, "b:submit", %{token: token})
+
+      type(view, first, "<p>Edited while saving</p>")
+
+      case c.request do
+        :close -> push_save(view, "page_form", %{})
+        :continue -> push_save(view, "page_form", %{"stay" => true})
+        :submit -> view |> form("#page_form_form") |> render_submit()
+      end
+
+      assert revisions(c.identity) == before
+
+      push_save(view, "page_form", %{"token" => token})
+      idle(view)
+      assert revisions(c.identity) == (before || -1) + 1
+      assert Map.new(texts(c.identity))[first] == "<p>First save</p>"
+      assert shown_text(view, first) == "<p>Edited while saving</p>"
+      push_save(view, "page_form", %{})
+      assert_push_event(view, "b:submit", %{token: next})
+      push_save(view, "page_form", %{"token" => next})
+      assert_redirect(view, "/admin/pages")
+      assert Map.new(texts(c.identity))[first] == "<p>Edited while saving</p>"
+    end
+  end
+
+  test "a second shortcut without another edit still closes as requested", c do
+    [first | _] = c.uids
+    view = open(c.conn, c.identity)
+    type(view, first, "<p>First save</p>")
+    push_save(view, "page_form", %{})
+    assert_push_event(view, "b:submit", %{token: token})
+    push_save(view, "page_form", %{"stay" => true})
+    push_save(view, "page_form", %{"token" => token})
+    assert_redirect(view, "/admin/pages")
+    assert Map.new(texts(c.identity))[first] == "<p>First save</p>"
   end
 
   # A save whose new URL opens the redirect prompt must not leave the edit

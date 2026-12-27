@@ -43,11 +43,32 @@ defmodule E2eProjectWeb.PermalinkTest do
     path = "/admin/projects/categories/update/#{category.id}"
     {view, _html} = open_form(conn, category, path: path, form_id: "category_form")
 
-    view |> form(@form, %{"category" => %{"slug" => "creative-design"}}) |> render_change()
-    # The button asks the browser to submit the form
-    view |> element("#save-dropdown button", "Save and continue editing") |> render_click()
-    assert_push_event(view, "b:submit", %{})
-    view |> form(@form) |> render_submit()
+    fields = %{"category" => %{"slug" => "creative-design"}}
+    view |> form(@form, fields) |> render_change()
+
+    # The button dispatches the save choice to the form hook. With no
+    # blocks or transformers the hook's first push writes the entry.
+    [click] =
+      view
+      |> element("#save-dropdown button", "Save and continue editing")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("button")
+      |> LazyHTML.attribute("phx-click")
+
+    assert [["dispatch", command]] = Jason.decode!(click)
+    assert %{"event" => "brando:save-entry", "detail" => %{"stay" => true} = options} = command
+
+    [target] =
+      view
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("#category_form-save-source")
+      |> LazyHTML.attribute("phx-target")
+
+    view
+    |> with_target(String.to_integer(target))
+    |> render_hook("save_form", Map.put(options, "form", Plug.Conn.Query.encode(fields)))
 
     assert has_element?(view, @prompt)
     assert value(view, "#category_form-permalink-from") =~ ~r{/design$}

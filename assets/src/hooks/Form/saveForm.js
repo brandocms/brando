@@ -13,6 +13,8 @@
 //   transformer's text fields) are asked for it (`brando:flush`);
 // * the focused input's pending debounced change is flushed, so the
 //   save includes the last keystrokes (`flushFocused`);
+// * a shared field edited before it connected sends its update before
+//   the server starts collecting blocks;
 // * every input is marked submitted, so the form's errors show for fields
 //   the editor never touched (LiveView's `used_input?`);
 // * `brando:save` is dispatched on the form, for the recovery copy's save
@@ -54,38 +56,75 @@ export const flushInput = input => {
   input.dispatchEvent(event)
 }
 
-export const flushFocused = () => flushInput(focusedInput())
+export const flushFocused = root => {
+  const input = focusedInput()
+  if (!root || root.contains(input)) flushInput(input)
+}
 
 // The form's fields as LiveView would send them, files left out (uploads
 // go on their own, `auto_upload`).
 export const formPayload = form =>
   new URLSearchParams(Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')).toString()
 
-const saveSource = form =>
-  form.closest('[phx-hook="Brando.Form"], .brando-form')?.querySelector('[data-save-source]') || null
+const formRoot = form => form.closest('[phx-hook="Brando.Form"], .brando-form')
+
+const flushChanges = root => {
+  document.dispatchEvent(new CustomEvent('brando:flush', { detail: { root } }))
+  flushFocused(root)
+}
+
+// The form hook and the submit button share a text session. Ask it about
+// edits in the whole entry, including blocks and inputs a click just left.
+// Recheck on release: the editor can type in another field while waiting.
+// A stable key coalesces repeated requests for the same action.
+export function flushPendingEdits(form, collect, key = collect) {
+  const root = formRoot(form)
+  const session = root?.brandoSession
+  const epoch = root?.dataset?.textSession
+  // Disconnect clears the session even if the rendered epoch stays put.
+  if (session === null || (epoch && !session)) return
+  const flush = () => {
+    if (session && (root.brandoSession !== session || root.dataset.textSession !== epoch || !root.contains(form))) return
+    if (form.isConnected === false || session?.defer(key, flush)) return
+    flushChanges(root)
+    if (!session?.defer(key, flush)) collect()
+  }
+  flush()
+}
 
 // A form that takes its fields as an event names it (`data-save-event`,
 // the entry form). Any other form the save button belongs to is submitted.
 // `token`: the `b:submit` this save answers. `stay`: save and continue
 // editing (⌘S), sent with the save rather than in a push of its own.
-export default function saveForm(hook, form, { token, stay } = {}) {
+export default function saveForm(hook, form, { token, stay, mode, collect } = {}) {
   const event = form.dataset.saveEvent
   if (!event) {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     return
   }
 
-  // widgets that hold a change back give it up now (`pendingChange.js`)
-  document.dispatchEvent(new CustomEvent('brando:flush'))
-  flushFocused()
-  markSubmitted(form)
-  Array.from(form.elements).forEach(markSubmitted)
-  form.dispatchEvent(new CustomEvent('brando:save', { bubbles: true }))
+  const push = () => {
+    markSubmitted(form)
+    Array.from(form.elements).forEach(markSubmitted)
+    form.dispatchEvent(new CustomEvent('brando:save', { bubbles: true }))
 
-  const value = { form: formPayload(form) }
-  if (token !== undefined) value.token = token
-  if (stay) value.stay = true
-  const source = saveSource(form)
-  if (source) hook.js().push(source, event, { value })
-  else hook.pushEventTo(form, event, value)
+    const value = { form: formPayload(form) }
+    if (form.brandoInputRevision !== undefined) value.input_revision = form.brandoInputRevision
+    if (token !== undefined) value.token = token
+    if (stay) value.stay = true
+    if (mode) value.mode = mode
+    const source = formRoot(form)?.querySelector('[data-save-source]')
+    if (source) hook.js().push(source, event, { value })
+    else hook.pushEventTo(form, event, value)
+  }
+
+  // Impact review also gives the first request a token. Only a write
+  // after collection must bypass typing that belongs to the next save.
+  if (token === undefined || collect) return flushPendingEdits(form, push, saveForm)
+  // A shortcut still waiting on this edit was pressed during collection.
+  // Coalesce it now, before the write releases the server's save guard.
+  const root = formRoot(form)
+  root?.brandoSession?.cancelDeferred(saveForm)
+  flushChanges(root)
+  push()
 }

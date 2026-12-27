@@ -23,7 +23,9 @@ export default app => ({
     this._shown = this._input.value
     this._sessionRoot = this.el.closest('.brando-form')
     this._sessionChanged = () => {
-      if (this._instance && !this._held) this.restartEditor()
+      // An editor waiting for its bind has no Svelte instance yet. Its
+      // previous session released the input just like a mounted editor's.
+      if (!this._held && (this._instance || (this._session && this._sessionRoot.brandoSession))) this.restartEditor()
     }
     this._sessionRoot?.addEventListener('brando:text-session', this._sessionChanged)
     // Only block-owned fields defer editing. Ordinary Blueprint inputs keep
@@ -90,9 +92,9 @@ export default app => ({
   mount() {
     if (this._sessionRoot?.dataset.textSession && !this.locked()) {
       // Children can mount before the containing Form hook.
-      queueMicrotask(async () => {
-        const session = await this._sessionRoot.brandoSession
-        if (this._destroyed || this._instance) return
+      queueMicrotask(() => {
+        const session = this._sessionRoot.brandoSession
+        if (this._destroyed || this._instance || this._input.brandoText?.tiptap === this) return
         this._session = session
         if (!session?.bind(this._input, this)) this.startEditor()
       })
@@ -106,12 +108,13 @@ export default app => ({
     if (this._instance) unmount(this._instance)
     this._editor = this._instance = this._collaboration = null
     this._session?.release(this._input)
+    this._session = null
     this._unsupported = false
-    this._activating = focused
+    this._activating = focused || this._activating
     this.mount()
   },
 
-  startEditor(collaboration, unsupported = false) {
+  startEditor(collaboration, unsupported = false, onReady) {
     this._collaboration = collaboration
     this._unsupported = !!unsupported
     this._configuration = this.configuration()
@@ -172,8 +175,9 @@ export default app => ({
             this._noteRanges.forEach((range, token) => this._noteRanges.set(token, mapRange(range, transaction)))
           })
           this.updateEditable()
+          onReady?.()
           queueMicrotask(() => {
-            if (this._destroyed) return
+            if (this._destroyed || this._editor !== editor) return
             this.updateFootnoteNumbers()
             if (this._activating) {
               this._activating = false
@@ -296,7 +300,7 @@ export default app => ({
     this.release(this._heldPatches > 1 ? this._heldValue : null)
     // The Form hook may already have switched this editor to local mode
     // on disconnect. Rejoin even if the old collaboration is gone.
-    if (this._instance && !this._input.brandoText && (this._collaboration || this._sessionRoot?.dataset.textSession)) {
+    if (!this._input.brandoText && (this._collaboration || this._sessionRoot?.dataset.textSession || this._session)) {
       this.restartEditor()
     }
   },
@@ -351,6 +355,14 @@ export default app => ({
   },
 
   configuration() { return ['tiptapExtensions', 'tiptapStyles', 'tiptapTypography', 'footnotes', 'tiptapAi'].map(key => this.el.dataset[key] || '').join('\u001f') },
+
+  clearEditor() {
+    if (!this._editor?.isEditable || this.locked()) return false
+    // ySync ignores an empty first update as the editor's placeholder.
+    // Let it see the bound document before an immediate reset empties it.
+    if (this._collaboration) this._editor.view.dispatch(this._editor.state.tr)
+    return this._editor.commands.clearContent(true)
+  },
 
   setupHandlers() {
     this._handlers.push(this.handleEvent(`b:tiptap:set_link:${this.el.id}`, payload => {
@@ -408,7 +420,7 @@ export default app => ({
     this._handlers.push(this.handleEvent('b:tiptap:update', payload => { if (payload.id === this.el.id) this.replaceContent(payload) }))
     this._clearListener = () => {
       if (this.locked()) return
-      if (this._editor) this._editor.commands.clearContent(true)
+      if (this._editor) this.clearEditor()
       else { this._input.value = ''; this._input.dispatchEvent(new Event('input', { bubbles: true })); this.renderPreview(); this.updateFootnoteNumbers() }
     }
     this._aiListener = () => this.activate(null, () => this._instance?.openAi?.())

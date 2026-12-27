@@ -1,7 +1,7 @@
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import { Awareness } from 'y-protocols/awareness'
-import { getPresenceColorIndex } from './fieldPresence'
+import { getPresenceColorIndex } from './fieldPresence.js'
 
 function identity({ id, name }) {
   const token = '--brando-presence-' + getPresenceColorIndex(id)

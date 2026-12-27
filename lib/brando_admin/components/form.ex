@@ -167,7 +167,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:offline_blocks, %{})
      |> assign(:translation, nil)
      |> assign(:translation_fill, nil)
-     |> assign(:minor_save?, false)
+     |> assign(:save_mode, nil)
      |> assign(:draft_save_checked?, false)
      |> assign(:editing_image?, false)
      |> assign(:editing_file?, false)
@@ -208,7 +208,9 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:deliver_topic, deliver_topic)}
   end
 
-  def update(%{event: "draft_dirty"}, socket), do: {:ok, Drafts.dirty(socket)}
+  # A local block op after collection belongs to the next save. Leaving
+  # now would discard it when this editor's session expires.
+  def update(%{event: "draft_dirty"}, socket), do: {:ok, socket |> keep_open_after_edit() |> Drafts.dirty()}
 
   # A picture block's "Suggest alt text": the block doesn't know the entry's
   # language, the form does. The text goes back to the block, which keeps it
@@ -1122,7 +1124,7 @@ defmodule BrandoAdmin.Components.Form do
         {:ok,
          socket
          |> assign(save_token: token, review_guard: guard)
-         |> push_event("b:submit", %{token: token})}
+         |> push_event("b:submit", %{token: token, collect: true})}
 
       "store_revision" ->
         {:ok, collect_impact(socket, {:store, guard})}
@@ -1584,10 +1586,27 @@ defmodule BrandoAdmin.Components.Form do
 
   defp assign_settings_save_target(socket), do: socket
 
-  # Stay only for the reviewed write. If it stops before writing, the next
-  # ordinary save still has its own destination.
+  defp requested_save_mode(socket, params) do
+    cond do
+      params["mode"] == "minor" and Translation.source?(socket.assigns.translation) -> :minor
+      params["mode"] == "new" and can_create_new?(socket.assigns.schema) -> :new
+      params["stay"] == true -> :stay
+      true -> :default
+    end
+  end
+
+  # A reviewed write and the menu choices override the destination for
+  # this save only. An ordinary submit keeps the form's own destination.
   defp save_target(%{assigns: %{review_guard: {_, _}}}), do: :self
+  defp save_target(%{assigns: %{save_mode: :new}}), do: :new
+  defp save_target(%{assigns: %{save_mode: mode}}) when mode in [:stay, :minor], do: :self
   defp save_target(socket), do: socket.assigns.save_redirect_target
+
+  defp keep_open_after_edit(%{assigns: %{save_mode: mode, save_token: token}} = socket)
+       when is_integer(token) and mode in [:default, :new],
+       do: assign(socket, :save_mode, :stay)
+
+  defp keep_open_after_edit(socket), do: socket
 
   defp default_save_target(%{assigns: %{layout: :settings}}), do: :self
   defp default_save_target(socket), do: FrontendEditor.save_target(socket)
@@ -1880,7 +1899,7 @@ defmodule BrandoAdmin.Components.Form do
   @light_block_limit 20
 
   # Events that wait for a heavy entry's blocks (`handle_event/3`)
-  @wait_for_blocks ~w(save save_form push_submit push_submit_redirect push_submit_new push_submit_minor
+  @wait_for_blocks ~w(save save_form
                       open_live_preview open_live_preview_standalone select_preview_target
                       share_link store_revision review_entry)
 
@@ -5430,7 +5449,9 @@ defmodule BrandoAdmin.Components.Form do
       socket
       |> assign(:all_blocks_received?, true)
       |> assign(:all_transformers_received?, true)
-      |> assign(:save_collecting_since, nil)
+      # Keep the first save's destination and rows until the browser
+      # answers. A second shortcut cannot stand in for the token.
+      |> assign(:save_collecting_since, System.monotonic_time(:millisecond))
       |> assign(:save_token, token)
       |> push_event("b:submit", %{token: token})
     else
@@ -5851,6 +5872,7 @@ defmodule BrandoAdmin.Components.Form do
         aria-busy={!@blocks_ready? && "true"}
         phx-hook="Brando.Form"
         data-text-session={@text_session || nil}
+        data-text-unavailable={@text_session && refused_save_text(:text_unavailable)}
         data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
@@ -6078,7 +6100,7 @@ defmodule BrandoAdmin.Components.Form do
                 <%!-- Saves and closes, like the bottom button and ⇧⌘S; the menu
                       beside it has "save and continue editing". --%>
                 <button
-                  phx-click={JS.push("push_submit_redirect", target: @myself)}
+                  phx-click={JS.dispatch("brando:save-entry")}
                   type="button"
                   class="form-tool-save-button"
                   title={gettext("Save and close")}
@@ -6093,25 +6115,25 @@ defmodule BrandoAdmin.Components.Form do
                   disabled={!@blocks_ready? or !@tab_editing?}
                 >
                   <Button.dropdown
-                    value={false}
-                    event={JS.push("push_submit_redirect", target: @myself)}
+                    value="close"
+                    event={JS.dispatch("brando:save-entry")}
                   >
                     {gettext("Save and close")}<Primitives.shortcut key="S" shift class="menu-item-hint" />
                   </Button.dropdown>
-                  <Button.dropdown value={false} event={JS.push("push_submit", target: @myself)}>
+                  <Button.dropdown value="stay" event={JS.dispatch("brando:save-entry", detail: %{stay: true})}>
                     {gettext("Save and continue editing")}<Primitives.shortcut key="S" class="menu-item-hint" />
                   </Button.dropdown>
                   <Button.dropdown
                     :if={can_create_new?(@schema)}
-                    value={false}
-                    event={JS.push("push_submit_new", target: @myself)}
+                    value="new"
+                    event={JS.dispatch("brando:save-entry", detail: %{mode: "new"})}
                   >
                     {gettext("Save and create new")}
                   </Button.dropdown>
                   <Button.dropdown
                     :if={Translation.source?(@translation)}
-                    value={false}
-                    event={JS.push("push_submit_minor", target: @myself)}
+                    value="minor"
+                    event={JS.dispatch("brando:save-entry", detail: %{mode: "minor"})}
                   >
                     {gettext("Save minor text corrections")}
                   </Button.dropdown>
@@ -6286,6 +6308,7 @@ defmodule BrandoAdmin.Components.Form do
             source_locked={Translation.locked?(@translation)}
             source_url={Translation.source_url(@translation)}
             session_detached?={@blocks_detached?}
+            creating?={is_nil(@entry_id) and @processing}
           />
 
           <Primitives.submit_button
@@ -6789,10 +6812,7 @@ defmodule BrandoAdmin.Components.Form do
              not (event == "open_live_preview" and socket.assigns.live_preview_active?),
       do: {:noreply, socket}
 
-  def handle_event("save_form", %{"stay" => true} = params, socket),
-    do: handle_event("save_form", Map.delete(params, "stay"), assign(socket, :save_redirect_target, :self))
-
-  def handle_event("save_form", %{"form" => form, "token" => token}, socket) when is_binary(form) do
+  def handle_event("save_form", %{"form" => form, "token" => token} = request, socket) when is_binary(form) do
     cond do
       not is_integer(token) or token != socket.assigns[:save_token] ->
         {:noreply, socket}
@@ -6800,25 +6820,46 @@ defmodule BrandoAdmin.Components.Form do
       socket.assigns[:review_guard] && not Tabs.editing?() ->
         {:noreply, cancel_review(socket)}
 
-      socket.assigns[:review_guard] ->
+      true ->
+        # An edit waiting for its debounce or shared binding may not have
+        # reached the block field yet. The first request owns the baseline.
+        socket =
+          if request["input_revision"] != socket.assigns[:save_input_revision],
+            do: keep_open_after_edit(socket),
+            else: socket
+
         # A collection or a write consumes this token. An early return
         # leaves it in place, so release all the rows that submit collected.
         params = Plug.Conn.Query.decode(form)
-        {:noreply, result} = handle_event("save", params, assign(socket, :save_token, :review))
+        {:noreply, result} = handle_event("save", params, assign(socket, :save_token, :submit))
 
         # A stale frontend or translation clears processing on refusal.
         # The incoming socket tells us whether this submit collected rows.
-        if result.assigns[:save_token] == :review,
-          do: {:noreply, discard_review_submit(result, socket.assigns.processing)},
+        if result.assigns[:save_token] == :submit,
+          do: {:noreply, discard_submit(result, socket.assigns.processing)},
           else: {:noreply, result}
-
-      true ->
-        handle_event("save", Plug.Conn.Query.decode(form), socket)
     end
   end
 
-  def handle_event("save_form", %{"form" => form}, socket) when is_binary(form),
-    do: handle_event("save", Plug.Conn.Query.decode(form), socket)
+  # A toolbar choice travels with the collection it belongs to. A cancelled
+  # request never reaches here, and a retry starts with its own options.
+  def handle_event("save_form", %{"form" => form} = params, socket) when is_binary(form) do
+    if collecting_save?(socket) do
+      {:noreply, socket}
+    else
+      # A missed continuation must never let a retry write the old rows.
+      socket = if is_integer(socket.assigns[:save_token]), do: discard_submit(socket), else: socket
+
+      socket =
+        assign(socket, save_mode: requested_save_mode(socket, params), save_input_revision: params["input_revision"])
+
+      {:noreply, result} = handle_event("save", Plug.Conn.Query.decode(form), socket)
+
+      # Only a collection needs the choice on the next round trip. Even an
+      # early refusal (e.g. an open drawer) must leave a native submit free.
+      if result.assigns[:processing], do: {:noreply, result}, else: {:noreply, assign(result, :save_mode, nil)}
+    end
+  end
 
   def handle_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target),
@@ -6975,11 +7016,20 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, finish_permalink_redirect(socket)}
   end
 
+  # Enter in a field is a native submit. It cannot finish a button or
+  # shortcut save either, even one using the form's default destination.
+  def handle_event("save", params, %{assigns: %{save_mode: mode, save_token: token}} = socket)
+      when not is_nil(mode) and is_integer(token) do
+    if collecting_save?(socket),
+      do: {:noreply, socket},
+      else: handle_event("save", params, discard_submit(socket))
+  end
+
   # The browser never answered a reviewed b:submit. This is an ordinary
   # save, so don't reuse either its guard or the rows it collected.
   def handle_event("save", params, %{assigns: %{review_guard: guard, save_token: token}} = socket)
       when not is_nil(guard) and is_integer(token),
-      do: handle_event("save", params, discard_review_submit(socket))
+      do: handle_event("save", params, discard_submit(socket))
 
   # Someone else saved the entry after the frontend editor loaded it. Saving
   # now would write this editor's copy of the blocks over their save.
@@ -7029,18 +7079,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case Drafts.check_save(socket) do
       {:error, socket} ->
-        # The save stops here: the session stops keeping what it read, and
-        # the next save collects the blocks again.
-        if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
-
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:all_blocks_received?, false)
-         |> assign(:save_token, nil)
-         |> assign(:review_guard, nil)
-         |> clear_blocks_root_changesets()
-         |> take_after_save()}
+        {:noreply, discard_submit(socket, true)}
 
       :ok ->
         {:noreply, result} = handle_event("save", params, assign(socket, :draft_save_checked?, true))
@@ -7093,7 +7132,7 @@ defmodule BrandoAdmin.Components.Form do
       ) do
     # A save held for the list the editor is in is taken first: the form
     # writes the rows it shows from then on.
-    socket = socket |> assign(:save_token, nil) |> apply_held_remote(true)
+    socket = socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote(true)
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     current_user = socket.assigns.current_user
@@ -7169,7 +7208,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
-    if collecting_save?(socket), do: {:noreply, socket}, else: collect_for_save(socket)
+    if is_nil(socket.assigns[:save_token]) and collecting_save?(socket),
+      do: {:noreply, socket},
+      else: collect_for_save(socket)
   end
 
   def handle_event(
@@ -7185,7 +7226,8 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply,
      socket
      |> ship_all_field_changes()
-     |> assign(:processing, true)}
+     |> assign(:processing, true)
+     |> assign(:save_collecting_since, System.monotonic_time(:millisecond))}
   end
 
   @decorate span("brando.form.save",
@@ -7199,7 +7241,9 @@ defmodule BrandoAdmin.Components.Form do
       ) do
     # The token of the `b:submit` this write answers is used up, as in the
     # save with blocks: the same token again is a save that wrote already.
-    socket = socket |> assign(:save_token, nil) |> apply_held_remote(true) |> ship_all_field_changes()
+    socket =
+      socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote(true) |> ship_all_field_changes()
+
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     current_user = socket.assigns.current_user
@@ -8127,17 +8171,6 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, fetch_root_blocks(socket, :live_preview_standalone, 500)}
   end
 
-  # One save that asks the translations for no new review of text that
-  # changed: typo fixes and the like. Structure, shared values and new text
-  # are still synchronized.
-  def handle_event("push_submit_minor", _, socket) do
-    {:noreply,
-     socket
-     |> assign(:minor_save?, true)
-     |> assign(:save_redirect_target, :self)
-     |> push_event("b:submit", %{})}
-  end
-
   def handle_event("translate_with_ai", params, socket) do
     keys =
       case params do
@@ -8218,24 +8251,6 @@ defmodule BrandoAdmin.Components.Form do
     else
       error -> {:noreply, translation_action_failed(socket, error)}
     end
-  end
-
-  def handle_event("push_submit_redirect", _, socket) do
-    {:noreply, push_event(socket, "b:submit", %{})}
-  end
-
-  def handle_event("push_submit", _, socket) do
-    {:noreply,
-     socket
-     |> assign(:save_redirect_target, :self)
-     |> push_event("b:submit", %{})}
-  end
-
-  def handle_event("push_submit_new", _, socket) do
-    {:noreply,
-     socket
-     |> assign(:save_redirect_target, :new)
-     |> push_event("b:submit", %{})}
   end
 
   def handle_event("toggle_revisions_drawer_status", _, socket) do
@@ -8446,7 +8461,7 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
     |> join_text()
-    |> reload_all_blocks(:changed)
+    |> reload_all_blocks(:created)
     |> refresh_translation(stale?)
     |> push_patch(to: update_url)
   end
@@ -8518,7 +8533,7 @@ defmodule BrandoAdmin.Components.Form do
       type: :notification
     })
 
-    assign(socket, :minor_save?, false)
+    assign(socket, :save_mode, nil)
   end
 
   defp refused_save_text(:forbidden), do: gettext("You do not have permission for this action.")
@@ -8567,7 +8582,7 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply,
      socket
      |> assign(:processing, false)
-     |> assign(:minor_save?, false)
+     |> assign(:save_mode, nil)
      |> assign(:all_blocks_received?, false)
      |> clear_blocks_root_changesets()
      |> reset_transformer_changesets()
@@ -8598,7 +8613,7 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply,
          socket
          |> assign(:processing, false)
-         |> assign(:minor_save?, false)
+         |> assign(:save_mode, nil)
          |> reset_transformer_changesets()
          |> put_rejected_form(changeset, save)
          |> push_errors(changeset, form_blueprint, schema)}
@@ -9081,11 +9096,9 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # A save asks every block field for its blocks, then writes once they all
-  # answered (`event_tag_received/2`). A second save while the first is
-  # collecting (a button press and ⌘S) is the same save. A collection that
-  # never finishes stops counting after a while, so a save can be tried
-  # again.
+  # Repeated saves are one request while collecting rows and while
+  # waiting for the browser to answer `b:submit`. Each round can time out,
+  # so a lost reply leaves the editor free to try again.
   @save_collect_ms 10_000
 
   defp collecting_save?(socket) do
@@ -9098,7 +9111,7 @@ defmodule BrandoAdmin.Components.Form do
   defp collect_ms(nil), do: nil
   defp collect_ms(since), do: System.monotonic_time(:millisecond) - since
 
-  defp collect_review_guard(%{assigns: %{save_token: :review}} = socket), do: assign(socket, :save_token, nil)
+  defp collect_review_guard(%{assigns: %{save_token: :submit}} = socket), do: assign(socket, :save_token, nil)
   defp collect_review_guard(socket), do: assign(socket, :review_guard, nil)
 
   defp save_tag(%{assigns: %{review_guard: {%{id: id}, _}}}), do: {:save, id}
@@ -9106,13 +9119,13 @@ defmodule BrandoAdmin.Components.Form do
 
   defp cancel_review(socket) do
     socket = assign(socket, impact_review: nil, impact_collection: nil)
-    if socket.assigns[:review_guard], do: discard_review_submit(socket), else: socket
+    if socket.assigns[:review_guard], do: discard_submit(socket), else: socket
   end
 
-  defp discard_review_submit(socket), do: discard_review_submit(socket, socket.assigns.processing)
+  defp discard_submit(socket), do: discard_submit(socket, socket.assigns.processing)
 
-  defp discard_review_submit(socket, collected?) do
-    socket = assign(socket, save_token: nil, review_guard: nil)
+  defp discard_submit(socket, collected?) do
+    socket = assign(socket, save_token: nil, review_guard: nil, save_mode: nil)
 
     if collected? do
       if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
@@ -9215,8 +9228,8 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :block_map, [])
   end
 
-  # `scope: :changed` after a save lets each block field skip roots it can
-  # prove already hold the saved rows; every other reload re-seeds them all.
+  # After a save each field skips roots that already hold the saved rows.
+  # A newly created entry joined its session on those same rows.
   defp reload_all_blocks(socket, scope) do
     block_map = socket.assigns.block_map
     id = socket.assigns.id
@@ -9656,7 +9669,7 @@ defmodule BrandoAdmin.Components.Form do
   defp mutation_opts(socket) do
     opts =
       [
-        minor: Map.get(socket.assigns, :minor_save?, false),
+        minor: socket.assigns[:save_mode] == :minor,
         editor_review: Translation.locked?(socket.assigns[:translation])
       ]
       |> Enum.filter(&elem(&1, 1))
@@ -9665,7 +9678,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp after_translation_save(socket, schema, entry) do
-    socket = assign(socket, :minor_save?, false)
+    socket = assign(socket, :save_mode, nil)
 
     case Brando.Translations.target_saved(schema, entry.id, Translation.review(socket.assigns)) do
       {:ok, %{stale: stale?}} -> {socket, stale?}
@@ -9716,7 +9729,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp source_controlled_error(socket, paths) do
-    socket = assign(socket, :minor_save?, false)
+    socket = assign(socket, :save_mode, nil)
     require Logger
     Logger.warning("Refused a translation save that changed source-controlled content: #{inspect(paths)}")
     send(self(), {:progress_popup, "Saving entry failed..."})

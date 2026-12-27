@@ -1,6 +1,7 @@
 import tippy from 'tippy.js'
 import draftRecovery from './draftRecovery'
 import saveForm from './saveForm'
+import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
@@ -18,6 +19,17 @@ export default (app) => ({
   mounted() {
     this.skipKeydown = this.el.hasAttribute('data-skip-keydown')
     this.$form = this.el.querySelector('form.main-form')
+    this.saveRequested = ({ detail }) => saveForm(this, this.$form, detail)
+    this.el.addEventListener('brando:save-entry', this.saveRequested)
+    // The continuation can overtake a debounced validation or a bind.
+    // Count local input even in a widget that stops the event bubbling.
+    // Bound documents report their own local changes, including undo.
+    this.$form.brandoInputRevision = 0
+    this.trackInput = ({ target }) => {
+      if (target.brandoText?.binding) return
+      if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
+    }
+    this.el.addEventListener('input', this.trackInput, true)
     this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
@@ -220,21 +232,26 @@ export default (app) => ({
       })
   },
 
+  markInput() {
+    this.$form.brandoInputRevision++
+  },
+
+  saveRefused() {
+    app.toast.notification('error', this.el.dataset.textUnavailable)
+  },
+
   textSession(epoch = this.el.dataset.textSession) {
-    if ((epoch ?? null) === (this.textEpoch ?? null)) return
+    if (this.el.brandoSession && epoch === this.textEpoch) return
+    const changed = this.textEpoch || epoch
     this.textEpoch = epoch
-    this.sharedText?.destroy()
-    this.sharedText = null
-    this.el.brandoSession = epoch && import('../../Presence/sharedText').then(({ sharedText }) => {
-      if (this.textEpoch === epoch && this.el.isConnected && !this.sharedText) this.sharedText = sharedText(this)
-      return this.sharedText
-    })
-    this.el.dispatchEvent(new Event('brando:text-session'))
+    this.el.brandoSession?.destroy()
+    this.el.brandoSession = epoch === null ? null : textSession(this)
+    if (changed) this.el.dispatchEvent(new Event('brando:text-session'))
   },
 
   updated() {
-    this.textSession()
-    this.sharedText?.updated()
+    if (this.el.brandoSession) this.textSession()
+    this.el.brandoSession?.updated()
     this.tabs.updated()
     this.draftRecovery?.updated()
     this.updateToolbarOffset()
@@ -245,6 +262,8 @@ export default (app) => ({
 
   destroyed() {
     this.textSession(null)
+    this.el.removeEventListener('brando:save-entry', this.saveRequested)
+    this.el.removeEventListener('input', this.trackInput, true)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()

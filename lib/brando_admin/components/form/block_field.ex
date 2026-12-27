@@ -957,6 +957,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # A failed create leaves the edits in the ordinary store. The retry
+  # collects that store afresh.
+  defp maybe_join_session(%{assigns: %{creating?: false, entry: %{id: nil}}} = socket, _mounted?),
+    do: assign(socket, :pending_create, nil)
+
   defp maybe_join_session(socket, _mounted?), do: socket
 
   defp join_session(socket, opts) do
@@ -964,11 +969,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     ref = EditSession.ref_for(entry)
     subscribe_session(ref)
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
-    # What this editor shows. On a fresh open that is the rows; a replica
-    # coming back to a replaced session holds unsaved work, which the
-    # session carries onto its state (a fresh joiner may have seeded it from
-    # the database first).
-    held = Keyword.get(opts, :held, base)
+    held = held_on_join(socket.assigns[:pending_create], base, opts)
     join_opts = [user_id: user.id, read_only: read_only?(socket), changed: Keyword.get(opts, :changed, [])]
     # the rows `held` was built on, for the copies of removed blocks
     loaded = socket.assigns.entry_blocks
@@ -1020,6 +1021,40 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # A first save gave the blocks their row ids. Apply only the ops since
+  # collection to those rows. A fresh open holds the rows themselves, and
+  # a replica rejoining after a crash holds its own unsaved work.
+  defp held_on_join(%Replica{pending: []}, base, _opts), do: base
+
+  defp held_on_join(%Replica{} = pending, base, _opts) do
+    saved = Ops.adopt_keys(base, pending.confirmed)
+    {held, _bin} = Enum.reduce(pending.pending, {saved, %{}}, &replay_create_op/2)
+    held
+  end
+
+  defp held_on_join(nil, base, opts), do: Keyword.get(opts, :held, base)
+
+  # Take the bin snapshot at the same point in the replay. The original
+  # one predates the save, including the ids and sync uids of table rows.
+  # A delete before collection has no saved rows and keeps its own snapshot.
+  defp replay_create_op({_seq, op}, {state, bin} = current) do
+    {op, bin} = replay_bin(op, state, bin)
+
+    case Ops.apply_op(state, op) do
+      {:ok, next} -> {next, bin}
+      {:error, _reason} -> current
+    end
+  end
+
+  defp replay_bin({:delete, uid} = op, state, bin), do: {op, Map.put(bin, uid, Ops.bin_snapshot(state, uid))}
+
+  defp replay_bin({:restore, %{uids: [uid | _]} = original}, _state, bin) do
+    {snapshot, bin} = Map.pop(bin, uid, original)
+    {{:restore, snapshot}, bin}
+  end
+
+  defp replay_bin(op, _state, bin), do: {op, bin}
+
   defp adopt_session(socket, ref, info, opts) do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
@@ -1032,7 +1067,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # Sequence numbers start again in a new session: an undo or redo sent to
     # the old one names none of its ops
     socket
-    |> assign(edit_session: replica, reverts: %{})
+    |> assign(edit_session: replica, reverts: %{}, pending_create: nil)
     |> show_state(Replica.displayed(replica), :all,
       mounted?: Keyword.get(opts, :mounted?, true),
       also: Keyword.get(opts, :also, [])
@@ -1096,6 +1131,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       EditSession.submit(session, socket.assigns.block_field, op, seq)
       assign(socket, :edit_session, replica)
     end
+  end
+
+  defp submit_to_session(%{assigns: %{pending_create: %Replica{} = pending}} = socket, op) do
+    {pending, _seq} = Replica.local(pending, op)
+    assign(socket, :pending_create, pending)
   end
 
   defp submit_to_session(socket, _op), do: socket
@@ -1600,6 +1640,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       _ -> {socket.assigns.block_ops, assign(socket, :save_rev, nil)}
     end
   end
+
+  # No edit session can log the ops between collection and the first
+  # write. Keep them pending here and replay them on the saved rows (with
+  # their new ids) when the field joins for the first time.
+  defp session_ops_for(%{assigns: %{entry: %{id: nil}, block_ops: ops}} = socket, :save),
+    do: {ops, assign(socket, :pending_create, %Replica{confirmed: ops})}
 
   defp session_ops_for(socket, _tag), do: {session_ops(socket), socket}
 
@@ -2850,13 +2896,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # After a save (`:changed`) the session moves onto the saved rows. Other
-  # reloads show what the session already holds.
+  # An update moves the session onto the saved rows. A create joined on
+  # those rows with the ops since collection already replayed in order.
+  # Carrying that state again could delete a parent before moving its child.
   defp reload_state(socket, base, :changed), do: rebase_session(socket, base)
 
   defp reload_state(%{assigns: %{edit_session: %Replica{}}} = socket, _base, _scope),
     do: {:ok, socket, socket.assigns.block_ops}
 
+  defp reload_state(socket, base, :created), do: rebase_session(socket, base)
   defp reload_state(_socket, _base, _scope), do: :detached
 
   # Ops of other editors that are not saved yet sit on top of the rows: the
@@ -2869,7 +2917,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end)
 
     for {uid, form} <- forms, scope == :all or subtree_dirty?(state, uid) or not holds_persisted?(socket, form) do
-      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form, saved?: scope == :changed)
+      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form, saved?: scope in [:created, :changed])
     end
 
     socket
@@ -2885,7 +2933,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         id: "block-#{get_form_block_uid(form)}",
         event: "replace_form",
         form: form,
-        saved?: scope == :changed
+        saved?: scope in [:created, :changed]
       )
     end
 

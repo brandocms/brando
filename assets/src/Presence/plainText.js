@@ -1,5 +1,3 @@
-import * as Y from 'yjs'
-
 // DOM and Y.Text both count UTF-16 code units. Never split a surrogate
 // pair at either end of a replacement (two emoji can share a high half).
 export function splice(before, after, range) {
@@ -31,7 +29,7 @@ export function splice(before, after, range) {
 // an IME composition can precede the reply carrying the Y.Text.
 export function plainText(input) {
   let initial = input.value
-  let doc, text, undo, deletion
+  let doc, text, undo, deletion, Y
   let composing = false
   const waiting = []
   let range
@@ -117,7 +115,8 @@ export function plainText(input) {
   input.addEventListener('compositionend', end)
   input.addEventListener('keydown', key)
   return {
-    bind(snapshot, name, lastDeletion) {
+    bind(snapshot, name, lastDeletion, yjs) {
+      Y = yjs
       doc = snapshot
       text = doc.getText(name)
       undo = new Y.UndoManager(text, { trackedOrigins: new Set([input]) })

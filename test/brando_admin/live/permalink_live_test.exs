@@ -46,9 +46,10 @@ defmodule BrandoAdmin.PermalinkLiveTest do
   end
 
   defp save_and_continue(view, uri) do
-    view |> element("#save-dropdown button", "Save and continue editing") |> render_click()
-    assert_push_event(view, "b:submit", %{})
-    save(view, uri)
+    rename = &put_in(&1, ["page", "uri"], uri)
+    push_save(view, "page_form", %{"stay" => true}, rename)
+    assert_push_event(view, "b:submit", %{token: token})
+    push_save(view, "page_form", %{"token" => token}, rename)
   end
 
   defp prompt(view) do

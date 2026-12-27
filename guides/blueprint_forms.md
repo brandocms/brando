@@ -133,7 +133,12 @@ field leaves that field open to changes from other writers.
 If the editor cannot collect the shared text in time, the form stays
 open and nothing is saved. Try saving again.
 
-Edits that arrive during the write stay pending for the next save.
+If you press Save again while Brando collects the entry or waits for
+your browser to send the form, only the first save runs. If you type
+during that time, Brando keeps the editor open even if you chose
+**Save and close** or **Save and create new**. Save again to include
+any block edits you made after Brando collected the blocks.
+
 If two saves finish out of order and the database holds the older text,
 you can keep typing and save the newer text from either tab. If the
 server adjusts a value, such as a URI that was already taken, both
@@ -196,10 +201,19 @@ the same note ID.
 
 You can type while a plain input connects unless another form uses rich
 text for the same field. In that case the plain input waits for the
-session to confirm it can accept plain text. Brando uses the browser’s
-selection and the other editor’s latest deletion to distinguish edits
-to repeated characters. Several separate edits before the input connects
-can still be ambiguous. Check the merged text before saving in that case.
+session to confirm it can accept plain text. If you save while a field
+you edited is still connecting, Brando sends your latest edit before
+collecting the entry. If the field fails to connect, Brando cancels
+that save and asks you to try again. Saving again retries a failed
+download of the shared editor. Check the merged text before you save.
+A rich text editor that was still loading when the connection dropped
+opens after you reconnect. You can reset a caption to its default while
+the editor loads. Saving waits for the reset to reach the shared text.
+
+Brando uses the browser’s selection and the other editor’s latest
+deletion to distinguish edits to repeated characters. Several separate
+edits before the input connects can still be ambiguous. Check the merged
+text before saving in that case.
 
 This feature is off by default. To try it, rebuild the application's
 backend assets with the matching Brando release, set the following option
