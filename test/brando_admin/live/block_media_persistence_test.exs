@@ -161,6 +161,30 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       {:ok, vars_module: module}
     end
 
+    test "an image picked just before the first save is collected and written", c do
+      {view, uri} = open_create(c)
+      uid = insert(view, c.vars_module)
+      image = image!(c)
+      media = cid_of(view, var_field("image"))
+      form = cid_of(view, "#page_form-el")
+      status = &put_in(&1, ["page", "status"], "draft")
+      params = view |> render() |> form_params("#page_form_form") |> status.() |> Plug.Conn.Query.encode()
+
+      queue_events(view, fn push ->
+        push.(media, "click", "select_image", %{"id" => to_string(image.id)})
+        push.(form, "hook", "save_form", %{"form" => params})
+      end)
+
+      assert_push_event(view, "b:submit", %{token: token})
+      [row] = Brando.TransformerForms.form_assigns(view, "page_form").block_changesets.blocks
+      push_save(view, "page_form", %{"token" => token}, status)
+      assert_redirect(view)
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      assert Enum.find(saved_block(page, uid).vars, &(&1.key == "image")).image_id == image.id
+      collected = Ecto.Changeset.apply_changes(row).block
+      assert Enum.find(collected.vars, &(&1.key == "image")).image_id == image.id
+    end
+
     test "a save queued with a reset collects the cleared image var", c do
       view = open_empty(c)
       uid = insert(view, c.vars_module)

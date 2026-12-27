@@ -62,11 +62,25 @@ function setup(t) {
         answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
       }
     }
-    const pick = () => {
-      const target = { closest: () => true, isConnected: true }
-      const { promise, resolve } = Promise.withResolvers()
-      handlers['phx:push']({ target, detail: { event: 'select_option', loadingComplete: promise } })
-      return { target, resolve }
+    const pick = (field = { isConnected: true }) => {
+      const target = { closest: () => ({ querySelector: () => field }), isConnected: true }
+      const loading = Promise.withResolvers()
+      const locked = Promise.withResolvers()
+      const detail = {
+        event: 'select_option', loadingComplete: loading.promise,
+        lock(el) {
+          assert.equal(el, field)
+          return locked.promise
+        },
+      }
+      handlers['phx:push']({ target, detail })
+      return {
+        target, field,
+        resolve() {
+          if (target.isConnected) loading.resolve()
+          if (field.isConnected) locked.resolve()
+        },
+      }
     }
     return { root, form, sent, notices, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
@@ -375,11 +389,28 @@ test('a transformer waits for both multi-select replies before resuming a save a
   assert.deepEqual(sent, [{ form: 'title=Original' }, 'preview'])
 })
 
+test('a disappearing option button still waits for its field’s latest reply, even with no change', async t => {
+  const { pick, save, sent, session } = setup(t)({ epoch: '' })
+  const first = pick(), second = pick(first.field)
+  save({ stay: true })
+  first.resolve()
+  second.target.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  second.resolve()
+  await Promise.resolve()
+  assert.deepEqual(sent, [{ form: 'title=Original', stay: true }])
+  save()
+  assert.equal(sent.length, 2)
+})
+
 test('a removed transformer control cannot keep later saves waiting on a lost reply', async t => {
   const { pick, save, sent, session } = setup(t)({ epoch: '' })
-  const { target } = pick()
+  const { target, field } = pick()
   save({ mode: 'new' })
   target.isConnected = false
+  field.isConnected = false
   session.updated()
   await Promise.resolve()
   save()

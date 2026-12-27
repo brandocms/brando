@@ -6,7 +6,7 @@ defmodule E2eProjectAdmin.Projects.ClientTransformerFormLive do
     <.live_component
       module={BrandoAdmin.Components.Form}
       id="client_form"
-      name={:transformer}
+      name={@live_action}
       entry_id={@entry_id}
       current_user={@current_user}
       presences={@presences}

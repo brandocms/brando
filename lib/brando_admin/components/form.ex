@@ -9647,12 +9647,9 @@ defmodule BrandoAdmin.Components.Form do
 
     fetch_transformer_data(socket, {:impact, ref})
 
-    if blocks != [] || (pending.count == 0 && socket.assigns[:text_session]) do
-      collect_entry(socket, blocks, {:impact, ref})
-      assign(socket, pending.assign_key, pending)
-    else
-      finish_impact(socket, pending)
-    end
+    # With no rows to collect, the reply still follows a queued gallery edit.
+    if blocks != [] or transformers == [], do: collect_entry(socket, blocks, {:impact, ref})
+    assign(socket, pending.assign_key, pending)
   end
 
   defp impact_part(socket, ref, key, rows) do

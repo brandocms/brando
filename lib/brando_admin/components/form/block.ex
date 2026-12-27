@@ -1379,54 +1379,26 @@ defmodule BrandoAdmin.Components.Form.Block do
   # save was silently lost. It only "worked" when a later edit in the same
   # block re-submitted the hidden input as a real change.
   defp update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, data_key, data_value) do
-    load_path = get_vars_path(belongs_to)
+    # A newly inserted block can hold its vars only in changes. Commit the
+    # pick there before collection, even if the hidden input has yet to publish.
+    block = get_block_changeset(changeset, belongs_to)
 
-    # is the block loaded?
-    vars = Brando.Utils.try_path(changeset, load_path)
-    loaded? = not is_nil(vars) and Ecto.assoc_loaded?(vars)
-
-    if loaded? do
-      updated_changeset = put_var_change(changeset, belongs_to, var_key, data_key, data_value)
-
-      updated_form =
-        build_form_from_changeset(
-          updated_changeset,
-          uid,
-          belongs_to
-        )
-
-      assign_block_form(socket, updated_form)
+    if block && is_list(Changeset.get_change(block, :vars, block.data.vars)) do
+      updated = put_var_change_on_block(block, var_key, data_key, data_value)
+      changeset = update_block_changeset(changeset, updated, belongs_to)
+      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to))
     else
       socket
     end
   end
 
-  defp get_vars_path(:root), do: [:data, :block, :vars]
-  defp get_vars_path(_), do: [:data, :vars]
-
-  defp put_var_change(changeset, :root, var_key, data_key, data_value) do
-    block_cs =
-      Changeset.get_change(changeset, :block) ||
-        Changeset.change(Changeset.get_field(changeset, :block))
-
-    Changeset.put_assoc(changeset, :block, put_var_change_on_block(block_cs, var_key, data_key, data_value))
-  end
-
-  defp put_var_change(changeset, _belongs_to, var_key, data_key, data_value) do
-    put_var_change_on_block(changeset, var_key, data_key, data_value)
-  end
-
   defp put_var_change_on_block(block_cs, var_key, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
-    var_changesets =
-      case Changeset.get_change(block_cs, :vars) do
-        nil -> block_cs |> Changeset.get_field(:vars) |> Kernel.||([]) |> Enum.map(&Changeset.change/1)
-        changesets -> changesets
-      end
-
     updated_var_changesets =
-      Enum.map(var_changesets, fn var_cs ->
+      block_cs
+      |> Changeset.get_assoc(:vars)
+      |> Enum.map(fn var_cs ->
         if Changeset.get_field(var_cs, :key) == var_key do
           put_var_value(var_cs, data_key, data_value)
         else

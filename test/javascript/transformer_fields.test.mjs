@@ -61,25 +61,29 @@ test('ordinary transformer text follows its input delay, including an explicit b
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
 })
 
-test('a code textarea publishes only its own pending edit on blur, once before unmount', t => {
-  const { calls, row, tick } = setup(t)
-  const code = input('notes', 'Latest', {
-    tagName: 'TEXTAREA', type: 'textarea', getAttribute: name => name === 'phx-debounce' ? 'blur' : null,
+for (const delay of ['blur', '300', '1000']) {
+  test(`a code textarea with debounce ${delay} publishes only its own pending edit on blur, once before unmount`, t => {
+    const { calls, row, tick } = setup(t)
+    const code = input('notes', 'Latest', {
+      tagName: 'TEXTAREA', type: 'textarea', getAttribute: name => name === 'phx-debounce' ? delay : null,
+    })
+    const title = input('title', 'Unrelated')
+    const hook = row('first', [title, code])
+    change(hook, title)
+    change(hook, code)
+    tick(100)
+    assert.deepEqual(calls, [])
+    code.value = 'Older reply'
+    const blur = Object.assign(new Event('blur'), { brandoFlush: true })
+    Object.defineProperty(blur, 'target', { value: code })
+    hook.el.dispatchEvent(blur)
+    hook.el.dispatchEvent(blur)
+    hook.destroyed()
+    document.dispatchEvent(new Event('brando:flush'))
+    tick(1000)
+    assert.deepEqual(calls.map(params), [[[code.name, 'Latest']]])
   })
-  const title = input('title', 'Unrelated')
-  const hook = row('first', [title, code])
-  change(hook, title)
-  change(hook, code)
-  code.value = 'Older reply'
-  const blur = new Event('blur')
-  Object.defineProperty(blur, 'target', { value: code })
-  hook.el.dispatchEvent(blur)
-  hook.el.dispatchEvent(blur)
-  hook.destroyed()
-  document.dispatchEvent(new Event('brando:flush'))
-  tick(300)
-  assert.deepEqual(calls.map(params), [[[code.name, 'Latest']]])
-})
+}
 
 test('translation edits send the whole field once on save, scoped to their own row', t => {
   const { calls, row, tick } = setup(t)

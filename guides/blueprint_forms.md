@@ -1406,7 +1406,9 @@ Expanding an entry offers a picker for each of its asset fields, so media can
 be swapped or removed without uploading again.
 
 Entry inputs also support translated text and textareas, and array values
-such as `:string_list` and array-backed `:multi_select`.
+such as `:string_list` and array-backed `:multi_select`. Saving waits for the
+last choice in a multi-select. You can close a card as soon as you finish
+typing in a `:code` field, even with a long validation delay.
 
 ### Custom subform components
 

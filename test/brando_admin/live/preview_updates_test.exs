@@ -10,7 +10,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     {:ok, page: page}
   end
 
-  describe "a gallery reordered just before preview on a form without block fields" do
+  describe "a gallery reordered just before collecting a form without block fields" do
     setup %{current_user: user, conn: conn} do
       put_test_env(:collaborative_text, false)
       gallery = Repo.insert!(%Brando.Galleries.Gallery{config_target: "default"})
@@ -27,7 +27,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
       article |> Ecto.Changeset.change(photos_id: gallery.id) |> Repo.update!()
       {view, _} = live_form(conn, "/admin/articles/update/#{article.id}/media", "article_form")
-      %{view: view, images: images}
+      %{view: view, images: images, article: article}
     end
 
     test "the first preview shows the new order", c do
@@ -55,15 +55,29 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       assert image_ids(html) == Enum.reverse(c.images)
     end
 
+    test "a revision and a review requested together both have the new order", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      reorder_then(c.view, ["store_revision", "review_entry"])
+
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Revision saved"}}
+      assert {:ok, {_, {_, revision}}} = Brando.Revisions.get_last_revision(Brando.SyncTest.Article, c.article.id)
+      await_selector(c.view, "#article_form-impact")
+      review = Brando.TransformerForms.form_assigns(c.view, "article_form").impact_review
+
+      for entry <- [revision, review.entry] do
+        assert Enum.map(entry.photos.gallery_objects, &to_string(&1.image_id)) == Enum.reverse(c.images)
+      end
+    end
+
     defp image_ids(html), do: html |> Floki.parse_document!() |> Floki.attribute("figure span", "data-image-id")
 
-    defp reorder_then(view, action) do
+    defp reorder_then(view, actions) do
       gallery = cid_of(view, "#article_photos-sortable-gallery-objects")
       form = cid_of(view, "#article_form-el")
 
       queue_events(view, fn push ->
         push.(gallery, "hook", "reposition", %{"order" => ["1", "0"]})
-        push.(form, "hook", action, %{})
+        for action <- List.wrap(actions), do: push.(form, "hook", action, %{})
       end)
     end
   end

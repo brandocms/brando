@@ -74,9 +74,9 @@ export default () => ({
 
     // CodeMirror sends input on a hidden textarea, then a non-bubbling
     // blur without a change. Publish the captured value before the row closes.
-    this.onBlur = ({ target }) => {
+    this.onBlur = ({ target, brandoFlush }) => {
       const field = target.name?.match(FIELD)?.[1]
-      if (field && target.getAttribute('phx-debounce') === 'blur') this.pending[field]?.()
+      if (field && (brandoFlush || target.getAttribute('phx-debounce') === 'blur')) this.pending[field]?.()
     }
 
     this.onArraySelection = (e) => {

@@ -172,25 +172,29 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     else if (input.isConnected) bind(input)
   }
 
-  // A transformer sends the selected values in update_field only when the
-  // multi-select's reply dispatches b:validate. LiveView resolves loadingComplete
-  // in the same patch, so its promise callbacks run after that push.
+  // A previous reply can remove the button that sent the next selection.
+  // Lock the field's stable rows until its latest reply instead. The reply
+  // dispatches b:validate (and so update_field) before the promise runs.
   on('phx:push', ({ target, detail }) => {
     if (!['select_option', 'reset', 'clear_invalid_options', 'add_preset'].includes(detail.event)) return
-    if (!target.closest('[phx-hook="Brando.TransformerFields"] [data-component=":multi_select"]')) return
-    selections.set(detail.loadingComplete, target)
+    const picker = target.closest('[phx-hook="Brando.TransformerFields"] [data-component=":multi_select"]')
+    const rows = picker?.querySelector('[id$="-selected-rows"]')
+    if (!rows) return
+    const reply = detail.lock(rows)
+    selections.set(rows, reply)
     hook.markInput()
-    detail.loadingComplete.then(() => {
-      selections.delete(detail.loadingComplete)
-      resume()
+    reply.then(() => {
+      if (selections.get(rows) !== reply) return
+      selections.delete(rows)
+      if (root.contains(rows)) resume()
+      else cancel()
     })
   })
 
-  // LiveView can only release loading on a control still in the document.
   function checkSelections() {
-    for (const [reply, target] of selections) {
-      if (root.contains(target)) continue
-      selections.delete(reply)
+    for (const rows of selections.keys()) {
+      if (root.contains(rows)) continue
+      selections.delete(rows)
       cancel()
     }
   }
@@ -276,8 +280,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     cancelDeferred(key) { deferred.delete(key) },
     updated() {
       checkComposition()
-      // The reply itself may remove its button. Let loadingComplete run first.
-      if (selections.size) queueMicrotask(checkSelections)
+      checkSelections()
       for (const field of bindings.values()) field.reconcile()
     },
     destroy() {

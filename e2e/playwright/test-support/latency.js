@@ -44,6 +44,8 @@ export async function serverLatency(page) {
 // Holds the server's frames from `hold()` until `release()`, in order, and
 // resolves `sent(predicate)` / `received(predicate)` with the next matching
 // frame going to / coming from the server, including a held reply.
+// releaseThrough(predicate) delivers through the first matching held frame
+// while leaving later replies on hold.
 export const replies = async page => {
   const sockets = []
   const outgoing = [], incoming = []
@@ -67,6 +69,12 @@ export const replies = async page => {
   })
   return {
     hold: () => { holding = true },
+    releaseThrough: predicate => {
+      for (const entry of sockets) {
+        const last = entry.held.findIndex(message => predicate(String(message)))
+        if (last >= 0) entry.held.splice(0, last + 1).forEach(message => entry.socket.send(message))
+      }
+    },
     release: () => {
       holding = false
       for (const entry of sockets) entry.held.splice(0).forEach(message => entry.socket.send(message))

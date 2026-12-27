@@ -187,6 +187,22 @@ defmodule E2eProject.Projects.Client do
       end
     end
 
+    form :transformer_grid do
+      tab gettext("Content") do
+        fieldset do
+          inputs_for :inline_rows do
+            cardinality :many
+            style {:transformer, :cover}
+            layout :grid
+            listing &__MODULE__.row_title/1
+
+            input :notes, :code
+            input :key, :code, debounce: 1000
+          end
+        end
+      end
+    end
+
     form do
       default_params %{"status" => "draft"}
 
@@ -243,6 +259,12 @@ defmodule E2eProject.Projects.Client do
         end
       end
     end
+  end
+
+  def row_title(assigns) do
+    ~H"""
+    <span>{@entry.title}</span>
+    """
   end
 
   def kind_options(_, _) do

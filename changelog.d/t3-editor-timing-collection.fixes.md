@@ -2,10 +2,10 @@
 
 - A preview or revision taken during a save leaves the rows collected for that save intact.
 
-- Saves, previews, reviews and revisions include block image removals made just beforehand.
+- Saves, previews, reviews and revisions include media picked for a new block and images removed just beforehand.
 
-- Opening or sharing a preview just after reordering gallery images shows the new order.
+- Previews, reviews and revisions show the new order immediately after you reorder gallery images.
 
-- Saving immediately after a multi-select choice in a transformer row keeps that choice.
+- Saving immediately after several multi-select changes in a transformer row keeps the final selection.
 
-- Closing a transformer row keeps edits to a code field with `debounce: "blur"`.
+- Closing a transformer row immediately after typing in a code field keeps the edit.

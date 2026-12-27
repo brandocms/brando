@@ -1,4 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
+import { seededMedia } from '../../test-support/seededMedia'
 import { syncLV } from '../../utils'
 
 async function createVarPage(page, title) {
@@ -42,4 +44,34 @@ test('half-width media variables keep their Add button clear of their details', 
     expect(field.overlaps, field.type).toBe(false)
     expect(field.inside, field.type).toBe(true)
   }
+})
+
+test('the first save includes an image picked before its reply reaches the new page', async ({ page }) => {
+  const socket = await replies(page)
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  const { id } = await seededMedia(page, 'image', 'default', ['image.jpg'])
+  await page.goto('/admin/pages/create')
+  await syncLV(page)
+  await page.locator('#page_title').fill('Picked image')
+  await page.locator('#page_uri').fill('picked-image')
+  await page.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
+  await page.getByRole('button', { name: '07 VAR UPLOAD TEST' }).click()
+  await page.getByRole('button', { name: 'Bilde- og filvariabler' }).click()
+  const image = page.locator('.block-vars .media-field--line[data-var-key="my_image"]')
+  await image.getByRole('button', { name: 'Legg til', exact: true }).click()
+  await image.getByRole('button', { name: 'Velg bilde', exact: true }).click()
+  const pick = page.locator(`#image-picker .image-picker__image[phx-value-id="${id}"]`)
+  await expect(pick).toBeVisible()
+  await syncLV(page)
+
+  socket.hold()
+  const selected = socket.sent(frame => frame.includes('"select_image"'))
+  await pick.click()
+  await selected
+  await page.keyboard.press('ControlOrMeta+s')
+  socket.release()
+  await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+  await page.reload()
+  await syncLV(page)
+  await expect(image).toHaveAttribute('data-asset-id', String(id))
 })
