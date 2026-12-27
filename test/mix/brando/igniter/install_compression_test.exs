@@ -150,6 +150,33 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
     application("server: true", startup) |> assert_install_skips_compression()
   end
 
+  test "a listener configured via OTP in start/2 leaves all limits alone" do
+    startup = """
+    config = Application.fetch_env!(:studio, StudioWeb.Endpoint)
+    :application.set_env(:studio, StudioWeb.Endpoint, Keyword.put(config, :https, #{@https}))
+    """
+
+    application("server: true", startup) |> assert_install_skips_compression()
+  end
+
+  test "a startup write in a capture leaves all limits alone" do
+    startup = """
+    Application.fetch_env!(:studio, StudioWeb.Endpoint)
+    |> Keyword.put(:https, #{@https})
+    |> then(&Application.put_env(:studio, StudioWeb.Endpoint, &1))
+    """
+
+    application("server: true", startup) |> assert_install_skips_compression()
+  end
+
+  test "rebinding children in a pattern leaves all limits alone" do
+    startup = """
+    {children, _opts} = {List.replace_at(children, -1, {StudioWeb.Endpoint, https: #{@https}}), []}
+    """
+
+    application("server: true", startup) |> assert_install_skips_compression()
+  end
+
   test "a transformation of the supervised children leaves all limits alone" do
     application("server: true", "", "List.replace_at(children, -1, {StudioWeb.Endpoint, https: #{@https}})")
     |> assert_install_skips_compression()
@@ -207,7 +234,9 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
     for upgrade <- [
           "WebSockAdapter.upgrade(conn, StudioWeb.Handler, opts, [])",
           "Plug.Conn.upgrade_adapter(conn, :websocket, {StudioWeb.Handler, opts, []})",
-          "conn |> upgrade_adapter(:websocket, {StudioWeb.Handler, opts, []})"
+          "conn |> upgrade_adapter(:websocket, {StudioWeb.Handler, opts, []})",
+          "conn |> then(&(&1 |> WebSockAdapter.upgrade(StudioWeb.Handler, opts, [])))",
+          "then(&WebSockAdapter.upgrade/4, & &1.(conn, StudioWeb.Handler, opts, []))"
         ] do
       """
       plug :other_socket
@@ -216,6 +245,18 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
       |> with_socket()
       |> assert_untouched()
     end
+  end
+
+  test "a local plug that captures an upgrade keeps the listener's fragmented message limit" do
+    """
+    plug :other_socket
+    defp other_socket(conn, opts) do
+      upgrade = &WebSockAdapter.upgrade(&1, StudioWeb.Handler, opts, [])
+      upgrade.(conn)
+    end
+    """
+    |> with_socket()
+    |> assert_untouched()
   end
 
   defp with_socket(socket) do

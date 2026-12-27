@@ -39,6 +39,8 @@ if Code.ensure_loaded?(Igniter) do
            start = Zipper.subtree(start),
            true <- supervises_children?(start),
            true <- preserves_config?(start, project),
+           # A tuple or map pattern can rebind the variable without a direct assignment.
+           [_, _] <- Zipper.find_all(start, &match?({:children, _, nil}, &1)),
            [assignment] <- Zipper.find_all(start, &match?({:=, _, [{:children, _, _}, _]}, &1)),
            {:=, _, [_, children]} when is_list(children) <- plain(assignment.node) do
         Enum.any?(children, fn
@@ -70,10 +72,36 @@ if Code.ensure_loaded?(Igniter) do
     defp preserves_config?(start, project) do
       endpoint? = &may_configure_endpoint?(&1, project)
 
-      CodeFunction.move_to_function_call(start, {Application, :put_env}, [3, 4], endpoint?) == :error and
-        CodeFunction.move_to_function_call(start, {Application, :delete_env}, [2, 3], endpoint?) == :error and
-        CodeFunction.move_to_function_call(start, {Application, :put_all_env}, [1, 2]) == :error
+      writes = [
+        {Application, :put_env, [3, 4], endpoint?},
+        {Application, :delete_env, [2, 3], endpoint?},
+        {Application, :put_all_env, [1, 2], fn _ -> true end},
+        {:application, :set_env, [3, 4], endpoint?},
+        {:application, :unset_env, [2, 3], endpoint?},
+        {:application, :set_env, [1, 2], fn _ -> true end}
+      ]
+
+      not captures?(start, [:put_env, :delete_env, :put_all_env, :set_env, :unset_env]) and
+        Enum.all?(writes, fn {module, name, arities, relevant?} ->
+          CodeFunction.move_to_function_call(start, {module, name}, arities, relevant?) == :error
+        end)
     end
+
+    # Igniter omits calls directly under &. The arguments of a captured
+    # function can be supplied elsewhere, so we cannot rule out a change.
+    defp captures?(body, names) do
+      Zipper.find(body, fn
+        {:&, _, [call]} -> captured_name(call) in names
+        _ -> false
+      end) != nil
+    end
+
+    defp captured_name({:__block__, _, [call]}), do: captured_name(call)
+    defp captured_name({:|>, _, [_, call]}), do: captured_name(call)
+    defp captured_name({:/, _, [call, _]}), do: captured_name(call)
+    defp captured_name({{:., _, [_, name]}, _, _}), do: name
+    defp captured_name({name, _, _}), do: name
+    defp captured_name(_), do: nil
 
     defp may_configure_endpoint?(call, project) do
       {:ok, app} = CodeFunction.move_to_nth_argument(call, 0)
@@ -109,6 +137,7 @@ if Code.ensure_loaded?(Igniter) do
       endpoint = Zipper.subtree(body)
 
       with :error <- CodeFunction.move_to_def(body, :init, 2),
+           false <- captures?(endpoint, [:upgrade, :upgrade_adapter]),
            :error <- CodeFunction.move_to_function_call(endpoint, {WebSockAdapter, :upgrade}, 4),
            :error <- CodeFunction.move_to_function_call(endpoint, {Plug.Conn, :upgrade_adapter}, 3),
            :error <- CodeFunction.move_to_function_call(endpoint, :upgrade_adapter, 3),
