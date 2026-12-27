@@ -7,6 +7,9 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   import Phoenix.Component
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.AgentPresence
+  alias Brando.Authorization.Engine
+  alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
@@ -166,6 +169,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
        :handle_info,
        &handle_hooks_active_field_info/2
      )}
+  end
+
+  def on_mount({:hooks_agents, _schema}, _params, _session, socket) do
+    {:cont, attach_hook(socket, :b_form_agents, :handle_info, &handle_agents/2)}
   end
 
   def on_mount({:hooks_block_presence, _schema}, _params, _session, socket) do
@@ -1272,6 +1279,18 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     defp active_field_write_ms, do: 300
   end
 
+  defp handle_agents({source, :changed}, socket) when source in [AgentPresence, Pending] do
+    refresh_agents(socket.assigns.schema, source)
+    {:halt, socket}
+  end
+
+  defp handle_agents(_, socket), do: {:cont, socket}
+
+  defp refresh_agents(schema, source) do
+    singular = schema.__naming__().singular
+    send_update(BrandoAdmin.Components.Form.Agents, id: "#{singular}_form-agents", refresh: source)
+  end
+
   # Field presence: the block and the field in it another editor is in, with
   # their name for the label ("Ingrid · Caption").
   defp handle_hooks_block_presence_info({:block_focus, %{uid: uid, user_id: user_id} = focus}, socket) do
@@ -1537,6 +1556,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     schema = socket.assigns[:schema]
     # A save may change the entry's language
     socket = assign_language_entry(socket)
+
+    # Changing a field such as the owner can change read access without
+    # a grant change. The form keeps its edits if it can no longer reload.
+    if Engine.record_policy?(schema), do: refresh_agents(schema, :all)
 
     if schema && from != BrandoAdmin.Presence.tab() do
       send_update(BrandoAdmin.Components.Form,

@@ -52,4 +52,17 @@ defmodule Brando.Content.Proposals.Record do
 
   def statuses, do: @statuses
   def origins, do: @origins
+
+  @doc "Entries changed or created, from frozen operations even when a type has left the catalogue."
+  def entries(operations), do: operations |> Enum.flat_map(&changed_entries/1) |> Enum.uniq()
+
+  # A copy to another entry changes only that one; a translation's source is only read.
+  defp changed_entries(%{"op" => op, "ref" => ref}) when op in ~w(create_entry create_translation), do: [{:new, ref}]
+  defp changed_entries(%{"op" => "copy_block", "to" => to}) when is_map(to), do: stored_entry(to)
+  defp changed_entries(%{"target" => target}), do: stored_entry(target)
+  defp changed_entries(_op), do: []
+
+  defp stored_entry(%{"new" => ref}), do: [{:new, ref}]
+  defp stored_entry(%{"content_type" => type, "id" => id}), do: [{type, id}]
+  defp stored_entry(_target), do: []
 end

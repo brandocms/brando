@@ -296,3 +296,51 @@
   font-size: var(--brando-text-md);
   line-height: 20px;
 }
+
+/* Recent agent activity and proposals awaiting review beside the editors. */
+.form-tabs .page-presences .entry-agents {
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.frontend-edit-form-wrapper .entry-agents {
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.form-tabs .page-presences,
+.frontend-edit-form-wrapper {
+  .entry-agents:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .agent-avatar {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--brando-ai-line);
+    border-radius: 50%;
+    background: var(--brando-ai-tint);
+    color: var(--brando-ai);
+
+    [data-icon] { width: 16px; height: 16px; }
+  }
+
+  .agent-avatar:focus-visible,
+  .pending-proposal:focus-visible {
+    outline: 2px solid var(--brando-accent);
+    outline-offset: 2px;
+  }
+
+  a.pending-proposal {
+    color: var(--brando-suggestion-ink);
+    border-color: var(--brando-suggestion-line);
+    background: var(--brando-suggestion);
+
+    &:hover { border-color: var(--brando-ai); }
+  }
+}

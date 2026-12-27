@@ -77,3 +77,75 @@ test("a card's cover is sharp at the card's width", async ({ page }) => {
   expect(await cover.evaluate(img => img.clientHeight === img.parentElement.clientHeight)).toBe(true)
   expect(errors).toEqual([])
 })
+
+// The local metadata fixture and consent flow give the client a real
+// connection. Both editors have the page open before it makes its call.
+test('the entry shows a connected tool and only its owner can open the proposal', async ({ page, secondUserPage }) => {
+  const fixture = async (action, data = {}) => {
+    const response = await page.request.post(`/e2e/mcp/${action}`, { data })
+    expect(response.ok()).toBe(true)
+    return response.json()
+  }
+
+  const { email } = await fixture('user', { language: 'no' })
+  const { resource } = await fixture('enable')
+  const { access_token, page_id } = await fixture('connect', { email })
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  for (const editor of [page, secondUserPage]) {
+    await editor.goto(`/admin/pages/update/${page_id}`)
+    await syncLV(editor)
+  }
+  const row = editor => editor.locator('.page-presences')
+  await expect(row(page)).toHaveAttribute('data-presence-count', '2')
+  const target = { content_type: 'Brando.Pages.Page', id: page_id }
+  const response = await page.request.post(resource, {
+    headers: {
+      authorization: `Bearer ${access_token}`,
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': '2025-06-18',
+    },
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'brando_content_prepare_proposal',
+        arguments: {
+          summary: 'A private proposal',
+          operations: [{ op: 'set_fields', target, fields: { title: 'Changed title' } }],
+        },
+      },
+    },
+  })
+  expect(response.ok()).toBe(true)
+  const { result } = await response.json()
+  expect(result.structuredContent.applicable).toBe(true)
+
+  for (const editor of [page, secondUserPage]) {
+    await expect(row(editor).locator('.pending-proposal')).toBeVisible()
+    await expect(row(editor).getByRole('img', { name: /E2E Assistant .*MCP.*MCP Admin/ })).toBeVisible()
+    await expect(row(editor)).toHaveAttribute('data-presence-count', '2')
+    await expect(row(editor).locator('[data-follow-user]')).toHaveCount(1)
+    await expect(row(editor).getByRole('link')).toHaveCount(0)
+    await expect(row(editor)).not.toContainText('A private proposal')
+  }
+  await expect(secondUserPage.locator('[data-field-presence-user]')).toHaveCount(0)
+
+  // The presence shard can look up the two seeded editors outside the
+  // sandbox. Now join as the proposal owner created inside it.
+  expect((await page.request.post(`/e2e/login/${email}`)).ok()).toBe(true)
+  await page.goto(`/admin/pages/update/${page_id}`)
+  await syncLV(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+  await row(page).locator('.agent-avatar').focus()
+  await expect(page.getByRole('tooltip')).toContainText('E2E Assistant')
+  const popup = page.waitForEvent('popup')
+  await row(page).getByRole('link', { name: 'Forslag til vurdering' }).press('Enter')
+  const review = await popup
+  await expect(review).toHaveURL(result.structuredContent.review_url)
+  await expect(review.locator('.assistant-card')).toContainText('Changed title')
+  await review.close()
+  await expect(row(page).locator('.pending-proposal')).toBeVisible()
+})

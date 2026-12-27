@@ -6,6 +6,8 @@ defmodule Brando.Content.Proposals.Proposal do
       `{schema, id}`, and the schema of each new entry, keyed by `{:new, ref}`
     * `fingerprints` — the baseline fingerprint of each existing entry;
       a preview or apply against changed content is refused
+    * `translation_sources` — entries read while validating translations,
+      used for activity on preparation only and never stored
     * `module_versions` — the version of every module a block is built from
     * `problems` — blocking validation problems; an empty list means the
       proposal can be applied
@@ -36,6 +38,7 @@ defmodule Brando.Content.Proposals.Proposal do
     operations: [],
     targets: %{},
     fingerprints: %{},
+    translation_sources: [],
     module_versions: %{},
     problems: [],
     effects: %{}

@@ -288,6 +288,11 @@ defmodule BrandoAdmin.Presence do
         {:ok, state}
       end
 
+      def handle_metas("brando:agents:" <> _rest = topic, _diff, _presences, state) do
+        Phoenix.PubSub.local_broadcast(unquote(pubsub_server), topic, {Brando.AgentPresence, :changed})
+        {:ok, state}
+      end
+
       def handle_metas(_topic, _diff, _presences, state), do: {:ok, state}
 
       # URL tracking functions
