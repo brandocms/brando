@@ -67,6 +67,7 @@ defmodule BrandoAdmin.AdminHostTest do
       for path <- [
             # the login page, an admin page, an admin LiveView, a controller page
             "/admin/login",
+            "/admin/login/google/callback",
             "/admin/pages",
             "/admin/projects",
             "/admin/access-denied",
@@ -90,6 +91,7 @@ defmodule BrandoAdmin.AdminHostTest do
     test "a POST under the admin's path answers as a POST to a path with no route" do
       assert {:no_route, _conn} = request(:post, "/no-such-page", "beta.test")
       assert {:no_route, _conn} = request(:post, "/admin/login", "beta.test")
+      assert {:no_route, _conn} = request(:post, "/admin/login/google", "beta.test")
       assert {:no_route, _conn} = request(:post, "/admin/api/content/image/replace_crop", "beta.test")
     end
 

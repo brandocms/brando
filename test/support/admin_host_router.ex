@@ -67,6 +67,7 @@ defmodule Brando.Test.AdminHostScopedRouter do
 
   scope "/cms" do
     admin_routes do
+      live "/", BrandoIntegrationAdmin.DashboardLive
       live "/projects", BrandoIntegrationWeb.Projects.ProjectListLive
     end
 
@@ -79,6 +80,18 @@ defmodule Brando.Test.AdminHostScopedRouter do
   end
 
   def assign_language(conn, _opts), do: Plug.Conn.assign(conn, :language, "en")
+end
+
+defmodule Brando.Test.AdminHostRootRouter do
+  @moduledoc false
+  use Phoenix.Router
+
+  import Brando.Router
+  import Phoenix.LiveView.Router
+
+  admin_routes "/" do
+    live "/", BrandoIntegrationAdmin.DashboardLive
+  end
 end
 
 defmodule Brando.Test.AdminHostPublicRoutesRouter do

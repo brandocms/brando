@@ -18,6 +18,9 @@ defmodule Brando.Users.UserToken do
   # for it and may not be waiting for it.
   @reset_password_validity %{"reset_password" => 60, "admin_reset_password" => 24 * 60}
   @session_validity_in_days 60
+  # A Workspace sign-in satisfies the second factor for this session only.
+  # Both kinds take part in the same expiry, confirmation and revocation.
+  @session_contexts ~w(session google_session)
 
   # A sign-in whose password was right, waiting for a two-factor code
   # (`"pending_2fa"`), or for the user to finish setting two-factor
@@ -65,21 +68,29 @@ defmodule Brando.Users.UserToken do
   def build_session_token(user, meta \\ %{}) do
     token = :crypto.strong_rand_bytes(@rand_size)
     now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+    google? = meta[:method] == :google
 
     {token,
      %Brando.Users.UserToken{
        token: token,
-       context: "session",
+       context: if(google?, do: "google_session", else: "session"),
        user_id: user.id,
        ip: meta[:ip],
        user_agent: meta[:user_agent] && String.slice(meta[:user_agent], 0, 255),
        last_used_at: now,
-       confirmed_at: now
+       # Google can sign in silently. A sensitive action still needs proof.
+       confirmed_at: if(google?, do: nil, else: now)
      }}
   end
 
   @doc "How long a session lasts, in days."
   def session_validity_in_days, do: @session_validity_in_days
+
+  @doc "Every token context that represents a signed-in session."
+  def session_contexts, do: @session_contexts
+
+  @doc "Only session rows, excluding reset links and pending sign-ins."
+  def sessions, do: from(t in __MODULE__, where: t.context in @session_contexts)
 
   @doc """
   Checks if the token is valid and returns its underlying lookup query.
@@ -87,14 +98,20 @@ defmodule Brando.Users.UserToken do
   The query returns the user found by the token.
   """
   def verify_session_token_query(token) do
-    query =
-      from token in token_and_context_query(token, "session"),
-        join: user in assoc(token, :user),
-        where:
-          token.inserted_at > ago(@session_validity_in_days, "day") and user.active == true and is_nil(user.deleted_at),
-        select: user
+    {:ok, from([_token, user] in valid_session(token), select: user)}
+  end
 
-    {:ok, query}
+  @doc "The active user with this session and whether Google supplied its second factor."
+  def session_with_factor_query(token) do
+    from [session, user] in valid_session(token), select: {user, session.context == "google_session"}
+  end
+
+  defp valid_session(token) do
+    from session in sessions(),
+      join: user in assoc(session, :user),
+      where: session.token == ^token,
+      where:
+        session.inserted_at > ago(@session_validity_in_days, "day") and user.active == true and is_nil(user.deleted_at)
   end
 
   @doc """
@@ -103,9 +120,9 @@ defmodule Brando.Users.UserToken do
   `verify_session_token_query/1` checks it.
   """
   def verify_session_id_query(id, user_id) when is_integer(id) and is_integer(user_id) do
-    from token in Brando.Users.UserToken,
+    from token in sessions(),
       join: user in assoc(token, :user),
-      where: token.id == ^id and token.user_id == ^user_id and token.context == "session",
+      where: token.id == ^id and token.user_id == ^user_id,
       where:
         token.inserted_at > ago(@session_validity_in_days, "day") and user.active == true and is_nil(user.deleted_at),
       select: token.token

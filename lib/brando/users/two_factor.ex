@@ -30,7 +30,8 @@ defmodule Brando.Users.TwoFactor do
 
   `required?/1` reads the installation's `Brando.Users.SecurityPolicy`. A
   user it applies to without two-factor authentication sets it up at their
-  next sign-in, and any session they have ends (`must_enroll?/1`).
+  next password sign-in (`must_enroll?/1`). A Google Workspace sign-in
+  supplies the second factor for its own session.
   """
 
   import Ecto.Query
@@ -558,8 +559,8 @@ defmodule Brando.Users.TwoFactor do
   def required?(user), do: SecurityPolicy.applies?(SecurityPolicy.get(), user)
 
   @doc """
-  Whether `user` must set two-factor authentication up before they can use
-  the admin: the policy requires it and they have not.
+  Whether `user` must set two-factor authentication up to sign in with
+  a password. The policy requires it and they have not enrolled.
   """
   @spec must_enroll?(map()) :: boolean()
   def must_enroll?(user), do: required?(user) and not enabled?(user)

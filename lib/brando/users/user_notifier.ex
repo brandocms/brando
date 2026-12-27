@@ -177,7 +177,7 @@ defmodule Brando.Users.UserNotifier do
 
       warning =
         case kind do
-          :two_factor_required -> gettext("You will set it up the next time you log in.")
+          :two_factor_required -> gettext("You will set it up the next time you log in with a password.")
           :locked -> gettext("If you need to log in sooner, ask an administrator.")
           _ -> gettext("If this was not you, reset your password now and tell an administrator.")
         end

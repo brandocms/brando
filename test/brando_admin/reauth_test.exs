@@ -39,6 +39,7 @@ defmodule BrandoAdmin.ReauthTest do
 
       html = view |> element("[data-testid=passkey-add]") |> render_click()
       assert html =~ "reauth-modal"
+      assert has_element?(view, ".reauth-intro", "Confirmation lasts 10 minutes")
       refute html =~ "passkey-add-modal"
 
       html = view |> form("#reauth-form", reauth: %{proof: "wrong"}) |> render_submit()

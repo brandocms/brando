@@ -181,6 +181,14 @@ defmodule BrandoAdmin.UserSecurityLiveTest do
   end
 
   describe "the sign-in policy" do
+    test "explains when enrollment is required and which sessions end", %{conn: conn} do
+      {:ok, view, _} = live(conn, "/admin/users/sign-in-policy")
+      view |> form("#sign-in-policy-form", policy: %{two_factor: "everyone"}) |> render_change()
+
+      assert has_element?(view, "[data-testid=policy-effect]", "password sessions")
+      assert has_element?(view, ".workspace-panel-heading", "next time they log in with a password")
+    end
+
     test "a superuser saves it once they use two-factor authentication", %{conn: conn, current_user: admin} do
       {:ok, view, _html} = live(conn, "/admin/users/sign-in-policy")
 

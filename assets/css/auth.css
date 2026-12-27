@@ -39,6 +39,11 @@
 
     @responsive $mobile {
       flex-direction: column;
+
+      /* Leave room for the extra sign-in option and a refusal notice. */
+      &:has(.login-google) .figure-wrapper figure {
+        max-width: min(160px, 20vh);
+      }
     }
 
     .figure-wrapper {
@@ -97,6 +102,22 @@
 
   .login-actions .btn--lg {
     min-width: 180px;
+  }
+
+  .login-google {
+    width: 100%;
+    gap: 10px;
+    margin-bottom: 24px;
+    min-height: var(--brando-control-touch);
+    font-size: var(--brando-text-lg);
+
+    /* Official mark, bundled locally. https://developers.google.com/identity/branding-guidelines */
+    &::before {
+      content: "";
+      width: 20px;
+      height: 20px;
+      background: url("./google-g.png") center / contain no-repeat;
+    }
   }
 
   .login-link {

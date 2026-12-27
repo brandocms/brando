@@ -96,6 +96,7 @@ defmodule BrandoAdmin.Components.TwoFactor do
     do: gettext("Logged in after setting up two-factor authentication")
 
   def event_label(%{action: :login, details: %{"method" => "passkey"}}), do: gettext("Logged in with a passkey")
+  def event_label(%{action: :login, details: %{"method" => "google"}}), do: gettext("Signed in with Google")
 
   def event_label(%{action: :login}), do: gettext("Logged in")
   def event_label(%{action: :login_failed, details: %{"reason" => "two_factor"}}), do: gettext("Wrong two-factor code")

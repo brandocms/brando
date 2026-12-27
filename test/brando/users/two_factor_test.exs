@@ -364,6 +364,21 @@ defmodule Brando.Users.TwoFactorTest do
       assert [:policy_changed] = actions(admin)
     end
 
+    test "requiring two-factor authentication keeps Google sessions connected" do
+      admin = user(role: :superuser)
+      editor = user(role: :editor)
+      TwoFactorFixtures.enable(admin)
+      google = Users.generate_user_session_token(editor, %{method: :google})
+      password = Users.generate_user_session_token(editor)
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Users.live_socket_id(google))
+
+      assert {:ok, _} = SecurityPolicy.update(%{"two_factor" => "everyone"}, admin)
+      refute Users.token_id(password)
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+      assert Users.get_user_by_session_token(google).id == editor.id
+      assert TwoFactor.must_enroll?(editor)
+    end
+
     test "logs out a user who must now set it up, and emails them once" do
       admin = user(role: :superuser)
       editor = user(role: :editor)
@@ -378,7 +393,9 @@ defmodule Brando.Users.TwoFactorTest do
       refute Repo.get_by(Brando.Users.UserToken, token: session)
       assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
       email = editor.email
-      assert_received {:email, %{to: [{"", ^email}], subject: "Two-factor authentication is now required"}}
+      assert_received {:email, %{to: [{"", ^email}], subject: "Two-factor authentication is now required"} = notice}
+      assert notice.text_body =~ "next time you log in with a password"
+      assert notice.html_body =~ "next time you log in with a password"
 
       # Saving again does not email them again
       {:ok, _} = SecurityPolicy.update(%{"two_factor" => "everyone"}, admin)

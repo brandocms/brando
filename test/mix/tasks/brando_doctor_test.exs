@@ -66,6 +66,18 @@ defmodule Mix.Tasks.Brando.DoctorTest do
     assert output() =~ "· b"
   end
 
+  test "warns about incomplete Google sign-in without printing credentials" do
+    put_test_env(Brando.Doctor, skip: Brando.Doctor.default_checks() -- [Brando.Doctor.Checks.Configuration])
+    put_test_env(Brando.Mailer, from: {"Brando", "noreply@brandocms.com"})
+    put_test_env(Brando.Users.Google, client_id: "local-client", client_secret: "keep-this-private")
+    Task.run(["--verbose", "--offline"])
+    report = output()
+    assert report =~ "incomplete Google sign-in settings"
+    assert report =~ "Missing or invalid settings include domains"
+    assert report =~ "Brando.Users.Google"
+    refute report =~ "keep-this-private"
+  end
+
   test "a custom check registered through config runs after Brando's" do
     put_test_env(Brando.Doctor, checks: [Healthy])
 

@@ -1,14 +1,14 @@
 defmodule BrandoAdmin.Reauth do
   @moduledoc """
   Asks for the password, a code from the authenticator app or a passkey
-  again before a sensitive action, when the session last gave one more than
-  a few minutes ago — even inside a valid session. A stolen session cookie
-  then cannot change a password, add a passkey, create users, delete a site
-  or set an environment live.
+  before a sensitive action if the session has no recent confirmation.
+  A stolen session cookie then cannot change a password, add a passkey,
+  create users, delete a site or set an environment live.
 
   When a session last confirmed is kept with the session itself, in
-  `users_tokens.confirmed_at`: logging in sets it, and so does answering the
-  prompt. (A LiveView cannot write the signed cookie session, so the
+  `users_tokens.confirmed_at`: logging in with a password or passkey sets it,
+  and so does answering the prompt. Google sign-in leaves it empty.
+  (A LiveView cannot write the signed cookie session, so the
   timestamp lives with the session's server-side record.) The window is ten
   minutes:
 
@@ -358,10 +358,8 @@ defmodule BrandoAdmin.Reauth do
 
     ~H"""
     <p class="reauth-intro">
-      {gettext(
-        "This needs your password, a code from your authenticator app or a passkey, since you last gave one more than %{minutes} minutes ago.",
-        minutes: @minutes
-      )}
+      {gettext("Confirm with your password, a code from your authenticator app or a passkey.")}
+      {ngettext("Confirmation lasts one minute.", "Confirmation lasts %{count} minutes.", @minutes)}
     </p>
     <.form for={@form} id="reauth-form" class="reauth-form" phx-submit="brando:reauth:submit">
       <div class="field-wrapper">

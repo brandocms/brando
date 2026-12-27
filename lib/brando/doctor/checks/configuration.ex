@@ -1,6 +1,7 @@
 defmodule Brando.Doctor.Checks.Configuration do
   @moduledoc """
-  Required configuration: the endpoint's URL, the mailer and its sender, the
+  Required configuration: the endpoint's URL, the mailer and its sender,
+  Google Workspace settings when sign-in is configured, the
   media CDN settings when a CDN is enabled, the optional `:req_llm`
   dependency when AI is configured, the Assistant's model and key when the
   Assistant is configured, and the deploy target settings: entries
@@ -25,7 +26,7 @@ defmodule Brando.Doctor.Checks.Configuration do
   @impl true
   def run(context) do
     evaluate(
-      [endpoint_url(), mailer(context.superuser?)] ++
+      [endpoint_url(), mailer(context.superuser?), google_sign_in()] ++
         Enum.map(@cdn_contexts, &cdn/1) ++ [ai_dependency(), assistant()] ++ deploy_targets(context.superuser?)
     )
   end
@@ -81,6 +82,27 @@ defmodule Brando.Doctor.Checks.Configuration do
 
       true ->
         {:ok, dgettext("doctor", "Endpoint URL: %{url}", url: url), nil}
+    end
+  end
+
+  @doc "Google sign-in uses the same configuration check as the login page, without exposing credentials."
+  def google_sign_in do
+    case Brando.Users.Google.status() do
+      :off ->
+        {:ok, dgettext("doctor", "Google sign-in is off"), nil}
+
+      :ready ->
+        {:ok, dgettext("doctor", "Google sign-in is configured"), nil}
+
+      {:incomplete, keys} ->
+        {:warning,
+         dgettext("doctor", "Google sign-in is off. Missing or invalid settings include %{keys}.",
+           keys: Enum.join(keys, ", ")
+         ), dgettext("doctor", "incomplete Google sign-in settings"),
+         dgettext(
+           "doctor",
+           "set client_id, client_secret and a list of Workspace domains in config :brando, Brando.Users.Google"
+         )}
     end
   end
 

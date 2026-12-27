@@ -30,7 +30,7 @@ defmodule BrandoAdmin.Users.SignInPolicyLive do
           <header class="workspace-panel-heading">
             <div>
               <h2>{gettext("Two-factor authentication")}</h2>
-              <p>{gettext("Users it applies to set it up the next time they log in.")}</p>
+              <p>{gettext("Users covered by this policy set it up the next time they log in with a password.")}</p>
             </div>
           </header>
           <fieldset class="security-choices">
@@ -189,8 +189,8 @@ defmodule BrandoAdmin.Users.SignInPolicyLive do
 
   defp effect(_draft, count) do
     ngettext(
-      "One user this applies to has not set it up. They set it up at their next login, and their current sessions end when you save.",
-      "%{count} users this applies to have not set it up. They set it up at their next login, and their current sessions end when you save.",
+      "One user still needs to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active.",
+      "%{count} users still need to set it up. Saving ends their password sessions and pending password sign-ins. Google sessions stay active.",
       count
     )
   end
