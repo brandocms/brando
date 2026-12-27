@@ -12,7 +12,35 @@
  */
 const FIELD = /^transformer_item\[([a-z0-9_]+)\](?:\[[^\]]*\])*$/
 const TYPED = /^(text|search|url|email|number|tel)$/
-const DEBOUNCE = 300
+const CUSTOM_DEBOUNCE = 300
+
+// A code editor can receive an earlier edit after it has new local text.
+// Track what this row actually published. Another field's push can keep
+// the patch locked past the reply, so forget the value only on unlock.
+export function trackFieldEdits(input) {
+  const row = input.closest('[phx-hook="Brando.TransformerFields"]')
+  if (!row) return
+  const sent = new Map()
+  const onPush = ({ target, detail: { payload, lockComplete } }) => {
+    if (target !== row || !payload?.params || payload.field !== input.name.match(FIELD)?.[1]) return
+    const value = new URLSearchParams(payload.params).get(input.name)
+    if (value === null) return
+    // Ecto tests String.trim_leading(value) for emptiness. A blank edit
+    // can come back as nil (data-value=""), but indentation survives.
+    const echoes = /^\p{White_Space}+$/u.test(value) ? [value, ''] : [value]
+    for (const echo of echoes) {
+      sent.set(echo, lockComplete)
+      lockComplete.then(() => {
+        if (sent.get(echo) === lockComplete) sent.delete(echo)
+      })
+    }
+  }
+  row.addEventListener('phx:push:update_field', onPush)
+  return {
+    has: value => sent.has(value),
+    destroy: () => row.removeEventListener('phx:push:update_field', onPush),
+  }
+}
 
 // Only this row's controls for the edited field. The same names occur in
 // every row, so serializing the enclosing form would mix their values.
@@ -59,13 +87,24 @@ export default () => ({
       const typing = e.type === 'input' && (input.tagName === 'TEXTAREA' || TYPED.test(input.type))
       if (typing) {
         this.pending[field] = push
+        // We intercepted LiveView's event, so honour the field's own
+        // debounce here. Custom controls without one keep the row delay.
+        const debounce = input.getAttribute('phx-debounce')
+        if (debounce === 'blur') return
         this.timers[field] = setTimeout(() => {
           delete this.pending[field]
           push()
-        }, DEBOUNCE)
+        }, debounce ?? CUSTOM_DEBOUNCE)
       } else {
         push()
       }
+    }
+
+    // CodeMirror sends input on a hidden textarea, then a non-bubbling
+    // blur without a change. Publish the captured value before the row closes.
+    this.onBlur = ({ target, brandoFlush }) => {
+      const field = target.name?.match(FIELD)?.[1]
+      if (field && (brandoFlush || target.getAttribute('phx-debounce') === 'blur')) this.pending[field]?.()
     }
 
     this.onArraySelection = (e) => {
@@ -79,8 +118,7 @@ export default () => ({
       this.publishField(match[1], params.toString())
     }
 
-    // A save asks for what is held back (`Form/pendingChange.js`), so the
-    // text typed last reaches the transformer before the save collects it.
+    // Send held text before the form collects rows for a save or preview.
     this.onFlush = event => {
       if (event.detail?.root && !event.detail.root.contains(this.el)) return
       Object.entries(this.pending).forEach(([field, push]) => {
@@ -93,6 +131,7 @@ export default () => ({
 
     this.el.addEventListener('input', this.onEvent)
     this.el.addEventListener('change', this.onEvent)
+    this.el.addEventListener('blur', this.onBlur, true)
     this.el.addEventListener('brando:array-selection', this.onArraySelection)
   },
 
@@ -111,6 +150,7 @@ export default () => ({
     Object.values(this.timers).forEach(clearTimeout)
     this.el.removeEventListener('input', this.onEvent)
     this.el.removeEventListener('change', this.onEvent)
+    this.el.removeEventListener('blur', this.onBlur, true)
     this.el.removeEventListener('brando:array-selection', this.onArraySelection)
   }
 })

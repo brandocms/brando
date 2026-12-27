@@ -495,6 +495,21 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     assign(socket, :sequenced?, sequenced?)
   end
 
+  # A transformer's update_field comes back through the browser. Its row
+  # can render an earlier selection after the picker has handled more clicks.
+  # Consume those echoes in order, keeping the picker current until the last
+  # one. A different value from the parent still replaces the selection.
+  defp assign_selected_options(%{assigns: %{selection_echoes: {previous, [next | rest]}}} = socket, changeset, field) do
+    selected = get_selected_options(changeset, field, socket.assigns.relation_type)
+    values = Enum.map(selected, &to_string/1)
+
+    cond do
+      values == next and rest != [] -> assign(socket, :selection_echoes, {values, rest})
+      values == previous and values != next -> socket
+      true -> assign(socket, selected_options: selected, selection_echoes: nil)
+    end
+  end
+
   defp assign_selected_options(socket, changeset, field) do
     relation_type = socket.assigns.relation_type
     selected_options = get_selected_options(changeset, field, relation_type)
@@ -1496,6 +1511,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp publish_array_selection(%{assigns: %{relation_type: {:array, _}, field: field}} = socket) do
     socket
     |> assign(:array_touched, true)
+    |> remember_selection(field)
     |> push_event("b:validate", %{
       scope: "#{field.id}-selected-rows",
       target: "#{field.name}[]",
@@ -1504,6 +1520,14 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   defp publish_array_selection(socket), do: socket
+
+  defp remember_selection(socket, %{form: %{name: "transformer_item"}} = field) do
+    {previous, pending} = socket.assigns[:selection_echoes] || {Enum.map(field.value || [], &to_string/1), []}
+    values = Enum.map(socket.assigns.selected_options, &to_string/1)
+    assign(socket, :selection_echoes, {previous, pending ++ [values]})
+  end
+
+  defp remember_selection(socket, _field), do: socket
 
   # `remote?`: the picks are another editor's (`apply_remote_selections`).
   defp propagate_has_many_update(socket, selected_options, selected_options_structs, remote? \\ false) do

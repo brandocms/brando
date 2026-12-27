@@ -93,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         phx-hook="Brando.CodeEditor"
         data-value={@field.value || ""}
       >
-        <.input type={:textarea} field={@field} phx-debounce={300} />
+        <.input type={:textarea} field={@field} phx-debounce={Access.get(@opts, :debounce, 300)} />
         <div id={"#{@field.id}-code-editor"} phx-update="ignore">
           <div class="editor"></div>
         </div>
@@ -622,7 +622,7 @@ defmodule BrandoAdmin.Components.Form.Input do
           <div id={"#{@field.id}-rich-text-target-wrapper"} class="tiptap-target-wrapper" phx-update="ignore">
             <div id={"#{@field.id}-rich-text-target"} class="tiptap-target"></div>
           </div>
-          <.input type={:hidden} field={@field} class="tiptap-text" phx-debounce={300} form={@input_form} />
+          <.input type={:hidden} field={@field} class="tiptap-text" phx-debounce={@debounce} form={@input_form} />
           <span id={"#{@field.id}-tiptap-help"} class="tiptap-sr-only">{@instructions}</span>
         </div>
         <.live_component
@@ -723,7 +723,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         class="text monospace"
         phx-hook="Brando.Slug"
         readonly={@locked}
-        phx-debounce={300}
+        phx-debounce={@debounce}
         data-slug-for={@data_slug_for}
         data-slug-type={@data_slug_type}
         data-slug-prefix={@data_slug_prefix}
@@ -912,7 +912,7 @@ defmodule BrandoAdmin.Components.Form.Input do
           value={value}
           class="text string-list-input"
           placeholder={index == @last && gettext("Add another…")}
-          phx-debounce="300"
+          phx-debounce={Map.get(@rest, :"phx-debounce", BrandoAdmin.Utils.input_debounce())}
           aria-invalid={@aria_invalid}
           aria-label={gettext("%{label}, row %{row}", label: @row_label, row: index + 1)}
         />
@@ -1332,7 +1332,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       locked={@locked}
     >
       <:value>{@field.value |> Brando.Type.StringList.cast() |> elem(1) |> value_text()}</:value>
-      <.input type={:string_list} field={@field} label={@label} sync_insert={@sync_insert} />
+      <.input type={:string_list} field={@field} label={@label} sync_insert={@sync_insert} phx-debounce={@debounce} />
     </Primitives.field_base>
     """
   end

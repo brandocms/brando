@@ -95,6 +95,58 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     end
   end
 
+  describe "removing a picture just before collecting the page" do
+    setup c do
+      view = open_empty(c)
+      uid = insert(view, c.picture)
+      image = image!(c)
+      BlockMedia.deliver(view, uid, "block_ref_picture", image)
+      assert ref_field(view, uid, "image_id") == to_string(image.id)
+      %{view: view, uid: uid}
+    end
+
+    test "save and close writes the removal", c do
+      collected = reset_then_save(c.view, ".picture-block")
+      assert [%{image_id: nil}] = collected.refs
+      assert is_nil(ref_media(c.page, c.uid, :image_id))
+    end
+
+    test "the first preview omits the picture", c do
+      reset_then(c.view, ".picture-block", "select_preview_target", %{"name" => "blocks"})
+      assert_push_event(c.view, "b:live_preview", %{cache_key: key})
+      on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
+      assert {:ok, html} = Brando.LivePreview.get_cache(key)
+      assert html =~ "Default caption"
+      refute html =~ "<img"
+    end
+
+    test "the shared snapshot omits the picture", c do
+      key = open_preview(c.view)
+      assert {:ok, original} = Brando.LivePreview.get_cache(key)
+      assert original =~ "<img"
+      reset_then(c.view, ".picture-block", "share_link")
+      assert_push_event(c.view, "b:alert", %{type: "info"})
+      html = Brando.Utils.binary_to_term(Repo.one!(Brando.Sites.Preview).html)
+      assert html =~ "Default caption"
+      refute html =~ "<img"
+    end
+
+    test "the stored revision omits the picture", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      reset_then(c.view, ".picture-block", "store_revision")
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Revision saved"}}
+      assert {:ok, {_, {_, snapshot}}} = Brando.Revisions.get_last_revision(Brando.Pages.Page, c.page.id)
+      assert [%{block: %{refs: [%{image_id: nil}]}}] = snapshot.entry_blocks
+    end
+
+    test "the review omits the picture", c do
+      reset_then(c.view, ".picture-block", "review_entry")
+      await_selector(c.view, "#page_form-impact")
+      review = Brando.TransformerForms.form_assigns(c.view, "page_form").impact_review
+      assert [%{block: %{refs: [%{image_id: nil}]}}] = review.entry.entry_blocks
+    end
+  end
+
   describe "media vars" do
     setup %{current_user: user} do
       module =
@@ -107,6 +159,213 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
         )
 
       {:ok, vars_module: module}
+    end
+
+    for kind <- ["image", "file"] do
+      test "a picked #{kind} stays visible before the browser publishes the hidden input", c do
+        view = open_empty(c)
+        uid = insert(view, c.vars_module)
+        kind = unquote(kind)
+        asset = if kind == "image", do: image!(c), else: file!(c)
+        field = var_field(kind)
+
+        view |> with_target(cid_of(view, field)) |> render_click("select_#{kind}", %{"id" => to_string(asset.id)})
+        settle(view)
+        assert asset_id(view, uid, field) == to_string(asset.id)
+      end
+    end
+
+    test "an image picked just before the first save is collected and written", c do
+      {view, uri} = open_create(c)
+      uid = insert(view, c.vars_module)
+      image = image!(c)
+      media = cid_of(view, var_field("image"))
+      form = cid_of(view, "#page_form-el")
+      status = &put_in(&1, ["page", "status"], "draft")
+      params = view |> render() |> form_params("#page_form_form") |> status.() |> Plug.Conn.Query.encode()
+
+      queue_events(view, fn push ->
+        push.(media, "click", "select_image", %{"id" => to_string(image.id)})
+        push.(form, "hook", "save_form", %{"form" => params})
+      end)
+
+      assert_push_event(view, "b:submit", %{token: token})
+      [row] = Brando.TransformerForms.form_assigns(view, "page_form").block_changesets.blocks
+      push_save(view, "page_form", %{"token" => token}, status)
+      assert_redirect(view)
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      assert Enum.find(saved_block(page, uid).vars, &(&1.key == "image")).image_id == image.id
+      collected = Ecto.Changeset.apply_changes(row).block
+      assert Enum.find(collected.vars, &(&1.key == "image")).image_id == image.id
+    end
+
+    test "variables sharing a key keep their own picks through a stale sibling edit", c do
+      {view, uri} = open_create(c)
+
+      module =
+        Fixtures.module!(c.current_user, "Repeated key", "{{ notes }}",
+          vars: [
+            %{type: "image", key: "photo", label: "First"},
+            %{type: "image", key: "photo", label: "Second"},
+            %{type: "file", key: "photo", label: "Download"},
+            %{type: "string", key: "notes", label: "Notes", value: ""}
+          ]
+        )
+
+      uid = insert(view, module)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      [first, second] = for _ <- 1..2, do: image!(c)
+      file = file!(c)
+      [a, b, download] = view |> render() |> Floki.parse_document!() |> Floki.attribute(var_field("photo"), "id")
+
+      for {id, event, asset} <- [{a, "select_image", first}, {b, "select_image", second}, {download, "select_file", file}] do
+        view |> with_target(cid_of(view, "#" <> id)) |> render_click(event, %{"id" => to_string(asset.id)})
+        settle(view)
+      end
+
+      assert asset_id(view, uid, "#" <> a) == to_string(first.id)
+      assert asset_id(view, uid, "#" <> b) == to_string(second.id)
+      assert asset_id(view, uid, "#" <> download) == to_string(file.id)
+      edit_notes(view, uid, before, 3)
+      save(view)
+
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      [left, right, document, notes] = saved_block(page, uid).vars
+      assert {left.image_id, right.image_id, document.file_id, notes.value} == {first.id, second.id, file.id, "Edited"}
+    end
+
+    test "a sibling edit sent before the picks reach a new block's hidden inputs keeps each asset", c do
+      {view, uri} = open_create(c)
+
+      module =
+        Fixtures.module!(c.current_user, "Media choices", "{{ notes }}",
+          vars: [
+            %{type: "image", key: "first", label: "First"},
+            %{type: "image", key: "second", label: "Second"},
+            %{type: "file", key: "document", label: "Document"},
+            %{type: "video", key: "clip", label: "Clip"},
+            %{type: "gallery", key: "album", label: "Album"},
+            %{type: "string", key: "notes", label: "Notes", value: ""}
+          ]
+        )
+
+      uid = insert(view, module)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      [first, second] = for _ <- 1..2, do: image!(c)
+      file = file!(c)
+      video = Factory.insert(:video, title: "Test Video", config_target: "default")
+
+      for {key, asset} <- [{"first", first}, {"second", second}, {"document", file}, {"clip", video}] do
+        BlockMedia.deliver(view, uid, var_field(key), asset)
+        assert asset_id(view, uid, var_field(key)) == to_string(asset.id)
+      end
+
+      BlockMedia.deliver(view, uid, ~s([data-kind="block_var_gallery"]), first)
+      # Galleries go through a delivery queue. Post the original, stale form
+      # only once the gallery choice has actually reached the variable.
+      await_selector(view, ~s|[data-kind="block_var_gallery"] input[name$="[gallery_id]"]:not([value=""])|)
+      edit_notes(view, uid, before, 5)
+      save(view)
+
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      vars = Map.new(saved_block(page, uid).vars, &{&1.key, &1})
+      assert vars["notes"].value == "Edited"
+      assert vars["first"].image_id == first.id
+      assert vars["second"].image_id == second.id
+      assert vars["document"].file_id == file.id
+      assert vars["clip"].video_id == video.id
+      assert saved_gallery(vars["album"].gallery_id) == [first.id]
+    end
+
+    test "a saved block keeps a replacement and a removal across a stale sibling validation", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      BlockMedia.deliver(view, uid, var_field("image"), image!(c))
+      BlockMedia.deliver(view, uid, var_field("file"), file!(c))
+      save(view)
+
+      view = open(c)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      replacement = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), replacement)
+      view |> with_target(cid_of(view, var_field("file"))) |> render_click("reset_file", %{})
+      settle(view)
+      edit_notes(view, uid, before, 2)
+      save(view)
+      vars = Map.new(saved_block(c.page, uid).vars, &{&1.key, &1})
+      assert vars["notes"].value == "Edited"
+      assert vars["image"].image_id == replacement.id
+      assert is_nil(vars["file"].file_id)
+    end
+
+    test "a replacement automatically published after removal stays removed", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      BlockMedia.deliver(view, uid, var_field("image"), image!(c))
+      save(view)
+
+      view = open(c)
+      replacement = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), replacement)
+      selector = "#entry_block_form-#{uid}"
+      target = ~w(entry_block block vars 0 image_id)
+      before = form_params(render(view), selector)
+      assert get_in(before, target) == to_string(replacement.id)
+      view |> with_target(cid_of(view, var_field("image"))) |> render_click("reset_image", %{})
+      settle(view)
+
+      params = Map.merge(before, %{"_target" => target, "_publish_input" => "true"})
+      view |> element(selector) |> render_change(params)
+      save(view)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
+    end
+
+    test "a media input can restore its earlier value without changing a sibling block", c do
+      view = open_empty(c)
+      first = insert(view, c.vars_module)
+      second = insert(view, c.vars_module)
+      original = image!(c)
+      replacement = image!(c)
+      BlockMedia.deliver(view, first, var_field("image"), original)
+      BlockMedia.deliver(view, first, var_field("image"), replacement)
+      BlockMedia.deliver(view, second, var_field("image"), replacement)
+      assert asset_id(view, first, var_field("image")) == to_string(replacement.id)
+
+      EditSessionEditors.set(view, first, ["entry_block", "block", "vars", "0", "image_id"], to_string(original.id))
+      save(view)
+      image_id = fn uid -> Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id end
+      assert image_id.(first) == original.id
+      assert image_id.(second) == replacement.id
+    end
+
+    test "removing another editor's new image from an unsaved block saves the removal", c do
+      a = open_empty(c)
+      uid = insert(a, c.vars_module)
+      other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      b = open(%{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+      image = image!(c)
+      field = var_field("image")
+      a |> with_target(cid_of(a, field)) |> render_click("select_image", %{"id" => to_string(image.id)})
+      EditSessionEditors.await(fn -> asset_id(b, uid, field) == to_string(image.id) end)
+
+      collected = reset_then_save(b, field)
+      assert is_nil(Enum.find(collected.vars, &(&1.key == "image")).image_id)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
+    end
+
+    test "a save queued with a reset collects the cleared image var", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      image = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), image)
+      assert asset_id(view, uid, var_field("image")) == to_string(image.id)
+      EditSessionEditors.set(view, uid, var_path(2), "Saved")
+      save(view)
+      assert Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id == image.id
+
+      collected = reset_then_save(open(c), var_field("image"))
+      assert is_nil(Enum.find(collected.vars, &(&1.key == "image")).image_id)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
     end
 
     test "an image and a file, uploaded in a new page, survive an edit of another var and a save", c do
@@ -259,6 +518,26 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     end
   end
 
+  defp reset_then(view, field, action, params \\ %{}) do
+    media = cid_of(view, field)
+    form = cid_of(view, "#page_form-el")
+
+    queue_events(view, fn push ->
+      push.(media, "click", "reset_image", %{})
+      push.(form, "hook", action, params)
+    end)
+  end
+
+  defp reset_then_save(view, field) do
+    params = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+    reset_then(view, field, "save_form", %{"form" => params})
+    assert_push_event(view, "b:submit", %{token: token})
+    [row] = Brando.TransformerForms.form_assigns(view, "page_form").block_changesets.blocks
+    push_save(view, "page_form", %{"token" => token})
+    assert_redirect(view)
+    Ecto.Changeset.apply_changes(row).block
+  end
+
   defp image!(c), do: Factory.insert(:image, creator_id: c.current_user.id, status: :processed)
 
   defp file!(c),
@@ -346,6 +625,12 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   end
 
   defp var_path(n), do: ["entry_block", "block", "vars", "#{n}", "value"]
+
+  defp edit_notes(view, uid, before, n) do
+    path = var_path(n)
+    params = before |> put_in(path, "Edited") |> Map.put("_target", path)
+    view |> element("#entry_block_form-#{uid}") |> render_change(params)
+  end
 
   defp var_value(view, uid, n), do: view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(var_path(n))
 

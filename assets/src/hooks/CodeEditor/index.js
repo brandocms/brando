@@ -5,6 +5,8 @@ import { keymap } from '@codemirror/view'
 import { indentWithTab } from '@codemirror/commands'
 import { EditorView, basicSetup } from 'codemirror'
 import { html } from '@codemirror/lang-html'
+import { flushInput } from '../Form/saveForm'
+import { trackFieldEdits } from '../TransformerFields'
 
 const serverUpdate = Annotation.define()
 
@@ -12,18 +14,23 @@ export default (app) => ({
   mounted() {
     this.serverValue = this.el.dataset.value
     this.initialize()
+    this.edits = trackFieldEdits(this.$input)
+    // A toolbar click leaves CodeMirror, but LiveView's debounced change
+    // belongs to the hidden textarea, which never receives a real blur.
+    this.view.contentDOM.addEventListener('blur', () => flushInput(this.$input))
   },
 
   updated() {
     const value = this.el.dataset.value ?? ''
-    if (value === this.serverValue) {
+    const echo = value === this.serverValue || this.edits?.has(value)
+    this.serverValue = value
+    if (echo) {
       // A patch may restore the textarea's server HTML while the editor still
       // has a local edit waiting for its debounce. Keep the submitted value in sync.
       this.$input.value = this.view.state.doc.toString()
       return
     }
 
-    this.serverValue = value
     this.$input.value = value
     if (value !== this.view.state.doc.toString()) {
       this.view.dispatch({
@@ -34,6 +41,7 @@ export default (app) => ({
   },
 
   destroyed() {
+    this.edits?.destroy()
     this.view?.destroy()
   },
 

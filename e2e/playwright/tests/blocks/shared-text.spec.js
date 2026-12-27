@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { getPreviewFrame, syncLV, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
+import { replies } from '../../test-support/latency'
 import { drag } from '../../test-support/richTextRows'
 import { recordFormPatches } from '../../test-support/formPatches'
 
@@ -115,6 +116,35 @@ test.describe('Shared text', () => {
   test.setTimeout(90000)
   test.beforeEach(async ({ page }) => flag(page, 'on'))
   test.afterEach(async ({ page }) => flag(page, 'off'))
+
+  test('the single preview button includes a title edited while its field connects', async ({ page }) => {
+    const socket = await replies(page)
+    expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+    await page.goto(await project(page, '<p>Through the garden</p>'))
+    await syncLV(page)
+    await page.locator('.brando-form[data-text-session]').evaluate(async el => { await el.brandoSession.ready })
+    const order = []
+    const opening = socket.sent(message => {
+      const [, , , type, frame] = JSON.parse(message)
+      if (type !== 'event') return false
+      if (frame.event === 'shared_text' && frame.value.bind) order.push('bind')
+      if (frame.event === 'shared_text' && frame.value.update) order.push('update')
+      if (frame.event === 'open_live_preview') order.push('preview')
+      return frame.event === 'open_live_preview'
+    })
+    socket.hold()
+    await title(page).fill('New project title')
+    expect(await title(page).evaluate(el => el.brandoText?.changed && !el.brandoText.binding)).toBe(true)
+    const first = waitForPreviewDocument(page)
+    await page.getByRole('button', { name: 'Direkte forhåndsvisning', exact: true }).click()
+    socket.release()
+    await opening
+    expect(order).toEqual(['bind', 'update', 'preview'])
+    const heading = await page.evaluate(html =>
+      new DOMParser().parseFromString(html, 'text/html').querySelector('.project-header h2')?.textContent.trim(), await first)
+    expect(heading).toBe('New project title')
+    await expect(getPreviewFrame(page).locator('.project-header h2')).toHaveText('New project title')
+  })
 
   test('simultaneous entry edits, undo, block inputs and an immediate save by the peer', async ({ page, secondUserPage: other }, testInfo) => {
     const url = await create(page)

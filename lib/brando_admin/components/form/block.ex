@@ -397,8 +397,17 @@ defmodule BrandoAdmin.Components.Form.Block do
     %{var_key: var_key, var_type: var_type, data: data} = params
 
     socket
-    |> update_changeset_data_block_var(var_key, var_type, data)
+    |> update_changeset_data_block_var(var_key, var_type, data, params[:var_index])
     |> update_liquex_block_var(var_key, var_type, data)
+    |> then(&{:ok, &1})
+  end
+
+  def update(%{event: "update_table_media", row_key: row_key, var_key: var_key, field: fk, value: id}, socket) do
+    owned = put_in(socket.assigns[:owned_row_media] || %{}, [Access.key(row_key, %{}), var_key], fk)
+
+    socket
+    |> update_var_in_changeset({row_key, var_key}, fk, id)
+    |> assign(:owned_row_media, owned)
     |> then(&{:ok, &1})
   end
 
@@ -1348,93 +1357,81 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
   end
 
-  def update_changeset_data_block_var(socket, var_key, type, data)
+  def update_changeset_data_block_var(socket, var_key, type, data, index \\ nil)
+
+  def update_changeset_data_block_var(socket, var_key, type, data, index)
       when type in [:file, :image, :video, :gallery] do
     # Write the foreign key (:file_id / :image_id) — the field the input renders
     # from (extract_value/2) and the changeset persists. The payload has no :type
     # key, so `Map.get(data, :type)` would always write nil and reset the var.
     fk = :"#{type}_id"
-    asset_id = Map.get(data, fk)
-    uid = socket.assigns.uid
-    changeset = socket.assigns.form.source
-    belongs_to = socket.assigns.belongs_to
+    control = if is_integer(index), do: {var_key, index}, else: var_key
 
-    update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, fk, asset_id)
+    socket
+    |> update_var_in_changeset(%{key: var_key, index: index}, fk, Map.get(data, fk))
+    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, control, fk))
   end
 
-  def update_changeset_data_block_var(socket, var_key, :link, data) do
+  def update_changeset_data_block_var(socket, var_key, :link, data, index) do
     identifier = Map.get(data, :identifier)
-    uid = socket.assigns.uid
-    changeset = socket.assigns.form.source
-    belongs_to = socket.assigns.belongs_to
-
-    update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, :identifier, identifier)
+    update_var_in_changeset(socket, %{key: var_key, index: index}, :identifier, identifier)
   end
 
-  def update_changeset_data_block_var(socket, _, _, _), do: socket
+  def update_changeset_data_block_var(socket, _, _, _, _), do: socket
 
   # The commit must land in the changeset's CHANGES (nested put_assoc), not in
   # changeset.data — a data write renders correctly (hidden inputs pick it up)
   # but Repo.update never persists it, so an upload/pick followed directly by
   # save was silently lost. It only "worked" when a later edit in the same
   # block re-submitted the hidden input as a real change.
-  defp update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, data_key, data_value) do
-    load_path = get_vars_path(belongs_to)
+  defp update_var_in_changeset(socket, var_key, data_key, data_value) do
+    %{form: %{source: changeset}, belongs_to: belongs_to, uid: uid} = socket.assigns
+    # A newly inserted block can hold its vars only in changes. Commit the
+    # pick there before collection, even if the hidden input has yet to publish.
+    block = get_block_changeset(changeset, belongs_to)
+    relation = if is_tuple(var_key), do: :table_rows, else: :vars
 
-    # is the block loaded?
-    vars = Brando.Utils.try_path(changeset, load_path)
-    loaded? = not is_nil(vars) and Ecto.assoc_loaded?(vars)
+    with true <- block && is_list(Changeset.get_change(block, relation, Map.fetch!(block.data, relation))),
+         {updated, path} <- put_var_change(block, var_key, data_key, data_value) do
+      changeset = update_block_changeset(changeset, updated, belongs_to)
 
-    if loaded? do
-      updated_changeset = put_var_change(changeset, belongs_to, var_key, data_key, data_value)
-
-      updated_form =
-        build_form_from_changeset(
-          updated_changeset,
-          uid,
-          belongs_to
-        )
-
-      assign_block_form(socket, updated_form)
+      # A pick or removal can deliberately restore the value from before
+      # replace_form. Only the media input at its current position is targeted.
+      prefix = if belongs_to == :root, do: ~w(entry_block block), else: ~w(child_block)
+      target = if data_key != :identifier, do: prefix ++ path
+      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to), target: target)
     else
-      socket
+      _ -> socket
     end
   end
 
-  defp get_vars_path(:root), do: [:data, :block, :vars]
-  defp get_vars_path(_), do: [:data, :vars]
+  defp put_var_change(block, {row_key, var_key}, field, value) do
+    rows = SubformHelpers.current_entries(block, :table_rows)
 
-  defp put_var_change(changeset, :root, var_key, data_key, data_value) do
-    block_cs =
-      Changeset.get_change(changeset, :block) ||
-        Changeset.change(Changeset.get_field(changeset, :block))
-
-    Changeset.put_assoc(changeset, :block, put_var_change_on_block(block_cs, var_key, data_key, data_value))
+    with index when is_integer(index) <- Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)),
+         {row, path} <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value) do
+      updated = List.replace_at(rows, index, row)
+      {Changeset.put_assoc(block, :table_rows, updated), ["table_rows", to_string(index) | path]}
+    end
   end
 
-  defp put_var_change(changeset, _belongs_to, var_key, data_key, data_value) do
-    put_var_change_on_block(changeset, var_key, data_key, data_value)
-  end
-
-  defp put_var_change_on_block(block_cs, var_key, data_key, data_value) do
+  defp put_var_change(owner, %{key: var_key, index: position}, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
-    var_changesets =
-      case Changeset.get_change(block_cs, :vars) do
-        nil -> block_cs |> Changeset.get_field(:vars) |> Kernel.||([]) |> Enum.map(&Changeset.change/1)
-        changesets -> changesets
-      end
+    vars = SubformHelpers.current_entries(owner, :vars)
+    # A module can have two controls with the same key. The form's index
+    # distinguishes them. Older callbacks and table cells only name the key.
+    at_position = is_integer(position) && Enum.at(vars, position)
 
-    updated_var_changesets =
-      Enum.map(var_changesets, fn var_cs ->
-        if Changeset.get_field(var_cs, :key) == var_key do
-          put_var_value(var_cs, data_key, data_value)
-        else
-          var_cs
-        end
-      end)
+    index =
+      if at_position && Changeset.get_field(at_position, :key) == var_key,
+        do: position,
+        else: Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
 
-    Changeset.put_assoc(block_cs, :vars, updated_var_changesets)
+    if index do
+      updated = List.update_at(vars, index, &put_var_value(&1, data_key, data_value))
+      {Changeset.put_assoc(owner, :vars, updated), ["vars", to_string(index), to_string(data_key)]}
+    end
   end
 
   # Link vars store the identifier struct for display, but the FK is what persists.

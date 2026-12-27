@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { awaitBlockDebounce, syncLV } from '../../utils'
 
 // Removing a row before adding one, and inserting a row between two, are in
 // `block_table_rows_test.exs`; the drag and the Remove button's change event
@@ -161,16 +161,12 @@ test.describe('Block Table Rows', () => {
       .nth(1)
       .getByRole('textbox', { name: 'Role' })
       .fill('Senior Developer')
-    // Wait for debounce (350ms) + buffer before syncLV
-    await page.waitForTimeout(400)
-    await syncLV(page)
+    await awaitBlockDebounce(page)
     await reorderedPersistedRows
       .nth(2)
       .getByRole('textbox', { name: 'Role' })
       .fill('Senior Designer')
-    // Wait for debounce (350ms) + buffer before syncLV
-    await page.waitForTimeout(400)
-    await syncLV(page)
+    await awaitBlockDebounce(page)
 
     // Save and verify edit persisted
     await page.getByTestId('submit').click()

@@ -77,9 +77,10 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
   defp restore_latest_copy(view, article),
     do: view |> with_target(form_cid(view)) |> render_hook("draft_restore", %{"id" => latest_copy(article).id})
 
-  defp store_revision(view) do
+  defp store_revision(view, article) do
+    before = latest_revision(article).revision
     view |> with_target(form_cid(view)) |> render_hook("store_revision", %{})
-    render(view)
+    Brando.EditSessionEditors.await(fn -> latest_revision(article).revision > before end)
   end
 
   defp latest_revision(article) do
@@ -219,7 +220,7 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
 
         capture(view, %{"title" => "Restored", "subtitle" => "Crafted", "year" => "1999"})
         restore_latest_copy(view, article)
-        store_revision(view)
+        store_revision(view, article)
 
         {_number, entry} = snapshot(article)
         assert entry.title == "Restored"

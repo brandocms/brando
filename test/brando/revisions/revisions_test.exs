@@ -7,6 +7,7 @@ defmodule Brando.Revisions.RevisionsTest do
   alias Brando.Pages.Page
   alias Brando.Revisions
   alias Brando.Revisions.Revision
+  alias BrandoAdmin.Components.Form
   alias Ecto.Changeset
 
   setup do
@@ -73,7 +74,7 @@ defmodule Brando.Revisions.RevisionsTest do
     socket = %Phoenix.LiveView.Socket{
       assigns: %{
         __changed__: %{},
-        block_changesets: Map.new(form_blueprint.blocks, &{&1.name, []}),
+        block_changesets: Map.new(form_blueprint.blocks, &{&1.name, nil}),
         current_user: user,
         form: Phoenix.Component.to_form(changeset, as: :page),
         form_blueprint: form_blueprint,
@@ -83,7 +84,9 @@ defmodule Brando.Revisions.RevisionsTest do
       }
     }
 
-    BrandoAdmin.Components.Form.event_tag_received(socket, :store_revision)
+    {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
+    assert_received {:collect_entry, "page-form", [:blocks], tag}
+    {:ok, _} = Form.update(%{event: "provide_root_blocks", tag: tag, block_field: :blocks, root_changesets: []}, socket)
 
     assert {:ok, {_revision, {0, snapshot}}} = Revisions.get_revision(Page, page.id, 0)
     assert snapshot.title == "Manual working copy"

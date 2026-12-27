@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { serverLatency } from '../../test-support/latency'
-import { syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady, setPreviewDevice } from '../../utils'
+import { clickPreviewContent, syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady, setPreviewDevice } from '../../utils'
 
 async function createRegions(page) {
   const name = 'Region preview heex'
@@ -86,7 +86,7 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
   await expect(frame.locator('.region-preview aside p')).toHaveText(['First sidebar block', 'Second sidebar block'])
   await expect(drawer).toHaveCount(0)
   await setPreviewDevice(page, 'mobile')
-  await frame.getByText('Second sidebar block').click()
+  await clickPreviewContent(frame.getByText('Second sidebar block'))
   await expect(drawer.locator('.tiptap').nth(1)).toBeFocused()
   await expect(drawer.locator('.tiptap').nth(1)).toHaveText('Second sidebar block')
   await expect(owner.locator('..')).not.toHaveClass(/collapsed/)
@@ -120,7 +120,7 @@ test('a delayed region open yields to a newer field, unlink or another selection
   const pending = page.locator('.block-region-entry.phx-click-loading, .block-slot-drawer.phx-hook-loading')
   const selectThen = async next => {
     latency.set(1200)
-    await frame.getByText('First sidebar block').click()
+    await clickPreviewContent(frame.getByText('First sidebar block'))
     await expect(pending).toHaveCount(1)
     await expect(drawer).toHaveCount(0)
     await next.click()

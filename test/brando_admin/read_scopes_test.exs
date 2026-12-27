@@ -146,7 +146,7 @@ defmodule BrandoAdmin.ReadScopesTest do
         {view, _html} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
         view |> element("#menu_form_form") |> render_change(%{"menu" => %{"drop_items_ids" => ["0"]}})
         view |> element("button[phx-click*='review_entry']") |> render_click()
-        render_async(view)
+        await_selector(view, "#menu_form-impact-content")
         view |> element("#menu_form-impact-content") |> render()
       end
 

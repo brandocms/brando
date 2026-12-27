@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const source = await readFile(new URL('../../assets/src/hooks/TransformerFields/index.js', import.meta.url), 'utf8')
-const { default: TransformerFields } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { default: TransformerFields, trackFieldEdits } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const input = (name, value, extra = {}) => ({
   name: `transformer_item[${name}]`, value, tagName: 'INPUT', type: 'text',
+  getAttribute() { return null },
   matches() { return this.disabled || false },
   ...extra,
 })
@@ -43,6 +44,84 @@ function change(hook, control, type = 'input') {
 }
 
 const params = call => [...new URLSearchParams(call.params)]
+
+test('ordinary transformer text follows its input delay, including an explicit blur', t => {
+  const { calls, row, tick } = setup(t)
+  const fields = ['120', '750', 'blur'].map((delay, index) =>
+    input('field' + index, 'Typed', { getAttribute: name => name === 'phx-debounce' ? delay : null }))
+  const hook = row('first', fields)
+  fields.forEach(control => change(hook, control))
+  tick(119)
+  assert.deepEqual(calls, [])
+  tick(1)
+  assert.deepEqual(calls.map(call => call.field), ['field0'])
+  tick(630)
+  assert.deepEqual(calls.map(call => call.field), ['field0', 'field1'])
+  change(hook, fields[2], 'change')
+  assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
+})
+
+test('a code editor recognizes only its own field echoes until the row unlocks', async () => {
+  const row = new EventTarget()
+  const edits = trackFieldEdits(input('key', '', { closest: () => row }))
+  const push = (field, value) => {
+    const lock = Promise.withResolvers()
+    const params = new URLSearchParams({ [`transformer_item[${field}]`]: value }).toString()
+    row.dispatchEvent(new CustomEvent('phx:push:update_field', {
+      detail: { payload: { field, params }, lockComplete: lock.promise },
+    }))
+    return lock
+  }
+  const first = push('key', 'A')
+  const last = push('key', 'A')
+  push('notes', 'N')
+  first.resolve()
+  await first.promise
+  assert.equal(edits.has('A'), true)
+  assert.equal(edits.has('N'), false)
+  last.resolve()
+  await last.promise
+  assert.equal(edits.has('A'), false)
+
+  // Ecto casts an entirely blank string to nil but keeps indentation on code.
+  const blank = push('key', ' \t\n\u0085')
+  assert.equal(edits.has(''), true)
+  blank.resolve()
+  await blank.promise
+  push('key', '  B')
+  push('key', '\uFEFF')
+  assert.equal(edits.has(''), false)
+  assert.equal(edits.has('B'), false)
+  assert.equal(edits.has('  B'), true)
+
+  edits.destroy()
+  push('key', 'B')
+  assert.equal(edits.has('B'), false)
+})
+
+for (const delay of ['blur', '300', '1000']) {
+  test(`a code textarea with debounce ${delay} publishes only its own pending edit on blur, once before unmount`, t => {
+    const { calls, row, tick } = setup(t)
+    const code = input('notes', 'Latest', {
+      tagName: 'TEXTAREA', type: 'textarea', getAttribute: name => name === 'phx-debounce' ? delay : null,
+    })
+    const title = input('title', 'Unrelated')
+    const hook = row('first', [title, code])
+    change(hook, title)
+    change(hook, code)
+    tick(100)
+    assert.deepEqual(calls, [])
+    code.value = 'Older reply'
+    const blur = Object.assign(new Event('blur'), { brandoFlush: true })
+    Object.defineProperty(blur, 'target', { value: code })
+    hook.el.dispatchEvent(blur)
+    hook.el.dispatchEvent(blur)
+    hook.destroyed()
+    document.dispatchEvent(new Event('brando:flush'))
+    tick(1000)
+    assert.deepEqual(calls.map(params), [[[code.name, 'Latest']]])
+  })
+}
 
 test('translation edits send the whole field once on save, scoped to their own row', t => {
   const { calls, row, tick } = setup(t)

@@ -1,5 +1,5 @@
 import { plainText } from './plainText.js'
-import { flushInput } from '../hooks/Form/saveForm.js'
+import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 
 const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
@@ -9,6 +9,7 @@ const plain = input => input.matches?.('textarea, input[type=text], input[type=e
 export function textSession(hook, load = () => import('./sharedText.js')) {
   const bindings = new Map()
   const deferred = new Map()
+  const selections = new Map()
   const root = hook.el
   const epoch = root.dataset.textSession
   const mixed = new Set(root.dataset.textMixed?.split(' '))
@@ -36,7 +37,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
   }
 
   const unsent = field => (field.pending && field.changed) || field.pendingClear
-  const waiting = () => composing || (epoch && (!library ||
+  const waiting = () => composing || selections.size || (epoch && (!library ||
     [...bindings.values()].some(field => unsent(field) && field.reconcile())))
   function resume() {
     if (!deferred.size || !current() || waiting()) return
@@ -47,8 +48,9 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
   function cancel() {
     if (!deferred.size) return
+    const saving = deferred.has(saveForm)
     deferred.clear()
-    if (epoch && current()) hook.saveRefused()
+    if (epoch && current()) hook.collectionRefused(saving)
   }
 
   function release(input) {
@@ -170,6 +172,33 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     else if (input.isConnected) bind(input)
   }
 
+  // A previous reply can remove the button that sent the next selection.
+  // Lock the field's stable rows until its latest reply instead. The reply
+  // dispatches b:validate (and so update_field) before the promise runs.
+  on('phx:push', ({ target, detail }) => {
+    if (!['select_option', 'reset', 'clear_invalid_options', 'add_preset'].includes(detail.event)) return
+    const picker = target.closest('[phx-hook="Brando.TransformerFields"] [data-component=":multi_select"]')
+    const rows = picker?.querySelector('[id$="-selected-rows"]')
+    if (!rows) return
+    const reply = detail.lock(rows)
+    selections.set(rows, reply)
+    hook.markInput()
+    reply.then(() => {
+      if (selections.get(rows) !== reply) return
+      selections.delete(rows)
+      if (root.contains(rows)) resume()
+      else cancel()
+    })
+  })
+
+  function checkSelections() {
+    for (const rows of selections.keys()) {
+      if (root.contains(rows)) continue
+      selections.delete(rows)
+      cancel()
+    }
+  }
+
   // An IME can still be active when a field returns to ordinary validation.
   // Track the actual editing control, including transformer inputs and
   // contenteditable editors, independently of any shared binding.
@@ -242,6 +271,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     get ready() { return loading },
     defer(key, action) {
       checkComposition()
+      checkSelections()
       if (epoch && !loading) start()
       if (!waiting()) return false
       deferred.set(key, action)
@@ -250,6 +280,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     cancelDeferred(key) { deferred.delete(key) },
     updated() {
       checkComposition()
+      checkSelections()
       for (const field of bindings.values()) field.reconcile()
     },
     destroy() {

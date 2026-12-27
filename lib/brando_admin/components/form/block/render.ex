@@ -2296,7 +2296,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               field={block_data[:text]}
               class={"h#{block_data[:level].value}"}
               placeholder={block_data[:placeholder].value}
-              phx-debounce={300}
+              phx-debounce={BrandoAdmin.Utils.input_debounce()}
               data-autosize={true}
               rows={1}
             />
@@ -2450,7 +2450,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                 <div id={"block-#{@uid}-rich-text-target-wrapper"} class="tiptap-target-wrapper" phx-update="ignore">
                   <div id={"block-#{@uid}-rich-text-target"} class="tiptap-target"></div>
                 </div>
-                <Input.input type={:hidden} field={text_block_data[:text]} class="tiptap-text" phx-debounce={300} />
+                <Input.input
+                  type={:hidden}
+                  field={text_block_data[:text]}
+                  class="tiptap-text"
+                  phx-debounce={BrandoAdmin.Utils.input_debounce()}
+                />
               </div>
             </div>
           </div>
@@ -3181,6 +3186,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                           module={RenderVar}
                           id={row_var_id(@uid, table_row, var)}
                           var={var}
+                          table_row={%{target: @target, key: SubformHelpers.row_key(table_row)}}
                           upload_component_id={SubformHelpers.row_key(table_row) && @block_id}
                           render={:all}
                           form_id={@form_id}

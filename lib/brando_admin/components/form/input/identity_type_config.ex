@@ -127,7 +127,7 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
           field={@config[@name]}
           label={@label}
           class={["text"]}
-          phx-debounce={300}
+          phx-debounce={BrandoAdmin.Utils.input_debounce(@opts)}
         />
       </Primitives.field_base>
     </div>

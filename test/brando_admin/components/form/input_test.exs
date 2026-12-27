@@ -35,6 +35,32 @@ defmodule BrandoAdmin.Components.Form.InputTest do
     end
   end
 
+  test "entry fields use the typing delay unless the form supplies one" do
+    entry = %TestEntry{} |> cast(%{}, [:title, :body]) |> to_form(as: :entry)
+    markets = %TestMarkets{} |> cast(%{}, [:area_served]) |> to_form(as: :markets)
+
+    for {kind, field} <- [
+          text: entry[:title],
+          textarea: entry[:body],
+          slug: entry[:title],
+          rich_text: entry[:body],
+          string_list: markets[:area_served]
+        ],
+        {opts, expected} <- [{[], "120"}, {[debounce: 0], "0"}, {[debounce: 750], "750"}, {[debounce: "blur"], "blur"}] do
+      html = render_component(Function.capture(Input, kind, 1), field: field, label: "Test", opts: opts)
+      assert Floki.attribute(Floki.parse_document!(html), "[phx-debounce]", "phx-debounce") == [expected]
+    end
+  end
+
+  test "the code editor keeps its own delay and accepts a site override" do
+    form = %TestEntry{} |> cast(%{}, [:body]) |> to_form(as: :entry)
+
+    for {opts, expected} <- [{[], "300"}, {[debounce: 750], "750"}] do
+      html = render_component(&Input.code/1, field: form[:body], label: "Code", opts: opts)
+      assert Floki.attribute(Floki.parse_document!(html), "textarea", "phx-debounce") == [expected]
+    end
+  end
+
   describe "i18n_text/1" do
     # Blueprint labels can arrive HTML-safe; interpolating one into an
     # aria-label crashed the whole form.

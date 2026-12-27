@@ -27,6 +27,8 @@ defmodule BrandoAdmin.Utils do
     |> Enum.join(", ")
   end
 
+  def input_debounce(opts \\ []), do: Access.get(opts, :debounce, 120)
+
   def prepare_subform_component(%{assigns: assigns} = socket) do
     schema = assigns.field.form.source.data.__struct__
 
@@ -46,7 +48,7 @@ defmodule BrandoAdmin.Utils do
       monospace: assign_opts[:monospace] || false,
       disabled: assign_opts[:disabled] || false,
       readonly: assign_opts[:readonly] || nil,
-      debounce: assign_opts[:debounce] || 300,
+      debounce: input_debounce(assign_opts),
       compact: assign_opts[:compact],
       instructions: g(schema, Map.get(socket.assigns.subform, :instructions)),
       label: g(schema, Map.get(socket.assigns.subform, :label))
@@ -91,7 +93,7 @@ defmodule BrandoAdmin.Utils do
       disabled: assign_opts[:disabled] || false,
       readonly: assign_opts[:readonly] || nil,
       locked: locked?(assign_opts),
-      debounce: assign_opts[:debounce] || 300,
+      debounce: input_debounce(assign_opts),
       compact: assign_opts[:compact],
       placeholder: g(schema, assign_opts[:placeholder]) || socket.assigns.placeholder,
       instructions: g(schema, assign_opts[:instructions]) || socket.assigns.instructions,
@@ -117,7 +119,7 @@ defmodule BrandoAdmin.Utils do
       disabled: assigns.opts[:disabled] || false,
       readonly: assigns.opts[:readonly] || nil,
       locked: locked?(assigns.opts),
-      debounce: assigns.opts[:debounce] || 300,
+      debounce: assigns[:debounce] || input_debounce(assigns.opts),
       compact: assigns.opts[:compact],
       placeholder: g(schema, assigns.opts[:placeholder]) || assigns.placeholder,
       instructions: g(schema, assigns.opts[:instructions]) || assigns.instructions,

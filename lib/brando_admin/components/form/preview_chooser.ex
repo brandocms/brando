@@ -56,6 +56,7 @@ defmodule BrandoAdmin.Components.Form.PreviewChooser do
           :for={preview <- @targets}
           type="button"
           class="preview-choice"
+          data-collect-entry="preview"
           disabled={!@blocks_ready?}
           phx-click={
             JS.push("select_preview_target", target: @form_cid, value: %{name: preview.name})

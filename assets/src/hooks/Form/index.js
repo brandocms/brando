@@ -1,6 +1,6 @@
 import tippy from 'tippy.js'
 import draftRecovery from './draftRecovery'
-import saveForm from './saveForm'
+import saveForm, { guardCollection } from './saveForm'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
@@ -21,6 +21,9 @@ export default (app) => ({
     this.$form = this.el.querySelector('form.main-form')
     this.saveRequested = ({ detail }) => saveForm(this, this.$form, detail)
     this.el.addEventListener('brando:save-entry', this.saveRequested)
+    this.beforeCollection = event => guardCollection(this.$form, event)
+    this.el.addEventListener('click', this.beforeCollection, true)
+    this.$form.addEventListener('submit', this.beforeCollection, true)
     // The continuation can overtake a debounced validation or a bind.
     // Count local input even in a widget that stops the event bubbling.
     // Bound documents report their own local changes, including undo.
@@ -236,8 +239,8 @@ export default (app) => ({
     this.$form.brandoInputRevision++
   },
 
-  saveRefused() {
-    app.toast.notification('error', this.el.dataset.textUnavailable)
+  collectionRefused(saving) {
+    app.toast.notification('error', saving ? this.el.dataset.textUnavailable : this.el.dataset.collectionUnavailable)
   },
 
   textSession(epoch = this.el.dataset.textSession) {
@@ -263,6 +266,8 @@ export default (app) => ({
   destroyed() {
     this.textSession(null)
     this.el.removeEventListener('brando:save-entry', this.saveRequested)
+    this.el.removeEventListener('click', this.beforeCollection, true)
+    this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)

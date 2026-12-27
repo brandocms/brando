@@ -267,6 +267,9 @@ defmodule BrandoIntegrationWeb.ArticleHTML do
       <nav>
         <a :for={alternate <- @entry.alternate_entries}>{alternate.title}</a>
       </nav>
+      <figure :if={match?(%Brando.Galleries.Gallery{}, @entry.photos)}>
+        <span :for={photo <- @entry.photos.gallery_objects} data-image-id={photo.image_id}></span>
+      </figure>
     </main>
     """
   end

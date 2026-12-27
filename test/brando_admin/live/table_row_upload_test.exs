@@ -115,11 +115,47 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
   defp saved_portraits(c) do
     [%{block: block}] = rows(c.page)
+    portraits(block)
+  end
 
+  defp portraits(block) do
     for row <- Enum.sort_by(block.table_rows, & &1.sequence) do
       vars = Map.new(row.vars, &{&1.key, &1})
       {vars["name"].value, vars["portrait"].image_id}
     end
+  end
+
+  test "review immediately after choosing a portrait includes it in the right row", c do
+    view = open(c)
+    media = cid_of(view, ~s(.media-field--line[id*="table_rows_0_vars_1"]))
+    form = cid_of(view, "#page_form-el")
+
+    queue_events(view, fn push ->
+      push.(media, "click", "select_image", %{"id" => to_string(c.image.id)})
+      push.(form, "hook", "review_entry", %{})
+    end)
+
+    await_selector(view, "#page_form-impact")
+    review = Brando.TransformerForms.form_assigns(view, "page_form").impact_review
+    [%{block: block}] = review.entry.entry_blocks
+    assert portraits(block) == [{"Alice", c.image.id}, {"Bob", nil}]
+  end
+
+  test "a reorder carrying stale portraits keeps the choice and the moved input can still clear it", c do
+    view = open(c)
+    media = cid_of(view, ~s(.media-field--line[id*="table_rows_0_vars_1"]))
+    sort = ~w(entry_block block sort_table_row_ids)
+    params = view |> render() |> form_params(block_form(c)) |> put_in(sort, ["1", "0"]) |> Map.put("_target", sort)
+
+    view |> with_target(media) |> render_click("select_image", %{"id" => to_string(c.image.id)})
+    settle(view)
+    assert shown_rows(view, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}]
+    view |> element(block_form(c)) |> render_change(params)
+    assert shown_rows(view, c) == [{"Bob", ""}, {"Alice", to_string(c.image.id)}]
+
+    Brando.EditSessionEditors.set(view, c.uid, ~w(entry_block block table_rows 1 vars 1 image_id), "")
+    save_and_stay(view)
+    assert saved_portraits(c) == [{"Bob", nil}, {"Alice", nil}]
   end
 
   defp shared_editors(c) do
@@ -142,6 +178,17 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
 
     {a, b, edit}
+  end
+
+  test "removing another editor's just-picked portrait saves the removal", c do
+    {a, b, _edit} = shared_editors(c)
+    cell = ~s(.media-field--line[id*="table_rows_0_vars_1"])
+    a |> with_target(cid_of(a, cell)) |> render_click("select_image", %{"id" => to_string(c.image.id)})
+    Brando.EditSessionEditors.await(fn -> shown_rows(b, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}] end)
+
+    b |> with_target(cid_of(b, cell)) |> render_click("reset_image", %{})
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
   end
 
   test "a reorder collected before a shared edit saves the newer text on the moved row", c do

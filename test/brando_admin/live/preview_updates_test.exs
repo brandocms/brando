@@ -10,6 +10,78 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     {:ok, page: page}
   end
 
+  describe "a gallery reordered just before collecting a form without block fields" do
+    setup %{current_user: user, conn: conn} do
+      put_test_env(:collaborative_text, false)
+      gallery = Repo.insert!(%Brando.Galleries.Gallery{config_target: "default"})
+
+      images =
+        for sequence <- 0..1 do
+          image = Factory.insert(:image, creator: user, status: :processed, focal: %Brando.Images.Focal{x: 50, y: 50})
+          Repo.insert!(%Brando.Galleries.GalleryObject{gallery_id: gallery.id, image_id: image.id, sequence: sequence})
+          to_string(image.id)
+        end
+
+      {:ok, article} =
+        Brando.SyncTest.create_article(%{title: "Media", slug: "media", language: "en", status: "published"}, user)
+
+      article |> Ecto.Changeset.change(photos_id: gallery.id) |> Repo.update!()
+      {view, _} = live_form(conn, "/admin/articles/update/#{article.id}/media", "article_form")
+      %{view: view, images: images, article: article}
+    end
+
+    test "the first preview shows the new order", c do
+      reorder_then(c.view, "open_live_preview")
+      assert_push_event(c.view, "b:live_preview", %{cache_key: key})
+      on_exit(fn -> LivePreview.cleanup_cache(key) end)
+      assert {:ok, html} = LivePreview.get_cache(key)
+      assert image_ids(html) == Enum.reverse(c.images)
+    end
+
+    test "the standalone preview opens with the new order", c do
+      key = open_preview(c.view, choice: "Related, named")
+      assert {:ok, original} = LivePreview.get_cache(key)
+      assert image_ids(original) == c.images
+      reorder_then(c.view, "open_live_preview_standalone")
+      assert_push_event(c.view, "b:open_window", %{})
+      assert {:ok, html} = LivePreview.get_cache(key)
+      assert image_ids(html) == Enum.reverse(c.images)
+    end
+
+    test "the shared link captures the new order", c do
+      reorder_then(c.view, "share_link")
+      assert_push_event(c.view, "b:alert", %{type: "info"})
+      html = Brando.Utils.binary_to_term(Repo.one!(Brando.Sites.Preview).html)
+      assert image_ids(html) == Enum.reverse(c.images)
+    end
+
+    test "a revision and a review requested together both have the new order", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      reorder_then(c.view, ["store_revision", "review_entry"])
+
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Revision saved"}}
+      assert {:ok, {_, {_, revision}}} = Brando.Revisions.get_last_revision(Brando.SyncTest.Article, c.article.id)
+      await_selector(c.view, "#article_form-impact")
+      review = Brando.TransformerForms.form_assigns(c.view, "article_form").impact_review
+
+      for entry <- [revision, review.entry] do
+        assert Enum.map(entry.photos.gallery_objects, &to_string(&1.image_id)) == Enum.reverse(c.images)
+      end
+    end
+
+    defp image_ids(html), do: html |> Floki.parse_document!() |> Floki.attribute("figure span", "data-image-id")
+
+    defp reorder_then(view, actions) do
+      gallery = cid_of(view, "#article_photos-sortable-gallery-objects")
+      form = cid_of(view, "#article_form-el")
+
+      queue_events(view, fn push ->
+        push.(gallery, "hook", "reposition", %{"order" => ["1", "0"]})
+        for action <- List.wrap(actions), do: push.(form, "hook", action, %{})
+      end)
+    end
+  end
+
   test "the chooser patches separately and closes only on a valid selection", c do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
     form = cid_of(view, "#page_form_form")

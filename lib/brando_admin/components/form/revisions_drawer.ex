@@ -68,6 +68,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
               :if={@tab == :revisions}
               type="button"
               class="btn btn--primary"
+              data-collect-entry="revision"
               phx-click={JS.push("store_revision", target: @form_cid)}
             >
               <.icon name="bookmark-plus" /> {gettext("Store current editor state")}
@@ -218,6 +219,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         <button
                           type="button"
                           class="btn btn--quiet revision-compare"
+                          data-collect-entry="review"
                           aria-describedby={"preview-revision-#{revision.revision}"}
                           phx-click={JS.push("review_entry", value: %{revision: revision.revision}, target: @form_cid)}
                         >

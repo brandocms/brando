@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { setEntryStatus, syncLV } from '../../utils'
+import { getPreviewFrame, setEntryStatus, syncLV, waitForPreviewDocument } from '../../utils'
 
 const sharing = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -40,7 +40,7 @@ async function openEntry(page) {
   await expect(headline(page)).toHaveValue('HEEx headline')
 }
 
-function observeSave(socket, { reviewed = false, writes = 1 } = {}) {
+function observeCollection(socket, event, { reviewed = false, writes = 1 } = {}) {
   const order = []
   const written = socket.sent(message => {
     const [, , , type, frame] = JSON.parse(message)
@@ -50,6 +50,10 @@ function observeSave(socket, { reviewed = false, writes = 1 } = {}) {
       if (frame.value.update) order.push('update')
     }
     if (frame.event === 'validate_block') order.push('validate')
+    if (event && frame.event === event) {
+      order.push(event)
+      return true
+    }
     if (frame.event === 'save_form') {
       const collect = frame.value.token == null || (reviewed && !order.includes('collect'))
       order.push(collect ? 'collect' : 'write')
@@ -60,7 +64,125 @@ function observeSave(socket, { reviewed = false, writes = 1 } = {}) {
   return { order, written }
 }
 
+const observeSave = (socket, options) => observeCollection(socket, null, options)
+
 test.afterEach(async ({ page }) => sharing(page, 'off'))
+
+const openPreview = async page => {
+  await page.keyboard.press('g')
+  await page.keyboard.press('p')
+}
+
+// The chooser and history drawer need their own server replies to open.
+// Let those through while keeping the real bind result from the field.
+async function holdBind(page) {
+  await page.locator('.brando-form').evaluate(el => window.liveSocket.owner(el, view => {
+    const hook = view.getHook(el)
+    const push = hook.pushEventTo.bind(hook)
+    hook.pushEventTo = (...args) => {
+      const result = push(...args)
+      if (args[1] !== 'shared_text' || !args[2].bind) return result
+      hook.pushEventTo = push
+      return result.then(reply => new Promise(resolve => { window.releaseBind = () => resolve(reply) }))
+    }
+  }))
+  return async () => {
+    await page.waitForFunction(() => window.releaseBind)
+    await page.evaluate(() => window.releaseBind())
+  }
+}
+
+for (const event of [
+  'open_live_preview', 'select_preview_target', 'open_live_preview_standalone', 'share_link', 'store_revision', 'review_entry',
+]) {
+  test(event + ' collects the block edit before the first render or snapshot', async ({ page }) => {
+    const socket = await replies(page)
+    await openEntry(page)
+    const frame = getPreviewFrame(page)
+    const standalone = event === 'open_live_preview_standalone'
+    if (standalone) {
+      await openPreview(page)
+      await expect(frame.locator('.heex-headline')).toHaveText('HEEx headline')
+    }
+    const { order, written } = observeCollection(socket, event)
+    const menu = event === 'select_preview_target' || event === 'store_revision'
+    const release = menu ? await holdBind(page) : socket.release
+    if (!menu) socket.hold()
+    const shortcut = event === 'open_live_preview'
+    if (shortcut) await page.locator('#page_title').fill('Orchard entry')
+    const input = headline(page)
+    await input.fill('Orchard gardens')
+    expect(await input.evaluate(el => el.brandoText?.changed && !el.brandoText.binding)).toBe(true)
+
+    const drawer = page.locator('[id$="-revisions-drawer"]')
+    const first = event.includes('preview') && waitForPreviewDocument(page)
+    const popup = standalone && page.waitForEvent('popup')
+    if (shortcut) {
+      await input.blur()
+      await openPreview(page)
+    } else if (event === 'select_preview_target') {
+      await page.locator('.live-preview-toggle').click()
+      await page.locator('.preview-choice').first().click()
+    } else if (standalone) {
+      await page.locator('.live-preview-blank').click()
+    } else if (event === 'share_link' || event === 'review_entry') {
+      await page.locator('.form-tool-more-trigger').click()
+      const name = event === 'share_link' ? 'Del forhåndsvisning' : 'Gjennomgå endringer'
+      await page.getByRole('button', { name }).click()
+    } else {
+      await page.getByRole('button', { name: 'Historikk', exact: true }).click()
+      await drawer.getByRole('tab', { name: /Versjoner/ }).click()
+      await drawer.getByRole('button', { name: 'Lagre gjeldende editortilstand' }).click()
+    }
+    await release()
+    await written
+    expect(order).toEqual(shortcut ? ['bind', 'bind', 'update', 'update', event] : ['bind', 'update', event])
+
+    if (first) {
+      const html = await first
+      expect(html).toContain('<h2 class="heex-headline">Orchard gardens</h2>')
+      if (shortcut) expect(html).toContain('<p class="heex-entry-title">Orchard entry</p>')
+      const preview = standalone ? await popup : frame
+      await expect(preview.locator('.heex-headline')).toHaveText('Orchard gardens')
+      if (standalone) await preview.close()
+    } else if (event === 'share_link') {
+      const link = page.getByRole('dialog', { name: 'Delbar link' }).getByRole('link')
+      const response = await page.request.get(new URL(await link.getAttribute('href'), page.url()).pathname)
+      expect(response.ok()).toBe(true)
+      expect(await response.text()).toContain('<h2 class="heex-headline">Orchard gardens</h2>')
+    } else {
+      if (event === 'store_revision') {
+        await drawer.locator('#revision-line-1').getByRole('button', { name: 'Sammenlign' }).click()
+      }
+      const review = page.getByRole('dialog', { name: 'Gjennomgå endringer' })
+      await expect(review.frameLocator('[data-side="after"] iframe').locator('.heex-headline')).toHaveText('Orchard gardens')
+    }
+  })
+}
+
+test('a preview opened between the two save requests sees later edits without changing the save', async ({ page }) => {
+  const socket = await replies(page)
+  const url = await createEntry(page)
+  await page.goto(url)
+  await syncLV(page)
+  const input = headline(page)
+  await input.fill('Collected for save')
+  socket.hold()
+  const collected = socket.received(frame => frame.includes('b:submit'))
+  await page.keyboard.press('ControlOrMeta+s')
+  await collected
+  await input.fill('Changed for preview')
+  await input.blur()
+  const opening = socket.received(frame => frame.includes('b:live_preview'))
+  await openPreview(page)
+  await opening
+  const first = waitForPreviewDocument(page)
+  socket.release()
+  expect(await first).toContain('<h2 class="heex-headline">Changed for preview</h2>')
+  await expect.poll(async () => (await page.request.get('/coastal-gardens')).text())
+    .toContain('<h2 class="heex-headline">Collected for save</h2>')
+  await expect(input).toHaveValue('Changed for preview')
+})
 
 test('the first save of a new page keeps a block edit validated after collection', async ({ page }) => {
   const socket = await replies(page)
@@ -279,6 +401,28 @@ async function refuseNextBind(input) {
   }))
 }
 
+test('a refused bind cancels the preview and its retry includes the edit', async ({ page }) => {
+  const socket = await replies(page)
+  await openEntry(page)
+  const input = headline(page)
+  await refuseNextBind(input)
+  const { order, written } = observeCollection(socket, 'open_live_preview')
+  socket.hold()
+  await input.fill('Island gardens')
+  await input.blur()
+  await openPreview(page)
+  socket.release()
+  await expect(page.locator('.toast--error .toast-text')).toContainText('Kunne ikke hente den delte teksten. Prøv på nytt.')
+  await expect.poll(() => order).toEqual(['bind', 'validate'])
+  await syncLV(page)
+  await expect(page.locator('.live-preview-wrapper iframe')).toHaveCount(0)
+  const first = waitForPreviewDocument(page)
+  await openPreview(page)
+  await written
+  expect(order).toEqual(['bind', 'validate', 'open_live_preview'])
+  expect(await first).toContain('<h2 class="heex-headline">Island gardens</h2>')
+})
+
 for (const action of ['save button', 'save and create new']) {
   test('a refused bind cancels ' + action + ' and the next save closes with the edit', async ({ page }) => {
     const socket = await replies(page)
@@ -414,30 +558,27 @@ test('a shortcut waits for composition in an ordinary block before saving', asyn
   await expect(page.locator('.heex-headline')).toHaveText('語')
 })
 
-test('an impact review starts collecting only after a pending bind', async ({ page }) => {
+test('saving an open review waits for a later edit and rejects the stale review', async ({ page }) => {
   const socket = await replies(page)
   await openEntry(page)
   const input = headline(page)
+  const release = await holdBind(page)
   await input.evaluate(el => window.liveSocket.owner(el, view => {
-    const hook = view.getHook(el.closest('.brando-form'))
-    const push = hook.pushEventTo.bind(hook)
-    hook.pushEventTo = (...args) => {
-      if (args[1] === 'shared_text' && args[2].bind) {
-        hook.pushEventTo = push
-        return new Promise(resolve => { window.releaseBind = () => resolve(push(...args)) })
-      }
-      return push(...args)
-    }
-    hook.handleEvent('b:submit', () => { window.askedToSubmit = true })
+    view.getHook(el.closest('.brando-form')).handleEvent('b:submit', () => { window.askedToSubmit = true })
   }))
   const { order, written } = observeSave(socket, { reviewed: true })
-  await input.fill('Island gardens')
+  // The review has started, but its dialog has not reached the editor yet.
+  socket.hold()
+  const reviewing = socket.sent(frame => frame.includes('"review_entry"'))
   await page.locator('.form-tool-more-trigger').click()
   await page.getByRole('button', { name: 'Gjennomgå endringer' }).click()
+  await reviewing
+  await input.fill('Island gardens')
+  socket.release()
   const review = page.getByRole('dialog', { name: 'Gjennomgå endringer' })
   await review.getByRole('button', { name: 'Lagre endringer' }).click()
   await page.waitForFunction(() => window.askedToSubmit)
-  await page.evaluate(() => window.releaseBind())
+  await release()
   await written
   expect(order).toEqual(['bind', 'update', 'collect', 'write'])
   // The review did not include the pending edit. Its guard must reject

@@ -16,7 +16,17 @@ export default app => ({
     queueMicrotask(() => {
       this.pending = false
       if (!this.el.isConnected || this.el.value === before) return
-      this.el.dispatchEvent(new Event('input', { bubbles: true }))
+      // A block must distinguish this echo of its own patch from a direct
+      // change at the same _target. LiveView reads phx-value-* from the
+      // form during dispatch of the hidden input's change.
+      const form = this.el.form
+      const block = form?.getAttribute('phx-change') === 'validate_block'
+      if (block) form.setAttribute('phx-value-_publish_input', 'true')
+      try {
+        this.el.dispatchEvent(new Event('input', { bubbles: true }))
+      } finally {
+        if (block) form.removeAttribute('phx-value-_publish_input')
+      }
     })
   }
 })

@@ -140,6 +140,25 @@ defmodule BrandoAdmin.EntryReviewTest do
     socket
   end
 
+  test "opening a comparison while a revision is collecting lets both requests finish", %{conn: conn, current_user: user} do
+    page = Factory.insert(:page, creator: user)
+    socket = conn |> edit(page) |> reviewed_socket()
+    {:noreply, socket} = Form.handle_event("close_entry_review", %{}, socket)
+
+    {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
+    assert_received {:collect_entry, "page_form", [:blocks], revision}
+    {:noreply, socket} = Form.handle_event("review_entry", %{}, socket)
+    assert_received {:collect_entry, "page_form", [:blocks], review}
+
+    reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: revision}
+    {:ok, socket} = Form.update(reply, socket)
+    assert {:ok, {_, {_, snapshot}}} = Revisions.get_last_revision(Page, page.id)
+    assert snapshot.title == "Reviewed title"
+    {:ok, socket} = Form.update(%{reply | tag: review}, socket)
+    assert socket.assigns.impact_review.entry.title == "Reviewed title"
+    assert {:ok, ^socket} = Form.update(reply, socket)
+  end
+
   test "a reviewed submit cannot interrupt a save already collecting blocks", %{conn: conn, current_user: user} do
     page = Factory.insert(:page, creator: user)
     socket = conn |> edit(page) |> reviewed_socket()

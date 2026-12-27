@@ -1,6 +1,8 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 import { drag } from '../../test-support/richTextRows'
+import { replies } from '../../test-support/latency'
+import { seededMedia } from '../../test-support/seededMedia'
 
 // An upload into a row names the row by its key as well as its index, so it
 // lands in the row it was started in when the rows are reordered while it
@@ -121,6 +123,7 @@ test.describe('block table rows', () => {
   const row = (page, name) => rows(page).filter({ has: page.locator(`input[value="${name}"]`) })
 
   async function twoRows(page) {
+    expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
     const table = await fixture(page, 'Brando.Content.TableTemplate', {
       name: 'Row portraits',
       vars: [
@@ -137,10 +140,10 @@ test.describe('block table rows', () => {
 
     await page.goto('/admin/pages/create')
     await syncLV(page)
-    await page.getByLabel('Title', { exact: true }).fill('Row portraits')
-    await page.getByLabel('URI', { exact: true }).fill('row-portraits')
-    await page.getByRole('button', { name: 'Add block', exact: true }).click()
-    await page.getByRole('button', { name: /TABLES/ }).click()
+    await page.locator('#page_title').fill('Row portraits')
+    await page.locator('#page_uri').fill('row-portraits')
+    await page.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
+    await page.getByRole('button', { name: /TABELLER/ }).click()
     await page.getByRole('button', { name: 'Row portraits', exact: true }).click()
     await syncLV(page)
     for (const name of ['Alice', 'Bob']) {
@@ -155,6 +158,41 @@ test.describe('block table rows', () => {
       await syncLV(page)
     }
   }
+
+  async function saveBeforePortraitReply(page, newName) {
+    const socket = await replies(page)
+    const { id } = await seededMedia(page, 'image', 'default', ['image.jpg'])
+    await twoRows(page)
+    const first = rows(page).first()
+    await imageField(first).getByRole('button', { name: 'Legg til', exact: true }).click()
+    await imageField(first).getByRole('button', { name: 'Velg bilde', exact: true }).click()
+    const pick = page.locator(`#image-picker .image-picker__image[phx-value-id="${id}"]`)
+    await expect(pick).toBeVisible()
+    await syncLV(page)
+    socket.hold()
+    const selected = socket.sent(frame => frame.includes('"select_image"'))
+    await pick.click()
+    await selected
+    if (newName) await nameOf(first).fill(newName)
+    await page.keyboard.press('ControlOrMeta+s')
+    socket.release()
+    await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+    await page.reload()
+    await syncLV(page)
+    await expect(rows(page)).toHaveCount(2)
+    await expect(nameOf(first)).toHaveValue(newName ?? 'Alice')
+    await expect(imageField(first)).toHaveAttribute('data-asset-id', String(id))
+    await expect(nameOf(rows(page).last())).toHaveValue('Bob')
+    await expect(imageField(rows(page).last())).not.toHaveAttribute('data-asset-id', /./)
+  }
+
+  test('the first save keeps a picked portrait before its reply without another edit', async ({ page }) => {
+    await saveBeforePortraitReply(page)
+  })
+
+  test('the first save keeps a picked portrait and the name typed before its reply', async ({ page }) => {
+    await saveBeforePortraitReply(page, 'Alicia')
+  })
 
   async function dragRow(page, from, to) {
     const source = await rows(page).nth(from).locator('.sort-handle').boundingBox()

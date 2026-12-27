@@ -25,6 +25,7 @@ import {
   inDialog,
   matches,
 } from './registry'
+import { flushPendingEdits } from '../hooks/Form/saveForm.js'
 
 const handlers = new Map()
 const sequencer = createSequencer()
@@ -152,7 +153,13 @@ function builtIn(app, id) {
     return () => {
       const toggle = previewToggle()
       if (!toggle || !app?.liveSocket) return false
-      app.liveSocket.execJS(toggle, toggle.dataset.togglePreview)
+      const execute = () => app.liveSocket.execJS(toggle, toggle.dataset.togglePreview)
+      // The shortcut bypasses the preview chooser's click commands.
+      const form = toggle.closest('.brando-form')?.querySelector('form.main-form')
+      if (!form || toggle.classList.contains('active')) execute()
+      else flushPendingEdits(form, () => {
+        if (toggle.isConnected && !toggle.disabled && !toggle.classList.contains('active')) execute()
+      }, 'preview')
       return true
     }
   }

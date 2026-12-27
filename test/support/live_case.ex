@@ -317,6 +317,14 @@ defmodule Brando.LiveCase do
       |> Map.put("_target", path)
       |> Plug.Conn.Query.encode()
 
+    queue_events(view, fn push ->
+      push.(cid, "form", "validate", params)
+      next.(fn target, event, payload -> push.(target, "click", event, payload) end)
+    end)
+  end
+
+  @doc "Queues events before the view can handle the first, then resumes it and waits for the updates."
+  def queue_events(view, events) do
     push = fn cid, type, event, value ->
       send(view.pid, %Phoenix.Socket.Message{
         topic: "lv:" <> view.id,
@@ -331,8 +339,7 @@ defmodule Brando.LiveCase do
     :sys.suspend(view.pid)
 
     try do
-      push.(cid, "form", "validate", params)
-      next.(fn target, event, payload -> push.(target, "click", event, payload) end)
+      events.(push)
     after
       :sys.resume(view.pid)
     end

@@ -1,10 +1,10 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { syncLV } from '../../utils'
+import { getPreviewFrame, syncLV, waitForPreviewDocument } from '../../utils'
 
 // The answer to an earlier event renders a rich text field's hidden input as
 // the server had it then. Arriving while newer text still waits on the
-// input's 300 ms debounce, it put the older value back, the debounce sent
+// input's debounce, it put the older value back, the debounce sent
 // that, and the editor went on showing text the form no longer had: a save
 // lost it, and so did a recovery copy taken meanwhile.
 
@@ -14,13 +14,48 @@ async function factory(page, schema, attributes) {
   return response.json()
 }
 
-test('text typed while the answer to earlier text is on its way stays in the field and is saved', async ({ page }) => {
-  const socket = await replies(page)
+async function createProject(page) {
   const client = await factory(page, 'E2eProject.Projects.Client', { name: 'Reply client', slug: 'reply-client', status: 'published', language: 'en' })
   const project = await factory(page, 'E2eProject.Projects.Project', {
     title: 'Pending reply', slug: 'pending-reply', client_id: client.id, introduction: '<p>Saved.</p>', status: 'published', language: 'en',
   })
-  const path = `/admin/projects/projects/update/${project.id}`
+  return `/admin/projects/projects/update/${project.id}`
+}
+
+test('the preview button sends the focused rich text before opening without waiting for validation', async ({ page }) => {
+  const socket = await replies(page)
+  expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
+  const path = await createProject(page)
+  await page.clock.install()
+  await page.goto(path)
+  await syncLV(page)
+  const editor = page.getByRole('textbox', { name: 'Introduction', exact: true })
+  await editor.focus()
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+  const order = []
+  socket.hold()
+  const opening = socket.sent(message => {
+    const [, , , type, frame] = JSON.parse(message)
+    if (type !== 'event') return false
+    if (frame.event === 'validate' || frame.event === 'commit_tiptap' || frame.event === 'open_live_preview') {
+      order.push(frame.event)
+    }
+    return frame.event === 'open_live_preview'
+  })
+  const first = waitForPreviewDocument(page)
+  await editor.fill('Just typed.')
+  await page.getByRole('button', { name: 'Direkte forhåndsvisning', exact: true }).click()
+  await opening
+  expect(order).toEqual(['commit_tiptap', 'open_live_preview'])
+  socket.release()
+  await page.clock.resume()
+  expect(await first).toContain('<p>Just typed.</p>')
+  await expect(getPreviewFrame(page).locator('.project-introduction')).toHaveText('Just typed.')
+})
+
+test('text typed while the answer to earlier text is on its way stays in the field and is saved', async ({ page }) => {
+  const socket = await replies(page)
+  const path = await createProject(page)
   // Page time runs as usual until paused below
   await page.clock.install()
   await page.goto(path)

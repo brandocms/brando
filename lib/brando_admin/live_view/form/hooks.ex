@@ -1417,6 +1417,23 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, clear_block_focus(socket)}
   end
 
+  defp handle_hooks_block_sync_info({:collect_entry, id, [], tag}, socket) do
+    send_update(BrandoAdmin.Components.Form, id: id, action: :collect_entry, tag: tag)
+    {:halt, socket}
+  end
+
+  defp handle_hooks_block_sync_info({:collect_entry, id, fields, tag}, socket) do
+    for field <- fields do
+      send_update(BrandoAdmin.Components.Form.BlockField,
+        id: "#{id}-blocks-#{field}",
+        event: "fetch_root_blocks",
+        tag: tag
+      )
+    end
+
+    {:halt, socket}
+  end
+
   defp handle_hooks_block_sync_info({:edit_text, pid, message}, socket) do
     if schema = socket.assigns[:schema] do
       send_update(BrandoAdmin.Components.Form,

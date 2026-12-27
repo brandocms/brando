@@ -73,23 +73,47 @@ const flushChanges = root => {
   flushFocused(root)
 }
 
-// The form hook and the submit button share a text session. Ask it about
-// edits in the whole entry, including blocks and inputs a click just left.
-// Recheck on release: the editor can type in another field while waiting.
-// A stable key coalesces repeated requests for the same action.
-export function flushPendingEdits(form, collect, key = collect) {
+// Ask about edits in the whole entry, including blocks and inputs a click
+// just left. A stable key coalesces repeated requests for the same action.
+// Retry the whole action: the editor can type elsewhere while waiting.
+function readyToCollect(form, key, retry) {
   const root = formRoot(form)
   const session = root?.brandoSession
   const epoch = root?.dataset?.textSession
   // Disconnect clears the session even if the rendered epoch stays put.
-  if (session === null || (epoch && !session)) return
-  const flush = () => {
-    if (session && (root.brandoSession !== session || root.dataset.textSession !== epoch || !root.contains(form))) return
-    if (form.isConnected === false || session?.defer(key, flush)) return
-    flushChanges(root)
-    if (!session?.defer(key, flush)) collect()
+  if (session === null || (epoch && !session) || form.isConnected === false) return false
+  const current = () => !session ||
+    (root.brandoSession === session && root.dataset.textSession === epoch && root.contains(form))
+  const resume = () => { if (current()) retry() }
+  if (session?.defer(key, resume)) return false
+  flushChanges(root)
+  return current() && !session?.defer(key, resume)
+}
+
+export function flushPendingEdits(form, collect, key = collect) {
+  const attempt = () => {
+    if (readyToCollect(form, key, attempt)) collect()
   }
-  flush()
+  attempt()
+}
+
+// Leave LiveView's click commands, focus handling and native submit alone
+// when ready. Otherwise stop the event before any of its handlers run and
+// repeat it only if the original control still represents the same action.
+export function guardCollection(form, event) {
+  if (event.type === 'submit' && event.target !== form) return
+  const button = event.type === 'click' && event.target.closest?.('[data-collect-entry]')
+  if (event.type === 'click' && !button) return
+  const key = button ? button.dataset.collectEntry : saveForm
+  const submitter = event.submitter
+  const retry = () => {
+    if (button) {
+      if (button.isConnected && button.dataset.collectEntry === key) button.click()
+    } else if (!submitter || submitter.form === form) form.requestSubmit(submitter)
+  }
+  if (readyToCollect(form, key, retry)) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
 }
 
 // A form that takes its fields as an event names it (`data-save-event`,

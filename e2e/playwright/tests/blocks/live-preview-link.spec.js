@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { getPreviewFrame, setPreviewDevice, syncLV, toggleLivePreview, waitForPreviewReady, withRealMotion } from '../../utils'
+import { clickPreviewContent, getPreviewFrame, setPreviewDevice, syncLV, toggleLivePreview, waitForPreviewReady, withRealMotion } from '../../utils'
 
 const member = page => page.locator('.block[data-block-type="module_entry"]')
 const nameField = page => member(page).getByLabel('Name', { exact: true })
@@ -350,16 +350,6 @@ async function previewNotes(page) {
   return getPreviewFrame(page)
 }
 
-async function clickPreviewContent(target) {
-  // After resizing the preview, Chromium can still send the click to the
-  // outer frame. Wait for the pointer to reach the target inside it.
-  await expect.poll(async () => {
-    await target.hover()
-    return target.evaluate(el => el.matches(':hover'))
-  }).toBe(true)
-  await target.click()
-}
-
 test('clicking a filled image ref focuses its visible configuration button', async ({ page }) => {
   const drawer = await articleWithNotes(page)
   await page.getByRole('button', { name: 'Further reading Rediger blokker · Footnotes' }).click()
@@ -390,7 +380,7 @@ test('clicking a module endnote opens its closed footnote drawer', async ({ page
   await expect(note).toBeFocused()
   await note.fill('En norsk kilde.')
   const frame = await previewAfterClosing(page, drawer)
-  await frame.locator('[data-footnote-body]').getByText('En norsk kilde.').click()
+  await clickPreviewContent(frame.locator('[data-footnote-body]').getByText('En norsk kilde.'))
   await expect(note).toBeFocused()
 })
 
@@ -430,6 +420,6 @@ test('a shared endnote opens from its owning text ref even when a copy comes fir
   const uid = await body.locator('.tiptap-footnote').getAttribute('data-footnote-uid')
   await expect(intro.locator('.tiptap-footnote')).toHaveAttribute('data-footnote-uid', uid)
   const frame = await previewNotes(page)
-  await frame.locator('[data-footnote-body]').getByText('En delt kilde.').click()
+  await clickPreviewContent(frame.locator('[data-footnote-body]').getByText('En delt kilde.'))
   await expect(note).toBeFocused()
 })

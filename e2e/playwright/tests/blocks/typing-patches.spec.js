@@ -29,6 +29,8 @@ test('typing patches the entry fields or the edited block, leaving other blocks 
   const headings = page.locator('.entry-block .header-block textarea')
   await expect(headings).toHaveCount(2)
   const title = page.getByLabel('Tittel', { exact: true })
+  await expect(title).toHaveAttribute('phx-debounce', '120')
+  await expect(headings.first()).toHaveAttribute('phx-debounce', '120')
   await expect(page.locator('input[name="page[css_classes]"]')).toHaveCount(1)
   events.length = 0
 

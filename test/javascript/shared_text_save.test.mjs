@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
 import { textSession } from '../../assets/src/Presence/textSession.js'
 import * as sharedText from '../../assets/src/Presence/sharedText.js'
-import saveForm, { flushPendingEdits } from '../../assets/src/hooks/Form/saveForm.js'
+import saveForm, { flushPendingEdits, guardCollection } from '../../assets/src/hooks/Form/saveForm.js'
 
 // A form with real Y.Text bindings. Only bind replies are delivered: an
 // already sent update must never need its acknowledgement to let a save go.
@@ -28,7 +28,7 @@ function setup(t) {
     const hook = {
       el: root, $form: form, handleEvent() {}, removeHandleEvent() {},
       markInput: t.mock.fn(),
-      saveRefused: () => notices.push('retry'),
+      collectionRefused: saving => notices.push(saving ? 'retry' : 'retry collection'),
       pushEventTo(_target, event, payload) {
         if (event === 'save_form') return sent.push(payload)
         const name = payload.path.at(-1)
@@ -62,7 +62,27 @@ function setup(t) {
         answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
       }
     }
-    return { root, form, sent, notices, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
+    const pick = (field = { isConnected: true }) => {
+      const target = { closest: () => ({ querySelector: () => field }), isConnected: true }
+      const loading = Promise.withResolvers()
+      const locked = Promise.withResolvers()
+      const detail = {
+        event: 'select_option', loadingComplete: loading.promise,
+        lock(el) {
+          assert.equal(el, field)
+          return locked.promise
+        },
+      }
+      handlers['phx:push']({ target, detail })
+      return {
+        target, field,
+        resolve() {
+          if (target.isConnected) loading.resolve()
+          if (field.isConnected) locked.resolve()
+        },
+      }
+    }
+    return { root, form, sent, notices, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -147,6 +167,75 @@ test('another collection shares the flush, with its own latest request and no sa
   await Promise.resolve()
   assert.deepEqual(sent, ['headline', 'last target', 'saving', { form: 'title=Original' }])
 })
+
+test('a repeated shortcut held by composition cannot start another save after the write', async t => {
+  const { open, form, sent, save } = setup(t)({ epoch: '' })
+  const field = open('title')
+  save({ stay: true })
+  field.emit('compositionstart')
+  save()
+  flushPendingEdits(form, () => sent.push('preview'), 'preview')
+  save({ token: 7 })
+  field.emit('compositionend')
+  await Promise.resolve()
+  assert.deepEqual(sent, [
+    { form: 'title=Original', stay: true }, { form: 'title=Original', token: 7 }, 'preview',
+  ])
+})
+
+test('a native submit repeats only once after binding and flushes the latest widget value', async t => {
+  const { open, form, sent, session } = setup(t)()
+  const field = open('title')
+  await session.ready
+  field.type('Waiting')
+  form.addEventListener('submit', e => guardCollection(form, e))
+  const button = { form }
+  form.addEventListener('submit', event => sent.push([form.title, event.submitter]))
+  form.requestSubmit = submitter => form.dispatchEvent(Object.assign(new Event('submit', { cancelable: true }), { submitter }))
+  document.addEventListener('brando:flush', () => { form.title = 'Flushed' })
+  assert.equal(form.requestSubmit(button), false)
+  assert.equal(form.requestSubmit(button), false)
+  assert.deepEqual(sent, [])
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['title', ['Flushed', button]])
+})
+
+test('a session that ends while flushing a widget cannot start collection', async t => {
+  const { form, root, session, sent } = setup(t)()
+  await session.ready
+  document.addEventListener('brando:flush', () => {
+    session.destroy()
+    root.brandoSession = null
+  })
+  flushPendingEdits(form, () => sent.push('preview'))
+  assert.deepEqual(sent, [])
+})
+
+for (const reason of ['disconnect', 'removed', 'refused']) {
+  test(reason + ' drops the queued preview click and allows the next one', async t => {
+    const { open, form, sent, notices, session, connect } = setup(t)()
+    const field = open('headline')
+    await session.ready
+    field.type('Pending')
+    const button = Object.assign(new EventTarget(), {
+      dataset: { collectEntry: 'preview' }, isConnected: true, closest: () => button,
+      click: () => button.dispatchEvent(new Event('click', { cancelable: true })),
+    })
+    button.addEventListener('click', event => guardCollection(form, event))
+    button.addEventListener('click', () => sent.push('preview'))
+    assert.equal(button.click(), false)
+    if (reason === 'disconnect') { session.destroy(); await connect().ready }
+    if (reason === 'removed') button.isConnected = false
+    field.answer(reason === 'refused' ? [] : undefined)
+    await Promise.resolve()
+    assert.deepEqual(notices, reason === 'refused' ? ['retry collection'] : [])
+    assert.ok(!sent.includes('preview'))
+    button.isConnected = true
+    assert.equal(button.click(), true)
+    assert.equal(sent.at(-1), 'preview')
+  })
+}
 
 test('collection waits for an IME edit past the bind reply and sees the committed value', async t => {
   const { open, form, sent } = setup(t)()
@@ -281,6 +370,51 @@ test('a review collection waits for typing while its continuation does not', asy
   open('another').type('Later')
   save({ token: 2 })
   assert.deepEqual(sent, ['headline', { form: 'title=Original', token: 1 }, { form: 'title=Original', token: 2 }])
+})
+
+test('a transformer waits for both multi-select replies before resuming a save and a preview', async t => {
+  const { pick, sent, form, save, session } = setup(t)({ epoch: '' })
+  const first = pick(), second = pick()
+  save()
+  save()
+  flushPendingEdits(form, () => sent.push('preview'))
+  assert.deepEqual(sent, [])
+  first.resolve()
+  first.target.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  second.resolve()
+  await Promise.resolve()
+  assert.deepEqual(sent, [{ form: 'title=Original' }, 'preview'])
+})
+
+test('a disappearing option button still waits for its field’s latest reply, even with no change', async t => {
+  const { pick, save, sent, session } = setup(t)({ epoch: '' })
+  const first = pick(), second = pick(first.field)
+  save({ stay: true })
+  first.resolve()
+  second.target.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  second.resolve()
+  await Promise.resolve()
+  assert.deepEqual(sent, [{ form: 'title=Original', stay: true }])
+  save()
+  assert.equal(sent.length, 2)
+})
+
+test('a removed transformer control cannot keep later saves waiting on a lost reply', async t => {
+  const { pick, save, sent, session } = setup(t)({ epoch: '' })
+  const { target, field } = pick()
+  save({ mode: 'new' })
+  target.isConnected = false
+  field.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  save()
+  assert.deepEqual(sent, [{ form: 'title=Original' }])
 })
 
 test('without sharing, composition holds the widget flush and never loads Yjs', async t => {

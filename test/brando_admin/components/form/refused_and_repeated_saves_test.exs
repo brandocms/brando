@@ -131,10 +131,13 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
         |> article_socket()
         |> Component.assign(:form_blueprint, Article.__form__(:default))
         |> Component.assign(:form, Phoenix.Component.to_form(change(article, %{})))
-        |> Component.assign(:block_changesets, %{blocks: [entry_block]})
+        |> Component.assign(:block_changesets, %{blocks: nil})
         |> Component.assign(:transformer_changesets, %{})
 
-      {socket, log} = with_log(fn -> Form.event_tag_received(socket, :store_revision) end)
+      {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
+      assert_received {:collect_entry, "article_form", [:blocks], tag}
+      reply = %{event: "provide_root_blocks", tag: tag, block_field: :blocks, root_changesets: [{"block", entry_block}]}
+      {{:ok, socket}, log} = with_log(fn -> Form.update(reply, socket) end)
 
       html = alert_html(socket)
       assert length(String.split(html, ~s{class="error-keys"})) == 2
@@ -165,6 +168,14 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     # The rows the transformer sends the form: the stored row with `link`
     defp rows(ctx, link), do: [Ecto.Changeset.change(hd(ctx.article.items), %{link: link, sequence: 0})]
 
+    defp store(socket, rows) do
+      {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
+      assert_received {:phoenix, :send_update, {_, %{event: "fetch_transformer_data", tag: tag}}}
+      reply = %{event: "provide_transformer_data", tag: tag, transformer_field: :items, transformer_data: rows}
+      {:ok, socket} = Form.update(reply, socket)
+      socket
+    end
+
     defp revisions(article) do
       Brando.Repo.aggregate(
         from(r in Brando.Revisions.Revision, where: r.entry_type == ^to_string(Article) and r.entry_id == ^article.id),
@@ -175,11 +186,8 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     test "is stored once the row is corrected", ctx do
       before = revisions(ctx.article)
 
-      unsafe =
-        article_socket(ctx)
-        |> Component.assign(:transformer_changesets, %{items: rows(ctx, ~s{<p onclick="x()">Row</p>})})
-
-      {socket, _log} = with_log(fn -> Form.event_tag_received(unsafe, :store_revision) end)
+      unsafe = rows(ctx, ~s{<p onclick="x()">Row</p>})
+      {socket, _log} = with_log(fn -> store(article_socket(ctx), unsafe) end)
 
       assert revisions(ctx.article) == before
       # What the editor sees after the refusal: the row's error in the form
@@ -189,9 +197,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
       assert socket.assigns.transformer_changesets == %{items: nil}
 
       _socket =
-        socket
-        |> Component.assign(:transformer_changesets, %{items: rows(ctx, "<p>Row</p>")})
-        |> Form.event_tag_received(:store_revision)
+        store(socket, rows(ctx, "<p>Row</p>"))
 
       assert revisions(ctx.article) == before + 1
     end
@@ -199,17 +205,12 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     # The revision was built from the rows the transformer sent: the form's
     # refused rows go with their error
     test "clears the row's error once the corrected revision is stored", ctx do
-      unsafe =
-        article_socket(ctx)
-        |> Component.assign(:transformer_changesets, %{items: rows(ctx, ~s{<p onclick="x()">Row</p>})})
-
-      {socket, _log} = with_log(fn -> Form.event_tag_received(unsafe, :store_revision) end)
+      unsafe = rows(ctx, ~s{<p onclick="x()">Row</p>})
+      {socket, _log} = with_log(fn -> store(article_socket(ctx), unsafe) end)
       refute socket.assigns.form.source.valid?
 
       socket =
-        socket
-        |> Component.assign(:transformer_changesets, %{items: rows(ctx, "<p>Row</p>")})
-        |> Form.event_tag_received(:store_revision)
+        store(socket, rows(ctx, "<p>Row</p>"))
 
       assert socket.assigns.form.source.valid?
       assert Ecto.Changeset.get_change(socket.assigns.form.source, :items) in [nil, []]

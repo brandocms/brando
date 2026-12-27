@@ -201,11 +201,12 @@ the same note ID.
 
 You can type while a plain input connects unless another form uses rich
 text for the same field. In that case the plain input waits for the
-session to confirm it can accept plain text. If you save while a field
-you edited is still connecting, Brando sends your latest edit before
-collecting the entry. If the field fails to connect, Brando cancels
-that save and asks you to try again. Saving again retries a failed
-download of the shared editor. Check the merged text before you save.
+session to confirm it can accept plain text. If a field you edited is
+still connecting, Brando sends your latest edit before it saves the
+entry, stores a revision, shows a review, opens a preview or shares
+one. If the field fails to connect, Brando cancels the action and asks
+you to try again. If the shared editor failed to load, the next attempt
+downloads it again. Check the merged text before you save.
 A rich text editor that was still loading when the connection dropped
 opens after you reconnect. You can reset a caption to its default while
 the editor loads. Saving waits for the reset to reach the shared text.
@@ -504,7 +505,10 @@ Every input type reads these:
   transfer bundle and applying a proposal keep top-level ones only.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
-* `debounce`: milliseconds between keystrokes and validation. Default 300.
+* `debounce`: milliseconds after the last keystroke before validation.
+  Entry and block text fields default to 120, the code editor to 300.
+  Set `debounce: 500` to wait half a second on a particular field or
+  `debounce: "blur"` to validate when the editor leaves it.
 * `size`: the input's width inside its fieldset: `:full` (default), `:half`
   or `:third`.
 * `hidden` and `show_if`: see [Showing a field depending on
@@ -1402,7 +1406,9 @@ Expanding an entry offers a picker for each of its asset fields, so media can
 be swapped or removed without uploading again.
 
 Entry inputs also support translated text and textareas, and array values
-such as `:string_list` and array-backed `:multi_select`.
+such as `:string_list` and array-backed `:multi_select`. Saving waits for the
+last choice in a multi-select. You can close a card as soon as you finish
+typing in a `:code` field, even with a long validation delay.
 
 ### Custom subform components
 

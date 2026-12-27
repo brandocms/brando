@@ -173,6 +173,7 @@ defmodule E2eProject.Projects.Client do
             input :title, :text, label: t("Title")
             input :label, :i18n_text
             input :description, :i18n_textarea
+            input :notes, :code, debounce: "blur"
             input :aliases, :string_list
 
             input :tags, :multi_select,
@@ -181,6 +182,22 @@ defmodule E2eProject.Projects.Client do
             input :featured, :checkbox
             input :size, :radios, options: &__MODULE__.size_options/2
             input :kind, :select, options: &__MODULE__.kind_options/2
+          end
+        end
+      end
+    end
+
+    form :transformer_grid do
+      tab gettext("Content") do
+        fieldset do
+          inputs_for :inline_rows do
+            cardinality :many
+            style {:transformer, :cover}
+            layout :grid
+            listing &__MODULE__.row_title/1
+
+            input :notes, :code
+            input :key, :code, debounce: 1000
           end
         end
       end
@@ -242,6 +259,12 @@ defmodule E2eProject.Projects.Client do
         end
       end
     end
+  end
+
+  def row_title(assigns) do
+    ~H"""
+    <span>{@entry.title}</span>
+    """
   end
 
   def kind_options(_, _) do
