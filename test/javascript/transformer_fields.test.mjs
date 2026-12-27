@@ -7,6 +7,7 @@ const { default: TransformerFields } = await import(`data:text/javascript;base64
 
 const input = (name, value, extra = {}) => ({
   name: `transformer_item[${name}]`, value, tagName: 'INPUT', type: 'text',
+  getAttribute() { return null },
   matches() { return this.disabled || false },
   ...extra,
 })
@@ -43,6 +44,22 @@ function change(hook, control, type = 'input') {
 }
 
 const params = call => [...new URLSearchParams(call.params)]
+
+test('ordinary transformer text follows its input delay, including an explicit blur', t => {
+  const { calls, row, tick } = setup(t)
+  const fields = ['120', '750', 'blur'].map((delay, index) =>
+    input('field' + index, 'Typed', { getAttribute: name => name === 'phx-debounce' ? delay : null }))
+  const hook = row('first', fields)
+  fields.forEach(control => change(hook, control))
+  tick(119)
+  assert.deepEqual(calls, [])
+  tick(1)
+  assert.deepEqual(calls.map(call => call.field), ['field0'])
+  tick(630)
+  assert.deepEqual(calls.map(call => call.field), ['field0', 'field1'])
+  change(hook, fields[2], 'change')
+  assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
+})
 
 test('translation edits send the whole field once on save, scoped to their own row', t => {
   const { calls, row, tick } = setup(t)

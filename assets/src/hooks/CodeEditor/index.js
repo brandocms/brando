@@ -5,6 +5,7 @@ import { keymap } from '@codemirror/view'
 import { indentWithTab } from '@codemirror/commands'
 import { EditorView, basicSetup } from 'codemirror'
 import { html } from '@codemirror/lang-html'
+import { flushInput } from '../Form/saveForm'
 
 const serverUpdate = Annotation.define()
 
@@ -12,6 +13,9 @@ export default (app) => ({
   mounted() {
     this.serverValue = this.el.dataset.value
     this.initialize()
+    // A toolbar click leaves CodeMirror, but LiveView's debounced change
+    // belongs to the hidden textarea, which never receives a real blur.
+    this.view.contentDOM.addEventListener('blur', () => flushInput(this.$input))
   },
 
   updated() {

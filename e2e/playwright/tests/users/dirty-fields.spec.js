@@ -1,11 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, setEntryStatus } from '../../utils'
-
-// Entry text inputs carry phx-debounce="300".
-const awaitFieldDebounce = async (page) => {
-  await page.waitForTimeout(350)
-  await syncLV(page)
-}
+import { awaitFieldDebounce, syncLV, setEntryStatus } from '../../utils'
 
 // Two editors on one entry (two browser contexts sharing a sandbox session).
 // Another editor's changes that have not reached this form yet are marked on

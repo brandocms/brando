@@ -1,4 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
 import { syncLV, awaitBlockDebounce } from '../../utils'
 
 // Field presence and follow mode (#2992 step 2): two editors in one block,
@@ -313,28 +314,27 @@ test.describe('Field presence', () => {
   // The server's answer to an earlier keystroke, arriving after the last
   // one, must not be put back when the editor leaves the field.
   test('a field typed into in bursts keeps every keystroke when the editor leaves it', async ({ page, secondUserPage }) => {
+    const socket = await replies(page)
     const url = await createPage(page, 'Presence Debounced Typing', ['HEEx Parity'])
     await open(page, url)
     await open(secondUserPage, url)
 
-    // a slow connection: the answer to a burst arrives after the next one
-    await page.evaluate(() => window.liveSocket.enableLatencySim(250))
-    try {
-      await headline(page).click()
-      await page.keyboard.press('ControlOrMeta+a')
-      await page.keyboard.type('Typed', { delay: 20 })
-      // the debounced change goes out…
-      await page.waitForTimeout(330)
-      // …and the next burst is typed before its answer is back
-      await page.keyboard.type(' in bursts', { delay: 10 })
-      await page.waitForTimeout(1500)
-      await page.keyboard.press('Tab')
-      await page.waitForTimeout(800)
+    // Deliver the answer to the first burst only after the second is sent.
+    await headline(page).click()
+    await page.keyboard.press('ControlOrMeta+a')
+    socket.hold()
+    const change = text => socket.sent(frame => frame.includes('"validate_block"') && frame.includes(text))
+    const first = change('Typed')
+    await page.keyboard.type('Typed')
+    await first
+    const second = change('bursts')
+    await page.keyboard.type(' in bursts')
+    await second
+    socket.release()
+    await syncLV(page)
+    await page.keyboard.press('Tab')
 
-      await expect(headline(page)).toHaveValue('Typed in bursts')
-      await expect(headline(secondUserPage)).toHaveValue('Typed in bursts', { timeout: 5000 })
-    } finally {
-      await page.evaluate(() => window.liveSocket.disableLatencySim())
-    }
+    await expect(headline(page)).toHaveValue('Typed in bursts')
+    await expect(headline(secondUserPage)).toHaveValue('Typed in bursts', { timeout: 5000 })
   })
 })

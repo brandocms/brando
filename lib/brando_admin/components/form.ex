@@ -154,6 +154,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
      |> assign(:impact_collection, nil)
+     |> assign(:revision_collection, nil)
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
@@ -186,7 +187,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:live_preview_schema_target, nil)
      |> assign(:pending_live_preview_target, nil)
      |> assign(:sharing_preview?, false)
-     |> assign(:live_preview_ready?, false)
+     |> assign(:preview_collections, %{})
      |> assign(:live_preview_active?, false)
      |> assign(:live_preview_cache_key, nil)
      |> assign(:preview_update, nil)
@@ -435,7 +436,8 @@ defmodule BrandoAdmin.Components.Form do
      assign(join_text(socket),
        read_generation: Brando.Authorization.Boundary.read_generation(),
        impact_review: nil,
-       impact_collection: nil
+       impact_collection: nil,
+       revision_collection: nil
      )}
   end
 
@@ -718,7 +720,7 @@ defmodule BrandoAdmin.Components.Form do
   # (`Brando.Villain.Footnotes`), so a block that holds any renders the page.
   def update(%{event: "update_live_preview_block", rendered_html: rendered_html} = params, socket) do
     if Villain.Footnotes.unresolved?(rendered_html),
-      do: {:ok, fetch_root_blocks(socket, :live_preview_update, 0)},
+      do: {:ok, Preview.queue(socket, :live_preview_update, 0)},
       else: send_live_preview_block(params, socket)
   end
 
@@ -728,7 +730,7 @@ defmodule BrandoAdmin.Components.Form do
   # own in the page to patch.
   def update(%{event: "render_preview_root", uid: uid, root: root}, %{assigns: %{live_preview_active?: true}} = socket) do
     if root.block.type == :slot do
-      {:ok, fetch_root_blocks(socket, :live_preview_update, 0)}
+      {:ok, Preview.queue(socket, :live_preview_update, 0)}
     else
       entry =
         socket.assigns.form.source
@@ -763,13 +765,13 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "update_live_preview"}, %{assigns: %{live_preview_active?: true}} = socket) do
     # update entire live preview (when deleting or inserting blocks)
-    {:ok, fetch_root_blocks(socket, :live_preview_update, 0)}
+    {:ok, Preview.queue(socket, :live_preview_update, 0)}
   end
 
   def update(%{event: "reload_live_preview"}, %{assigns: %{live_preview_active?: true}} = socket) do
     # a media association changed — reload the iframe so the host frontend re-mounts
     # the new player (morphdom can't run the frontend's JS boot for new media)
-    {:ok, fetch_root_blocks(socket, :live_preview_reload, 0)}
+    {:ok, Preview.queue(socket, :live_preview_reload, 0)}
   end
 
   def update(%{event: "reload_live_preview"}, socket) do
@@ -1133,6 +1135,13 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{action: :accept_review}, socket), do: {:ok, socket}
 
+  def update(
+        %{event: "provide_root_blocks", tag: {:preview, action, ref}, block_field: field, root_changesets: roots},
+        socket
+      ) do
+    {:ok, preview_part(socket, action, ref, field, roots)}
+  end
+
   # got all root changesets for the block field
   def update(
         %{event: "provide_root_blocks", tag: {:preview_update, token}, block_field: field, root_changesets: roots},
@@ -1197,9 +1206,11 @@ defmodule BrandoAdmin.Components.Form do
      |> event_tag_received(tag)}
   end
 
-  def update(%{action: :event_tag_received, tag: tag}, socket) do
-    {:ok, event_tag_received(socket, tag)}
-  end
+  def update(%{action: :collect_entry, tag: {:impact, ref}}, socket),
+    do: {:ok, impact_part(socket, ref, nil, [])}
+
+  def update(%{action: :collect_entry, tag: {:preview, action, ref}}, socket),
+    do: {:ok, preview_part(socket, action, ref, nil, [])}
 
   # A subform's add, insert, remove or reorder, applied to this form's own
   # changeset — always the latest — rather than to the copy the subform last
@@ -1248,7 +1259,7 @@ defmodule BrandoAdmin.Components.Form do
           |> tap(&FrontendEditor.field_changed/1)
           |> maybe_invalidate_live_preview_assign([field])
           |> maybe_rerender_live_preview_for([to_string(field)])
-          |> maybe_fetch_root_blocks(:live_preview_update, 0)
+          |> Preview.queue(:live_preview_update, 0)
 
         {:ok, if(remote?, do: socket, else: ship_all_field_changes(socket))}
     end
@@ -2443,7 +2454,7 @@ defmodule BrandoAdmin.Components.Form do
       if(Map.has_key?(assocs, field), do: Map.update!(assocs, field, refresh), else: assocs)
     )
     |> maybe_invalidate_live_preview_assign([field])
-    |> maybe_fetch_root_blocks(:live_preview_update, 0)
+    |> Preview.queue(:live_preview_update, 0)
   end
 
   defp refresh_gallery_image(%Changeset{} = gallery, image) do
@@ -3034,7 +3045,7 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> maybe_invalidate_live_preview_assign(path)
     |> maybe_rerender_live_preview_for(path_to_strings(path))
-    |> then(&if(force_live_preview_update, do: fetch_root_blocks(&1, :live_preview_update, 0), else: &1))
+    |> then(&if(force_live_preview_update, do: Preview.queue(&1, :live_preview_update, 0), else: &1))
     |> then(&{:ok, &1})
   end
 
@@ -3165,7 +3176,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp maybe_full_rerender_live_preview(%{assigns: %{has_blocks?: true}} = socket, true) do
-    fetch_root_blocks(socket, :live_preview_full_rerender, 0)
+    Preview.queue(socket, :live_preview_full_rerender, 0)
   end
 
   defp maybe_assign_block_map(socket) do
@@ -4440,7 +4451,7 @@ defmodule BrandoAdmin.Components.Form do
       |> maybe_invalidate_live_preview_assign([field])
       |> maybe_rerender_live_preview_for([to_string(field)])
     end)
-    |> maybe_fetch_root_blocks(:live_preview_update, 0)
+    |> Preview.queue(:live_preview_update, 0)
   end
 
   # Changes held while this editor was in their field apply once it has left
@@ -5461,252 +5472,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  def event_tag_received(socket, :store_revision) do
-    blocks_ready? = !Enum.any?(Map.values(socket.assigns.block_changesets), &is_nil/1)
-    transformers_ready? = !Enum.any?(Map.values(socket.assigns.transformer_changesets), &is_nil/1)
-
-    if blocks_ready? && transformers_ready? do
-      %{block_changesets: block_changesets, transformer_changesets: transformer_changesets} = socket.assigns
-      put_again = Enum.map(Map.keys(block_changesets), &:"entry_#{&1}") ++ Map.keys(transformer_changesets)
-
-      changeset =
-        block_changesets
-        |> assoc_all_block_fields(without_rows(socket.assigns.form.source, put_again))
-        |> assoc_all_transformer_fields(transformer_changesets, socket.assigns.form_blueprint)
-        # The form's changeset may not come from a cast (another editor's
-        # field change, a working copy): checked here as a save checks it,
-        # again where an earlier check refused a value that has changed since
-        |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
-
-      socket
-      |> store_revision(changeset, put_again)
-      |> clear_blocks_root_changesets()
-      |> reset_transformer_changesets()
-    else
-      socket
-    end
-  end
-
-  def event_tag_received(socket, :share) do
-    changeset = socket.assigns.form.source
-    block_changesets = socket.assigns.block_changesets
-    updated_entry_assocs = socket.assigns.updated_entry_assocs
-
-    if Enum.any?(Map.values(block_changesets), &is_nil/1) do
-      socket
-    else
-      schema = socket.assigns.schema
-      changeset = assoc_all_block_fields(block_changesets, changeset)
-      user = socket.assigns.current_user
-      socket = assign(socket, :sharing_preview?, false)
-
-      case LivePreview.share(
-             schema,
-             changeset,
-             user,
-             updated_entry_assocs,
-             socket.assigns.live_preview_schema_target
-           ) do
-        {:ok, preview_url, expiration_days} ->
-          message =
-            gettext(
-              ~s(A shareable time limited URL has been created. The URL will expire %{expiration_days} days from now.<br><br><a href="%{preview_url}" target="_blank">OPEN LINK</a>),
-              %{expiration_days: expiration_days, preview_url: Alert.escape(preview_url)}
-            )
-
-          socket
-          |> clear_blocks_root_changesets()
-          |> push_event("b:alert", %{
-            title: gettext("Get shareable link"),
-            html: message,
-            type: "info"
-          })
-
-        {:error, :forbidden} ->
-          push_event(socket, "b:alert", %{
-            title: gettext("Cannot share preview"),
-            message: gettext("You do not have permission to export this entry."),
-            type: "error"
-          })
-
-        {:error, :no_frontend_assets} ->
-          push_event(socket, "b:alert", %{
-            title: gettext("Cannot share preview"),
-            message:
-              gettext(
-                "The site has no frontend build to share this preview with, so no link was created. Build it into priv/static with pnpm build in assets/frontend, then try again."
-              ),
-            type: "error"
-          })
-
-        {:error, :dev_site_without_set} ->
-          push_event(socket, "b:alert", %{
-            title: gettext("Cannot share preview"),
-            message:
-              gettext(
-                "This site loads its frontend from the Vite dev server, which a shared link cannot use, and it has no uploaded asset set, so no link was created. Build the site's frontend and upload the build as its asset set, then try again."
-              ),
-            type: "error"
-          })
-
-        {:error, reason} ->
-          Logger.error("Sharing a preview failed: #{inspect(reason)}")
-
-          push_event(socket, "b:alert", %{
-            title: gettext("Cannot share preview"),
-            message:
-              gettext(
-                "The frontend assets for this preview could not be captured, so no link was created. Check the server log and try again."
-              ),
-            type: "error"
-          })
-      end
-    end
-  end
-
-  # live preview for schema without blocks
-  def event_tag_received(%{assigns: %{has_blocks?: false}} = socket, :live_preview) do
-    changeset = socket.assigns.form.source
-    updated_entry_assocs = socket.assigns.updated_entry_assocs
-    schema = socket.assigns.schema
-
-    if changeset.errors == [] do
-      case LivePreview.initialize(
-             schema,
-             changeset,
-             updated_entry_assocs,
-             socket.assigns.live_preview_schema_target
-           ) do
-        {:ok, cache_key} ->
-          socket
-          |> assign(:live_preview_active?, true)
-          |> put_live_preview_key(cache_key)
-          |> assign_entry_fields_demanding_live_preview_rerender(schema)
-          |> assign_entry_fields_demanding_live_preview_reassign(schema)
-          |> push_event("b:live_preview", %{cache_key: cache_key})
-
-        {:error, err} ->
-          require Logger
-
-          Logger.error("""
-          => Live Preview error: #{inspect(err)}
-          """)
-
-          push_event(socket, "b:alert", %{
-            title: "Live Preview error",
-            message: err,
-            type: "error"
-          })
-      end
-    else
-      form_blueprint = socket.assigns.form_blueprint
-
-      socket
-      |> push_errors(changeset, form_blueprint, schema, :live_preview)
-    end
-  end
-
-  def event_tag_received(socket, :live_preview) do
-    block_changesets = socket.assigns.block_changesets
-    changeset = socket.assigns.form.source
-    updated_entry_assocs = socket.assigns.updated_entry_assocs
-
-    if Enum.any?(Map.values(block_changesets), &is_nil/1) do
-      socket
-    else
-      # initialize live preview
-      schema = socket.assigns.schema
-      form_blueprint = socket.assigns.form_blueprint
-      changeset = assoc_all_block_fields(block_changesets, changeset)
-
-      if changeset.errors == [] do
-        initialize_block_live_preview(socket, schema, changeset, updated_entry_assocs)
-      else
-        socket
-        |> clear_blocks_root_changesets()
-        |> push_errors(changeset, form_blueprint, schema, :live_preview)
-      end
-    end
-  end
-
-  # live preview standalone for schema without blocks
-  def event_tag_received(%{assigns: %{has_blocks?: false}} = socket, :live_preview_standalone) do
-    changeset = socket.assigns.form.source
-    updated_entry_assocs = socket.assigns.updated_entry_assocs
-    schema = socket.assigns.schema
-
-    if changeset.errors == [] do
-      cache_key = socket.assigns.live_preview_cache_key
-
-      LivePreview.update_cache(cache_key, schema, changeset, updated_entry_assocs)
-      send(self(), {:toast, gettext("Opening standalone live preview...")})
-
-      url = "/__livepreview?key=#{cache_key}&mode=standalone"
-
-      socket
-      |> push_event("b:open_window", %{url: url})
-    else
-      form_blueprint = socket.assigns.form_blueprint
-
-      socket
-      |> push_errors(changeset, form_blueprint, schema, :live_preview)
-    end
-  end
-
-  def event_tag_received(socket, :live_preview_standalone) do
-    block_changesets = socket.assigns.block_changesets
-    updated_entry_assocs = socket.assigns.updated_entry_assocs
-
-    if Enum.any?(Map.values(block_changesets), &is_nil/1) do
-      socket
-    else
-      # initialize live preview
-      schema = socket.assigns.schema
-      form_blueprint = socket.assigns.form_blueprint
-      changeset = assoc_all_block_fields(block_changesets, socket.assigns.form.source)
-
-      if changeset.errors == [] do
-        cache_key = socket.assigns.live_preview_cache_key
-        schema = socket.assigns.schema
-
-        LivePreview.update_cache(cache_key, schema, changeset, updated_entry_assocs)
-        send(self(), {:toast, gettext("Opening standalone live preview...")})
-
-        url = "/__livepreview?key=#{cache_key}&mode=standalone"
-
-        socket
-        |> clear_blocks_root_changesets()
-        |> push_event("b:open_window", %{url: url})
-      else
-        socket
-        |> clear_blocks_root_changesets()
-        |> push_errors(changeset, form_blueprint, schema, :live_preview)
-      end
-    end
-  end
-
-  def event_tag_received(%{assigns: %{pending_live_preview_target: nil}} = socket, :live_preview_target),
-    do: clear_blocks_root_changesets(socket)
-
-  def event_tag_received(socket, :live_preview_target) do
-    block_changesets = socket.assigns.block_changesets
-
-    if Enum.any?(Map.values(block_changesets), &is_nil/1) do
-      socket
-    else
-      changeset = assoc_all_block_fields(block_changesets, socket.assigns.form.source)
-      schema = socket.assigns.schema
-      target = socket.assigns.pending_live_preview_target
-      socket = socket |> clear_blocks_root_changesets() |> assign(:pending_live_preview_target, nil)
-
-      if changeset.errors == [] do
-        switch_live_preview_target(socket, schema, changeset, target)
-      else
-        push_errors(socket, changeset, socket.assigns.form_blueprint, schema, :live_preview)
-      end
-    end
-  end
-
   def event_tag_received(socket, tag) do
     socket
     |> clear_blocks_root_changesets()
@@ -5720,8 +5485,150 @@ defmodule BrandoAdmin.Components.Form do
   defp assign_received(socket, key, true), do: assign(socket, key, true)
   defp assign_received(socket, _key, false), do: socket
 
-  defp initialize_block_live_preview(socket, schema, changeset, updated_entry_assocs) do
-    # fetch all blocks' rendered_html
+  # An entry can be previewed while a save waits for its token. Give each
+  # action its own replies so it cannot use or clear the save's rows. A
+  # later request for the same action supersedes only that request.
+  defp collect_preview(socket, action) do
+    assigns = socket.assigns
+
+    if assigns.block_map == [] && !assigns[:text_session] && !assigns[:has_transformers?] do
+      open_preview(socket, action, assigns.form.source)
+    else
+      request_preview(socket, action)
+    end
+  end
+
+  defp request_preview(socket, action) do
+    ref = make_ref()
+    tag = {:preview, action, ref}
+    parts = Map.new(socket.assigns.block_map, fn {field, _, _, _} -> {field, nil} end)
+    pending = Map.put(socket.assigns.preview_collections, action, {ref, parts})
+
+    if parts == %{},
+      do: collect_entry(socket, tag),
+      else: fetch_root_blocks(socket, tag)
+
+    assign(socket, :preview_collections, pending)
+  end
+
+  defp preview_part(socket, action, ref, field, roots) do
+    pending = socket.assigns.preview_collections
+
+    case pending[action] do
+      {^ref, parts} when is_map_key(parts, field) or (is_nil(field) and map_size(parts) == 0) ->
+        rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
+        parts = if field, do: Map.put(parts, field, rows), else: parts
+
+        if nil in Map.values(parts) do
+          assign(socket, :preview_collections, Map.put(pending, action, {ref, parts}))
+        else
+          changeset = assoc_all_block_fields(parts, socket.assigns.form.source)
+
+          socket
+          |> assign(:preview_collections, Map.delete(pending, action))
+          |> open_preview(action, changeset)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp open_preview(socket, :share, changeset) do
+    schema = socket.assigns.schema
+    user = socket.assigns.current_user
+    updated_entry_assocs = socket.assigns.updated_entry_assocs
+    socket = assign(socket, :sharing_preview?, false)
+
+    case LivePreview.share(
+           schema,
+           changeset,
+           user,
+           updated_entry_assocs,
+           socket.assigns.live_preview_schema_target
+         ) do
+      {:ok, preview_url, expiration_days} ->
+        message =
+          gettext(
+            ~s(A shareable time limited URL has been created. The URL will expire %{expiration_days} days from now.<br><br><a href="%{preview_url}" target="_blank">OPEN LINK</a>),
+            %{expiration_days: expiration_days, preview_url: Alert.escape(preview_url)}
+          )
+
+        socket
+        |> push_event("b:alert", %{
+          title: gettext("Get shareable link"),
+          html: message,
+          type: "info"
+        })
+
+      {:error, :forbidden} ->
+        push_event(socket, "b:alert", %{
+          title: gettext("Cannot share preview"),
+          message: gettext("You do not have permission to export this entry."),
+          type: "error"
+        })
+
+      {:error, :no_frontend_assets} ->
+        push_event(socket, "b:alert", %{
+          title: gettext("Cannot share preview"),
+          message:
+            gettext(
+              "The site has no frontend build to share this preview with, so no link was created. Build it into priv/static with pnpm build in assets/frontend, then try again."
+            ),
+          type: "error"
+        })
+
+      {:error, :dev_site_without_set} ->
+        push_event(socket, "b:alert", %{
+          title: gettext("Cannot share preview"),
+          message:
+            gettext(
+              "This site loads its frontend from the Vite dev server, which a shared link cannot use, and it has no uploaded asset set, so no link was created. Build the site's frontend and upload the build as its asset set, then try again."
+            ),
+          type: "error"
+        })
+
+      {:error, reason} ->
+        Logger.error("Sharing a preview failed: #{inspect(reason)}")
+
+        push_event(socket, "b:alert", %{
+          title: gettext("Cannot share preview"),
+          message:
+            gettext(
+              "The frontend assets for this preview could not be captured, so no link was created. Check the server log and try again."
+            ),
+          type: "error"
+        })
+    end
+  end
+
+  defp open_preview(socket, :live_preview_target, changeset) do
+    target = socket.assigns.pending_live_preview_target
+    socket = assign(socket, :pending_live_preview_target, nil)
+
+    cond do
+      is_nil(target) -> socket
+      changeset.errors == [] -> switch_live_preview_target(socket, socket.assigns.schema, changeset, target)
+      true -> push_errors(socket, changeset, socket.assigns.form_blueprint, socket.assigns.schema, :live_preview)
+    end
+  end
+
+  defp open_preview(socket, :live_preview_refresh, _changeset), do: maybe_full_rerender_live_preview(socket, true)
+
+  defp open_preview(socket, _, %{errors: [_ | _]} = changeset),
+    do: push_errors(socket, changeset, socket.assigns.form_blueprint, socket.assigns.schema, :live_preview)
+
+  defp open_preview(socket, :live_preview_standalone, changeset) do
+    cache_key = socket.assigns.live_preview_cache_key
+    LivePreview.update_cache(cache_key, socket.assigns.schema, changeset, socket.assigns.updated_entry_assocs)
+    send(self(), {:toast, gettext("Opening standalone live preview...")})
+    push_event(socket, "b:open_window", %{url: "/__livepreview?key=#{cache_key}&mode=standalone"})
+  end
+
+  defp open_preview(socket, :live_preview, changeset) do
+    schema = socket.assigns.schema
+    updated_entry_assocs = socket.assigns.updated_entry_assocs
+
     case LivePreview.initialize(
            schema,
            changeset,
@@ -5732,7 +5639,6 @@ defmodule BrandoAdmin.Components.Form do
         socket
         |> assign(:live_preview_active?, true)
         |> put_live_preview_key(cache_key)
-        |> clear_blocks_root_changesets()
         |> assign_entry_fields_demanding_live_preview_rerender(schema)
         |> assign_entry_fields_demanding_live_preview_reassign(schema)
         |> push_event("b:live_preview", %{cache_key: cache_key})
@@ -5873,6 +5779,7 @@ defmodule BrandoAdmin.Components.Form do
         phx-hook="Brando.Form"
         data-text-session={@text_session || nil}
         data-text-unavailable={@text_session && refused_save_text(:text_unavailable)}
+        data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
         data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
@@ -6064,6 +5971,7 @@ defmodule BrandoAdmin.Components.Form do
                 :if={@has_live_preview? && length(@live_preview_targets) == 1}
                 id={"#{@id}-preview-trigger"}
                 phx-click={JS.push("open_live_preview", target: @myself)}
+                data-collect-entry={!@live_preview_active? && "preview"}
                 data-toggle-preview={JS.push("open_live_preview", target: @myself)}
                 class={["live-preview-toggle form-tool-preview form-tool-icon", @live_preview_active? && "active"]}
                 type="button"
@@ -6429,7 +6337,13 @@ defmodule BrandoAdmin.Components.Form do
           <.icon name="languages" />
           <span>{gettext("Languages")}</span>
         </button>
-        <button :if={@review?} type="button" class="menu-item" phx-click={JS.push("review_entry", target: @target)}>
+        <button
+          :if={@review?}
+          type="button"
+          class="menu-item"
+          data-collect-entry="review"
+          phx-click={JS.push("review_entry", target: @target)}
+        >
           <.icon name="copy" />
           <span>{gettext("Review changes")}</span>
         </button>
@@ -6437,6 +6351,7 @@ defmodule BrandoAdmin.Components.Form do
           :if={@share?}
           type="button"
           class="menu-item"
+          data-collect-entry="share"
           phx-click={JS.push("share_link", target: @target)}
           aria-busy={to_string(@sharing?)}
           disabled={@sharing?}
@@ -7207,27 +7122,11 @@ defmodule BrandoAdmin.Components.Form do
     end)
   end
 
-  def handle_event("save", _params, %{assigns: %{has_blocks?: true}} = socket) do
+  def handle_event("save", _params, %{assigns: assigns} = socket)
+      when assigns.has_blocks? or (assigns.has_transformers? and not assigns.all_transformers_received?) do
     if is_nil(socket.assigns[:save_token]) and collecting_save?(socket),
       do: {:noreply, socket},
       else: collect_for_save(socket)
-  end
-
-  def handle_event(
-        "save",
-        _params,
-        %{assigns: %{has_transformers?: true, all_transformers_received?: false}} = socket
-      ) do
-    # no blocks, but has transformers that haven't been collected yet
-    socket = collect_review_guard(socket)
-    fetch_transformer_data(socket, save_tag(socket))
-    send(self(), {:progress_popup, "Saving..."})
-
-    {:noreply,
-     socket
-     |> ship_all_field_changes()
-     |> assign(:processing, true)
-     |> assign(:save_collecting_since, System.monotonic_time(:millisecond))}
   end
 
   @decorate span("brando.form.save",
@@ -8018,7 +7917,7 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("share_link", _, socket) do
     send(self(), {:toast, gettext("Gathering blocks for sharing...")})
     socket = assign(socket, :sharing_preview?, true)
-    {:noreply, fetch_root_blocks(socket, :share, 500)}
+    {:noreply, collect_preview(socket, :share)}
   end
 
   def handle_event("close_entry_review", _, socket) do
@@ -8032,14 +7931,7 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("store_revision", _, socket) do
     send(self(), {:toast, gettext("Saving a revision...")})
 
-    socket =
-      socket
-      |> clear_blocks_root_changesets()
-      |> reset_transformer_changesets()
-
-    fetch_transformer_data(socket, :store_revision)
-
-    {:noreply, fetch_root_blocks(socket, :store_revision, 150)}
+    {:noreply, collect_impact(socket, {:store, nil})}
   end
 
   def handle_event("select_preview_target", %{"name" => name}, socket) do
@@ -8052,7 +7944,7 @@ defmodule BrandoAdmin.Components.Form do
 
         if socket.assigns.live_preview_active? do
           socket = socket |> Preview.cancel() |> assign(:pending_live_preview_target, target.name)
-          {:noreply, fetch_root_blocks(socket, :live_preview_target, 0)}
+          {:noreply, collect_preview(socket, :live_preview_target)}
         else
           socket = assign(socket, :live_preview_schema_target, target.name)
           handle_event("open_live_preview", %{}, socket)
@@ -8105,7 +7997,10 @@ defmodule BrandoAdmin.Components.Form do
   # manually re-ship a fresh live preview while the drawer stays open
   def handle_event("refresh_live_preview", _, %{assigns: %{live_preview_active?: true}} = socket) do
     send(self(), {:toast, gettext("Refreshing Live Preview...")})
-    {:noreply, maybe_full_rerender_live_preview(socket, true)}
+
+    if socket.assigns.has_blocks?,
+      do: {:noreply, maybe_full_rerender_live_preview(socket, true)},
+      else: {:noreply, collect_preview(socket, :live_preview_refresh)}
   end
 
   # close live_preview
@@ -8117,58 +8012,26 @@ defmodule BrandoAdmin.Components.Form do
     |> Preview.cancel()
     |> assign(:live_preview_active?, false)
     |> assign(:pending_live_preview_target, nil)
+    |> assign(:preview_collections, Map.take(socket.assigns.preview_collections, [:share]))
     |> put_live_preview_key(nil)
     |> push_event("js-exec", %{to: "#sidebar", attr: "data-js-show"})
     |> then(&{:noreply, &1})
   end
 
-  # try to open live_preview for schema without blocks
-  def handle_event(
-        "open_live_preview",
-        _,
-        %{assigns: %{has_blocks?: false, live_preview_active?: false}} = socket
-      ) do
-    send(self(), {:toast, gettext("Starting Live Preview...")})
+  def handle_event("open_live_preview", _, socket) do
+    message =
+      if socket.assigns.has_blocks?,
+        do: gettext("Starting Live Preview — fetching initial render..."),
+        else: gettext("Starting Live Preview...")
 
-    # Send update to self (the Form component) to trigger live preview initialization
-    send_update_after(
-      __MODULE__,
-      [id: socket.assigns.id, action: :event_tag_received, tag: :live_preview],
-      100
-    )
-
-    socket =
-      socket
-      |> push_event("js-exec", %{to: "#sidebar", attr: "data-js-hide"})
-
-    {:noreply, socket}
-  end
-
-  # try to open live_preview, but blocks are not ready.
-  def handle_event("open_live_preview", _, %{assigns: %{live_preview_ready?: false}} = socket) do
-    send(self(), {:toast, gettext("Starting Live Preview — fetching initial render...")})
-    # Same margin as save for edits still in flight; blocks are materialized
-    # from the op store, so there is nothing else to wait for.
-    socket = fetch_root_blocks(socket, :live_preview, 150)
+    send(self(), {:toast, message})
+    socket = collect_preview(socket, :live_preview)
     {:noreply, push_event(socket, "js-exec", %{to: "#sidebar", attr: "data-js-hide"})}
-  end
-
-  # open standalone live preview for schema without blocks
-  def handle_event("open_live_preview_standalone", _, %{assigns: %{has_blocks?: false}} = socket) do
-    send(self(), {:toast, gettext("Opening stand alone live preview window...")})
-
-    send_update_after(
-      __MODULE__,
-      [id: socket.assigns.id, action: :event_tag_received, tag: :live_preview_standalone],
-      100
-    )
-
-    {:noreply, socket}
   end
 
   def handle_event("open_live_preview_standalone", _, socket) do
     send(self(), {:toast, gettext("Opening stand alone live preview window...")})
-    {:noreply, fetch_root_blocks(socket, :live_preview_standalone, 500)}
+    {:noreply, collect_preview(socket, :live_preview_standalone)}
   end
 
   def handle_event("translate_with_ai", params, socket) do
@@ -9062,37 +8925,19 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket}
   end
 
-  defp maybe_fetch_root_blocks(%{assigns: %{live_preview_active?: true}} = socket, event, delay) do
-    fetch_root_blocks(socket, event, delay)
+  # Without a block field or transformer to answer, follow the same route
+  # through the LiveView as shared text. Its :edit_text notification can be
+  # queued already but still waiting to be forwarded to the Form.
+  defp collect_entry(socket, tag) do
+    send(self(), {:collect_entry, socket.assigns.id, tag})
   end
 
-  defp maybe_fetch_root_blocks(%{assigns: %{live_preview_active?: false}} = socket, _, _) do
-    socket
-  end
-
-  defp fetch_root_blocks(socket, tag, delay)
-       when tag in [:live_preview_update, :live_preview_full_rerender, :live_preview_reload] do
-    Preview.queue(socket, tag, delay)
-  end
-
-  defp fetch_root_blocks(socket, tag, delay) do
-    id = socket.assigns.id
-    block_map = socket.assigns.block_map
-
-    if block_map == [] do
-      event_tag_received(socket, tag)
-    else
-      for {block_field_name, _schema, _entry_blocks, _opts} <- block_map do
-        block_field_id = "#{id}-blocks-#{block_field_name}"
-
-        send_update_after(
-          BlockField,
-          [id: block_field_id, event: "fetch_root_blocks", tag: tag],
-          delay
-        )
-      end
-
-      socket
+  # The browser flushes ordinary validation, widget changes and shared edits
+  # before the action. The block ops they enqueue precede these requests in
+  # this LiveView's mailbox. No timer or acknowledgement is needed.
+  defp fetch_root_blocks(socket, tag) do
+    for {field, _, _, _} <- socket.assigns.block_map do
+      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: tag)
     end
   end
 
@@ -9118,7 +8963,7 @@ defmodule BrandoAdmin.Components.Form do
   defp save_tag(_socket), do: :save
 
   defp cancel_review(socket) do
-    socket = assign(socket, impact_review: nil, impact_collection: nil)
+    socket = assign(socket, impact_review: nil, impact_collection: nil, revision_collection: nil)
     if socket.assigns[:review_guard], do: discard_submit(socket), else: socket
   end
 
@@ -9146,15 +8991,26 @@ defmodule BrandoAdmin.Components.Form do
     fetch_transformer_data(socket, save_tag(socket))
     send(self(), {:progress_popup, "Saving..."})
 
-    # A form that declares none of the schema's block fields has no BlockField
-    # to answer, so `fetch_root_blocks/3` handles the tag itself and returns the
-    # socket carrying the submit. Dropping that socket left the save hanging.
-    {:noreply,
-     socket
-     |> ship_all_field_changes()
-     |> assign(:processing, true)
-     |> assign(:save_collecting_since, System.monotonic_time(:millisecond))
-     |> fetch_root_blocks(save_tag(socket), 150)}
+    socket =
+      socket
+      |> ship_all_field_changes()
+      |> assign(:processing, true)
+      |> assign(:save_collecting_since, System.monotonic_time(:millisecond))
+
+    cond do
+      not socket.assigns.has_blocks? ->
+        # A transformer alone will answer.
+        {:noreply, socket}
+
+      socket.assigns.block_map == [] ->
+        # The form declares none of the schema's block fields. Keep the
+        # socket carrying the submit when there is no component to answer.
+        {:noreply, event_tag_received(socket, save_tag(socket))}
+
+      true ->
+        fetch_root_blocks(socket, save_tag(socket))
+        {:noreply, socket}
+    end
   end
 
   # All collected: the blocks are dropped, and the write that follows (the
@@ -9791,8 +9647,9 @@ defmodule BrandoAdmin.Components.Form do
     }
   end
 
-  # Keep preview, review and save responses separate. A second review
-  # supersedes the first even when the last transformer has yet to answer.
+  # A second review supersedes the first even when the last transformer
+  # has yet to answer. Storing a revision from History uses the same rows
+  # but must survive opening or closing a comparison while it collects.
   defp collect_impact(socket, action) do
     ref = make_ref()
     blocks = Map.keys(socket.assigns.block_changesets)
@@ -9800,13 +9657,12 @@ defmodule BrandoAdmin.Components.Form do
 
     pending = %{
       ref: ref,
+      assign_key: if(action == {:store, nil}, do: :revision_collection, else: :impact_collection),
       generation: Tabs.edit_generation(),
       count: length(blocks) + length(transformers),
       parts: %{},
       action: action
     }
-
-    socket = assign(socket, impact_collection: pending)
 
     fetch_transformer_data(socket, {:impact, ref})
 
@@ -9814,17 +9670,28 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: {:impact, ref})
     end
 
-    finish_impact(socket, pending)
+    if pending.count == 0 && socket.assigns[:text_session] do
+      collect_entry(socket, {:impact, ref})
+      assign(socket, pending.assign_key, pending)
+    else
+      finish_impact(socket, pending)
+    end
   end
 
-  defp impact_part(%{assigns: %{impact_collection: %{ref: ref} = pending}} = socket, ref, key, rows) do
-    pending = %{pending | parts: Map.put(pending.parts, key, rows)}
-    finish_impact(assign(socket, impact_collection: pending), pending)
+  defp impact_part(socket, ref, key, rows) do
+    case pending_impact(socket, ref) do
+      nil -> socket
+      pending when is_nil(key) -> finish_impact(socket, pending)
+      pending -> finish_impact(socket, %{pending | parts: Map.put(pending.parts, key, rows)})
+    end
   end
 
-  defp impact_part(socket, _, _, _), do: socket
+  defp pending_impact(%{assigns: %{impact_collection: %{ref: ref} = pending}}, ref), do: pending
+  defp pending_impact(%{assigns: %{revision_collection: %{ref: ref} = pending}}, ref), do: pending
+  defp pending_impact(_, _), do: nil
 
-  defp finish_impact(socket, %{parts: parts, count: count}) when map_size(parts) < count, do: socket
+  defp finish_impact(socket, %{parts: parts, count: count} = pending) when map_size(parts) < count,
+    do: assign(socket, pending.assign_key, pending)
 
   # The parent changes editing access before the Form gets tab_access.
   # A reply already in the mailbox can arrive between those two events.
@@ -9834,7 +9701,7 @@ defmodule BrandoAdmin.Components.Form do
       else: cancel_review(socket)
   end
 
-  defp complete_impact(socket, %{parts: parts, action: action}) do
+  defp complete_impact(socket, %{parts: parts, action: action, assign_key: assign_key}) do
     assigns = socket.assigns
     blocks = for {{:block, field}, rows} <- parts, into: %{}, do: {field, rows}
     transformers = for {{:transformer, field}, rows} <- parts, into: %{}, do: {field, rows}
@@ -9846,7 +9713,7 @@ defmodule BrandoAdmin.Components.Form do
       |> assoc_all_transformer_fields(transformers, assigns.form_blueprint)
       |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
 
-    socket = assign(socket, :impact_collection, nil)
+    socket = assign(socket, assign_key, nil)
 
     case action do
       {:store, guard} ->
@@ -9885,7 +9752,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp guard_review(nil, changeset, _, _), do: changeset
 
-  defp store_revision(socket, changeset, put_again, guard \\ nil) do
+  defp store_revision(socket, changeset, put_again, guard) do
     user = socket.assigns.current_user
     current? = fn -> is_nil(guard) or BrandoAdmin.Components.EntryReview.current?(guard, user) end
 
@@ -9967,11 +9834,7 @@ defmodule BrandoAdmin.Components.Form do
     for {relation_key, _field, _default} <- transformers do
       transformer_id = "#{socket.assigns.form.id}-transformer-#{relation_key}"
 
-      send_update_after(
-        BrandoAdmin.Components.Form.Transformer,
-        [id: transformer_id, event: "fetch_transformer_data", tag: tag],
-        150
-      )
+      send_update(BrandoAdmin.Components.Form.Transformer, id: transformer_id, event: "fetch_transformer_data", tag: tag)
     end
 
     socket
@@ -10974,7 +10837,7 @@ defmodule BrandoAdmin.Components.Form do
     |> maybe_send_ai_update_to_blocks(string_path, text)
     |> maybe_invalidate_live_preview_assign(string_path, :string_path)
     |> maybe_rerender_live_preview_for(string_path)
-    |> maybe_fetch_root_blocks(:live_preview_update, 0)
+    |> Preview.queue(:live_preview_update, 0)
     |> maybe_force_ai_component_remount(socket.assigns.form_blueprint, field_atom)
   end
 
@@ -11217,6 +11080,7 @@ defmodule BrandoAdmin.Components.Form do
               <button
                 type="button"
                 class="live-preview-refresh"
+                data-collect-entry="refresh"
                 phx-click="refresh_live_preview"
                 phx-target={@target}
                 aria-label={gettext("Refresh")}
@@ -11227,6 +11091,7 @@ defmodule BrandoAdmin.Components.Form do
               <button
                 type="button"
                 class="live-preview-blank"
+                data-collect-entry="standalone"
                 phx-click="open_live_preview_standalone"
                 phx-target={@target}
                 aria-label={gettext("Open preview in new window")}
@@ -12349,7 +12214,7 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> maybe_invalidate_live_preview_assign(rest, :string_path)
     |> maybe_rerender_live_preview_for(rest)
-    |> maybe_fetch_root_blocks(:live_preview_update, 0)
+    |> Preview.queue(:live_preview_update, 0)
     |> maybe_finish_live_preview_recovery()
     |> then(&{:noreply, &1})
   end

@@ -5,6 +5,11 @@ Phoenix templates and layout. Editors can inspect a page at desktop, tablet, or
 mobile dimensions, open the preview in another window, and create an expiring
 shared snapshot when they have export access.
 
+Opening the preview with the toolbar or `g p`, selecting another target,
+opening a separate window and sharing a snapshot all include your latest
+edits. If a shared text field is still connecting, Brando waits for it to
+send your edit first. If the connection fails, try the action again.
+
 ## Find a block in the editor
 
 The live preview sits beside the form, or below it on a phone. Hover over a

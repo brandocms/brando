@@ -4,7 +4,7 @@ import pending from '../../Presence/pending'
 
 const PRESENCE_THROTTLE_MS = 500
 // Focus-settle delay before telling the server focus left the block — long
-// enough for the phx-debounce(300) change flush + validate to land first.
+// enough for the debounced change and its validation to land first.
 const SETTLE_MS = 400
 
 export default app => ({

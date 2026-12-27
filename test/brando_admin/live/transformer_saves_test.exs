@@ -93,6 +93,27 @@ defmodule BrandoAdmin.TransformerSavesTest do
     assert [{_, "A", _}, {_, "Saving", _}] = rows(article)
   end
 
+  test "a revision taken while a save waits for its token keeps both sets of rows", %{conn: conn, article: article} do
+    form = open(conn, article, "with blocks")
+    add_row(form, "Saving")
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "stay" => true})
+    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
+    sent = transformer(form).sent_dom_ids
+    add_row(form, "Later")
+    form |> form_target() |> render_hook("store_revision", %{})
+
+    await(fn ->
+      match?({:ok, {%{active: false}, _}}, Brando.Revisions.get_last_revision(SyncTest.Article, article.id))
+    end)
+
+    assert {:ok, {_, {_, revision}}} = Brando.Revisions.get_last_revision(SyncTest.Article, article.id)
+    assert Enum.map(revision.items, & &1.label) == ["A", "Saving", "Later"]
+    assert transformer(form).sent_dom_ids == sent
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "token" => token})
+    settle(form.view)
+    assert [{_, "A", _}, {_, "Saving", _}] = rows(article)
+  end
+
   for kind <- ["with blocks", "without blocks"] do
     describe "a row added in the transformer, #{kind}" do
       test "is inserted once, then updated, left alone and deleted", %{conn: conn, article: article, stored: stored} do

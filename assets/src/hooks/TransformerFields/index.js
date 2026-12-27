@@ -12,7 +12,7 @@
  */
 const FIELD = /^transformer_item\[([a-z0-9_]+)\](?:\[[^\]]*\])*$/
 const TYPED = /^(text|search|url|email|number|tel)$/
-const DEBOUNCE = 300
+const CUSTOM_DEBOUNCE = 300
 
 // Only this row's controls for the edited field. The same names occur in
 // every row, so serializing the enclosing form would mix their values.
@@ -59,10 +59,14 @@ export default () => ({
       const typing = e.type === 'input' && (input.tagName === 'TEXTAREA' || TYPED.test(input.type))
       if (typing) {
         this.pending[field] = push
+        // We intercepted LiveView's event, so honour the field's own
+        // debounce here. Custom controls without one keep the row delay.
+        const debounce = input.getAttribute('phx-debounce')
+        if (debounce === 'blur') return
         this.timers[field] = setTimeout(() => {
           delete this.pending[field]
           push()
-        }, DEBOUNCE)
+        }, debounce ?? CUSTOM_DEBOUNCE)
       } else {
         push()
       }
@@ -79,8 +83,7 @@ export default () => ({
       this.publishField(match[1], params.toString())
     }
 
-    // A save asks for what is held back (`Form/pendingChange.js`), so the
-    // text typed last reaches the transformer before the save collects it.
+    // Send held text before the form collects rows for a save or preview.
     this.onFlush = event => {
       if (event.detail?.root && !event.detail.root.contains(this.el)) return
       Object.entries(this.pending).forEach(([field, push]) => {

@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { replies } from '../../test-support/latency'
+import { awaitFieldDebounce, syncLV } from '../../utils'
 
 const rows = page => page.locator('[phx-hook="Brando.TransformerFields"]')
 const field = (row, name) => row.locator(`[name="transformer_item[${name}]"]`)
@@ -37,6 +38,34 @@ async function saveAndReload(page, url) {
   await syncLV(page)
   await expect(rows(page)).toHaveCount(2)
 }
+
+test('a blockless save sends held transformer text before collecting without waiting for a reply', async ({ page }) => {
+  const socket = await replies(page)
+  await page.clock.install()
+  const url = await createClient(page)
+  const title = field(rows(page).first(), 'title')
+  await expect(title).toHaveAttribute('phx-debounce', '120')
+  await title.focus()
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+  const order = []
+  socket.hold()
+  const collecting = socket.sent(message => {
+    const [, , , type, frame] = JSON.parse(message)
+    if (type !== 'event') return false
+    if (frame.event === 'update_field' || frame.event === 'save_form') order.push(frame.event)
+    return frame.event === 'save_form'
+  })
+  await title.fill('Last key before saving')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await collecting
+  expect(order).toEqual(['update_field', 'save_form'])
+  socket.release()
+  await page.clock.resume()
+  await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+  await page.goto(url)
+  await syncLV(page)
+  await expect(title).toHaveValue('Last key before saving')
+})
 
 test('transformer translations survive unrelated edits, an immediate save and reload in separate rows', async ({ page }) => {
   const url = await createClient(page)
@@ -197,7 +226,7 @@ test('an earlier transformer reply cannot restore a removed string list member b
   hold = true
   await aliases.first().fill('edited a')
   // Wait for the debounced edit's actual reply before deleting b. Releasing
-  // it inside the removal's 300 ms debounce could restore b's old row while
+  // it inside the removal's debounce could restore b's old row while
   // LiveView preserved the focused c, yielding [edited a, c, c, empty].
   await expect.poll(() => editReplyHeld).toBe(true)
   // Freeze the remaining debounce window, so even a slow CI worker delivers
@@ -226,13 +255,11 @@ test('a transformer string list row inserted above a value keeps every value thr
   await expect(aliases.nth(1)).toBeFocused()
 
   // Past the inputs' debounce: nothing may render over the shifted rows
-  await page.waitForTimeout(350)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expect.poll(aliasValues).toEqual(['First one', '', 'First two', ''])
 
   await page.keyboard.type('First between')
-  await page.waitForTimeout(350)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expect.poll(aliasValues).toEqual(['First one', 'First between', 'First two', ''])
 
   await saveAndReload(page, url)

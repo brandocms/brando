@@ -319,6 +319,18 @@ defmodule BrandoAdmin.SharedTextTest do
     refute Keyword.has_key?(source(a).errors, :title)
   end
 
+  test "a blockless revision includes a shared edit without waiting for the field to render", %{conn: conn} do
+    note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
+    {view, _} = live_form(conn, "/admin/rich-notes/update/#{note.id}", "note_form")
+    path = ~w(note title)
+    field = text(view, %{bind: true}, path)
+    assert %{ok: true} = text(view, insert(field, "Edited "), path)
+    store_note_revision(view, note)
+    assert {:ok, {_, {_, snapshot}}} = Brando.Revisions.get_last_revision(note.__struct__, note.id)
+    assert snapshot.title == "Edited Note"
+    assert Repo.reload!(note).title == "Note"
+  end
+
   @tag :capture_log
   test "saving a working copy rejoins a revisioned form without blocks only on success", %{conn: conn} do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Stored</p>"})
@@ -3710,7 +3722,7 @@ defmodule BrandoAdmin.SharedTextTest do
     Brando.endpoint().subscribe("user:#{me.id}")
     pid = EditSession.whereis(EditSession.ref_for(page))
     assert %{ok: true} = text(a, replace(text(a, %{bind: true}), ""))
-    assert shown(a) == ""
+    await(fn -> shown(a) == "" end)
     time_out_collection(a, pid)
     assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{level: :error}}
     assert Repo.reload!(page).title == page.title

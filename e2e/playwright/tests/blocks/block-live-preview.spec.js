@@ -3,6 +3,7 @@ import {
   syncLV,
   toggleLivePreview,
   getPreviewFrame,
+  clickPreviewContent,
   waitForPreviewReady,
   setPreviewDevice,
 } from '../../utils'
@@ -181,7 +182,7 @@ test.describe('Live Preview with Blocks, Vars and Refs', () => {
       const image = frame.locator('div[b-tpl="image-file-vars"] img')
       await expect(image).toBeVisible()
       await setPreviewDevice(page, 'mobile')
-      await image.click()
+      await clickPreviewContent(image)
       await expect(imageField.locator('.media-action-menu > .media-button')).toBeFocused()
 
       // A presence lock on the image moves the first available action to

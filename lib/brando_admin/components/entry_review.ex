@@ -458,6 +458,7 @@ defmodule BrandoAdmin.Components.EntryReview do
               :if={@request.revisioned? && @request.entry.id}
               type="button"
               class="btn"
+              data-collect-entry="revision"
               phx-click="accept_review"
               phx-target={@myself}
               phx-value-mode="store_revision"

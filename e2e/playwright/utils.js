@@ -77,26 +77,13 @@ const syncLV = async (page, timeout = 15000) => {
   throw new Error(`${message}: ${unsettled.join('; ') || 'settled just after the timeout'}`)
 }
 
-// The two client-side timers the block editor runs before it talks to the
-// server. Both are plain `setTimeout`s in `assets/src/hooks/Block/index.js` with
-// nothing observable to wait on, so a test cannot avoid sleeping past them —
-// but it can sleep past *only* them and let `syncLV` cover everything after,
-// which is the part that actually varies with machine speed. Keep these in step
-// with the hook.
-const BLOCK_DEBOUNCE_MS = 300 // phx-debounce on block inputs
+const INPUT_DEBOUNCE_MS = 120 // BrandoAdmin.Utils.input_debounce/1
 const BLOCK_SHIP_SETTLE_MS = 400 // SETTLE_MS in the Block hook — focusout settles
 
-// Wait until a block edit has been debounced, pushed, and answered.
-//
-// The sleep is not removed — it is narrowed to the one interval that has to be
-// slept through, named after the timer it mirrors, and followed by `syncLV`.
-// Callers used to sit on a flat `waitForTimeout(600)` covering both the
-// debounce and the round trip; only the first of those is un-observable.
-// `syncLV` alone is not enough either: while the debounce is still counting
-// down nothing is in flight, so it returns immediately and the caller races the
-// push.
-const awaitBlockDebounce = async page => {
-  await page.waitForTimeout(BLOCK_DEBOUNCE_MS + 50)
+// The entry and block inputs share a debounce. Nothing is in flight for
+// syncLV to observe until it expires. Let syncLV cover the round trip.
+const awaitFieldDebounce = async page => {
+  await page.waitForTimeout(INPUT_DEBOUNCE_MS + 50)
   await syncLV(page)
 }
 
@@ -194,9 +181,28 @@ const toggleLivePreview = async page => {
   }
 }
 
+async function clickPreviewContent(target) {
+  // After resizing the preview, Chromium can still send the click to the
+  // outer frame. Wait for the pointer to reach the target inside it.
+  await expect.poll(async () => {
+    await target.hover()
+    return target.evaluate(el => el.matches(':hover'))
+  }).toBe(true)
+  await target.click()
+}
+
 // Get the preview iframe frame locator
 const getPreviewFrame = page => {
   return page.frameLocator('.live-preview-wrapper iframe')
+}
+
+// Register before opening the iframe or popup. Live patches can repair a
+// stale first document before an assertion sees it in the rendered page.
+const waitForPreviewDocument = async page => {
+  const response = await page.context().waitForEvent('response', response =>
+    response.request().resourceType() === 'document' && new URL(response.url()).pathname === '/__livepreview')
+  expect(response.ok()).toBe(true)
+  return response.text()
 }
 
 // Wait for preview to be ready after enabling
@@ -375,14 +381,17 @@ const withRealMotion = page =>
 module.exports = {
   syncLV,
   withRealMotion,
-  awaitBlockDebounce,
+  awaitFieldDebounce,
+  awaitBlockDebounce: awaitFieldDebounce,
   awaitBlockShip,
   routeLiveSocket,
   dropConnection,
   restoreConnection,
   dragAndDrop,
   toggleLivePreview,
+  clickPreviewContent,
   getPreviewFrame,
+  waitForPreviewDocument,
   waitForPreviewReady,
   waitForPreviewUpdate,
   setPreviewDevice,

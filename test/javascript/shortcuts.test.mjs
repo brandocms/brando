@@ -205,7 +205,7 @@ test('a shortcut skips a disabled or inert target', () => {
 const runtimeSource = (await readFile(new URL('../../assets/src/shortcuts/index.js', import.meta.url), 'utf8')).replace(
   "from './registry'",
   `from 'data:text/javascript;base64,${Buffer.from(source).toString('base64')}'`
-)
+).replace("'../hooks/Form/saveForm.js'", `'${new URL('../../assets/src/hooks/Form/saveForm.js', import.meta.url)}'`)
 let runtimeLoads = 0
 
 async function withStorage(storage, fn) {

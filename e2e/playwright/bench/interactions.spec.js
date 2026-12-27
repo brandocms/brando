@@ -1,5 +1,5 @@
 import { test, expect } from '../test-support/setupAuth'
-import { syncLV, toggleLivePreview, waitForPreviewReady } from '../utils'
+import { awaitBlockDebounce, syncLV, toggleLivePreview, waitForPreviewReady } from '../utils'
 import fs from 'fs'
 import path from 'path'
 
@@ -138,8 +138,7 @@ const measureEntry = async (page, size) => {
   const header = page.locator('.header-block textarea').first()
   const type = async (ch) => {
     await header.pressSequentially(ch, { delay: 20 })
-    // validate debounce is 300 ms
-    await page.waitForTimeout(400)
+    await awaitBlockDebounce(page)
   }
 
   await header.click()
@@ -216,8 +215,7 @@ const measureEntry = async (page, size) => {
   await page.waitForTimeout(1500)
   row.keystrokePreview = await step(() => type('D'), 1500)
 
-  // Five block keystrokes 150 ms apart: below the validate debounce, so this
-  // is one validate; above it, one per key.
+  // Keep the same typing pace for both bursts, one validation per key.
   row.burstBlock = await step(async () => {
     for (const ch of 'VWXYZ') {
       await header.pressSequentially(ch, { delay: 0 })

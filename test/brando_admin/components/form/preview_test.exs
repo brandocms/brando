@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Components.Form.PreviewTest do
       live_preview_active?: true,
       block_map: Enum.map(fields, &{&1, nil, nil, nil}),
       block_changesets: %{save: :untouched},
+      preview_collections: %{},
       preview_update: nil
     })
   end
@@ -25,6 +26,22 @@ defmodule BrandoAdmin.Components.Form.PreviewTest do
     token = socket.assigns.preview_update.token
     assert_receive {:phoenix, :send_update, {{Form, "preview-test"}, %{event: "flush_live_preview", token: ^token}}}
     {Preview.flush(socket, token, &rendered/3), token}
+  end
+
+  test "a repeated share collects immediately and ignores earlier replies without touching a save" do
+    {:noreply, socket} = Form.handle_event("share_link", %{}, socket())
+    assert_received {:phoenix, :send_update, {{BlockField, "preview-test-blocks-blocks"}, %{tag: first}}}
+    assert_received {:phoenix, :send_update, {{BlockField, "preview-test-blocks-sidebar"}, %{tag: ^first}}}
+
+    {:noreply, socket} = Form.handle_event("share_link", %{}, socket)
+    assert_received {:phoenix, :send_update, {{BlockField, "preview-test-blocks-blocks"}, %{tag: second}}}
+    assert second != first
+
+    reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: second}
+    {:ok, collecting} = Form.update(reply, socket)
+    assert collecting.assigns.preview_collections != socket.assigns.preview_collections
+    assert {:ok, ^collecting} = Form.update(%{reply | block_field: :sidebar, tag: first}, collecting)
+    assert collecting.assigns.block_changesets == %{save: :untouched}
   end
 
   test "a burst collects each field once and renders once without touching save state" do

@@ -1,8 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
-
-// phx-debounce on a string list's inputs (`Input.input/1`, `:string_list`)
-const STRING_LIST_DEBOUNCE_MS = 300
+import { awaitFieldDebounce, syncLV } from '../../utils'
 
 const values = list => list.locator('input.string-list-input')
 
@@ -57,13 +54,11 @@ test("a row inserted into a saved service's alternate names keeps every value th
 
   // Past the debounce: a render of the list without the blank row would
   // land on the shifted rows
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expectValues(names, ['Advice', '', 'Guidance', ''])
 
   await page.keyboard.type('Counsel')
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expectValues(names, ['Advice', 'Counsel', 'Guidance', ''])
   await save(page)
 
@@ -114,8 +109,7 @@ const insertAbove = async (list, index) => {
 const changeIdentityName = async (page, value) => {
   await openContent(page)
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(value)
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await openServices(page)
 }
 
@@ -130,8 +124,7 @@ test('an inserted row keeps its place when another field patches the form before
 
   await values(names).nth(1).click()
   await page.keyboard.type('Counsel')
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expectValues(names, ['Advice', 'Counsel', 'Guidance', ''])
   await save(page)
 
@@ -155,14 +148,12 @@ test('two inserted rows keep their places when another field patches the form, a
 
   await values(names).nth(3).click()
   await page.keyboard.type('Help')
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expectValues(names, ['', 'Advice', 'Guidance', 'Help', 'Support', ''])
 
   await values(names).nth(0).click()
   await page.keyboard.type('Coaching')
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
   await expectValues(names, ['Coaching', 'Advice', 'Guidance', 'Help', 'Support', ''])
   await save(page)
 
@@ -205,8 +196,7 @@ const changeIdentityNameInPlace = async (page, value) => {
     input.value = value
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }, value)
-  await page.waitForTimeout(STRING_LIST_DEBOUNCE_MS + 50)
-  await syncLV(page)
+  await awaitFieldDebounce(page)
 }
 
 test("a patch leaves the focus on an inserted row's Remove button", async ({ page }) => {

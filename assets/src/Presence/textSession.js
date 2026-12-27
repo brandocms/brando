@@ -1,5 +1,5 @@
 import { plainText } from './plainText.js'
-import { flushInput } from '../hooks/Form/saveForm.js'
+import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 
 const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
@@ -47,8 +47,9 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
   function cancel() {
     if (!deferred.size) return
+    const saving = deferred.has(saveForm)
     deferred.clear()
-    if (epoch && current()) hook.saveRefused()
+    if (epoch && current()) hook.collectionRefused(saving)
   }
 
   function release(input) {
