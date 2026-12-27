@@ -24,6 +24,7 @@ test('half-width media variables keep their Add button clear of their details', 
     page.evaluate(() =>
       ['image', 'file'].map(type => {
         const field = document.querySelector(`.media-field[data-kind="block_var"][id$="-${type}-media"]`)
+        if (!field) return { type, mounted: false }
         const cell = field.closest('.variable').getBoundingClientRect()
         const button = field.querySelector('.media-action-menu > .media-button').getBoundingClientRect()
         const copy = field.querySelector('.media-field-copy').getBoundingClientRect()
@@ -32,18 +33,17 @@ test('half-width media variables keep their Add button clear of their details', 
       })
     )
 
-  for (const field of await layout()) {
-    expect(field.overlaps, field.type).toBe(false)
-    expect(field.inside, field.type).toBe(true)
-    expect(field.below, field.type).toBe(false)
-  }
+  // The block can mount after its picker closes. Check both fields in the
+  // same layout pass, including while the narrow screen rearranges the menu.
+  const expectLayout = below =>
+    expect.poll(layout).toEqual([
+      { type: 'image', overlaps: false, inside: true, below },
+      { type: 'file', overlaps: false, inside: true, below }
+    ])
 
+  await expectLayout(false)
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect.poll(async () => (await layout()).every(field => field.below)).toBe(true)
-  for (const field of await layout()) {
-    expect(field.overlaps, field.type).toBe(false)
-    expect(field.inside, field.type).toBe(true)
-  }
+  await expectLayout(true)
 })
 
 async function pickImageBeforeReply(page) {
