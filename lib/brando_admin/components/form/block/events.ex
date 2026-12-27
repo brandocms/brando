@@ -582,7 +582,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end)
 
-    params = restore_programmatic_ref_media(params, applied_block)
+    params = restore_media(params, applied_block, socket.assigns[:owned_var_media], params_target)
 
     updated_changeset =
       block_for_changeset
@@ -631,10 +631,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     has_table_rows? = socket.assigns.has_table_rows?
 
     # Use changeset.data (original DB values) as the base for the new changeset.
-    # The params from the form contain ALL current field values, so cast will detect changes properly.
-    # `applied_block` is the current in-memory state. It is used for two things:
-    # the NotLoaded fallback below, and `restore_programmatic_ref_media/2`, which
-    # feeds ref media FKs that params don't mention back through params (see there).
+    # The in-memory block supplies the NotLoaded fallback and the media ids
+    # that the browser doesn't have yet (see restore_media/4).
     original_data = changeset.data
     applied_block = Changeset.apply_changes(changeset)
 
@@ -688,7 +686,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end
 
-    params = restore_root_ref_media(params, applied_block)
+    params = restore_media(params, applied_block, socket.assigns[:owned_var_media], params_target)
 
     updated_changeset =
       block_for_changeset
@@ -923,6 +921,49 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp var_struct_to_map(var) when is_map(var), do: var
 
+  # Root params nest the block one level down. Children are block-shaped already.
+  defp restore_media(%{"block" => nested} = params, %{block: inner}, owned, target) when is_map(nested) do
+    Map.put(params, "block", restore_media(nested, inner, owned, target))
+  end
+
+  defp restore_media(params, applied, owned, target) do
+    params
+    |> restore_programmatic_ref_media(applied)
+    |> restore_var_media(applied, owned, target)
+  end
+
+  # A sibling can post the hidden id from before a pick, upload or removal.
+  # Use this block's current form for those ids, including a cleared one.
+  # The variable's own input can still explicitly change it.
+  defp restore_var_media(%{"vars" => vars} = params, %{vars: current}, owned, target)
+       when is_map(vars) and is_list(current) and is_map(owned) do
+    media =
+      for var <- current, fk = owned[var.key], into: %{} do
+        {var_identity(var.id, var.key), {to_string(fk), to_string(Map.fetch!(var, fk))}}
+      end
+
+    Map.put(params, "vars", Map.new(vars, &restore_var_id(&1, media, target)))
+  end
+
+  defp restore_var_media(params, _block, _owned, _target), do: params
+
+  defp var_identity(id, key) when id in [nil, ""], do: {:key, key}
+  defp var_identity(id, _key), do: {:id, to_string(id)}
+
+  defp restore_var_id({index, %{} = var} = row, media, target) do
+    case media[var_identity(var["id"], var["key"])] do
+      {fk, value}
+      when target != ["entry_block", "block", "vars", index, fk] and
+             target != ["child_block", "vars", index, fk] ->
+        {index, Map.put(var, fk, value)}
+
+      _ ->
+        row
+    end
+  end
+
+  defp restore_var_id(row, _media, _target), do: row
+
   # A ref's media FKs are set programmatically — `Block.commit_ref_data/2` is a
   # pure `send_update`, and `update_ref_data` writes the id straight into the ref
   # changeset's `changes`. There is no DB write, so rebasing the cast on
@@ -954,14 +995,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp restore_programmatic_ref_media(params, _applied_block), do: params
-
-  # Root params nest the block one level down; children are block-shaped already.
-  defp restore_root_ref_media(%{"block" => block_params} = params, %{block: applied_inner})
-       when is_map(block_params) do
-    Map.put(params, "block", restore_programmatic_ref_media(block_params, applied_inner))
-  end
-
-  defp restore_root_ref_media(params, _applied_block), do: params
 
   defp restore_ref_media_params(%{"id" => id} = ref_params, applied_by_id) when is_map(ref_params) do
     case Map.get(applied_by_id, to_string(id)) do

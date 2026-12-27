@@ -185,6 +185,85 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert Enum.find(collected.vars, &(&1.key == "image")).image_id == image.id
     end
 
+    test "a sibling edit sent before the picks reach a new block's hidden inputs keeps each asset", c do
+      {view, uri} = open_create(c)
+
+      module =
+        Fixtures.module!(c.current_user, "Media choices", "{{ notes }}",
+          vars: [
+            %{type: "image", key: "first", label: "First"},
+            %{type: "image", key: "second", label: "Second"},
+            %{type: "file", key: "document", label: "Document"},
+            %{type: "video", key: "clip", label: "Clip"},
+            %{type: "gallery", key: "album", label: "Album"},
+            %{type: "string", key: "notes", label: "Notes", value: ""}
+          ]
+        )
+
+      uid = insert(view, module)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      [first, second] = for _ <- 1..2, do: image!(c)
+      file = file!(c)
+      video = Factory.insert(:video, title: "Test Video", config_target: "default")
+
+      for {key, asset} <- [{"first", first}, {"second", second}, {"document", file}, {"clip", video}] do
+        BlockMedia.deliver(view, uid, var_field(key), asset)
+        assert asset_id(view, uid, var_field(key)) == to_string(asset.id)
+      end
+
+      BlockMedia.deliver(view, uid, ~s([data-kind="block_var_gallery"]), first)
+      edit_notes(view, uid, before, 5)
+      save(view)
+
+      page = Repo.get_by!(Brando.Pages.Page, uri: uri)
+      vars = Map.new(saved_block(page, uid).vars, &{&1.key, &1})
+      assert vars["notes"].value == "Edited"
+      assert vars["first"].image_id == first.id
+      assert vars["second"].image_id == second.id
+      assert vars["document"].file_id == file.id
+      assert vars["clip"].video_id == video.id
+      assert saved_gallery(vars["album"].gallery_id) == [first.id]
+    end
+
+    test "a saved block keeps a replacement and a removal across a stale sibling validation", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      BlockMedia.deliver(view, uid, var_field("image"), image!(c))
+      BlockMedia.deliver(view, uid, var_field("file"), file!(c))
+      save(view)
+
+      view = open(c)
+      before = form_params(render(view), "#entry_block_form-#{uid}")
+      replacement = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), replacement)
+      view |> with_target(cid_of(view, var_field("file"))) |> render_click("reset_file", %{})
+      settle(view)
+      edit_notes(view, uid, before, 2)
+      save(view)
+      vars = Map.new(saved_block(c.page, uid).vars, &{&1.key, &1})
+      assert vars["notes"].value == "Edited"
+      assert vars["image"].image_id == replacement.id
+      assert is_nil(vars["file"].file_id)
+    end
+
+    test "a media input can restore its earlier value without changing a sibling block", c do
+      view = open_empty(c)
+      first = insert(view, c.vars_module)
+      second = insert(view, c.vars_module)
+      original = image!(c)
+      replacement = image!(c)
+      BlockMedia.deliver(view, first, var_field("image"), original)
+      BlockMedia.deliver(view, first, var_field("image"), replacement)
+      BlockMedia.deliver(view, second, var_field("image"), replacement)
+      assert asset_id(view, first, var_field("image")) == to_string(replacement.id)
+
+      EditSessionEditors.set(view, first, ["entry_block", "block", "vars", "0", "image_id"], to_string(original.id))
+      save(view)
+      image_id = fn uid -> Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id end
+      assert image_id.(first) == original.id
+      assert image_id.(second) == replacement.id
+    end
+
     test "a save queued with a reset collects the cleared image var", c do
       view = open_empty(c)
       uid = insert(view, c.vars_module)
@@ -457,6 +536,12 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   end
 
   defp var_path(n), do: ["entry_block", "block", "vars", "#{n}", "value"]
+
+  defp edit_notes(view, uid, before, n) do
+    path = var_path(n)
+    params = before |> put_in(path, "Edited") |> Map.put("_target", path)
+    view |> element("#entry_block_form-#{uid}") |> render_change(params)
+  end
 
   defp var_value(view, uid, n), do: view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(var_path(n))
 

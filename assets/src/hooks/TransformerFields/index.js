@@ -14,6 +14,29 @@ const FIELD = /^transformer_item\[([a-z0-9_]+)\](?:\[[^\]]*\])*$/
 const TYPED = /^(text|search|url|email|number|tel)$/
 const CUSTOM_DEBOUNCE = 300
 
+// A code editor can receive an earlier edit after it has new local text.
+// Track what this row actually published. Another field's push can keep
+// the patch locked past the reply, so forget the value only on unlock.
+export function trackFieldEdits(input) {
+  const row = input.closest('[phx-hook="Brando.TransformerFields"]')
+  if (!row) return
+  const sent = new Map()
+  const onPush = ({ target, detail: { payload, lockComplete } }) => {
+    if (target !== row || !payload?.params || payload.field !== input.name.match(FIELD)?.[1]) return
+    const value = new URLSearchParams(payload.params).get(input.name)
+    if (value === null) return
+    sent.set(value, lockComplete)
+    lockComplete.then(() => {
+      if (sent.get(value) === lockComplete) sent.delete(value)
+    })
+  }
+  row.addEventListener('phx:push:update_field', onPush)
+  return {
+    has: value => sent.has(value),
+    destroy: () => row.removeEventListener('phx:push:update_field', onPush),
+  }
+}
+
 // Only this row's controls for the edited field. The same names occur in
 // every row, so serializing the enclosing form would mix their values.
 // Keep bracketed names intact for Plug's query decoder on the server.

@@ -1359,7 +1359,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     changeset = socket.assigns.form.source
     belongs_to = socket.assigns.belongs_to
 
-    update_var_in_changeset(socket, var_key, belongs_to, changeset, uid, fk, asset_id)
+    socket
+    |> update_var_in_changeset(var_key, belongs_to, changeset, uid, fk, asset_id)
+    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, var_key, fk))
   end
 
   def update_changeset_data_block_var(socket, var_key, :link, data) do

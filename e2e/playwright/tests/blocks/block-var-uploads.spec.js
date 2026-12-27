@@ -46,7 +46,7 @@ test('half-width media variables keep their Add button clear of their details', 
   }
 })
 
-test('the first save includes an image picked before its reply reaches the new page', async ({ page }) => {
+async function pickImageBeforeReply(page) {
   const socket = await replies(page)
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
   const { id } = await seededMedia(page, 'image', 'default', ['image.jpg'])
@@ -68,10 +68,28 @@ test('the first save includes an image picked before its reply reaches the new p
   const selected = socket.sent(frame => frame.includes('"select_image"'))
   await pick.click()
   await selected
+  return { socket, image, id }
+}
+
+test('the first save includes an image picked before its reply reaches the new page', async ({ page }) => {
+  const { socket, image, id } = await pickImageBeforeReply(page)
   await page.keyboard.press('ControlOrMeta+s')
   socket.release()
   await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
   await page.reload()
   await syncLV(page)
+  await expect(image).toHaveAttribute('data-asset-id', String(id))
+})
+
+test('typing Notes before a picked image arrives saves both on the first write', async ({ page }) => {
+  const { socket, image, id } = await pickImageBeforeReply(page)
+  const notes = page.locator('.block-vars input[name$="[value]"]').filter({ visible: true })
+  await notes.fill('New notes')
+  await page.keyboard.press('ControlOrMeta+s')
+  socket.release()
+  await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
+  await page.reload()
+  await syncLV(page)
+  await expect(notes).toHaveValue('New notes')
   await expect(image).toHaveAttribute('data-asset-id', String(id))
 })

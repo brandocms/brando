@@ -96,6 +96,28 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     assert html(socket) =~ "Bold, Italic"
   end
 
+  test "transformer selections survive intermediate echoes and take later external changes" do
+    options = for value <- ~w(red green blue), do: %{label: value, value: value}
+
+    props = fn values ->
+      var = %Var{link_identifier_schemas: values}
+      field = Component.to_form(Changeset.change(var), as: "transformer_item")[:link_identifier_schemas]
+      %{id: "tags", field: field, opts: [options: options]}
+    end
+
+    {:ok, socket} = MultiSelect.update(props.(~w(red)), mount())
+    {:noreply, socket} = MultiSelect.handle_event("select_option", %{"value" => "green"}, socket)
+    {:noreply, socket} = MultiSelect.handle_event("select_option", %{"value" => "blue"}, socket)
+    {:ok, socket} = MultiSelect.update(props.(~w(red green)), socket)
+    assert socket.assigns.selected_options == ~w(red green blue)
+    {:noreply, socket} = MultiSelect.handle_event("select_option", %{"value" => "red"}, socket)
+    {:ok, socket} = MultiSelect.update(props.(~w(red green blue)), socket)
+    assert socket.assigns.selected_options == ~w(green blue)
+    {:ok, socket} = MultiSelect.update(props.(~w(green blue)), socket)
+    {:ok, socket} = MultiSelect.update(props.(~w(red green)), socket)
+    assert socket.assigns.selected_options == ~w(red green)
+  end
+
   test "remote selection before opening passes the whole module to live preview" do
     entry = %Brando.Content.Module{id: 42, name: %{"en" => "Hero"}, namespace: %{"en" => "General"}, code: "template"}
     set = %ModuleSet{module_set_modules: []}

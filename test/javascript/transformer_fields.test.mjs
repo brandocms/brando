@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const source = await readFile(new URL('../../assets/src/hooks/TransformerFields/index.js', import.meta.url), 'utf8')
-const { default: TransformerFields } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { default: TransformerFields, trackFieldEdits } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const input = (name, value, extra = {}) => ({
   name: `transformer_item[${name}]`, value, tagName: 'INPUT', type: 'text',
@@ -59,6 +59,32 @@ test('ordinary transformer text follows its input delay, including an explicit b
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1'])
   change(hook, fields[2], 'change')
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
+})
+
+test('a code editor recognizes only its own field echoes until the row unlocks', async () => {
+  const row = new EventTarget()
+  const edits = trackFieldEdits(input('key', '', { closest: () => row }))
+  const push = (field, value) => {
+    const lock = Promise.withResolvers()
+    const params = new URLSearchParams({ [`transformer_item[${field}]`]: value }).toString()
+    row.dispatchEvent(new CustomEvent('phx:push:update_field', {
+      detail: { payload: { field, params }, lockComplete: lock.promise },
+    }))
+    return lock
+  }
+  const first = push('key', 'A')
+  const last = push('key', 'A')
+  push('notes', 'N')
+  first.resolve()
+  await first.promise
+  assert.equal(edits.has('A'), true)
+  assert.equal(edits.has('N'), false)
+  last.resolve()
+  await last.promise
+  assert.equal(edits.has('A'), false)
+  edits.destroy()
+  push('key', 'B')
+  assert.equal(edits.has('B'), false)
 })
 
 for (const delay of ['blur', '300', '1000']) {

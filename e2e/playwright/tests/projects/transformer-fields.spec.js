@@ -50,6 +50,20 @@ function editsUntilSave(socket) {
   return { edits, saved }
 }
 
+function firstEditReply(socket) {
+  let editRef
+  socket.sent(message => {
+    const [, ref, , event, frame] = JSON.parse(message)
+    if (event !== 'event' || frame.event !== 'update_field') return false
+    editRef = ref
+    return true
+  })
+  return socket.received(message => {
+    const [, ref, , event] = JSON.parse(message)
+    return event === 'phx_reply' && ref === editRef
+  })
+}
+
 test('a blockless save sends held transformer text before collecting without waiting for a reply', async ({ page }) => {
   const socket = await replies(page)
   await page.clock.install()
@@ -99,17 +113,18 @@ test('a code editor publishes its transformer field once when the editor loses f
   await expect(input).toHaveValue('Unsent code')
 })
 
+async function openFirstCard(page) {
+  const card = page.locator('.transformer-entry').first()
+  await card.hover()
+  await card.getByRole('button', { name: 'Rediger oppføring' }).click()
+}
+
 for (const [name, delay, close] of [['notes', '300', 'button'], ['key', '1000', 'Escape']]) {
   test(`a grid card keeps the code typed just before closing with ${close}`, async ({ page }) => {
     const socket = await replies(page)
     await page.clock.install()
     const url = await createClient(page, {}, 'grid')
-    const card = page.locator('.transformer-entry').first()
-    const open = async () => {
-      await card.hover()
-      await card.getByRole('button', { name: 'Rediger oppføring' }).click()
-    }
-    await open()
+    await openFirstCard(page)
     const input = field(rows(page), name)
     await expect(input).toHaveAttribute('phx-debounce', delay)
     const { edits, saved } = editsUntilSave(socket)
@@ -130,8 +145,57 @@ for (const [name, delay, close] of [['notes', '300', 'button'], ['key', '1000', 
     await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
     await page.goto(url)
     await syncLV(page)
-    await open()
+    await openFirstCard(page)
     await expect(input).toHaveValue('Unsent code')
+  })
+}
+
+for (const editNotes of [false, true]) {
+  test(`an earlier grid code reply preserves typing after ${editNotes ? 'editing' : 'focusing'} another field`, async ({ page }) => {
+    const socket = await replies(page)
+    await page.clock.install()
+    const url = await createClient(page, {}, 'grid')
+    await openFirstCard(page)
+    const input = field(rows(page), 'key')
+    await expect(input).toHaveAttribute('phx-debounce', '1000')
+    const editor = name => rows(page).locator('.code-editor').filter({ has: field(page, name) })
+    const content = editor('key').locator('.cm-content')
+    await content.click()
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+    const { edits, saved } = editsUntilSave(socket)
+    socket.hold()
+    const first = firstEditReply(socket)
+    await page.keyboard.type('A')
+    await editor('notes').locator('.cm-content').focus()
+    await first
+    // A second edit holds the first patch behind the same row's newer lock.
+    const other = editNotes && firstEditReply(socket)
+    if (editNotes) await page.keyboard.type('N')
+    await content.focus()
+    if (other) await other
+    await page.keyboard.press('End')
+    await page.keyboard.type('B')
+    await expect(input).toHaveValue('AB')
+    socket.release()
+    await expect(editor('key')).toHaveAttribute('data-value', 'A')
+    await expect(content).toHaveText('AB')
+    await expect(input).toHaveValue('AB')
+    await page.keyboard.press('End')
+    await page.keyboard.type('C')
+    await page.keyboard.press('Escape')
+    await expect(rows(page)).toHaveCount(0)
+    await page.clock.resume()
+    await page.getByTestId('submit').click()
+    await saved
+    const values = edits.map(edit => new URLSearchParams(edit.params).get(`transformer_item[${edit.field}]`))
+    expect(values).toEqual(editNotes ? ['A', 'N', 'ABC'] : ['A', 'ABC'])
+    await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+    await page.goto(url)
+    await syncLV(page)
+    await openFirstCard(page)
+    await expect(input).toHaveValue('ABC')
+    await expect(content).toHaveText('ABC')
+    await expect(field(rows(page), 'notes')).toHaveValue(editNotes ? 'N' : '')
   })
 }
 
@@ -201,6 +265,41 @@ for (const reselect of [true, false]) {
     expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(reselect ? ['red'] : [])
   })
 }
+
+test('a third toggle keeps a tag picked before the first selection reached the transformer', async ({ page }) => {
+  const socket = await replies(page)
+  const url = await createClient(page)
+  const first = rows(page).first()
+  await first.locator('[data-component=":multi_select"]').getByRole('button', { name: 'Velg', exact: true }).click()
+  await syncLV(page)
+  const dialog = page.getByRole('dialog', { name: 'Velg alternativer', exact: true })
+  const selection = message => message.includes('b:validate')
+  const toggle = async name => {
+    const picked = socket.received(selection)
+    await dialog.getByRole('checkbox', { name, exact: true }).click()
+    await picked
+  }
+  const { edits, saved } = editsUntilSave(socket)
+  socket.hold()
+  await toggle('Green')
+  await toggle('Blue')
+  // The transformer now receives Red and Green, while the picker already has Blue.
+  const edited = firstEditReply(socket)
+  socket.releaseThrough(selection)
+  await edited
+  await toggle('Red')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  socket.release()
+  await saved
+  const values = edits.map(edit => new URLSearchParams(edit.params).getAll('transformer_item[tags][]'))
+  expect(values).toEqual([['red', 'green'], ['red', 'green', 'blue'], ['green', 'blue']])
+  await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+  await page.goto(url)
+  await syncLV(page)
+  await expect(rows(page)).toHaveCount(2)
+  const tags = first.locator('input[name="transformer_item[tags][]"]')
+  expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(['green', 'blue'])
+})
 
 test('transformer translations survive unrelated edits, an immediate save and reload in separate rows', async ({ page }) => {
   const url = await createClient(page)
