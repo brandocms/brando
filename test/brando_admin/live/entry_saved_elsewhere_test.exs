@@ -1083,6 +1083,19 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       end
     end
 
+    test "a picker opened immediately after a row edit loads options for the new label", c do
+      kept = Factory.insert(:module, name: "Other", namespace: "general")
+      excluded = Factory.insert(:module, name: "Hero", namespace: "hidden")
+      picker = cid_of(c.b, "#article_items_0_item_modules-field-base")
+
+      queue_validation_then(c.b, ["article", "items", "0", "label"], "hidden", fn click ->
+        click.(picker, "toggle_modal", %{})
+      end)
+
+      assert has_element?(c.b, "button.multiselect-option[value='#{kept.id}']")
+      refute has_element?(c.b, "button.multiselect-option[value='#{excluded.id}']")
+    end
+
     test "a queued pick keeps a label just typed in the same row", c do
       hero = Factory.insert(:module, name: "Hero", namespace: "general")
       c.b |> element("#article_items_0_item_modules-field-base button.button-edit") |> render_click()

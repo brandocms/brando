@@ -567,9 +567,8 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   defp put_selection(%{assigns: %{subform_id: subform_id}} = socket, entries) when not is_nil(subform_id) do
     send_update(BrandoAdmin.Components.Form.Subform,
       id: subform_id,
-      key: row_key(socket),
       action: :put_selection,
-      field: socket.assigns.field.field,
+      field: socket.assigns.field,
       entries: entries,
       remote: false
     )

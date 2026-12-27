@@ -68,10 +68,10 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   """
   def apply_relation_op(%Changeset{} = changeset, field_name, op) do
     case {current_entries(changeset, field_name), op} do
-      {[], {:put_selection, nil, field, entries}} ->
-        if one?(changeset, field_name),
-          do: changeset |> related(field_name) |> struct() |> Changeset.change() |> put_entries(field, entries),
-          else: :stale
+      # inputs_for runs the child changeset for an implicit row. Keep the
+      # defaults it generated, but never overwrite a row already edited.
+      {[], {:put_selection, nil, field, entries, %Changeset{} = initial}} ->
+        if one?(changeset, field_name), do: put_entries(initial, field, entries), else: :stale
 
       {[], {:replace, nil, entry}} ->
         if one?(changeset, field_name), do: entry, else: :stale
@@ -253,7 +253,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
           {:append, [term()]}
           | {:insert, String.t() | nil, non_neg_integer(), term()}
           | {:replace, String.t(), term()}
-          | {:put_selection, String.t() | nil, atom(), [Changeset.t()]}
+          | {:put_selection, String.t() | nil, atom(), [Changeset.t()], Changeset.t() | nil}
           | {:delete, String.t()}
           | {:reorder, [String.t()], boolean()}
           | {:update, ([term()] -> [term()])}
@@ -268,7 +268,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def apply_op(%Changeset{} = entry, {:replace, key, new_entry}),
     do: if(row_key(entry) == key, do: new_entry, else: :stale)
 
-  def apply_op(%Changeset{} = entry, {:put_selection, key, field, selected}),
+  def apply_op(%Changeset{} = entry, {:put_selection, key, field, selected, _initial}),
     do: if(row_key(entry) == key, do: put_entries(entry, field, selected), else: :stale)
 
   def apply_op(%Changeset{}, _op), do: :stale
@@ -284,7 +284,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def apply_op(entries, {:replace, key, entry}),
     do: with_row(entries, key, &List.replace_at(entries, &1, entry))
 
-  def apply_op(entries, {:put_selection, key, field, selected}),
+  def apply_op(entries, {:put_selection, key, field, selected, _initial}),
     do: with_row(entries, key, fn index -> List.update_at(entries, index, &put_entries(&1, field, selected)) end)
 
   def apply_op(entries, {:delete, key}), do: with_row(entries, key, &List.delete_at(entries, &1))

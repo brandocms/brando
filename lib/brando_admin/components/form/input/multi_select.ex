@@ -282,6 +282,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:filter_string, "")}
   end
 
+  def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &open_options/1)}
+
   def update(%{action: :force_refresh_options}, socket) do
     {:ok, update_input_options(socket)}
   end
@@ -1177,27 +1179,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     gettext("%{count} selected", count: count)
   end
 
-  def handle_event("toggle_modal", _, %{assigns: %{relation_type: relation_type}} = socket)
-      when relation_type in [:has_many, {:subform, :has_many}] do
+  def handle_event("toggle_modal", _, socket) do
     was_open = socket.assigns.open
-    socket = assign(socket, :open, !was_open)
-    socket = if was_open, do: socket, else: update_input_options(socket)
-
-    if !was_open, do: broadcast_field_focus(socket)
+    socket = Options.toggle(socket, &open_options/1)
     if was_open, do: socket |> broadcast_field_focus(false) |> request_field_ship()
-
-    {:noreply, socket}
-  end
-
-  def handle_event("toggle_modal", _, %{assigns: %{relation_type: _}} = socket) do
-    was_open = socket.assigns.open
-    socket = assign(socket, :open, !was_open)
-
-    socket = (!was_open && update_input_options(socket)) || socket
-
-    if !was_open, do: broadcast_field_focus(socket)
-    if was_open, do: socket |> broadcast_field_focus(false) |> request_field_ship()
-
     {:noreply, socket}
   end
 
@@ -1433,6 +1418,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     {:noreply, socket}
   end
 
+  defp open_options(socket), do: socket |> update_input_options() |> broadcast_field_focus()
+
   defp request_field_ship(socket) do
     field = socket.assigns.field
     entry_id = Changeset.get_field(field.form.source, :id)
@@ -1550,9 +1537,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     if subform_id do
       send_update(BrandoAdmin.Components.Form.Subform,
         id: subform_id,
-        key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(form),
         action: :put_selection,
-        field: field.field,
+        field: field,
         entries: selected_options,
         remote: remote?
       )

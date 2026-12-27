@@ -310,6 +310,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign(:initial_run, true)}
   end
 
+  def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &update_input_options/1)}
+
   def update(%{action: :force_refresh_options}, socket) do
     {:ok, update_input_options(socket, socket.assigns.open)}
   end
@@ -564,19 +566,10 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
   defp assign_custom_input_value(socket), do: socket
 
-  def handle_event("close_modal", _, socket) do
-    {:noreply, assign(socket, :open, false)}
-  end
+  def handle_event("close_modal", _, socket), do: {:noreply, Options.close(socket)}
 
-  def handle_event("toggle_modal", _, socket) do
-    socket = (!socket.assigns.open && update_input_options(socket)) || socket
-    {:noreply, assign(socket, :open, !socket.assigns.open)}
-  end
-
-  def handle_event("toggle_inline_options", _, socket) do
-    socket = (!socket.assigns.open && update_input_options(socket)) || socket
-    {:noreply, assign(socket, :open, !socket.assigns.open)}
-  end
+  def handle_event(event, _, socket) when event in ["toggle_modal", "toggle_inline_options"],
+    do: {:noreply, Options.toggle(socket, &update_input_options/1)}
 
   def handle_event("show_form", _, socket) do
     {:noreply, CreateEntry.open(socket)}

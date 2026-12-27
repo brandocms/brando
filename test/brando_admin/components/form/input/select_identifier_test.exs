@@ -94,6 +94,25 @@ defmodule BrandoAdmin.Components.Form.Input.SelectIdentifierTest do
     refute_received {:identifier, _}
   end
 
+  test "closing a picker before its provider runs cancels the opening", %{socket: socket} do
+    provider = fn _, _ ->
+      send(self(), :loaded)
+      []
+    end
+
+    socket = update(socket, provider, nil)
+    assert_received :loaded
+
+    for {open, close} <- [{"toggle_modal", "close_modal"}, {"toggle_inline_options", "toggle_inline_options"}] do
+      {:noreply, opening} = Select.handle_event(open, %{}, socket)
+      assert_received {:phoenix, :send_update, {_, %{action: :open_options} = update}}
+      {:noreply, closed} = Select.handle_event(close, %{}, opening)
+      {:ok, current} = Select.update(update, closed)
+      refute current.assigns.open
+      refute_received :loaded
+    end
+  end
+
   test "a closed provider refresh updates the label without rendering unrelated choices", %{socket: socket} do
     provider = fn _, _ ->
       [%Choice{id: 1, title: Process.get(:title)}, %Choice{id: 2, title: "Other"}]

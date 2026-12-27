@@ -793,7 +793,10 @@ defmodule Brando.SyncTest.Article do
     """
   end
 
-  def module_options(_, _), do: Brando.Content.list_modules!(%{filter: %{parent_id: nil}, order: "asc name"})
+  def module_options(form, _) do
+    Brando.Content.list_modules!(%{filter: %{parent_id: nil}, order: "asc name"})
+    |> Enum.reject(&(&1.namespace["en"] == form[:label].value))
+  end
 
   # Form `:bare_item_entries`: the default preloads, but the rows' entries
   # without their identifiers

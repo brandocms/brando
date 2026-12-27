@@ -110,6 +110,20 @@ defmodule Brando.Test.FormsTest do
                save_form(view, Event, status: :published, title: "Opening", edited_at: "")
     end
 
+    test "a picker opened immediately after validation queries the current title", %{conn: conn, current_user: user} do
+      kept = insert_entry(Article, %{title: "Other"}, user: user)
+      excluded = insert_entry(Article, %{title: "Same"}, user: user)
+      {view, _html} = open_form(conn, Event)
+      picker = cid_of(view, "#event_parent_id-field-base")
+
+      queue_validation_then(view, ["event", "title"], "Same", fn click ->
+        click.(picker, "toggle_modal", %{})
+      end)
+
+      assert has_element?(view, ".options-option[value='#{kept.id}']")
+      refute has_element?(view, ".options-option[value='#{excluded.id}']")
+    end
+
     test "fills a select", %{conn: conn, current_user: user} do
       parent = insert_entry(Article, %{title: "Parent"}, user: user)
       {view, _html} = open_form(conn, Event)

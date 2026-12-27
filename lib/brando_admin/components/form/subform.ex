@@ -21,8 +21,11 @@ defmodule BrandoAdmin.Components.Form.Subform do
   # prop read_generation, :integer — the form's (`Fieldset`): a change draws
   #   the rows again, so their inputs that keep read decisions decide anew
 
-  def update(%{action: :put_selection, key: key, field: field, entries: entries, remote: remote}, socket) do
-    {:noreply, socket} = SubformHelpers.send_op(socket, {:put_selection, key, field, entries}, remote: remote)
+  def update(%{action: :put_selection, field: field, entries: entries, remote: remote}, socket) do
+    key = SubformHelpers.row_key(field.form)
+    initial = if is_nil(key), do: field.form.source
+    op = {:put_selection, key, field.field, entries, initial}
+    {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: remote)
     {:ok, socket}
   end
 

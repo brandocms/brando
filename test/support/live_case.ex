@@ -321,7 +321,9 @@ defmodule Brando.LiveCase do
       send(view.pid, %Phoenix.Socket.Message{
         topic: "lv:" <> view.id,
         event: "event",
-        ref: to_string(System.unique_integer()),
+        # The test client has no pending request for these messages. With
+        # no ref, LiveView pushes each diff instead of replying to nobody.
+        ref: nil,
         payload: %{"type" => type, "event" => event, "value" => value, "cid" => cid}
       })
     end

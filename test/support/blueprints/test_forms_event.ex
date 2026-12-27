@@ -45,7 +45,7 @@ defmodule Brando.TestForms.Event do
           input :status, :status
           input :title, :text
           input :edited_at, :datetime
-          input :parent_id, :select, options: &__MODULE__.parent_options/2
+          input :parent_id, :select, options: &__MODULE__.parent_options/2, options_depends_on: [:status]
         end
       end
     end
@@ -109,8 +109,11 @@ defmodule Brando.TestForms.Event do
     [%{label: "Draft", value: :draft}, %{label: "Published", value: :published}]
   end
 
-  def parent_options(_form, _opts) do
-    for article <- Brando.Repo.all(Brando.SyncTest.Article), do: %{label: article.title, value: article.id}
+  # Also reads the title when opened, without reloading on every keystroke.
+  def parent_options(form, _opts) do
+    for article <- Brando.Repo.all(Brando.SyncTest.Article),
+        article.title != form[:title].value,
+        do: %{label: article.title, value: article.id}
   end
 end
 

@@ -160,8 +160,13 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       socket = %Socket{assigns: assigns}
 
       case unquote(refresh) do
-        :open -> Select.handle_event("toggle_modal", %{}, socket)
-        :force -> Select.update(%{action: :force_refresh_options}, socket)
+        :open ->
+          {:noreply, opening} = Select.handle_event("toggle_modal", %{}, socket)
+          assert_received {:phoenix, :send_update, {_, %{action: :open_options} = update}}
+          Select.update(update, opening)
+
+        :force ->
+          Select.update(%{action: :force_refresh_options}, socket)
       end
 
       assert_received {:loaded, ^expected}

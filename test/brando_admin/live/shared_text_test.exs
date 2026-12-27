@@ -1093,7 +1093,8 @@ defmodule BrandoAdmin.SharedTextTest do
 
     try do
       assert %{ok: true} = text(a, replace(text(a, %{bind: true}), title))
-      assert shown(a) == title
+      # The session acknowledges the undo before Fields draws it.
+      await(fn -> shown(a) == title end)
       page |> Ecto.Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
       assert Repo.reload!(page).title == "Outside"
       assert %{name: ^name, value: ^title} = text(a, %{bind: true})
