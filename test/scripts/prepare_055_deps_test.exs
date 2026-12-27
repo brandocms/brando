@@ -75,7 +75,7 @@ defmodule Brando.Scripts.Prepare055DepsTest do
 
     defp deps do
       [
-        {:phoenix, "~> 1.8.18"},
+        {:phoenix, "~> 1.8.19"},
         {:ecto, "~> 3.14"},
         {:ecto_sql, "~> 3.14"},
         {:phoenix_html, "~> 4.4"},
@@ -84,7 +84,7 @@ defmodule Brando.Scripts.Prepare055DepsTest do
         # {:exsync, "~> 0.2", only: :dev},
 
         # live view
-        {:phoenix_live_view, "~> 1.2.16"},
+        {:phoenix_live_view, "~> 1.2.18"},
         {:floki, ">= 0.27.0", only: :test},
 
         # general deps

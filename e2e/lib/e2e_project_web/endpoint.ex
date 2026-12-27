@@ -103,7 +103,7 @@ defmodule E2eProjectWeb.Endpoint do
     allow_insecure: Application.compile_env(:e2e_project, :sql_sandbox, false)
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, {:multipart, length: 100_000_000}, :json],
+    parsers: [:urlencoded, {:multipart, file_length: 100_000_000}, :json],
     pass: ["*/*"],
     body_reader: {E2eProjectWeb.RawBodyReader, :read_body, []},
     json_decoder: Phoenix.json_library()

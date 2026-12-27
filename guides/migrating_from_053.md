@@ -102,6 +102,9 @@ And these, which no task does for you:
 - Change the Dockerfile's `FROM … twined/fehn:<tag>` to a fehn 4.2 variant for
   the server's Ubuntu release, and build the admin with Node 24
   ([Dependencies and toolchain](#dependencies-and-toolchain)).
+- Change the endpoint's `{:multipart, length: …}` to
+  `{:multipart, file_length: …}` for Plug 1.21
+  ([Dependencies and toolchain](#dependencies-and-toolchain)).
 - Add the two `Brando.Vite` watchers to the endpoint in `config/dev.exs`, so
   `mix phx.server` starts the Vite dev servers
   ([Vite dev servers in development](#vite-dev-servers-in-development)).
@@ -211,6 +214,25 @@ Pin the toolchain with mise or asdf:
   variant for your server's Ubuntu release: older tags cannot compile Brando's
   Elixir `~> 1.18`, and no task rewrites `FROM`. [The Docker build](deployment.md#the-docker-build)
   lists the variants and how to check a server.
+
+The fetch brings in Plug 1.21, which lowers the endpoint's body parser
+defaults. The JSON parser reads at most 1 MB of a request (8 MB before). The
+multipart parser's `:length` now limits only the parts it keeps in memory
+(1 MB by default), and uploaded files have their own `:file_length` (8 MB by
+default). The endpoint Brando's older installer wrote passes
+`{:multipart, length: 100_000_000}`; change it in `Plug.Parsers`:
+
+```elixir
+plug Plug.Parsers,
+  parsers: [:urlencoded, {:multipart, file_length: 100_000_000}, :json],
+  pass: ["*/*"],
+  json_decoder: Phoenix.json_library()
+```
+
+With only `:length`, Plug warns and holds files to that `:length`. On Plug
+before 1.21 `:file_length` does nothing and files are held to 8 MB, so make
+this edit together with the update. An endpoint that takes JSON bodies over
+1 MB gives that parser a higher limit, such as `{:json, length: 8_000_000}`.
 
 ### Run the source tasks
 
@@ -1547,8 +1569,8 @@ By hand, change every one of these the application declares before fetching
 
 ```elixir
 # mix.exs
-{:phoenix, "~> 1.8.18"},
-{:phoenix_live_view, "~> 1.2.16"},
+{:phoenix, "~> 1.8.19"},
+{:phoenix_live_view, "~> 1.2.18"},
 {:phoenix_html, "~> 4.4"},
 {:ecto, "~> 3.14"},
 {:ecto_sql, "~> 3.14"},
@@ -1559,7 +1581,7 @@ By hand, change every one of these the application declares before fetching
 {:igniter, "~> 0.8", only: [:dev, :test]},
 ```
 
-Brando pins `phoenix` 1.8.18 and `phoenix_live_view` 1.2.16 exactly. If the
+Brando pins `phoenix` 1.8.19 and `phoenix_live_view` 1.2.18 exactly. If the
 application also declares `sentry` (`~> 14.0`), `oban` (`~> 2.23`), `cachex`
 (`~> 4.0`), `image`, `req` or another of Brando's dependencies, compare it with
 Brando's `mix.exs` as well. In particular:

@@ -373,7 +373,14 @@ defmodule Brando.Environments.ReviewSwitchTest do
         task
       end)
 
-    assert {:ok, [_]} = Task.await(stager)
+    # Oban 2.24.3 checks the state again when it stages, so the stager
+    # leaves the cancelled job alone.
+    assert {:ok, []} = Task.await(stager)
+    assert %{state: "cancelled", cancelled_at: %DateTime{}} = cancelled = Repo.reload!(job)
+
+    # An older Oban's stager, or anything else that restages the job by id,
+    # keeps cancelled_at: the switch still refuses it.
+    Repo.update!(Ecto.Changeset.change(cancelled, state: "available"))
     fetched = fetch(job)
     assert fetched.cancelled_at
     assert {:cancel, :job_cancelled} = EnvironmentSetLive.perform(fetched)

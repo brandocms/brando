@@ -292,7 +292,7 @@ defmodule Brando.Mixfile do
 
   defp deps do
     [
-      {:phoenix, "1.8.18"},
+      {:phoenix, "1.8.19"},
       {:phoenix_ecto, "~> 4.0"},
       {:phoenix_view, "~> 2.0", optional: true},
       {:postgrex, "~> 0.20"},
@@ -300,7 +300,7 @@ defmodule Brando.Mixfile do
       {:ecto_sql, "~> 3.14"},
 
       # liveview
-      {:phoenix_live_view, "1.2.16"},
+      {:phoenix_live_view, "1.2.18"},
       {:phoenix_html, "~> 4.4"},
       {:y_ex, "~> 0.15.0"},
 

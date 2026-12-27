@@ -152,12 +152,14 @@ Guide: [mcp.md](../guides/mcp.md)
    plug Brando.MCP.BodyLimit
 
    plug Plug.Parsers,
-     parsers: [:urlencoded, {:multipart, length: 100_000_000}, :json],
+     parsers: [:urlencoded, {:multipart, file_length: 100_000_000}, :json],
      pass: ["*/*"],
      json_decoder: Phoenix.json_library()
    ```
 
-   Without it, the MCP endpoint applies the same limit from the same header
+   `:file_length` needs Plug 1.21 or later; before that, use `:length`.
+
+   Without the plug, the MCP endpoint applies the same limit from the same header
    itself, before it looks at the token, but after the parser has run.
 
    The plug also refuses a PUT to an upload URL (below) sent as JSON or a
@@ -222,3 +224,8 @@ config :brando, Brando.MCP,
 ```
 
 Rate limits count per node, like the sign-in throttle (`Brando.RateLimit`).
+
+The endpoint's JSON parser reads the request before the MCP endpoint does,
+and Plug's JSON parser stops at 1 MB by default. A `max_request_bytes` above
+1 MB also needs a higher `:length` for that parser, for example
+`{:json, length: 2_000_000}` in the endpoint's `Plug.Parsers`.

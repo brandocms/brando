@@ -7,7 +7,7 @@ defmodule Brando.Plug.IdentityTest do
   setup do
     opts =
       Plug.Parsers.init(
-        parsers: [:urlencoded, {:multipart, length: 100_000_000}, :json],
+        parsers: [:urlencoded, {:multipart, file_length: 100_000_000}, :json],
         pass: ["*/*"],
         json_decoder: Phoenix.json_library()
       )

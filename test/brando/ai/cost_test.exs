@@ -32,7 +32,7 @@ defmodule Brando.AI.CostTest do
   end
 
   test "refuses a model that cannot read images" do
-    model("openai:gpt-3.5-turbo")
+    model("cohere:command-r-08-2024")
     assert Cost.images([{512, 384}]) == {:error, :no_image_input}
   end
 

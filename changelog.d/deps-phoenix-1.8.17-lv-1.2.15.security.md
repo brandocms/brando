@@ -3,4 +3,4 @@
   Presence tracker, and a LiveView joined without a `url` skipping its `live_session`'s `on_mount`
   hooks.
   Run `mix deps.update phoenix phoenix_live_view`. If your `assets/package.json` pins `phoenix` or
-  `phoenix_live_view`, pin them to `1.8.17` and `1.2.15` and rebuild your backend assets.
+  `phoenix_live_view`, pin them to `1.8.19` and `1.2.18` and rebuild your backend assets.

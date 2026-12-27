@@ -1,0 +1,1 @@
+- The lock updates Oban 2.24.3, Mint 1.12.1, LazyHTML 0.1.17, Image 1.3.0, MDEx 0.15.4 and ReqLLM 1.33.0, and BrandoJS updates Tiptap 3.35.3, CodeMirror, Floating UI, hls.js and Svelte 5.57.3.
