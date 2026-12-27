@@ -1,6 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 import { drag } from '../../test-support/richTextRows'
+import { recordFormPatches } from '../../test-support/formPatches'
 
 const flag = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -225,8 +226,25 @@ test.describe('Shared text', () => {
     const url = new URL(page.url()).pathname
     await Promise.all([page.goto(url), other.goto(url)])
     await Promise.all([ready(names(page).first()), ready(names(other).first())])
+    // Editing the parent must leave both of its children's controls alone.
+    const menu = row.locator('.block-action-dropdown').first()
+    await menu.getByRole('button', { name: 'More actions' }).click()
+    await menu.getByRole('button', { name: 'Configure', exact: true }).click()
+    const description = page.getByLabel('Block description', { exact: true })
+    await expect(description).toBeVisible()
+    const parent = other.locator('.entry-block form[phx-change="validate_block"]').first()
+    const received = parent.locator('input[name$="[description]"]')
+    const finishParent = await recordFormPatches(other, received)
+    await description.fill('Editorial staff')
+    await expect(received).toHaveValue('Editorial staff')
+    expect(await finishParent()).toMatchObject({ patches: 1, otherBlockInputs: [], remounts: [{ own_form: true }] })
+    await expect(names(other).first()).toBeFocused()
+    await description.press('Escape')
+    await ready(names(page).first())
+    const finish = await recordFormPatches(other, names(other).first())
     await names(page).first().fill('Bente')
     await expect(names(other).first()).toHaveValue('Bente')
+    expect(await finish()).toMatchObject({ patches: 1, unrelated: [] })
     await names(other).first().press('End')
     await other.keyboard.insertText(' Hansen')
     await ready(names(page).last())
@@ -234,6 +252,7 @@ test.describe('Shared text', () => {
     await save(other)
     await page.goto('/admin')
     await page.goto(url)
+    await expect(page.locator('.entry-block input[name$="[description]"]').first()).toHaveValue('Editorial staff')
     await expect(names(page).first()).toHaveValue('Bente Hansen')
     await expect(names(page).last()).toHaveValue('Jakob')
   })

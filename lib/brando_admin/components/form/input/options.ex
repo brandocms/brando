@@ -14,6 +14,8 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
 
   use BrandoAdmin.Translator
 
+  import Phoenix.Component, only: [assign: 2, assign: 3]
+
   @tokens [:languages, :admin_languages]
 
   @doc "The `:options` tokens this module expands."
@@ -89,7 +91,35 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
 
   def preload_identifiers(options), do: options
 
-  @doc false
+  @doc """
+  Toggles a picker, loading its options through `open` when it opens.
+
+  A validation can have queued the new form just behind the click. Load a
+  provider after that update, even when its automatic reload dependencies
+  stayed the same. Static choices can open immediately.
+  """
+  def toggle(socket, open) do
+    cond do
+      socket.assigns.open || socket.assigns[:opening] ->
+        close(socket)
+
+      is_function(socket.assigns.opts[:options]) ->
+        Phoenix.LiveView.send_update(socket.assigns.myself, action: :open_options)
+        assign(socket, :opening, true)
+
+      true ->
+        open.(assign(socket, :open, true))
+    end
+  end
+
+  @doc "Opens a queued picker with the current form unless the editor already closed it."
+  def finish_open(%{assigns: %{opening: true}} = socket, open), do: open.(assign(socket, opening: false, open: true))
+  def finish_open(socket, _open), do: socket
+
+  @doc "Closes the picker and cancels a pending request to open it."
+  def close(socket), do: assign(socket, opening: false, open: false)
+
+  @doc "Loads and caches options until the specification or a declared dependency changes, or a refresh is forced."
   def assign_options(socket, load, force? \\ false) do
     %{field: field, opts: opts} = socket.assigns
     expanded_opts = Keyword.update(opts, :options, nil, &expand/1)
@@ -100,8 +130,8 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
       socket
     else
       socket
-      |> Phoenix.Component.assign(:input_options, load.(field, expanded_opts))
-      |> Phoenix.Component.assign(:input_options_key, key)
+      |> assign(:input_options, load.(field, expanded_opts))
+      |> assign(:input_options_key, key)
     end
   end
 end

@@ -21,9 +21,15 @@ defmodule BrandoAdmin.Components.Form.Subform do
   # prop read_generation, :integer — the form's (`Fieldset`): a change draws
   #   the rows again, so their inputs that keep read decisions decide anew
 
-  # A row's own field (a multi select in it) changed: replace that row in the
-  # form's latest list, not in the copy this subform last rendered with.
-  # `remote` when the change is another editor's picks.
+  def update(%{action: :put_selection, field: field, entries: entries, remote: remote}, socket) do
+    key = SubformHelpers.row_key(field.form)
+    initial = if is_nil(key), do: field.form.source
+    op = {:put_selection, key, field.field, entries, initial}
+    {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: remote)
+    {:ok, socket}
+  end
+
+  # A custom row input can also send a complete row changeset.
   def update(%{action: :update_changeset, key: key, updated_changeset: updated_changeset} = message, socket) do
     op = {:replace, key, updated_changeset}
     {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: message[:remote] == true)
@@ -70,14 +76,13 @@ defmodule BrandoAdmin.Components.Form.Subform do
           <div class="subform-entry">
             <Input.input type={:hidden} field={sub_form[:id]} />
             <Input.input type={:hidden} field={sub_form[:_persistent_id]} value={sub_form.index} />
-            <Subform.Field.render
-              :for={input <- @subform.sub_fields}
+            <Subform.Field.list
+              inputs={@subform.sub_fields}
               cardinality={:one}
               sub_form={sub_form}
               label={@label}
               instructions={@instructions}
               placeholder={@placeholder}
-              input={input}
               path={@path}
               parent_form_id={@parent_form_id}
               subform_id={@id}
@@ -211,12 +216,11 @@ defmodule BrandoAdmin.Components.Form.Subform do
                       class="subform-fields"
                       hidden={@subform.style == :listing && !entry_open?(sub_form, @open_entries)}
                     >
-                      <Subform.Field.render
-                        :for={input <- @subform.sub_fields}
+                      <Subform.Field.list
+                        inputs={@subform.sub_fields}
                         cardinality={:many}
                         table={@table?}
                         sub_form={sub_form}
-                        input={input}
                         path={@path ++ [sub_form.index]}
                         parent_form_id={@parent_form_id}
                         subform_id={@id}

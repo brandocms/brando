@@ -63,13 +63,21 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc """
   Applies `op` to the relation's current entries (`apply_op/2`). A one-to-one
   relation with no row yet is shown as a new row, which is not in the
-  changeset: a `:replace` from that row (a new row has no key) makes it the
-  relation's row.
+  changeset. A selection or replacement from that row (a new row has no
+  key) makes it the relation's row.
   """
   def apply_relation_op(%Changeset{} = changeset, field_name, op) do
     case {current_entries(changeset, field_name), op} do
-      {[], {:replace, nil, entry}} -> if one?(changeset, field_name), do: entry, else: :stale
-      {entries, op} -> apply_op(entries, op)
+      # inputs_for runs the child changeset for an implicit row. Keep the
+      # defaults it generated, but never overwrite a row already edited.
+      {[], {:put_selection, nil, field, entries, %Changeset{} = initial}} ->
+        if one?(changeset, field_name), do: put_entries(initial, field, entries), else: :stale
+
+      {[], {:replace, nil, entry}} ->
+        if one?(changeset, field_name), do: entry, else: :stale
+
+      {entries, op} ->
+        apply_op(entries, op)
     end
   end
 
@@ -245,6 +253,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
           {:append, [term()]}
           | {:insert, String.t() | nil, non_neg_integer(), term()}
           | {:replace, String.t(), term()}
+          | {:put_selection, String.t() | nil, atom(), [Changeset.t()], Changeset.t() | nil}
           | {:delete, String.t()}
           | {:reorder, [String.t()], boolean()}
           | {:update, ([term()] -> [term()])}
@@ -252,12 +261,15 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc """
   Applies `op` to `entries`, the relation's current entries. Returns the new
   list, or `:stale` when the row it names is not there any more. A
-  one-to-one relation's entry is a single row, which only `:replace`
-  changes: a row's own input (an entries input, a multi-select) does that.
+  one-to-one relation's entry is a single row, which a row's own
+  entries input or multi-select can change.
   """
   @spec apply_op([term()] | Changeset.t(), op()) :: [term()] | Changeset.t() | :stale
   def apply_op(%Changeset{} = entry, {:replace, key, new_entry}),
     do: if(row_key(entry) == key, do: new_entry, else: :stale)
+
+  def apply_op(%Changeset{} = entry, {:put_selection, key, field, selected, _initial}),
+    do: if(row_key(entry) == key, do: put_entries(entry, field, selected), else: :stale)
 
   def apply_op(%Changeset{}, _op), do: :stale
 
@@ -271,6 +283,9 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   def apply_op(entries, {:replace, key, entry}),
     do: with_row(entries, key, &List.replace_at(entries, &1, entry))
+
+  def apply_op(entries, {:put_selection, key, field, selected, _initial}),
+    do: with_row(entries, key, fn index -> List.update_at(entries, index, &put_entries(&1, field, selected)) end)
 
   def apply_op(entries, {:delete, key}), do: with_row(entries, key, &List.delete_at(entries, &1))
 

@@ -25,7 +25,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
 
   def mount(socket), do: {:ok, socket |> assign(:state, nil) |> assign(:part, :all) |> assign(:saved_at, nil)}
 
-  def update(%{state: state}, socket), do: {:ok, assign(socket, :state, state)}
+  def update(%{state: state}, socket), do: {:ok, put_state(socket, state)}
 
   # From the form's render. The seed only fills an empty state: a re-render of
   # the form passes the same, older seed, which must not undo a newer state.
@@ -33,10 +33,24 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
     {seed, assigns} = Map.pop(assigns, :seed)
 
     socket = assign(socket, assigns)
-    socket = if is_nil(socket.assigns.state), do: assign(socket, :state, seed), else: socket
+    socket = if is_nil(socket.assigns.state), do: put_state(socket, seed), else: socket
 
     {:ok, socket}
   end
+
+  # The capture generation advances on every keystroke. Only patch the
+  # part whose visible state changed, e.g. the first "Saving…" in a run.
+  defp put_state(socket, state), do: assign(socket, :state, visible(state, socket.assigns.part))
+
+  defp visible(nil, _part), do: nil
+
+  defp visible(state, :panels),
+    do: Map.take(state, ~w(open? candidates selected error compatible? preview issues unavailable)a)
+
+  defp visible(%{status: :error}, :details), do: %{status: :error}
+  defp visible(_state, :details), do: %{}
+  defp visible(state, :all), do: state
+  defp visible(state, _status), do: Map.take(state, ~w(status checksum baseline saved_at candidates open?)a)
 
   def render(assigns) do
     ~H"""

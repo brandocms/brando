@@ -430,8 +430,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   end
 
   def handle_event("clear_all", _, socket) do
-    field = socket.assigns.field
-    put_changeset(socket, Changeset.put_assoc(field.form.source, field.field, []))
+    put_selection(socket, [])
     {:noreply, socket}
   end
 
@@ -531,14 +530,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       |> push_event("b:alert", alert)
       |> then(&{:noreply, &1})
     else
-      updated_changeset =
-        Changeset.put_assoc(
-          changeset,
-          field_name,
-          updated_assoc_identifiers
-        )
-
-      put_changeset(socket, updated_changeset)
+      put_selection(socket, updated_assoc_identifiers)
 
       updated_identifiers = [selected_identifier | selected_identifiers]
 
@@ -570,26 +562,25 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
 
   defp row_key(_socket), do: nil
 
-  # The input's changeset, to the component that owns it: a subform row's
-  # to its subform, which puts the row in the form's latest list
-  # (`Subform.update/2`), the entry's own to the form. The changeset of a
-  # row names the row's schema, not the form.
-  defp put_changeset(%{assigns: %{subform_id: subform_id}} = socket, changeset) when not is_nil(subform_id) do
+  # A pending validation may already have changed the rest of the row
+  # or entry. Send only this input's selected identifiers.
+  defp put_selection(%{assigns: %{subform_id: subform_id}} = socket, entries) when not is_nil(subform_id) do
     send_update(BrandoAdmin.Components.Form.Subform,
       id: subform_id,
-      key: row_key(socket),
-      action: :update_changeset,
-      updated_changeset: changeset
+      action: :put_selection,
+      field: socket.assigns.field,
+      entries: entries,
+      remote: false
     )
   end
 
-  defp put_changeset(_socket, changeset) do
-    module = changeset.data.__struct__
+  defp put_selection(%{assigns: %{field: field}}, entries) do
+    module = field.form.source.data.__struct__
 
     send_update(BrandoAdmin.Components.Form,
       id: "#{module.__naming__().singular}_form",
       action: :update_changeset,
-      changeset: changeset
+      selection: {field.field, entries}
     )
   end
 

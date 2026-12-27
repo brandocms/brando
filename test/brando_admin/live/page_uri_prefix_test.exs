@@ -28,11 +28,10 @@ defmodule BrandoAdmin.PageUriPrefixTest do
     {:ok, view, html} = live(conn, "/admin/pages/create")
     refute html =~ ~s(data-slug-prefix="#{parent.uri}/")
 
-    html =
-      view
-      |> form("#page_form_form")
-      |> render_change(%{"page" => %{"parent_id" => to_string(parent.id), "language" => "en"}})
+    view
+    |> form("#page_form_form")
+    |> render_change(%{"page" => %{"parent_id" => to_string(parent.id), "language" => "en"}})
 
-    assert html =~ ~s(data-slug-prefix="#{parent.uri}/")
+    assert render(view) =~ ~s(data-slug-prefix="#{parent.uri}/")
   end
 end

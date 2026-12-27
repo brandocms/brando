@@ -49,7 +49,7 @@ test('entry tabs leave nested create-entry form panels under their own control',
   await syncLV(page)
   // Input.Select and custom field components can render their own form-tab
   // panels. Reproduce that component markup without changing the page schema.
-  await page.locator('.main-form > .form-tab').first().evaluate(el => {
+  await page.locator('.main-form [data-form-tab-panel]').first().evaluate(el => {
     const nested = document.createElement('div')
     nested.id = 'nested-create-entry-panel'
     nested.className = 'form-tab active'

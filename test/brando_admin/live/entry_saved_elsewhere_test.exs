@@ -53,6 +53,24 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
   def params(view, singular), do: view |> render() |> form_params("##{singular}_form_form") |> Map.fetch!(singular)
 
+  defp type_before_pick(view, path, value, picker_id, module, source) do
+    picker = cid_of(view, "##{picker_id}-field-base")
+
+    queue_validation_then(view, path, value, fn click ->
+      case source do
+        :remote ->
+          Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.Input.MultiSelect,
+            id: picker_id,
+            event: "apply_remote_selections",
+            selected_ids: [to_string(module.id)]
+          )
+
+        :local ->
+          click.(picker, "select_option", %{"value" => to_string(module.id)})
+      end
+    end)
+  end
+
   # The notice for a relation both tabs changed (`Form.SavedElsewhere`).
   defp conflict?(view, field), do: has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="#{field}"]))
 
@@ -153,6 +171,31 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       view
       |> with_target(cid_of(view, "#module_set_form-el"))
       |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
+    end
+
+    for source <- [:local, :remote] do
+      test "a queued #{source} pick keeps a title just typed", c do
+        if unquote(source) == :local, do: toggle_options(c.b)
+
+        type_before_pick(
+          c.b,
+          ["module_set", "title"],
+          "New title",
+          "module_set_module_set_modules",
+          c.hero,
+          unquote(source)
+        )
+
+        await(fn -> chosen(c.b) == [c.hero.id] end)
+        assert params(c.b, "module_set")["title"] == "New title"
+        save_and_stay(c.b, "module_set", false)
+        await(fn -> saved_modules(c.set) == [c.hero.id] end)
+        assert Repo.reload!(c.set).title == "New title"
+        kill_live(c.b)
+        {reopened, _} = live_form(c.other_conn, c.path, "module_set_form")
+        assert params(reopened, "module_set")["title"] == "New title"
+        assert chosen(reopened) == [c.hero.id]
+      end
     end
 
     # A required field B cleared is no change, only an error: it stays
@@ -1038,6 +1081,33 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
         _ ->
           []
       end
+    end
+
+    test "a picker opened immediately after a row edit loads options for the new label", c do
+      kept = Factory.insert(:module, name: "Other", namespace: "general")
+      excluded = Factory.insert(:module, name: "Hero", namespace: "hidden")
+      picker = cid_of(c.b, "#article_items_0_item_modules-field-base")
+
+      queue_validation_then(c.b, ["article", "items", "0", "label"], "hidden", fn click ->
+        click.(picker, "toggle_modal", %{})
+      end)
+
+      assert has_element?(c.b, "button.multiselect-option[value='#{kept.id}']")
+      refute has_element?(c.b, "button.multiselect-option[value='#{excluded.id}']")
+    end
+
+    test "a queued pick keeps a label just typed in the same row", c do
+      hero = Factory.insert(:module, name: "Hero", namespace: "general")
+      c.b |> element("#article_items_0_item_modules-field-base button.button-edit") |> render_click()
+      type_before_pick(c.b, ["article", "items", "0", "label"], "New label", "article_items_0_item_modules", hero, :local)
+      await(fn -> row_modules(c.b) == [hero.id] end)
+      assert row_label(c.b) == "New label"
+      save_and_stay(c.b, "article", true)
+
+      await(fn ->
+        [item] = Article |> Repo.get!(c.article.id) |> Repo.preload(items: :item_modules) |> Map.fetch!(:items)
+        item.label == "New label" and Enum.map(item.item_modules, & &1.module_id) == [hero.id]
+      end)
     end
 
     # B picks a module in the multi-select of a row (the row's own relation,

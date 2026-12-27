@@ -1093,7 +1093,8 @@ defmodule BrandoAdmin.SharedTextTest do
 
     try do
       assert %{ok: true} = text(a, replace(text(a, %{bind: true}), title))
-      assert shown(a) == title
+      # The session acknowledges the undo before Fields draws it.
+      await(fn -> shown(a) == title end)
       page |> Ecto.Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
       assert Repo.reload!(page).title == "Outside"
       assert %{name: ^name, value: ^title} = text(a, %{bind: true})
@@ -1667,7 +1668,8 @@ defmodule BrandoAdmin.SharedTextTest do
     assert "new-" <> _ = key = get_in(params.(), key_path)
     %{name: name} = bound = text(view, %{bind: true}, path)
     assert %{ok: true} = text(view, append_rich(bound, "First"), path)
-    assert get_in(params.(), path) == "<p>First</p>"
+    # The text session acknowledges the edit before the fields draw it.
+    await(fn -> get_in(params.(), path) == "<p>First</p>" end)
     assert form_assigns(view).row_edits.quotes.typed == %{}
     assert key in form_assigns(view).row_edits.quotes.added
     context = entry.__struct__.__modules__().context

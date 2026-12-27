@@ -3,8 +3,8 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   use BrandoAdmin, :component
   # use Phoenix.HTML
 
+  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Primitives
-  alias BrandoAdmin.Components.Form.Visibility
 
   # prop input, :map
   # prop sub_form, :form
@@ -16,6 +16,29 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   # prop read_generation, :integer — not read here: the subform passes it so
   #   that a change draws its rows, and their inputs, again (`Subform`)
 
+  # The inputs_for slot marks every prop changed, including the row's
+  # path and the user. Put them in the keyed values too, so only a real
+  # change to them redraws the other cells.
+  def list(assigns) do
+    row = Map.drop(assigns, [:__changed__, :sub_form, :inputs])
+
+    cells =
+      for {index, input, state} <- FieldState.inputs(assigns.sub_form, assigns.inputs), do: {index, input, state, row}
+
+    assigns = assigns |> assign(:cells, cells) |> Map.put(:current_form, assigns.sub_form)
+
+    ~H"""
+    <.render
+      :for={{index, input, state, row} <- @cells}
+      :key={index}
+      input={input}
+      state={state}
+      sub_form={@current_form}
+      {row}
+    />
+    """
+  end
+
   def render(assigns) do
     assigns =
       assigns
@@ -24,7 +47,8 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
       |> assign_new(:instructions, fn -> nil end)
       |> assign_new(:subform_id, fn -> nil end)
       |> assign_new(:table, fn -> false end)
-      |> assign(:hidden?, Visibility.hidden?(assigns.input.opts, assigns.sub_form))
+      |> assign_new(:state, fn -> FieldState.for_input(assigns.sub_form, assigns.input) end)
+      |> assign(:field, assigns.sub_form[assigns.input.name])
 
     assigns = assign(assigns, :opts, input_opts(assigns.input, assigns.table))
 
@@ -32,16 +56,16 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
     <%!-- A table row keeps the cell of a field hidden by `show_if`, so the
           columns after it stay under their headings. --%>
     <div
-      :if={@table && @hidden?}
+      :if={@table && @state.hidden?}
       class="brando-input"
       data-component={Primitives.data_component(@input.type)}
       data-hidden
     >
     </div>
     <Primitives.input
-      :if={not @hidden?}
+      :if={not @state.hidden?}
       id={"#{@sub_form.id}-input-#{@cardinality}-#{@input.name}"}
-      field={@sub_form[@input.name]}
+      field={@field}
       label={@label}
       instructions={@instructions}
       placeholder={@placeholder}

@@ -4,6 +4,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
   use BrandoAdmin, :component
 
   alias BrandoAdmin.Components.Form.Fieldset
+  alias BrandoAdmin.Components.Form.FieldState
 
   # prop current_user, :any
   # prop fieldset, :any
@@ -20,9 +21,12 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
   def render(assigns) do
     assigns =
       assigns
-      |> assign_new(:read_only_text, fn -> %{} end)
-      |> assign_new(:read_generation, fn -> nil end)
-      |> assign_new(:source_locked, fn -> false end)
+      |> Map.put_new(:read_only_text, %{})
+      |> Map.put_new(:read_generation, nil)
+      |> Map.put_new(:source_locked, false)
+      # The keyed state below tracks the input's dependencies. Passing
+      # @form here would also mark every input changed on every edit.
+      |> Map.put(:current_form, assigns.form)
 
     ~H"""
     <fieldset
@@ -38,8 +42,10 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
       <legend :if={@fieldset.label}>{g(@form.source.data.__struct__, @fieldset.label)}</legend>
       {if @fieldset.component, do: @fieldset.component.(assigns)}
       <Fieldset.Field.render
-        :for={input <- @fieldset.fields}
-        form={@form}
+        :for={{index, input, state} <- FieldState.inputs(@form, @fieldset.fields)}
+        :key={index}
+        form={@current_form}
+        state={state}
         relations={@relations}
         input={input}
         read_only_message={@read_only_text[input.name]}

@@ -33,6 +33,15 @@ defmodule Brando.Test.FormsTest do
     assert Brando.Repo.get!(Article, article.id).title == "After"
   end
 
+  test "fill_form returns the fields and errors drawn by validation", %{conn: conn, current_user: user} do
+    article = insert_entry(Article, %{title: "Before", featured: false}, user: user)
+    {view, html} = open_form(conn, article, path: "/admin/articles/update/#{article.id}/partial")
+    refute html =~ ~s(name="article[subtitle]")
+    html = fill_form(view, Article, featured: true, title: "")
+    assert html =~ ~s(name="article[subtitle]")
+    assert %{title: [_ | _]} = form_errors(html, Article)
+  end
+
   # The failed save is logged.
   @tag :capture_log
   test "returns the validation errors the form shows", %{conn: conn, current_user: user} do
@@ -99,6 +108,20 @@ defmodule Brando.Test.FormsTest do
       # A draft needs no date
       assert {:error, %{edited_at: [_]}} =
                save_form(view, Event, status: :published, title: "Opening", edited_at: "")
+    end
+
+    test "a picker opened immediately after validation queries the current title", %{conn: conn, current_user: user} do
+      kept = insert_entry(Article, %{title: "Other"}, user: user)
+      excluded = insert_entry(Article, %{title: "Same"}, user: user)
+      {view, _html} = open_form(conn, Event)
+      picker = cid_of(view, "#event_parent_id-field-base")
+
+      queue_validation_then(view, ["event", "title"], "Same", fn click ->
+        click.(picker, "toggle_modal", %{})
+      end)
+
+      assert has_element?(view, ".options-option[value='#{kept.id}']")
+      refute has_element?(view, ".options-option[value='#{excluded.id}']")
     end
 
     test "fills a select", %{conn: conn, current_user: user} do

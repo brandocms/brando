@@ -78,6 +78,29 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
     await(fn -> shown(watcher, c.multi_uid) == [alpha, gamma] end)
   end
 
+  test "a move batched with edits to the parent and child shows both edits", %{conn: conn} = c do
+    put_test_env(:remote_refresh_ms, 60_000)
+    [alpha, beta, gamma] = c.child_uids
+    mover = open(conn, c.work)
+    watcher = open(c.other_conn, c.work)
+    parent = "#entry_block_form-#{c.multi_uid}"
+    child = "#child_block_form-#{beta}"
+    path = ["child_block", "description"]
+
+    Brando.EditSessionEditors.set(mover, c.multi_uid, ["entry_block", "block", "description"], "Projects")
+    params = mover |> render() |> form_params(child) |> put_in(path, "Moved") |> Map.put("_target", path)
+    mover |> element(child) |> render_change(params)
+    drop_on_canvas(mover, beta, c.multi_uid, 1, c.row_uid, 0)
+    await(fn -> stored_parent(watcher, beta) == c.row_uid end)
+    assert shown(watcher, c.multi_uid) == [alpha, beta, gamma]
+
+    Phoenix.LiveView.send_update(watcher.pid, BlockField, id: "page_form-blocks-blocks", event: "flush_remote_refresh")
+    await(fn -> shown(watcher, c.row_uid) == [beta] end)
+    assert shown(watcher, c.multi_uid) == [alpha, gamma]
+    assert watcher |> render() |> form_params(parent) |> get_in(["entry_block", "block", "description"]) == "Projects"
+    assert watcher |> render() |> form_params(child) |> get_in(path) == "Moved"
+  end
+
   # Another editor's move is shown a moment after it arrives. An entry this
   # editor drags in that moment, from the row where it still shows, used to
   # be let go only by the row the store had it in, and showed twice.

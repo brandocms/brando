@@ -13,9 +13,7 @@ const ATTRS = ['data-dirty-by', 'data-dirty-label', 'data-presence-color-index']
 export default function dirtyFields(hook) {
   // userId -> { fields, label }
   const byUser = new Map()
-  // `apply` runs on every patch of the form; skip the DOM queries while
-  // nothing is marked.
-  let anyMarked = false
+  let marks = new Map()
 
   const marksByField = () => {
     const marks = new Map()
@@ -28,11 +26,25 @@ export default function dirtyFields(hook) {
     return marks
   }
 
-  const apply = () => {
-    if (byUser.size === 0 && !anyMarked) return
+  const decorateField = el => {
+    const users = marks.get(el.dataset.fieldPresence)
+    if (!users) return
+
+    const by = users.map(u => u.userId).join(' ')
+    const label = users.map(u => u.label).join(' · ')
+    if (el.getAttribute('data-dirty-by') === by && el.getAttribute('data-dirty-label') === label) return
 
     const js = hook.js()
-    const marks = marksByField()
+    js.setAttribute(el, 'data-dirty-by', by)
+    js.setAttribute(el, 'data-dirty-label', label)
+    js.setAttribute(el, 'data-presence-color-index', String(getPresenceColorIndex(users[0].userId)))
+  }
+
+  const apply = () => {
+    if (byUser.size === 0 && !marks.size) return
+
+    const js = hook.js()
+    marks = marksByField()
 
     hook.el.querySelectorAll('[data-dirty-by]').forEach(el => {
       if (!marks.has(el.getAttribute('data-field-presence'))) {
@@ -40,26 +52,11 @@ export default function dirtyFields(hook) {
       }
     })
 
-    marks.forEach((users, field) => {
-      const by = users.map(u => u.userId).join(' ')
-      const label = users.map(u => u.label).join(' · ')
-      const colorIndex = String(getPresenceColorIndex(users[0].userId))
-
+    for (const field of marks.keys()) {
       hook.el
         .querySelectorAll(`[data-field-presence="${CSS.escape(field)}"]`)
-        .forEach(el => {
-          if (
-            el.getAttribute('data-dirty-by') === by &&
-            el.getAttribute('data-dirty-label') === label
-          ) return
-
-          js.setAttribute(el, 'data-dirty-by', by)
-          js.setAttribute(el, 'data-dirty-label', label)
-          js.setAttribute(el, 'data-presence-color-index', colorIndex)
-        })
-    })
-
-    anyMarked = byUser.size > 0
+        .forEach(decorateField)
+    }
   }
 
   return {
@@ -77,5 +74,6 @@ export default function dirtyFields(hook) {
     },
 
     apply,
+    decorateField,
   }
 }

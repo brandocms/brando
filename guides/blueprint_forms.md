@@ -639,8 +639,14 @@ input :parent_id, :select,
   options_depends_on: [:id, :language]
 ```
 
+The list controls automatic reloads. Opening or explicitly refreshing
+a picker gives its options function the current form, including fields
+outside the list.
+
 Radios have no cache: their function runs whenever the input renders, so
 keep it to a constant list or one built from config, not a query.
+For a radio group whose options function reads no fields, set
+`options_depends_on: []` to skip it on edits to other inputs.
 
 ### Select
 
@@ -784,6 +790,9 @@ A LiveComponent receives `field`, `label`, `instructions`, `placeholder`,
 function component receives the field and options as given; pass them
 through `prepare_input_component/1` from the BrandoAdmin.Utils module to resolve labels and
 instructions like the built-in inputs.
+
+Both kinds of custom input receive the current form in `@field.form` when
+another field changes. Inside a subform this is the form for that row.
 
 An atom type names a built-in input. An unknown atom is not caught when the
 Blueprint compiles; the form fails when it renders.

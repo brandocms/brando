@@ -28,6 +28,42 @@ async function addRow(page) {
   await syncLV(page)
 }
 
+test('a conditional field regains its notes and dirty marker when it returns', async ({ page }) => {
+  const locale = await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')
+  expect(locale.ok(), await locale.text()).toBeTruthy()
+  await page.goto('/admin/projects/clients/create')
+  await syncLV(page)
+  await openInlineFields(page)
+  await table(page).getByRole('button', { name: 'Ny rad' }).click()
+  const row = rows(page).first()
+  const choose = async kind => {
+    await row.locator('[data-select-input$="_kind"] button.button-edit').click()
+    await page.locator(`button.options-option[value="${kind}"]`).click()
+    await syncLV(page)
+  }
+  await choose('exhibition')
+  const field = 'client[inline_rows][0][size]'
+  const label = row.locator(`[data-field-presence="${field}"]`)
+  await expect(label).toBeAttached()
+  await page.evaluate(field => {
+    window.dispatchEvent(new CustomEvent('phx:b:notes', {
+      detail: { fields: { 'inline_rows.0.size': { count: 2, label: 'Two notes' } } }
+    }))
+    window.dispatchEvent(new CustomEvent('phx:b:set_dirty_fields', {
+      detail: { fields: [field], user_id: 42, label: 'Hanne' }
+    }))
+  }, field)
+  const marked = async () => {
+    await expect(label.locator('..')).toHaveAttribute('data-note-count', '2')
+    await expect(label).toHaveAttribute('data-dirty-by', '42')
+  }
+  await marked()
+  await choose('talk')
+  await expect(label).toHaveCount(0)
+  await choose('exhibition')
+  await marked()
+})
+
 test('inline subform rows are one line under aligned headings', async ({ page }) => {
   await page.goto('/admin/projects/clients/create')
   await syncLV(page)

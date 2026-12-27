@@ -22396,7 +22396,7 @@ msgstr ""
 msgid "The assistant marked what it could not know with [[ ]]. Fill it in on the entry before publishing."
 msgstr ""
 
-#: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/form/block_field/assistant_hint.ex
 #, elixir-autogen, elixir-format
 msgid "The assistant reads the saved entry, without your unsaved changes"
 msgstr ""

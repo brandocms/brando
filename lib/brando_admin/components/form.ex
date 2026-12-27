@@ -51,7 +51,6 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Agents
-  alias BrandoAdmin.Components.Form.AlternatesDrawer
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
@@ -59,6 +58,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.EntryHeader
   alias BrandoAdmin.Components.Form.EntrySkeleton
   alias BrandoAdmin.Components.Form.FieldActions
+  alias BrandoAdmin.Components.Form.Fields
   alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.FileDrawer
   alias BrandoAdmin.Components.Form.FrontendEditor
@@ -68,7 +68,6 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Input.Select
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
-  alias BrandoAdmin.Components.Form.MetaDrawer
   alias BrandoAdmin.Components.Form.NotesDrawer
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.Preview
@@ -79,7 +78,6 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.RichTextAI
   alias BrandoAdmin.Components.Form.RowEdits
   alias BrandoAdmin.Components.Form.SavedElsewhere
-  alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TabNotice
   alias BrandoAdmin.Components.Form.Translation
@@ -111,6 +109,11 @@ defmodule BrandoAdmin.Components.Form do
       # could land.
       Logger.info("==> Form: listening for asset delivery on #{topic_ref(deliver_topic)}")
     end
+
+    socket =
+      if connected?(socket),
+        do: attach_hook(socket, :entry_fields, :after_render, &update_fields/1),
+        else: socket
 
     # TODO: maybe check oban queue for :processing_images?
     {:ok,
@@ -404,7 +407,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "edit_text", pid: pid, message: message}, socket) do
     {socket, changes} = SharedText.receive_message(socket, pid, message)
-    {:ok, socket |> apply_remote(changes) |> recheck_text_errors(changes)}
+    {:ok, socket |> apply_remote(changes, :edit) |> recheck_text_errors(changes)}
   end
 
   def update(%{event: "text_session_down"}, socket), do: {:ok, join_text(socket)}
@@ -1294,15 +1297,17 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket |> put_local_form(form) |> Drafts.dirty()}
   end
 
-  # Another editor's multi-select picks (`multi_select_changed`).
-  def update(%{action: :update_changeset, changeset: updated_changeset, remote: true}, socket) do
-    {:ok, socket |> put_received_form(to_form(updated_changeset, [])) |> Drafts.dirty()}
-  end
+  # A picker may still hold the form from before a validation. Apply
+  # only the picks, whether local or from another editor.
+  def update(%{action: :update_changeset} = message, socket) do
+    updated =
+      case message[:selection] do
+        {field, entries} -> SubformHelpers.put_entries(socket.assigns.form.source, field, entries)
+        nil -> Map.fetch!(message, :changeset)
+      end
 
-  def update(%{action: :update_changeset, changeset: updated_changeset}, socket) do
-    updated_form = to_form(updated_changeset, [])
-
-    {:ok, socket |> put_local_form(updated_form) |> Drafts.dirty()}
+    put = if message[:remote], do: &put_received_form/2, else: &put_local_form/2
+    {:ok, socket |> put.(to_form(updated, [])) |> Drafts.dirty()}
   end
 
   # Gallery picker writes. The gallery components hand back a replacement
@@ -3181,7 +3186,7 @@ defmodule BrandoAdmin.Components.Form do
   # `@form` in the template: `assign/3` only marks it changed when the list
   # does, so a keystroke doesn't re-render every block field. Hidden block
   # fields stay mounted, since saving waits for each one's changesets.
-  defp put_form(socket, form, received \\ []) do
+  defp put_form(socket, form, received \\ [], delivery \\ :now) do
     SharedText.keep_row_bindings(socket, form.source, received)
 
     hidden_block_fields =
@@ -3195,10 +3200,43 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign(:form, form)
+    |> assign_fields_seed(delivery)
     |> TranslationFill.assign_visibility()
     |> assign(:hidden_block_fields, hidden_block_fields)
     |> assign(:undrawn_errors, undrawn_errors(socket, form))
     |> assign_header_status(form)
+  end
+
+  # A save, recovery or row/asset operation needs its new DOM in the
+  # same response as the event that uses it (scroll to an error, focus a
+  # new row, remount a widget). A fresh reference invalidates any typing
+  # update still queued for the previous form, even after a reset to the
+  # very same values.
+  defp assign_fields_seed(socket, delivery) do
+    if Phoenix.Component.changed?(socket, :fields_seed) or
+         (delivery == :now and Phoenix.Component.changed?(socket, :form)) or
+         not is_map_key(socket.assigns, :fields_seed) do
+      assign(socket, :fields_seed, %{ref: make_ref(), form: socket.assigns.form})
+    else
+      socket
+    end
+  end
+
+  # Reading the changing form in the template, even just to pass it to
+  # Fields, would put every block in the browser patch. On a keystroke
+  # send the final form once: a shared edit can both change a value and
+  # recheck its errors. The frontend editor renders its one field here.
+  defp update_fields(socket) do
+    if pending_fields?(socket) do
+      send_update(Fields, id: socket.assigns.id, ref: socket.assigns.fields_seed.ref, form: socket.assigns.form)
+    end
+
+    socket
+  end
+
+  defp pending_fields?(socket) do
+    is_nil(socket.assigns[:frontend_edit]) and Phoenix.Component.changed?(socket, :form) and
+      not Phoenix.Component.changed?(socket, :fields_seed)
   end
 
   # A field this form does not draw has no input to show a failed save's
@@ -3401,9 +3439,10 @@ defmodule BrandoAdmin.Components.Form do
         end
       end)
 
-    socket
-    |> assign(:tiptap_revision, revision)
-    |> push_event("b:component:remount", %{skip_rich_text: true})
+    socket = assign(socket, :tiptap_revision, revision)
+    # A shared entry keystroke only needs the targeted rich-text update
+    # above. A global remount would also visit every block editor.
+    if pending_fields?(socket), do: socket, else: push_event(socket, "b:component:remount", %{skip_rich_text: true})
   end
 
   # A value equal to the saved one leaves no change, and the form shows a
@@ -4215,13 +4254,14 @@ defmodule BrandoAdmin.Components.Form do
       checked = socket.assigns.schema.changeset(current.data, params, socket.assigns.current_user)
       errors = Keyword.drop(current.errors, fields) ++ Keyword.take(checked.errors, fields)
       valid? = errors == [] and Enum.all?(Map.values(current.changes), &valid_change?/1)
-      put_form(socket, to_form(%{current | errors: errors, valid?: valid?}, []))
+      put_form(socket, to_form(%{current | errors: errors, valid?: valid?}, []), [], :edit)
     end
   end
 
-  defp apply_remote(socket, []), do: socket
+  defp apply_remote(socket, changes, delivery \\ :now)
+  defp apply_remote(socket, [], _delivery), do: socket
 
-  defp apply_remote(socket, changes) do
+  defp apply_remote(socket, changes, delivery) do
     previous = socket.assigns.form.source
     asset_fk_map = build_asset_fk_map(previous.data.__struct__)
     changeset = Enum.reduce(changes, previous, &apply_field_change(&2, &1, asset_fk_map))
@@ -4242,7 +4282,7 @@ defmodule BrandoAdmin.Components.Form do
     replaced_fields = fields -- for(%{field: field, rows?: true} <- changes, do: field)
 
     socket
-    |> put_form(to_form(changeset, []), replaced_fields)
+    |> put_form(to_form(changeset, []), replaced_fields, delivery)
     |> assign(:replaced_values, replaced)
     |> assign(:unshipped_fields, MapSet.difference(unshipped_fields(socket), MapSet.new(fields)))
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
@@ -6129,7 +6169,7 @@ defmodule BrandoAdmin.Components.Form do
           <.form
             id={"#{@id}_form"}
             class="main-form"
-            for={@form}
+            for={@fields_seed.form}
             phx-target={@myself}
             phx-submit="save"
             data-save-event="save_form"
@@ -6137,7 +6177,7 @@ defmodule BrandoAdmin.Components.Form do
             phx-auto-recover="recover_form"
             inert={!@blocks_ready? or !@tab_editing?}
           >
-            <input type="hidden" name={"#{@form.name}[#{:__force_change}]"} phx-debounce="0" />
+            <input type="hidden" name={"#{@fields_seed.form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input type="hidden" name="_form_rev" value={@form_rev} />
             <input
               type="hidden"
@@ -6151,7 +6191,7 @@ defmodule BrandoAdmin.Components.Form do
             <Translation.panel
               :if={@translation}
               state={@translation}
-              form_name={@form.name}
+              form_name={@fields_seed.form.name}
               target={@myself}
               fill={@translation_fill}
               actionable={
@@ -6169,60 +6209,24 @@ defmodule BrandoAdmin.Components.Form do
             <div style="display:none">
               <.live_file_input upload={@uploads[:image_editor_upload]} />
             </div>
-            <MetaDrawer.render
-              :if={@has_meta?}
-              id={"#{@id}-meta-drawer"}
-              form={@form}
-              blueprint={@form_blueprint}
-              form_cid={@myself}
-              form_id={@id}
-              current_user={@current_user}
-              close={toggle_drawer("##{@id}-meta-drawer")}
-            />
-
             <.live_component
-              :if={@has_revisioning?}
-              module={RevisionsDrawer}
-              id={"#{@id}-revisions-drawer"}
-              current_user={@current_user}
-              entry_id={@entry_id}
-              form={@form}
-              form_blueprint={@form_blueprint}
+              module={Fields}
+              id={@id}
+              seed={@fields_seed}
               form_cid={@myself}
-              form_id={@id}
-              status={@status_revisions}
-              close={
-                JS.push("toggle_revisions_drawer_status", target: @myself)
-                |> toggle_drawer("##{@id}-revisions-drawer")
-              }
-            />
-
-            <ScheduledPublishingDrawer.render
-              :if={@has_scheduled_publishing?}
-              id={"#{@id}-scheduled-publishing-drawer"}
-              form={@form}
-              close={toggle_drawer("##{@id}-scheduled-publishing-drawer")}
-            />
-
-            <.live_component
-              :if={@has_alternates?}
-              module={AlternatesDrawer}
-              id={"#{@id}-alternates-drawer"}
               entry={@entry}
-              current_user={@current_user}
-              on_close={toggle_drawer("##{@id}-alternates-drawer")}
-              on_remove_link={JS.push("remove_link", target: @myself)}
-            />
-
-            <.form_tabs
-              tabs={@body_tabs}
-              read_only_text={@read_only_text}
-              active_tab={@active_tab}
-              current_user={@current_user}
-              form={@form}
-              form_cid={@myself}
-              form_id={@id}
+              entry_id={@entry_id}
               schema={@schema}
+              current_user={@current_user}
+              form_blueprint={@form_blueprint}
+              has_meta?={@has_meta?}
+              has_revisioning?={@has_revisioning?}
+              status_revisions={@status_revisions}
+              has_scheduled_publishing?={@has_scheduled_publishing?}
+              has_alternates?={@has_alternates?}
+              body_tabs={@body_tabs}
+              active_tab={@active_tab}
+              read_only_text={@read_only_text}
               read_generation={@read_generation}
               source_locked={Translation.locked?(@translation)}
             />
@@ -6268,7 +6272,7 @@ defmodule BrandoAdmin.Components.Form do
             module={BlockField}
             block_module={block_module}
             block_field={block_field}
-            form_name={@form.name}
+            form_name={@fields_seed.form.name}
             opts={field_opts}
             hidden={block_field in @hidden_block_fields}
             id={"#{@id}-blocks-#{block_field}"}
@@ -6600,14 +6604,8 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def tab_fields(assigns) do
-    assigns =
-      assigns
-      |> assign(:indexed_fields, Enum.with_index(assigns.tab.fields))
-      |> assign(:alerts, Map.get(assigns.tab, :alerts) || [])
-      |> assign(:relations, Brando.Blueprint.Relations.__relations__(assigns.schema))
-
     ~H"""
-    <.alert :for={alert <- @alerts} :if={alert_shown?(alert, @form)} type={alert.type}>
+    <.alert :for={alert <- Map.get(@tab, :alerts) || []} :if={alert_shown?(alert, @form)} type={alert.type}>
       <:icon>
         <.icon name="triangle-alert" />
       </:icon>
@@ -6627,7 +6625,7 @@ defmodule BrandoAdmin.Components.Form do
         )}
       <% end %>
     </.alert>
-    <%= for {fieldset, idx} <- @indexed_fields do %>
+    <%= for {fieldset, idx} <- Enum.with_index(@tab.fields) do %>
       <%= if fieldset.__struct__ == Brando.Blueprint.Forms.Alert do %>
         <.alert :if={alert_shown?(fieldset, @form)} type={fieldset.type}>
           <:icon>
@@ -6652,7 +6650,7 @@ defmodule BrandoAdmin.Components.Form do
       <% else %>
         <Fieldset.render
           id={"#{@form.id}-fieldset-#{@tab.name}-#{idx}"}
-          relations={@relations}
+          relations={Brando.Blueprint.Relations.__relations__(@schema)}
           form={@form}
           fieldset={fieldset}
           read_only_text={@read_only_text}
@@ -12310,12 +12308,20 @@ defmodule BrandoAdmin.Components.Form do
     # `decode_merge_target/1` in `channel.ex`). Assigning inside the
     # `[^singular | rest]` branch meant every recovered value was recomputed and
     # then dropped, so a reconnect silently restored nothing.
-    socket = socket |> put_form(to_form(changeset, [])) |> broadcast_dirty_fields() |> Drafts.dirty()
+    row_control? = row_control?(socket, params["_target"])
+    delivery = validation_delivery(target, recovery?, row_control?)
+    socket = socket |> put_form(to_form(changeset, []), [], delivery) |> broadcast_dirty_fields() |> Drafts.dirty()
     socket = if recovery?, do: share_recovered(socket, offline, entry_params), else: socket
     # A row removed (its button sends no blur) ships at the click, as an add does
-    socket = if row_control?(socket, params["_target"]), do: ship_all_field_changes(socket), else: socket
+    socket = if row_control?, do: ship_all_field_changes(socket), else: socket
 
     validated_target(socket, Map.get(params, "_target"), singular, entry_params)
+  end
+
+  # A language change refreshes selects from the form they just took.
+  # Recovery and row controls need the new DOM with the response too.
+  defp validation_delivery(target, recovery?, row_control?) do
+    if recovery? or row_control? or target == :language, do: :now, else: :edit
   end
 
   defp validated_target(socket, [singular | rest], singular, entry_params) do

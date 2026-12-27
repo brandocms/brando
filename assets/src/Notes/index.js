@@ -334,6 +334,11 @@ export default function notes(hook) {
   return {
     apply,
 
+    decorateField(label) {
+      const path = fieldPath(label.dataset.fieldPresence)
+      if (path && state.fields[path]) setCount(hook.js(), label.parentElement, state.fields[path])
+    },
+
     // A block that mounts after the notes arrived.
     decorateBlock(el) {
       const uid = el?.dataset?.blockUid

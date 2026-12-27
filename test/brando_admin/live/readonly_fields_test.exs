@@ -87,8 +87,8 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
       conn = log_in_user(Phoenix.ConnTest.build_conn(), editor)
       {view, _html} = live_form(conn, "/admin/articles/create/locked-slug", "article_form")
 
-      html = view |> form(@form) |> render_change(%{"article" => %{"title" => "Første sak", "slug" => "crafted"}})
-      assert html =~ ~s(value="forste-sak")
+      view |> form(@form) |> render_change(%{"article" => %{"title" => "Første sak", "slug" => "crafted"}})
+      assert render(view) =~ ~s(value="forste-sak")
 
       save(view, %{"title" => "Første sak", "slug" => "crafted"})
 

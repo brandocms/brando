@@ -282,6 +282,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:filter_string, "")}
   end
 
+  def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &open_options/1)}
+
   def update(%{action: :force_refresh_options}, socket) do
     {:ok, update_input_options(socket)}
   end
@@ -1177,27 +1179,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     gettext("%{count} selected", count: count)
   end
 
-  def handle_event("toggle_modal", _, %{assigns: %{relation_type: relation_type}} = socket)
-      when relation_type in [:has_many, {:subform, :has_many}] do
+  def handle_event("toggle_modal", _, socket) do
     was_open = socket.assigns.open
-    socket = assign(socket, :open, !was_open)
-    socket = if was_open, do: socket, else: update_input_options(socket)
-
-    if !was_open, do: broadcast_field_focus(socket)
+    socket = Options.toggle(socket, &open_options/1)
     if was_open, do: socket |> broadcast_field_focus(false) |> request_field_ship()
-
-    {:noreply, socket}
-  end
-
-  def handle_event("toggle_modal", _, %{assigns: %{relation_type: _}} = socket) do
-    was_open = socket.assigns.open
-    socket = assign(socket, :open, !was_open)
-
-    socket = (!was_open && update_input_options(socket)) || socket
-
-    if !was_open, do: broadcast_field_focus(socket)
-    if was_open, do: socket |> broadcast_field_focus(false) |> request_field_ship()
-
     {:noreply, socket}
   end
 
@@ -1433,6 +1418,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     {:noreply, socket}
   end
 
+  defp open_options(socket), do: socket |> update_input_options() |> broadcast_field_focus()
+
   defp request_field_ship(socket) do
     field = socket.assigns.field
     entry_id = Changeset.get_field(field.form.source, :id)
@@ -1534,7 +1521,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       end
 
     # A subform passes its rows' inputs no `on_change`: the picks reach the
-    # form in the row's changeset below.
+    # form through the row's subform below.
     if relation && on_change do
       on_change.(%{
         event: "update_entry_relation",
@@ -1544,21 +1531,24 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       })
     end
 
-    updated_changeset = update_relation(changeset, field.field, selected_options, relation_type)
-
+    # Validation may already have changed a sibling input before its
+    # patch reaches this picker. Let the form put just the selection on
+    # its current changeset, including in the row identified by its key.
     if subform_id do
       send_update(BrandoAdmin.Components.Form.Subform,
         id: subform_id,
-        key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(form),
-        action: :update_changeset,
-        updated_changeset: updated_changeset,
+        action: :put_selection,
+        field: field,
+        entries: selected_options,
         remote: remote?
       )
     else
       on_change.(%{
         action: :update_changeset,
         path: path,
-        changeset: updated_changeset,
+        selection: {field.field, selected_options},
+        # Standalone pickers also use this callback.
+        changeset: update_relation(changeset, field.field, selected_options, relation_type),
         remote: remote?
       })
     end
