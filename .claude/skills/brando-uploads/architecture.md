@@ -106,11 +106,16 @@ the key and resolved target, server-side.
 - The manager must render the hidden `<.live_file_input upload={@uploads.queue} />`
   inside `#brando-upload-manager-queue-form`; `this.upload` finds the upload through
   it, and the form id makes it eligible for LiveView form recovery.
-- Slot hygiene: `validate_queue` cancels resurrected entries (a consumed file the
-  client re-sends as a new entry, which would hold a `max_entries` slot forever)
-  and entries that errored without completing; `cancel_item` cancels the entry and
-  dismissing drops the item. Keep all three, or dead entries fill `max_entries` and
-  the queue silently stops accepting files.
+- `validate_queue` cancels resurrected entries (consumed files the client sends
+  again) and entries rejected during validation. `handle_progress/3` also sweeps
+  writer errors. Otherwise dead entries can fill `max_entries`.
+- On a client chunk timeout, `AdminSocket` asks the manager to `cancel_item` by
+  entry ref so the upload channel closes without taking down the manager.
+  When a preflighted entry disappears without a final progress event,
+  `track_transfers/1` schedules `{:upload_closed, ref}`. An unfinished item
+  then fails and releases its slot. The hook untracks that item's tagged file
+  on the error event because LiveView stops watching failed auto-uploads.
+  An editor's cancellation drops the item and pushes `b:uploads:cancel`.
 
 ### Direct transport
 
@@ -167,9 +172,12 @@ dimensions and duration.
 
 `config :brando, Brando.Uploads, max_concurrent_transfers: N` (default 3) caps
 transfers per client, server and direct alike, in the manager hook's scheduler.
-Server slots free on `b:uploads:released`, direct slots locally. Files for one
-gallery target transfer one at a time, so the gallery keeps the chosen order;
-other targets run in parallel. Processing concurrency is the `:image_processing`
+The hook frees server slots on `b:uploads:released` or `b:uploads:cancel`.
+After reconnect it drops waiting server transfers before freeing their active
+slots, since the remounted manager has lost their intake records. Direct PUTs
+can still finish through their pending intents and free their slots locally.
+Files for one gallery target transfer one at a time to keep the chosen order.
+Other targets run in parallel. Processing concurrency is the `:image_processing`
 Oban queue and `:concurrent_image_jobs`.
 
 ## Target descriptor

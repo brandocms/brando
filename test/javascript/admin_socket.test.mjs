@@ -19,6 +19,10 @@ function fixture(t) {
     socket.conn.onmessage({ data: JSON.stringify([join_ref, ref, topic, 'phx_reply', { status, response }]) })
   }
 
+  function close({ join_ref, topic }) {
+    socket.conn.onmessage({ data: JSON.stringify([join_ref, null, topic, 'phx_close', {}]) })
+  }
+
   function join(topic) {
     const channel = socket.channel(topic, { token: 'upload-token' })
     channel.join()
@@ -28,7 +32,7 @@ function fixture(t) {
     reply(message)
     return channel
   }
-  return { socket, sent, join, reply }
+  return { socket, sent, join, reply, close }
 }
 
 function observe(push) {
@@ -141,6 +145,38 @@ test('leaving cancels outstanding progress, including late responses and timeout
     reply(last)
     t.mock.timers.tick(100)
     assert.deepEqual(received, [])
+  }
+})
+
+test('a remote close fails only a pending submit on this connection, once', t => {
+  const { join, socket, sent, reply, close } = fixture(t)
+  const previous = globalThis.document
+  t.after(() => { globalThis.document = previous })
+  const input = { dataset: { phxActiveRefs: '1,2' } }
+  let locked
+  globalThis.document = { querySelectorAll: () => locked }
+
+  for (const extensions of ['permessage-deflate', '']) {
+    for (const state of ['pending', 'cancelled', 'unmounted', 'unrelated', 'disconnected', 'replaced']) {
+      locked = [input]
+      socket.conn.extensions = extensions
+      socket.conn.readyState = 1
+      const channel = join(state === 'unrelated' ? 'lvu:12' : 'lvu:2')
+      const request = channel.push('chunk', new ArrayBuffer(6_000), 50)
+      const received = observe(request)
+      const last = sent.pop()
+      if (sent.length) reply(sent.pop())
+      if (state === 'cancelled') channel.leave()
+      if (state === 'unmounted') locked = []
+      if (state === 'disconnected') socket.conn.readyState = 3
+      if (state === 'replaced') socket.connection.transport = { ...socket.conn }
+      close(last)
+      reply(last)
+      t.mock.timers.tick(100)
+      assert.deepEqual(received, state === 'pending' ? [['timeout', {}]] : [], state)
+      assert.deepEqual(observe(request), received)
+      sent.length = 0
+    }
   }
 })
 

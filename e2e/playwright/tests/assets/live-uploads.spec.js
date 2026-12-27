@@ -45,14 +45,20 @@ async function expectStored(page, { name, buffer }) {
   expect((await download.body()).equals(buffer), name).toBe(true)
 }
 
+const trackedFiles = page => page.locator('#brando-upload-manager-queue-form input[type=file]').evaluate(input =>
+  (input.phxPrivate.files || []).map(file => file.name.split('::')[1])
+)
+
 async function expectIdle(page) {
-  await expect(page.locator('#brando-upload-manager-queue-form input[type=file]')).toHaveAttribute('data-phx-active-refs', '')
+  const queue = page.locator('#brando-upload-manager-queue-form input[type=file]')
+  await expect(queue).toHaveAttribute('data-phx-active-refs', '')
   await expect.poll(() => page.evaluate(() => {
     const hook = window.BrandoUploads._hook
     const channels = window.liveSocket.getSocket().channels.filter(channel => channel.topic.startsWith('lvu:'))
     return [hook._activeTransfers.size, hook._activeGroups.size, hook._transferQueue.length, channels.length]
   })).toEqual([0, 0, 0, 0])
   await syncLV(page)
+  await expect.poll(() => trackedFiles(page)).toEqual([])
 }
 
 test('repetitive readings stay on the same connection and report progress once per LiveView chunk', async ({ page }) => {
@@ -120,12 +126,16 @@ test('a write beyond the declared size fails and frees the slot for the next fil
 // written bytes. Other replies (including cancel and the next file) still flow.
 async function holdFirstReply(page, files) {
   await page.evaluate(() => {
-    const ws = window.liveSocket.getSocket().conn
+    delete window.releaseUploadReply
+    const socket = window.liveSocket.getSocket()
+    // An earlier split chunk can still have replies in flight.
+    const existing = new Set(socket.channels.map(channel => channel.topic))
+    const ws = socket.conn
     const receive = ws.onmessage
     ws.onmessage = event => {
       if (typeof event.data !== 'string') return receive(event)
       const [join, ref, topic, kind] = JSON.parse(event.data)
-      if (!topic.startsWith('lvu:') || kind !== 'phx_reply' || ref === join) return receive(event)
+      if (!topic.startsWith('lvu:') || existing.has(topic) || kind !== 'phx_reply' || ref === join) return receive(event)
       ws.onmessage = receive
       window.releaseUploadReply = () => receive(event)
     }
@@ -194,4 +204,25 @@ test('an interrupted transfer and its queue leave no slots occupied after reconn
   await expectIdle(page)
   expect(progress).toEqual([32, 64, 96, 100])
   expect(sockets).toHaveLength(2)
+})
+
+test('repeated timeouts remove only the failed file from the sticky queue and allow a retry', async ({ page }) => {
+  await page.clock.install()
+  await openLibrary(page)
+  // Stagger the client timers so the second file is still in flight
+  // when the first one fails. Neither acknowledgment reaches LiveView.
+  await holdFirstReply(page, [meter])
+  await page.clock.fastForward(5_000)
+  const other = { ...meter, name: 'other.txt' }
+  await holdFirstReply(page, [other])
+  await page.clock.fastForward(5_001)
+  await expect(item(page, meter.name).locator('.error-label')).toBeVisible()
+  expect(await trackedFiles(page)).toEqual([other.name])
+
+  await page.clock.fastForward(5_000)
+  await expect(item(page, other.name).locator('.error-label')).toBeVisible()
+  await expectIdle(page)
+  await upload(page).setInputFiles(meter)
+  await expectStored(page, meter)
+  await expectIdle(page)
 })

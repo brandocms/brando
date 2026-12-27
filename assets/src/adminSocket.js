@@ -64,6 +64,11 @@ function pushParts(channel, send, chunk, timeout) {
   }
 }
 
+function submitting(entryRef) {
+  const inputs = document.querySelectorAll('form.phx-submit-loading input[data-phx-active-refs]')
+  return Array.from(inputs).some(input => input.dataset.phxActiveRefs.split(',').includes(entryRef))
+}
+
 export default class AdminSocket extends Socket {
   channel(topic, params) {
     const channel = super.channel(topic, params)
@@ -73,6 +78,17 @@ export default class AdminSocket extends Socket {
     // Phoenix cancels the join timer on leave, but outstanding data pushes
     // can still time out and report an error for a file the editor cancelled.
     const pending = new Set()
+    const connection = this.conn
+    // A submit locks its file input, so the diff removing a timed-out entry
+    // cannot reach LiveView's upload listener. Fire one push's timeout before
+    // Phoenix closes the channel. A local leave is already in state leaving.
+    channel.onMessage = (event, payload) => {
+      if (event === 'phx_close' && pending.size && channel.isJoined() &&
+          this.isConnected() && this.conn === connection && submitting(topic.slice(4))) {
+        pending.values().next().value.trigger('timeout', {})
+      }
+      return payload
+    }
     channel.onClose(() => {
       for (const part of pending) part.cancelTimeout()
       pending.clear()

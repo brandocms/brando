@@ -85,15 +85,21 @@ export default (app) => ({
 
     // Transfer scheduler — at most maxConcurrentTransfers files move at once
     // (config :brando, Brando.Uploads, max_concurrent_transfers: N). Applies
-    // to both server uploads and direct PUTs. Server slots are released by
-    // the LV pushing b:uploads:released when it consumes an entry; direct
-    // slots release locally.
+    // to both server uploads and direct PUTs. The manager releases server
+    // slots on consumption, failure or cancellation. Reconnecting drops old
+    // server transfers. Direct PUTs release their slots locally.
     this._maxTransfers = Math.max(1, parseInt(this.el.dataset.maxConcurrentTransfers || '3', 10) || 3)
     this._transferQueue = []
     this._activeTransfers = new Map()
     this._activeGroups = new Map()
 
     this.handleEvent('b:uploads:state', ({ ref, ...state }) => {
+      // LiveView's UploadEntry.fail removes its update listener before the
+      // entry disappears. Auto-uploads keep the other files on this input.
+      if (state.status === 'error') {
+        const queue = this.el.querySelector('input[name="queue"]')?.phxPrivate
+        if (queue?.files) queue.files = queue.files.filter(file => !file.name.startsWith(`${ref}::`))
+      }
       updateUpload(ref, state)
       settleUpload(ref, state)
     })
