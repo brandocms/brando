@@ -607,10 +607,18 @@ Brando's editor shares the endpoint's `/live` socket with the site's own
 public LiveViews. On a new installation with Bandit 1.x from 1.15,
 `mix brando.install` enables `permessage-deflate` there. It checks
 `mix.lock`, the endpoint, its startup options and the listener configuration
-first. It leaves compression unchanged and prints instructions if it finds a
-custom WebSocket, a listener in the endpoint child, conflicting settings or
-settings it cannot verify. Rerunning the installer keeps the site's current
-compression settings.
+first. Phoenix's standard live-reload socket is supported. The installer
+leaves compression unchanged and prints instructions if it finds a custom
+WebSocket, a listener in the endpoint child, conflicting settings or settings
+it cannot verify. This includes changes to the endpoint configuration or
+the list of supervised children in the application's `start/2`. Rerunning
+the installer keeps the site's current compression settings.
+
+The installer checks socket declarations and direct calls to
+`WebSockAdapter.upgrade/4` and `Plug.Conn.upgrade_adapter/3` in the endpoint.
+Check other plugs, macros and startup helpers yourself before deploying.
+They can add WebSockets or change listeners outside the code the installer
+inspects.
 
 Budget for every open compressed connection, including public LiveViews.
 In a [test with 400 open sockets](https://github.com/brandocms/brando/pull/4386),

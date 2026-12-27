@@ -243,6 +243,17 @@ brando_compiles install.log 1 'The install'
 phase 'Compile and check the installed app'
 mix compile --warnings-as-errors > "$smoke_root/logs/compile.log" 2>&1
 brando_compiles compile.log 0 'The first compile after the install'
+# A working LiveView can still be uncompressed. Check the compiled /live
+# socket and the listener after runtime.exs, with phx.new's live reloader.
+mix run --no-start -e '
+  endpoint = IgniterSmokeWeb.Endpoint
+  {"/live", Phoenix.LiveView.Socket, opts} = List.keyfind(endpoint.__sockets__(), "/live", 0)
+  true = opts[:websocket][:compress]
+  1_000_000 = opts[:websocket][:max_frame_size]
+  listener = Application.fetch_env!(:igniter_smoke, endpoint)[:http][:websocket_options]
+  1_000_000 = listener[:max_fragmented_message_size]
+  200 = listener[:max_inflate_ratio]
+' > "$smoke_root/logs/check-compression.log" 2>&1
 # Brando parses HTML with the optional lazy_html: the installer drops the
 # `only: :test` of phx.new's line, so a release has it.
 if ! grep -qE '^[[:space:]]*\{:lazy_html, "[^"]+"\},?$' mix.exs; then echo "brando.install left lazy_html out of the runtime dependencies" >&2; exit 1; fi

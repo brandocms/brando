@@ -60,17 +60,28 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
   end
 
   test "a fresh install pairs /live with every listener and a rerun is a no-op" do
-    plan = files() |> project() |> install(["--tenancy-mode", "multi"])
+    reloader = """
+    if code_reloading? do
+      socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
+      plug Phoenix.LiveReloader
+      plug Phoenix.CodeReloader
+      plug Phoenix.Ecto.CheckRepoStatus, otp_app: :studio
+    end
+    """
+
+    plan = reloader |> with_socket() |> project() |> install(["--tenancy-mode", "multi"])
     assert plan.issues == []
     refute Enum.any?(plan.notices, &(&1 =~ "/live compression"))
     source = plan |> IgniterCase.source(@endpoint) |> Code.string_to_quoted!()
 
     {_, sockets} =
       Macro.prewalk(source, %{}, fn
+        {:socket, _, [path, module]} = node, sockets -> {node, Map.put(sockets, path, module)}
         {:socket, _, [path, _, opts]} = node, sockets -> {node, Map.put(sockets, path, opts)}
         node, sockets -> {node, sockets}
       end)
 
+    assert {:__aliases__, _, [:Phoenix, :LiveReloader, :Socket]} = sockets["/phoenix/live_reload/socket"]
     socket = sockets["/live"][:websocket]
     assert socket[:compress] == true
     assert socket[:max_frame_size] == 1_000_000
@@ -129,13 +140,38 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
     end
   end
 
-  defp application(startup) do
+  test "startup writes to the endpoint configuration leave all limits alone" do
+    startup = """
+    tls_opts = #{@https}
+    Application.put_env(:studio, StudioWeb.Endpoint,
+      Keyword.put(Application.fetch_env!(:studio, StudioWeb.Endpoint), :https, tls_opts))
+    """
+
+    application("server: true", startup) |> assert_install_skips_compression()
+  end
+
+  test "a transformation of the supervised children leaves all limits alone" do
+    application("server: true", "", "List.replace_at(children, -1, {StudioWeb.Endpoint, https: #{@https}})")
+    |> assert_install_skips_compression()
+  end
+
+  defp assert_install_skips_compression(application) do
+    plan = files() |> Map.put(@application, application) |> project() |> install([])
+    assert plan.issues == []
+    assert Enum.any?(plan.notices, &(&1 =~ "/live compression"))
+    refute IgniterCase.source(plan, @endpoint) =~ "compress: true"
+    refute IgniterCase.source(plan, @dev) =~ "max_inflate_ratio"
+    refute IgniterCase.source(plan, @runtime) =~ "max_fragmented_message_size"
+  end
+
+  defp application(startup, before_start \\ "", supervised \\ "children") do
     """
     defmodule Studio.Application do
       use Application
       def start(_type, _args) do
         children = [Studio.Repo, {StudioWeb.Endpoint, #{startup}}]
-        Supervisor.start_link(children, strategy: :one_for_one)
+        #{before_start}
+        Supervisor.start_link(#{supervised}, strategy: :one_for_one)
       end
     end
     """
@@ -144,7 +180,7 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
   test "unrelated startup options and a longpoll-only socket do not affect the WebSocket limits" do
     plan =
       with_socket(~s(socket "/poll", StudioWeb.OtherSocket, websocket: false, longpoll: true))
-      |> Map.put(@application, application("server: true"))
+      |> Map.put(@application, application("server: true", "Application.put_env(:studio, :other, true)"))
       |> project()
       |> Compression.plan(@project, true)
 
@@ -157,10 +193,28 @@ defmodule Mix.Brando.Igniter.InstallCompressionTest do
           ~s(socket "/other", StudioWeb.OtherSocket),
           ~s(socket "/other", StudioWeb.OtherSocket, websocket: [timeout: 10_000]),
           ~s(socket "/admin/socket", StudioWeb.OtherSocket, websocket: true),
+          ~s(socket "/phoenix/live_reload/socket", StudioWeb.OtherSocket),
+          ~s(socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket, websocket: true),
+          ~s(socket "/other", Phoenix.LiveReloader.Socket),
           ~s(Phoenix.Endpoint.socket "/other", StudioWeb.OtherSocket),
           ~s(socket "/__livepreview/socket", BrandoAdmin.LivePreviewSocket, websocket: [compress: true])
         ] do
       custom |> with_socket() |> assert_untouched()
+    end
+  end
+
+  test "WebSocket upgrades in local plugs keep the listener's fragmented message limit" do
+    for upgrade <- [
+          "WebSockAdapter.upgrade(conn, StudioWeb.Handler, opts, [])",
+          "Plug.Conn.upgrade_adapter(conn, :websocket, {StudioWeb.Handler, opts, []})",
+          "conn |> upgrade_adapter(:websocket, {StudioWeb.Handler, opts, []})"
+        ] do
+      """
+      plug :other_socket
+      defp other_socket(conn, opts), do: #{upgrade}
+      """
+      |> with_socket()
+      |> assert_untouched()
     end
   end
 

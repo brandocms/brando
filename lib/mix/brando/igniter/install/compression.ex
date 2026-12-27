@@ -36,7 +36,10 @@ if Code.ensure_loaded?(Igniter) do
     defp listeners_in_config?(igniter, project) do
       with {:ok, {_, _, module}} <- ProjectModule.find_module(igniter, project.application_module),
            {:ok, start} <- CodeFunction.move_to_def(module, :start, 2, target: :at),
-           [assignment] <- Zipper.find_all(Zipper.subtree(start), &match?({:=, _, [{:children, _, _}, _]}, &1)),
+           start = Zipper.subtree(start),
+           true <- supervises_children?(start),
+           true <- preserves_config?(start, project),
+           [assignment] <- Zipper.find_all(start, &match?({:=, _, [{:children, _, _}, _]}, &1)),
            {:=, _, [_, children]} when is_list(children) <- plain(assignment.node) do
         Enum.any?(children, fn
           {module, opts} ->
@@ -48,6 +51,39 @@ if Code.ensure_loaded?(Igniter) do
         end)
       else
         _ -> false
+      end
+    end
+
+    # Only the literal children we inspect may reach the supervisor.
+    defp supervises_children?(start) do
+      start
+      |> Zipper.find_all(&match?({{:., _, [_, :start_link]}, _, _}, &1))
+      |> Enum.filter(&CodeFunction.function_call?(&1, {Supervisor, :start_link}, 2))
+      |> case do
+        [%{node: {_, _, [{:children, _, nil}, _]}}] -> true
+        _ -> false
+      end
+    end
+
+    # An application environment write in start/2 can replace a listener
+    # after runtime.exs. A computed application or key may name this endpoint.
+    defp preserves_config?(start, project) do
+      endpoint? = &may_configure_endpoint?(&1, project)
+
+      CodeFunction.move_to_function_call(start, {Application, :put_env}, [3, 4], endpoint?) == :error and
+        CodeFunction.move_to_function_call(start, {Application, :delete_env}, [2, 3], endpoint?) == :error and
+        CodeFunction.move_to_function_call(start, {Application, :put_all_env}, [1, 2]) == :error
+    end
+
+    defp may_configure_endpoint?(call, project) do
+      {:ok, app} = CodeFunction.move_to_nth_argument(call, 0)
+      {:ok, key} = CodeFunction.move_to_nth_argument(call, 1)
+
+      case {plain(app.node), plain(key.node)} do
+        {app, _} when is_atom(app) and app != project.otp_app -> false
+        {_, key} when is_atom(key) -> key == project.endpoint
+        {_, {:__aliases__, _, _}} -> Common.nodes_equal?(key, project.endpoint)
+        _ -> true
       end
     end
 
@@ -70,7 +106,12 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     defp live_socket(body) do
+      endpoint = Zipper.subtree(body)
+
       with :error <- CodeFunction.move_to_def(body, :init, 2),
+           :error <- CodeFunction.move_to_function_call(endpoint, {WebSockAdapter, :upgrade}, 4),
+           :error <- CodeFunction.move_to_function_call(endpoint, {Plug.Conn, :upgrade_adapter}, 3),
+           :error <- CodeFunction.move_to_function_call(endpoint, :upgrade_adapter, 3),
            {:ok, socket} <- Source.find_call(body, :socket, [3], "/live"),
            true <- CodeFunction.argument_equals?(socket, 1, Phoenix.LiveView.Socket),
            true <- known_websockets?(body, socket.node),
@@ -96,6 +137,9 @@ if Code.ensure_loaded?(Igniter) do
         case plain(socket.node) do
           {:socket, _, ["/live", _, _]} ->
             socket.node == live
+
+          {:socket, _, ["/phoenix/live_reload/socket", _]} ->
+            CodeFunction.argument_equals?(socket, 1, Phoenix.LiveReloader.Socket)
 
           {:socket, _, [path, _]} ->
             brando_socket?(socket, path)
