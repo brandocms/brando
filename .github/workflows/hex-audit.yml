@@ -1,0 +1,41 @@
+name: Weekly Hex audit
+on:
+  schedule:
+    # Mondays at 05:17 UTC, even when the lockfiles haven't changed.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit Hex dependencies in ${{ matrix.directory }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [".", "e2e"]
+    steps:
+      # With mix.exs present, Hex checks for installed dependencies first.
+      # Audit just the committed locks so we don't need to resolve packages
+      # or check out the E2E app's sibling repositories.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /mix.lock
+            /e2e/mix.lock
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: 1.20.4
+          otp-version: 28.5.0.8
+
+      - name: Audit direct and transitive packages
+        working-directory: ${{ matrix.directory }}
+        run: |
+          test -s mix.lock
+          mix hex.audit
