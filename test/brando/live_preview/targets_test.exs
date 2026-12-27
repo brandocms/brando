@@ -163,13 +163,13 @@ defmodule Brando.LivePreview.TargetsTest do
     # The LiveView forwards the edit notification and then the collection.
     edited = Ecto.Changeset.put_change(changeset, :title, "Last edit")
     socket = Phoenix.Component.assign(socket, :form, Phoenix.Component.to_form(edited))
-    assert_received {:collect_entry, "page_form", tag}
+    assert_received {:collect_entry, "page_form", [], tag}
     assert {:ok, _} = BrandoAdmin.Components.Form.update(%{action: :collect_entry, tag: tag}, socket)
     assert_receive %Phoenix.Socket.Broadcast{event: "rerender", payload: %{html: html}}
     assert html =~ "<h1>Last edit</h1>"
   end
 
-  test "non-block forms switch synchronously and recovery restores the server-owned target", %{changeset: changeset} do
+  test "non-block forms switch after queued edits and recovery restores the server-owned target", %{changeset: changeset} do
     assert {:ok, key} = LivePreview.initialize(Page, changeset)
     on_exit(fn -> LivePreview.cleanup_cache(key) end)
     socket = blockless_form(changeset, key)
@@ -179,9 +179,11 @@ defmodule Brando.LivePreview.TargetsTest do
 
     refute_received {:phoenix, :send_update, {{PreviewChooser, _}, _}}
 
-    assert {:noreply, switched} =
+    assert {:noreply, switching} =
              BrandoAdmin.Components.Form.handle_event("select_preview_target", %{"name" => "listing"}, socket)
 
+    assert_received {:collect_entry, "page_form", [], tag}
+    assert {:ok, switched} = BrandoAdmin.Components.Form.update(%{action: :collect_entry, tag: tag}, switching)
     assert switched.assigns.live_preview_schema_target == :listing
     assert switched.assigns.fields_demanding_live_preview_reassign == [{:employees, [:title]}]
     assert_received {:phoenix, :send_update, {{PreviewChooser, "page_form"}, %{open?: false}}}

@@ -5489,24 +5489,12 @@ defmodule BrandoAdmin.Components.Form do
   # action its own replies so it cannot use or clear the save's rows. A
   # later request for the same action supersedes only that request.
   defp collect_preview(socket, action) do
-    assigns = socket.assigns
-
-    if assigns.block_map == [] && !assigns[:text_session] && !assigns[:has_transformers?] do
-      open_preview(socket, action, assigns.form.source)
-    else
-      request_preview(socket, action)
-    end
-  end
-
-  defp request_preview(socket, action) do
     ref = make_ref()
     tag = {:preview, action, ref}
     parts = Map.new(socket.assigns.block_map, fn {field, _, _, _} -> {field, nil} end)
     pending = Map.put(socket.assigns.preview_collections, action, {ref, parts})
 
-    if parts == %{},
-      do: collect_entry(socket, tag),
-      else: fetch_root_blocks(socket, tag)
+    collect_entry(socket, Map.keys(parts), tag)
 
     assign(socket, :preview_collections, pending)
   end
@@ -8925,20 +8913,13 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket}
   end
 
-  # Without a block field or transformer to answer, follow the same route
-  # through the LiveView as shared text. Its :edit_text notification can be
-  # queued already but still waiting to be forwarded to the Form.
-  defp collect_entry(socket, tag) do
-    send(self(), {:collect_entry, socket.assigns.id, tag})
-  end
-
-  # The browser flushes ordinary validation, widget changes and shared edits
-  # before the action. The block ops they enqueue precede these requests in
-  # this LiveView's mailbox. No timer or acknowledgement is needed.
-  defp fetch_root_blocks(socket, tag) do
-    for {field, _, _, _} <- socket.assigns.block_map do
-      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: tag)
-    end
+  # A ref or var sends its edit to Block, which then sends the op to
+  # BlockField. If the action was already queued behind the edit, asking
+  # BlockField directly would get there before the op. Forward the request
+  # through the LiveView so it follows both messages. With no block fields,
+  # the reply to Form also follows a gallery edit or shared text notification.
+  defp collect_entry(socket, fields, tag) do
+    send(self(), {:collect_entry, socket.assigns.id, fields, tag})
   end
 
   # Repeated saves are one request while collecting rows and while
@@ -9008,7 +8989,7 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply, event_tag_received(socket, save_tag(socket))}
 
       true ->
-        fetch_root_blocks(socket, save_tag(socket))
+        collect_entry(socket, Map.keys(socket.assigns.block_changesets), save_tag(socket))
         {:noreply, socket}
     end
   end
@@ -9666,12 +9647,8 @@ defmodule BrandoAdmin.Components.Form do
 
     fetch_transformer_data(socket, {:impact, ref})
 
-    for field <- blocks do
-      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: {:impact, ref})
-    end
-
-    if pending.count == 0 && socket.assigns[:text_session] do
-      collect_entry(socket, {:impact, ref})
+    if blocks != [] || (pending.count == 0 && socket.assigns[:text_session]) do
+      collect_entry(socket, blocks, {:impact, ref})
       assign(socket, pending.assign_key, pending)
     else
       finish_impact(socket, pending)

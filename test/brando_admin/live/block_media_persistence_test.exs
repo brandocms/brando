@@ -95,6 +95,58 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     end
   end
 
+  describe "removing a picture just before collecting the page" do
+    setup c do
+      view = open_empty(c)
+      uid = insert(view, c.picture)
+      image = image!(c)
+      BlockMedia.deliver(view, uid, "block_ref_picture", image)
+      assert ref_field(view, uid, "image_id") == to_string(image.id)
+      %{view: view, uid: uid}
+    end
+
+    test "save and close writes the removal", c do
+      collected = reset_then_save(c.view, ".picture-block")
+      assert [%{image_id: nil}] = collected.refs
+      assert is_nil(ref_media(c.page, c.uid, :image_id))
+    end
+
+    test "the first preview omits the picture", c do
+      reset_then(c.view, ".picture-block", "select_preview_target", %{"name" => "blocks"})
+      assert_push_event(c.view, "b:live_preview", %{cache_key: key})
+      on_exit(fn -> Brando.LivePreview.cleanup_cache(key) end)
+      assert {:ok, html} = Brando.LivePreview.get_cache(key)
+      assert html =~ "Default caption"
+      refute html =~ "<img"
+    end
+
+    test "the shared snapshot omits the picture", c do
+      key = open_preview(c.view)
+      assert {:ok, original} = Brando.LivePreview.get_cache(key)
+      assert original =~ "<img"
+      reset_then(c.view, ".picture-block", "share_link")
+      assert_push_event(c.view, "b:alert", %{type: "info"})
+      html = Brando.Utils.binary_to_term(Repo.one!(Brando.Sites.Preview).html)
+      assert html =~ "Default caption"
+      refute html =~ "<img"
+    end
+
+    test "the stored revision omits the picture", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      reset_then(c.view, ".picture-block", "store_revision")
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Revision saved"}}
+      assert {:ok, {_, {_, snapshot}}} = Brando.Revisions.get_last_revision(Brando.Pages.Page, c.page.id)
+      assert [%{block: %{refs: [%{image_id: nil}]}}] = snapshot.entry_blocks
+    end
+
+    test "the review omits the picture", c do
+      reset_then(c.view, ".picture-block", "review_entry")
+      await_selector(c.view, "#page_form-impact")
+      review = Brando.TransformerForms.form_assigns(c.view, "page_form").impact_review
+      assert [%{block: %{refs: [%{image_id: nil}]}}] = review.entry.entry_blocks
+    end
+  end
+
   describe "media vars" do
     setup %{current_user: user} do
       module =
@@ -107,6 +159,21 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
         )
 
       {:ok, vars_module: module}
+    end
+
+    test "a save queued with a reset collects the cleared image var", c do
+      view = open_empty(c)
+      uid = insert(view, c.vars_module)
+      image = image!(c)
+      BlockMedia.deliver(view, uid, var_field("image"), image)
+      assert asset_id(view, uid, var_field("image")) == to_string(image.id)
+      EditSessionEditors.set(view, uid, var_path(2), "Saved")
+      save(view)
+      assert Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id == image.id
+
+      collected = reset_then_save(open(c), var_field("image"))
+      assert is_nil(Enum.find(collected.vars, &(&1.key == "image")).image_id)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
     end
 
     test "an image and a file, uploaded in a new page, survive an edit of another var and a save", c do
@@ -257,6 +324,26 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert_push_event(view, "image_picker_selection_changed", %{selected_ids: []})
       assert gallery_images(view, uid) == []
     end
+  end
+
+  defp reset_then(view, field, action, params \\ %{}) do
+    media = cid_of(view, field)
+    form = cid_of(view, "#page_form-el")
+
+    queue_events(view, fn push ->
+      push.(media, "click", "reset_image", %{})
+      push.(form, "hook", action, params)
+    end)
+  end
+
+  defp reset_then_save(view, field) do
+    params = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+    reset_then(view, field, "save_form", %{"form" => params})
+    assert_push_event(view, "b:submit", %{token: token})
+    [row] = Brando.TransformerForms.form_assigns(view, "page_form").block_changesets.blocks
+    push_save(view, "page_form", %{"token" => token})
+    assert_redirect(view)
+    Ecto.Changeset.apply_changes(row).block
   end
 
   defp image!(c), do: Factory.insert(:image, creator_id: c.current_user.id, status: :processed)

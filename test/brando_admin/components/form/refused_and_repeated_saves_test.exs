@@ -135,7 +135,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
         |> Component.assign(:transformer_changesets, %{})
 
       {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
-      assert_received {:phoenix, :send_update, {_, %{event: "fetch_root_blocks", tag: tag}}}
+      assert_received {:collect_entry, "article_form", [:blocks], tag}
       reply = %{event: "provide_root_blocks", tag: tag, block_field: :blocks, root_changesets: [{"block", entry_block}]}
       {{:ok, socket}, log} = with_log(fn -> Form.update(reply, socket) end)
 

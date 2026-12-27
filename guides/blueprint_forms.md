@@ -507,7 +507,8 @@ Every input type reads these:
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds after the last keystroke before validation.
   Entry and block text fields default to 120, the code editor to 300.
-  Set `debounce: 500` to wait half a second on a particular field.
+  Set `debounce: 500` to wait half a second on a particular field or
+  `debounce: "blur"` to validate when the editor leaves it.
 * `size`: the input's width inside its fieldset: `:full` (default), `:half`
   or `:third`.
 * `hidden` and `show_if`: see [Showing a field depending on

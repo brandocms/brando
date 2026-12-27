@@ -173,6 +173,7 @@ defmodule E2eProject.Projects.Client do
             input :title, :text, label: t("Title")
             input :label, :i18n_text
             input :description, :i18n_textarea
+            input :notes, :code, debounce: "blur"
             input :aliases, :string_list
 
             input :tags, :multi_select,

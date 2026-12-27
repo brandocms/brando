@@ -62,7 +62,13 @@ function setup(t) {
         answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
       }
     }
-    return { root, form, sent, notices, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
+    const pick = () => {
+      const target = { closest: () => true, isConnected: true }
+      const { promise, resolve } = Promise.withResolvers()
+      handlers['phx:push']({ target, detail: { event: 'select_option', loadingComplete: promise } })
+      return { target, resolve }
+    }
+    return { root, form, sent, notices, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -350,6 +356,34 @@ test('a review collection waits for typing while its continuation does not', asy
   open('another').type('Later')
   save({ token: 2 })
   assert.deepEqual(sent, ['headline', { form: 'title=Original', token: 1 }, { form: 'title=Original', token: 2 }])
+})
+
+test('a transformer waits for both multi-select replies before resuming a save and a preview', async t => {
+  const { pick, sent, form, save, session } = setup(t)({ epoch: '' })
+  const first = pick(), second = pick()
+  save()
+  save()
+  flushPendingEdits(form, () => sent.push('preview'))
+  assert.deepEqual(sent, [])
+  first.resolve()
+  first.target.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  assert.deepEqual(sent, [])
+  second.resolve()
+  await Promise.resolve()
+  assert.deepEqual(sent, [{ form: 'title=Original' }, 'preview'])
+})
+
+test('a removed transformer control cannot keep later saves waiting on a lost reply', async t => {
+  const { pick, save, sent, session } = setup(t)({ epoch: '' })
+  const { target } = pick()
+  save({ mode: 'new' })
+  target.isConnected = false
+  session.updated()
+  await Promise.resolve()
+  save()
+  assert.deepEqual(sent, [{ form: 'title=Original' }])
 })
 
 test('without sharing, composition holds the widget flush and never loads Yjs', async t => {

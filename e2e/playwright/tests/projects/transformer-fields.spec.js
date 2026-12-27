@@ -67,6 +67,62 @@ test('a blockless save sends held transformer text before collecting without wai
   await expect(title).toHaveValue('Last key before saving')
 })
 
+test('a code editor publishes its transformer field once when the editor loses focus', async ({ page }) => {
+  const socket = await replies(page)
+  const url = await createClient(page)
+  const first = rows(page).first()
+  const input = field(first, 'notes')
+  await expect(input).toHaveAttribute('phx-debounce', 'blur')
+  const edits = []
+  const saved = socket.sent(message => {
+    const [, , , event, frame] = JSON.parse(message)
+    if (event !== 'event') return false
+    if (frame.event === 'update_field') edits.push(frame.value)
+    return frame.event === 'save_form'
+  })
+  await first.locator('.cm-content').click()
+  await page.keyboard.type('Unsent code')
+  await expect(input).toHaveValue('Unsent code')
+  expect(edits).toEqual([])
+  await field(first, 'title').focus()
+  await expect(first.locator('.code-editor')).toHaveAttribute('data-value', 'Unsent code')
+  await page.getByTestId('submit').click()
+  await saved
+  expect(edits.map(edit => edit.field)).toEqual(['notes'])
+  await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+  await page.goto(url)
+  await expect(input).toHaveValue('Unsent code')
+})
+
+test('saving before a transformer multi-select reply includes the new tag', async ({ page }) => {
+  const socket = await replies(page)
+  const url = await createClient(page)
+  const first = rows(page).first()
+  await first.locator('[data-component=":multi_select"]').getByRole('button', { name: 'Velg', exact: true }).click()
+  await syncLV(page)
+  const dialog = page.getByRole('dialog', { name: 'Velg alternativer', exact: true })
+  socket.hold()
+  const picked = socket.received(message => message.includes('b:validate') && message.includes('green'))
+  await dialog.getByRole('checkbox', { name: 'Green', exact: true }).click()
+  await picked
+  const order = []
+  const saving = socket.sent(message => {
+    const [, , , event, frame] = JSON.parse(message)
+    if (event !== 'event') return false
+    if (frame.event === 'update_field' || frame.event === 'save_form') order.push(frame.event)
+    return frame.event === 'save_form'
+  })
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  socket.release()
+  await saving
+  expect(order).toEqual(['update_field', 'save_form'])
+  await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
+  await page.goto(url)
+  await syncLV(page)
+  const tags = first.locator('input[name="transformer_item[tags][]"]')
+  expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(['red', 'green'])
+})
+
 test('transformer translations survive unrelated edits, an immediate save and reload in separate rows', async ({ page }) => {
   const url = await createClient(page)
   const first = rows(page).nth(0)

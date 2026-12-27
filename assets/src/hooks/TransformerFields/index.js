@@ -72,6 +72,13 @@ export default () => ({
       }
     }
 
+    // CodeMirror sends input on a hidden textarea, then a non-bubbling
+    // blur without a change. Publish the captured value before the row closes.
+    this.onBlur = ({ target }) => {
+      const field = target.name?.match(FIELD)?.[1]
+      if (field && target.getAttribute('phx-debounce') === 'blur') this.pending[field]?.()
+    }
+
     this.onArraySelection = (e) => {
       const { name, values } = e.detail
       const match = name.match(FIELD)
@@ -96,6 +103,7 @@ export default () => ({
 
     this.el.addEventListener('input', this.onEvent)
     this.el.addEventListener('change', this.onEvent)
+    this.el.addEventListener('blur', this.onBlur, true)
     this.el.addEventListener('brando:array-selection', this.onArraySelection)
   },
 
@@ -114,6 +122,7 @@ export default () => ({
     Object.values(this.timers).forEach(clearTimeout)
     this.el.removeEventListener('input', this.onEvent)
     this.el.removeEventListener('change', this.onEvent)
+    this.el.removeEventListener('blur', this.onBlur, true)
     this.el.removeEventListener('brando:array-selection', this.onArraySelection)
   }
 })
