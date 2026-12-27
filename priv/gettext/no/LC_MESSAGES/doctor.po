@@ -762,6 +762,16 @@ msgstr "Assistent: ikke satt opp"
 msgid "Background jobs in tests"
 msgstr "Bakgrunnsjobber i tester"
 
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "Bandit can disconnect an editor during a save or allow oversized messages. Set %{socket} on /live and websocket_options: %{listener} on each listener together. Check the frame limits of other compressed sockets too."
+msgstr "Bandit kan bryte forbindelsen under lagring eller tillate for store meldinger. Sett %{socket} på /live og samtidig websocket_options: %{listener} på hver lytter. Sjekk også grensene for rammestørrelse på andre WebSocket-tilkoblinger med komprimering."
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "Bandit compression on /live is off"
+msgstr "Bandit-komprimering er slått av på /live"
+
 #: lib/brando/doctor/checks/block_uids.ex
 #, elixir-autogen, elixir-format
 msgid "Block uids"
@@ -969,6 +979,11 @@ msgstr "Lenkeglobaler i HEEx"
 #, elixir-autogen, elixir-format
 msgid "Liquid in editor text"
 msgstr "Liquid i redaktørtekst"
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "LiveView WebSocket"
+msgstr "WebSocket for LiveView"
 
 #: lib/brando/doctor/checks/locked_embed_inputs.ex
 #, elixir-autogen, elixir-format
@@ -1451,6 +1466,11 @@ msgstr "etter registreringene"
 msgid "call page_routes() in the router's browser scope"
 msgstr "kall page_routes() i routerens browser-scope"
 
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "check WebSocket compression limits on %{listeners}"
+msgstr "sjekk grensene for WebSocket-komprimering på %{listeners}"
+
 #: lib/brando/doctor/checks/admin_assets.ex
 #, elixir-autogen, elixir-format
 msgid "check out the BrandoJS revision that matches Brando"
@@ -1517,6 +1537,16 @@ msgstr "fargenøkkel %{value} er ikke et CSS-navn"
 #, elixir-autogen, elixir-format
 msgid "commit %{commit} from %{url}"
 msgstr "commit %{commit} fra %{url}"
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "compression and message limits configured on /live"
+msgstr "komprimering og grenser for meldingsstørrelse er satt på /live"
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "compression on /live needs Bandit 1.x from 1.15"
+msgstr "komprimering på /live krever Bandit 1.x fra og med 1.15"
 
 #: lib/brando/doctor/checks/configuration.ex
 #, elixir-autogen, elixir-format
@@ -2536,6 +2566,11 @@ msgstr "tok for lang tid"
 #, elixir-autogen, elixir-format
 msgid "up to date"
 msgstr "oppdatert"
+
+#: lib/brando/doctor/checks/live_socket.ex
+#, elixir-autogen, elixir-format
+msgid "upgrade Bandit or turn off compression on /live"
+msgstr "oppgrader Bandit eller slå av komprimering på /live"
 
 #: lib/brando/doctor/checks/node.ex
 #, elixir-autogen, elixir-format

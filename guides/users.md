@@ -458,8 +458,10 @@ from anyone locks everyone out.
 LiveView screens (the reset request, the security page) read the address from
 the socket, so the endpoint's `/live` socket must give the peer and the
 forwarded headers in its `connect_info`. `mix brando.install` does not write
-them (with `--tenancy-mode multi` it adds only `:uri`); add them to each
-transport the socket opens:
+them (with `--tenancy-mode multi` it adds only `:uri`). Add them to each
+transport's existing `connect_info` list. Keep `:uri` and any
+[WebSocket compression settings](installation.md#liveview-websocket-compression).
+The example shows just the connection information.
 
 ```elixir
 socket "/live", Phoenix.LiveView.Socket,

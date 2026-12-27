@@ -37,7 +37,9 @@ http_options =
 
 config :e2e_project, E2eProjectWeb.Endpoint,
   secret_key_base: System.get_env("BRANDO_SECRET_KEY_BASE"),
-  http: http_options,
+  http: http_options ++ [
+    websocket_options: [max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200]
+  ],
   url: [
     scheme: System.get_env("BRANDO_URL_SCHEME", "http"),
     host: System.get_env("BRANDO_URL_HOST", "localhost"),

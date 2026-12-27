@@ -633,10 +633,17 @@ sender first, before the first compile.
 - **`<input name="id">`.** LiveView 1.2 warns at compile time, since it
   overrides the form's `id` property in the browser. Rename the field (to
   `_id`, say) and map it back where the form is handled.
+- **Optional LiveView WebSocket compression.** On Bandit 1.x from 1.15,
+  [configure the socket and listeners together](installation.md#liveview-websocket-compression).
+  Set `compress: true, max_frame_size: 1_000_000` on the `/live` WebSocket and
+  `max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200` in each
+  listener's `websocket_options`, including any runtime replacements.
+  Check the deployed settings in Utilities → System check.
 - **Visitor addresses behind the proxy.** Add `:x_headers` to the
   `connect_info` of the endpoint's `/live` socket, so `LiveForm` counts
   visitors by their own address and not the proxy's:
-  `websocket: [connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]]`.
+  `connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]`.
+  Keep the other transport options.
   In a generated `LockdownController`, call `Lockdown.password?(conn, password)`
   so password attempts are limited.
 - **Static deploys with several sites.** With `tenancy_mode: :multi`, an rsync

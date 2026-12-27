@@ -1114,7 +1114,9 @@ transport's `connect_info` list; without it, the join goes by the host the
 client names. `mix brando.install --tenancy-mode multi` adds `:uri` to the
 lists it can read as literals, and prints a notice for a socket line it
 cannot edit (a transport set to `true`, options from a module attribute). An
-existing installation adds it by hand, keeping whatever else the lists hold:
+existing installation adds it by hand, keeping whatever else the lists hold
+and any [WebSocket compression settings](installation.md#liveview-websocket-compression).
+The example shows just the connection information.
 
 ```elixir
 socket "/live", Phoenix.LiveView.Socket,

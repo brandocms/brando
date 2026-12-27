@@ -409,6 +409,15 @@ Upload it with:
 florist prod env:upload
 ```
 
+### LiveView WebSocket compression
+
+If the endpoint compresses `/live`, include the
+[WebSocket limits](installation.md#liveview-websocket-compression) in each
+HTTP or HTTPS listener that `config/runtime.exs` replaces. In particular,
+`http: [:inet6, port: port]` discards the listener's compile-time limits.
+For TLS terminated at a proxy, configure the HTTP listener it forwards to.
+Check the deployed limits in the admin's Utilities → System check.
+
 ### Encryption secret
 
 Brando encrypts some of what it keeps in the database with `Brando.Crypto`:

@@ -601,6 +601,104 @@ for it. A literal version, inline or in `@version`, moves; an existing
 `VERSION` is kept, and `mix.exs` reads it when the two agree, with a notice when
 they don't. A `mix.exs` that computes its version another way is left as it is.
 
+### LiveView WebSocket compression
+
+Brando's editor shares the endpoint's `/live` socket with the site's own
+public LiveViews. On a new installation with Bandit 1.x from 1.15,
+`mix brando.install` enables `permessage-deflate` there. It checks
+`mix.lock`, the endpoint, its startup options and the listener configuration
+first. Phoenix's standard live-reload socket is supported. The installer
+leaves compression unchanged and prints instructions if it finds a custom
+WebSocket, a listener in the endpoint child, conflicting settings or settings
+it cannot verify. This includes changes to the endpoint configuration or
+the list of supervised children in the application's `start/2`. Rerunning
+the installer keeps the site's current compression settings.
+
+The installer checks socket declarations and direct calls to
+`WebSockAdapter.upgrade/4` and `Plug.Conn.upgrade_adapter/3` in the endpoint.
+Check other plugs, macros and startup helpers yourself before deploying.
+They can add WebSockets or change listeners outside the code the installer
+inspects.
+
+Budget for every open compressed connection, including public LiveViews.
+In a [test with 400 open sockets](https://github.com/brandocms/brando/pull/4386),
+compression added about 209–232 KiB of server memory per socket across
+active and idle measurements. This measured the transport alone, without
+mounted editors. Memory use varies with traffic and the server's allocator.
+
+For an existing Bandit site, **deploy the socket and listener changes
+together**. Repeated submissions of the same form can exceed Bandit's
+default inflate ratio of 25 and disconnect the editor during a save.
+
+1. Add `compress` and `max_frame_size` to the existing `websocket` options in
+   the endpoint. Keep all other options, including the session, `:uri` on a
+   multi-site installation, any [visitor information](forms.md) and any
+   `longpoll` transport. WebSockAdapter supplies a frame limit of its own
+   when the socket omits it, overriding the listener.
+
+   ```elixir
+   socket "/live", Phoenix.LiveView.Socket,
+     websocket: [
+       connect_info: [session: @session_options],
+       compress: true,
+       max_frame_size: 1_000_000
+     ]
+   ```
+
+2. Merge both limits below into the [Bandit WebSocket options](https://hexdocs.pm/bandit/Bandit.html#t:websocket_options/0)
+   of **each** HTTP and HTTPS listener serving the endpoint. Keep the
+   site's port, binding, TLS options and other settings. Only configure
+   listeners the site already uses. The example below shows two
+   listeners in `config/runtime.exs` with the site’s existing port and TLS
+   file paths.
+
+   ```elixir
+   config :my_app, MyAppWeb.Endpoint,
+     http: [
+       :inet6,
+       port: port,
+       websocket_options: [max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200]
+     ],
+     https: [
+       port: 443,
+       keyfile: keyfile,
+       certfile: certfile,
+       websocket_options: [max_fragmented_message_size: 1_000_000, max_inflate_ratio: 200]
+     ]
+   ```
+
+   Check the final settings in each environment, including any HTTP or
+   HTTPS defaults passed to the endpoint in the application's supervision
+   tree. A list with a bare `:inet6` replaces the whole compile-time
+   listener list at runtime.
+   A listener with `compress: false` disables negotiation. The ratio applies
+   to every compressed socket on the listener, so check their frame limits
+   too. The fragmented message limit applies to **all** WebSockets on the
+   listener, including uncompressed ones. Phoenix 1.8.18 rejects
+   `max_fragmented_message_size` as a socket option. If another socket
+   needs larger fragmented messages, keep compression off until you can
+   accommodate both workloads.
+
+The two sizes bound incoming frames and messages split over several frames
+before inflation. Keep **each size × the ratio at or below 200,000,000**
+bytes. Clients that do not negotiate compression send the full message
+under the same size limits. Allow room for the frame header and test the
+site's largest forms and initial recovery copies in both modes. An oversized
+recovery message can disconnect an editor repeatedly as the browser
+reconnects and tries to restore the form.
+
+Before enabling compression, test local LiveView uploads in real browsers,
+including those on the site's public pages. Try both the largest and the
+most repetitive files the site accepts, with and without compression.
+A text attachment with one zero per line can exceed the inflate ratio
+in a single 64,000-byte upload chunk and disconnect the socket.
+
+Run `mix brando.doctor --verbose` in the configured application or open
+[System check](doctor.md) in the running admin. In the browser's Network
+panel, look for `permessage-deflate` in the `Sec-WebSocket-Extensions`
+response header of `/live/websocket`. Save twice and check that the
+connection stays open and both edits stick.
+
 ### Toolchain pins
 
 Brando is tested with phx_new 1.8.13, igniter_new 0.5.28, Phoenix 1.8.18,

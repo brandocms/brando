@@ -12,6 +12,8 @@ test('sign in, create and edit generated content, then render it publicly', asyn
   await expect(page).toHaveURL(/\/admin\/?$/)
 
   await page.goto(`${admin}/admin/catalog/products/create`)
+  await expect.poll(() => page.evaluate(() => window.liveSocket?.getSocket().conn?.extensions || ''))
+    .toContain('permessage-deflate')
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Igniter smoke product')
   await page.getByRole('textbox', { name: 'Slug', exact: true }).fill('igniter-smoke-product')
   // The status is a control beside the entry's heading: open it, pick by value

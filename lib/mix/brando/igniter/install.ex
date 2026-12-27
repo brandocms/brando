@@ -15,6 +15,7 @@ if Code.ensure_loaded?(Igniter) do
     alias Mix.Brando.Igniter.Assets
     alias Mix.Brando.Igniter.Dependencies
     alias Mix.Brando.Igniter.Files
+    alias Mix.Brando.Igniter.Install.Compression
     alias Mix.Brando.Igniter.Install.Configuration
     alias Mix.Brando.Igniter.Install.Deployment
     alias Mix.Brando.Igniter.Install.Docker
@@ -68,6 +69,7 @@ if Code.ensure_loaded?(Igniter) do
         |> Mix.Brando.Igniter.Install.Migrations.plan(project)
         |> application(project)
         |> endpoint(project, tenancy.mode)
+        |> Compression.plan(project, fresh?)
         |> router(project)
         |> public_site(project, options, fresh?)
         # Last: Rewrite rereads the formatters when .formatter.exs changes, and

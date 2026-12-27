@@ -40,6 +40,7 @@ defmodule E2eProject.DoctorTest do
     assert %{"status" => "ok"} = checks["migrations"]
     # Every Blueprint with an admin editor has its form route
     assert %{"status" => "ok"} = checks["admin_routes"]
+    assert %{"status" => "ok"} = checks["live_socket"]
     # config/test.exs gives the app an encryption secret of its own
     assert %{"status" => "ok"} = checks["encryption_secret"]
 
