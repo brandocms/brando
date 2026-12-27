@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
-import { sharedText } from '../../assets/src/Presence/sharedText.js'
+import { textSession } from '../../assets/src/Presence/textSession.js'
+import * as sharedText from '../../assets/src/Presence/sharedText.js'
 import saveForm, { flushPendingEdits } from '../../assets/src/hooks/Form/saveForm.js'
 
 // A form with real Y.Text bindings. Only bind replies are delivered: an
@@ -12,10 +13,10 @@ function setup(t) {
   t.after(() => { globalThis.document = previous })
   t.mock.method(globalThis, 'FormData', function (form) { return [['title', form.title]] })
 
-  return function editor() {
-    const sent = [], handlers = {}, requests = new Map()
+  return function editor({ load = () => Promise.resolve(sharedText), epoch = 'first' } = {}) {
+    const sent = [], notices = [], handlers = {}, requests = new Map()
     const root = {
-      dataset: { textSession: 'first' },
+      dataset: { textSession: epoch },
       contains: el => !!el?.isConnected,
       querySelector: () => null,
       addEventListener: (event, fn) => { handlers[event] = fn },
@@ -26,6 +27,7 @@ function setup(t) {
     })
     const hook = {
       el: root, $form: form, handleEvent() {}, removeHandleEvent() {},
+      saveRefused: () => notices.push('retry'),
       pushEventTo(_target, event, payload) {
         if (event === 'save_form') return sent.push(payload)
         const name = payload.path.at(-1)
@@ -34,8 +36,8 @@ function setup(t) {
       },
     }
     const connect = () => {
-      const session = sharedText(hook)
-      root.brandoSession = Promise.resolve(session)
+      const session = textSession(hook, load)
+      root.brandoSession = session
       t.after(() => session.destroy())
       return session
     }
@@ -49,7 +51,7 @@ function setup(t) {
       const emit = type => {
         const event = new Event(type, { bubbles: true })
         input.dispatchEvent(event)
-        handlers[type](event)
+        handlers[type]?.(event)
       }
       const snapshot = Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString('base64')
       const reply = { name, kind: 'plain', snapshot }
@@ -59,7 +61,7 @@ function setup(t) {
         answer(result = [{ status: 'fulfilled', value: { reply } }]) { requests.get(name)(result) },
       }
     }
-    return { root, form, sent, open, session, connect, save: opts => saveForm(hook, form, opts) }
+    return { root, form, sent, notices, open, session, connect, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -166,3 +168,106 @@ for (const reason of ['epoch changed', 'removed', 'reused row', 'rejected', 'mis
     assert.deepEqual(sent, [{ form: 'title=Original' }])
   })
 }
+
+test('a rejected import cancels a pending save once and a retry sends the edit with the new choice', async t => {
+  const { promise, reject } = Promise.withResolvers()
+  const load = t.mock.fn(() => Promise.resolve(sharedText))
+  load.mock.mockImplementationOnce(() => promise)
+  t.mock.method(console, 'error', () => {})
+  const { save, sent, notices, open, session } = setup(t)({ load })
+  const field = open('headline')
+  field.type('Typed before the import')
+  save({ mode: 'minor' })
+  save({ mode: 'minor' })
+  reject(new Error('offline'))
+  await session.ready
+  assert.deepEqual(sent, [])
+  assert.deepEqual(notices, ['retry'])
+  assert.equal(field.input.value, 'Typed before the import')
+  save()
+  await session.ready
+  field.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['headline', { form: 'title=Original' }])
+})
+
+for (const result of ['resolves', 'rejects']) {
+  test('an import that ' + result + ' after disconnect cannot resume or refuse a save in the new session', async t => {
+    const { promise, resolve, reject } = Promise.withResolvers()
+    const load = t.mock.fn(() => Promise.resolve(sharedText))
+    load.mock.mockImplementationOnce(() => promise)
+    const { save, sent, notices, open, root, connect, session } = setup(t)({ load })
+    open('headline').type('Typed')
+    save({ mode: 'new' })
+    session.destroy()
+    root.brandoSession = null
+    save()
+    connect()
+    if (result === 'resolves') resolve(sharedText)
+    else reject(new Error('offline'))
+    await session.ready
+    assert.deepEqual(notices, [])
+    assert.deepEqual(sent, [])
+    save()
+    assert.deepEqual(sent, [{ form: 'title=Original' }])
+  })
+}
+
+test('a review collection waits for typing while its continuation does not', async t => {
+  const { save, sent, open } = setup(t)()
+  const field = open('headline')
+  field.type('Typed')
+  await save({ token: 1, collect: true })
+  assert.deepEqual(sent, [])
+  field.answer()
+  await Promise.resolve()
+  open('another').type('Later')
+  save({ token: 2 })
+  assert.deepEqual(sent, ['headline', { form: 'title=Original', token: 1 }, { form: 'title=Original', token: 2 }])
+})
+
+test('without sharing, composition holds the widget flush and never loads Yjs', async t => {
+  const load = t.mock.fn()
+  const { save, sent, open } = setup(t)({ epoch: '', load })
+  const field = open('headline')
+  document.addEventListener('brando:flush', () => sent.push(field.input.value))
+  field.emit('compositionstart')
+  field.type('ご')
+  save({ stay: true })
+  save()
+  assert.deepEqual(sent, [])
+  field.type('語')
+  field.emit('compositionend')
+  await Promise.resolve()
+  assert.equal(load.mock.callCount(), 0)
+  assert.deepEqual(sent, ['語', { form: 'title=Original' }])
+})
+
+test('a field returned to ordinary validation keeps waiting for the IME commit', async t => {
+  const { open, save, sent, session } = setup(t)()
+  const field = open('headline')
+  field.emit('compositionstart')
+  field.type('ご')
+  await session.ready
+  field.answer([])
+  await Promise.resolve()
+  assert.equal(field.input.brandoText, undefined)
+  document.addEventListener('brando:flush', () => sent.push(field.input.value))
+  save()
+  assert.deepEqual(sent, [])
+  field.input.value = '語'
+  field.emit('compositionend')
+  await Promise.resolve()
+  assert.deepEqual(sent, ['語', { form: 'title=Original' }])
+})
+
+test('a removed ordinary input drops its waiting save without blocking the replacement', t => {
+  const { open, save, sent, session } = setup(t)({ epoch: '' })
+  const field = open('headline')
+  field.emit('compositionstart')
+  save({ mode: 'new' })
+  field.input.isConnected = false
+  session.updated()
+  save()
+  assert.deepEqual(sent, [{ form: 'title=Original' }])
+})

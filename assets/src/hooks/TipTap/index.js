@@ -90,8 +90,8 @@ export default app => ({
   mount() {
     if (this._sessionRoot?.dataset.textSession && !this.locked()) {
       // Children can mount before the containing Form hook.
-      queueMicrotask(async () => {
-        const session = await this._sessionRoot.brandoSession
+      queueMicrotask(() => {
+        const session = this._sessionRoot.brandoSession
         if (this._destroyed || this._instance) return
         this._session = session
         if (!session?.bind(this._input, this)) this.startEditor()

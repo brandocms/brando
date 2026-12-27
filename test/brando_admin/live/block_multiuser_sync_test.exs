@@ -36,11 +36,10 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     type(a, second, "Beta")
 
     # Save and continue editing
-    a |> element(~s(button[phx-click*='"push_submit"'])) |> render_click()
-    assert_push_event(a, "b:submit", %{})
-    a |> element("#page_form_form") |> render_submit()
-    assert_push_event(a, "b:submit", %{}, 5_000)
-    a |> element("#page_form_form") |> render_submit()
+    draft = &put_in(&1, ["page", "status"], "draft")
+    push_save(a, "page_form", %{"stay" => true}, draft)
+    assert_push_event(a, "b:submit", %{token: token}, 5_000)
+    push_save(a, "page_form", %{"token" => token}, draft)
     "/admin/pages/update/" <> id = assert_patch(a)
     page = Repo.get!(Brando.Pages.Page, id)
 

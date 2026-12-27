@@ -296,11 +296,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     # Meanwhile the source changes the year again.
     {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
 
-    view |> element("button", "Save and continue editing") |> render_click()
-    assert_push_event(view, "b:submit", %{})
-    view |> form("#article_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{})
-    view |> form("#article_form_form") |> render_submit()
+    save_and_stay(view)
 
     await_selector(view, ".translation-notice")
     assert load(c.target.id).year == 2024
@@ -482,13 +478,33 @@ defmodule BrandoAdmin.TranslationFormTest do
   end
 
   describe "synchronization controls" do
-    defp minor_save(view) do
-      view |> element("button", "Save minor text corrections") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      render(view)
+    defp choose_minor_save(view) do
+      button = view |> element("button", "Save minor text corrections") |> render() |> Floki.parse_fragment!()
+      [click] = Floki.attribute(button, "button", "phx-click")
+
+      assert [["dispatch", %{"event" => "brando:save-entry", "detail" => %{"mode" => "minor"} = options}]] =
+               Jason.decode!(click)
+
+      options
+    end
+
+    defp save_source(view, options) do
+      push_save(view, "article_form", options)
+      assert_push_event(view, "b:submit", %{token: token})
+      push_save(view, "article_form", %{"token" => token})
+      settle(view)
+    end
+
+    test "cancelling a minor save leaves translation review on for the next save", %{conn: conn} = c do
+      [join] = load(c.source.id).entry_blocks
+      set_text(join.block, "Første avsnitt, omskrevet")
+      view = open(conn, c.source.id)
+      await_selector(view, ".translation-panel.is-source")
+
+      # A pending text edit cancels this request before the browser sends the form.
+      choose_minor_save(view)
+      save_source(view, %{"stay" => true})
+      assert %{work_items: [%{kind: :review}]} = Translations.get_pending_version(Article, c.target.id)
     end
 
     test "a minor save of the source asks for no review of changed text", %{conn: conn} = c do
@@ -496,7 +512,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       set_text(join.block, "Første avsnitt, rettet")
       view = open(conn, c.source.id)
       await_selector(view, ".translation-panel.is-source")
-      minor_save(view)
+      save_source(view, choose_minor_save(view))
 
       assert Translations.get_pending_version(Article, c.target.id) == nil
 
@@ -788,19 +804,11 @@ defmodule BrandoAdmin.TranslationFormTest do
       change_year(c, 2030)
 
       # The save writes the version the form opened with, then takes the new one.
-      view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
+      save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
       second = Translations.get_pending_version(Article, c.target.id)
 
-      view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
+      save_and_stay(view)
 
       Brando.EditSessionEditors.await(fn -> Repo.get!(PendingVersion, second.id).status == :applied end)
       saved = load(c.target.id)
@@ -1291,11 +1299,9 @@ defmodule BrandoAdmin.TranslationFormTest do
     # Save and continue editing: the form stays, and loads what the save
     # leaves pending.
     def save_and_stay(view) do
-      view |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{})
-      view |> form("#article_form_form") |> render_submit()
+      push_save(view, "article_form", %{"stay" => true})
+      assert_push_event(view, "b:submit", %{token: token})
+      push_save(view, "article_form", %{"token" => token})
     end
 
     def other_conn do
@@ -1442,9 +1448,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert shown_title(other) == "Typed title"
       assert held_version(other) == to_string(first.id)
 
-      other |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(other, "b:submit", %{})
-      other |> form("#article_form_form") |> render_submit()
+      push_save(other, "article_form", %{"stay" => true})
       assert_push_event(other, "b:alert", %{type: "error"})
       refute_push_event(other, "b:submit", %{}, 200)
       assert load(c.target.id).updated_at == saved_at
@@ -1490,9 +1494,10 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "input[name='article[year]'][value='2030']")
       Brando.EditSessionEditors.type(view, uid, "After catching up")
 
-      view |> element(".form-tool-save-button") |> render_click()
-      assert_push_event(view, "b:submit", %{})
-      save(view)
+      push_save(view, "article_form", %{})
+      assert_push_event(view, "b:submit", %{token: token})
+      push_save(view, "article_form", %{"token" => token})
+      assert_redirect(view)
       saved = load(c.target.id)
       assert {saved.year, hd(texts(saved))} == {2030, "After catching up"}
     end
@@ -1920,9 +1925,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       other = open_version(other_conn, c.target.id, first)
       type_title(other, "Typed title")
 
-      other |> element("button", "Save and continue editing") |> render_click()
-      assert_push_event(other, "b:submit", %{})
-      other |> form("#article_form_form") |> render_submit()
+      push_save(other, "article_form", %{"stay" => true})
 
       change_source_again(c, 2030)
       save_and_stay(view)
@@ -1933,8 +1936,8 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert held_version(other) == to_string(first.id)
       assert shown_title(other) == "Typed title"
 
-      assert_push_event(other, "b:submit", %{})
-      other |> form("#article_form_form") |> render_submit()
+      assert_push_event(other, "b:submit", %{token: token})
+      push_save(other, "article_form", %{"token" => token})
       assert_push_event(other, "b:alert", %{type: "error"})
       assert has_element?(other, "#translation-panel [data-testid=translation-load-version]")
     end
@@ -2219,8 +2222,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "form_form")
       await_selector(view, "#translation-panel [data-translation-waiting]")
 
-      view |> element("button", "Save and continue editing") |> render_click()
-      view |> form("#form_form_form") |> render_submit()
+      push_save(view, "form_form", %{"stay" => true})
 
       await_selector(view, "input[name='form[retention_days]'][value='90']")
       second = Translations.get_pending_version(Brando.Forms.Form, target.id)

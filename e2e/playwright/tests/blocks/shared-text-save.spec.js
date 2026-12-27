@@ -9,7 +9,7 @@ const sharing = async (page, action) => {
 
 const headline = page => page.locator('.entry-block').getByLabel('Headline', { exact: true })
 
-async function openEntry(page) {
+async function createEntry(page) {
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
   await page.goto('/admin/pages/create')
   await syncLV(page)
@@ -24,14 +24,19 @@ async function openEntry(page) {
   await page.getByRole('button', { name: 'Lagre og redigér videre' }).click()
   await expect(page).toHaveURL(/\/update\//)
 
+  return page.url()
+}
+
+async function openEntry(page) {
+  await createEntry(page)
   await sharing(page, 'on')
   await page.reload()
   await syncLV(page)
-  await page.locator('.brando-form[data-text-session]').evaluate(async el => { await el.brandoSession })
+  await page.locator('.brando-form[data-text-session]').evaluate(async el => { await el.brandoSession.ready })
   await expect(headline(page)).toHaveValue('HEEx headline')
 }
 
-function observeSave(socket) {
+function observeSave(socket, { reviewed = false } = {}) {
   const order = []
   const written = socket.sent(message => {
     const [, , , type, frame] = JSON.parse(message)
@@ -41,7 +46,10 @@ function observeSave(socket) {
       if (frame.value.update) order.push('update')
     }
     if (frame.event === 'validate_block') order.push('validate')
-    if (frame.event === 'save_form') order.push(frame.value.token == null ? 'collect' : 'write')
+    if (frame.event === 'save_form') {
+      const collect = frame.value.token == null || (reviewed && !order.includes('collect'))
+      order.push(collect ? 'collect' : 'write')
+    }
     return order.at(-1) === 'write'
   })
   return { order, written }
@@ -89,10 +97,7 @@ for (const action of ['save and continue', 'save and close', 'save button']) {
   })
 }
 
-test('a refused bind cancels the save and the next save keeps the edit', async ({ page }) => {
-  const socket = await replies(page)
-  await openEntry(page)
-  const input = headline(page)
+async function refuseNextBind(input) {
   // Request an unknown path once. The server refuses the binding and the
   // real input must return to ordinary block validation, even after blur.
   await input.evaluate(el => window.liveSocket.owner(el, view => {
@@ -106,19 +111,170 @@ test('a refused bind cancels the save and the next save keeps the edit', async (
       return push(target, event, payload, reply)
     }
   }))
+}
+
+for (const action of ['save button', 'save and create new']) {
+  test('a refused bind cancels ' + action + ' and the next save closes with the edit', async ({ page }) => {
+    const socket = await replies(page)
+    await openEntry(page)
+    const input = headline(page)
+    await refuseNextBind(input)
+    const { order, written } = observeSave(socket)
+    socket.hold()
+    await input.fill('Island gardens')
+    if (action === 'save button') {
+      await page.getByTestId('submit').click()
+    } else {
+      await page.getByTestId('split-dropdown-button').click()
+      await page.getByRole('button', { name: 'Lagre og opprett ny' }).click()
+    }
+    socket.release()
+    await expect.poll(() => order).toContain('validate')
+    await syncLV(page)
+    expect(order).toEqual(['bind', 'validate'])
+    await expect(input).toHaveValue('Island gardens')
+    // setupAuth hides the toast stack so it cannot intercept clicks.
+    await expect(page.locator('.toast--error .toast-text')).toContainText('Prøv å lagre på nytt')
+    await page.getByRole('button', { name: 'Lagre og lukk', exact: true }).click()
+    await written
+    expect(order).toEqual(['bind', 'validate', 'collect', 'write'])
+    await expect(page).toHaveURL(/\/admin\/pages$/)
+    await page.goto('/coastal-gardens')
+    await expect(page.locator('.heex-headline')).toHaveText('Island gardens')
+  })
+}
+
+async function holdModule(page, url) {
+  const { promise, resolve } = Promise.withResolvers()
+  const requested = page.waitForRequest('**/__sharedText-*.js')
+  await page.route('**/__sharedText-*.js', async route => {
+    if (await promise) await route.abort()
+    else await route.continue()
+  }, { times: 1 })
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await requested
+  await syncLV(page)
+  await expect(headline(page)).toHaveValue('HEEx headline')
+  return resolve
+}
+
+test('save and close keeps the URI typed before the shared text module loaded', async ({ page }) => {
+  const url = await createEntry(page)
+  await sharing(page, 'on')
+  const release = await holdModule(page, url)
+  await page.locator('#page_uri').fill('garden-tour')
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  release()
+  await expect(page.getByRole('dialog', { name: 'URL endret' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/\/admin\/pages$/)
+  await sharing(page, 'off')
+  await page.goto(url)
+  await syncLV(page)
+  await expect(page.locator('#page_uri')).toHaveValue('garden-tour')
+  await page.goto('/garden-tour')
+  await expect(page.locator('.heex-headline')).toHaveText('HEEx headline')
+})
+
+test('a block edit survives blur and a peer change while the shared text module loads', async ({ page, secondUserPage: other }) => {
+  await openEntry(page)
+  const url = page.url()
+  const release = await holdModule(other, url)
+  await headline(page).focus()
+  await expect.poll(() => headline(page).evaluate(el => !!el.brandoText?.binding)).toBe(true)
+  await headline(page).press('Home')
+  await page.keyboard.insertText('New ')
+  await expect(headline(other)).toHaveValue('New HEEx headline')
+  await headline(other).press('End')
+  await other.keyboard.insertText(' at sea')
+  await headline(other).blur()
+  await other.getByTestId('submit').click()
+  release()
+  await expect(other).toHaveURL(/\/admin\/pages$/)
+  await expect(headline(page)).toHaveValue('New HEEx headline at sea')
+  await sharing(page, 'off')
+  await other.goto(url)
+  await syncLV(other)
+  await expect(headline(other)).toHaveValue('New HEEx headline at sea')
+  await other.goto('/coastal-gardens')
+  await expect(other.locator('.heex-headline')).toHaveText('New HEEx headline at sea')
+})
+
+test('saving retries a failed module import without overwriting an intervening peer edit', async ({ page, secondUserPage: other }) => {
+  await openEntry(page)
+  const url = page.url()
+  const errors = []
+  other.on('pageerror', error => errors.push(error.message))
+  const fail = await holdModule(other, url)
+  await headline(other).press('End')
+  await other.keyboard.insertText(' at sea')
+  const failed = other.waitForEvent('requestfailed', request => request.url().includes('__sharedText-'))
+  fail(true)
+  await failed
+  await other.locator('.brando-form').evaluate(async el => { await el.brandoSession.ready })
+  await headline(page).focus()
+  await expect.poll(() => headline(page).evaluate(el => !!el.brandoText?.binding)).toBe(true)
+  await headline(page).press('Home')
+  await page.keyboard.insertText('New ')
+  await other.keyboard.press('ControlOrMeta+Shift+s')
+  await expect(other).toHaveURL(/\/admin\/pages$/)
+  expect(errors).toEqual([])
+  await other.goto('/coastal-gardens')
+  await expect(other.locator('.heex-headline')).toHaveText('New HEEx headline at sea')
+})
+
+test('a shortcut waits for composition in an ordinary block before saving', async ({ page }) => {
+  const socket = await replies(page)
+  await createEntry(page)
+  const input = headline(page)
+  await input.focus()
+  await input.press('ControlOrMeta+a')
+  const ime = await page.context().newCDPSession(page)
+  await ime.send('Input.imeSetComposition', { text: 'ご', selectionStart: 1, selectionEnd: 1 })
+  await expect(input).toHaveValue('ご')
   const { order, written } = observeSave(socket)
   socket.hold()
-  await input.fill('Island gardens')
-  await page.getByTestId('submit').click()
+  await page.keyboard.press('ControlOrMeta+Shift+s')
+  await ime.send('Input.insertText', { text: '語' })
   socket.release()
-  await expect.poll(() => order).toContain('validate')
-  await syncLV(page)
-  expect(order).toEqual(['bind', 'validate'])
-  await expect(input).toHaveValue('Island gardens')
-  await page.getByTestId('submit').click()
   await written
-  expect(order).toEqual(['bind', 'validate', 'collect', 'write'])
+  expect(order).toEqual(['validate', 'collect', 'write'])
   await expect(page).toHaveURL(/\/admin\/pages$/)
   await page.goto('/coastal-gardens')
-  await expect(page.locator('.heex-headline')).toHaveText('Island gardens')
+  await expect(page.locator('.heex-headline')).toHaveText('語')
+})
+
+test('an impact review starts collecting only after a pending bind', async ({ page }) => {
+  const socket = await replies(page)
+  await openEntry(page)
+  const input = headline(page)
+  await input.evaluate(el => window.liveSocket.owner(el, view => {
+    const hook = view.getHook(el.closest('.brando-form'))
+    const push = hook.pushEventTo.bind(hook)
+    hook.pushEventTo = (...args) => {
+      if (args[1] === 'shared_text' && args[2].bind) {
+        hook.pushEventTo = push
+        return new Promise(resolve => { window.releaseBind = () => resolve(push(...args)) })
+      }
+      return push(...args)
+    }
+    hook.handleEvent('b:submit', () => { window.askedToSubmit = true })
+  }))
+  const { order, written } = observeSave(socket, { reviewed: true })
+  await input.fill('Island gardens')
+  await page.locator('.form-tool-more-trigger').click()
+  await page.getByRole('button', { name: 'Gjennomgå endringer' }).click()
+  const review = page.getByRole('dialog', { name: 'Gjennomgå endringer' })
+  await review.getByRole('button', { name: 'Lagre endringer' }).click()
+  await page.waitForFunction(() => window.askedToSubmit)
+  await page.evaluate(() => window.releaseBind())
+  await written
+  expect(order).toEqual(['bind', 'update', 'collect', 'write'])
+  // The review did not include the pending edit. Its guard must reject
+  // this write, leaving the editor's change available for a new review.
+  await syncLV(page)
+  await expect(input).toHaveValue('Island gardens')
+  const response = await page.request.get('/coastal-gardens')
+  expect(response.ok()).toBe(true)
+  expect(await response.text()).toContain('<h2 class="heex-headline">HEEx headline</h2>')
 })

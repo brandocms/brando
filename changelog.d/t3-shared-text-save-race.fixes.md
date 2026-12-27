@@ -1,1 +1,2 @@
 - With shared editing enabled, saving keeps text typed while a field is still connecting, whether you close the entry or continue editing.
+- Saving waits for the final character when you use a shortcut while composing text with an input method editor.

@@ -27,9 +27,8 @@ export default app => ({
       this.submitForm()
     })
 
-    // The write carries the token of the `b:submit` it answers: one that
-    // arrives after its save already wrote is ignored by the server.
-    this.handleEvent('b:submit', ({ token } = {}) => this.submitWhenReleased(Date.now(), token))
+    // An accepted review carries a token even on its initial collection.
+    this.handleEvent('b:submit', options => this.submitWhenReleased(Date.now(), options))
   },
 
   destroyed() {
@@ -47,20 +46,20 @@ export default app => ({
     )
   },
 
-  submitWhenReleased(startedAt, token) {
+  submitWhenReleased(startedAt, options) {
     if (this.isSubmitting() && Date.now() - startedAt < RELEASE_TIMEOUT_MS) {
-      this._releaseTimer = setTimeout(() => this.submitWhenReleased(startedAt, token), RELEASE_POLL_MS)
+      this._releaseTimer = setTimeout(() => this.submitWhenReleased(startedAt, options), RELEASE_POLL_MS)
       return
     }
 
     // Past the deadline we submit anyway: a dropped submit leaves the form
     // locked, so a best-effort attempt beats giving up silently.
     this._releaseTimer = null
-    this.submitForm(token)
+    this.submitForm(options)
   },
 
   // Not a form submit: see `../Form/saveForm.js`.
-  submitForm(token) {
-    saveForm(this, this.$form, { token })
+  submitForm(options) {
+    saveForm(this, this.$form, options)
   }
 })

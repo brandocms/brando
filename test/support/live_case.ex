@@ -403,6 +403,23 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Sends one request from the save button. Its client-side dispatch has no
+  server click event. A form with blocks asks for a second push with a token.
+  """
+  def push_save(view, id, options, edit \\ &Function.identity/1) do
+    params =
+      view
+      |> Phoenix.LiveViewTest.render()
+      |> form_params("##{id}_form")
+      |> edit.()
+      |> Plug.Conn.Query.encode()
+
+    view
+    |> Phoenix.LiveViewTest.with_target(cid_of(view, "##{id}-el"))
+    |> Phoenix.LiveViewTest.render_hook("save_form", Map.put(options, "form", params))
+  end
+
+  @doc """
   Serializes a form in `html` the way a browser would, returning nested params.
 
   This is what makes recovery testable: LiveView's default form recovery

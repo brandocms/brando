@@ -199,7 +199,8 @@ text for the same field. In that case the plain input waits for the
 session to confirm it can accept plain text. If you save while a field
 you edited is still connecting, Brando sends your latest edit before
 collecting the entry. If the field fails to connect, Brando cancels
-that save. Check your edits and save again.
+that save and asks you to try again. Saving again retries a failed
+download of the shared editor. Check the merged text before you save.
 
 Brando uses the browser’s selection and the other editor’s latest
 deletion to distinguish edits to repeated characters. Several separate

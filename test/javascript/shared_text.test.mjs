@@ -13,7 +13,7 @@ function textInput(value = '') {
 function editor(doc) {
   const input = textInput()
   const field = plainText(input)
-  field.bind(doc, 'title')
+  field.bind(doc, 'title', null, Y)
   const type = value => { input.value = value; field.input() }
   const receive = update => field.remote(() => Y.applyUpdate(doc, update, 'remote'))
   return { input, type, receive, field }
@@ -88,7 +88,7 @@ test('typing before bind targets only text present at focus', () => {
   const input = Object.assign(new EventTarget(), { value: 'abc' })
   const field = plainText(input)
   input.value = 'q'
-  field.bind(doc, 'title')
+  field.bind(doc, 'title', null, Y)
   assert.equal(input.value, 'Zq')
 })
 
@@ -102,7 +102,7 @@ test('a pending bind uses both deletion ranges and undo only restores the waitin
     field.input()
     const doc = new Y.Doc()
     doc.getText('title').insert(0, 'aaa')
-    field.bind(doc, 'title', [peer, 1])
+    field.bind(doc, 'title', [peer, 1], Y)
     assert.equal(input.value, at === peer ? 'aaa' : 'aa')
     input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true }))
     assert.equal(input.value, 'aaa')
@@ -118,7 +118,7 @@ test('an IME composition started before bind finishes before merging the peer ed
   field.input()
   const doc = new Y.Doc()
   doc.getText('title').insert(0, '🙂ab')
-  field.bind(doc, 'title')
+  field.bind(doc, 'title', null, Y)
   assert.equal(input.value, 'abご')
   input.value = 'ab語'
   input.dispatchEvent(new Event('compositionend'))

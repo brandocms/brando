@@ -81,24 +81,22 @@ export function flushPendingEdits(form, collect, key = collect) {
   const root = formRoot(form)
   const session = root?.brandoSession
   const epoch = root?.dataset?.textSession
-  // The rendered epoch survives a disconnect. Only the rejoined form can
-  // start a new collection, even if it rejoins the same text session.
-  if (epoch && !session) return
-  const flush = text => {
-    if (session && (!text || root.brandoSession !== session || root.dataset.textSession !== epoch)) return
-    if (form.isConnected === false || (session && !root.contains(form))) return
+  // Disconnect clears the session even if the rendered epoch stays put.
+  if (session === null || (epoch && !session)) return
+  const flush = () => {
+    if (session && (root.brandoSession !== session || root.dataset.textSession !== epoch || !root.contains(form))) return
+    if (form.isConnected === false || session?.defer(key, flush)) return
     flushChanges(root)
-    if (!text?.defer(key, () => flush(text))) collect()
+    if (!session?.defer(key, flush)) collect()
   }
-  if (session) session.then(flush)
-  else flush()
+  flush()
 }
 
 // A form that takes its fields as an event names it (`data-save-event`,
 // the entry form). Any other form the save button belongs to is submitted.
 // `token`: the `b:submit` this save answers. `stay`: save and continue
 // editing (⌘S), sent with the save rather than in a push of its own.
-export default function saveForm(hook, form, { token, stay } = {}) {
+export default function saveForm(hook, form, { token, stay, mode, collect } = {}) {
   const event = form.dataset.saveEvent
   if (!event) {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -113,14 +111,15 @@ export default function saveForm(hook, form, { token, stay } = {}) {
     const value = { form: formPayload(form) }
     if (token !== undefined) value.token = token
     if (stay) value.stay = true
+    if (mode) value.mode = mode
     const source = formRoot(form)?.querySelector('[data-save-source]')
     if (source) hook.js().push(source, event, { value })
     else hook.pushEventTo(form, event, value)
   }
 
-  if (token === undefined) return flushPendingEdits(form, push, saveForm)
-  // The server already collected the blocks. Never hold or coalesce its
-  // tokened write behind typing that belongs to the next save.
+  // Impact review also gives the first request a token. Only a write
+  // after collection must bypass typing that belongs to the next save.
+  if (token === undefined || collect) return flushPendingEdits(form, push, saveForm)
   flushChanges(formRoot(form))
   push()
 }

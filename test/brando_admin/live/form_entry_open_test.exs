@@ -54,6 +54,32 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       refute_push_event(view, "b:draft-dirty", _, 100)
     end
 
+    for stage <- [:initial, :continuation] do
+      @tag stage: stage
+      test "Save and create new refused on the #{stage} request leaves a native submit free to close",
+           %{conn: conn, current_user: user, stage: stage} do
+        image = Factory.insert(:image, creator: user, focal: %Brando.Images.Focal{x: 50, y: 50}, status: :processed)
+        page = Factory.insert(:page, creator: user, meta_image_id: image.id)
+        {view, _} = live_form(conn, "/admin/pages/update/#{page.id}")
+        options = %{"mode" => "new"}
+
+        options =
+          if stage == :continuation do
+            push_save(view, "page_form", options)
+            assert_push_event(view, "b:submit", %{token: token})
+            %{"token" => token}
+          else
+            options
+          end
+
+        view |> element("#page_meta_image-media button[phx-click*=open_image]") |> render_click()
+        push_save(view, "page_form", options)
+        assert_push_event(view, "b:alert", %{type: "error"})
+        view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("save_image", %{})
+        assert {:ok, "/admin/pages"} = Brando.Test.save_form(view, Page)
+      end
+    end
+
     test "an entry without blocks opens at once", c do
       {:ok, _view, html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
 
@@ -311,8 +337,8 @@ defmodule BrandoAdmin.FormEntryOpenTest do
 
       assert {:noreply, ^socket} = Form.handle_event("save_form", %{"stay" => true, "form" => ""}, socket)
 
-      for event <- ["push_submit", "push_submit_redirect", "push_submit_new", "push_submit_minor"],
-          do: assert({:noreply, ^socket} = Form.handle_event(event, %{}, socket))
+      for mode <- ["new", "minor"],
+          do: assert({:noreply, ^socket} = Form.handle_event("save_form", %{"mode" => mode, "form" => ""}, socket))
     end
 
     test "no recovery copy is captured", %{socket: socket} do
