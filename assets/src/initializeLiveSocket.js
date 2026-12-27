@@ -1,5 +1,5 @@
 import { LiveSocket } from 'phoenix_live_view'
-import { Socket } from 'phoenix'
+import AdminSocket from './adminSocket'
 import pending from './Presence/pending'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
@@ -162,7 +162,7 @@ export default (hooks) => {
   let csrfToken = document
     .querySelector("meta[name='csrf-token']")
     ?.getAttribute('content')
-  let liveSocket = new LiveSocket('/live', Socket, {
+  let liveSocket = new LiveSocket('/live', AdminSocket, {
     hooks: hooks,
     // A function, so every join (a reconnect, a live navigation) sends the
     // tab as it is now. brando_context: the site and environment of the page

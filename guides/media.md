@@ -493,6 +493,25 @@ generated `duplicate_*` mutation already does this for the entry's gallery
 assets and for galleries on block refs and vars. Verify that reordering a
 duplicate does not reorder its source.
 
+## Uploads over LiveView
+
+If you enable WebSocket compression on `/live`, deploy the rebuilt admin
+assets with the endpoint change. Repeated data, such as a log of identical
+readings, can exceed the server's expansion limit in a single LiveView
+chunk and disconnect the editor. When the browser negotiates
+`permessage-deflate`, the admin sends potentially repetitive chunks in
+smaller messages and waits for all their replies before advancing progress.
+Uncompressed connections, direct bucket transfers and video providers keep
+their usual upload paths.
+
+Public LiveViews that share `/live` use the same endpoint settings, but
+their own JavaScript client. Test their local uploads with repetitive files
+before enabling compression. With Bandit's `max_inflate_ratio: 200`, one
+option for a public form is `chunk_size: 2_000` in `allow_upload/3`. The
+standard LiveView client waits a round trip per chunk, so check upload
+times on a slow connection too. Keep the frame, fragmented message and
+expansion limits in place.
+
 ## Uploads from a site's own forms
 
 A form on the site itself — an application portal where visitors attach

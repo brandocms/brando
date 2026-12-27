@@ -11,6 +11,23 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   @queue_form "form#brando-upload-manager-queue-form"
   @upload_path "upload_manager_received"
 
+  defmodule FailingWriter do
+    @moduledoc false
+    @behaviour Phoenix.LiveView.UploadWriter
+
+    @impl true
+    def init(_opts), do: {:ok, nil}
+
+    @impl true
+    def write_chunk(_bytes, state), do: {:error, :enospc, state}
+
+    @impl true
+    def close(state, _reason), do: {:ok, state}
+
+    @impl true
+    def meta(_state), do: %{}
+  end
+
   setup %{current_user: user} do
     original = Brando.config(Brando.Images)
 
@@ -94,6 +111,50 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   end
 
   describe "progress events" do
+    test "a writer failure drops the retained entry and releases its slot once", %{conn: conn, page: page, dir: dir} do
+      manager = mount_manager(conn, page)
+      ref = intake(manager, "full.jpg", 1_000, "image/jpeg")
+
+      :sys.replace_state(manager.pid, fn state ->
+        put_in(state.socket.assigns.uploads.queue.writer, fn _, _, _ -> {FailingWriter, []} end)
+      end)
+
+      transfer(manager, ref, "full.jpg", File.read!(@fixture), "image/jpeg")
+
+      assert_push_event(manager, "b:uploads:released", %{ref: ^ref}, 1_000)
+      assert %{status: :error, progress: 0, error: message} = items(manager)[ref]
+      refute message =~ "enospc"
+      assert entries(manager) == []
+      assert stored(dir) == []
+      refute_push_event(manager, "b:uploads:released", %{ref: ^ref})
+    end
+
+    test "a channel that times out between chunks releases an unfinished upload", %{conn: conn, page: page, dir: dir} do
+      manager = mount_manager(conn, page)
+      ref = intake(manager, "slow.jpg", 1_000, "image/jpeg")
+      name = "#{ref}::slow.jpg"
+
+      upload =
+        file_input(manager, @queue_form, :queue, [%{name: name, content: File.read!(@fixture), type: "image/jpeg"}])
+
+      render_upload(upload, name, 50)
+      assert %{status: :uploading, progress: 50} = items(manager)[ref]
+      socket = :sys.get_state(manager.pid).socket
+      [entry] = socket.assigns.uploads.queue.entries
+      %{^name => channel} = Phoenix.LiveViewTest.UploadClient.channel_pids(upload)
+      send(channel, :chunk_timeout)
+
+      assert_push_event(manager, "b:uploads:released", %{ref: ^ref}, 1_000)
+      assert %{status: :error, progress: 50} = items(manager)[ref]
+      assert entries(manager) == []
+      assert stored(dir) == []
+
+      # The two timers have the same deadline. The client event can reach
+      # the manager after the channel dies but before it processes :DOWN.
+      timeout = %{"entry_ref" => entry.ref, "reason" => "timeout"}
+      assert {:noreply, ^socket} = BrandoAdmin.UploadManager.handle_event("cancel_item", timeout, socket)
+    end
+
     test "a progress event does not reopen a finished server upload", %{conn: conn, page: page, dir: dir} do
       manager = mount_manager(conn, page)
       body = File.read!(@fixture)

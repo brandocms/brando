@@ -74,21 +74,34 @@ if (!window.BrandoUploads) {
   }
 }
 
+function cancelled(ref) {
+  updateUpload(ref, { status: 'cancelled' })
+  settleUpload(ref, { status: 'cancelled' })
+}
+
 export default (app) => ({
   mounted() {
     this._directXhrs = {}
 
     // Transfer scheduler — at most maxConcurrentTransfers files move at once
     // (config :brando, Brando.Uploads, max_concurrent_transfers: N). Applies
-    // to both server uploads and direct PUTs. Server slots are released by
-    // the LV pushing b:uploads:released when it consumes an entry; direct
-    // slots release locally.
+    // to both server uploads and direct PUTs. The manager releases server
+    // slots on consumption, failure or cancellation. Reconnecting drops old
+    // server transfers. Direct PUTs release their slots locally.
     this._maxTransfers = Math.max(1, parseInt(this.el.dataset.maxConcurrentTransfers || '3', 10) || 3)
     this._transferQueue = []
-    this._activeTransfers = new Set()
+    this._activeTransfers = new Map()
     this._activeGroups = new Map()
 
+    // A timeout removes UploadEntry's update listener before the manager
+    // replies with an error or a concurrent cancellation. Keep other files.
+    const untrack = ref => {
+      const queue = this.el.querySelector('input[name="queue"]')?.phxPrivate
+      if (queue?.files) queue.files = queue.files.filter(file => !file.name.startsWith(`${ref}::`))
+    }
+
     this.handleEvent('b:uploads:state', ({ ref, ...state }) => {
+      if (state.status === 'error') untrack(ref)
       updateUpload(ref, state)
       settleUpload(ref, state)
     })
@@ -96,8 +109,8 @@ export default (app) => ({
     this.handleEvent('b:uploads:released', ({ ref }) => this.releaseSlot(ref))
 
     this.handleEvent('b:uploads:cancel', ({ ref }) => {
-      updateUpload(ref, { status: 'cancelled' })
-      settleUpload(ref, { status: 'cancelled' })
+      untrack(ref)
+      cancelled(ref)
       this._transferQueue = this._transferQueue.filter((task) => task.ref !== ref)
       const xhr = this._directXhrs[ref]
       if (xhr) {
@@ -110,11 +123,26 @@ export default (app) => ({
     window.BrandoUploads._attach(this)
   },
 
+  reconnected() {
+    // A remounted manager has no intake records or upload channels for the
+    // old server transfers. Drop waiting ones before freeing any slots.
+    // Direct PUTs have their own persisted intents and can still complete.
+    this._transferQueue = this._transferQueue.filter(task => {
+      if (task.kind === 'server') cancelled(task.ref)
+      return task.kind !== 'server'
+    })
+    for (const [ref, kind] of this._activeTransfers) {
+      if (kind !== 'server') continue
+      cancelled(ref)
+      this.releaseSlot(ref)
+    }
+  },
+
   destroyed() {
     Object.values(this._directXhrs).forEach((xhr) => xhr.abort())
     this._directXhrs = {}
     this._transferQueue = []
-    this._activeTransfers = new Set()
+    this._activeTransfers = new Map()
     this._activeGroups = new Map()
     window.BrandoUploads._detach(this)
   },
@@ -167,7 +195,7 @@ export default (app) => ({
       const index = this._transferQueue.findIndex(task => !task.group || !Array.from(this._activeGroups.values()).includes(task.group))
       if (index === -1) break
       const [task] = this._transferQueue.splice(index, 1)
-      this._activeTransfers.add(task.ref)
+      this._activeTransfers.set(task.ref, task.kind)
       if (task.group) this._activeGroups.set(task.ref, task.group)
 
       if (task.kind === 'server') {
@@ -183,6 +211,13 @@ export default (app) => ({
     if (this._activeTransfers.delete(ref)) {
       this.pumpTransfers()
     }
+  },
+
+  timeoutEntry(entryRef) {
+    const queue = this.el.querySelector('input[name="queue"]')
+    if (!queue?.dataset.phxActiveRefs?.split(',').includes(entryRef)) return false
+    this.pushEvent('cancel_item', { entry_ref: entryRef, reason: 'timeout' }, () => {})
+    return true
   },
 
   // Client-direct transport: PUT the bytes straight to the presigned URL with
