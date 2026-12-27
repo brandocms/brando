@@ -1388,43 +1388,40 @@ defmodule BrandoAdmin.Components.Form.Block do
     block = get_block_changeset(changeset, belongs_to)
     relation = if is_tuple(var_key), do: :table_rows, else: :vars
 
-    if block && is_list(Changeset.get_change(block, relation, Map.fetch!(block.data, relation))) do
-      updated = put_var_change(block, var_key, data_key, data_value)
+    with true <- block && is_list(Changeset.get_change(block, relation, Map.fetch!(block.data, relation))),
+         {updated, path} <- put_var_change(block, var_key, data_key, data_value) do
       changeset = update_block_changeset(changeset, updated, belongs_to)
-      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to))
+
+      # A pick or removal can deliberately restore the value from before
+      # replace_form. Only the media input at its current position is targeted.
+      prefix = if belongs_to == :root, do: ~w(entry_block block), else: ~w(child_block)
+      target = if data_key != :identifier, do: prefix ++ path
+      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to), target: target)
     else
-      socket
+      _ -> socket
     end
   end
 
   defp put_var_change(block, {row_key, var_key}, field, value) do
     rows = SubformHelpers.current_entries(block, :table_rows)
 
-    case Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)) do
-      nil ->
-        block
-
-      index ->
-        updated = List.update_at(rows, index, &put_var_change(&1, var_key, field, value))
-        Changeset.put_assoc(block, :table_rows, updated)
+    with index when is_integer(index) <- Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)),
+         {row, path} <- put_var_change(Enum.at(rows, index), var_key, field, value) do
+      updated = List.replace_at(rows, index, row)
+      {Changeset.put_assoc(block, :table_rows, updated), ["table_rows", to_string(index) | path]}
     end
   end
 
   defp put_var_change(owner, var_key, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
-    updated_var_changesets =
-      owner
-      |> SubformHelpers.current_entries(:vars)
-      |> Enum.map(fn var_cs ->
-        if Changeset.get_field(var_cs, :key) == var_key do
-          put_var_value(var_cs, data_key, data_value)
-        else
-          var_cs
-        end
-      end)
+    vars = SubformHelpers.current_entries(owner, :vars)
+    index = Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
 
-    Changeset.put_assoc(owner, :vars, updated_var_changesets)
+    if index do
+      updated = List.update_at(vars, index, &put_var_value(&1, data_key, data_value))
+      {Changeset.put_assoc(owner, :vars, updated), ["vars", to_string(index), to_string(data_key)]}
+    end
   end
 
   # Link vars store the identifier struct for display, but the FK is what persists.

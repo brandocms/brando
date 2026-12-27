@@ -2106,9 +2106,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     image = Brando.Images.get_image!(image_id)
 
     socket
-    |> assign(:image_id, image_id)
+    |> assign(:image_id, image.id)
     |> assign(:image, image)
-    |> on_change(%{image: image, image_id: image_id})
+    |> on_change(%{image: image, image_id: image.id})
     |> then(&{:noreply, &1})
   end
 
@@ -2116,9 +2116,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     file = Brando.Files.get_file!(file_id)
 
     socket
-    |> assign(:file_id, file_id)
+    |> assign(:file_id, file.id)
     |> assign(:file, file)
-    |> on_change(%{file: file, file_id: file_id})
+    |> on_change(%{file: file, file_id: file.id})
     |> then(&{:noreply, &1})
   end
 

@@ -149,6 +149,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
     view |> with_target(media) |> render_click("select_image", %{"id" => to_string(c.image.id)})
     settle(view)
+    assert shown_rows(view, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}]
     view |> element(block_form(c)) |> render_change(params)
     assert shown_rows(view, c) == [{"Bob", ""}, {"Alice", to_string(c.image.id)}]
 
@@ -177,6 +178,17 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
 
     {a, b, edit}
+  end
+
+  test "removing another editor's just-picked portrait saves the removal", c do
+    {a, b, _edit} = shared_editors(c)
+    cell = ~s(.media-field--line[id*="table_rows_0_vars_1"])
+    a |> with_target(cid_of(a, cell)) |> render_click("select_image", %{"id" => to_string(c.image.id)})
+    Brando.EditSessionEditors.await(fn -> shown_rows(b, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}] end)
+
+    b |> with_target(cid_of(b, cell)) |> render_click("reset_image", %{})
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
   end
 
   test "a reorder collected before a shared edit saves the newer text on the moved row", c do

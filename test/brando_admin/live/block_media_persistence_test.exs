@@ -161,6 +161,20 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       {:ok, vars_module: module}
     end
 
+    for kind <- ["image", "file"] do
+      test "a picked #{kind} stays visible before the browser publishes the hidden input", c do
+        view = open_empty(c)
+        uid = insert(view, c.vars_module)
+        kind = unquote(kind)
+        asset = if kind == "image", do: image!(c), else: file!(c)
+        field = var_field(kind)
+
+        view |> with_target(cid_of(view, field)) |> render_click("select_#{kind}", %{"id" => to_string(asset.id)})
+        settle(view)
+        assert asset_id(view, uid, field) == to_string(asset.id)
+      end
+    end
+
     test "an image picked just before the first save is collected and written", c do
       {view, uri} = open_create(c)
       uid = insert(view, c.vars_module)
@@ -287,6 +301,21 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       image_id = fn uid -> Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id end
       assert image_id.(first) == original.id
       assert image_id.(second) == replacement.id
+    end
+
+    test "removing another editor's new image from an unsaved block saves the removal", c do
+      a = open_empty(c)
+      uid = insert(a, c.vars_module)
+      other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      b = open(%{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+      image = image!(c)
+      field = var_field("image")
+      a |> with_target(cid_of(a, field)) |> render_click("select_image", %{"id" => to_string(image.id)})
+      EditSessionEditors.await(fn -> asset_id(b, uid, field) == to_string(image.id) end)
+
+      collected = reset_then_save(b, field)
+      assert is_nil(Enum.find(collected.vars, &(&1.key == "image")).image_id)
+      assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
     end
 
     test "a save queued with a reset collects the cleared image var", c do

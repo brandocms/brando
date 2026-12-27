@@ -159,7 +159,7 @@ test.describe('block table rows', () => {
     }
   }
 
-  test('the first save keeps a picked portrait and the name typed before its reply', async ({ page }) => {
+  async function saveBeforePortraitReply(page, newName) {
     const socket = await replies(page)
     const { id } = await seededMedia(page, 'image', 'default', ['image.jpg'])
     await twoRows(page)
@@ -173,17 +173,25 @@ test.describe('block table rows', () => {
     const selected = socket.sent(frame => frame.includes('"select_image"'))
     await pick.click()
     await selected
-    await nameOf(first).fill('Alicia')
+    if (newName) await nameOf(first).fill(newName)
     await page.keyboard.press('ControlOrMeta+s')
     socket.release()
     await expect(page).toHaveURL(/\/admin\/pages\/update\/\d+/)
     await page.reload()
     await syncLV(page)
     await expect(rows(page)).toHaveCount(2)
-    await expect(nameOf(first)).toHaveValue('Alicia')
+    await expect(nameOf(first)).toHaveValue(newName ?? 'Alice')
     await expect(imageField(first)).toHaveAttribute('data-asset-id', String(id))
     await expect(nameOf(rows(page).last())).toHaveValue('Bob')
     await expect(imageField(rows(page).last())).not.toHaveAttribute('data-asset-id', /./)
+  }
+
+  test('the first save keeps a picked portrait before its reply without another edit', async ({ page }) => {
+    await saveBeforePortraitReply(page)
+  })
+
+  test('the first save keeps a picked portrait and the name typed before its reply', async ({ page }) => {
+    await saveBeforePortraitReply(page, 'Alicia')
   })
 
   async function dragRow(page, from, to) {
