@@ -8,7 +8,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
-    "@types/node": "^22.13.4"
+    "@types/node": "^26.6.12"
   },
   "scripts": {
     "playwright-install": "playwright install",
