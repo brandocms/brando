@@ -1,5 +1,7 @@
 import Config
 
+config :brando, lockdown_password: "fixture-visitor"
+
 import_config "test.exs"
 
 e2e_port =

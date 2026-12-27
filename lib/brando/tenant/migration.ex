@@ -9,6 +9,7 @@ defmodule Brando.Tenant.Migration do
 
   alias Brando.Environments
   alias Brando.Environments.StructureCloner.Postgres, as: StructureCloner
+  alias Brando.Sites.Lockdown
   alias Brando.Sites.Site
   alias Brando.Tenant
   alias Brando.Tenant.PublicMediaMigrator
@@ -40,7 +41,11 @@ defmodule Brando.Tenant.Migration do
     migrator = Keyword.get(opts, :public_data_migrator, configured_migrator())
     media_migrator = Keyword.get(opts, :public_media_migrator, configured_media_migrator())
 
-    copy = fn _site, prefix ->
+    copy = fn site, prefix ->
+      # Before any content can arrive, even if a move loses its commit
+      # acknowledgement. Cleanup cascades only the new site's lock.
+      if Lockdown.id(nil), do: Brando.Repo.insert!(%Lockdown{site_id: site.id})
+
       with :ok <- migrator.migrate("public", prefix), do: {:ok, nil}
     end
 

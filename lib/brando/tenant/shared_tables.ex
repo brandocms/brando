@@ -46,6 +46,7 @@ defmodule Brando.Tenant.SharedTables do
     site_enabled_containers
     site_enabled_modules
     site_enabled_palettes
+    site_lockdowns
     sites
     sites_previews
     sites_usage_days

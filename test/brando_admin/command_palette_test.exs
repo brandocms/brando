@@ -184,12 +184,30 @@ defmodule BrandoAdmin.CommandPaletteTest do
     end
   end
 
+  defmodule Authorization do
+    use Brando.Authorization
+    types([{"Page", Brando.Pages.Page}])
+
+    rules :admin do
+      can :manage, :all
+    end
+  end
+
   describe "results" do
     setup do
       put_test_env(:authorization_mode, :legacy)
       put_test_env(:tenancy_mode, :none)
       user = Factory.insert(:random_user, role: :superuser)
       %{user: user, context: CommandPalette.context(user)}
+    end
+
+    test "legacy administrators can find the Utilities page without developer shortcuts", c do
+      put_test_env(:app_module, __MODULE__)
+      admin = Factory.insert(:random_user, role: :admin)
+      context = CommandPalette.context(admin)
+      assert Enum.any?(context.settings, &(&1.url == "/admin/config/utils"))
+      assert context.utilities == []
+      assert Enum.any?(c.context.utilities, &(&1.url == "/admin/config/utils#utils-sitemap"))
     end
 
     test "an empty query shows recent places and common actions", c do

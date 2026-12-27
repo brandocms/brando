@@ -5,6 +5,7 @@ defmodule Brando.TenantMigrationTest do
   use Brando.ConnCase
 
   alias Brando.Environments.Schema
+  alias Brando.Sites.Lockdown
   alias Brando.Tenant.Migration
   alias Brando.Tenant.Registry
 
@@ -91,6 +92,7 @@ defmodule Brando.TenantMigrationTest do
   end
 
   setup do
+    put_test_env(:router_module, Brando.Test.LockdownRouter)
     root = Path.join(System.tmp_dir!(), "brando-tenant-migration-#{System.unique_integer([:positive])}")
     put_test_env(:tenancy_mode, :multi)
     put_test_env(:tenant_migrator, Migrator)
@@ -108,6 +110,37 @@ defmodule Brando.TenantMigrationTest do
 
     creator = Brando.Factory.insert(:random_user, role: :superuser)
     %{creator: creator}
+  end
+
+  defp lock_standalone(creator) do
+    put_test_env(:tenancy_mode, :none)
+    put_test_env(:lockdown_password, "fixture-visitor")
+    put_test_env(:lockdown, true)
+    :ok = Lockdown.set_enabled(Brando.Authorization.Scope.standalone(creator), true)
+    put_test_env(:lockdown, false)
+    put_test_env(:tenancy_mode, :multi)
+    Lockdown.id(nil)
+  end
+
+  test "a failed copy preserves standalone protection and the retry locks only the converted site", %{creator: creator} do
+    original = lock_standalone(creator)
+    attrs = site_attrs("protected")
+
+    assert {:error, {:public_migration_failed, _, :ok}} =
+             Migration.migrate_public(attrs, creator, public_data_migrator: FailingPublicMigrator)
+
+    assert Lockdown.id(nil) == original
+
+    assert {:ok, site} = Migration.migrate_public(attrs, creator, public_data_migrator: PublicMigrator)
+    assert Lockdown.id(site.id)
+    refute Lockdown.id(site.id) == original
+    put_test_env(:tenancy_mode, :single)
+    put_test_env(:site_key, site.key)
+    visitor = :get |> Plug.Test.conn("/") |> Plug.Test.init_test_session(%{}) |> Brando.Test.LockdownRouter.call([])
+    assert redirected_to(visitor) == "/visitor"
+    put_test_env(:tenancy_mode, :multi)
+    {:ok, other} = Registry.create_site(site_attrs("other"))
+    refute Lockdown.id(other.id)
   end
 
   test "copies public content into Production before creating Staging", %{creator: creator} do
@@ -210,6 +243,7 @@ defmodule Brando.TenantMigrationTest do
     end
 
     test "the task says where the content is and how to finish, and its commands do", %{creator: creator} do
+      lock_standalone(creator)
       legacy_file = Path.join([Brando.config(:media_path), "images", "legacy.txt"])
       File.mkdir_p!(Path.dirname(legacy_file))
       File.write!(legacy_file, "legacy media")
@@ -220,6 +254,8 @@ defmodule Brando.TenantMigrationTest do
                  public_media_migrator: FailingMediaMigrator
                )
 
+      site = Registry.get_site_by_key("relocated-finish")
+      assert lock_id = Lockdown.id(site.id)
       message = Mix.Tasks.Brando.MigrateToTenant.failure_message("relocated-finish", reason)
       assert message =~ "Copying the media failed: :media_copy_failed"
       assert message =~ "now lives in the schema tenant_relocated-finish_production"
@@ -229,6 +265,7 @@ defmodule Brando.TenantMigrationTest do
       Code.eval_string(command)
 
       site = Registry.get_site_by_key("relocated-finish")
+      assert Lockdown.id(site.id) == lock_id
       assert Enum.map(site.environments, & &1.key) |> Enum.sort() == ["production", "staging"]
       assert File.read!(Path.join([Brando.config(:media_path), site.key, "images", "legacy.txt"])) == "legacy media"
     end

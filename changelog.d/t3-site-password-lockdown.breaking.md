@@ -1,0 +1,2 @@
+- Visitor controllers that store `true` send visitors back to the password form on named sites, including those using only `lockdown: true`, and on standalone sites locked in Utilities.
+  Before deploying, add `plug Brando.Plug.Tenant` to the controller and replace session renewal and `put_session(:lockdown_authorized, true)` after a successful password check with `Brando.Plug.Lockdown.authorize_session/1`.

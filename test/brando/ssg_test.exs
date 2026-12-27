@@ -40,8 +40,20 @@ defmodule Brando.SSGTest do
     %{static_path: static_path, media_path: media_path, output_path: output_path}
   end
 
+  # Signing twice within a clock tick can produce the same token. Count
+  # calls in a private trace session instead of sleeping between requests.
+  defp count_signatures do
+    Code.ensure_loaded!(Context)
+    session = :trace.session_create(__MODULE__, self(), [])
+    on_exit(fn -> :trace.session_destroy(session) end)
+    signer = {Context, :sign, 3}
+    assert :trace.function(session, signer, true, [:call_count]) == 1
+    fn -> :trace.info(session, signer, :call_count) end
+  end
+
   test "builds declared URLs, release assets, and media through the callable API", context do
     test_pid = self()
+    signatures = count_signatures()
 
     fetcher = fn url, opts ->
       send(test_pid, {:fetched, URI.parse(url).path, opts[:headers]})
@@ -61,6 +73,7 @@ defmodule Brando.SSGTest do
 
     assert result.url_count == 4
     assert result.processed_urls == 4
+    assert signatures.() == {:call_count, result.processed_urls}
     assert result.failed_urls == []
     assert result.file_count == 6
     assert result.total_size > 0
@@ -73,8 +86,78 @@ defmodule Brando.SSGTest do
     assert File.read!(Path.join([context.output_path, "media", "images", "logo.txt"])) == "logo"
 
     # Signed with tenancy_mode: :none too, so the application knows a build's request
-    assert_receive {:fetched, "/", [{"x-brando-ssg-token", token}]}
-    assert_receive {:fetched, "/about", [{"x-brando-ssg-token", ^token}]}
+    for path <- ["/", "/about"] do
+      assert_receive {:fetched, ^path, headers}
+      assert Context.signed?(%Plug.Conn{req_headers: headers})
+    end
+  end
+
+  test "a signed standalone build writes content while the public site is locked", context do
+    put_test_env(:lockdown, true)
+
+    fetcher = fn url, opts ->
+      conn =
+        :get
+        |> Plug.Test.conn(url)
+        |> Map.put(:req_headers, opts[:headers])
+        |> Brando.Plug.Lockdown.call([])
+
+      refute conn.halted
+      {:ok, %{status: 200, body: "<main>Published content</main>"}}
+    end
+
+    assert {:ok, _} =
+             SSG.build(
+               output_path: context.output_path,
+               site_files: false,
+               static_path: context.static_path,
+               media_path: context.media_path,
+               ssg_module: Fixture,
+               base_url: @base_url,
+               fetcher: fetcher
+             )
+
+    assert File.read!(Path.join(context.output_path, "index.html")) == "<main>Published content</main>"
+  end
+
+  test "an expired build context never writes the visitor form as a content page", context do
+    put_test_env(:lockdown, true)
+    payload = %{site_id: nil, environment_id: nil, asset_set_id: nil}
+
+    expired =
+      Phoenix.Token.sign(Brando.endpoint(), "brando-ssg-context", payload, signed_at: System.system_time(:second) - 3601)
+
+    fetcher = fn url, opts ->
+      case URI.parse(url).path do
+        "/coming-soon" ->
+          {:ok, %{status: 200, body: "Visitor form"}}
+
+        "/about" ->
+          conn = :get |> Plug.Test.conn(url) |> put_req_header(Context.header(), expired) |> Brando.Plug.Lockdown.call([])
+          assert conn.halted
+          {:ok, %{status: conn.status, headers: conn.resp_headers, body: conn.resp_body}}
+
+        _ ->
+          conn = :get |> Plug.Test.conn(url) |> Map.put(:req_headers, opts[:headers]) |> Brando.Plug.Lockdown.call([])
+          refute conn.halted
+          {:ok, %{status: 200, body: "Published"}}
+      end
+    end
+
+    result =
+      SSG.build(
+        output_path: context.output_path,
+        site_files: false,
+        static_path: context.static_path,
+        media_path: context.media_path,
+        ssg_module: Fixture,
+        base_url: @base_url,
+        fetcher: fetcher
+      )
+
+    refute File.exists?(Path.join([context.output_path, "about", "index.html"]))
+    assert {:error, :url_failures, %{failed_urls: [_]}} = result
+    assert File.read!(Path.join(context.output_path, "index.html")) == "Published"
   end
 
   test "a build keeps public media and leaves out private originals, including on rebuild", context do
@@ -383,6 +466,8 @@ defmodule Brando.SSGTest do
     end
 
     test "inside the site stores the answer at the listed path and sends the token only there", context do
+      signatures = count_signatures()
+
       base_url =
         start_site(fn
           "/about", _site -> redirect("/om-oss", 301)
@@ -391,17 +476,15 @@ defmodule Brando.SSGTest do
         end)
 
       assert {:ok, %{failed_urls: []}} = context.build.(base_url)
+      assert signatures.() == {:call_count, 3}
       assert File.read!(context.page) =~ "Om oss"
 
       header = Context.header()
 
-      tokens =
-        for path <- ["/about", "/om-oss", "/nb/om-oss"] do
-          assert_received {:webhook_request, %{path: ^path, headers: %{^header => token}}}
-          token
-        end
-
-      assert [_one_token] = Enum.uniq(tokens)
+      for path <- ["/about", "/om-oss", "/nb/om-oss"] do
+        assert_received {:webhook_request, %{path: ^path, headers: %{^header => token}}}
+        assert Context.signed?(%Plug.Conn{req_headers: [{header, token}]})
+      end
     end
 
     test "inside the site, then to another host, fails the URL without leaving the site", context do

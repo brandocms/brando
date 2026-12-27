@@ -325,6 +325,12 @@ defmodule Mix.Tasks.Brando.MigrateToTenant do
         {:error, reason} -> Mix.raise("Could not read the users of #{source}: #{inspect(reason)}")
       end
 
+    Mix.shell().info("""
+    Password protection is not imported. Before routing visitors to this site,
+    check whether it should be private. If so, configure a visitor password here,
+    enable protection in Configuration → Utilities and verify it as a visitor.
+    """)
+
     print_mapping(source, mapping)
     confirm_media_copy!(opts, opts[:source_media])
 

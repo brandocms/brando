@@ -59,6 +59,10 @@ defmodule Brando.Plug.Tenant do
   def call(%Plug.Conn{private: %{brando_ssg_before_router: _site}} = conn, _opts),
     do: LocalDelivery.answer_unanswered(conn)
 
+  # The generated CMS pipeline starts with Lockdown, which needs the same
+  # resolution as SiteContext. Resolve only once, including signed builds.
+  def call(%Plug.Conn{private: %{brando_tenant_resolved: true}} = conn, _opts), do: conn
+
   def call(conn, _opts) do
     # One process serves each request of a kept-alive connection
     SiteAssets.drop_build_set()
@@ -153,6 +157,7 @@ defmodule Brando.Plug.Tenant do
     Tenant.put_prefix(prefix)
 
     conn
+    |> put_private(:brando_tenant_resolved, true)
     |> assign(:current_site, site)
     |> assign(:current_environment, environment)
     |> assign(:tenant_prefix, prefix)

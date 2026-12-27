@@ -69,7 +69,7 @@ defmodule BrandoAdmin.CommandPalette do
       content_types: content_types(user, links),
       assets: asset_types(paths),
       assistant?: assistant?(user),
-      utilities: utilities(paths),
+      utilities: utilities(paths, user),
       entry_scope: entry_scope(user)
     }
   end
@@ -491,8 +491,10 @@ defmodule BrandoAdmin.CommandPalette do
 
   # The maintenance tools open Utilities at their row; loose blocks has a
   # screen of its own.
-  defp utilities(paths) do
-    if "/admin/config/utils" in paths do
+  defp utilities(paths, user) do
+    # Legacy site admins can reach password protection without adding
+    # developer tools to their commands.
+    if "/admin/config/utils" in paths and (Brando.Authorization.enabled?() or match?(%{role: :superuser}, user)) do
       Enum.map(
         [
           {"utils-identifiers", gettext("Sync identifiers"), "fingerprint", "/admin/config/utils#utils-identifiers"},

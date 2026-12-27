@@ -129,8 +129,9 @@ defmodule E2eProjectWeb.Router do
   mcp_routes()
 
   scope "/coming-soon", E2eProjectWeb do
+    pipe_through :browser_api
     get "/", LockdownController, :index
-    post "/", LockdownController, :post_password
+    post "/", LockdownController, :unlock
   end
 
   scope "/api", E2eProjectWeb do
@@ -159,8 +160,12 @@ defmodule E2eProjectWeb.Router do
       json_codec: Jason
   end
 
+  pipeline :lockdown do
+    plug Brando.Plug.Lockdown
+  end
+
   scope "/" do
-    pipe_through :browser
+    pipe_through [:browser, :lockdown]
     get "/new/redirect", E2eProjectWeb.PageController, :redirect_success
     get "/project/:slug", E2eProjectWeb.ProjectController, :detail
     page_routes()

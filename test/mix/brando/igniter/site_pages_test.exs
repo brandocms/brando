@@ -213,6 +213,8 @@ defmodule Mix.Brando.Igniter.SitePagesTest do
     refute Igniter.exists?(result, "lib/studio_web/cms/lockdown_controller.ex")
     refute IgniterCase.source(result, "lib/studio_web/router.ex") =~ "Brando.Plug.Lockdown"
     assert Enum.any?(result.notices, &(&1 =~ "StudioWeb.LockdownController already serve /coming-soon"))
+    assert Enum.any?(result.notices, &(&1 =~ "plug Brando.Plug.Lockdown" and &1 =~ "authorize_session"))
+    refute Enum.any?(result.notices, &(&1 =~ "and use Configuration → Utilities"))
   end
 
   @live_preview "lib/studio_web/live_preview.ex"

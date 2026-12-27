@@ -14,7 +14,33 @@ defmodule Mix.Brando.Igniter.SiteRenderTest do
 
   setup_all do
     planned =
-      [app: :render_site, module: "RenderSite"]
+      [
+        app: :render_site,
+        module: "RenderSite",
+        files: %{
+          "#{@web}.ex" => """
+          defmodule RenderSiteWeb.HealthController do
+            use Phoenix.Controller, formats: [:html]
+            def show(conn, _params), do: send_resp(conn, 200, "OK")
+          end
+
+          defmodule RenderSiteAdmin.DashboardLive do
+            use Phoenix.LiveView
+            def render(assigns), do: ~H"Dashboard"
+          end
+
+          defmodule RenderSiteWeb do
+            def router do
+              quote do
+                use Phoenix.Router, helpers: false
+                import Phoenix.LiveView.Router
+              end
+            end
+            defmacro __using__(which), do: apply(__MODULE__, which, [])
+          end
+          """
+        }
+      ]
       |> IgniterCase.phoenix_project()
       |> Igniter.include_or_create_file("#{@web}/controllers/error_html.ex", """
       defmodule RenderSiteWeb.ErrorHTML do
@@ -38,6 +64,8 @@ defmodule Mix.Brando.Igniter.SiteRenderTest do
 
     files =
       for path <- [
+            "#{@web}.ex",
+            "#{@web}/router.ex",
             "#{@web}/cms/page_controller.ex",
             "#{@web}/cms/site_context.ex",
             "#{@web}/cms/layouts.ex",
@@ -236,6 +264,20 @@ defmodule Mix.Brando.Igniter.SiteRenderTest do
     end
   end
 
+  defp unlock_site do
+    :post
+    |> Plug.Test.conn("http://www.acme.test/coming-soon", %{"password" => "fixture-visitor"})
+    |> Plug.Test.init_test_session(%{})
+    |> Brando.router().call([])
+  end
+
+  defp visit_site(unlocked) do
+    :get
+    |> Plug.Test.conn("http://www.acme.test/")
+    |> Plug.Test.init_test_session(get_session(unlocked))
+    |> Brando.Plug.Lockdown.call([])
+  end
+
   test "the lockdown page resolves the site's tenant", %{conn: conn} do
     put_test_env(:tenancy_mode, :multi)
     Tenant.Cache.clear()
@@ -267,6 +309,22 @@ defmodule Mix.Brando.Igniter.SiteRenderTest do
           },
           actor: :system
         )
+
+      put_test_env(:router_module, Module.concat(RenderSiteWeb, Router))
+      put_test_env(:lockdown_password, "fixture-visitor")
+      put_test_env(:lockdown, true)
+      assert Brando.router().__brando_lockdown__?()
+
+      configured = unlock_site()
+      assert get_session(configured, :lockdown_authorized) == "site:#{site.id}"
+      refute visit_site(configured).halted
+
+      lock = Repo.insert!(%Brando.Sites.Lockdown{site_id: site.id})
+      assert redirected_to(visit_site(configured)) == "/coming-soon"
+      unlocked = unlock_site()
+      assert get_session(unlocked, :lockdown_authorized) == lock.id
+      put_test_env(:lockdown, false)
+      refute visit_site(unlocked).halted
 
       # The site's schema is not migrated here: the page's palettes CSS
       # querying it shows the page renders in the site's context.
