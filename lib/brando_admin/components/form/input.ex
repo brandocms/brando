@@ -693,19 +693,20 @@ defmodule BrandoAdmin.Components.Form.Input do
   attr :target, :any, default: nil
 
   def slug(assigns) do
+    {prefix, url} = Keyword.get_lazy(assigns.opts, :slug_preview, fn -> slug_preview(assigns.field, assigns.opts) end)
+
     assigns =
       assigns
       |> prepare_input_component()
       |> assign(:slug_for, assigns.opts[:source])
-      |> assign_new(:url, fn -> nil end)
+      |> assign(:url, url || assigns[:url])
       |> assign_new(:data_slug_for, fn ->
         prepare_slug_for(assigns.field, assigns.opts[:source])
       end)
       |> assign_new(:data_slug_type, fn ->
         (Keyword.get(assigns.opts, :camel_case) && "camel") || "standard"
       end)
-      |> assign(:data_slug_prefix, slug_prefix(assigns.opts[:prefix], assigns.field))
-      |> maybe_assign_url(assigns.opts[:show_url])
+      |> assign(:data_slug_prefix, prefix)
 
     ~H"""
     <Primitives.field_base
@@ -1053,15 +1054,17 @@ defmodule BrandoAdmin.Components.Form.Input do
   defp maybe_html_escape(false), do: "false"
   defp maybe_html_escape(value), do: value
 
-  defp maybe_assign_url(assigns, true) do
-    entry = Ecto.Changeset.apply_changes(assigns.field.form.source)
-    schema = entry.__struct__
-    url = schema.__absolute_url__(entry)
-    assign(assigns, :url, url)
-  end
+  @doc "The generated prefix and URL the slug shows for this form, including changes to other fields."
+  def slug_preview(field, opts) do
+    prefix = slug_prefix(opts[:prefix], field)
 
-  defp maybe_assign_url(assigns, _) do
-    assigns
+    url =
+      if opts[:show_url] == true do
+        entry = Ecto.Changeset.apply_changes(field.form.source)
+        entry.__struct__.__absolute_url__(entry)
+      end
+
+    {prefix, url}
   end
 
   # `prefix:` goes in front of a generated slug, e.g. a parent page's URI.

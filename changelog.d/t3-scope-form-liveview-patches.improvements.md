@@ -1,0 +1,1 @@
+- Typing in an entry field or block stays responsive on pages with many blocks.

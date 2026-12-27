@@ -4,12 +4,11 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
   use BrandoAdmin.Translator
   # use Phoenix.HTML
 
-  alias Brando.Blueprint.Forms.Input, as: BlueprintInput
+  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.Subform
   alias BrandoAdmin.Components.Form.Transformer
-  alias BrandoAdmin.Components.Form.Visibility
 
   # prop input, :map
   # prop form, :form
@@ -25,7 +24,8 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
       |> assign(:label, subform_text(assigns, :label))
       |> assign(:instructions, subform_text(assigns, :instructions))
       |> assign(:placeholder, nil)
-      |> assign(:hidden, hidden?(assigns.input, assigns.form))
+      |> assign_new(:state, fn -> FieldState.for_input(assigns.form, assigns.input) end)
+      |> assign(:field, assigns.form[assigns.input.name])
       # Already resolved at Blueprint compile time by `Forms.Dsl.transform_form/1`.
       |> assign(:custom_component, Map.get(assigns.input, :component))
       |> assign_new(:form_cid, fn -> nil end)
@@ -35,13 +35,13 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
       |> assign_new(:source_locked, fn -> false end)
 
     ~H"""
-    <%= unless @hidden do %>
+    <%= unless @state.hidden? do %>
       <%= if @input.__struct__ == Brando.Blueprint.Forms.Subform do %>
         <%= if @custom_component do %>
           <.live_component
             module={@custom_component}
             id={"#{@form.id}-#{@input.name}-custom-component"}
-            field={@form[@input.name]}
+            field={@field}
             label={@label}
             instructions={@instructions}
             placeholder={@placeholder}
@@ -58,7 +58,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
             <.live_component
               module={Transformer}
               id={"#{@form.id}-transformer-#{@input.name}"}
-              field={@form[@input.name]}
+              field={@field}
               subform={@input}
               label={@label}
               instructions={@instructions}
@@ -71,7 +71,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
             <.live_component
               module={Subform}
               id={"#{@form.id}-subform-#{@input.name}"}
-              field={@form[@input.name]}
+              field={@field}
               subform={@input}
               label={@label}
               relations={@relations}
@@ -86,7 +86,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
         <% end %>
       <% else %>
         <Primitives.input
-          field={@form[@input.name]}
+          field={@field}
           label={@label}
           instructions={if @read_only_message && @input.type != :rich_text, do: read_only_notice(@read_only_message)}
           placeholder={@placeholder}
@@ -120,9 +120,6 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
     <span role="status">{@message}</span>
     """
   end
-
-  defp hidden?(%BlueprintInput{opts: opts}, form), do: Visibility.hidden?(opts, form)
-  defp hidden?(_, _), do: false
 
   # A subform's label and instructions from the form DSL, translated in the
   # schema's domain. Plain inputs resolve theirs in `Primitives.input/1`.

@@ -1,6 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 import { drag } from '../../test-support/richTextRows'
+import { recordFormPatches } from '../../test-support/formPatches'
 
 const flag = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -225,8 +226,10 @@ test.describe('Shared text', () => {
     const url = new URL(page.url()).pathname
     await Promise.all([page.goto(url), other.goto(url)])
     await Promise.all([ready(names(page).first()), ready(names(other).first())])
+    const finish = await recordFormPatches(other, names(other).first())
     await names(page).first().fill('Bente')
     await expect(names(other).first()).toHaveValue('Bente')
+    expect(await finish()).toMatchObject({ patches: 1, unrelated: [] })
     await names(other).first().press('End')
     await other.keyboard.insertText(' Hansen')
     await ready(names(page).last())

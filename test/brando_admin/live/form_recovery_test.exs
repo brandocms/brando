@@ -262,7 +262,8 @@ defmodule BrandoAdmin.FormRecoveryTest do
       kill_live(view)
 
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-      recovered = view |> element("#page_form_form") |> render_change(captured)
+      view |> element("#page_form_form") |> render_change(captured)
+      recovered = render(view)
 
       assert form_params(recovered, "#page_form_form")["page"]["title"] == "Edited title"
     end
@@ -286,7 +287,8 @@ defmodule BrandoAdmin.FormRecoveryTest do
       kill_live(view)
 
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-      recovered = render_change(view |> element("#page_form_form"), captured)
+      render_change(view |> element("#page_form_form"), captured)
+      recovered = render(view)
 
       assert form_params(recovered, "#page_form_form")["page"]["title"] == "Edited title"
     end
@@ -339,7 +341,8 @@ defmodule BrandoAdmin.FormRecoveryTest do
       {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
       assert form_params(html, "#page_form_form")["page"]["meta_image_id"] == ""
 
-      recovered = render_change(view |> element("#page_form_form"), captured)
+      render_change(view |> element("#page_form_form"), captured)
+      recovered = render(view)
 
       assert form_params(recovered, "#page_form_form")["page"]["meta_image_id"] == to_string(image.id)
       assert has_element?(view, "#page_meta_image-media img")

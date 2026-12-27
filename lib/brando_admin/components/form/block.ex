@@ -3212,7 +3212,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     assign(socket, :liquid_splits, updated_liquid_splits)
   end
 
-  defp to_change_form(child_block_or_cs, params, user, action \\ nil) do
+  @doc "Builds a child block form for a direct update or a replacement of its whole tree."
+  def to_change_form(child_block_or_cs, params, user, action \\ nil) do
     changeset =
       child_block_or_cs
       |> Brando.Content.Block.block_changeset(params, user)

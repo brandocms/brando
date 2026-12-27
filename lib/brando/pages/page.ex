@@ -298,6 +298,7 @@ defmodule Brando.Pages.Page do
 
           input :template, :select,
             options: &__MODULE__.get_templates/2,
+            options_depends_on: [],
             monospace: true,
             label: t("Template")
 

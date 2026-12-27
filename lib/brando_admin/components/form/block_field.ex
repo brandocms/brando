@@ -40,8 +40,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   longer exchange snapshots, and a joiner gets the session's current state,
   unsaved work included, instead of asking the others for it.
 
-  Another editor's op refreshes the affected root through the
-  `replace_form` cascade, coalesced per root. A keystroke is one field
+  Another editor's field edit refreshes the affected block. Structural
+  changes refresh the root through the `replace_form` cascade. Both are
+  coalesced per root. A keystroke is one field
   (`{:set_field, ...}`), so two editors can work in one block: a root this
   editor is in is refreshed too, without re-booting the focused widget, and
   once more when they leave the field (`@local_focus`). New and moved blocks
@@ -109,6 +110,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Tracing
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.BlockField.AssistantHint
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
@@ -908,7 +910,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:module_picker_id, "block-field-#{assigns.block_field}-module-picker")
     |> assign_clipboard_meta(read_clipboard(user_id))
     |> clear_undo()
-    |> assign(:blocks_changed?, false)
+    |> blocks_changed(false)
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
@@ -1107,7 +1109,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       {:remote, replica, displayed} ->
         socket
         |> assign(:edit_session, replica)
-        |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops))
+        |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
         |> forget_undo(message.op, :remote)
 
       :stale ->
@@ -1667,13 +1669,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> update(:seed_forms, &(&1 |> Map.drop(removed) |> Map.merge(seeds)))
         |> assign_ops(new)
-        |> assign(:blocks_changed?, not Ops.pristine?(new, base))
+        |> blocks_changed(not Ops.pristine?(new, base))
 
       if Keyword.get(opts, :mounted?, true) do
         socket
         |> assign(:remote_preview_dirty?, true)
         |> update(:remote_shown, &(&1 || old))
-        |> queue_refresh(changed)
+        |> queue_refresh(refresh_targets(changed, opts[:op], new))
       else
         Enum.reduce(changed, socket, &put_seed_form(&2, &1, materialized_form(&2, new, &1)))
       end
@@ -1699,11 +1701,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp hint_uids({:reorder, _uids}), do: []
   defp hint_uids(_op), do: :all
 
-  # Roots changed by other editors are refreshed together, a moment after
-  # the first change, and a root this editor works in waits until they leave
-  # it: its form is theirs while they type.
-  defp queue_refresh(socket, roots) do
-    socket = update(socket, :remote_refresh, &MapSet.union(&1, MapSet.new(roots)))
+  # A shared keystroke comes back through the session as a field op. A
+  # leaf owns its form: replacing its root would also replace every sibling.
+  # A move, rebase or other structural change still needs the whole root.
+  defp refresh_targets([root], op, ops) when elem(op, 0) in [:set_field, :set_fields] do
+    uid = elem(op, 1)
+    if Map.get(ops.child_order, uid, []) == [], do: [uid], else: [root]
+  end
+
+  defp refresh_targets(roots, _op, _ops), do: roots
+
+  defp queue_refresh(socket, targets) do
+    socket = update(socket, :remote_refresh, &MapSet.union(&1, MapSet.new(targets)))
 
     if socket.assigns.remote_refresh_scheduled? do
       socket
@@ -1726,16 +1735,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # editor's while they type). It is noted, to be shown once more when the
   # editor leaves the field.
   defp flush_remote_refresh(socket) do
-    roots = socket.assigns.remote_refresh
+    ops = socket.assigns.block_ops
+
+    targets =
+      socket.assigns.remote_refresh
+      |> Enum.filter(&Ops.known?(ops, &1))
+      |> Enum.group_by(&Ops.root_of(ops, &1))
+
     focus = socket.assigns.local_focus
-    {in_use, others} = Enum.split_with(roots, &(&1 == focus))
+    {in_use, others} = Enum.split_with(Map.keys(targets), &(&1 == focus))
 
     socket
     |> assign(:remote_refresh, MapSet.new())
     |> update(:deferred_roots, &MapSet.union(&1, MapSet.new(in_use)))
     |> release_moved_away()
-    |> refresh_roots(others)
-    |> refresh_roots(in_use, :skip_focused)
+    |> refresh_roots(others, true, targets)
+    |> refresh_roots(in_use, :skip_focused, targets)
     |> refresh_preview_after_remote()
   end
 
@@ -1764,14 +1779,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # `:force` renders the root even when the store holds what was rendered
   # last: the input the editor just left kept their own value while they
   # typed, and only a render puts the session's value into it.
-  defp refresh_roots(socket, roots, remount \\ true) do
+  defp refresh_roots(socket, roots, remount \\ true, targets \\ %{}) do
     now = System.monotonic_time(:millisecond)
 
     roots
     |> Enum.filter(&(&1 in socket.assigns.block_ops.order))
     |> Enum.reduce(socket, fn root, socket ->
       socket
-      |> replace_root_from_store(root, remount)
+      |> replace_root_from_store(root, remount, Map.get(targets, root, [root]))
       |> update(:refreshed_at, &Map.put(&1, root, now))
     end)
   end
@@ -2079,8 +2094,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> refresh_roots(restored.order -- (restored.order -- socket.assigns.root_order))
     |> submit_to_session(op)
     |> clear_undo()
-    |> assign(:blocks_changed?, true)
+    |> blocks_changed(true)
     |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
+  end
+
+  # This is the only visible change in the block field on the first
+  # keystroke. Keep it off the component that wraps every block.
+  defp blocks_changed(socket, changed?) do
+    if socket.assigns[:assistant?] && socket.assigns.entry.id && socket.assigns[:blocks_changed?] != changed? do
+      send_update(AssistantHint, id: socket.assigns.id, changed?: changed?)
+    end
+
+    assign(socket, :blocks_changed?, changed?)
   end
 
   # Build with AI opens the content assistant for this entry and field. It is
@@ -2558,7 +2583,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # re-render every root's shell (AGENTS.md: derived assigns) — so it is left
   # alone, except in frontend edit mode, where a root mounts again whenever
   # the selection moves to it.
-  defp replace_root_from_store(socket, root_uid, remount \\ true) do
+  defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
     form = materialized_form(socket, socket.assigns.block_ops, root_uid)
 
     {form, remount} =
@@ -2566,7 +2591,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         do: {%{form | options: Keyword.put(form.options, :rendered_at, System.unique_integer())}, true},
         else: {form, remount}
 
-    send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: form, remount_js: remount)
+    # A whole-root refresh in the same batch subsumes the child updates.
+    # Materialize once, through the same row-identity pass as a root refresh.
+    if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus) do
+      send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: form, remount_js: remount)
+    else
+      root = Changeset.get_assoc(form.source, :block, :struct)
+
+      for uid <- targets do
+        child = find_block_by_uid([root], uid)
+        child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
+
+        send_update(Block,
+          id: component_id(socket.assigns.block_ops, uid),
+          event: "replace_form",
+          form: child_form,
+          remount_js: remount
+        )
+      end
+    end
+
     if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
   end
 
@@ -2607,7 +2651,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         socket
         |> assign_ops(ops_state)
-        |> assign(:blocks_changed?, true)
+        |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
         |> recheck_after_race(op)
@@ -2823,7 +2867,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:seed_forms, Map.merge(forms, seeds_for_new_roots(socket, state, Map.keys(forms))))
     |> assign_ops(state)
     |> clear_undo()
-    |> assign(:blocks_changed?, not Ops.pristine?(state, base))
+    |> blocks_changed(not Ops.pristine?(state, base))
   end
 
   defp reseed_from_rows(socket, entry_blocks_forms, base, scope) do
@@ -2842,7 +2886,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # bin snapshots don't survive a save — the save deleted the underlying
     # rows, so their captured db ids are stale.
     |> clear_undo()
-    |> assign(:blocks_changed?, false)
+    |> blocks_changed(false)
   end
 
   # Whether the mounted root behind `form` (freshly loaded after a save)
@@ -3758,6 +3802,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   def render(assigns) do
+    # A hint mounted on insert or removal starts with the current state.
+    # Later changes reach it directly in blocks_changed/2.
+    assigns = Map.put(assigns, :hint_seed, assigns.blocks_changed?)
+
     ~H"""
     <div
       id={"#{@id}-wrapper"}
@@ -3783,9 +3831,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           <%!-- With blocks, Build with AI sits by the label; an empty field
               offers it in its card instead, so it is never shown twice. --%>
           <div :if={@assistant? && @root_order != []} class="block-field-assistant">
-            <span :if={@entry.id && @blocks_changed?} class="block-field-assistant-hint">
-              {gettext("The assistant reads the saved entry, without your unsaved changes")}
-            </span>
+            <.live_component
+              :if={@entry.id}
+              module={AssistantHint}
+              id={@id}
+              class="block-field-assistant-hint"
+              seed={@hint_seed}
+            />
             <span :if={!@entry.id} class="block-field-assistant-hint">
               {gettext("Save the entry to build it with AI")}
             </span>
@@ -4026,9 +4078,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
               <span :if={@assistant? && !@entry.id} class="blocks-welcome-hint">
                 {gettext("Save the entry to build it with AI")}
               </span>
-              <span :if={@assistant? && @entry.id && @blocks_changed?} class="blocks-welcome-hint">
-                {gettext("The assistant reads the saved entry, without your unsaved changes")}
-              </span>
+              <.live_component
+                :if={@assistant? && @entry.id}
+                module={AssistantHint}
+                id={@id}
+                class="blocks-welcome-hint"
+                seed={@hint_seed}
+              />
             </div>
 
             <p :if={@templates == [] && @manages_templates?} class="blocks-welcome-note">

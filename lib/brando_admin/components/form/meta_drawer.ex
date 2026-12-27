@@ -20,24 +20,28 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
   # The meta title and description take the options and AI actions of the
   # Blueprint's input for them (a hidden input, usually), and the site
   # prompt's Generate (`Brando.AI.FieldAction.for_field/3`).
-  def render(assigns) do
-    schema = schema_from_assigns(assigns)
-    blueprint = assigns[:blueprint]
-    {meta_title_actions, _type, meta_title_opts} = FieldAction.for_field(schema, blueprint, :meta_title)
-    {meta_description_actions, _type, meta_description_opts} = FieldAction.for_field(schema, blueprint, :meta_description)
+  def config(schema, blueprint, current_user) do
+    {title_actions, _, title_opts} = FieldAction.for_field(schema, blueprint, :meta_title)
+    {description_actions, _, description_opts} = FieldAction.for_field(schema, blueprint, :meta_description)
+    structured_data? = structured_data?(schema)
 
+    %{
+      schema: schema,
+      tabs: tabs(structured_data?),
+      structured_data?: structured_data?,
+      title_opts: Primitives.lock_opts(title_opts, current_user),
+      title_actions: title_actions,
+      description_opts: Primitives.lock_opts(description_opts, current_user),
+      description_actions: description_actions
+    }
+  end
+
+  def render(assigns) do
     assigns =
       assigns
       |> assign_new(:form_id, fn -> nil end)
-      # A `readonly: :unless_superuser` meta field is locked for anyone else
-      |> assign(:meta_title_opts, Primitives.lock_opts(meta_title_opts, assigns[:current_user]))
-      |> assign(:meta_title_actions, meta_title_actions)
-      |> assign(:meta_description_opts, Primitives.lock_opts(meta_description_opts, assigns[:current_user]))
-      |> assign(:meta_description_actions, meta_description_actions)
-      |> assign(:schema, schema)
-      |> assign(:structured_data?, structured_data?(schema))
-      |> assign(:tabs, tabs(structured_data?(schema)))
-      |> assign(:entry_id, Brando.Utils.try_path(assigns, [:form, :source, :data, :id]))
+      |> assign_new(:config, fn -> config(schema_from_assigns(assigns), assigns[:blueprint], assigns[:current_user]) end)
+      |> assign_new(:entry_id, fn -> Brando.Utils.try_path(assigns, [:form, :source, :data, :id]) end)
 
     ~H"""
     <Content.drawer
@@ -53,12 +57,12 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
       <:info>
         <nav class="pill-tabs pill-tabs--small meta-drawer-tabs" aria-label={gettext("Meta sections")}>
           <button
-            :for={{tab, label} <- @tabs}
+            :for={{tab, label} <- @config.tabs}
             id={"#{@id}-tab-#{tab}"}
             type="button"
             aria-pressed={to_string(tab == "meta")}
             data-testid={"meta-tab-#{tab}"}
-            phx-click={show_tab(@id, tab, @tabs)}
+            phx-click={show_tab(@id, tab, @config.tabs)}
           >
             {label}
           </button>
@@ -71,7 +75,7 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
             "How this entry's page looks when it is found in search, shared, or read by AI tools as Markdown. The cards follow your edits; the address and the Markdown follow the last save."
           )}
         </p>
-        <p :if={@structured_data?} id={"#{@id}-structured-data-info"} hidden>
+        <p :if={@config.structured_data?} id={"#{@id}-structured-data-info"} hidden>
           {gettext(
             "The structured data (JSON-LD) this entry's page gives search engines, checked against what Google requires and recommends. Select a node to see where its properties come from."
           )}
@@ -82,12 +86,12 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
           module={MetaPreviews}
           id={"#{@id}-previews"}
           form={@form}
-          schema={@schema}
+          schema={@config.schema}
           entry_id={@entry_id}
         />
       </div>
       <div
-        :if={@structured_data?}
+        :if={@config.structured_data?}
         id={"#{@id}-structured-data-pane"}
         class="meta-drawer-structured-data"
         hidden
@@ -95,7 +99,7 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
         <.live_component
           module={StructuredData}
           id={"#{@id}-structured-data"}
-          schema={@schema}
+          schema={@config.schema}
           entry_id={@entry_id}
           open={@close |> JS.exec("phx-click", to: "##{@id}-tab-structured-data")}
         />
@@ -104,8 +108,8 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
         <div class="brando-input">
           <Input.text
             field={@form[:meta_title]}
-            opts={@meta_title_opts}
-            ai_actions={@meta_title_actions}
+            opts={@config.title_opts}
+            ai_actions={@config.title_actions}
             ai_panel={FieldActions.id(@form[:meta_title], :meta)}
             target={@form_cid}
             form_id={@form_id}
@@ -118,8 +122,8 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
         <div class="brando-input">
           <Input.textarea
             field={@form[:meta_description]}
-            opts={@meta_description_opts}
-            ai_actions={@meta_description_actions}
+            opts={@config.description_opts}
+            ai_actions={@config.description_actions}
             ai_panel={FieldActions.id(@form[:meta_description], :meta)}
             target={@form_cid}
             form_id={@form_id}
@@ -173,6 +177,7 @@ defmodule BrandoAdmin.Components.Form.MetaDrawer do
             module={Input.Image}
             id={"#{@form.id}-meta-image"}
             field={@form[:meta_image]}
+            relation_field={@form[:meta_image_id]}
             current_user={@current_user}
             label={gettext("Meta image")}
             instructions={gettext("Shown when this entry is shared, in place of its cover image.")}

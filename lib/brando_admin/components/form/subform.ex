@@ -70,14 +70,13 @@ defmodule BrandoAdmin.Components.Form.Subform do
           <div class="subform-entry">
             <Input.input type={:hidden} field={sub_form[:id]} />
             <Input.input type={:hidden} field={sub_form[:_persistent_id]} value={sub_form.index} />
-            <Subform.Field.render
-              :for={input <- @subform.sub_fields}
+            <Subform.Field.list
+              inputs={@subform.sub_fields}
               cardinality={:one}
               sub_form={sub_form}
               label={@label}
               instructions={@instructions}
               placeholder={@placeholder}
-              input={input}
               path={@path}
               parent_form_id={@parent_form_id}
               subform_id={@id}
@@ -211,12 +210,11 @@ defmodule BrandoAdmin.Components.Form.Subform do
                       class="subform-fields"
                       hidden={@subform.style == :listing && !entry_open?(sub_form, @open_entries)}
                     >
-                      <Subform.Field.render
-                        :for={input <- @subform.sub_fields}
+                      <Subform.Field.list
+                        inputs={@subform.sub_fields}
                         cardinality={:many}
                         table={@table?}
                         sub_form={sub_form}
-                        input={input}
                         path={@path ++ [sub_form.index]}
                         parent_form_id={@parent_form_id}
                         subform_id={@id}
