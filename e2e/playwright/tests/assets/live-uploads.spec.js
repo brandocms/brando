@@ -184,6 +184,40 @@ test('cancelling during a chunk releases the next file and a late reply cannot f
   expect(sockets[0].isClosed()).toBe(false)
 })
 
+test('a cancellation acknowledged after the local timeout releases the file', async ({ page }) => {
+  await page.clock.install()
+  const { sockets } = await openLibrary(page)
+  await pauseQueue(page)
+  await page.evaluate(() => {
+    const ws = window.liveSocket.getSocket().conn
+    const receive = ws.onmessage
+    // The server cancels first. Hold the close and the cancellation diff
+    // until the browser has timed out and removed its upload listener.
+    const pending = []
+    ws.onmessage = event => {
+      pending.push(event)
+      if (typeof event.data === 'string' && event.data.includes('b:uploads:cancel')) {
+        window.resumeCancel = () => {
+          ws.onmessage = receive
+          pending.forEach(receive)
+        }
+      }
+    }
+  })
+  await item(page, meter.name).getByRole('button', { name: 'Avbryt' }).click()
+  await page.waitForFunction(() => typeof window.resumeCancel === 'function')
+  await page.clock.fastForward(10_001)
+  await page.evaluate(() => {
+    window.resumeCancel()
+    window.releaseUploadReply()
+  })
+  await expectStored(page, { ...meter, name: 'next.txt' })
+  await expectIdle(page)
+  await expect(row(page, meter.name)).toHaveCount(0)
+  expect(sockets).toHaveLength(1)
+  expect(sockets[0].isClosed()).toBe(false)
+})
+
 test('an interrupted transfer and its queue leave no slots occupied after reconnect and can be retried', async ({ page }) => {
   await page.clock.install()
   const { sockets, progress } = await openLibrary(page)

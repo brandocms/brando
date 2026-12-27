@@ -64,9 +64,9 @@ function pushParts(channel, send, chunk, timeout) {
   }
 }
 
-function submitting(entryRef) {
+function submittingInput(entryRef) {
   const inputs = document.querySelectorAll('form.phx-submit-loading input[data-phx-active-refs]')
-  return Array.from(inputs).some(input => input.dataset.phxActiveRefs.split(',').includes(entryRef))
+  return Array.from(inputs).find(input => input.dataset.phxActiveRefs.split(',').includes(entryRef))
 }
 
 export default class AdminSocket extends Socket {
@@ -79,13 +79,24 @@ export default class AdminSocket extends Socket {
     // can still time out and report an error for a file the editor cancelled.
     const pending = new Set()
     const connection = this.conn
-    // A submit locks its file input, so the diff removing a timed-out entry
-    // cannot reach LiveView's upload listener. Fire one push's timeout before
-    // Phoenix closes the channel. A local leave is already in state leaving.
+    const entryRef = topic.slice(4)
+    let acknowledged = 0
+    // A locked submit cannot see the diff removing a timed-out upload.
+    // Notify the uploader before Phoenix closes the channel. A local leave
+    // is already in state leaving.
     channel.onMessage = (event, payload) => {
-      if (event === 'phx_close' && pending.size && channel.isJoined() &&
-          this.isConnected() && this.conn === connection && submitting(topic.slice(4))) {
+      if (event !== 'phx_close' || !channel.isJoined() ||
+          !this.isConnected() || this.conn !== connection) return payload
+
+      const input = submittingInput(entryRef)
+      if (!input) return payload
+      if (pending.size) {
         pending.values().next().value.trigger('timeout', {})
+      } else {
+        // Between FileReader calls there is no push to time out. Don't
+        // fail the normal close after the last chunk was acknowledged.
+        const file = input.phxPrivate?.files?.find(file => file._phxRef === entryRef)
+        if (file && acknowledged < file.size) channel.trigger('phx_error', 'timeout')
       }
       return payload
     }
@@ -107,7 +118,9 @@ export default class AdminSocket extends Socket {
       const request = compressed && !fitsInOneMessage(payload)
         ? pushParts(channel, send, payload, timeout)
         : send(payload, timeout)
-      return request.receive('timeout', () => timedOut.add(channel))
+      return request
+        .receive('ok', () => { acknowledged += payload.byteLength })
+        .receive('timeout', () => timedOut.add(channel))
     }
     return channel
   }

@@ -48,24 +48,21 @@ test('a server upload timeout unlocks the import form for a retry', async ({ pag
   await page.evaluate(() => {
     const ws = window.liveSocket.getSocket().conn
     const receive = ws.onmessage
-    const send = ws.send.bind(ws)
+    const read = FileReader.prototype.readAsArrayBuffer
     window.closedUpload = new Promise(resolve => {
       ws.onmessage = event => {
         if (typeof event.data !== 'string') return receive(event)
         const [join, ref, topic, kind] = JSON.parse(event.data)
         if (!topic.startsWith('lvu:')) return receive(event)
         if (kind === 'phx_close') {
-          ws.send = send
+          FileReader.prototype.readAsArrayBuffer = read
           ws.onmessage = receive
           resolve()
         }
         if (kind !== 'phx_reply' || join === ref || window.releaseUploadReply) return receive(event)
         // Hold the first ack until the server has started its chunk timer.
-        // The second read (including any compressed parts) never arrives.
-        ws.send = data => {
-          if (!(data instanceof ArrayBuffer)) return send(data)
-          window.stalledUpload = true
-        }
+        // Stall the next read before there is another push to time out.
+        FileReader.prototype.readAsArrayBuffer = () => { window.stalledUpload = true }
         window.releaseUploadReply = () => receive(event)
       }
     })

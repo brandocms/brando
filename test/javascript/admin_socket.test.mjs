@@ -180,6 +180,29 @@ test('a remote close fails only a pending submit on this connection, once', t =>
   }
 })
 
+test('a close between reads fails the submitted file only while bytes remain', t => {
+  const { join, socket, sent, reply, close } = fixture(t)
+  const previous = globalThis.document
+  t.after(() => { globalThis.document = previous })
+  const files = [{ _phxRef: '1', size: 8_000 }, { _phxRef: '2', size: 4_000 }]
+  const input = { dataset: { phxActiveRefs: '1,2' }, phxPrivate: { files } }
+  globalThis.document = { querySelectorAll: () => [input] }
+
+  for (const extensions of ['permessage-deflate', '']) {
+    socket.conn.extensions = extensions
+    for (const file of files) {
+      const channel = join('lvu:' + file._phxRef)
+      const errors = []
+      channel.onError(reason => errors.push(reason))
+      channel.push('chunk', new ArrayBuffer(4_000))
+      const messages = sent.splice(0)
+      for (const part of messages) reply(part)
+      close(messages[0])
+      assert.deepEqual(errors, file.size > 4_000 ? ['timeout'] : [])
+    }
+  }
+})
+
 test('ordinary pushes retain the native API and compression is checked on each connection', t => {
   const { join, socket, sent, reply } = fixture(t)
   const upload = join('lvu:0')

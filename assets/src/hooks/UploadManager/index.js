@@ -93,13 +93,15 @@ export default (app) => ({
     this._activeTransfers = new Map()
     this._activeGroups = new Map()
 
+    // A timeout removes UploadEntry's update listener before the manager
+    // replies with an error or a concurrent cancellation. Keep other files.
+    const untrack = ref => {
+      const queue = this.el.querySelector('input[name="queue"]')?.phxPrivate
+      if (queue?.files) queue.files = queue.files.filter(file => !file.name.startsWith(`${ref}::`))
+    }
+
     this.handleEvent('b:uploads:state', ({ ref, ...state }) => {
-      // LiveView's UploadEntry.fail removes its update listener before the
-      // entry disappears. Auto-uploads keep the other files on this input.
-      if (state.status === 'error') {
-        const queue = this.el.querySelector('input[name="queue"]')?.phxPrivate
-        if (queue?.files) queue.files = queue.files.filter(file => !file.name.startsWith(`${ref}::`))
-      }
+      if (state.status === 'error') untrack(ref)
       updateUpload(ref, state)
       settleUpload(ref, state)
     })
@@ -107,6 +109,7 @@ export default (app) => ({
     this.handleEvent('b:uploads:released', ({ ref }) => this.releaseSlot(ref))
 
     this.handleEvent('b:uploads:cancel', ({ ref }) => {
+      untrack(ref)
       cancelled(ref)
       this._transferQueue = this._transferQueue.filter((task) => task.ref !== ref)
       const xhr = this._directXhrs[ref]
