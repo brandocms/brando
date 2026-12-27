@@ -8463,7 +8463,7 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:blocks_detached?, false)
     |> assign(:working_copy, nil)
     |> join_text()
-    |> reload_all_blocks(:changed)
+    |> reload_all_blocks(:created)
     |> refresh_translation(stale?)
     |> push_patch(to: update_url)
   end
@@ -9230,8 +9230,8 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :block_map, [])
   end
 
-  # `scope: :changed` after a save lets each block field skip roots it can
-  # prove already hold the saved rows; every other reload re-seeds them all.
+  # After a save each field skips roots that already hold the saved rows.
+  # A newly created entry joined its session on those same rows.
   defp reload_all_blocks(socket, scope) do
     block_map = socket.assigns.block_map
     id = socket.assigns.id
