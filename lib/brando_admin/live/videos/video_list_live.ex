@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Videos.VideoListLive do
   end
 
   def handle_event("play_video", %{"id" => id}, socket) do
-    case Videos.get_video(%{matches: %{id: id}, preload: [:file]}) do
+    case Videos.get_video(%{matches: %{id: id}, preload: [:file, :thumbnail]}) do
       {:ok, video} -> {:noreply, assign(socket, :playing, video)}
       _ -> {:noreply, socket}
     end

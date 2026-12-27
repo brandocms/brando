@@ -2196,12 +2196,8 @@ defmodule Brando.Villain.Parser do
     # can supply a default. Markdown and templates still read the merged title.
     caption = Brando.Captions.caption_html(override_attrs[:title] || video.caption)
 
-    %{merged | caption: caption, cover_image: cover_image(Map.get(override_data, :cover_image_id))}
+    %{merged | caption: caption, cover_image: Brando.Videos.Helpers.live_cover(Map.get(override_data, :cover_image_id))}
   end
-
-  # The cover an editor chose for a video ref; none once the image is deleted
-  defp cover_image(nil), do: nil
-  defp cover_image(image_id), do: Brando.Images.get_live_image(image_id)
 
   # A ref with no block data at all has nothing to override with. `|| %{}`
   # would not do: `Map.from_struct/1` has no clause for a plain map.

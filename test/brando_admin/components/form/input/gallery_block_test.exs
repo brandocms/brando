@@ -124,6 +124,40 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       """
     end
 
+    defp trashed_cover(ctx) do
+      [_, object] = ctx.gallery.gallery_objects
+      image = Factory.insert(:image, status: :processed)
+      Repo.update!(Changeset.change(object.video, thumbnail_id: image.id))
+      Brando.Images.delete_images([image.id])
+      Repo.preload(ctx.gallery, [gallery_objects: [:image, video: [:thumbnail, :file]]], force: true)
+    end
+
+    test "the list and caption modal skip a trashed video cover", ctx do
+      gallery = trashed_cover(ctx)
+      socket = update_gallery_block(gallery, ctx.overrides)
+      html = render_component(&render_objects/1, Map.put(socket.assigns, :display, :list))
+      [_, video] = html |> Floki.parse_fragment!() |> Floki.find(".gallery-object")
+      assert Floki.find(video, "img") == []
+    end
+
+    test "a gallery variable skips a trashed video cover", ctx do
+      gallery = trashed_cover(ctx)
+      field = to_form(Changeset.change(%Brando.Content.Var{type: :gallery, key: "album", label: "Album"}), as: "var")
+
+      html =
+        render_component(&BrandoAdmin.Components.Form.Input.RenderVar.gallery_modal/1,
+          gallery: gallery,
+          field: field,
+          target: "#gallery",
+          component_id: "gallery",
+          var_key: "album",
+          upload_kind: "block_var"
+        )
+
+      [_, video] = html |> Floki.parse_fragment!() |> Floki.find(".gallery-item-preview")
+      assert Floki.find(video, "img") == []
+    end
+
     test "renders one override form per object with its own caption", ctx do
       socket = update_gallery_block(ctx.gallery, ctx.overrides)
 

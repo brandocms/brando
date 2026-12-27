@@ -42,6 +42,29 @@ defmodule BrandoAdmin.VideoPickerPreviewTest do
     end
   end
 
+  describe "a shared thumbnail moved to the trash" do
+    setup do
+      image = Factory.insert(:image, status: :processed)
+      video = stored(type: :mux, status: :ready, thumbnail_id: image.id, meta: %{"mux" => %{"playback_id" => "film"}})
+      Brando.Images.delete_images([image.id])
+      assert Repo.preload(video, :thumbnail).thumbnail.deleted_at
+      %{video: video}
+    end
+
+    test "the picker uses the provider frame", c do
+      view = open_picker(c.conn, c.current_user)
+      assert has_element?(view, preview(c.video) <> ~s( img[src="https://image.mux.com/film/thumbnail.jpg"]))
+    end
+
+    test "Sort by use shows its film tile", c do
+      group = %{ids: [c.video.id], key: "movies", label: "Films", type: "Page", shared: 0, hidden: false}
+      plan = %{asset_type: :video, groups: [group], folder: "movies", unused: 0}
+      sweep = %{plan: plan, samples: BrandoAdmin.Media.Sweep.samples(plan)}
+      html = render_component(&BrandoAdmin.Components.Assets.SortByUse.modal/1, sweep: sweep)
+      assert html =~ "media-sweep-tile"
+    end
+  end
+
   describe "a stored address that is not a provider's" do
     for {name, address} <- [
           fallback: @script_scheme,

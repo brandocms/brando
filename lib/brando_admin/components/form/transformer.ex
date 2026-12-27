@@ -684,8 +684,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
           </div>
         <% @video -> %>
           <div class="img-sq">
-            <%= if @video.status == :ready && video_thumbnail_url(@video) do %>
-              <img src={video_thumbnail_url(@video)} />
+            <%= if thumbnail = @video.status == :ready && video_thumbnail_url(@video) do %>
+              <img src={thumbnail} />
             <% else %>
               <div class="img-placeholder"><.icon name="refresh-cw" /></div>
             <% end %>
@@ -2078,15 +2078,18 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   defp image_accept, do: Enum.join(@image_extensions, ",")
   defp video_accept, do: Enum.join(@video_extensions, ",")
 
-  defp video_thumbnail_url(%{meta: %{"mux" => %{"playback_policy" => "signed"}}}), do: nil
+  defp video_thumbnail_url(%Brando.Videos.Video{type: :mux} = video) do
+    case Brando.Videos.Helpers.cover_image(video) do
+      nil ->
+        if url = Brando.Videos.Helpers.provider_thumbnail_url(video),
+          do: url <> "?width=120&height=120&fit_mode=smartcrop"
 
-  defp video_thumbnail_url(%{meta: %{"mux" => %{"playback_id" => playback_id}}}) do
-    "https://image.mux.com/#{playback_id}/thumbnail.jpg?width=120&height=120&fit_mode=smartcrop"
+      image ->
+        Brando.Utils.img_url(image, :thumb, prefix: Brando.Utils.media_url())
+    end
   end
 
-  defp video_thumbnail_url(%Brando.Videos.Video{} = video) do
-    Brando.Videos.Helpers.thumbnail_url(video)
-  end
+  defp video_thumbnail_url(%Brando.Videos.Video{} = video), do: Brando.Videos.Helpers.thumbnail_url(video)
 
   defp video_thumbnail_url(%{thumbnail: %Brando.Images.Image{} = thumb}) do
     Brando.Utils.img_url(thumb, :thumb, prefix: Brando.Utils.media_url())

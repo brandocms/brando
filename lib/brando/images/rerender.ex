@@ -42,6 +42,8 @@ defmodule Brando.Images.Rerender do
   alias Brando.Content.RenderState
   alias Brando.Content.Usage
   alias Brando.Pages.Fragment
+  alias Brando.Videos.Rerender, as: VideoRerender
+  alias Brando.Videos.Video
   alias Brando.Worker.EntryCascade
 
   import Ecto.Query, only: [from: 2]
@@ -116,19 +118,22 @@ defmodule Brando.Images.Rerender do
   @doc "Queues the renders of the entries that show any of `image_ids` (see `after_processing/3`)."
   @spec queue([integer()], keyword()) :: [{:ok, Oban.Job.t()}]
   def queue(image_ids, opts \\ []) do
-    case entries(image_ids) do
+    {entries, owners} = dependencies(image_ids)
+    refresh = VideoRerender.evict(owners)
+
+    case entries do
       entries when map_size(entries) == 0 ->
         []
 
       entries ->
         if opts[:confirm], do: RenderState.require_confirmation(with_embeddings(entries))
-        enqueue = fn -> enqueue(entries, opts[:hold]) end
+        enqueue = fn -> enqueue(entries, opts[:hold], refresh) end
         if run = opts[:run], do: RenderRun.within_run(run, enqueue), else: enqueue.()
     end
   end
 
-  defp enqueue(entries, nil), do: RenderQueue.enqueue_images(entries)
-  defp enqueue(entries, hold), do: RenderQueue.enqueue_map(entries, hold: hold)
+  defp enqueue(entries, nil, refresh), do: RenderQueue.enqueue_images(entries, refresh)
+  defp enqueue(entries, hold, refresh), do: RenderQueue.enqueue_map(entries, hold: hold, refresh: refresh)
 
   # Fragment renders enqueue their embedding pages only after they store.
   # Cleanup must wait for those pages too, including indirect embeddings.
@@ -154,25 +159,48 @@ defmodule Brando.Images.Rerender do
   holding it in an asset field.
   """
   @spec entries([integer()]) :: %{optional(module()) => [integer()]}
-  def entries([]), do: %{}
+  def entries(image_ids), do: elem(dependencies(image_ids), 0)
 
-  def entries(image_ids) do
+  defp dependencies([]), do: {%{}, nil}
+
+  defp dependencies(image_ids) do
     owners = :image |> Usage.owners(image_ids) |> Map.values() |> Enum.concat()
 
+    # Trashing a video leaves live pages pointing at it and its poster.
+    # Usage omits trashed owners, so follow the thumbnail itself here.
+    video_ids = Brando.Repo.all(from v in Video, where: v.thumbnail_id in ^image_ids, select: v.id)
+    {video_entries, cached} = VideoRerender.dependencies(video_ids)
+
+    fields = :image |> Usage.field_owners(image_ids) |> showing_block_ids()
+
     showing =
-      :image
-      |> Usage.field_owners(image_ids)
-      |> showing_block_ids()
+      (fields ++ cover_blocks(image_ids))
       |> BlockReferences.reject_blocks_belonging_to_entry(nil)
       |> Enum.flat_map(fn {schema, ids} -> Enum.map(ids, &{schema, &1}) end)
 
-    (owners ++ showing)
-    |> Enum.uniq()
-    |> Enum.filter(fn {schema, _id} -> renders?(schema) end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {schema, ids} -> {schema, out_of_trash(schema, ids)} end)
-    |> Enum.reject(fn {_schema, ids} -> ids == [] end)
-    |> Map.new()
+    entries =
+      (owners ++ showing ++ video_entries)
+      |> Enum.uniq()
+      |> Enum.filter(fn {schema, _id} -> renders?(schema) end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {schema, ids} -> {schema, out_of_trash(schema, ids)} end)
+      |> Enum.reject(fn {_schema, ids} -> ids == [] end)
+      |> Map.new()
+
+    {entries, cached}
+  end
+
+  # The block's override lives in the video ref's data, not its image_id.
+  defp cover_blocks(ids) do
+    ids = Enum.map(ids, &to_string/1)
+
+    Brando.Repo.all(
+      from r in "content_refs",
+        where: not is_nil(r.block_id) and not is_nil(r.video_id),
+        where: fragment("?->>'type'", r.data) == "video",
+        where: fragment("? #>> '{data,cover_image_id}'", r.data) in ^ids,
+        select: r.block_id
+    )
   end
 
   # `Usage` lists a page in the trash that holds the image in a page

@@ -1893,8 +1893,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
               <img :if={object.image} src={Utils.img_url(object.image, :small, prefix: Utils.media_url())} alt="" />
               <%= if object.video do %>
                 <%= cond do %>
-                  <% match?(%Brando.Images.Image{}, object.video.thumbnail) -> %>
-                    <Content.image image={object.video.thumbnail} size={:smallest} />
+                  <% cover = Brando.Videos.Helpers.cover_image(object.video) -> %>
+                    <Content.image image={cover} size={:smallest} />
                   <% match?(%Brando.Files.File{}, object.video.file) -> %>
                     <.icon name="film" />
                     <video

@@ -88,6 +88,41 @@ defmodule Brando.Villain.ProviderVideoRenderingTest do
     assert html =~ ~s(poster="https://example.com/poster.jpg")
   end
 
+  test "Bunny and Mux show the video's Brando cover even when the query only preloaded the video" do
+    cover = Factory.insert(:image, path: "images/interview.jpg")
+
+    for video <- [bunny(), mux()], thumbnail <- [cover, video.thumbnail] do
+      video = %{
+        video
+        | thumbnail: thumbnail,
+          thumbnail_id: cover.id,
+          title: "Interview",
+          id: 7,
+          inserted_at: ~N[2026-01-01 12:00:00]
+      }
+
+      html = Parser.video(video, [])
+
+      assert Floki.attribute(Floki.parse_fragment!(html), "video[data-video]", "poster") == [
+               "/media/images/interview.jpg"
+             ]
+
+      refute html =~ "thumbnail.jpg"
+      assert Brando.JSONLD.Schema.VideoObject.build(video).thumbnailUrl =~ cover.sizes["xlarge"]
+      assert Parser.video(%{video | poster: "/block.jpg"}, []) =~ ~s( poster="/block.jpg")
+    end
+  end
+
+  test "a local image cannot make signed Mux playback public" do
+    video =
+      mux(%{
+        thumbnail: Factory.insert(:image),
+        meta: %{"mux" => %{"playback_policy" => "signed", "playback_id" => "private"}}
+      })
+
+    refute Parser.video(video, []) =~ "<video"
+  end
+
   test "a video still at the provider renders the empty comment" do
     assert Parser.video(bunny(%{status: :uploading}), []) =~ "<!-- empty video component -->"
     assert Parser.video(mux(%{status: :processing}), []) =~ "<!-- empty video component -->"
@@ -201,10 +236,13 @@ defmodule Brando.Villain.ProviderVideoRenderingTest do
   # table: a chosen cover was saved without its image and never rendered.
   test "a video ref's chosen cover renders over the video, from the image record" do
     image = Factory.insert(:image, width: 1600, height: 900)
-    parsed = render_video_ref(insert_bunny(), %{cover_image_id: image.id})
+    thumbnail = Factory.insert(:image, path: "images/shared.jpg")
+    parsed = render_video_ref(insert_bunny(thumbnail: thumbnail), %{cover_image_id: image.id})
 
     [cover] = parsed |> Floki.parse_fragment!() |> Floki.find("[data-smart-video] [data-cover]")
     assert Floki.raw_html(cover) =~ image.sizes["small"]
+    assert parsed =~ ~s( poster="/media/#{image.path}")
+    refute parsed =~ thumbnail.path
   end
 
   test "a video ref whose cover image is gone renders without a cover" do

@@ -63,10 +63,51 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
     |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
     assert cover_shown(view) =~ cover_file(ctx.image)
+
+    assert has_element?(
+             view,
+             ~s(#block-#{ctx.ref_uid}-video-upload .media-field-preview img[src*="#{cover_file(ctx.image)}"])
+           )
+
     assert cover_image_id(view) == to_string(ctx.image.id)
 
     save(view)
     assert saved_cover_image_id(ctx) == ctx.image.id
+  end
+
+  test "replacing the video keeps the block's own cover", ctx do
+    save_cover(ctx, ctx.image.id)
+    view = open_display(ctx)
+    shared = Factory.insert(:image, status: :processed, path: "images/new-cover.jpg")
+    video = Factory.insert(:video, type: :mux, thumbnail_id: shared.id, meta: %{"mux" => %{"playback_id" => "new"}})
+
+    view
+    |> with_target(cid_of(view, "#block-#{ctx.ref_uid}-video-upload"))
+    |> render_click("select_video", %{"id" => to_string(video.id)})
+
+    assert cover_shown(view) =~ cover_file(ctx.image)
+    save(view)
+    assert saved_cover_image_id(ctx) == ctx.image.id
+    assert Repo.get_by!(Ref, uid: ctx.ref_uid).video_id == video.id
+    assert Repo.reload!(video).thumbnail_id == shared.id
+  end
+
+  test "another editor's choice and removal refresh the cover of the same video", ctx do
+    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    first = open_display(ctx)
+    second = open_display(%{ctx | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+    editor = with_target(first, cid_of(first, "#block-#{ctx.ref_uid}-video-upload"))
+    hidden = ~s(input[name$="[refs][0][data][data][cover_image_id]"])
+    render_click(editor, "select_image", %{"id" => to_string(ctx.image.id)})
+    await_selector(second, ~s(#{hidden}[value="#{ctx.image.id}"]))
+    card = ~s(#block-#{ctx.ref_uid}-video-upload .media-field-preview img[src*="#{cover_file(ctx.image)}"])
+    assert cover_shown(second) =~ cover_file(ctx.image)
+    assert has_element?(second, card)
+
+    render_click(editor, "reset_image", %{})
+    await_selector(second, ~s|#{hidden}:not([value="#{ctx.image.id}"])|)
+    refute has_element?(second, ".media-cover-settings img")
+    refute has_element?(second, card)
   end
 
   test "a saved cover shows when the entry opens, and can be removed", ctx do

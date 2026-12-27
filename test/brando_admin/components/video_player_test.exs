@@ -12,6 +12,13 @@ defmodule BrandoAdmin.Components.VideoPlayerTest do
 
   defp player(attrs), do: render_component(&VideoPlayer.player/1, video: struct(Video, attrs))
 
+  test "the video library player uses the Brando cover and respects signed Mux playback" do
+    video = [type: :mux, status: :ready, thumbnail: %Brando.Images.Image{path: "images/interview.jpg"}]
+    mux = %{"playback_id" => "interview"}
+    assert player(video ++ [meta: %{"mux" => mux}]) =~ ~s(poster="/media/images/interview.jpg")
+    refute player(video ++ [meta: %{"mux" => Map.put(mux, "playback_policy", "signed")}]) =~ "<video"
+  end
+
   describe "player/1, a YouTube video" do
     test "embeds its id" do
       assert player(type: :youtube, remote_id: "dQw4w9WgXcQ") =~ ~s(src="#{@embed}")

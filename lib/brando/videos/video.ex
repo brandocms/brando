@@ -203,6 +203,7 @@ defmodule Brando.Videos.Video do
     assigns =
       assigns
       |> assign(:title, Brando.Videos.display_title(assigns.entry))
+      |> assign(:thumbnail, Brando.Videos.Helpers.cover_image(assigns.entry))
       |> assign(:provider_thumbnail, Brando.Videos.Helpers.provider_thumbnail_url(assigns.entry))
 
     ~H"""
@@ -215,22 +216,22 @@ defmodule Brando.Videos.Video do
         aria-label={gettext("Play %{title}", title: @title || untitled_name(@entry))}
       >
         <img
-          :if={@entry.thumbnail}
+          :if={@thumbnail}
           width="64"
           height="52"
           alt=""
-          src={Brando.Utils.img_url(@entry.thumbnail, :smallest, prefix: Brando.Utils.media_url())}
+          src={Brando.Utils.img_url(@thumbnail, :smallest, prefix: Brando.Utils.media_url())}
         />
         <%!-- Without a thumbnail image of its own, the frame its provider shows --%>
         <img
-          :if={!@entry.thumbnail && @provider_thumbnail}
+          :if={!@thumbnail && @provider_thumbnail}
           width="64"
           height="52"
           alt=""
           loading="lazy"
           src={@provider_thumbnail}
         />
-        <Brando.HTML.Icon.icon :if={!@entry.thumbnail && !@provider_thumbnail} name="film" />
+        <Brando.HTML.Icon.icon :if={!@thumbnail && !@provider_thumbnail} name="film" />
         <span class="library-video-play-icon" aria-hidden="true"><Brando.HTML.Icon.icon name="play" /></span>
       </button>
     </.field>

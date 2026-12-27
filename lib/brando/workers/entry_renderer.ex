@@ -38,7 +38,7 @@ defmodule Brando.Worker.EntryRenderer do
         schema = Module.concat([schema])
         Logger.info("==> [CRON] Rendering entry #{entry_id} for schema #{schema}")
 
-        case Brando.Content.Blocks.render_entry(schema, entry_id) do
+        case Brando.Content.Blocks.render_entry(schema, entry_id, cascade_from: args) do
           {:error, {:render_failed, failures}} -> cancel(job, failures)
           result -> result
         end

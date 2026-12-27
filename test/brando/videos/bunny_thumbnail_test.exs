@@ -75,7 +75,12 @@ defmodule Brando.Videos.BunnyThumbnailTest do
 
     assert Helpers.thumbnail_url(%{video | status: :processing}) == nil
 
-    put_test_env(Bunny, [])
-    assert Helpers.thumbnail_url(video) == nil
+    assert Helpers.provider_thumbnail_url(video) == "https://vz-test.b-cdn.net/guid-1/thumbnail_2bbb8a75.jpg"
+
+    for config <- [[], [cdn_hostname: ""], [cdn_hostname: nil], [cdn_hostname: "  "]] do
+      put_test_env(Bunny, config)
+      assert Helpers.provider_thumbnail_url(video) == nil
+      assert Helpers.thumbnail_url(video) == nil
+    end
   end
 end

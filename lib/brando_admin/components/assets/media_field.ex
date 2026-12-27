@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Assets.MediaField do
   attr :label, :string, default: nil
   # A use's own alt text (a picture block's), shown instead of the library's
   attr :alt_override, :string, default: nil
+  attr :cover_override, :any, default: nil
   # The id of the caller's provider upload hook (`video_uploader_hook/1`),
   # which a video field with a provider strategy (Mux, Bunny, Cloudflare,
   # Vimeo) uploads through: Upload and a drop send the file straight to the
@@ -50,6 +51,7 @@ defmodule BrandoAdmin.Components.Assets.MediaField do
     assigns =
       assigns
       |> assign(:asset, asset)
+      |> assign(:video_cover, assigns.cover_override || Brando.Videos.Helpers.cover_image(asset))
       |> assign(:compact?, assigns.presentation in [:field, :line])
       |> assign(:config_target, target)
       |> assign(:upload_enabled?, upload_enabled)
@@ -110,8 +112,8 @@ defmodule BrandoAdmin.Components.Assets.MediaField do
           <%= cond do %>
             <% @type == :image && @asset && @asset.status == :processed -> %>
               <Content.image image={@asset} size={if @presentation == :block, do: :largest, else: :smallest} />
-            <% @type == :video && @asset && loaded_asset(@asset.thumbnail) -> %>
-              <Content.image image={@asset.thumbnail} size={:smallest} />
+            <% @video_cover -> %>
+              <Content.image image={@video_cover} size={:smallest} />
             <% @type == :video && @asset && Brando.Videos.Helpers.provider_thumbnail_url(@asset) -> %>
               <img src={Brando.Videos.Helpers.provider_thumbnail_url(@asset)} alt="" loading="lazy" />
             <% @type == :video && video_url(@asset) -> %>

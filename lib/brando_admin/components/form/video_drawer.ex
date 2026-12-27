@@ -65,6 +65,8 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
     assigns =
       assigns
       |> assign(:video, video)
+      |> assign(:thumbnail, Brando.Videos.Helpers.cover_image(video))
+      |> assign(:provider_frame, provider_frame(video))
       |> assign(:video_uploader_hook, video_uploader_hook)
       |> assign(:upload_trigger?, upload_trigger?)
       |> assign(:upload_input, upload_input)
@@ -146,8 +148,10 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
                 src={"#{MediaField.video_url(@video)}#t=0.1"}
                 aria-label={gettext("Video preview")}
               />
-            <% @video && thumbnail(@video) -> %>
-              <Content.image image={thumbnail(@video)} size={:medium} />
+            <% @thumbnail -> %>
+              <Content.image image={@thumbnail} size={:medium} />
+            <% @provider_frame -> %>
+              <img src={@provider_frame} alt="" />
             <% true -> %>
               <div class={["video-drawer-placeholder", !@video && @upload_input && "upload-trigger"]}>
                 <.icon name="film" />
@@ -287,8 +291,8 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
               <p>{gettext("Shown before the video plays.")}</p>
             </div>
             <div class="video-detail-thumbnail">
-              <%= if thumbnail(@video) do %>
-                <Content.image image={thumbnail(@video)} size={:thumb} />
+              <%= if @thumbnail do %>
+                <Content.image image={@thumbnail} size={:thumb} />
               <% else %>
                 <div class="video-detail-thumbnail-empty"><.icon name="image" /></div>
               <% end %>
@@ -301,7 +305,7 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
                   {gettext("Select from library")}
                 </button>
                 <button
-                  :if={thumbnail(@video)}
+                  :if={@thumbnail}
                   type="button"
                   class="btn btn--quiet"
                   phx-click={reset_video_thumbnail(@myself)}
@@ -348,6 +352,11 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
     </Content.drawer>
     """
   end
+
+  defp provider_frame(%{type: type} = video) when type in [:mux, :bunny],
+    do: Brando.Videos.Helpers.provider_thumbnail_url(video)
+
+  defp provider_frame(_), do: nil
 
   defp field_config(edit_video) do
     if edit_video[:schema] && edit_video[:field] do
@@ -451,9 +460,6 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
     |> JS.push(value: %{show: url?}, target: "#video-picker")
     |> toggle_drawer("#video-picker")
   end
-
-  defp thumbnail(%{thumbnail: %Brando.Images.Image{} = image}), do: image
-  defp thumbnail(_), do: nil
 
   # What the preview card names the video by: an upload's filename, else its
   # title. Not a linked file's filename — provider URLs end in names like

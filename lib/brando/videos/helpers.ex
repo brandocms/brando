@@ -3,7 +3,9 @@ defmodule Brando.Videos.Helpers do
   Helper functions for working with Brando.Videos.Video records.
   """
 
+  alias Brando.Images.Image
   alias Brando.Videos.Video
+  alias Brando.Villain.RenderScope
 
   @doc """
   Get a value from the video's provider-specific meta.
@@ -99,6 +101,29 @@ defmodule Brando.Videos.Helpers do
   end
 
   @doc """
+  The Brando image to show for this use of the video. A block's own
+  cover takes priority. A site's datasource may have preloaded only
+  the video, leaving its thumbnail association unloaded.
+  """
+  def cover_image(%Video{cover_image: %Image{deleted_at: nil} = image}), do: image
+  def cover_image(%Video{thumbnail: %Image{deleted_at: nil} = image}), do: image
+
+  def cover_image(%Video{type: type, thumbnail_id: id, thumbnail: %Ecto.Association.NotLoaded{}} = video)
+      when type in [:bunny, :mux] and is_integer(id) do
+    Brando.Tenant.ensure_current!(video)
+    live_cover(id)
+  end
+
+  def cover_image(_), do: nil
+
+  @doc "The image chosen as a cover, unless it has been removed."
+  def live_cover(nil), do: nil
+
+  def live_cover(id) do
+    RenderScope.fetch({__MODULE__, :cover, id}, fn -> Brando.Images.get_live_image(id) end)
+  end
+
+  @doc """
   Get the thumbnail URL for a video.
 
   Returns the URL as a string or nil if no thumbnail is available. A thumbnail
@@ -116,55 +141,63 @@ defmodule Brando.Videos.Helpers do
       iex> thumbnail_url(%Video{type: :youtube})
       nil
   """
-  def thumbnail_url(%Video{thumbnail: %Brando.Images.Image{} = img}) do
-    case Brando.Utils.img_url(img, :original, prefix: Brando.Utils.media_url()) do
-      "" -> nil
-      url -> url
+  def thumbnail_url(%Video{} = video) do
+    case cover_image(video) do
+      nil -> provider_frame(video)
+      image -> Brando.Utils.img_url(image, :original, prefix: Brando.Utils.media_url()) |> nonempty_url()
     end
   end
 
+  defp nonempty_url(""), do: nil
+  defp nonempty_url(url), do: url
+
   # A provider makes its thumbnail as it encodes: before the video is ready,
   # its URL is a broken image.
-  def thumbnail_url(%Video{status: status}) when status in [:uploading, :processing, :errored], do: nil
+  defp provider_frame(%Video{status: status}) when status in [:uploading, :processing, :errored], do: nil
 
-  def thumbnail_url(%Video{type: :mux, meta: %{"mux" => %{"playback_policy" => "signed"}}}), do: nil
+  defp provider_frame(%Video{type: :mux, meta: %{"mux" => %{"playback_policy" => "signed"}}}), do: nil
 
-  def thumbnail_url(%Video{type: :mux, meta: %{"mux" => %{"playback_id" => playback_id}}})
-      when is_binary(playback_id) do
+  defp provider_frame(%Video{type: :mux, meta: %{"mux" => %{"playback_id" => playback_id}}})
+       when is_binary(playback_id) do
     "https://image.mux.com/#{playback_id}/thumbnail.jpg"
   end
 
-  def thumbnail_url(%Video{type: :bunny, meta: %{"bunny" => %{"video_guid" => guid}}} = video)
-      when is_binary(guid) do
-    if get_bunny_cdn_hostname() != "", do: bunny_thumbnail_url(video)
+  defp provider_frame(%Video{type: :bunny, meta: %{"bunny" => %{"video_guid" => guid}}} = video)
+       when is_binary(guid) do
+    bunny_thumbnail_url(video)
   end
 
-  def thumbnail_url(%Video{type: :cloudflare, meta: %{"cloudflare" => %{"require_signed_urls" => true}}}),
+  defp provider_frame(%Video{type: :cloudflare, meta: %{"cloudflare" => %{"require_signed_urls" => true}}}),
     do: nil
 
-  def thumbnail_url(%Video{type: :cloudflare, meta: %{"cloudflare" => %{"thumbnail_url" => url}}})
-      when is_binary(url),
-      do: url
+  defp provider_frame(%Video{type: :cloudflare, meta: %{"cloudflare" => %{"thumbnail_url" => url}}})
+       when is_binary(url),
+       do: url
 
-  def thumbnail_url(%Video{type: :vimeo_account, meta: %{"vimeo" => %{"thumbnail_url" => url}}})
-      when is_binary(url),
-      do: url
+  defp provider_frame(%Video{type: :vimeo_account, meta: %{"vimeo" => %{"thumbnail_url" => url}}})
+       when is_binary(url),
+       do: url
 
-  def thumbnail_url(%Video{}), do: nil
+  defp provider_frame(%Video{}), do: nil
 
   @doc """
   The URL of a Bunny video's thumbnail on the library's CDN. Bunny names the
   file `thumbnail.jpg`, and renames it when a custom thumbnail is set; the name
   is kept in `meta.bunny.thumbnail_url`. A video stored before Brando kept it,
-  or a name that is not a plain file name, gets `thumbnail.jpg`.
+  or a name that is not a plain file name, gets `thumbnail.jpg`. Without a
+  configured CDN hostname there is no provider URL.
 
       iex> bunny_thumbnail_url(%Video{meta: %{"bunny" => %{"video_guid" => "abc", "thumbnail_url" => "thumbnail_2bbb8a75.jpg"}}})
       "https://vz-123.b-cdn.net/abc/thumbnail_2bbb8a75.jpg"
   """
-  @spec bunny_thumbnail_url(Video.t()) :: String.t()
+  @spec bunny_thumbnail_url(Video.t()) :: String.t() | nil
   def bunny_thumbnail_url(%Video{meta: meta}) do
-    guid = get_in(meta, ["bunny", "video_guid"])
-    "https://#{get_bunny_cdn_hostname()}/#{guid}/#{bunny_thumbnail_file(get_in(meta, ["bunny", "thumbnail_url"]))}"
+    host = get_bunny_cdn_hostname()
+
+    if is_binary(host) and String.trim(host) != "" do
+      guid = get_in(meta, ["bunny", "video_guid"])
+      "https://#{host}/#{guid}/#{bunny_thumbnail_file(get_in(meta, ["bunny", "thumbnail_url"]))}"
+    end
   end
 
   defp bunny_thumbnail_file(name) when is_binary(name) do
@@ -251,7 +284,7 @@ defmodule Brando.Videos.Helpers do
   admin's previews use it, so a Bunny or Mux video shows its frame there too.
   """
   def provider_thumbnail_url(%Video{} = video),
-    do: thumbnail_url(%{video | thumbnail: nil}) || derive_external_thumbnail_url(video)
+    do: provider_frame(video) || derive_external_thumbnail_url(video)
 
   def provider_thumbnail_url(_video), do: nil
 

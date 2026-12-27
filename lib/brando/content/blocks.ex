@@ -935,12 +935,14 @@ defmodule Brando.Content.Blocks do
   @doc """
   Render and update all entries with a block using `fragment_id`
   """
-  def render_entries_with_fragment_id(fragment_id) do
+  def render_entries_with_fragment_id(fragment_id), do: render_entries_with_fragment_id(fragment_id, %{})
+
+  defp render_entries_with_fragment_id(fragment_id, parent_args) do
     fragment_id
     |> list_block_ids_using_fragment()
     |> list_root_block_ids_by_source()
     |> list_entry_ids_for_root_blocks_by_source()
-    |> enqueue_entry_map_for_render()
+    |> Content.RenderQueue.enqueue_map(cascade_from: parent_args)
   end
 
   @doc """
@@ -975,16 +977,10 @@ defmodule Brando.Content.Blocks do
   end
 
   @doc """
-  Render and update all entries with a block showing `video_id`
-  (`list_block_ids_using_video/1`)
+  Refresh entries showing a video directly, in a gallery or through an
+  entry with a video field, including cached datasource selections.
   """
-  def render_entries_with_video_id(video_id) do
-    video_id
-    |> list_block_ids_using_video()
-    |> list_root_block_ids_by_source()
-    |> list_entry_ids_for_root_blocks_by_source()
-    |> enqueue_entry_map_for_render()
-  end
+  defdelegate render_entries_with_video_id(video_id), to: Brando.Videos.Rerender, as: :queue
 
   @doc """
   Update the href of identifier links in all refs that reference the given identifier.
@@ -1623,6 +1619,30 @@ defmodule Brando.Content.Blocks do
         dynamic([m], ^matches or fragment("CAST(? AS TEXT) ~ ?", m.code, ^term))
       end)
 
+    list_modules_matching(matches)
+  end
+
+  @doc "Blocks using a datasource of one of these schemas, resolving shared modules as for rendering."
+  def list_block_ids_using_datasources([]), do: []
+
+  def list_block_ids_using_datasources(schemas) do
+    names = Enum.map(schemas, &to_string/1)
+
+    dynamic([m], m.datasource == true and m.datasource_module in ^names)
+    |> list_modules_matching()
+    |> list_block_ids_for_module_origins()
+  end
+
+  @doc "Blocks using any of the given {origin, module_id} pairs."
+  def list_block_ids_for_module_origins(modules) do
+    modules
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn {origin, ids} ->
+      Repo.all(from b in Block, where: b.module_origin == ^origin and b.module_id in ^ids, select: b.id)
+    end)
+  end
+
+  defp list_modules_matching(matches) do
     active = from(m in Content.Module, where: is_nil(m.deleted_at))
     matching = Repo.all(from(m in active, where: ^matches, select: {m.id, m.source_module_id}))
 
@@ -1755,7 +1775,7 @@ defmodule Brando.Content.Blocks do
     case render_and_store(schema, id, Keyword.take(opts, [:allow_removed_blocks])) do
       {:ok, %{__struct__: fragment_module} = fragment} when fragment_module == @fragment_module ->
         Brando.Cache.Query.evict({:ok, fragment})
-        render_entries_with_fragment_id(fragment.id)
+        render_entries_with_fragment_id(fragment.id, Keyword.get(opts, :cascade_from, %{}))
         {:ok, fragment}
 
       {:ok, result} ->
