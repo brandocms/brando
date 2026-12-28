@@ -81,7 +81,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     {epoch, _} = local.order
     foreign = %{local | operation: %{local.operation | id: Ecto.UUID.generate()}, order: {epoch + 1, 1}}
     proof = {:verified, %{title: foreign.version}, []}
-    {_, notice} = EditSession.Entry.confirmation(%{title: foreign}, proof)
+    {_, notice} = EditSession.Entry.confirmation(%{title: foreign}, proof, entry)
 
     entry |> Changeset.change(subtitle: "Saved elsewhere") |> Repo.update!()
     send(a.view.pid, {:entry_saved, %{node: :other, tab: "other", confirmed: notice}})
@@ -276,7 +276,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end)
   end
 
-  defp save_with_paused_observer(writer, observer, entry, phase) do
+  defp save_with_paused_observer(writer, observer, entry, phase, before_release \\ &Function.identity/1) do
     if phase == :callback, do: after_save(writer, fn _, _ -> kill_session(entry) end)
     form = params(writer)
     token = collect(writer, form, false)
@@ -286,6 +286,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       write(writer, form, token)
       assert_redirect(writer.view)
       if phase == :verified, do: kill_session(entry)
+      before_release.(entry)
     after
       release(observer.view)
     end
@@ -502,6 +503,27 @@ defmodule BrandoAdmin.OrderedEntryTest do
       end
 
       assert %{title: ^expected, subtitle: "My pending note"} = Repo.reload!(entry)
+    end
+  end
+
+  for shared <- [false, true] do
+    @tag shared: shared
+    test "a delayed reader takes an outside change to an acknowledged title, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      replace(a, "title", "Verified", c.shared)
+      shows(b, "title", "Verified")
+
+      save_with_paused_observer(a, b, entry, :verified, fn entry ->
+        assert %{title: "Verified"} = stored = Repo.reload!(entry)
+        stored |> Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+      end)
+
+      assert shown(b, "title") == "Outside"
+      refute operations(entry).title.pending?
+      save(b)
+      assert Repo.reload!(entry).title == "Outside"
     end
   end
 

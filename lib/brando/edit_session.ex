@@ -1086,7 +1086,7 @@ defmodule Brando.EditSession do
             _ -> collected
           end
 
-        {receipts, notice} = Entry.confirmation(held, confirmed)
+        {receipts, notice} = Entry.confirmation(held, confirmed, entry)
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
         saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves, notice)
         reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}
@@ -1319,7 +1319,7 @@ defmodule Brando.EditSession do
   defp safe_replica?(session, key, field), do: safe_edit?(session, key, field)
 
   defp safe_edit?(session, key, field) do
-    safe_seed?(session, {:entry, key}, nil, field.value) and Text.safe?(key, field.initial, session.rich)
+    Entry.allowed?(field, &safe_seed?(session, {:entry, key}, nil, &1)) and Text.safe?(key, field.initial, session.rich)
   end
 
   defp safe_seed?(session, {:entry, key}, kind, value) when is_atom(key) or tuple_size(key) == 2 do

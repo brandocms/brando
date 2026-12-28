@@ -144,25 +144,30 @@ test.describe('Ordered entry fields', () => {
     return response.json()
   }
 
+  const openProject = async (page, url) => {
+    const socket = await replies(page)
+    await page.goto(url)
+    await syncLV(page)
+    return async () => {
+      const saved = socket.received(frame => frame.includes('b:draft-reset'))
+      await page.keyboard.press('ControlOrMeta+s')
+      await saved
+      await syncLV(page)
+    }
+  }
+
+  const openPlain = async (page, url) => {
+    const saveHere = await openProject(page, url.replace('/update/', '/plain/'))
+    const input = page.locator('input[name="project[introduction]"]')
+    await expect(input).toBeEditable()
+    return { input, saveHere }
+  }
+
   test('saving a focused plain input keeps a newer literal stored elsewhere', async ({ page, secondUserPage: peer }) => {
     await flag(page, 'off')
-    const url = (await project(page, 'Stored')).replace('/update/', '/plain/')
-    const openPlain = async p => {
-      const socket = await replies(p)
-      await p.goto(url)
-      await syncLV(p)
-      const input = p.locator('input[name="project[introduction]"]')
-      await expect(input).toBeEditable()
-      const saveHere = async () => {
-        const saved = socket.received(frame => frame.includes('b:draft-reset'))
-        await p.keyboard.press('ControlOrMeta+s')
-        await saved
-        await syncLV(p)
-      }
-      return { input, saveHere }
-    }
-    const a = await openPlain(page)
-    const b = await openPlain(peer)
+    const url = await project(page, 'Stored')
+    const a = await openPlain(page, url)
+    const b = await openPlain(peer, url)
     await a.input.fill('Public')
     await expect(b.input).toHaveValue('Public')
     await a.input.blur()
@@ -177,6 +182,51 @@ test.describe('Ordered entry fields', () => {
     await b.saveHere()
     expect((await storedProject(peer, url)).introduction).toBe(literal)
   })
+
+  for (const scenario of ['plain', 'paragraph', 'replacement', 'correction']) {
+    test(`the rich editor submits the source until typing, ${scenario}`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, 'off')
+      // In the paragraph case the source changes without changing the document.
+      const equivalent = scenario === 'paragraph'
+      const url = await project(page, equivalent ? 'Public' : '<p>Stored</p>')
+      const plain = await openPlain(page, url)
+      const saveHere = await openProject(peer, url)
+      const rich = intro(peer).locator('.tiptap')
+      const submitted = () => intro(peer).locator('.tiptap-text').evaluate(el => new FormData(el.form).get(el.name))
+      await expect(rich).toHaveText(equivalent ? 'Public' : 'Stored')
+      let source = equivalent ? '<p>Public</p>' : 'Public'
+      await plain.input.fill(source)
+      await plain.input.blur()
+      await expect(rich).toHaveText('Public')
+      await expect.poll(submitted).toBe(source)
+      await plain.saveHere()
+      expect((await storedProject(page, url)).introduction).toBe(source)
+
+      if (scenario === 'replacement' || scenario === 'correction') {
+        source = '<p onclick="example">Local text</p>'
+        await plain.input.focus()
+        await expect(rich).toHaveAttribute('contenteditable', 'false')
+        await restore(page, url, source)
+        await expect(rich).toHaveText('Local text')
+        await expect(rich.locator('[onclick]')).toHaveCount(0)
+        expect(await submitted()).toBe(source)
+      }
+
+      if (scenario === 'correction') {
+        await plain.input.blur()
+        await expect(rich).toHaveAttribute('contenteditable', 'true')
+        await rich.click()
+        await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
+        await peer.keyboard.insertText(' edited')
+        await expect(rich).toHaveText('Local text edited')
+        source = '<p>Local text edited</p>'
+      }
+
+      expect(await submitted()).toBe(source)
+      await saveHere()
+      expect((await storedProject(peer, url)).introduction).toBe(source)
+    })
+  }
 
   for (const mode of ['off', 'on']) {
     test(`Yjs ${mode} / a cleared URL follows the title until a peer edits it`, async ({ page, secondUserPage: peer }) => {

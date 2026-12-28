@@ -49,7 +49,7 @@ defmodule Brando.EditSession.EntryTest do
     mode = {:save, Text.versions(text), %{}}
     verification = Text.verification(nil, 1, stored, mode, text)
     proof = Text.confirmed({:verified, verification}, stored, mode, [])
-    {receipts, notice} = Entry.confirmation(held, proof)
+    {receipts, notice} = Entry.confirmation(held, proof, stored)
     saved = Entry.confirmed_fields(notice, stored, [])
     assert Text.written(%{title: :removed, featured: :unloaded}, Text.versions(text), %{}) == %{}
     assert receipts == %{title: held.title.operation, featured: held.featured.operation}
@@ -78,8 +78,12 @@ defmodule Brando.EditSession.EntryTest do
     # Both a private write and a private baseline read after an ordinary
     # write retire the same public input without exposing its replacement.
     retired =
-      for versions <- [Text.versions(text), %{title: {:private, held.title.operation}}] do
-        {_, notice} = Entry.confirmation(held, {:verified, versions, []})
+      for {versions, row} <- [
+            {Text.versions(text), %{title: "Edited"}},
+            {%{title: {:private, held.title.operation}}, private}
+          ] do
+        {_, notice} = Entry.confirmation(held, {:verified, versions, []}, row)
+        refute inspect(notice) =~ "Private"
         fields = Entry.confirmed_fields(notice, private, [:title])
         assert %{title: %{retired?: true}} = fields
         refute inspect(fields) =~ "Private"
@@ -99,17 +103,39 @@ defmodule Brando.EditSession.EntryTest do
   test "an older input committed last moves the baseline even when the newer edit was verified" do
     {first, [], before} = Entry.edit(nil, [change(:title, "First", 1)], @author, 1)
     {last, [], after_edit} = Entry.edit(before, [change(:title, " Second ", 1)], @peer, 1)
-    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(after_edit), []})
-    {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []})
+    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(after_edit), []}, %{title: "Second"})
     newer = Entry.confirmed_fields(recent, %{title: "Second"}, [])
 
     for value <- ["First", "Second"],
+        {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: value}),
         older = Entry.confirmed_fields(prior, %{title: value}, []),
         observations <- [[last, older, newer], [older, newer, last], [newer, older, last]] do
       text = Enum.reduce(observations, nil, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
       assert %{initial: ^value, value: "Second"} = title = Entry.project(text).title
       assert title.operation == last.title.operation
       assert title.pending? == (value != "Second")
+    end
+  end
+
+  test "a late read acknowledges normalization without assigning the outside value to the edit" do
+    {first, [], before} = Entry.edit(nil, [change(:title, "First", 1)], @author, 1)
+    {last, [], edited} = Entry.edit(before, [change(:title, " Second ", 1)], @peer, 1)
+    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(edited), []}, %{title: "Second"})
+    {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: "First"})
+    refute inspect(recent) =~ "Second"
+
+    # Both notices are delivered after the second commit. Without evidence
+    # of that commit the scoped row is an ordinary outside replacement.
+    newer = Entry.confirmed_fields(recent, %{title: "First"}, [])
+    older = Entry.confirmed_fields(prior, %{title: "First"}, [])
+    {_, [], read} = Entry.restore(edited, newer)
+    assert %{value: "First", pending?: false} = Entry.project(read).title
+    refute Entry.allowed?(Entry.project(read).title, &(&1 == "First"))
+    refute inspect(Entry.collect(read, Text.versions(read))) =~ "Second"
+
+    for messages <- [[newer, older], [older, newer]] do
+      text = Enum.reduce(messages ++ messages, edited, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
+      assert %{value: " Second ", initial: "First", pending?: true} = Entry.project(text).title
     end
   end
 

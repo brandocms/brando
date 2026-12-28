@@ -321,10 +321,9 @@ export default app => ({
       if (this._collaboration) return this.restartEditor()
       // A schema/configuration change is deliberate (e.g. module preview).
       // Preserve the document, but do not replay history under different rules.
-      const content = this._editor.getHTML(), selection = this._editor.state.selection
+      const selection = this._editor.state.selection
       unmount(this._instance)
       this._editor = null
-      this._input.value = this._shown = content
       this._restoreSelection = { from: selection.from, to: selection.to }
       this.mount()
       this._linkRange = null; this._footnoteRange = null
@@ -457,27 +456,27 @@ export default app => ({
     if (this._collaboration || this._input.brandoText) return
     if (epoch != null && epoch !== this._epoch) { this._epoch = epoch; this._revision = -1 }
     if (this._destroyed || revision != null && revision <= this._revision) return
+    if (this._editor?.view.composing) {
+      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html, revision, epoch }
+      return
+    }
+    if (revision != null) this._revision = revision
+    // Different source strings can render as the same document. Keep the
+    // exact input until TipTap's onUpdate writes an actual edit.
+    if (html != null) this._input.value = html
+    this._shown = this._input.value
     if (!this._editor) {
-      if (revision != null) this._revision = revision
-      this._input.value = html ?? this._input.value ?? ''
-      this._shown = this._input.value
       this.renderPreview()
       this.updateFootnoteNumbers()
       this.updateEditable()
       return
     }
-    if (this._editor.view.composing) {
-      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html, revision, epoch }
-      return
-    }
-    if (revision != null) this._revision = revision
-    const doc = createDocument(html ?? this._input.value ?? '', this._editor.schema, this._editor.options.parseOptions)
-    if (doc.eq(this._editor.state.doc)) { this._shown = this._input.value; return }
+    const doc = createDocument(this._shown, this._editor.schema, this._editor.options.parseOptions)
+    if (doc.eq(this._editor.state.doc)) return
     this._linkRange = null; this._footnoteRange = null
     const state = EditorState.create({ schema: this._editor.schema, doc, plugins: this._editor.state.plugins, selection: Selection.near(doc.resolve(Math.min(this._editor.state.selection.from, doc.content.size))) })
     this._editor.view.updateState(state)
     this._editor.emit('transaction', { editor: this._editor, transaction: state.tr.setMeta('brando:replacement', true) })
-    this._input.value = this._shown = this._editor.getHTML()
     renumberFootnotes(this.el)
   },
 
@@ -489,7 +488,6 @@ export default app => ({
     if (this._collaboration || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
-    input.value = this._shown = this._editor.getHTML()
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
     this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
   },

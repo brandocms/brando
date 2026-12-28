@@ -2,7 +2,7 @@ defmodule BrandoAdmin.SharedTextTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
-  import Brando.EditSessionRejoin, only: [await_joined: 2, kill_session: 1]
+  import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.Drafts
@@ -748,7 +748,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   # Pause after commit, before the public save notice. Other writers
   # can finish their saves while this callback waits.
-  defp pause_after_save(view, root \\ "article") do
+  defp pause_after_save(view, root \\ "article", submit \\ &submit_async/2) do
     test = self()
 
     pause = fn entry, _user ->
@@ -772,7 +772,13 @@ defmodule BrandoAdmin.SharedTextTest do
       end)
     end)
 
-    submit_async(view, root)
+    submit.(view, root)
+  end
+
+  defp submit_and_exit(view, root) do
+    push_save(view, root <> "_form", %{"stay" => false})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    Task.async(fn -> push_save(view, root <> "_form", %{"token" => token}) end)
   end
 
   defp submit_async(view, root, final \\ &Function.identity/1) do
@@ -991,6 +997,56 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> shown(a) == "Still New First" end)
     save(b, "page", form_params(render(b), "#page_form_form"))
     assert Repo.reload!(page).title == "Still New First"
+  end
+
+  for restart <- [:never, :between, :callback, :after_both], later <- ["Second", "First"] do
+    @tag restart: restart, later: later
+    test "a delayed third editor keeps #{later} after both writers leave, restart #{restart}", c do
+      submit = fn view, root -> pause_after_save(view, root, &submit_and_exit/2) end
+      {page, a, b, _, task, ref} = pause_title_render(c, submit)
+      user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      {reader, _} = live_form(log_in_user(build_conn(), user), "/admin/pages/update/#{page.id}")
+      await_selector(reader, "[data-block-uid]")
+      pid = EditSession.whereis(EditSession.ref_for(page))
+      first = EditSession.text(pid, :operations).title.operation
+      assert %{ok: true} = text(a, replace(text(a, %{bind: true}), c.later))
+      latest = EditSession.text(pid, :operations).title.operation
+      refute first == latest
+      await(fn -> shown(reader) == c.later end)
+      settle(reader)
+
+      # Both notices will be read against the same row, after the older
+      # edit has overwritten the newer one. Only the reader stays open.
+      hold(reader)
+
+      try do
+        Task.await(submit_and_exit(a, "page"))
+        assert_redirect(a)
+        assert Repo.reload!(page).title == c.later
+        if c.restart == :between, do: kill_session(page)
+        send(b.pid, {:write, ref})
+        assert_receive {:written, %{title: "First"}}, 5_000
+        if c.restart == :callback, do: kill_session(page)
+        send(b.pid, :announce)
+        Task.await(task)
+        assert_redirect(b)
+        if c.restart == :after_both, do: kill_session(page)
+      after
+        release(reader)
+      end
+
+      pid = await_joined(reader, page)
+      settle(reader)
+      assert %{title: "First"} = stored = Repo.reload!(page)
+      stored |> Ecto.Changeset.change(uri: "unrelated") |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> form_assigns(reader).entry.uri == "unrelated" end)
+      assert shown(reader) == c.later
+      assert %{operation: ^latest, pending?: pending?} = EditSession.text(pid, :operations).title
+      assert pending? == (c.later != stored.title)
+      save(reader, "page", form_params(render(reader), "#page_form_form"))
+      assert %{title: title, uri: "unrelated"} = Repo.reload!(page)
+      assert title == c.later
+    end
   end
 
   test "a transfer during an older write's callback keeps the newer saved title", c do

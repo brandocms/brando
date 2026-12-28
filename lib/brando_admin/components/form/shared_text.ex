@@ -203,7 +203,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def displaced(socket) do
     for {key, %{version: _} = field} <- membership(socket)[:superseded] || %{},
         into: %{},
-        do: {key, Map.drop(field, [:initial, :value])}
+        do: {key, Entry.identity(field)}
   end
 
   # The session died after collection. Verify the same observations and
@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     written = Text.written(entry, versions, keys)
     confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
     observed = Map.merge(displaced(socket), snapshot[:operations] || %{})
-    {receipts, notice} = Entry.confirmation(observed, confirmed)
+    {receipts, notice} = Entry.confirmation(observed, confirmed, stored)
     fields = Entry.confirmed_fields(notice, stored, member.fields.rich)
     pid = EditSession.whereis(member.ref)
     if pid && fields != %{}, do: EditSession.text(pid, {:confirmed, fields})

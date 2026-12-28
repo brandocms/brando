@@ -223,6 +223,9 @@ export default (app) => ({
         presence.setAttribute('data-presence-for', opts.field)
         presence.classList.add('field-presence-user')
         presence.style.setProperty('--presence-color', color)
+        // The lock belongs to the tab. Another named form can have a
+        // different URL and no avatar here, but its blur must still unlock.
+        fieldPresence.appendChild(presence)
         // grab the user's avatar from the page presences
         const userAvatar = document.querySelector(
           `.page-presences [data-presence-user-id="${opts.user_id}"] .avatar`
@@ -231,7 +234,6 @@ export default (app) => ({
         if (userAvatar) {
           const clonedAvatar = userAvatar.cloneNode(true)
           presence.appendChild(clonedAvatar)
-          fieldPresence.appendChild(presence)
           // Text: the label is the other user's display name
           tippy(clonedAvatar, { content: clonedAvatar.dataset.popover })
         }

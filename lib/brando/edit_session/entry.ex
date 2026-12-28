@@ -41,7 +41,7 @@ defmodule Brando.EditSession.Entry do
 
   defp replica(field) do
     field
-    |> Map.take([:operation, :order, :sequences, :contributors, :settled, :observed, :value, :initial])
+    |> Map.take([:operation, :order, :sequences, :contributors, :settled, :observed, :value, :initial, :displaced])
     |> Map.put(:pending?, Text.pending?(field))
     |> Map.put(:version, {field.name, field.rev})
   end
@@ -144,7 +144,7 @@ defmodule Brando.EditSession.Entry do
       end
 
     field
-    |> Map.delete(:contributors)
+    |> Map.drop([:contributors, :displaced])
     |> Map.merge(%{operation: op, order: order(epoch), sequences: sequences})
   end
 
@@ -157,10 +157,11 @@ defmodule Brando.EditSession.Entry do
   def reconcile(nil, incoming), do: incoming
 
   def reconcile(current, incoming) do
-    edit = if newer?(incoming, current), do: incoming, else: current
+    {edit, other} = if newer?(incoming, current), do: {incoming, current}, else: {current, incoming}
     baseline = if observed(incoming) > observed(current), do: incoming, else: current
 
     edit
+    |> remember_write(other)
     |> advance_baseline(baseline)
     |> Map.put(:sequences, maxima(current.sequences, incoming.sequences))
     |> settle(maxima(current[:settled], incoming[:settled]))
@@ -180,14 +181,29 @@ defmodule Brando.EditSession.Entry do
 
   defp observed(field), do: {field[:observed] || 0, field[:retired?] == true}
 
+  # The scoped read replaces a saved value. If a second notice proves an
+  # earlier edit was written over it, only a replica that saw this exact
+  # operation can restore the input (which may have been normalized).
+  defp remember_write(%{displaced: :unseen, operation: op} = edit, %{operation: op, value: value} = other),
+    do: %{edit | displaced: Map.get(other, :displaced, {:seen, value})}
+
+  defp remember_write(edit, _), do: edit
+
+  defp edited_value(%{displaced: {:seen, value}}), do: value
+  defp edited_value(field), do: field.value
+
+  def allowed?(%{displaced: {:seen, input}, value: value}, allowed?), do: allowed?.(value) and allowed?.(input)
+  def allowed?(field, allowed?), do: allowed?.(field.value)
+
   # Commit order is independent of edit order. A late write of an older
   # edit can displace a confirmed value. Matching the row only settles an
   # edit if that edit itself was verified, even when the proofs arrive apart.
   defp advance_baseline(%{pending?: _} = edit, %{observed: at} = baseline) do
     if observed(baseline) > observed(edit) do
       initial = Text.field_value(edit.operation.source, baseline[:initial])
-      pending? = not confirmed?(edit) or edit.value != initial
-      Map.merge(edit, %{initial: initial, observed: at, pending?: pending?})
+      value = Text.field_value(edit.operation.source, edited_value(edit))
+      pending? = not confirmed?(edit) or value != initial
+      edit |> Map.delete(:displaced) |> Map.merge(%{initial: initial, value: value, observed: at, pending?: pending?})
     else
       edit
     end
@@ -240,7 +256,7 @@ defmodule Brando.EditSession.Entry do
 
   defp restore_field(text, id, replica) do
     with {:ok, names, next} <- restore_value(text, id, replica) do
-      field = Map.merge(Map.delete(next.fields[id], :contributors), Map.drop(replica, [:pending?, :version]))
+      field = Map.merge(Map.drop(next.fields[id], [:contributors, :displaced]), Map.drop(replica, [:pending?, :version]))
       field = restore_pending(field, replica.pending?)
       {:ok, names, replica(field), put_field(next, id, field)}
     end
@@ -284,6 +300,7 @@ defmodule Brando.EditSession.Entry do
 
   defp observe(field, proof, at) do
     field
+    |> Map.delete(:displaced)
     |> settle(maxima(field[:settled], proof[:settled]))
     |> Map.put(:observed, proof[:observed] || at)
   end
@@ -300,13 +317,14 @@ defmodule Brando.EditSession.Entry do
     for {key, _} <- versions,
         %{operation: _} = field <- [text.fields[{:entry, key}]],
         into: %{},
-        do: {key, Map.drop(replica(field), [:value, :initial])}
+        do: {key, identity(replica(field))}
   end
 
-  # Both save paths make the same identity-only notice. Only a matching
-  # operation can be settled. An older proof still settles its authors'
-  # contributions in a later Yjs edit, even on a different binding.
-  def confirmation(held, {:verified, versions, _}) do
+  def identity(field), do: Map.drop(field, [:value, :initial, :displaced])
+
+  # The context can normalize an edit. Fingerprint the verified column,
+  # never the submitted input. No value travels with the notice.
+  def confirmation(held, {:verified, versions, _}, entry) do
     at = System.unique_integer([:positive, :monotonic])
 
     notice =
@@ -316,7 +334,10 @@ defmodule Brando.EditSession.Entry do
         authors = Map.put(field[:contributors] || %{}, op.author_id, field.order)
         marker = Map.take(field, [:operation, :order, :sequences, :version])
         marker = Map.merge(marker, %{pending?: false, observed: at, settled: maxima(field[:settled], authors)})
-        {key, if(versions[key] == version, do: marker, else: retire(marker))}
+
+        if versions[key] == version,
+          do: {key, Map.put(marker, :fingerprint, Brando.Drafts.checksum(Text.stored(entry, key)))},
+          else: {key, retire(marker)}
       end
 
     receipts =
@@ -328,15 +349,25 @@ defmodule Brando.EditSession.Entry do
     {receipts, notice}
   end
 
-  def confirmation(_, _), do: {%{}, %{}}
+  def confirmation(_, _, _), do: {%{}, %{}}
 
+  # Two notices can reach a reader after both writes. Only the write
+  # whose result is still readable can supply a value for its operation.
+  # A private replacement instead retires the public input without a value.
   def confirmed_fields(notice, entry, rich) do
     Map.new(notice, fn {key, marker} ->
-      value = Text.field_value(marker.operation.source, Text.stored(entry, key))
+      stored = Text.stored(entry, key)
 
-      if marker[:retired?] || not Text.safe?(key, value, rich),
+      if marker[:retired?] || not Text.safe?(key, stored, rich),
         do: {key, retire(marker)},
-        else: {key, Map.merge(marker, %{initial: value, value: value})}
+        else: {key, confirmed_field(marker, stored)}
     end)
+  end
+
+  defp confirmed_field(marker, stored) do
+    value = Text.field_value(marker.operation.source, stored)
+    {fingerprint, marker} = Map.pop(marker, :fingerprint)
+    field = Map.merge(marker, %{initial: value, value: value})
+    if fingerprint == Brando.Drafts.checksum(stored), do: field, else: Map.put(field, :displaced, :unseen)
   end
 end

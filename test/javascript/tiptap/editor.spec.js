@@ -276,10 +276,13 @@ test('echoes retain history; real replacement resets it without recreating edito
     hook.remount(); hook.remount(); hook.updated()
     const same = hook._editor === editor && handlers.size === before && editor.can().undo()
     hook.replaceContent({ html: '<p>Remote revision</p>', revision: 5 })
+    hook.replaceContent({ html: 'Remote revision', revision: 6 })
     hook.replaceContent({ html: '<p>Stale</p>', revision: 4 })
-    return { same, undo: editor.can().undo(), html: editor.getHTML() }
+    hook.commitInput()
+    const source = new URLSearchParams(harness.current.sent.at(-1).payload.form).get('page[body]')
+    return { same, undo: editor.can().undo(), html: editor.getHTML(), source }
   })
-  expect(result).toEqual({ same: true, undo: false, html: '<p>Remote revision</p>' })
+  expect(result).toEqual({ same: true, undo: false, html: '<p>Remote revision</p>', source: 'Remote revision' })
   await page.evaluate(() => harness.current.hook.destroyed())
   expect(await page.evaluate(() => harness.app.components.length)).toBe(0)
 })

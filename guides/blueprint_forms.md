@@ -865,8 +865,10 @@ input :introduction, :rich_text,
   label_mode: "compact"
 ```
 
-`:rich_text` stores HTML. Configure its tools and named styles on the input;
-existing markup stays readable when a tool is turned off.
+`:rich_text` stores HTML. Configure its tools and named styles on the input.
+Existing markup stays readable when a tool is turned off. If another form
+stores plain text or markup the rich editor cannot display, saving without
+editing the field keeps the original source.
 
 The HTML is sanitized when it is saved, and unsafe markup (scripts, event
 handlers, script addresses) is a validation error on the field: see the

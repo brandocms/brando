@@ -120,7 +120,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
 
   def allowed?(member, key, held) do
     (Map.has_key?(member.visible, key) or own_action?(member, key, held)) and
-      value_allowed?(member.access, key, held.value)
+      Entry.allowed?(held, &value_allowed?(member.access, key, &1))
   end
 
   defp own_action?(member, key, %{pending?: true, operation: %{source: :action, author_id: author, form: form}}),
