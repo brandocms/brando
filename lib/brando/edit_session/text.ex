@@ -25,19 +25,29 @@ defmodule Brando.EditSession.Text do
 
   defp document, do: Doc.with_options(%Doc.Options{offset_kind: :utf16})
 
+  # A document represents a cleared column as empty text. Its baseline
+  # and value must use the same representation, including on a rebind.
+  def field_value(kind, nil) when kind in [:plain, :rich, :text], do: ""
+  def field_value(_, value), do: value
+
+  def for_binding(%{value: value, initial: initial} = field, kind) when kind in [:plain, :rich],
+    do: %{field | value: field_value(kind, value), initial: field_value(kind, initial)}
+
+  def for_binding(field, _), do: field
+
   def bind(text, key, kind, value) do
     case text.fields do
       %{^key => %{kind: ^kind, snapshot: _} = field} ->
         {:ok, field, text}
 
       %{^key => %{kind: :input} = field} ->
-        seed_field(text, key, %{field | kind: kind, value: field.value || ""})
+        seed_field(text, key, for_binding(%{field | kind: kind}, kind))
 
       %{^key => _} ->
         :error
 
       _ ->
-        seed(text, key, kind, value || "")
+        seed(text, key, kind, field_value(kind, value))
     end
   end
 
@@ -338,8 +348,7 @@ defmodule Brando.EditSession.Text do
     {fields, reset, unloaded} =
       Enum.reduce(text.fields, {text.fields, %{}, []}, fn
         {{:entry, key} = id, field}, acc ->
-          value = stored(entry, key, mode, removed)
-          value = if field.kind in [:rich, :plain] and is_nil(value), do: "", else: value
+          value = field_value(field.kind, stored(entry, key, mode, removed))
           record_saved(acc, id, field, value, decision(mode, key, field, value))
 
         _, acc ->

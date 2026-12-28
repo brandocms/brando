@@ -73,6 +73,24 @@ defmodule BrandoAdmin.OrderedEntryTest do
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
   defp operations(entry), do: EditSession.text(session(entry), :operations)
 
+  test "a save on another node refreshes the row without ordering this node's edits", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    type(a, "title", "Pending")
+    local = operations(entry).title
+    {epoch, _} = local.order
+    foreign = %{local | operation: %{local.operation | id: Ecto.UUID.generate()}, order: {epoch + 1, 1}}
+    proof = {:verified, %{title: foreign.version}, []}
+    {_, notice} = EditSession.Entry.confirmation(%{title: foreign}, proof)
+
+    entry |> Changeset.change(subtitle: "Saved elsewhere") |> Repo.update!()
+    send(a.view.pid, {:entry_saved, %{node: :other, tab: "other", confirmed: notice}})
+    shows(a, "subtitle", "Saved elsewhere")
+    assert operations(entry).title == local
+    save(a)
+    assert %{title: "Pending", subtitle: "Saved elsewhere"} = Repo.reload!(entry)
+  end
+
   defp type(e, field, value, before \\ nil) do
     path = [e.root | List.wrap(field)]
     change = (before || params(e)) |> put_in(path, value) |> Map.put("_target", path)
@@ -500,6 +518,24 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert %{subtitle: nil, featured: false} = Repo.reload!(entry)
       assert %{subtitle: %{pending?: false}, featured: %{pending?: false}} = operations(entry)
     end
+
+    @tag phase: phase, shared: true
+    test "rebinding a verified clear still allows an outside replacement, #{phase}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      edit_text(a, "subtitle", "", true)
+      await(fn -> is_nil(Changeset.get_field(assigns(b).form.source, :subtitle)) end)
+      save_with_paused_observer(a, b, entry, c.phase)
+      assert Repo.reload!(entry).subtitle == nil
+      assert %{value: ""} = text(b, "subtitle", %{bind: true})
+      assert %{initial: "", value: "", pending?: false} = operations(entry).subtitle
+
+      Repo.reload!(entry) |> Changeset.change(subtitle: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> assigns(b).entry.subtitle == "Outside" end)
+      save(b)
+      assert Repo.reload!(entry).subtitle == "Outside"
+    end
   end
 
   for shared <- [false, true], restart <- [false, true] do
@@ -514,11 +550,15 @@ defmodule BrandoAdmin.OrderedEntryTest do
       during_save(a, fn ->
         replace(b, "title", "Original", c.shared)
         shows(b, "title", "Original")
+        # Autosave already saw the undo, while it still matched the old baseline.
+        capture_copy(b)
+        assert assigns(b).draft.generation == assigns(b).draft.persisted
         if c.restart, do: kill_session(entry)
       end)
 
       await_joined(b.view, entry)
       await(fn -> assigns(b).entry.title == "Written" end)
+      assert assigns(b).draft.generation > assigns(b).draft.persisted
       capture_copy(b)
       assert [copy] = Brando.Drafts.list(assigns(b).draft.identity)
       assert copy.payload["main"]["title"] == "Original"
@@ -912,7 +952,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for {event, public} <- [
+  for form <- ["no-blocks", "notes"],
+      {event, public} <- [
         collecting: "Public",
         collecting: "",
         patched: "Public",
@@ -924,11 +965,11 @@ defmodule BrandoAdmin.OrderedEntryTest do
         submit: nil,
         untargeted: nil
       ] do
-    @tag event: event, public: public
-    test "a private save survives an echo of #{inspect(public)} but accepts a new edit, #{event}", c do
+    @tag event: event, public: public, form: form
+    test "#{form} preserves a private save on an echo of #{inspect(public)} but accepts an edit, #{event}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
-      b = open(editor(), entry, "no-blocks")
+      b = open(editor(), entry, c.form)
       literal = ~s(<p onclick="example">Sample markup</p>)
 
       if c.public do

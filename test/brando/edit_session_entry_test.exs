@@ -54,6 +54,12 @@ defmodule Brando.EditSession.EntryTest do
     assert Text.written(%{title: :removed, featured: :unloaded}, Text.versions(text), %{}) == %{}
     assert receipts == %{title: held.title.operation, featured: held.featured.operation}
     assert %{title: %{pending?: false, value: nil}, featured: %{pending?: false, value: false}} = saved
+
+    # A first bind can precede the acknowledgement of an ordinary clear.
+    {:ok, _, bound} = Text.bind(text, {:entry, :title}, :plain, "")
+    {_, [], confirmed} = Entry.restore(bound, saved)
+    assert %{title: %{pending?: false, initial: "", value: ""}, featured: %{value: false}} = Entry.project(confirmed)
+
     {later, [], _} = Entry.edit(text, [change(:title, "Later", 1)], @peer, 1)
 
     for [first, second] <- [[saved, later], [later, saved]] do
@@ -90,20 +96,20 @@ defmodule Brando.EditSession.EntryTest do
     end
   end
 
-  test "the earlier edit's later verification cannot erase proof of a same-value edit" do
-    input = change(:title, "Same", 1)
-    {first, [], before} = Entry.edit(nil, [input], @author, 1)
-    {last, [], after_edit} = Entry.edit(before, [input], @peer, 1)
-    stored = %{title: "Same"}
+  test "an older input committed last moves the baseline even when the newer edit was verified" do
+    {first, [], before} = Entry.edit(nil, [change(:title, "First", 1)], @author, 1)
+    {last, [], after_edit} = Entry.edit(before, [change(:title, " Second ", 1)], @peer, 1)
     {_, recent} = Entry.confirmation(last, {:verified, Text.versions(after_edit), []})
     {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []})
-    newer = Entry.confirmed_fields(recent, stored, [])
-    older = Entry.confirmed_fields(prior, stored, [])
+    newer = Entry.confirmed_fields(recent, %{title: "Second"}, [])
 
-    for observations <- [[last, older, newer], [older, newer, last], [newer, older, last]] do
+    for value <- ["First", "Second"],
+        older = Entry.confirmed_fields(prior, %{title: value}, []),
+        observations <- [[last, older, newer], [older, newer, last], [newer, older, last]] do
       text = Enum.reduce(observations, nil, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
-      assert Entry.project(text).title.operation == last.title.operation
-      refute Entry.project(text).title.pending?
+      assert %{initial: ^value, value: "Second"} = title = Entry.project(text).title
+      assert title.operation == last.title.operation
+      assert title.pending? == (value != "Second")
     end
   end
 

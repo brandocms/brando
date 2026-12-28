@@ -720,15 +720,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   def rebase(%{assigns: %{draft: %{initialized?: true} = draft}} = socket, entry) do
     %{schema: schema, form_blueprint: blueprint, current_user: user} = socket.assigns
-    payload = saved_payload(schema, blueprint, entry, user)
+    saved = schema.changeset(entry, %{}, user)
+    payload = saved_payload(blueprint, entry, saved)
     modules = Modules.manifest(payload["blocks"])
     baseline = payload |> Map.put("modules", modules) |> Content.checksum()
 
-    # A dirty generation can still be awaiting its first capture. With no
-    # open copy, the checksum tracks the baseline, even when the next
-    # capture will be an intentional undo to the old baseline.
+    # A capture can already have resolved an intentional undo against
+    # the old baseline. Check that the new row still covers this author's
+    # edits before leaving their browser idle.
     baseline_only? = draft.checksum == draft.baseline
-    clean? = draft.generation == draft.persisted and baseline_only?
+    clean? = draft.generation == draft.persisted and baseline_only? and SharedText.uncovered(socket, saved) == %{}
 
     socket
     |> put_draft(%{
@@ -926,9 +927,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `"transformers"`), so `DraftPreview.comparisons/3` can compare it with a
   recovery copy or with another saved state of the entry, such as a revision.
   """
-  def saved_payload(schema, blueprint, entry, user) do
-    saved = schema.changeset(entry, %{}, user)
+  def saved_payload(schema, blueprint, entry, user),
+    do: saved_payload(blueprint, entry, schema.changeset(entry, %{}, user))
 
+  defp saved_payload(blueprint, %schema{} = entry, saved) do
     %{
       "main" => main_params(schema, blueprint, saved),
       "blocks" =>

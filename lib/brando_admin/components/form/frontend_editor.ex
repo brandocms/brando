@@ -171,7 +171,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
           @text_session && gettext("Could not collect the shared text. Nothing was saved. Try saving again.")
         }
         data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
-        data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
+        data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
       >

@@ -73,6 +73,20 @@ const project = async (page, introduction) => {
   return '/admin/projects/projects/update/' + entry.id
 }
 
+const restore = async (page, url, introduction) => {
+  const response = await page.request.post('/e2e/collaborative-text/restore', {
+    data: { id: url.split('/').at(-1), introduction },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  expect((await response.json()).introduction).toBe(introduction)
+}
+
+const storedProject = async (page, url) => {
+  const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id: url.split('/').at(-1) } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  return response.json()
+}
+
 const inlineClient = async page => {
   const attributes = {
     name: 'Garden trust', slug: 'garden-trust', status: 'draft', language: 'en',
@@ -129,6 +143,40 @@ test.describe('Ordered entry fields', () => {
     expect(response.ok(), await response.text()).toBeTruthy()
     return response.json()
   }
+
+  test('saving a focused plain input keeps a newer literal stored elsewhere', async ({ page, secondUserPage: peer }) => {
+    await flag(page, 'off')
+    const url = (await project(page, 'Stored')).replace('/update/', '/plain/')
+    const openPlain = async p => {
+      const socket = await replies(p)
+      await p.goto(url)
+      await syncLV(p)
+      const input = p.locator('input[name="project[introduction]"]')
+      await expect(input).toBeEditable()
+      const saveHere = async () => {
+        const saved = socket.received(frame => frame.includes('b:draft-reset'))
+        await p.keyboard.press('ControlOrMeta+s')
+        await saved
+        await syncLV(p)
+      }
+      return { input, saveHere }
+    }
+    const a = await openPlain(page)
+    const b = await openPlain(peer)
+    await a.input.fill('Public')
+    await expect(b.input).toHaveValue('Public')
+    await a.input.blur()
+    await a.saveHere()
+    await b.input.focus()
+    const literal = '<p onclick="example">Local text</p>'
+    await restore(page, url, literal)
+    await expect(a.input).toHaveValue(literal)
+    await syncLV(peer)
+    await expect(b.input).toBeFocused()
+    await expect(b.input).toHaveValue('Public')
+    await b.saveHere()
+    expect((await storedProject(peer, url)).introduction).toBe(literal)
+  })
 
   for (const mode of ['off', 'on']) {
     test(`Yjs ${mode} / a cleared URL follows the title until a peer edits it`, async ({ page, secondUserPage: peer }) => {
@@ -839,13 +887,6 @@ test.describe('Shared text', () => {
   })
 
   const legacy = '<p data-version="legacy">Restored garden</p>'
-  const restore = async (page, url, introduction) => {
-    const response = await page.request.post('/e2e/collaborative-text/restore', {
-      data: { id: url.split('/').at(-1), introduction },
-    })
-    expect(response.ok(), await response.text()).toBeTruthy()
-    expect((await response.json()).introduction).toBe(introduction)
-  }
 
   test('a mounted editor follows a read-only restore and binds again after a supported one', async ({ page, secondUserPage: other }) => {
     const url = await project(page, '<p>Original garden</p>')
@@ -983,11 +1024,6 @@ test.describe('Shared text', () => {
   test('a title save through a locked plain input keeps an untouched rich line break', async ({ page, secondUserPage: other }) => {
     const introduction = '<p>One\ntwo</p>'
     const url = await project(page, introduction)
-    const stored = async () => {
-      const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id: url.split('/').at(-1) } })
-      expect(response.ok(), await response.text()).toBeTruthy()
-      return response.json()
-    }
     await page.goto(url)
     const rich = intro(page).locator('.tiptap-text')
     await expect.poll(() => rich.evaluate(el => !!el.brandoText?.binding)).toBe(true)
@@ -997,11 +1033,11 @@ test.describe('Shared text', () => {
     await expect(input).not.toBeEditable()
     const submitted = await input.evaluate(el => new FormData(el.form).get(el.name))
     expect(submitted).toBe('<p>Onetwo</p>')
-    expect((await stored()).introduction).toBe(introduction)
+    expect((await storedProject(page, url)).introduction).toBe(introduction)
     await ready(title(other))
     await title(other).fill('A new title')
     await save(other)
-    const saved = await stored()
+    const saved = await storedProject(page, url)
     await flag(page, 'off')
     await page.reload()
     await syncLV(page)

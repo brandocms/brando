@@ -26,6 +26,8 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         do: Enum.flat_map(schema.__forms__(), &inputs(schema, &1)),
         else: inputs
 
+    rich = for {key, %{type: :rich_text}} <- forms, uniq: true, do: key
+
     meta = if assigns[:has_meta?], do: @meta, else: []
     dates = if assigns[:has_scheduled_publishing?], do: [:publish_at, :unpublish_at], else: []
     drawers = for key <- meta ++ dates, do: {key, %{type: :drawer, opts: []}}
@@ -35,10 +37,18 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
       conditional?: Enum.any?(inputs, fn {_, input} -> conditional?(input.opts || []) end),
       declared: Enum.uniq(Keyword.keys(forms ++ drawers)),
       localized: for({key, _} <- inputs, schema.__schema__(:type, key) == I18nString, uniq: true, do: key),
-      rich: for({key, %{type: :rich_text}} <- forms, uniq: true, do: key),
+      rich: rich,
+      mixed: mixed_inputs(inputs, forms, rich),
       scalar:
         (schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields)) -- (schema.__schema__(:embeds) ++ @system)
     }
+  end
+
+  defp mixed_inputs(_, _, []), do: []
+
+  defp mixed_inputs(inputs, forms, rich) do
+    mixed = for {key, %{type: type}} <- forms, type != :rich_text, key in rich, uniq: true, do: key
+    for {key, %{type: type}} <- inputs, key in mixed, uniq: true, do: {key, type}
   end
 
   defp conditional?(opts), do: is_tuple(opts[:hidden]) or is_function(opts[:hidden], 1) or is_tuple(opts[:show_if])

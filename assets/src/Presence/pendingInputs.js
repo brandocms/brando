@@ -100,6 +100,29 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     return from.value !== to.value && editorInUse(from, active) && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))
   }
 
+  // A patch can update the form's hidden fingerprint while the control
+  // keeps its old value. Carry just the public fingerprint of that value
+  // with the control until a patch replaces it or the editor types.
+  const retain = (from, to) => {
+    const digest = from.dataset?.entryRetained || from.dataset?.entryObserved
+    if (!digest || !from.form || from.name !== to.name) return
+    to.dataset.entryRetained = digest
+    if (!from.form.brandoRetained) {
+      from.form.brandoRetained = new Set()
+      from.form.addEventListener('formdata', serialize)
+    }
+    from.form.brandoRetained.add(from.name)
+  }
+
+  // FormData is shared by LiveView validations and both save requests.
+  const serialize = ({ target, formData }) => {
+    for (const name of target.brandoRetained) {
+      const digest = target.elements.namedItem(name)?.dataset?.entryRetained
+      if (!digest) target.brandoRetained.delete(name)
+      else if (formData.has(name)) formData.set(name.replace(/^[^[]+/, '__entry_observed'), digest)
+    }
+  }
+
   // LiveView is about to patch `from` with `to` (morphdom's onBeforeElUpdated).
   const patching = (from, to) => {
     const active = activeElement()
@@ -115,12 +138,14 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
         return
       }
       if (keepsRichText(from, to, active)) {
+        retain(from, to)
         to.value = from.value
         to.setAttribute('value', from.value)
       }
       return
     }
 
+    if (from === active && from.value !== to.value) retain(from, to)
     if (!blockInput(from)) return
     rendered.set(from, to.value)
     const focused = from === active

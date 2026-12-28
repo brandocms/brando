@@ -173,17 +173,24 @@ defmodule Brando.EditSession.Entry do
 
   # A baseline learned from another write cannot outrank proof of this
   # edit. A later write can still make a previously saved edit pending.
-  defp status(field) do
-    settled? = field[:pending?] != true or field[:settled][field.operation.author_id] == field.order
-    {settled?, observed(field)}
-  end
+  defp status(field), do: {confirmed?(field), observed(field)}
+
+  defp confirmed?(field),
+    do: field[:pending?] != true or field[:settled][field.operation.author_id] == field.order
 
   defp observed(field), do: {field[:observed] || 0, field[:retired?] == true}
 
-  defp advance_baseline(%{pending?: true} = edit, %{observed: at} = baseline) do
-    if observed(baseline) > observed(edit),
-      do: Map.merge(edit, %{initial: baseline[:initial], observed: at}),
-      else: edit
+  # Commit order is independent of edit order. A late write of an older
+  # edit can displace a confirmed value. Matching the row only settles an
+  # edit if that edit itself was verified, even when the proofs arrive apart.
+  defp advance_baseline(%{pending?: _} = edit, %{observed: at} = baseline) do
+    if observed(baseline) > observed(edit) do
+      initial = Text.field_value(edit.operation.source, baseline[:initial])
+      pending? = not confirmed?(edit) or edit.value != initial
+      Map.merge(edit, %{initial: initial, observed: at, pending?: pending?})
+    else
+      edit
+    end
   end
 
   defp advance_baseline(edit, _), do: edit
@@ -209,8 +216,9 @@ defmodule Brando.EditSession.Entry do
   def restore(text, held) do
     Enum.reduce(held, {%{}, [], text}, fn {key, replica}, {changes, resets, text} = acc ->
       id = {:entry, key}
-      previous = text && (text.retired[key] || current(text.fields[id]))
-      resolved = reconcile(previous, replica)
+      field = text && text.fields[id]
+      previous = text && (text.retired[key] || current(field))
+      resolved = reconcile(previous, Text.for_binding(replica, field[:kind]))
 
       with true <- resolved != previous,
            {:ok, names, restored, next} <- restore_field(text, id, resolved) do
@@ -324,7 +332,7 @@ defmodule Brando.EditSession.Entry do
 
   def confirmed_fields(notice, entry, rich) do
     Map.new(notice, fn {key, marker} ->
-      value = Text.stored(entry, key)
+      value = Text.field_value(marker.operation.source, Text.stored(entry, key))
 
       if marker[:retired?] || not Text.safe?(key, value, rich),
         do: {key, retire(marker)},

@@ -11,33 +11,21 @@ defmodule BrandoAdmin.Components.Form.Fields do
   alias BrandoAdmin.Components.Form.MetaDrawer
   alias BrandoAdmin.Components.Form.RevisionsDrawer
   alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
-  alias BrandoAdmin.Components.Form.SharedText
 
   def update(%{seed: %{ref: ref, form: form}} = assigns, socket) do
     socket = assign(socket, Map.delete(assigns, :seed))
     # A later parent render still carries the last synchronous seed.
-    if socket.assigns[:ref] == ref, do: {:ok, socket}, else: {:ok, put_form(assign(socket, :ref, ref), form)}
+    if socket.assigns[:ref] == ref, do: {:ok, socket}, else: {:ok, assign(socket, ref: ref, form: form)}
   end
 
-  def update(%{ref: ref, form: form}, %{assigns: %{ref: ref}} = socket), do: {:ok, put_form(socket, form)}
+  def update(%{ref: ref, form: form}, %{assigns: %{ref: ref}} = socket), do: {:ok, assign(socket, :form, form)}
 
   # A save or replacement overtook this edit.
   def update(%{ref: _old}, socket), do: {:ok, socket}
 
-  defp put_form(socket, form) do
-    observed = SharedText.observed_inputs(socket.assigns, form)
-    assign(socket, form: form, observed_inputs: observed)
-  end
-
   def render(assigns) do
     ~H"""
     <div id={"#{@id}-fields"} style="display: contents">
-      <input
-        :for={{field, digest} <- @observed_inputs}
-        type="hidden"
-        name={"__entry_observed[#{field}]"}
-        value={digest}
-      />
       <MetaDrawer.render
         :if={@has_meta?}
         id={"#{@id}-meta-drawer"}

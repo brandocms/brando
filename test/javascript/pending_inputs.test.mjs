@@ -37,6 +37,34 @@ const patch = (inputs, el, value) => {
   return to
 }
 
+test('a retained entry value keeps the public fingerprint displayed by that control through later patches', () => {
+  const { clock, inputs } = setup()
+  const el = input('Public')
+  el.name = 'project[introduction]'
+  el.dataset = { entryObserved: 'public' }
+  el.closest = () => null
+  clock.active = el
+  const formData = new Map([[el.name, el.value]])
+  const target = new EventTarget()
+  target.elements = { namedItem: () => el }
+  el.form = target
+
+  for (const dataset of [{ entryObserved: 'another' }, {}]) {
+    inputs.patching(el, { name: el.name, value: 'Incoming', dataset })
+    el.dataset = dataset
+    target.dispatchEvent(Object.assign(new Event('formdata'), { formData }))
+    assert.equal(formData.get('__entry_observed[introduction]'), 'public')
+  }
+
+  clock.active = null
+  const next = { name: el.name, value: 'Incoming', dataset: {} }
+  inputs.patching(el, next)
+  el.dataset = next.dataset
+  formData.clear()
+  target.dispatchEvent(Object.assign(new Event('formdata'), { formData }))
+  assert.equal(target.brandoRetained.size, 0)
+})
+
 test("the server's answers to this editor's own keystrokes never come back when it leaves", () => {
   const { clock, inputs } = setup()
   const el = input('')

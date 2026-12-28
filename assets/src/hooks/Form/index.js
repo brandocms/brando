@@ -39,6 +39,7 @@ export default (app) => ({
       // change on blur must not advance the identity of an earlier input.
       if (type === 'change' && inputSeen.delete(target)) return
       if (type === 'input') inputSeen.add(target)
+      if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
       if (stream && operation && target.form === this.$form) operation.value = `${stream}:${this.$form.brandoInputRevision}`
     }
@@ -175,6 +176,7 @@ export default (app) => ({
       if (input?.brandoText || input?.value !== from || from === to) return
       if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
       const { selectionStart, selectionEnd, selectionDirection } = input
+      delete input.dataset.entryRetained
       input.value = to
       if (selectionStart != null) input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
       input.dispatchEvent(new Event('autosize:update'))

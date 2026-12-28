@@ -5016,6 +5016,7 @@ defmodule BrandoAdmin.Components.Form do
          %{
            tab: BrandoAdmin.Presence.tab(),
            user_id: socket.assigns.current_user.id,
+           node: node(),
            keys: SharedText.saved_keys(socket, keys),
            confirmed: confirmed
          }}
@@ -5207,11 +5208,11 @@ defmodule BrandoAdmin.Components.Form do
     |> own_changed_assets(changed)
     |> rebuild_preview_relations()
     |> update(:updated_entry_assocs, &Map.merge(&1, kept_relations))
-    |> Drafts.rebase(read)
     |> force_svelte_remounts(changed)
     |> send_remote_fields_to_blocks(changeset, changed ++ merged)
     |> preview_changed_fields(changed ++ merged)
     |> then(&apply_remote(&1, SharedText.after_save(&1)))
+    |> Drafts.rebase(read)
     |> broadcast_dirty_fields()
   end
 
@@ -5985,7 +5986,7 @@ defmodule BrandoAdmin.Components.Form do
         data-text-session={@text_session || nil}
         data-text-unavailable={@text_session && refused_save_text(:text_unavailable)}
         data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
-        data-text-mixed={@text_session && SharedText.mixed_inputs(@schema, @form_blueprint)}
+        data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
         data-draft-enabled={@draft_enabled? && "true"}

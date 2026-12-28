@@ -10,7 +10,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3]
 
   alias Brando.Authorization.Boundary
-  alias Brando.Blueprint.Forms
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession
@@ -105,7 +104,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       form: socket.assigns.form_blueprint,
       frontend: socket.assigns[:frontend_edit],
       fields: Inputs.describe(socket),
-      mixed: mixed_fields(entry.__struct__, socket.assigns.form_blueprint),
       rows: if(bound?, do: Rows.keys(socket.assigns.form.source), else: MapSet.new()),
       bound?: bound?,
       operations: %{}
@@ -289,9 +287,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def remaining(socket, saved, main, _save) do
-    with %{} = member <- membership(socket),
-         edits = Map.reject(private_edits(member), fn {key, held} -> Inputs.matches?(saved, key, held.value) end),
-         true <- map_size(edits) > 0 do
+    edits = uncovered(socket, saved)
+
+    if map_size(edits) > 0 do
       params =
         Enum.reduce(edits, main, fn {key, held}, acc ->
           overlay_field({key, Brando.Drafts.Params.snapshot(held.value)}, acc, socket.assigns.form.source)
@@ -299,8 +297,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
       {private, _, actions} = private_params(socket, params, [])
       {private, actions}
-    else
-      _ -> nil
+    end
+  end
+
+  # Saving here and receiving another editor's save both move the base
+  # under this author's private recovery copy.
+  def uncovered(socket, saved) do
+    case membership(socket) do
+      nil -> %{}
+      member -> Map.reject(private_edits(member), fn {key, held} -> Inputs.matches?(saved, key, held.value) end)
     end
   end
 
@@ -497,28 +502,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp can_edit?(member), do: Tabs.editing?() and member.access.write?
 
-  # Only a plain input another form can open as rich text can go private.
-  # Pair its public value with the Fields patch that actually displays it.
-  # A queued validation can then say which input its browser echoed.
-  def observed_inputs(assigns, form) do
-    member = Process.get({__MODULE__, assigns.id})
+  # Both sides of a plain/rich field can echo an earlier public value.
+  # Compute its fingerprint when the keyed input itself renders, including
+  # a single field in the frontend editor.
+  def observed_input(form_id, %{field: key, value: value}) do
+    member = Process.get({__MODULE__, form_id})
 
-    for {key, _} <- member[:mixed] || [],
-        is_map_key(member.visible, key),
-        digest when is_binary(digest) <- [fingerprint(member, assigns, key, form[key].value)],
-        into: %{},
-        do: {key, digest}
-  end
-
-  # Reuse the patch's public fingerprint on unrelated keystrokes. A
-  # cleared optional input is shown as an empty string, even when cast nil.
-  defp fingerprint(member, assigns, key, value) do
-    previous = assigns[:observed_inputs][key]
-
-    cond do
-      previous && assigns.form[key].value == value -> previous
-      Inputs.shareable?(member, key, value) -> Brando.Drafts.checksum(to_string(value))
-      true -> nil
+    if member && is_map_key(member.visible, key) && Keyword.has_key?(member.fields.mixed, key) &&
+         Inputs.shareable?(member, key, value) do
+      Brando.Drafts.checksum(displayed(member.visible[key].type, to_string(value)))
     end
   end
 
@@ -529,7 +521,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     submitted = params[socket.assigns.singular] || %{}
     seen = observed(params)
 
-    for {key, _} <- member[:mixed] || [],
+    for {key, _} <- member[:fields][:mixed] || [],
         is_map_key(member.visible, key),
         name = to_string(key),
         is_map(submitted) and is_binary(seen[name]),
@@ -781,22 +773,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Only plain inputs which another form can open as rich text need to
   # wait for the first binding. Ordinary text can merge typing on connect.
-  def mixed_inputs(schema, form) do
-    fields = mixed_fields(schema, form)
-    if fields != [], do: Enum.map_join(fields, " ", &elem(&1, 0))
-  end
-
-  defp mixed_fields(schema, form) do
-    forms = if function_exported?(schema, :__forms__, 0), do: schema.__forms__(), else: []
-
-    for alternative <- forms,
-        alternative.name != form.name,
-        tab <- alternative.tabs,
-        group <- tab.fields,
-        %Input{type: :rich_text, name: key} <- group.fields,
-        %Input{name: ^key, type: type} when type != :rich_text <- [Forms.get_field(key, form)],
-        uniq: true,
-        do: {key, type}
+  def mixed_inputs(form_id) do
+    member = Process.get({__MODULE__, form_id})
+    fields = for {key, type} <- member[:fields][:mixed] || [], type != :rich_text, do: key
+    if fields != [], do: Enum.join(fields, " ")
   end
 
   # Tiptap handles its own read-only notice and needs to stay bound for
@@ -935,6 +915,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @single_line [:text, :slug, :email, :url, :phone]
+  defp displayed(type, value) when type in @single_line, do: String.replace(value, ["\r", "\n"], "")
+  defp displayed(_, value), do: String.replace(value, ["\r\n", "\r"], "\n")
+
   defp leaves(%{name: key, type: type}, :string) when type in @single_line or type in [:textarea, :rich_text],
     do: [{[to_string(key)], {key, type}}]
 
@@ -1014,7 +997,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # but keep edits accepted before the first rich binding locked the
       # field. That binding has no shared revision to collect yet.
       source = socket.assigns.form.source
-      params = keep_line_breaks(params, source, member.mixed, target)
+      params = keep_line_breaks(params, source, member.fields.mixed, target)
       params = Enum.reduce(socket.assigns.read_only_text, params, &keep_change(&1, &2, source))
 
       # An outside restore can reach the session before the form sees
@@ -1109,7 +1092,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         type in @single_line and key != target,
         value = Changeset.get_field(source, key),
         copy = params[to_string(key)],
-        is_binary(value) and copy != value and copy == String.replace(value, ["\r", "\n"], ""),
+        is_binary(value) and copy != value and copy == displayed(type, value),
         reduce: params do
       params -> keep_change(input, params, source)
     end
