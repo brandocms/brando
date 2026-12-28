@@ -10,6 +10,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
   alias Brando.Authorization.Membership
   alias Brando.Authorization.Migration
   alias Brando.EditSession
+  alias Brando.SelectCreateTest.Category
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
@@ -86,14 +87,16 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   defp replace(e, field, value, false), do: type(e, field, value)
 
-  defp replace(e, field, value, true) do
+  defp replace(e, field, value, true), do: edit_text(e, field, value, true)
+
+  defp edit_text(e, field, value, replace?) do
     %{name: name, snapshot: snapshot} = text(e, field, %{bind: true})
     doc = Yex.Doc.new()
     :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
     vector = Yex.encode_state_vector!(doc)
     leaf = Yex.Doc.get_text(doc, name)
-    Text.delete(leaf, 0, Text.length(leaf))
-    Text.insert(leaf, 0, value)
+    if replace?, do: Text.delete(leaf, 0, Text.length(leaf))
+    Text.insert(leaf, Text.length(leaf), value)
     update = Base.encode64(Yex.encode_state_as_update!(doc, vector))
     assert %{ok: true} = text(e, field, %{name: name, update: update})
   end
@@ -112,6 +115,384 @@ defmodule BrandoAdmin.OrderedEntryTest do
   defp save(e, form \\ nil) do
     form = form || params(e)
     commit(e, form, collect(e, form))
+  end
+
+  defp pick_cover(e, cover) do
+    Phoenix.LiveView.send_update(e.view.pid, Form,
+      id: "article_form",
+      event: "entry_field_upload_complete",
+      asset_type: :image,
+      field: :cover,
+      path: [],
+      asset: cover
+    )
+
+    settle(e.view)
+  end
+
+  test "a save collects a second cover while its notification is still in flight", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "media")
+    b = open(editor(), entry, "media")
+    first = Factory.insert(:image, status: :processed)
+    second = Factory.insert(:image, status: :processed)
+    pick_cover(b, first)
+    await(fn -> Changeset.get_field(assigns(a).form.source, :cover_id) == first.id end)
+    assert assigns(a).server_owned_assets.cover_id == :id
+    posted = params(a)
+    token = collect(a, posted)
+
+    # Leave the session and picker running. Delay only A's notification.
+    pid = session(entry)
+    test = self()
+    hold(a.view)
+
+    try do
+      pick_cover(b, second)
+
+      :sys.replace_state(a.view.pid, fn state ->
+        receive do
+          {:edit_text, ^pid, {:fields, [:cover_id]}} = notice -> send(test, notice)
+        after
+          0 -> :ok
+        end
+
+        state
+      end)
+    after
+      release(a.view)
+    end
+
+    assert_receive {:edit_text, ^pid, _} = notice
+    operation = operations(entry).cover_id.operation
+    commit(a, posted, token)
+    send(a.view.pid, notice)
+    assert Repo.reload!(entry).cover_id == second.id
+    assert assigns(a).saved_operations.cover_id == operation
+    refute operations(entry).cover_id.pending?
+  end
+
+  test "an older validation of a hidden cover input cannot republish the previous pick", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "media")
+    b = open(editor(), entry, "media")
+    first = Factory.insert(:image, status: :processed)
+    second = Factory.insert(:image, status: :processed)
+    pick_cover(b, first)
+    await(fn -> Changeset.get_field(assigns(a).form.source, :cover_id) == first.id end)
+    posted = params(a)
+    pick_cover(b, second)
+    await(fn -> Changeset.get_field(assigns(a).form.source, :cover_id) == second.id end)
+    operation = operations(entry).cover_id.operation
+    type(a, "cover_id", to_string(first.id), posted)
+    save(a)
+    assert Repo.reload!(entry).cover_id == second.id
+    assert assigns(a).saved_operations.cover_id == operation
+  end
+
+  test "a context replacing the picked cover does not retire the pick", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "media")
+    b = open(editor(), entry, "media")
+    picked = Factory.insert(:image, status: :processed)
+    other = Factory.insert(:image, status: :processed)
+    pick_cover(b, picked)
+    await(fn -> Changeset.get_field(assigns(a).form.source, :cover_id) == picked.id end)
+
+    :sys.replace_state(a.view.pid, fn state ->
+      Process.put({SyncTest, :prepare_update}, &Changeset.put_change(&1, :cover_id, other.id))
+      state
+    end)
+
+    save(a)
+    assert Repo.reload!(entry).cover_id == other.id
+    refute Map.has_key?(assigns(a).saved_operations, :cover_id)
+    assert operations(entry).cover_id.pending?
+    save(b)
+    assert Repo.reload!(entry).cover_id == picked.id
+  end
+
+  test "an earlier cover on the form cannot bypass a demotion between submits", c do
+    entry = article(c.current_user)
+    writer = editor()
+    a = open(writer, entry, "superuser_media")
+    b = open(c.current_user, entry, "media")
+    cover = Factory.insert(:image, status: :processed)
+    pick_cover(b, cover)
+    await(fn -> Changeset.get_field(assigns(a).form.source, :cover_id) == cover.id end)
+    type(a, "title", "Reviewed")
+    posted = params(a)
+    token = collect(a, posted)
+    writer |> Changeset.change(role: :editor) |> Repo.update!()
+    commit(a, posted, token)
+    assert %{title: "Reviewed", cover_id: nil} = Repo.reload!(entry)
+    assert Map.keys(assigns(a).saved_operations) == [:title]
+    assert operations(entry).cover_id.pending?
+    save(b)
+    assert Repo.reload!(entry).cover_id == cover.id
+  end
+
+  defp capture_copy(e, form \\ nil) do
+    render_hook(e.target, "draft_capture", %{
+      "main" => Plug.Conn.Query.encode(form || params(e)),
+      "blocks" => %{},
+      "generation" => 1,
+      "request_id" => 1
+    })
+
+    assert_push_event(e.view, "b:draft-saved", %{}, 5_000)
+  end
+
+  defp drop_subtitle(e, operation) do
+    :sys.replace_state(e.view.pid, fn state ->
+      Process.put({SyncTest, operation}, fn changeset ->
+        changeset |> Changeset.delete_change(:subtitle) |> Changeset.update_change(:title, &String.upcase/1)
+      end)
+
+      state
+    end)
+  end
+
+  for shared <- [false, true] do
+    @tag shared: shared
+    test "a partial save keeps the author's private copy through a session restart, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      replace(a, "title", "Edited", c.shared)
+      replace(a, "subtitle", "Pending approval", c.shared)
+      shows(a, "subtitle", "Pending approval")
+      %{title: %{operation: title}, subtitle: %{operation: subtitle}} = operations(entry)
+      capture_copy(a)
+      identity = assigns(a).draft.identity
+      assert [_] = Brando.Drafts.list(identity)
+      drop_subtitle(a, :prepare_update)
+      save(a)
+      assert %{title: "EDITED", subtitle: "Stored"} = Repo.reload!(entry)
+      assert assigns(a).saved_operations == %{title: title}
+      assert operations(entry).subtitle.pending?
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"]["subtitle"] == "Pending approval"
+      kill_session(entry)
+      await_joined(a.view, entry)
+      assert operations(entry).subtitle.operation == subtitle
+      shows(a, "subtitle", "Pending approval")
+      save(a)
+      assert Repo.reload!(entry).subtitle == "Pending approval"
+      assert assigns(a).saved_operations == %{subtitle: subtitle}
+      assert Brando.Drafts.list(identity) == []
+    end
+  end
+
+  test "a partial insert moves the pending operation and recovery copy to the new entry", c do
+    a = open_form(c.current_user, "/admin/articles/create", "article")
+    type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
+    type(a, "subtitle", "Pending approval")
+    # This form has no status input, so its custom action sets it.
+    status = Changeset.put_change(assigns(a).form.source, :status, :draft)
+    Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: status)
+    settle(a.view)
+    creation = assigns(a).creation_id
+    pid = EditSession.whereis(EditSession.ref(Article, "new-#{creation}"))
+    subtitle = EditSession.text(pid, :operations).subtitle.operation
+    # The first save can finish before the browser's first capture.
+    drop_subtitle(a, :prepare_create)
+    save(a)
+    entry = assigns(a).entry
+    assert entry.id
+    assert %{title: "NEW ARTICLE", subtitle: nil} = Repo.reload!(entry)
+    refute Map.has_key?(assigns(a).saved_operations, :subtitle)
+    assert %{subtitle: %{operation: ^subtitle, pending?: true}} = operations(entry)
+    assert shown(a, "subtitle") == "Pending approval"
+    assert [copy] = Brando.Drafts.list(Brando.Drafts.identity(Article, entry.id, c.current_user.id))
+    assert copy.payload["main"]["subtitle"] == "Pending approval"
+    save(a)
+    assert Repo.reload!(entry).subtitle == "Pending approval"
+    assert assigns(a).saved_operations == %{subtitle: subtitle}
+  end
+
+  defp category(user, entry), do: open_form(user, "/admin/categories/update/#{entry.id}", "category")
+
+  defp save_category(e, form) do
+    render_hook(e.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "stay" => true})
+    settle(e.view)
+  end
+
+  test "a title-only submit collects another editor's array multi-select and subsequent clear", c do
+    entry = Repo.insert!(%Category{title: "Original"})
+    selected = for tag <- ["One", "Two"], do: to_string(Repo.insert!(%Category{title: tag}).id)
+    a = category(c.current_user, entry)
+    b = category(editor(), entry)
+    stale = params(a)
+    type(b, "tags", selected)
+    assert shown(b, "tags") == selected
+    type(a, "title", "Updated", stale)
+    save_category(a, put_in(stale, ~w(category title), "Updated"))
+    assert %{title: "Updated", tags: ^selected} = Repo.reload!(entry)
+    assert assigns(a).saved_operations.tags.path == ["tags"]
+
+    posted = params(a)
+    type(b, "tags", [""])
+    save_category(a, posted)
+    assert Repo.reload!(entry).tags == []
+    assert Map.keys(assigns(a).saved_operations) == [:tags]
+  end
+
+  test "offline array input names include the trailing brackets", c do
+    entry = Repo.insert!(%Category{title: "Original"})
+    a = category(c.current_user, entry)
+    b = category(editor(), entry)
+    offline = params(a)
+    kill_live(a.view)
+    type(b, "tags", [to_string(entry.id)])
+    a = category(c.current_user, entry)
+
+    recovered =
+      offline
+      |> put_in(~w(category tags), [""])
+      |> Map.put("__offline_edits", "category[tags][]")
+      |> Map.put("_target", ["image_editor_upload"])
+
+    render_hook(a.target, "recover_form", recovered)
+    assert %{tags: %{operation: %{author_id: author}}} = operations(entry)
+    assert author == c.current_user.id
+    save_category(b, params(b))
+    assert Repo.reload!(entry).tags == []
+  end
+
+  test "a redacted input survives another editor's save on the originating form alone", c do
+    entry = Repo.insert!(%Category{title: "Original", note: "Stored"})
+    a = category(c.current_user, entry)
+    b = category(editor(), entry)
+    type(a, "note", "Private note")
+    render_hook(a.target, "blur", %{"field" => "category[note]"})
+    type(a, "title", "Authored")
+    capture_copy(a)
+    [copy] = Brando.Drafts.list(assigns(a).draft.identity)
+    refute Map.has_key?(copy.payload["main"], "note")
+    refute Map.has_key?(operations(entry), :note)
+    assert shown(b, "note") == "Stored"
+    type(b, "title", "Changed by B")
+    save_category(b, params(b))
+    assert %{title: "Changed by B", note: "Stored"} = Repo.reload!(entry)
+    await(fn -> assigns(a).entry.title == "Changed by B" end)
+    assert shown(a, "note") == "Private note"
+    save_category(a, params(a))
+    assert Repo.reload!(entry).note == "Private note"
+    refute Map.has_key?(operations(entry), :note)
+  end
+
+  test "a private literal stays on its form even after an earlier shared edit is saved", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    type(a, "subtitle", "Public")
+    shows(b, "subtitle", "Public")
+    type(a, "subtitle", literal)
+    type(b, "title", "Changed by B")
+    save(b)
+    assert %{title: "Changed by B", subtitle: "Public"} = Repo.reload!(entry)
+    await(fn -> assigns(a).entry.title == "Changed by B" end)
+    assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
+    save(a, put_in(params(a), ~w(article subtitle), literal))
+    assert Repo.reload!(entry).subtitle == literal
+  end
+
+  test "a literal only a rich form refuses survives a peer save without entering recovery", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    type(a, "title", "Authored")
+    type(a, "subtitle", literal)
+    render_hook(a.target, "blur", %{"field" => "article[subtitle]"})
+    capture_copy(a, put_in(params(a), ~w(article subtitle), literal))
+    [copy] = Brando.Drafts.list(assigns(a).draft.identity)
+    refute Map.has_key?(copy.payload["main"], "subtitle")
+    refute Map.has_key?(operations(entry), :subtitle)
+    assert shown(b, "subtitle") == "Stored"
+    type(b, "title", "Changed by B")
+    save(b)
+    assert %{title: "Changed by B", subtitle: "Stored"} = Repo.reload!(entry)
+    await(fn -> assigns(a).entry.title == "Changed by B" end)
+    assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
+    save(a, put_in(params(a), ~w(article subtitle), literal))
+    assert Repo.reload!(entry).subtitle == literal
+    refute Map.has_key?(operations(entry), :subtitle)
+  end
+
+  for shared <- [false, true] do
+    @tag shared: shared
+    test "a working copy replaces prior typing and keeps edits made after detaching, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      replace(b, "title", "Replaced", c.shared)
+      replace(b, "subtitle", "Earlier", c.shared)
+      shows(a, "subtitle", "Earlier")
+
+      Phoenix.LiveView.send_update(a.view.pid, Form,
+        id: "article_form",
+        action: :load_working_copy,
+        revision: 1,
+        revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
+      )
+
+      shows(a, "title", "From revision")
+      replace(b, "subtitle", "After preview", c.shared)
+      shows(b, "subtitle", "After preview")
+      later = operations(entry).subtitle.operation
+      save(a)
+      assert %{title: "From revision", subtitle: "Restored"} = Repo.reload!(entry)
+      refute operations(entry).title.pending?
+      assert %{subtitle: %{operation: ^later, pending?: true}} = operations(entry)
+
+      for e <- [a, b] do
+        shows(e, "title", "From revision")
+        shows(e, "subtitle", "After preview")
+      end
+
+      save(b)
+      assert Repo.reload!(entry).subtitle == "After preview"
+      assert assigns(b).saved_operations == %{subtitle: later}
+    end
+  end
+
+  @tag shared: true
+  test "both Yjs contributors can recover their shared title until it is replaced or saved", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    edit_text(a, "title", " A", false)
+    shows(b, "title", "Original A")
+    edit_text(b, "title", " B", false)
+    type(b, "subtitle", "Only B")
+    shows(a, "title", "Original A B")
+    shows(a, "subtitle", "Only B")
+    kill_session(entry)
+    assert await_joined(a.view, entry) == await_joined(b.view, entry)
+
+    for e <- [a, b] do
+      capture_copy(e)
+      assert [copy] = Brando.Drafts.list(assigns(e).draft.identity)
+      assert copy.payload["main"]["title"] == "Original A B"
+      if e == a, do: refute(Map.has_key?(copy.payload["main"], "subtitle"))
+    end
+
+    replacement = Changeset.put_change(assigns(b).form.source, :title, "From a control")
+    Phoenix.LiveView.send_update(b.view.pid, Form, id: "article_form", action: :update_changeset, changeset: replacement)
+    shows(a, "title", "From a control")
+    capture_copy(a)
+    assert Brando.Drafts.list(assigns(a).draft.identity) == []
+
+    edit_text(a, "title", " A", false)
+    shows(b, "title", "From a control A")
+    save(b)
+    await(fn -> assigns(a).entry.title == "From a control A" end)
+    edit_text(b, "title", " B", false)
+    shows(a, "title", "From a control A B")
+    capture_copy(a)
+    assert Brando.Drafts.list(assigns(a).draft.identity) == []
   end
 
   for mode <- [:legacy, :groups], shared <- [false, true], form <- ["entries", "no-blocks"] do
@@ -390,6 +771,54 @@ defmodule BrandoAdmin.OrderedEntryTest do
     shows(a, "subtitle", "Still pending")
   end
 
+  for shared <- [false, true], carried <- [false, true] do
+    @tag shared: shared, carried: carried
+    test "a delayed picker keeps its author's newer title, carried #{carried}, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "entries")
+      b = open(editor(), entry, "no-blocks")
+
+      if c.carried do
+        replace(a, "title", "Earlier", c.shared)
+        shows(a, "title", "Earlier")
+      end
+
+      stale = Changeset.change(assigns(a).form.source, subtitle: "From the control")
+      replace(a, "title", "Newest", c.shared)
+      shows(b, "title", "Newest")
+      title = operations(entry).title.operation
+      Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: stale)
+      shows(b, "subtitle", "From the control")
+      save(a)
+      assert %{title: "Newest", subtitle: "From the control"} = Repo.reload!(entry)
+      assert assigns(a).saved_operations.title == title
+    end
+  end
+
+  test "a validated blank the picker carries does not erase a later edit", c do
+    entry = c.current_user |> article() |> Changeset.change(subtitle: nil) |> Repo.update!()
+    a = open(c.current_user, entry, "no-blocks")
+    type(a, "title", "Previous")
+    stale = Changeset.put_change(assigns(a).form.source, :title, "Selected")
+    type(a, "subtitle", "Fresh")
+    assert shown(a, "subtitle") == "Fresh"
+    Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: stale)
+    settle(a.view)
+    save(a)
+    assert %{title: "Selected", subtitle: "Fresh"} = Repo.reload!(entry)
+  end
+
+  test "a control can deliberately put its author's title back to the saved value", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "entries")
+    type(a, "title", "Temporary")
+    reset = Changeset.put_change(assigns(a).form.source, :title, entry.title)
+    Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: reset)
+    settle(a.view)
+    assert operations(entry).title.value == entry.title
+    assert shown(a, "title") == entry.title
+  end
+
   test "a delayed custom changeset only replaces its explicit sibling", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "entries")
@@ -582,6 +1011,35 @@ defmodule BrandoAdmin.OrderedEntryTest do
     save(b)
     assert Keyword.has_key?(assigns(b).form.source.errors, :unpublish_at)
     assert Repo.reload!(entry).unpublish_at == expiry
+  end
+
+  for shared <- [false, true], target <- [["image_editor_upload"], ~w(image credits en)] do
+    @tag shared: shared, first_input: target
+    test "recovering one translation keeps the other language, first input #{inspect(target)}, Yjs #{shared}", c do
+      credits = %{"en" => "Garden", "no" => "Hagen", "other" => "Untouched"}
+      image = Factory.insert(:image, path: "images/credits/a.jpg", status: :processed, credits: credits)
+      url = "/admin/assets/images/update/#{image.id}"
+      a = open_form(c.current_user, url, "image")
+      b = open_form(editor(), url, "image")
+      stale = params(a)
+      kill_live(a.view)
+      type(b, ["credits", "en"], "Updated live")
+      english = operations(image)[{:credits, "en"}].operation
+      a = open_form(c.current_user, url, "image")
+      await(fn -> shown(a, "credits")["en"] == "Updated live" end)
+
+      recovered =
+        stale
+        |> put_in(~w(image credits no), "Typed offline")
+        |> Map.put("__offline_edits", "image[credits][no]")
+        |> Map.put("_target", c.first_input)
+
+      render_hook(a.target, "recover_form", recovered)
+      render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(a)), "stay" => true})
+      settle(a.view)
+      assert Repo.reload!(image).credits == %{"en" => "Updated live", "no" => "Typed offline", "other" => "Untouched"}
+      assert assigns(a).saved_operations[{:credits, "en"}] == english
+    end
   end
 
   test "two language edits keep separate receipts and cannot overwrite an unoffered language", c do

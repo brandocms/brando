@@ -239,6 +239,13 @@ defmodule BrandoAdmin.StatusAttributeTest.NoticeFormLive do
   def render(assigns), do: Brando.Test.LiveViews.form(assigns, "notice_form", "Notice")
 end
 
+defmodule BrandoAdmin.SelectCreateTest.CategoryFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.SelectCreateTest.Category
+
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "category_form", "Category")
+end
+
 defmodule BrandoAdmin.SyncTest.ArticleFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
@@ -493,6 +500,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/user-context", BrandoAdmin.SyncTest.ArticleUserContextListLive
     live "/articles/filters", BrandoAdmin.SyncTest.ArticleFiltersListLive
     live "/articles/create", BrandoAdmin.SyncTest.ArticleFormLive, :create
+    live "/categories/update/:entry_id", BrandoAdmin.SelectCreateTest.CategoryFormLive, :update
     live "/status-attribute/notices", BrandoAdmin.StatusAttributeTest.NoticeListLive
     live "/status-attribute/notices/update/:entry_id", BrandoAdmin.StatusAttributeTest.NoticeFormLive, :update
     live "/articles/update/:entry_id", BrandoAdmin.SyncTest.ArticleFormLive, :update

@@ -1072,9 +1072,10 @@ defmodule Brando.EditSession do
       {:ok, clients, moves} ->
         confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
         receipts = Entry.receipts(session.clients[pid][:text_written], confirmed)
-        reply = if reply == :receipts, do: {:ok, receipts}, else: reply
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
-        save_text(%{session | clients: clients}, entry, confirmed, removed, moves, reply)
+        saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
+        reply = if reply == :receipts, do: {:ok, receipts, Entry.project(saved.text)}, else: reply
+        {:reply, reply, saved}
     end
   end
 
@@ -1125,10 +1126,10 @@ defmodule Brando.EditSession do
 
   defp register_language(session, _), do: session
 
-  defp save_text(session, entry, mode, removed, moves, reply) do
+  defp save_text(session, entry, mode, removed, moves) do
     entry = Text.safe_baseline(session.text, entry, session.rich)
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
-    text = Entry.saved(session.text, text, session.data.epoch)
+    text = Entry.saved(session.text, text, session.data.epoch, mode)
     session = register_language(session, Map.get(entry, :language))
     session = TextRows.observe(session, moves, unloaded)
 
@@ -1140,7 +1141,7 @@ defmodule Brando.EditSession do
 
     session = %{session | cursors: cursors, text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
-    {:reply, reply, replace_text(session, names, text)}
+    replace_text(session, names, text)
   end
 
   defp write_text(session, pid, {:fields, edits}) do

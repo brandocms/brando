@@ -47,7 +47,8 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     for tab <- form.tabs,
         group <- tab.fields,
         %Input{name: field, type: type} = input <- group.fields,
-        type not in [:gallery, :multi_select, :entries],
+        type not in [:gallery, :entries],
+        type != :multi_select or match?({:array, _}, schema.__schema__(:type, field)),
         key = owner_key(schema, field),
         key not in @system,
         is_nil(schema.__schema__(:embed, key)),
@@ -175,13 +176,33 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     end
   end
 
-  def targets(member, params, target, path, offline) do
+  # LiveView names the first input as a recovery target regardless of
+  # where the editor typed. Only the hook knows the actual input names.
+  def targets(member, params, _target, _path, offline) when is_list(offline) do
+    for key <- Map.keys(member.visible),
+        Map.has_key?(params, to_string(Entry.parent(key))),
+        offline?(member, key, offline),
+        do: key
+  end
+
+  def targets(member, params, target, path, nil) do
     for {key, input} <- member.visible,
         field = Entry.parent(key),
         Map.has_key?(params, to_string(field)),
-        (field == target and targeted?(key, path)) or field in offline or
+        (field == target and targeted?(key, path)) or
           derived?(input, target, member, field) or untargeted?(member, key, params, path),
         do: key
+  end
+
+  # Recovery names the actual input. A translated column has one
+  # input per language, and a multi-select posts repeated field[] values.
+  def offline?(_, _, []), do: false
+
+  def offline?(member, key, names) do
+    name = member.entry.__struct__.__naming__().singular <> Enum.map_join(Entry.path(key), &"[#{&1}]")
+
+    name in names or
+      (is_atom(key) and (name <> "[]") in names and match?({:array, _}, member.entry.__struct__.__schema__(:type, key)))
   end
 
   # A custom control may send the whole form without a target. It
@@ -291,21 +312,43 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     end
   end
 
+  # Raw browser values (for example "false") and their cast values
+  # represent the same input on a validated form or a saved entry.
+  def matches?(source, key, raw) do
+    value = read(source, key)
+    value == raw or (is_atom(key) and cast_matches?(source.data, key, raw, value))
+  end
+
+  # Use the changeset's empty-value rules for blank strings and arrays.
+  defp cast_matches?(data, key, raw, value) do
+    cast = Changeset.cast(data, %{key => raw}, [key])
+    cast.valid? and Changeset.get_field(cast, key) == value
+  end
+
   # A picker which calls put_change on a validated form inherits both
   # its earlier input and its cast result. That pair is a snapshot, not
   # a fresh write by the picker. A setter replacing the value still wins.
-  def carried?(%{action: :validate, params: params} = source, key) when is_map(params) do
-    case fetch(params, key) do
+  def picker_value(source, key, held) do
+    field = Entry.parent(key)
+    absent? = not Map.has_key?(source.changes, field) and not Keyword.has_key?(source.errors, field)
+
+    case validated_param(source, key) do
       {:ok, raw} ->
-        value = read(source, key)
-        value == raw or (is_atom(key) and Ecto.Type.cast(source.types[key], raw) == {:ok, value})
+        cond do
+          matches?(source, key, raw) -> {:ok, held}
+          # Setting the saved value removes the change. Replace the old
+          # param too, or the input keeps showing the previous edit.
+          absent? -> {:ok, read(source, key)}
+          true -> nil
+        end
 
       :error ->
-        false
+        if absent?, do: {:ok, held}
     end
   end
 
-  def carried?(_, _), do: false
+  defp validated_param(%{action: :validate, params: params}, key) when is_map(params), do: fetch(params, key)
+  defp validated_param(_, _), do: :error
 
   defp translations(value) do
     case I18nString.cast(value) do

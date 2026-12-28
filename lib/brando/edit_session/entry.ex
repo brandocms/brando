@@ -31,15 +31,36 @@ defmodule Brando.EditSession.Entry do
 
   defp replica(field) do
     field
-    |> Map.take([:operation, :order, :sequences, :value, :initial])
+    |> Map.take([:operation, :order, :sequences, :contributors, :value, :initial])
     |> Map.put(:pending?, Text.pending?(field))
     |> Map.put(:version, {field.name, field.rev})
   end
 
+  # The last operation identifies a write. Every contributor to a
+  # shared text since the last save can recover its merged value.
+  def authored?(%{pending?: true, operation: op} = held, user_id),
+    do: op.author_id == user_id or is_map_key(held[:contributors] || %{}, user_id)
+
+  def authored?(_, _), do: false
+
   # No order or authorship is assigned for a redelivered Yjs update.
   def bound(text, {:entry, key} = id, client, epoch, identity) when not is_tuple(key) or tuple_size(key) == 2 do
     op = operation(client, key, identity, :text)
-    field = accept(text.fields[id], op, epoch)
+    field = text.fields[id]
+
+    # Text.update already advanced the revision. Keep the last pending
+    # revision per earlier author so a save in flight settles only those
+    # who hadn't edited the field again after its collection.
+    contributors =
+      if field[:operation] && field[:saved_rev] != field.rev - 1 do
+        (field[:contributors] || %{})
+        |> Map.put(field.operation.author_id, field.rev - 1)
+        |> Map.delete(op.author_id)
+      else
+        %{}
+      end
+
+    field = field |> accept(op, epoch) |> Map.put(:contributors, contributors)
     {replica(field), put_in(text.fields[id], field)}
   end
 
@@ -105,7 +126,7 @@ defmodule Brando.EditSession.Entry do
         _ -> sequences
       end
 
-    Map.merge(field, %{operation: op, order: order(epoch), sequences: sequences})
+    field |> Map.delete(:contributors) |> Map.merge(%{operation: op, order: order(epoch), sequences: sequences})
   end
 
   defp order(epoch), do: {epoch, System.unique_integer([:positive, :monotonic])}
@@ -117,8 +138,9 @@ defmodule Brando.EditSession.Entry do
 
       with true <- is_nil(previous) or is_nil(previous[:order]) or replica.order > previous.order,
            {:ok, names, next} <- Text.input(text, id, replica.value, replica.initial, true) do
-        field = Map.merge(next.fields[id], Map.drop(replica, [:pending?, :version]))
+        field = Map.merge(Map.delete(next.fields[id], :contributors), Map.drop(replica, [:pending?, :version]))
         field = restore_pending(field, replica.pending?)
+        field = restore_contributors(field)
         {Map.put(changes, key, replica(field)), names ++ resets, put_in(next.fields[id], field)}
       else
         _ -> acc
@@ -129,18 +151,37 @@ defmodule Brando.EditSession.Entry do
   defp restore_pending(field, true), do: Map.delete(field, :saved_rev)
   defp restore_pending(field, false), do: Map.put(field, :saved_rev, field.rev)
 
+  # All contributions in the replica belong to this new revision.
+  defp restore_contributors(%{contributors: authors} = field),
+    do: %{field | contributors: Map.new(authors, fn {author, _} -> {author, field.rev} end)}
+
+  defp restore_contributors(field), do: field
+
   # An older replica with the same edit may still think it is pending.
   # Both an acknowledgement and a new baseline outrank that observation.
-  def saved(_, nil, _), do: nil
+  def saved(previous, text, epoch, mode \\ nil)
+  def saved(_, nil, _, _), do: nil
 
-  def saved(previous, text, epoch) do
+  def saved(previous, text, epoch, mode) do
     fields =
-      for {id, %{operation: _} = field} <- text.fields, previous.fields[id] != field, reduce: text.fields do
+      for {{:entry, key} = id, %{operation: _} = field} <- text.fields,
+          field = settle_contributors(field, key, mode),
+          previous.fields[id] != field,
+          reduce: text.fields do
         acc -> Map.put(acc, id, %{field | order: order(epoch)})
       end
 
     %{text | fields: fields}
   end
+
+  defp settle_contributors(%{name: name, contributors: authors} = field, key, {:verified, versions, _}) do
+    case versions[key] do
+      {^name, written} -> %{field | contributors: Map.reject(authors, fn {_, rev} -> rev <= written end)}
+      _ -> field
+    end
+  end
+
+  defp settle_contributors(field, _, _), do: field
 
   def collect(nil, _), do: %{}
 

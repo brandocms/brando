@@ -385,6 +385,10 @@ defmodule Brando.EditSession.Text do
     {Map.put(fields, id, %{field | initial: value}), reset, unloaded}
   end
 
+  defp decision({:working_copy, replaced}, key, %{operation: op}, _),
+    do: if(replaced[key] == op, do: :take, else: :keep)
+
+  defp decision({:working_copy, _}, _, _, _), do: :take
   defp decision(:working_copy, _, _, _), do: :take
 
   # An outside writer can be first to see this insert.
@@ -505,6 +509,8 @@ defmodule Brando.EditSession.Text do
     fresh = Map.merge(%{fresh | initial: old.initial, target: old.target, rev: 1}, metadata)
     if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
   end
+
+  defp stored(entry, key, {:working_copy, _}, _removed), do: stored(entry, key)
 
   # A write that didn't give this new embedded row an id says nothing
   # about it. Another editor can still be adding it to their list.

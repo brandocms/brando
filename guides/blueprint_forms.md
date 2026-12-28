@@ -129,15 +129,24 @@ When two people open the same saved entry, each sees the other's field
 changes as the form validates them. This works on forms with or without
 blocks. The latest edit to a field wins. A required title left blank or
 an invalid date also reaches the other editor, who can correct it.
+Each language of a translated field has its own edit. If you type in
+Norwegian while offline, reconnecting keeps a colleague's English edit.
+An array of tags selected with `:multi_select` counts as one field.
+
 Passwords, redacted fields and rejected rich text stay out of the session
-and recovery copies. Seeing a colleague's work alone creates no private
-recovery copy.
+and recovery copies. A colleague's save leaves these edits on your open
+form. Seeing a colleague's work alone creates no private recovery copy.
+With collaborative text enabled, everyone who has unsaved edits in the
+same field can recover the merged text.
 
 Save includes unsaved changes from both editors in the fields the saving
 form can write. A named form that omits the subtitle, for example, leaves
-an edit to that field pending in forms that offer it. Changes made while
-a save is being written stay in the editor for the next save. When the
-entry's language changes, everyone editing that row stays together.
+an edit to that field pending in forms that offer it. If a save leaves
+one of your edits pending, your recovery copy keeps it, including on an
+entry's first save. Edits made while a save is being written or after
+another editor opened a revision as a working copy stay in the editor
+for the next save. When the entry's language changes, everyone editing
+that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
 before their first save.
 

@@ -166,6 +166,41 @@ defmodule BrandoAdmin.SharedTextTest do
     assert shown(b) == "Shared Om oss"
   end
 
+  test "typing during a working copy's after_save stays pending", %{a: a, b: b, page: page} do
+    a |> with_target(cid_of(a, "#page_form-el")) |> render_hook("store_revision", %{})
+    await(fn -> Repo.get_by(Brando.Revisions.Revision, entry_id: page.id, entry_type: to_string(Page)) != nil end)
+    initial = text(b, %{bind: true})
+    assert %{ok: true} = text(b, insert(initial, "Earlier "))
+    await(fn -> shown(a) == "Earlier Om oss" end)
+    drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
+    a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    await(fn -> shown(a) == "Om oss" end)
+    task = pause_after_save(a, "page")
+    assert_receive {:written, %{title: "Om oss"}}, 5_000
+    assert %{ok: true} = text(b, insert(text(b, %{bind: true}), "Later "))
+    pid = EditSession.whereis(EditSession.ref_for(page))
+    later = EditSession.text(pid, :operations).title.operation
+    send(a.pid, :announce)
+    Task.await(task, 5_000)
+    assert Repo.reload!(page).title == "Om oss"
+    assert %{title: %{pending?: true, operation: ^later}} = EditSession.text(pid, :operations)
+    await(fn -> shown(a) == "Later Earlier Om oss" end)
+    assert shown(b) == "Later Earlier Om oss"
+  end
+
+  test "saving one contributor's edit leaves only subsequent contributors pending", %{a: a, b: b, page: page} do
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "First "))
+    await(fn -> shown(b) == "First Om oss" end)
+    task = pause_after_save(a, "page")
+    assert_receive {:written, %{title: "First Om oss"}}, 5_000
+    assert %{ok: true} = text(b, insert(text(b, %{bind: true}), "Second "))
+    send(a.pid, :announce)
+    Task.await(task, 5_000)
+    await(fn -> shown(a) == "Second First Om oss" end)
+    assert Repo.reload!(page).title == "First Om oss"
+    assert Drafts.list(form_assigns(a).draft.identity) == []
+  end
+
   test "a client cannot subscribe to unlisted or malformed field paths", %{a: a} do
     for path <- [["page", "rendered_blocks"], ["page", "creator_id"], ["page", nil], ["page", "title", "id"]] do
       a |> with_target(cid_of(a, "#page_form-el")) |> render_hook("shared_text", %{path: path, bind: true})

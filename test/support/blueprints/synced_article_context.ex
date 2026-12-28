@@ -41,7 +41,14 @@ defmodule Brando.SyncTest do
   mutation :duplicate, {Article, change_fields: [:title, :slug]}
 
   # SharedTextTest can reject a valid form inside the database write.
-  defoverridable update_article: 2
+  defoverridable update_article: 2, create_article: 2, create_article: 3
+
+  def create_article(changeset, user, opts \\ []) do
+    case Process.delete({__MODULE__, :prepare_create}) do
+      nil -> super(changeset, user, opts)
+      prepare -> super(Ecto.Changeset.prepare_changes(changeset, prepare), user, opts)
+    end
+  end
 
   def update_article(changeset, user) do
     case Process.delete({__MODULE__, :prepare_update}) do

@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Forms
   alias Brando.Blueprint.Forms.Input
+  alias Brando.Blueprint.Sensitive
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Text
@@ -76,6 +77,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def join(socket), do: {socket, []}
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
+
+  # The first successful insert changes the session key. Transfer only
+  # this creation's outstanding edits, with their original identities.
+  defp held(%{ref: ref} = member, %{created_ref: ref} = old),
+    do: visible(member, private_edits(old))
+
   defp held(_, _), do: %{}
 
   defp new_member(socket, entry, creation) do
@@ -139,6 +146,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  # A working copy replaces the operations this editor had seen when
+  # opening it. Subsequent edits retain their identity across a restart.
+  def detach_for_copy(socket) do
+    replaced = Map.new(operations(socket), fn {key, held} -> {key, held.operation} end)
+    socket |> assign(:replaced_operations, replaced) |> detach()
+  end
+
   def detach(socket) do
     if member = Process.delete({__MODULE__, socket.assigns.id}) do
       Process.demonitor(member.monitor, [:flush])
@@ -162,16 +176,60 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  # Refresh the replica before the draft is settled. The write can
+  # have dropped a field or a later edit can already have replaced it.
+  def committed(socket, entry, {receipts, operations}) do
+    if member = membership(socket) do
+      current = %{member | operations: visible(member, operations || member.operations)}
+      remember(if is_nil(member.entry.id), do: Map.put(current, :created_ref, EditSession.ref_for(entry)), else: current)
+    end
+
+    assign(socket, :saved_operations, receipts)
+  end
+
+  defp private_edits(member) do
+    Map.filter(member.operations, fn {_, held} -> Entry.authored?(held, member.user.id) end)
+  end
+
+  def remaining(socket, saved, main) do
+    with %{} = member <- membership(socket),
+         edits = Map.reject(private_edits(member), fn {key, held} -> Inputs.matches?(saved, key, held.value) end),
+         true <- map_size(edits) > 0 do
+      params =
+        Enum.reduce(edits, main, fn {key, held}, acc ->
+          overlay_field({key, Brando.Drafts.Params.snapshot(held.value)}, acc, socket.assigns.form.source)
+        end)
+
+      {private, _} = private_params(socket, params, [])
+      private
+    else
+      _ -> nil
+    end
+  end
+
+  # A plain form can edit literal text an alternate rich form refuses.
+  # Like a redacted field it belongs only to this changeset until saved.
+  def private_input?(socket, changeset, key) do
+    Sensitive.field?(changeset.data.__struct__, key) or local_literal?(membership(socket), changeset, key)
+  end
+
+  defp local_literal?(nil, _, _), do: false
+
+  defp local_literal?(member, source, key) do
+    key in member.fields.rich and Map.has_key?(source.changes, key) and not Brando.RichText.refused?(source, key) and
+      not Text.safe?(key, Changeset.get_field(source, key), member.fields.rich)
+  end
+
   def authored(socket) do
-    for {key, %{pending?: true, operation: op}} <- operations(socket),
-        op.author_id == socket.assigns.current_user.id,
+    for {key, held} <- operations(socket),
+        Entry.authored?(held, socket.assigns.current_user.id),
         uniq: true,
         do: Entry.parent(key)
   end
 
   def received(socket) do
-    for {key, %{pending?: true, operation: op}} <- operations(socket),
-        op.author_id != socket.assigns.current_user.id,
+    for {key, %{pending?: true} = held} <- operations(socket),
+        not Entry.authored?(held, socket.assigns.current_user.id),
         do: key
   end
 
@@ -195,11 +253,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           end
       end
 
-    received =
-      for key <- received(socket),
-          name = socket.assigns.singular <> Enum.map_join(Entry.path(key), &"[#{&1}]"),
-          name not in offline,
-          do: key
+    received = Enum.reject(received(socket), &Inputs.offline?(member, &1, offline))
 
     omitted = received ++ hidden_edits(member, params)
 
@@ -229,22 +283,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # This includes a second language of the same localized input.
   defp missing(member, changeset, source) do
     for {key, %{pending?: true} = held} <- visible(member, member.operations),
-        keep?(source, member, changeset, key, held),
+        {:ok, value} <- [kept_value(source, changeset, key, held.value)],
         into: %{},
-        do: {key, held.value}
+        do: {key, value}
   end
 
-  # A picker can hold an older changeset than its parent. A field absent
-  # from its explicit changes must not undo another editor's typing.
-  defp keep?(:action, member, changeset, key, held) do
-    field = Entry.parent(key)
-    omitted? = not Map.has_key?(changeset.changes, field) and not Keyword.has_key?(changeset.errors, field)
-
-    held.operation.author_id != member.user.id and (omitted? or Inputs.carried?(changeset, key))
-  end
-
-  defp keep?(:translation, _, _, _, _), do: true
-  defp keep?(_, _, changeset, key, _), do: omitted?(changeset.params || %{}, key)
+  defp kept_value(:action, changeset, key, value), do: Inputs.picker_value(changeset, key, value)
+  defp kept_value(:translation, _, _, value), do: {:ok, value}
+  defp kept_value(_, changeset, key, value), do: if(omitted?(changeset.params || %{}, key), do: {:ok, value})
 
   defp omitted?(params, {field, locale}), do: not Map.has_key?(params[to_string(field)] || %{}, locale)
   defp omitted?(params, key), do: not Map.has_key?(params, to_string(key))
@@ -295,6 +341,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{} = member <- membership(socket),
          {:ok, fresh} <- authorized(socket, member),
          true <- can_edit?(fresh) do
+      remember(fresh)
       %{superuser?: fresh.access.superuser?, member: fresh}
     else
       nil -> %{superuser?: Boundary.superuser?(socket.assigns.current_user), member: nil}
@@ -397,7 +444,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
         {key, _} ->
           previous = Text.stored(changeset.data, key)
-          Text.stored(entry, key) != previous or requested(changeset, key) == previous
+          written = Text.stored(entry, key)
+          # A different asset is a different pick, never a normalization.
+          if key in (save.text_snapshot[:asset_keys] || []),
+            do: written == requested(changeset, key),
+            else: written != previous or requested(changeset, key) == previous
       end)
 
     put_in(save.text_snapshot.versions, accepted)
@@ -728,8 +779,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     Enum.filter(values, fn
       # A stale list stays as it was on this form. Its old value cannot
       # acknowledge a shared revision.
-      {{field, _, _} = key, _} -> field not in stale and Rows.permitted(socket.assigns.form.source, member, key)
-      {key, value} -> Inputs.permitted?(member, key, value, versions)
+      {{field, _, _} = key, _} ->
+        field not in stale and Rows.permitted(socket.assigns.form.source, member, key)
+
+      {key, value} ->
+        Inputs.permitted?(member, key, value, versions) and not local_literal?(member, socket.assigns.form.source, key)
     end)
   end
 
@@ -954,7 +1008,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
     values = receive_fields(member, keys)
-    {socket, scalar_changes(socket.assigns.form.source, values)}
+    {socket, changes(socket, member, values)}
   end
 
   defp deliver(socket, member, {:change, {:entry, field}, payload, origin}) do
@@ -963,9 +1017,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         {socket, []}
 
       changes ->
+        local? = origin == self() or Entry.authored?(payload[:operation], member.user.id)
+
         changes =
           if is_nil(payload[:operation]) or receive_operations(member, %{field => payload.operation}) != %{},
-            do: Enum.map(changes, &Map.put(&1, :local?, origin == self())),
+            do: Enum.map(changes, &Map.put(&1, :local?, local?)),
             else: []
 
         {send_update(socket, payload, origin), changes}

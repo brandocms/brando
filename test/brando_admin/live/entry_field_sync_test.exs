@@ -151,6 +151,23 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     await(fn -> form_field(b, :unpublish_at) == ~U[2026-03-01 10:00:00Z] end)
   end
 
+  test "moving publication across expiry adds and clears the expiry error on the peer", c do
+    Repo.update_all(from(p in Page, where: p.id == ^c.page.id),
+      set: [publish_at: ~U[2026-01-01 10:00:00Z], unpublish_at: ~U[2026-03-01 10:00:00Z]]
+    )
+
+    {a, b} = reopen(c)
+    edit_dates(a, "publish_at", %{"publish_at" => "2026-04-01T10:00:00Z", "unpublish_at" => "2026-03-01T10:00:00Z"})
+    await(fn -> form_field(b, :publish_at) == ~U[2026-04-01 10:00:00Z] end)
+    assert Keyword.has_key?(form_errors(b), :unpublish_at)
+    refute source(b).valid?
+
+    edit_dates(a, "publish_at", %{"publish_at" => "2026-02-01T10:00:00Z", "unpublish_at" => "2026-03-01T10:00:00Z"})
+    await(fn -> form_field(b, :publish_at) == ~U[2026-02-01 10:00:00Z] end)
+    refute Keyword.has_key?(form_errors(b), :unpublish_at)
+    assert source(b).valid?
+  end
+
   test "an invalid date and its correction reach the other editor as input", c do
     Repo.update_all(from(p in Page, where: p.id == ^c.page.id),
       set: [publish_at: ~U[2026-01-01 10:00:00Z], unpublish_at: ~U[2026-03-01 10:00:00Z]]

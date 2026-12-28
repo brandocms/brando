@@ -24,7 +24,7 @@ defmodule Brando.SelectCreateTest.Category do
   attributes do
     attribute :title, :string, required: true
     attribute :kind, :string
-    attribute :note, :string
+    attribute :note, :string, redact: true
     attribute :slug, :string
     attribute :tags, {:array, :string}
   end
@@ -201,6 +201,7 @@ defmodule Brando.SelectCreateTest do
   end
 
   mutation :create, Category
+  mutation :update, Category
   mutation :create, Card
 
   def create_stub(_changeset, _user), do: {:error, :unavailable}

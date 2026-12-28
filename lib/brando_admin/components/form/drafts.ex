@@ -589,6 +589,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def saved(%{assigns: %{draft: draft}} = socket, entry) when is_map(draft) do
     generation = draft.save_generation || draft.generation
+    cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
+    main = main_params(socket, cs)
+    remaining = SharedText.remaining(socket, cs, main)
     # Settle copies of the PREVIOUS saved content before switching baselines.
     # Merely hiding them would turn them into apparent unsaved work after save.
     {:ok, _} =
@@ -599,16 +602,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compact: true
       )
 
-    Drafts.resolve(draft.identity, draft.id, generation, compact: true)
-    # Only a complete, successfully saved restore releases the original payload.
-    # Failed/partial restores and newer generations retain their recovery content.
-    if draft.selected && draft.issues == [] && draft.generation <= generation,
-      do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
+    unless remaining, do: resolve_saved_copy(draft, generation)
 
     Drafts.rebind_entry(draft.identity, draft.id, entry.id)
     if draft.selected, do: Drafts.rebind_entry(draft.identity, draft.selected.id, entry.id)
     identity = %{draft.identity | entry_id: entry.id}
-    cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
 
     blocks =
       Map.new(socket.assigns.form_blueprint.blocks, fn field ->
@@ -621,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       end)
 
     payload = %{
-      "main" => main_params(socket, cs),
+      "main" => main,
       "blocks" => blocks,
       "transformers" => transformers,
       "modules" => Modules.manifest(blocks)
@@ -629,14 +627,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     checksum = Content.checksum(payload)
 
-    socket
-    |> put_draft(%{
+    id = if remaining, do: draft.id, else: Ecto.UUID.generate()
+
+    current = %{
       draft
-      | id: Ecto.UUID.generate(),
+      | id: id,
         identity: identity,
         capture: nil,
         save_generation: nil,
-        candidates: candidates(socket, identity, checksum, compact: true),
+        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id == id)),
         selected: nil,
         issues: [],
         unavailable: [],
@@ -648,13 +647,43 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         baseline: checksum,
         checksum: checksum,
         saved_at: nil
-    })
-    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: draft.generation <= generation})
+    }
+
+    socket
+    |> put_draft(keep_remaining(socket, current, payload, remaining))
+    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: is_nil(remaining) and draft.generation <= generation})
   rescue
     _ -> fail_capture(socket)
   end
 
   def saved(socket, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
+
+  defp resolve_saved_copy(draft, generation) do
+    Drafts.resolve(draft.identity, draft.id, generation, compact: true)
+    # Only a complete, successfully saved restore releases the original payload.
+    # Failed/partial restores and newer generations retain their recovery content.
+    if draft.selected && draft.issues == [] && draft.generation <= generation,
+      do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
+  end
+
+  defp keep_remaining(_, draft, _, nil), do: draft
+
+  # A redirect may unmount the browser before it can recapture. Keep
+  # this author's pending fields immediately, on the newly saved row.
+  defp keep_remaining(socket, draft, payload, remaining) do
+    payload = %{payload | "main" => remaining}
+    generation = max(draft.generation, draft.persisted) + 1
+    {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
+
+    %{
+      draft
+      | generation: generation,
+        persisted: generation,
+        checksum: Content.checksum(payload),
+        status: :saved,
+        saved_at: DateTime.utc_now()
+    }
+  end
 
   @doc """
   Another tab saved the entry, and the form took the saved values in the
