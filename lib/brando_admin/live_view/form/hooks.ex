@@ -1579,9 +1579,12 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     if Engine.record_policy?(schema), do: refresh_agents(schema, :all)
 
     if schema && from != BrandoAdmin.Presence.tab() do
+      # The saved row reaches the cluster. Edit and verification counters
+      # are ordered only on the node running the entry's session.
       send_update(BrandoAdmin.Components.Form,
         id: "#{schema.__naming__().singular}_form",
         event: "take_saved_entry",
+        confirmed: if(saved[:node] == node(), do: saved[:confirmed]),
         keys: saved[:keys],
         tab: from
       )

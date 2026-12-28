@@ -795,7 +795,7 @@ defmodule BrandoAdmin.Components.Form.Input do
     include:
       ~w(class placeholder phx-hook phx-debounce rows phx-update data-slug-for data-slug-type data-slug-prefix data-autosize autocomplete autocorrect spellcheck readonly form)
 
-  attr :field, FormField, doc: "a form field struct retrieved from the form, for example: @form[:email]"
+  attr :field, FormField, default: nil, doc: "a form field struct retrieved from the form, for example: @form[:email]"
 
   attr :hidden_input, :boolean, default: true
   attr :sync_insert, :boolean, default: false, doc: "`:string_list` only: send an inserted row at once"
@@ -953,6 +953,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       type={@type}
       name={@name}
       id={@id}
+      data-entry-observed={observation(@field)}
       aria-invalid={@aria_invalid}
       aria-describedby={@aria_describedby}
       aria-required={@aria_required}
@@ -983,6 +984,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       name={@name}
       id={@id}
       value={@value}
+      data-entry-observed={observation(@field)}
       phx-hook={@hook}
       aria-invalid={@aria_invalid}
       aria-describedby={@aria_describedby}
@@ -991,6 +993,11 @@ defmodule BrandoAdmin.Components.Form.Input do
     />
     """
   end
+
+  # LiveView can retain the control's displayed value while patching
+  # the rest of the form, including the corresponding hidden input.
+  defp observation(%FormField{form: %{options: opts}, field: key}), do: opts[:entry_observed][key]
+  defp observation(_), do: nil
 
   # Every control the admin renders passes through `input/1`, so the accessible
   # state of a field is decided here rather than in the ~20 wrapper components.

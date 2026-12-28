@@ -1,5 +1,6 @@
 defmodule Brando.Drafts.Params do
   @moduledoc "Versionable, JSON-safe editor parameters, including values that failed casting."
+  alias Brando.Blueprint.Sensitive
   alias Ecto.Changeset
 
   @ignored ~w(__meta__ __struct__ password password_confirmation password_hash inserted_at updated_at edited_at content_modified_at updated_by_id rendered_at)
@@ -30,7 +31,7 @@ defmodule Brando.Drafts.Params do
         end)
 
       virtuals = if mod == Brando.Content.Block && Map.get(value, :slot_remap), do: [:slot_remap], else: []
-      value |> Map.take(mod.__schema__(:fields) ++ assocs ++ virtuals) |> snapshot()
+      value |> Map.take((mod.__schema__(:fields) ++ assocs ++ virtuals) -- mod.__schema__(:redact_fields)) |> snapshot()
     else
       value |> Map.from_struct() |> snapshot()
     end
@@ -55,7 +56,7 @@ defmodule Brando.Drafts.Params do
   defp snapshot_field(_key, value), do: snapshot(value)
 
   defp data(value) when is_map(value) and not is_struct(value),
-    do: Map.new(value, fn {k, v} -> {to_string(k), data(v)} end)
+    do: for({k, v} <- value, not Sensitive.password?(k), into: %{}, do: {to_string(k), data(v)})
 
   defp data(value) when is_list(value), do: Enum.map(value, &data/1)
   defp data(value), do: snapshot(value)
@@ -86,9 +87,22 @@ defmodule Brando.Drafts.Params do
   # Only invalid fields overlay the cast result. Replaying every raw param
   # would resurrect deleted rows and reverse one-shot picker/structural edits.
   def preserve_invalid(params, %Changeset{} = cs) do
-    Enum.reduce(cs.errors, params, fn {field, _}, acc ->
+    schema = Map.get(cs.data, :__struct__)
+
+    Enum.reduce(cs.errors, Sensitive.drop(params, schema), fn {field, _}, acc ->
       key = to_string(field)
-      if cs.params && Map.has_key?(cs.params, key), do: Map.put(acc, key, snapshot_field(key, cs.params[key])), else: acc
+
+      cond do
+        Sensitive.field?(schema, field) or Brando.RichText.refused?(cs, field) ->
+          Map.delete(acc, key)
+
+        cs.params && Map.has_key?(cs.params, key) ->
+          value = key |> snapshot_field(cs.params[key]) |> Sensitive.invalid(schema, field)
+          Map.put(acc, key, value)
+
+        true ->
+          acc
+      end
     end)
   end
 
@@ -119,7 +133,9 @@ defmodule Brando.Drafts.Params do
   end
 
   def clean(params) do
-    Map.reject(params, fn {key, _} -> key in @ignored or String.starts_with?(key, ["rendered_", "_unused_", "__"]) end)
+    Map.reject(params, fn {key, _} ->
+      key in @ignored or Sensitive.password?(key) or String.starts_with?(key, ["rendered_", "_unused_", "__"])
+    end)
   end
 
   def without_identity(params) when is_map(params) do

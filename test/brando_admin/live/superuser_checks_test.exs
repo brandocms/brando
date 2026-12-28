@@ -174,9 +174,9 @@ defmodule BrandoAdmin.SuperuserChecksTest do
       assert Repo.get!(Article, article.id).subtitle == "Crafted"
     end
 
-    # The answer comes from the view's authorization, read once per check,
-    # not once per input or per edit
-    test "an edit reads no group membership", %{article: article, outsider: outsider} do
+    # Sharing is itself a write. Resolve the current grants once for the
+    # entire form, even for an edit that also changes other inputs.
+    test "an edit reads group membership once for all the inputs", %{article: article, outsider: outsider} do
       view = open(outsider, article)
       test = self()
       id = {__MODULE__, :membership_reads, test}
@@ -202,6 +202,7 @@ defmodule BrandoAdmin.SuperuserChecksTest do
       view |> form(@form) |> render_change(%{"article" => %{"title" => "Edited"}})
       settle(view)
 
+      assert_received :membership_read
       refute_received :membership_read
     end
   end

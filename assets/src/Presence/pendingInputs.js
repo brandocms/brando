@@ -60,6 +60,7 @@ const entryRichText = el =>
 export default function pendingInputs({ now = () => Date.now(), activeElement = () => document.activeElement } = {}) {
   const lastInput = new WeakMap()
   const typedValues = new WeakMap()
+  const richChanges = new WeakMap()
   const serverValue = new WeakMap()
   // What the server last rendered into a block's input
   const rendered = new WeakMap()
@@ -84,6 +85,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   // This editor typed into `input`.
   const typed = input => {
     if (!blockInput(input) && !entryRichText(input)) return
+    richChanges.delete(input)
     lastInput.set(input, now())
     serverValue.delete(input)
     const values = typedValues.get(input) || []
@@ -92,12 +94,65 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     typedValues.set(input, values)
   }
 
+  const releaseRichChange = input => {
+    if (!richChanges.delete(input)) return
+    lastInput.delete(input)
+    typedValues.delete(input)
+  }
+
+  // Offline changes travel in the recovered form, with its existing input
+  // sequence. The recovery reply covers only edits present in that snapshot.
+  const offline = (input, sequence) => {
+    if (entryRichText(input)) richChanges.set(input, sequence)
+  }
+
+  const recovered = (form, sequence) => {
+    for (const input of form.querySelectorAll('.tiptap-text')) {
+      const edit = richChanges.get(input)
+      if (Number.isInteger(edit) && edit <= sequence) releaseRichChange(input)
+    }
+  }
+
+  // LiveView pushes the hidden input's change after its debounce. Only the
+  // reply to that push confirms the edit. A patch can show identical HTML
+  // before we send it, and typing again invalidates even an identical push.
+  const pushed = ({ target, detail: { eventType, loadingComplete } }) => {
+    if (eventType !== 'change' || !lastInput.has(target) || !entryRichText(target)) return
+    richChanges.set(target, loadingComplete)
+    loadingComplete.then(() => {
+      if (richChanges.get(target) === loadingComplete) releaseRichChange(target)
+    })
+  }
+
   // A Globals form needs to keep the starting value with the typing
   // this check protects, before LiveView patches any of its inputs.
   const keepsRichText = (from, to, active = activeElement()) => {
-    const own = (typedValues.get(from) || []).includes(to.value)
     const typedAt = lastInput.get(from)
-    return from.value !== to.value && editorInUse(from, active) && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))
+    if (typedAt === undefined || from.value === to.value || !editorInUse(from, active)) return false
+    return richChanges.has(from) || now() - typedAt < PENDING_INPUT_MS || typedValues.get(from)?.includes(to.value)
+  }
+
+  // A patch can update the form's hidden fingerprint while the control
+  // keeps its old value. Carry just the public fingerprint of that value
+  // with the control until a patch replaces it or the editor types.
+  const retain = (from, to) => {
+    const digest = from.dataset?.entryRetained || from.dataset?.entryObserved
+    if (!digest || !from.form || from.name !== to.name) return
+    to.dataset.entryRetained = digest
+    if (!from.form.brandoRetained) {
+      from.form.brandoRetained = new Set()
+      from.form.addEventListener('formdata', serialize)
+    }
+    from.form.brandoRetained.add(from.name)
+  }
+
+  // FormData is shared by LiveView validations and both save requests.
+  const serialize = ({ target, formData }) => {
+    for (const name of target.brandoRetained) {
+      const digest = target.elements.namedItem(name)?.dataset?.entryRetained
+      if (!digest) target.brandoRetained.delete(name)
+      else if (formData.has(name)) formData.set(name.replace(/^[^[]+/, '__entry_observed'), digest)
+    }
   }
 
   // LiveView is about to patch `from` with `to` (morphdom's onBeforeElUpdated).
@@ -110,17 +165,15 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     // on the input's debounce, which would then send the older value. Other
     // values are the server's (a handed-over edit), and are taken.
     if (entryRichText(from)) {
-      if (from.value === to.value) {
-        typedValues.delete(from)
-        return
-      }
       if (keepsRichText(from, to, active)) {
+        retain(from, to)
         to.value = from.value
         to.setAttribute('value', from.value)
       }
       return
     }
 
+    if (from === active && from.value !== to.value) retain(from, to)
     if (!blockInput(from)) return
     rendered.set(from, to.value)
     const focused = from === active
@@ -222,5 +275,5 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     blurred = { el: new WeakRef(el), at: now() }
   }
 
-  return { typed, patching, keepsRichText, left, went, came, focused, unfocused, clear }
+  return { typed, pushed, offline, recovered, releaseRichChange, patching, keepsRichText, left, went, came, focused, unfocused, clear }
 }

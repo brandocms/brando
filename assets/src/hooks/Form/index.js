@@ -6,6 +6,7 @@ import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import dirtyFields from '../../Presence/dirtyFields'
+import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
 import {
@@ -28,11 +29,29 @@ export default (app) => ({
     // Count local input even in a widget that stops the event bubbling.
     // Bound documents report their own local changes, including undo.
     this.$form.brandoInputRevision = 0
-    this.trackInput = ({ target }) => {
+    // A retry or LiveView's form recovery sends the same stamp. Sequence
+    // numbers identify input within this editor, never order two editors.
+    const stream = crypto.randomUUID?.()
+    const operation = this.$form.elements.namedItem('__entry_operation')
+    const inputSeen = new WeakSet()
+    this.trackInput = ({ target, type }) => {
       if (target.brandoText?.binding) return
+      // Some custom controls only dispatch change. A native control's
+      // change on blur must not advance the identity of an earlier input.
+      if (type === 'change' && inputSeen.delete(target)) return
+      if (type === 'input') inputSeen.add(target)
+      if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
+      if (stream && operation && target.form === this.$form) {
+        operation.value = `${stream}:${this.$form.brandoInputRevision}`
+        if (this.onOfflineInput) pending.offline(target, this.$form.brandoInputRevision)
+      }
     }
+    this.handleEvent('b:entry_recovered', ({ stream: owner, sequence }) => {
+      if (owner === stream) pending.recovered(this.$form, sequence)
+    })
     this.el.addEventListener('input', this.trackInput, true)
+    this.el.addEventListener('change', this.trackInput, true)
     this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
@@ -155,6 +174,21 @@ export default (app) => ({
       this.dirtyFields.set(user_id, fields, label)
     })
 
+    // LiveView leaves a focused input alone. A peer can correct a field
+    // that just gained focus because we submitted an invalid form. Keep
+    // unsent typing, the selection, and ownership of any Yjs binding.
+    this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
+      if (this.$form.id !== `${form}_form`) return
+      const input = this.$form.elements.namedItem(name)
+      if (input?.brandoText || input?.value !== from || from === to) return
+      if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
+      const { selectionStart, selectionEnd, selectionDirection } = input
+      delete input.dataset.entryRetained
+      input.value = to
+      if (selectionStart != null) input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      input.dispatchEvent(new Event('autosize:update'))
+    })
+
     // Another editor's tab moved to an entry field, which is locked for us
     // while they are in it, or left it (`field` is null), which releases it.
     // Locks are per tab: one editor can be in two fields from two tabs.
@@ -196,6 +230,9 @@ export default (app) => ({
         presence.setAttribute('data-presence-for', opts.field)
         presence.classList.add('field-presence-user')
         presence.style.setProperty('--presence-color', color)
+        // The lock belongs to the tab. Another named form can have a
+        // different URL and no avatar here, but its blur must still unlock.
+        fieldPresence.appendChild(presence)
         // grab the user's avatar from the page presences
         const userAvatar = document.querySelector(
           `.page-presences [data-presence-user-id="${opts.user_id}"] .avatar`
@@ -204,7 +241,6 @@ export default (app) => ({
         if (userAvatar) {
           const clonedAvatar = userAvatar.cloneNode(true)
           presence.appendChild(clonedAvatar)
-          fieldPresence.appendChild(presence)
           // Text: the label is the other user's display name
           tippy(clonedAvatar, { content: clonedAvatar.dataset.popover })
         }
@@ -269,6 +305,7 @@ export default (app) => ({
     this.el.removeEventListener('click', this.beforeCollection, true)
     this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
+    this.el.removeEventListener('change', this.trackInput, true)
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()

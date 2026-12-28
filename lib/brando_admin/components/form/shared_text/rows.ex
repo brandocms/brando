@@ -5,9 +5,9 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
   Both receiving a change and overlaying a stale submit match by key.
   """
 
-  alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Forms.Subform
+  alias Brando.Blueprint.Sensitive
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
@@ -20,7 +20,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
          {%Changeset{} = row, name} <- locate(entries, path),
          key when is_binary(key) <- SubformHelpers.row_key(row),
          1 <- Enum.count(List.wrap(entries), &(SubformHelpers.row_key(&1) == key)),
-         {leaf, kind} <- input(subform, row, name, member.user) do
+         {leaf, kind} <- input(subform, row, name, member.access.superuser?) do
       {:ok, {:entry, {field, key, leaf}}, kind, Changeset.get_field(row, leaf), nil}
     else
       _ -> :error
@@ -180,13 +180,14 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   defp locate(_, _), do: :error
 
-  defp subforms(%{entry: %schema{}, form: form, user: user}) do
-    locked = LockedFields.keys(schema, form, Boundary.superuser?(user))
+  defp subforms(%{frontend: %{}}), do: %{}
 
+  defp subforms(%{entry: %schema{}, form: form, locked: locked}) do
     for tab <- form.tabs,
         group <- tab.fields,
         %Subform{name: field} = subform <- group.fields,
         field not in locked,
+        not Sensitive.field?(schema, field),
         schema.__schema__(:embed, field) || match?(%Ecto.Association.Has{}, schema.__schema__(:association, field)),
         into: %{},
         do: {to_string(field), subform}
@@ -201,11 +202,12 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
     end
   end
 
-  defp input(subform, %{data: %schema{}}, name, user) do
+  defp input(subform, %{data: %schema{}}, name, superuser?) do
     Enum.find_value(subform.sub_fields, fn
       %Input{name: leaf, type: type} = input when type in [:text, :textarea, :email, :url, :phone, :slug, :rich_text] ->
         if to_string(leaf) == name and schema.__schema__(:type, leaf) == :string and
-             !input.opts[:hidden] and not LockedFields.locked_input?(input, Boundary.superuser?(user)),
+             not Sensitive.field?(schema, leaf) and !input.opts[:hidden] and
+             not LockedFields.locked_input?(input, superuser?),
            do: {leaf, if(type == :rich_text, do: :rich, else: :plain)}
 
       _ ->
@@ -217,7 +219,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
     with %Subform{} = subform <- subforms(member)[to_string(field)],
          entries = SubformHelpers.current_entries(source, field),
          [row] <- Enum.filter(List.wrap(entries), &(SubformHelpers.row_key(&1) == key)),
-         {^leaf, _} <- input(subform, row, to_string(leaf), member.user) do
+         {^leaf, _} <- input(subform, row, to_string(leaf), member.access.superuser?) do
       true
     else
       _ -> false
@@ -236,9 +238,10 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
         before = keyed_rows(previous, field),
         {key, [row]} <- keyed_rows(source, field),
         leaf <- leaves(subform),
+        not Brando.RichText.refused?(row, leaf),
         value <- [Changeset.get_field(row, leaf)],
         replaced?(before[key], key, leaf, value, mode),
-        {^leaf, _} <- [input(subform, row, to_string(leaf), member.user)],
+        {^leaf, _} <- [input(subform, row, to_string(leaf), member.access.superuser?)],
         into: %{},
         do: {{field, key, leaf}, value}
   end

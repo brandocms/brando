@@ -781,7 +781,9 @@ defmodule Brando.SyncTest.Article do
   # the entry without it if it came first.
   def write_after_save(%{title: "Written after save" <> _} = entry, _user) do
     Process.sleep(300)
-    entry |> Ecto.Changeset.change(subtitle: "Set by after_save") |> Brando.Repo.update!()
+    saved = entry |> Ecto.Changeset.change(subtitle: "Set by after_save") |> Brando.Repo.update!()
+    if callback = Process.delete({Brando.SyncTest, :after_save}), do: callback.()
+    saved
   end
 
   def write_after_save(_entry, _user), do: :ok

@@ -855,10 +855,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert Enum.find(multi.block.children, &(&1.uid == "metas-child")).identifier_metas == Map.take(@metas, [@two])
     end
 
-    # Meta fields are the datasource's, named by whoever set it up: a name
-    # a snapshot leaves out of a row is a field like any other below the
-    # metas, in a recovery copy as in the save that applies it.
-    test "a recovery copy keeps meta fields of any name", c do
+    # The datasource can use names reserved for row bookkeeping. The
+    # restriction on passwords applies at every depth of a recovery copy.
+    test "a recovery copy keeps arbitrary meta names except passwords", c do
       fields = %{
         "password" => "p",
         "updated_at" => "u",
@@ -871,12 +870,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       metas = %{@one => fields, "__entry" => %{"day" => "1"}}
       [intro | _] = rows = put_metas(c.work, metas)
 
-      assert get_in(Params.snapshot(intro), ["block", "identifier_metas"]) == metas
+      safe = update_in(metas, [@one], &Map.delete(&1, "password"))
+      assert get_in(Params.snapshot(intro), ["block", "identifier_metas"]) == safe
 
       # a copy of a form that changed them, as the recovery capture takes it
-      metas = put_in(metas, [@one, "password"], "q")
+      metas = metas |> put_in([@one, "password"], "q") |> put_in([@one, "updated_at"], "changed")
+      safe = put_in(safe, [@one, "updated_at"], "changed")
       copy = intro |> posted(metas, c.user) |> Params.snapshot()
-      assert get_in(copy, ["block", "identifier_metas"]) == metas
+      assert get_in(copy, ["block", "identifier_metas"]) == safe
       # the block's own fields of those names are still left out
       refute Map.has_key?(copy["block"], "updated_at")
       refute Map.has_key?(copy["block"], "rendered_html")
@@ -888,7 +889,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
         c.user
       )
 
-      assert saved_metas(c.work) == metas
+      assert saved_metas(c.work) == safe
     end
 
     test "a field that leaves an entry is removed, and the entry's others stay", c do

@@ -119,7 +119,7 @@ defmodule Brando.Drafts do
 
   defp store_draft(existing, checksum, attrs) do
     if existing && existing.checksum == checksum do
-      update_metadata(existing, Map.take(attrs, [:generation, :expires_at]))
+      update_metadata(existing, Map.take(attrs, [:generation, :expires_at, :base_fingerprint]))
     else
       (existing || %EntryDraft{}) |> Changeset.change(attrs) |> Repo.repo().insert_or_update!(prefix: "public")
     end
@@ -279,7 +279,7 @@ defmodule Brando.Drafts do
   # Restore contracts and saved-entry conflicts remain distinct even when their
   # visible content is the same. Working payloads retain their raw checksums.
   defp equivalence_key(copy),
-    do: {copy.base_fingerprint, copy.format_version, copy.schema_version, Content.checksum(copy.payload)}
+    do: {copy.base_fingerprint, copy.format_version, copy.schema_version, Content.restore_checksum(copy.payload)}
 
   defp equivalent_copies(identity, original) do
     key = equivalence_key(original)

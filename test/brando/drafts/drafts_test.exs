@@ -223,6 +223,27 @@ defmodule Brando.DraftsTest do
     assert MapSet.new(Drafts.list(ctx.identity)) == MapSet.new(candidates)
   end
 
+  test "equal content can need different working copies or server actions on restore", ctx do
+    copies =
+      for metadata <- [
+            %{},
+            %{"working_copy" => %{"revision" => 1, "replaced" => ["first"]}},
+            %{"working_copy" => %{"revision" => 2, "replaced" => ["first"]}},
+            %{"working_copy" => %{"revision" => 1, "replaced" => ["later"]}},
+            %{"actions" => ["title"]}
+          ] do
+        payload = Map.merge(ctx.payload, metadata)
+        {:ok, copy} = Drafts.write(ctx.identity, Ecto.UUID.generate(), 1, payload, "base", 0)
+        copy
+      end
+
+    assert length(Drafts.candidates(ctx.identity)) == length(copies)
+    [ordinary | different] = copies
+    assert {:ok, _} = Drafts.discard(ctx.identity, ordinary.id)
+    assert MapSet.new(Drafts.list(ctx.identity)) == MapSet.new(different)
+    assert {:ok, 4} = Drafts.resolve_unchanged(ctx.identity, Content.checksum(ctx.payload), 0)
+  end
+
   test "dismissing and discarding a duplicate choice affects its equivalents without deleting content", ctx do
     {:ok, _} = Drafts.write(ctx.identity, ctx.id, 1, ctx.payload, "base", 0)
     {:ok, copy} = Drafts.write(ctx.identity, Ecto.UUID.generate(), 1, ctx.payload, "base", 0)

@@ -37,6 +37,34 @@ const patch = (inputs, el, value) => {
   return to
 }
 
+test('a retained entry value keeps the public fingerprint displayed by that control through later patches', () => {
+  const { clock, inputs } = setup()
+  const el = input('Public')
+  el.name = 'project[introduction]'
+  el.dataset = { entryObserved: 'public' }
+  el.closest = () => null
+  clock.active = el
+  const formData = new Map([[el.name, el.value]])
+  const target = new EventTarget()
+  target.elements = { namedItem: () => el }
+  el.form = target
+
+  for (const dataset of [{ entryObserved: 'another' }, {}]) {
+    inputs.patching(el, { name: el.name, value: 'Incoming', dataset })
+    el.dataset = dataset
+    target.dispatchEvent(Object.assign(new Event('formdata'), { formData }))
+    assert.equal(formData.get('__entry_observed[introduction]'), 'public')
+  }
+
+  clock.active = null
+  const next = { name: el.name, value: 'Incoming', dataset: {} }
+  inputs.patching(el, next)
+  el.dataset = next.dataset
+  formData.clear()
+  target.dispatchEvent(Object.assign(new Event('formdata'), { formData }))
+  assert.equal(target.brandoRetained.size, 0)
+})
+
 test("the server's answers to this editor's own keystrokes never come back when it leaves", () => {
   const { clock, inputs } = setup()
   const el = input('')
@@ -190,15 +218,80 @@ test("an entry's rich text keeps what its editor wrote while a reply to an earli
   assert.equal(to.attribute, '<p>Typed more</p>')
 })
 
-test("an entry's rich text takes a value the server has from elsewhere", () => {
+function pushChange(inputs, target) {
+  let reply
+  const loadingComplete = new Promise(resolve => { reply = resolve })
+  inputs.pushed({ target, detail: { eventType: 'change', loadingComplete } })
+  return async () => { reply(); await loadingComplete }
+}
+
+test("an entry's rich text waits for the latest change reply even when an earlier edit had the same HTML", async () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>AB</p>', { entry: true })
+  clock.active = el.editor
+  el.editor.focus = el.editor
+  inputs.typed(el)
+  const earlier = pushChange(inputs, el)
+
+  // A second edit can return to the same text in the same clock tick.
+  el.value = '<p>ABC</p>'
+  inputs.typed(el)
+  el.value = '<p>AB</p>'
+  inputs.typed(el)
+  patch(inputs, el, '<p>AB</p>')
+  await earlier()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>AB</p>')
+
+  const latest = pushChange(inputs, el)
+  clock.now = 60000
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>AB</p>')
+  await latest()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
+})
+
+test('a form recovery reply covers only the offline typing in its snapshot', async () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>AB</p>', { entry: true })
+  const form = { querySelectorAll: () => [el] }
+  clock.active = el.editor
+  el.editor.focus = el.editor
+  inputs.typed(el)
+  inputs.offline(el, 2)
+  el.value = '<p>ABC</p>'
+  inputs.typed(el)
+  inputs.offline(el, 3)
+
+  clock.now = 60000
+  inputs.recovered(form, 2)
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>ABC</p>')
+  // Another field was the target of the recovered form.
+  inputs.recovered(form, 4)
+  assert.equal(patch(inputs, el, '<p>AB</p>').value, '<p>AB</p>')
+
+  el.value = '<p>New</p>'
+  inputs.typed(el)
+  const reply = pushChange(inputs, el)
+  inputs.recovered(form, 4)
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>New</p>')
+  await reply()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
+})
+
+test("an entry's rich text takes a value the server has from elsewhere", async () => {
   const { clock, inputs } = setup()
   const el = input('', { entry: true })
   clock.active = el.editor
   el.editor.focus = el.editor
   el.value = '<p>Typed</p>'
   inputs.typed(el)
+  const reply = pushChange(inputs, el)
   clock.now = 1100
   patch(inputs, el, '<p>Typed</p>')
+  await reply()
+
+  // The server agreed, so even a restore within the typing window wins.
+  clock.now = 1150
+  assert.equal(patch(inputs, el, '<p>Restored</p>').value, '<p>Restored</p>')
 
   // An edit handed over from another tab, with the editor still focused
   clock.now = 60000

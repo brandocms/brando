@@ -120,6 +120,9 @@ defmodule Brando.EditSession.Text.Rows do
   # collection can then omit a saved row that the write left untouched.
   # A scoped read is authoritative until the next save, including when
   # that save changes which moves or removals the result would imply.
+  def saved(session, entry, {:working_copy, _}, removed, seen),
+    do: saved(session, entry, :working_copy, removed, seen)
+
   def saved(session, entry, mode, removed, seen) do
     rows = tracked(session, entry)
     stored = index(entry, rows)
@@ -146,6 +149,7 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   defp verify?(_, {:verified, %{seen: seen}}, session, _, _), do: seen != session.text_save
+  defp verify?(:working_copy, _, _, _, _), do: true
   defp verify?(:outside, _, session, rows, _), do: map_size(rows) > 0 or entry_bound?(session.text)
 
   defp verify?({:save, _, _}, seen, session, rows, stored) do

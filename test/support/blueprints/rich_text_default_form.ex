@@ -25,6 +25,7 @@ defmodule Brando.RichTextDefaultFormTest.Note do
   attributes do
     attribute :title, :string, required: true
     attribute :subtitle, :text
+    attribute :quotes, :i18n_string
   end
 
   forms do
@@ -50,6 +51,7 @@ defmodule Brando.RichTextDefaultFormTest.Note do
         fieldset do
           input :title, :text
           input :subtitle, :text
+          input :quotes, :i18n_text, languages: :content
         end
       end
     end

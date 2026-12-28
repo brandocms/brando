@@ -73,6 +73,20 @@ const project = async (page, introduction) => {
   return '/admin/projects/projects/update/' + entry.id
 }
 
+const restore = async (page, url, introduction) => {
+  const response = await page.request.post('/e2e/collaborative-text/restore', {
+    data: { id: url.split('/').at(-1), introduction },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  expect((await response.json()).introduction).toBe(introduction)
+}
+
+const storedProject = async (page, url) => {
+  const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id: url.split('/').at(-1) } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  return response.json()
+}
+
 const inlineClient = async page => {
   const attributes = {
     name: 'Garden trust', slug: 'garden-trust', status: 'draft', language: 'en',
@@ -110,6 +124,337 @@ test('disabled forms keep ordinary inputs without a text binding', async ({ page
   const response = await page.request.post('/e2e/collaborative-text/memory', { data: { id: 1 } })
   expect(await response.json()).toMatchObject({ document: false, snapshots: 0 })
   expect(events).toEqual([])
+})
+
+test.describe('Ordered entry fields', () => {
+  test.afterEach(async ({ page }) => flag(page, 'off'))
+
+  const createSet = async page => {
+    const response = await page.request.post('/__e2e/db/factory', {
+      data: { schema: 'Brando.Content.ModuleSet', attributes: { title: 'Coastal gardens' }, creator_id: 1, fields: ['id'] },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return '/admin/config/content/module_sets/update/' + (await response.json()).id
+  }
+
+  const stored = async (page, url, entry = 'page') => {
+    const id = url.split('/').at(-1)
+    const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id, entry } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return response.json()
+  }
+
+  const openProject = async (page, url) => {
+    const socket = await replies(page)
+    await page.goto(url)
+    await syncLV(page)
+    return async () => {
+      const saved = socket.received(frame => frame.includes('b:draft-reset'))
+      await page.keyboard.press('ControlOrMeta+s')
+      await saved
+      await syncLV(page)
+    }
+  }
+
+  const openPlain = async (page, url) => {
+    const saveHere = await openProject(page, url.replace('/update/', '/plain/'))
+    const input = page.locator('input[name="project[introduction]"]')
+    await expect(input).toBeEditable()
+    return { input, saveHere }
+  }
+
+  test('saving a focused plain input keeps a newer literal stored elsewhere', async ({ page, secondUserPage: peer }) => {
+    await flag(page, 'off')
+    const url = await project(page, 'Stored')
+    const a = await openPlain(page, url)
+    const b = await openPlain(peer, url)
+    await a.input.fill('Public')
+    await expect(b.input).toHaveValue('Public')
+    await a.input.blur()
+    await a.saveHere()
+    await b.input.focus()
+    const literal = '<p onclick="example">Local text</p>'
+    await restore(page, url, literal)
+    await expect(a.input).toHaveValue(literal)
+    await syncLV(peer)
+    await expect(b.input).toBeFocused()
+    await expect(b.input).toHaveValue('Public')
+    await b.saveHere()
+    expect((await storedProject(peer, url)).introduction).toBe(literal)
+  })
+
+  test('a matching restore before the input debounce cannot acknowledge newer typing', async ({ page }) => {
+    await flag(page, 'off')
+    const url = await project(page, '<p>A</p>')
+    const socket = await replies(page)
+    await page.clock.install()
+    await page.goto(url)
+    await syncLV(page)
+    const rich = editor(page)
+    const input = intro(page).locator('.tiptap-text')
+    const submitted = () => input.evaluate(el => new FormData(el.form).get(el.name))
+    await rich.focus()
+    await page.evaluate(() => {
+      window.replacements = []
+      window.addEventListener('phx:b:tiptap:update', e => window.replacements.push(e.detail.html))
+    })
+    socket.hold()
+    for (const html of ['<p>AB</p>', '<p>Other</p>']) {
+      const frame = socket.received(message => message.includes('b:tiptap:update'))
+      await restore(page, url, html)
+      await frame
+    }
+
+    // Both restores predate this edit. Deliver them before the input can send it.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+    const validated = socket.received(socket.replyTo('validate'))
+    // Place the caret after the clock runs any pending focus handlers.
+    await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
+    await page.keyboard.insertText('B')
+    await expect(rich).toHaveText('AB')
+    expect(await submitted()).toBe('<p>AB</p>')
+    socket.release()
+    await expect.poll(() => page.evaluate(() => window.replacements)).toEqual(['<p>AB</p>', '<p>Other</p>'])
+    expect.soft(await rich.textContent()).toBe('AB')
+    expect.soft(await submitted()).toBe('<p>AB</p>')
+    await page.clock.resume()
+    await validated
+    await syncLV(page)
+    expect.soft(await rich.textContent()).toBe('AB')
+    expect.soft(await submitted()).toBe('<p>AB</p>')
+    await save(page)
+    expect((await storedProject(page, url)).introduction).toBe('<p>AB</p>')
+  })
+
+  for (const [phase, suffix] of [
+    ['online', ''],
+    ['interrupted', ', even after losing the validation reply'],
+    ['offline', ', including typing recovered from offline'],
+  ]) {
+    test('a focused rich editor takes an immediate restore after a peer saves its typing' + suffix, async ({ page, secondUserPage: peer }) => {
+      await flag(page, 'off')
+      const url = await project(page, '<p>First</p>')
+      // Online, keep the clock inside the typing window. Offline, let the debounce expire.
+      if (phase === 'offline') await page.clock.install()
+      else await page.clock.setFixedTime(new Date())
+      const socket = await replies(page)
+      await page.goto(url)
+      await syncLV(page)
+      const savePeer = await openProject(peer, url)
+      const rich = editor(page)
+      const submitted = () => intro(page).locator('.tiptap-text').evaluate(el => new FormData(el.form).get(el.name))
+      const end = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End'
+      const disconnect = async () => {
+        await page.evaluate(() => window.liveSocket.disconnect())
+        await expect(page.locator('.phx-connected').first()).toBeHidden()
+      }
+      if (phase === 'offline') await disconnect()
+      await rich.focus()
+      await rich.press(end)
+      if (phase === 'interrupted') socket.hold()
+      await page.keyboard.insertText(' e')
+      await page.keyboard.insertText('dit')
+      const other = intro(peer).locator('.tiptap-text')
+      if (phase === 'interrupted') {
+        // The peer has the edit. Rejoin without ever seeing the validation reply.
+        await expect(other).toHaveValue('<p>First edit</p>')
+        await disconnect()
+        socket.release()
+      }
+      if (phase === 'offline') await page.clock.fastForward(3100)
+      if (phase !== 'online') {
+        await page.evaluate(() => window.liveSocket.connect())
+        await syncLV(page)
+        await rich.focus()
+        await expect(rich).toHaveText('First edit')
+      }
+      await expect(other).toHaveValue('<p>First edit</p>')
+      await savePeer()
+      expect((await storedProject(peer, url)).introduction).toBe('<p>First edit</p>')
+      await expect(rich).toBeFocused()
+
+      // A restore to text typed on the way to the final value is no longer a stale echo.
+      const restored = phase === 'offline' ? 'First e' : 'Restored'
+      await restore(peer, url, `<p>${restored}</p>`)
+      await expect(rich).toHaveText(restored)
+      await expect(rich).toBeFocused()
+      expect(await submitted()).toBe(`<p>${restored}</p>`)
+      await rich.press(end)
+      await page.keyboard.insertText('!')
+      await save(page)
+      expect((await storedProject(page, url)).introduction).toBe(`<p>${restored}!</p>`)
+    })
+  }
+
+  for (const edited of [false, true]) {
+    test(`an equivalent rich text replacement keeps the ${edited ? 'typed HTML' : 'incoming source'} through blur`, async ({ page }) => {
+      await flag(page, 'off')
+      const url = await project(page, edited ? 'A' : '<p>AB</p>')
+      const socket = await replies(page)
+      await page.clock.install()
+      await page.goto(url)
+      await syncLV(page)
+      const rich = editor(page)
+      const input = intro(page).locator('.tiptap-text')
+      const submitted = () => input.evaluate(el => new FormData(el.form).get(el.name))
+      await rich.focus()
+      await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
+      await page.evaluate(() => {
+        window.replaced = new Promise(resolve => window.addEventListener('phx:b:tiptap:update', e => resolve(e.detail.html), { once: true }))
+      })
+      socket.hold()
+      const replacement = socket.received(frame => frame.includes('b:tiptap:update'))
+      await restore(page, url, 'AB')
+      await replacement
+
+      // Deliver the patch and its event before the input debounce can run.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+      if (edited) await page.keyboard.insertText('B')
+      await expect(rich).toHaveText('AB')
+      await expect(input).toHaveValue('<p>AB</p>')
+      socket.release()
+      expect(await page.evaluate(() => window.replaced)).toBe('AB')
+      const expected = edited ? '<p>AB</p>' : 'AB'
+      expect.soft(await submitted()).toBe(expected)
+      const committed = socket.sent(frame => frame.includes('commit_tiptap'))
+      await rich.blur()
+      await committed
+      await page.clock.resume()
+      await syncLV(page)
+      expect.soft(await submitted()).toBe(expected)
+      await save(page)
+      expect((await storedProject(page, url)).introduction).toBe(expected)
+    })
+  }
+
+  for (const scenario of ['plain', 'paragraph', 'replacement', 'correction']) {
+    test(`the rich editor submits the source until typing, ${scenario}`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, 'off')
+      // In the paragraph case the source changes without changing the document.
+      const equivalent = scenario === 'paragraph'
+      const url = await project(page, equivalent ? 'Public' : '<p>Stored</p>')
+      const plain = await openPlain(page, url)
+      const saveHere = await openProject(peer, url)
+      const rich = intro(peer).locator('.tiptap')
+      const submitted = () => intro(peer).locator('.tiptap-text').evaluate(el => new FormData(el.form).get(el.name))
+      await expect(rich).toHaveText(equivalent ? 'Public' : 'Stored')
+      let source = equivalent ? '<p>Public</p>' : 'Public'
+      await plain.input.fill(source)
+      await plain.input.blur()
+      await expect(rich).toHaveText('Public')
+      await expect.poll(submitted).toBe(source)
+      await plain.saveHere()
+      expect((await storedProject(page, url)).introduction).toBe(source)
+
+      if (scenario === 'replacement' || scenario === 'correction') {
+        source = '<p onclick="example">Local text</p>'
+        await plain.input.focus()
+        await expect(rich).toHaveAttribute('contenteditable', 'false')
+        await restore(page, url, source)
+        await expect(rich).toHaveText('Local text')
+        await expect(rich.locator('[onclick]')).toHaveCount(0)
+        expect(await submitted()).toBe(source)
+      }
+
+      if (scenario === 'correction') {
+        await plain.input.blur()
+        await expect(rich).toHaveAttribute('contenteditable', 'true')
+        await rich.click()
+        await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
+        await peer.keyboard.insertText(' edited')
+        await expect(rich).toHaveText('Local text edited')
+        source = '<p>Local text edited</p>'
+      }
+
+      expect(await submitted()).toBe(source)
+      await saveHere()
+      expect((await storedProject(peer, url)).introduction).toBe(source)
+    })
+  }
+
+  for (const mode of ['off', 'on']) {
+    test(`Yjs ${mode} / a cleared URL follows the title until a peer edits it`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, mode)
+      const url = await create(page)
+      const uri = p => p.locator('#page_uri')
+      const focus = input => mode === 'on' ? ready(input) : input.focus()
+      await peer.goto(url)
+      await syncLV(peer)
+      await expect(uri(peer)).toHaveValue('coastal-gardens')
+      await focus(uri(page))
+      await uri(page).fill('')
+      await uri(page).blur()
+      await expect(uri(peer)).toHaveValue('')
+      await focus(title(page))
+      await title(page).fill('Bøker & turer')
+      await expect(uri(peer)).toHaveValue('boker-and-turer')
+      await expect(uri(page)).toHaveValue('boker-and-turer')
+      await expect(title(page)).toBeFocused()
+      await focus(uri(peer))
+      await uri(peer).fill('manual-URL')
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await title(page).fill('')
+      await expect(title(peer)).toHaveValue('')
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await peer.getByTestId('submit').click()
+      const warning = peer.locator('dialog.admin-dialog')
+      await expect(warning).toBeVisible()
+      await expect(title(peer)).toHaveAttribute('aria-invalid', 'true')
+      expect(await stored(peer, url)).toEqual({ title: 'Coastal gardens', uri: 'coastal-gardens' })
+      await warning.getByRole('button', { name: 'OK', exact: true }).click()
+      await expect(title(peer)).toBeFocused()
+      await title(page).fill('New title')
+      await expect(title(page)).toBeFocused()
+      await expect(title(peer)).toHaveValue('New title')
+      await expect(title(peer)).toBeFocused()
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await expect(uri(peer)).toHaveValue('manual-URL')
+      await peer.getByTestId('submit').click()
+      const redirect = peer.getByRole('dialog', { name: 'URL changed' })
+      await redirect.getByRole('button', { name: 'Continue without redirect' }).click()
+      await expect(peer).toHaveURL(/\/admin\/pages$/)
+      expect(await stored(peer, url)).toEqual({ title: 'New title', uri: 'manual-URL' })
+      await page.goto('/admin')
+      await peer.goto(url)
+      await syncLV(peer)
+      await expect(title(peer)).toHaveValue('New title')
+      await expect(uri(peer)).toHaveValue('manual-URL')
+    })
+  }
+
+  for (const mode of ['off', 'on']) for (const entry of ['page', 'module_set']) {
+    test(`${entry} / Yjs ${mode} / a peer saves a still-focused title`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, mode)
+      const url = entry === 'page' ? await create(page) : await createSet(page)
+      const id = url.split('/').at(-1)
+      const visit = async p => {
+        await p.goto(url)
+        await syncLV(p)
+        await expect(p.locator('form.main-form')).not.toHaveAttribute('inert')
+        if (entry === 'page') await expect(p.locator('.entry-block')).toHaveCount(1)
+      }
+      await Promise.all([visit(page), visit(peer)])
+      if (mode === 'on') await ready(title(page))
+      const changed = 'A garden on the coast'
+      await title(page).fill(changed)
+      await expect(title(peer)).toHaveValue(changed)
+      await expect(title(page)).toBeFocused()
+      expect((await stored(page, url, entry)).title).toBe('Coastal gardens')
+      await expect(peer.getByTestId('draft-status')).toHaveText('No unsaved changes in this editor')
+      if (entry === 'page' && mode === 'off') {
+        const memory = await page.request.post('/e2e/collaborative-text/memory', { data: { id } })
+        expect(await memory.json()).toMatchObject({ document: false, snapshots: 0 })
+      }
+
+      await peer.getByTestId('submit').click()
+      await expect(peer).toHaveURL(/\/(pages|module_sets)$/)
+      expect((await stored(page, url, entry)).title).toBe(changed)
+      await page.goto('/admin')
+      await visit(peer)
+      await expect(title(peer)).toHaveValue(changed)
+      await expect(peer.getByTestId('draft-notice')).toBeHidden()
+    })
+  }
 })
 
 test.describe('Shared text', () => {
@@ -736,13 +1081,6 @@ test.describe('Shared text', () => {
   })
 
   const legacy = '<p data-version="legacy">Restored garden</p>'
-  const restore = async (page, url, introduction) => {
-    const response = await page.request.post('/e2e/collaborative-text/restore', {
-      data: { id: url.split('/').at(-1), introduction },
-    })
-    expect(response.ok(), await response.text()).toBeTruthy()
-    expect((await response.json()).introduction).toBe(introduction)
-  }
 
   test('a mounted editor follows a read-only restore and binds again after a supported one', async ({ page, secondUserPage: other }) => {
     const url = await project(page, '<p>Original garden</p>')
@@ -880,11 +1218,6 @@ test.describe('Shared text', () => {
   test('a title save through a locked plain input keeps an untouched rich line break', async ({ page, secondUserPage: other }) => {
     const introduction = '<p>One\ntwo</p>'
     const url = await project(page, introduction)
-    const stored = async () => {
-      const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id: url.split('/').at(-1) } })
-      expect(response.ok(), await response.text()).toBeTruthy()
-      return response.json()
-    }
     await page.goto(url)
     const rich = intro(page).locator('.tiptap-text')
     await expect.poll(() => rich.evaluate(el => !!el.brandoText?.binding)).toBe(true)
@@ -894,11 +1227,11 @@ test.describe('Shared text', () => {
     await expect(input).not.toBeEditable()
     const submitted = await input.evaluate(el => new FormData(el.form).get(el.name))
     expect(submitted).toBe('<p>Onetwo</p>')
-    expect((await stored()).introduction).toBe(introduction)
+    expect((await storedProject(page, url)).introduction).toBe(introduction)
     await ready(title(other))
     await title(other).fill('A new title')
     await save(other)
-    const saved = await stored()
+    const saved = await storedProject(page, url)
     await flag(page, 'off')
     await page.reload()
     await syncLV(page)

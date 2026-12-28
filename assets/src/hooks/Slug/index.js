@@ -27,15 +27,35 @@ export default app => ({
       // is kept as typed, prefix or not. A locked (read-only) slug is the
       // server's to set, so it doesn't follow either.
       this.following = this.el.value === '' && !this.el.readOnly
+      this.generated = this.el.value
+      // A peer can replace a generated value through either LiveView or
+      // Yjs. Neither dispatches a local input event for a remote edit.
+      this.followsSource = () => {
+        if (this.el.value !== this.generated) this.following = false
+        return this.following && !this.el.readOnly
+      }
       this.prefix = this.el.dataset.slugPrefix || ''
       this.el.addEventListener('input', () => {
-        if (!this.generating) this.following = this.el.value === ''
+        if (this.generating) return
+        this.following = this.el.value === ''
+        this.generated = this.el.value
       })
 
       fors.forEach(f => {
         const el = Dom.find(`[name="${f}"]`)
         el.addEventListener('input', () => {
-          if (this.following) this.el.value = this.generate()
+          if (!this.followsSource()) return
+          const value = this.generate()
+          if (value === this.el.value) return
+          this.generated = value
+          this.el.value = value
+          // A shared source sends only its own Yjs delta. Its generated
+          // sibling still has to enter the document from this browser.
+          if (el.brandoText || this.el.brandoText) {
+            this.generating = true
+            this.el.dispatchEvent(new Event('input', { bubbles: true }))
+            this.generating = false
+          }
         })
       })
     }
@@ -49,8 +69,9 @@ export default app => ({
     this.prefix = prefix
 
     const value = this.generate()
-    if (!this.following || value === '' || value === this.el.value) return
+    if (!this.followsSource() || value === '' || value === this.el.value) return
 
+    this.generated = value
     this.generating = true
     this.el.value = value
     this.el.dispatchEvent(new Event('input', { bubbles: true }))

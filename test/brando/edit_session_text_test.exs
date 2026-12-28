@@ -301,7 +301,10 @@ defmodule Brando.EditSessionTextTest do
     assert Map.has_key?(both, :uri)
     refute Map.has_key?(:sys.get_state(pid).clients[self()], :text_written)
     type.(@key, "New ")
-    assert {values, versions, _} = EditSession.text(pid, {:collect_for_save, both, [:title]})
+    assert {:check, latest} = EditSession.text(pid, {:collect_for_save, both, [:title]})
+    refute latest.title == both.title
+    refute Map.has_key?(:sys.get_state(pid).clients[self()], :text_written)
+    assert {values, versions, _} = EditSession.text(pid, {:collect_for_save, latest, [:title]})
     assert values == %{title: "New Title"}
     assert %{title: {name, 2}} = versions
     assert :sys.get_state(pid).clients[self()].text_written.collected == %{title: {{name, 2}, :pending}}

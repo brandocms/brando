@@ -37,6 +37,7 @@ defmodule Brando.Authorization.Boundary do
   """
   alias Brando.Authorization.{Catalog, Engine, Groups, Scope}
   alias Brando.Repo
+  alias Brando.Tenant
   alias Brando.Trait.ProtectPassword
   alias Brando.Trait.ProtectRole
   alias Brando.Users.User
@@ -203,6 +204,87 @@ defmodule Brando.Authorization.Boundary do
     authorize(actor, :update, subject) == :ok
   rescue
     _ -> false
+  end
+
+  @doc """
+  Current permissions for one editor operation. All the field decisions
+  use the same read of the account. Record policies see the scoped row
+  as it is now, including changes made since the editor was opened.
+  """
+  def editor_access(%User{} = actor, entry) do
+    Tenant.ensure_current!(entry)
+    if Engine.enabled?(), do: groups_editor(actor, entry), else: legacy_editor(actor, entry)
+  rescue
+    _ -> :error
+  end
+
+  defp groups_editor(actor, %schema{id: id} = entry) do
+    Engine.with_snapshots(fn ->
+      scope = actor_scope(actor)
+      snapshot = Engine.snapshot(scope)
+      record = if id, do: scope |> Engine.scope(:read, schema) |> Repo.get(id), else: entry
+      editor_access(record, &Engine.can?(snapshot, &1, &2), snapshot.superuser?, actor.id, :groups)
+    end)
+  end
+
+  defp legacy_editor(actor, entry) do
+    site_key = Tenant.current_site_key()
+    site_id = if Tenant.mode() == :multi and not is_nil(site_key), do: Tenant.Cache.get_site(site_key).id
+
+    case Tenant.Access.legacy_standing(actor.id, site_id) do
+      {role, true} ->
+        editor_access(entry, &role_allows?(%{actor | role: role}, &1, &2), role == :superuser, actor.id, role)
+
+      _ ->
+        :error
+    end
+  end
+
+  defp editor_access(nil, _, _, _, _), do: :error
+
+  defp editor_access(%schema{id: id} = entry, allowed?, superuser?, user_id, role) do
+    write? = if id, do: allowed?.(:update, entry), else: allowed?.(:create, schema)
+
+    if (id && allowed?.(:read, entry)) || (is_nil(id) and write?) do
+      publish? = allowed?.(:publish, schema)
+      protected = if superuser?, do: [], else: Catalog.superuser_only_fields(schema)
+      {account, roles} = account_fields(entry, user_id, role, allowed?, superuser?)
+
+      {:ok,
+       %{
+         write?: write? and (publish? or Map.get(entry, :status) != :published),
+         superuser?: superuser?,
+         protected: protected ++ account,
+         roles: roles,
+         publish?: publish?,
+         schedule?: allowed?.(:schedule, schema)
+       }}
+    else
+      :error
+    end
+  end
+
+  @profile_fields [:name, :email, :password, :language, :config, :avatar, :avatar_id, :updated_at]
+
+  # An edit made under a lesser grant must not become another user's
+  # authorized change. Use the same account rules as change/3.
+  defp account_fields(%User{id: id} = user, user_id, role, allowed?, superuser?) do
+    profile? = role == :user or (role == :groups and not allowed?.(:update, User))
+    restricted = if profile?, do: User.__schema__(:fields) -- @profile_fields, else: []
+    restricted = if superuser? or id in [nil, user_id], do: restricted, else: [:email | restricted]
+    account_roles(role, user, restricted)
+  end
+
+  defp account_fields(_, _, _, _, _), do: {[], nil}
+
+  defp account_roles(:groups, _, restricted), do: {[:role | restricted], nil}
+
+  defp account_roles(role, user, restricted) do
+    actor = %{role: role}
+    user = if user.id, do: %{user | role: stored_role(user.id)}, else: user
+    roles = Enum.filter(Ecto.Enum.values(User, :role), &ProtectRole.allowed?(actor, user, &1))
+    restricted = if legacy_may_remove?(actor, user), do: restricted, else: [:active | restricted]
+    {restricted, roles}
   end
 
   @doc """
@@ -759,8 +841,6 @@ defmodule Brando.Authorization.Boundary do
   defp own_profile?(_actor, :update, User), do: true
   defp own_profile?(actor, :update, %User{id: id}), do: not is_nil(id) and id == user_id(actor)
   defp own_profile?(_actor, _action, _subject), do: false
-
-  @profile_fields [:name, :email, :password, :language, :config, :avatar, :avatar_id, :updated_at]
 
   defp legacy_profile(actor, %{data: %User{}, changes: changes}) do
     if legacy_role(actor) == :user and not Enum.all?(Map.keys(changes), &(&1 in @profile_fields)),

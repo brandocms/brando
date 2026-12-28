@@ -1,7 +1,9 @@
 defmodule Brando.EditSession.Text do
   @moduledoc """
-  The text roots of one edit session. Only the session process touches the
-  document. A browser gets a projection of one field, never the entry's
+  The field values of one edit session. A plain input needs only the raw
+  value and its version. Binding one to Yjs adds a snapshot to that very
+  field. Only the session process touches the document, allocated on the
+  first binding. A browser gets a projection of one field, never the entry's
   state vector, delete set or the contents of neighbouring fields.
 
   Yjs updates can name several roots, delete items by client and clock alone,
@@ -11,27 +13,68 @@ defmodule Brando.EditSession.Text do
   the merged value. No browser-supplied path or HTML goes into the store.
   """
 
+  alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.RichText
   alias Brando.EditSession.Text.Rows
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
-  defstruct [:doc, fields: %{}, clients: %{}]
+  defstruct [:doc, fields: %{}, clients: %{}, retired: %{}]
 
   def new, do: %__MODULE__{doc: document()}
 
   defp document, do: Doc.with_options(%Doc.Options{offset_kind: :utf16})
 
+  # A document represents a cleared column as empty text. Its baseline
+  # and value must use the same representation, including on a rebind.
+  def field_value(kind, nil) when kind in [:plain, :rich, :text], do: ""
+  def field_value(_, value), do: value
+
+  def for_binding(%{value: value, initial: initial} = field, kind) when kind in [:plain, :rich],
+    do: %{field | value: field_value(kind, value), initial: field_value(kind, initial)}
+
+  def for_binding(field, _), do: field
+
   def bind(text, key, kind, value) do
     case text.fields do
-      %{^key => %{kind: ^kind, snapshot: _} = field} -> {:ok, field, text}
-      %{^key => _} -> :error
-      _ -> seed(text, key, kind, value || "")
+      %{^key => %{kind: ^kind, snapshot: _} = field} ->
+        {:ok, field, text}
+
+      %{^key => %{kind: :input} = field} ->
+        seed_field(text, key, for_binding(%{field | kind: kind}, kind))
+
+      %{^key => _} ->
+        :error
+
+      _ ->
+        seed(text, key, kind, field_value(kind, value))
     end
   end
 
   defp new_field(kind, value) do
     %{name: Ecto.UUID.generate(), kind: kind, value: value, initial: value, rev: 0, target: []}
+  end
+
+  # A normal validate is an echo for a bound input. A server action,
+  # recovery or a replacement from a returning replica must reset its
+  # binding as well. The first bind after an ordinary edit takes the
+  # accepted version above, even if this browser has yet to see it.
+  def input(text, id, value, initial, replace?) do
+    text = text || %__MODULE__{}
+    field = text.fields[id] || new_field(:input, initial)
+
+    cond do
+      field.kind == :input ->
+        next = %{field | value: value, rev: field.rev + 1}
+        {:ok, [], put_in(text.fields[id], next)}
+
+      replace? ->
+        {names, next} = replace(text, %{id => value})
+        if is_map_key(next.fields, id), do: {:ok, names, next}, else: :error
+
+      true ->
+        :error
+    end
   end
 
   # Like a restore that cannot seed a document, a refused first seed has
@@ -41,16 +84,18 @@ defmodule Brando.EditSession.Text do
     {field, put_in(text.fields[key], field)}
   end
 
-  defp seed(text, key, kind, value) when is_binary(value) do
+  defp seed(text, key, kind, value), do: seed_field(text, key, new_field(kind, value))
+
+  defp seed_field(text, key, %{value: value} = field) when is_binary(value) do
     stage = document()
-    field = new_field(kind, value)
+    text = if text.doc, do: text, else: %{text | doc: document()}
 
     with :ok <- initialize(stage, field) do
       commit(text, key, field, stage, nil)
     end
   end
 
-  defp seed(_, _, _, _), do: :error
+  defp seed_field(_, _, _), do: :error
 
   defp initialize(doc, %{kind: :rich, name: name, value: value}),
     do: RichText.seed(Doc.get_xml_fragment(doc, name), value)
@@ -59,7 +104,9 @@ defmodule Brando.EditSession.Text do
     Yex.Text.insert(Doc.get_text(doc, name), 0, value)
   end
 
-  def update(text, key, name, encoded) when is_binary(encoded) and byte_size(encoded) <= 1_400_000 do
+  def update(text, key, name, encoded, check_html? \\ false)
+
+  def update(text, key, name, encoded, check_html?) when is_binary(encoded) and byte_size(encoded) <= 1_400_000 do
     with %{name: ^name, snapshot: snapshot} = field <- text.fields[key],
          {:ok, update} <- Base.decode64(encoded),
          stage = document(),
@@ -71,6 +118,7 @@ defmodule Brando.EditSession.Text do
          {:ok, nil} <- Doc.get_pending_ds(stage),
          [] <- Doc.subdocs(stage),
          {:ok, value} <- read(stage, field),
+         true <- not check_html? or field.kind == :rich or Brando.RichText.sanitize_html(value) != :error,
          [{^name, _}] <- Doc.root_refs(stage),
          {:ok, current} <- Yex.snapshot(stage) do
       # A deletion alone leaves the state vector unchanged. Replacing
@@ -85,7 +133,7 @@ defmodule Brando.EditSession.Text do
     _ -> :error
   end
 
-  def update(_, _, _, _), do: :error
+  def update(_, _, _, _, _), do: :error
 
   defp read(doc, %{kind: :rich, name: name}), do: RichText.read(Doc.get_xml_fragment(doc, name))
 
@@ -156,6 +204,8 @@ defmodule Brando.EditSession.Text do
   def dirty(text) do
     for {{:entry, key}, %{initial: initial, value: value}} <- text.fields, initial != value, into: %{}, do: {key, value}
   end
+
+  def pending?(field), do: field.rev > 0 and field[:saved_rev] != field.rev
 
   def block_values(nil, _, _), do: []
 
@@ -231,6 +281,8 @@ defmodule Brando.EditSession.Text do
   # Keep the writer's own leaves if another save invalidates the read.
   def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
 
+  def verification(_, latest, _, {:working_copy, _}, _), do: %{seen: latest}
+
   def verification(_, latest, entry, {:save, versions, keys}, _),
     do: %{seen: latest, written: written(entry, versions, keys)}
 
@@ -242,8 +294,8 @@ defmodule Brando.EditSession.Text do
   def written(entry, versions, keys) do
     for {local, version} <- versions,
         key = written_key(local, keys),
-        value = stored(entry, key),
-        is_binary(value),
+        value <- [stored(entry, key)],
+        value not in [:removed, :unloaded],
         into: %{},
         do: {key, {version, value}}
   end
@@ -261,6 +313,29 @@ defmodule Brando.EditSession.Text do
   defp written_key({field, key, leaf}, keys), do: {field, get_in(keys, [field, key]) || key, leaf}
   defp written_key(key, _), do: key
 
+  def safe?(key, value, rich) do
+    Sensitive.safe?(value) and (is_nil(value) or key not in rich or Brando.RichText.sanitize_html(value) != :error)
+  end
+
+  # A plain alternate form or an outside writer can store literal text
+  # that a rich editor would refuse. Invalidate a pristine binding without
+  # retaining that markup, and leave an existing correction pending.
+  def safe_baseline(nil, entry, _, _), do: entry
+
+  def safe_baseline(text, entry, rich, mode) do
+    for {{:entry, key}, field} <- text.fields,
+        is_atom(key),
+        not safe?(key, stored(entry, key), rich),
+        reduce: entry do
+      acc ->
+        keep? = pending?(field) and not superseded?(mode, key, field)
+        Map.put(acc, key, if(keep?, do: :unloaded, else: :removed))
+    end
+  end
+
+  defp superseded?({:verified, versions, _}, key, %{operation: op}), do: versions[key] == {:private, op}
+  defp superseded?(_, _, _), do: false
+
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
   def saved(text, entry, mode, removed \\ %{}, moves \\ %{})
@@ -273,7 +348,7 @@ defmodule Brando.EditSession.Text do
     {fields, reset, unloaded} =
       Enum.reduce(text.fields, {text.fields, %{}, []}, fn
         {{:entry, key} = id, field}, acc ->
-          value = stored(entry, key, mode, removed)
+          value = field_value(field.kind, stored(entry, key, mode, removed))
           record_saved(acc, id, field, value, decision(mode, key, field, value))
 
         _, acc ->
@@ -326,6 +401,10 @@ defmodule Brando.EditSession.Text do
     {Map.put(fields, id, %{field | initial: value}), reset, unloaded}
   end
 
+  defp decision({:working_copy, replaced}, key, %{operation: op}, _),
+    do: if(replaced[key] == op, do: :take, else: :keep)
+
+  defp decision({:working_copy, _}, _, _, _), do: :take
   defp decision(:working_copy, _, _, _), do: :take
 
   # An outside writer can be first to see this insert.
@@ -360,8 +439,15 @@ defmodule Brando.EditSession.Text do
     earlier =
       for {token, write} <- writes, {other, result} <- [write[key]], other != version, into: %{}, do: {token, result}
 
+    outside_value(field, value, earlier)
+  end
+
+  defp outside_value(field, value, earlier) when earlier == %{} do
+    if field.initial == field.value and not (field.value == value and pending?(field)), do: :take, else: :keep
+  end
+
+  defp outside_value(field, value, earlier) do
     cond do
-      earlier == %{} -> if field.initial == field.value, do: :take, else: :keep
       field[:saved_rev] != field.rev or value in Map.values(earlier) -> :keep
       # A missing result (e.g. after grace) cannot be ruled out by a
       # different writer returning. Keep this revision pending.
@@ -408,7 +494,7 @@ defmodule Brando.EditSession.Text do
         {key, value}, acc ->
           old = text.fields[key]
 
-          case bind(acc, key, old.kind, value) do
+          case reset_field(acc, key, old.kind, value) do
             {:ok, _, acc} ->
               update_in(acc.fields[key], &replacement(&1, old, source))
 
@@ -425,12 +511,22 @@ defmodule Brando.EditSession.Text do
     {names, next}
   end
 
+  defp reset_field(text, key, :input, value) do
+    field = new_field(:input, value)
+    {:ok, field, put_in(text.fields[key], field)}
+  end
+
+  defp reset_field(text, key, kind, value), do: bind(text, key, kind, value)
+
   # A normalization starts a new binding on a saved revision. An
   # explicit edit such as a draft restore still needs to be saved.
   defp replacement(fresh, old, source) do
-    fresh = %{fresh | initial: old.initial, target: old.target, rev: 1}
+    metadata = Map.take(old, [:operation, :order, :sequences, :settled, :observed])
+    fresh = Map.merge(%{fresh | initial: old.initial, target: old.target, rev: 1}, metadata)
     if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
   end
+
+  defp stored(entry, key, {:working_copy, _}, _removed), do: stored(entry, key)
 
   # A write that didn't give this new embedded row an id says nothing
   # about it. Another editor can still be adding it to their list.
@@ -442,7 +538,7 @@ defmodule Brando.EditSession.Text do
 
   defp stored(entry, key, _mode, _removed), do: stored(entry, key)
 
-  defp stored(entry, {field, key, leaf}) do
+  def stored(entry, {field, key, leaf}) do
     case Map.get(entry, field) do
       %Ecto.Association.NotLoaded{} ->
         :unloaded
@@ -455,14 +551,14 @@ defmodule Brando.EditSession.Text do
     end
   end
 
-  defp stored(entry, {key, language}) do
+  def stored(entry, {key, language}) do
     case Brando.Type.I18nString.cast(Map.get(entry, key)) do
       {:ok, values} -> values[language] || ""
       :error -> ""
     end
   end
 
-  defp stored(entry, key), do: Map.get(entry, key) || ""
+  def stored(entry, key), do: Map.get(entry, key)
 
   def values(nil), do: %{}
 
@@ -480,11 +576,12 @@ defmodule Brando.EditSession.Text do
     else
       # Rebuild from the surviving snapshots so replaced roots and their
       # tombstones can be freed while other editors keep their undo history.
-      next = new()
+      next = if text.doc, do: new(), else: %__MODULE__{}
       names = MapSet.new(keep, fn {_, field} -> field.name end)
       for {_, %{snapshot: snapshot}} <- keep, do: :ok = Yex.apply_update(next.doc, snapshot)
       clients = Map.filter(text.clients, fn {_, name} -> MapSet.member?(names, name) end)
-      {Enum.map(drop, fn {_, field} -> field.name end), %{next | fields: Map.new(keep), clients: clients}}
+      names = for {_, field} <- drop, field.kind != :input, do: field.name
+      {names, %{next | fields: Map.new(keep), clients: clients, retired: text.retired}}
     end
   end
 end

@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.RelationRows
+  alias BrandoAdmin.Components.Form.SharedText
 
   def init(%{assigns: %{draft: %{initialized?: true}}} = socket), do: socket
 
@@ -49,7 +50,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       }
 
       baseline = Content.checksum(payload)
-      current = Content.checksum(%{payload | "main" => main_params(socket, socket.assigns.form.source)})
+      {_, own, _} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
+      current = Content.checksum(%{payload | "main" => own})
 
       state = %{
         initialized?: true,
@@ -234,12 +236,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         do: socket.assigns.schema.changeset(socket.assigns.entry, raw, socket.assigns.current_user),
         else: socket.assigns.form.source
 
+    cs = Brando.RichText.validate_form(cs, blueprint)
+    offline = String.split(main["__offline_edits"] || "", " ", trim: true)
+    held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
+    {private, comparison, actions} = SharedText.private_params(socket, held, offline)
+
     capture = %{
       id: id,
       generation: draft.generation,
       client_generation: params["generation"],
       request_id: params["request_id"],
-      main: held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale),
+      main: private,
+      actions: actions,
+      comparison: comparison,
       parts: %{},
       expected: expected,
       kind: kind
@@ -309,14 +318,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       "modules" => modules
     }
 
-    # a revision's working copy, unsaved: restored, it is one again
-    payload =
-      case socket.assigns[:working_copy] do
-        nil -> payload
-        revision -> Map.put(payload, "working_copy", %{"revision" => revision})
-      end
+    payload = with_actions(payload, capture[:actions])
 
-    checksum = Content.checksum(payload)
+    payload = with_working_copy(payload, socket)
+
+    checksum =
+      if capture.main != capture.comparison and
+           Content.checksum(%{payload | "main" => capture.comparison}) == draft.baseline,
+         do: draft.baseline,
+         else: Content.restore_checksum(payload, draft.baseline)
+
     generation = max(capture.generation, draft.persisted + if(checksum != draft.checksum, do: 1, else: 0))
 
     case persist_capture(socket, draft, checksum, generation, payload) do
@@ -324,6 +335,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       _ -> fail_capture(socket)
     end
   end
+
+  # A tab taking over joins the live entry before it restores the copy.
+  # Only edits seen at the original detach may be replaced. Keep opaque
+  # identities without any other editor's details.
+  defp with_working_copy(payload, %{assigns: %{working_copy: revision} = assigns}) when not is_nil(revision) do
+    replaced = for {_, op} <- assigns.replaced_operations, do: Drafts.checksum(op)
+    Map.put(payload, "working_copy", %{"revision" => revision, "replaced" => replaced})
+  end
+
+  defp with_working_copy(payload, _), do: payload
+
+  defp with_actions(payload, [_ | _] = names), do: Map.put(payload, "actions", names)
+  defp with_actions(payload, _), do: payload
 
   defp persist_capture(socket, draft, checksum, generation, payload) do
     cond do
@@ -458,7 +482,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           | id: copy.id,
             generation: max(draft.generation, copy.generation),
             persisted: copy.generation,
-            checksum: Content.checksum(copy.payload),
+            checksum: Content.restore_checksum(copy.payload, draft.baseline),
             modules: Map.merge(copy.payload["modules"] || %{}, draft.modules)
         }
 
@@ -574,8 +598,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def check_save(_), do: :ok
 
-  def saved(%{assigns: %{draft: draft}} = socket, entry) when is_map(draft) do
+  # A scoped read could not verify the write. Keep the previous copy open.
+  def saved(%{assigns: %{draft: draft}} = socket, nil, _save) when is_map(draft) do
+    socket
+    |> put_draft(%{draft | capture: nil, save_generation: nil, status: :error})
+    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: false})
+  end
+
+  def saved(%{assigns: %{draft: draft}} = socket, entry, save) when is_map(draft) do
     generation = draft.save_generation || draft.generation
+    cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
+    main = main_params(socket, cs)
+    remaining = SharedText.remaining(socket, cs, main, save)
     # Settle copies of the PREVIOUS saved content before switching baselines.
     # Merely hiding them would turn them into apparent unsaved work after save.
     {:ok, _} =
@@ -586,16 +620,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compact: true
       )
 
-    Drafts.resolve(draft.identity, draft.id, generation, compact: true)
-    # Only a complete, successfully saved restore releases the original payload.
-    # Failed/partial restores and newer generations retain their recovery content.
-    if draft.selected && draft.issues == [] && draft.generation <= generation,
-      do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
+    unless remaining, do: resolve_saved_copy(draft, generation)
 
     Drafts.rebind_entry(draft.identity, draft.id, entry.id)
     if draft.selected, do: Drafts.rebind_entry(draft.identity, draft.selected.id, entry.id)
     identity = %{draft.identity | entry_id: entry.id}
-    cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
 
     blocks =
       Map.new(socket.assigns.form_blueprint.blocks, fn field ->
@@ -608,7 +637,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       end)
 
     payload = %{
-      "main" => main_params(socket, cs),
+      "main" => main,
       "blocks" => blocks,
       "transformers" => transformers,
       "modules" => Modules.manifest(blocks)
@@ -616,14 +645,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     checksum = Content.checksum(payload)
 
-    socket
-    |> put_draft(%{
+    id = if remaining, do: draft.id, else: Ecto.UUID.generate()
+
+    current = %{
       draft
-      | id: Ecto.UUID.generate(),
+      | id: id,
         identity: identity,
         capture: nil,
         save_generation: nil,
-        candidates: candidates(socket, identity, checksum, compact: true),
+        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id == id)),
         selected: nil,
         issues: [],
         unavailable: [],
@@ -635,37 +665,83 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         baseline: checksum,
         checksum: checksum,
         saved_at: nil
+    }
+
+    socket = keep_remaining(socket, current, payload, remaining)
+
+    push_event(socket, "b:draft-reset", %{
+      id: socket.assigns.id,
+      clean: is_nil(remaining) and draft.generation <= generation
     })
-    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: draft.generation <= generation})
   rescue
     _ -> fail_capture(socket)
   end
 
-  def saved(socket, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
+  def saved(socket, _, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
+
+  defp resolve_saved_copy(draft, generation) do
+    Drafts.resolve(draft.identity, draft.id, generation, compact: true)
+    # Only a complete, successfully saved restore releases the original payload.
+    # Failed/partial restores and newer generations retain their recovery content.
+    if draft.selected && draft.issues == [] && draft.generation <= generation,
+      do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
+  end
+
+  defp keep_remaining(socket, draft, _, nil), do: put_draft(socket, draft)
+
+  # A redirect may unmount the browser before it can recapture. Keep
+  # this author's pending fields immediately, on the newly saved row.
+  defp keep_remaining(socket, draft, payload, {remaining, actions}) do
+    payload = %{payload | "main" => remaining} |> with_actions(actions) |> with_working_copy(socket)
+    generation = max(draft.generation, draft.persisted) + 1
+    {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
+
+    saved = %{
+      draft
+      | generation: generation,
+        persisted: generation,
+        checksum: Content.restore_checksum(payload, draft.baseline),
+        status: :saved,
+        saved_at: DateTime.utc_now()
+    }
+
+    # The refreshed editor rejoins the live entry. Its next capture
+    # cannot speak for the detached revision. Offer that copy separately.
+    socket = put_draft(socket, saved)
+    if socket.assigns[:working_copy], do: socket |> rotate() |> refresh_candidates(), else: socket
+  end
 
   @doc """
   Another tab saved the entry, and the form took the saved values in the
   fields it had not edited (`Form.take_saved_entry/1`). Recovery compares
   with the saved entry from now on: the next capture writes this tab's own
   edits against it, or resolves its copy when there are none. Unlike
-  `saved/2`, the copy stays open until then: the edits it holds are unsaved.
+  `saved/3`, the copy stays open until then: the edits it holds are unsaved.
   """
   def rebase(%{assigns: %{draft: %{initialized?: true} = draft}} = socket, entry) do
     %{schema: schema, form_blueprint: blueprint, current_user: user} = socket.assigns
-    payload = saved_payload(schema, blueprint, entry, user)
+    saved = schema.changeset(entry, %{}, user)
+    payload = saved_payload(blueprint, entry, saved)
     modules = Modules.manifest(payload["blocks"])
     baseline = payload |> Map.put("modules", modules) |> Content.checksum()
+
+    # A capture can already have resolved an intentional undo against
+    # the old baseline. Check that the new row still covers this author's
+    # edits before leaving their browser idle.
+    baseline_only? = draft.checksum == draft.baseline
+    clean? = draft.generation == draft.persisted and baseline_only? and SharedText.uncovered(socket, saved) == %{}
 
     socket
     |> put_draft(%{
       draft
       | baseline: baseline,
+        checksum: if(baseline_only?, do: baseline, else: draft.checksum),
         base_fingerprint: Drafts.fingerprint(entry),
         modules: Map.merge(modules, draft.modules),
         # This tab's own copy holds the edits the form still shows
         candidates: Enum.reject(candidates(socket, draft.identity, baseline), &(&1.id == draft.id))
     })
-    |> dirty()
+    |> then(&if(clean?, do: &1, else: dirty(&1)))
   rescue
     _ -> fail_capture(socket)
   end
@@ -851,9 +927,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `"transformers"`), so `DraftPreview.comparisons/3` can compare it with a
   recovery copy or with another saved state of the entry, such as a revision.
   """
-  def saved_payload(schema, blueprint, entry, user) do
-    saved = schema.changeset(entry, %{}, user)
+  def saved_payload(schema, blueprint, entry, user),
+    do: saved_payload(blueprint, entry, schema.changeset(entry, %{}, user))
 
+  defp saved_payload(blueprint, %schema{} = entry, saved) do
     %{
       "main" => main_params(schema, blueprint, saved),
       "blocks" =>

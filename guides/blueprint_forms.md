@@ -123,14 +123,42 @@ Give `BrandoAdmin.Components.Form`:
 * slots: the optional `:instructions` and `:footer`. A `:header` slot is
   accepted and not shown.
 
-## Editing text together
+## Editing an entry together
 
-Two editors can type in the same field of a saved entry. Each sees the
-merged text as they work. In rich text a coloured caret shows where the
-other editor is working. Undo acts on your edits. Each form saves the
-merged text of the fields it can write. Saving a form with a locked
-field leaves that field open to changes from other writers.
-If the editor cannot collect the shared text in time, the form stays
+When two people open the same saved entry, each sees the other's field
+changes as the form validates them. This works on forms with or without
+blocks. The latest edit to a field wins. A required title left blank or
+an invalid date also reaches the other editor, who can correct it.
+Each language of a translated field has its own edit. If you type in
+Norwegian while offline, reconnecting keeps a colleague's English edit.
+An array of tags selected with `:multi_select` counts as one field.
+
+Passwords, redacted fields and rejected rich text stay out of the session
+and recovery copies. A colleague's save leaves these edits on your open
+form. Seeing a colleague's work alone creates no private recovery copy.
+With collaborative text enabled, everyone who has unsaved edits in the
+same field can recover the merged text.
+
+Save includes unsaved changes from both editors in the fields the saving
+form can write. A named form that omits the subtitle, for example, leaves
+an edit to that field pending in forms that offer it. If a save leaves
+one of your edits pending, your recovery copy keeps it, including on an
+entry's first save. A custom control can also set an omitted field on
+the server. Brando keeps that change in the author's copy and checks
+their permissions again on restore.
+
+Edits made while a save is being written or after another editor opened
+a revision as a working copy stay in the editor for the next save. This
+also applies when the editor takes over the working copy in another tab
+or restores it after reloading.
+
+When the entry's language changes, everyone editing that row stays together.
+Translations with their own IDs have separate sessions, as do new entries
+before their first save.
+
+Route editors of the same entry to the same node. Their session runs in
+memory on that node. Sites and environments have separate sessions.
+If the editor cannot collect the fields in time, the form stays
 open and nothing is saved. Try saving again.
 
 If you press Save again while Brando collects the entry or waits for
@@ -139,12 +167,19 @@ during that time, Brando keeps the editor open even if you chose
 **Save and close** or **Save and create new**. Save again to include
 any block edits you made after Brando collected the blocks.
 
-If two saves finish out of order and the database holds the older text,
-you can keep typing and save the newer text from either tab. If the
+If two saves overlap and the older text is written last, you can
+keep typing and save the newer text from either tab. If the
 server adjusts a value, such as a URI that was already taken, both
 editors see the adjusted value unless someone has edited the field
 again. If an older save then writes its URI, the adjusted URI stays
 pending in both tabs for the next save.
+
+## Editing text together
+
+With `:collaborative_text` enabled, two editors can also type in the same
+text field at once. Each sees the merged text as they work. In rich text
+a coloured caret shows where the other editor is working. Undo acts on
+your edits. The form saves the merged text of the fields it can write.
 
 Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
@@ -157,7 +192,8 @@ editing the row you opened.
 
 An outside save updates fields with no pending edits. For example, if
 someone restores an earlier title while a form is finishing a save,
-both editors see the restored title. If the form fails validation,
+both editors see the restored title, even if their tabs receive
+earlier save notices after the session restarts. If the form fails validation,
 the restored title and the errors on other inputs stay visible. Saving
 a different field keeps the title. When the outside save includes
 subform rows, both editors see the updated text even if they first
@@ -227,9 +263,9 @@ config :brando, :collaborative_text, true
 
 Start on a single node with two accounts and check your own forms,
 including restricted accounts, rich text styles and recovery copies.
-Editors of the same entry need to reach the same node. To turn sharing
-off, remove the option or set it to `false`. No database migration is
-needed. The ordinary editor opens no text document or extra connection.
+To turn off character-level editing, remove the option or set it to
+`false`. No database migration is needed. The ordinary editor continues
+to share whole fields over LiveView without allocating a Yjs document.
 
 * Brando shares plain and localized text inputs, textareas and Tiptap fields in the entry
   form and in keyed subform rows. In blocks it shares text variables,
@@ -259,8 +295,9 @@ needed. The ordinary editor opens no text document or extra connection.
   If the writer disconnects after storing the row but before announcing
   the save, an editor opening it during the session’s grace period can
   continue in the same shared field.
-  The session holds one Yjs document in memory, scoped by tenant, entry
-  and language. Browser bindings receive only the field they open over
+  The session holds one Yjs document in memory for that entry. Localized
+  inputs keep a separate value for each language. Browser bindings
+  receive only the field they open over
   the existing LiveView connection. Block order and nesting stay in the
   ordered block store.
   When the last editor leaves and the session's grace period expires, its
@@ -585,9 +622,11 @@ input :slug, :slug, source: :title, show_url: true
 ```
 
 `:slug` fills itself from another field while editors type, until they edit
-the slug themselves on a new entry. A slug [locked](#common-options) for the
-editor (`readonly` or `disabled`) is generated the same way on the server,
-from the values the form saves, while it is empty:
+the slug themselves on a new entry. If the editor changes the source
+offline, the generated slug follows it on reconnect. A slug
+[locked](#common-options) for the editor (`readonly` or `disabled`) is
+generated the same way on the server, from the values the form saves,
+while it is empty:
 
 * `source`: the field, or list of fields, to build the slug from. The
   fields are checked when the Blueprint compiles.
@@ -827,8 +866,14 @@ input :introduction, :rich_text,
   label_mode: "compact"
 ```
 
-`:rich_text` stores HTML. Configure its tools and named styles on the input;
-existing markup stays readable when a tool is turned off.
+`:rich_text` stores HTML. Configure its tools and named styles on the input.
+Existing markup stays readable when a tool is turned off. If another form
+stores plain text or markup the rich editor cannot display, saving without
+editing the field keeps the original source. While your edit is on its
+way to the server, the form keeps your HTML even if an incoming update
+shows the same text. If a colleague saves your edit and someone then
+restores earlier text, you see it even with the cursor still in the field.
+This also applies to edits recovered when you reconnect.
 
 The HTML is sanitized when it is saved, and unsafe markup (scripts, event
 handlers, script addresses) is a validation error on the field: see the

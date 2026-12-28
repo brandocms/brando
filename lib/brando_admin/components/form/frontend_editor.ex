@@ -33,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   alias BrandoAdmin.Components.Form.ImageDrawer
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.Translation
   alias BrandoAdmin.Components.Form.VideoDrawer
   alias BrandoAdmin.Components.ImagePicker
@@ -165,6 +166,12 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
         id={"#{@id}-el"}
         class="brando-form frontend-edit-form"
         phx-hook="Brando.Form"
+        data-text-session={@text_session || nil}
+        data-text-unavailable={
+          @text_session && gettext("Could not collect the shared text. Nothing was saved. Try saving again.")
+        }
+        data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
+        data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
       >
@@ -217,6 +224,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             inert={!@blocks_ready?}
           >
             <input type="hidden" name={"#{@form.name}[#{:__force_change}]"} phx-debounce="0" />
+            <input type="hidden" name="__entry_operation" id={"#{@id}-operation"} phx-update="ignore" />
             <div style="display:none">
               <.live_file_input upload={@uploads[:image_editor_upload]} />
             </div>

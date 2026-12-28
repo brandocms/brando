@@ -55,7 +55,9 @@ test('a client created from the project form becomes its client and is saved wit
   const created = await value.inputValue()
   // The form took the change as from a click on an option
   await expect(saveState).toHaveAttribute('data-state', 'dirty')
-  await expect(theirLabel).toHaveAttribute('data-dirty-by')
+  await expect(secondUserPage.locator('input[type="hidden"][name="project[client_id]"]')).toHaveValue(created)
+  await expect(secondUserPage.locator('#project_client_id-field-wrapper .select-label')).toHaveText('Fresh client')
+  await expect(theirLabel).not.toHaveAttribute('data-dirty-by')
 
   // A parent re-render keeps it
   await page.getByLabel('Title', { exact: true }).fill('Client switched')

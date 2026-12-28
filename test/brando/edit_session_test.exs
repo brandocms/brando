@@ -1660,6 +1660,30 @@ defmodule Brando.EditSessionTest do
       {:dictionary, dictionary} = Process.info(beta_session, :dictionary)
       assert "tenant_beta_production" in Keyword.values(dictionary)
     end
+
+    test "equal entry ids on different sites and environments have separate local documents" do
+      id = System.unique_integer([:positive])
+      prefixes = ~w(tenant_acme_production tenant_acme_staging tenant_beta_production)
+
+      editors =
+        for prefix <- prefixes do
+          Tenant.put_prefix(prefix)
+          ref = EditSession.ref_for(%Brando.Pages.Page{id: id, language: :en})
+          assert {:ok, pid, _, %{}} = EditSession.join_text(ref, user_id: 41, language: :en)
+          assert node(pid) == node()
+          assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id, :en)) == pid
+          edit = %{key: :title, value: prefix, initial: "Original", source: :input, identity: nil}
+          assert {:ok, %{title: _}} = EditSession.text(pid, {:fields, [edit]})
+          {pid, prefix, ref.topic}
+        end
+
+      assert length(Enum.uniq_by(editors, &elem(&1, 2))) == 3
+
+      for {pid, prefix, _} <- editors do
+        assert %{title: %{value: ^prefix}} = EditSession.text(pid, :operations)
+        assert is_nil(:sys.get_state(pid).text.doc)
+      end
+    end
   end
 
   defp unlink_and_kill(pid) do

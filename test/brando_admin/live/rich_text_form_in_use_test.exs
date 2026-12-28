@@ -78,12 +78,27 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
     open(log_in_user(Phoenix.ConnTest.build_conn(), other), article, form)
   end
 
-  # Another editor types `html` into the subtitle and leaves the field: the
-  # value reaches `view`'s form as a field change, with no cast
+  # The rich editor checks the value as it arrives. The plain editor
+  # keeps the literal text it typed.
   defp other_types_subtitle(other_view, view, html) do
     type(other_view, "subtitle", html)
     other_view |> form_of() |> render_hook("focus", %{"field" => "article[subtitle]"})
     other_view |> form_of() |> render_hook("blur", %{"field" => "article[subtitle]"})
+    {:ok, clean} = Brando.RichText.sanitize_html(html)
+    await(fn -> Ecto.Changeset.get_field(form_source(view), :subtitle) == clean end)
+  end
+
+  # A server control can change a field without a browser cast. It still
+  # needs the check used for a named form's save and stored revision.
+  defp put_subtitle(view, html) do
+    changeset = Ecto.Changeset.put_change(form_source(view), :subtitle, html)
+
+    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      action: :update_changeset,
+      changeset: changeset
+    )
+
     await(fn -> Ecto.Changeset.get_field(form_source(view), :subtitle) == html end)
   end
 
@@ -134,21 +149,44 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
       await(fn -> saved(article).subtitle == @commented end)
     end
 
-    # The browser still sends the subtitle it showed before the other
-    # editor's change: the form keeps the other editor's value over it, and
-    # that value is what the save stores, so it is checked. The other editor
-    # is on the default form, which draws the subtitle as plain text; one on
-    # `notes` ships no value that form's check refuses
-    # (OtherEditorsReceiveTest).
+    test "a literal refused as HTML stays out of the edit's initial value and a later baseline", %{
+      conn: conn,
+      article: article
+    } do
+      literal = hd(@unsafe)
+      stored = article |> Ecto.Changeset.change(subtitle: literal) |> Repo.update!()
+      view = open(conn, stored, nil)
+      type(view, "subtitle", "A correction")
+      pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
+      assert %{subtitle: correction} = Brando.EditSession.text(pid, :operations)
+      assert correction.value == "A correction"
+      refute correction.initial == literal
+      Brando.EditSession.sync_saved(stored)
+      assert %{subtitle: pending} = Brando.EditSession.text(pid, :operations)
+      assert pending.pending?
+      refute pending.initial == literal
+      save(view)
+      await(fn -> saved(article).subtitle == "A correction" end)
+    end
+
+    # A value the rich form would refuse must stay out of the document
+    # even if it was typed in a plain alternate form. A server action in
+    # the rich form still has to be checked over stale browser params.
     for html <- [~s{<p><a href="javascript:alert(1)">link</a></p>}, ~s{<p onclick="alert(1)">text</p>}] do
       @tag :capture_log
-      test "is refused on save when another editor's change put it there: #{html}", %{conn: conn, article: article} do
+      test "is private in a plain form and refused after a server action: #{html}", %{conn: conn, article: article} do
         view = open(conn, article, "notes")
         other_view = other_editor(article, nil)
         stale = view |> render() |> form_params("#article_form_form")
         assert stale["article"]["subtitle"] == "Stored"
 
-        other_types_subtitle(other_view, view, unquote(html))
+        type(other_view, "subtitle", unquote(html))
+        settle(view)
+        assert Ecto.Changeset.get_field(form_source(view), :subtitle) == "Stored"
+        pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
+        refute Map.has_key?(Brando.EditSession.text(pid, :values), :subtitle)
+
+        put_subtitle(view, unquote(html))
         save(view, stale)
 
         assert Keyword.has_key?(form_source(view).errors, :subtitle)
@@ -169,17 +207,14 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
       assert revisions.() == before
     end
 
-    # The default form draws the subtitle as plain text: another editor's
-    # value reaches this form as a field change, with no cast
     @tag :capture_log
-    test "is refused in a stored revision when another editor's change put it there",
+    test "is refused in a stored revision after a server action",
          %{conn: conn, article: article} do
       view = open(conn, article, "notes")
-      other_view = other_editor(article, nil)
       revisions = fn -> Brando.Repo.aggregate(from(r in Revision, where: r.entry_id == ^article.id), :count) end
       before = revisions.()
 
-      other_types_subtitle(other_view, view, hd(@unsafe))
+      put_subtitle(view, hd(@unsafe))
 
       store_revision(view)
 
@@ -215,7 +250,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
     end
   end
 
-  describe "a revision refused for another editor's value" do
+  describe "a revision refused for a server action" do
     @tag :capture_log
     test "is stored once the other editor corrects the value", %{conn: conn, article: article} do
       view = open(conn, article, "notes")
@@ -223,7 +258,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
       revisions = fn -> Brando.Repo.aggregate(from(r in Revision, where: r.entry_id == ^article.id), :count) end
       before = revisions.()
 
-      other_types_subtitle(other_view, view, hd(@unsafe))
+      put_subtitle(view, hd(@unsafe))
       store_revision(view)
       assert revisions.() == before
 

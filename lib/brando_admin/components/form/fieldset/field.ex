@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
   alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.Subform
   alias BrandoAdmin.Components.Form.Transformer
 
@@ -25,7 +26,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
       |> assign(:instructions, subform_text(assigns, :instructions))
       |> assign(:placeholder, nil)
       |> assign_new(:state, fn -> FieldState.for_input(assigns.form, assigns.input) end)
-      |> assign(:field, assigns.form[assigns.input.name])
+      |> assign_field()
       # Already resolved at Blueprint compile time by `Forms.Dsl.transform_form/1`.
       |> assign(:custom_component, Map.get(assigns.input, :component))
       |> assign_new(:form_cid, fn -> nil end)
@@ -85,6 +86,7 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
           <% end %>
         <% end %>
       <% else %>
+        <input :if={@observed} type="hidden" name={"__entry_observed[#{@input.name}]"} value={@observed} />
         <Primitives.input
           field={@field}
           label={@label}
@@ -100,6 +102,13 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
       <% end %>
     <% end %>
     """
+  end
+
+  defp assign_field(assigns) do
+    field = assigns.form[assigns.input.name]
+    observed = unless assigns.state.hidden?, do: SharedText.observed_input(assigns[:form_id], field)
+    field = if observed, do: put_in(field.form.options[:entry_observed], %{field.field => observed}), else: field
+    assign(assigns, field: field, observed: observed)
   end
 
   # A top-level input renders locked exactly when a save ignores it
