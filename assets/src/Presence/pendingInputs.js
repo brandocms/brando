@@ -100,6 +100,19 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     typedValues.delete(input)
   }
 
+  // Offline changes travel in the recovered form, with its existing input
+  // sequence. The recovery reply covers only edits present in that snapshot.
+  const offline = (input, sequence) => {
+    if (entryRichText(input)) richChanges.set(input, sequence)
+  }
+
+  const recovered = (form, sequence) => {
+    for (const input of form.querySelectorAll('.tiptap-text')) {
+      const edit = richChanges.get(input)
+      if (Number.isInteger(edit) && edit <= sequence) releaseRichChange(input)
+    }
+  }
+
   // LiveView pushes the hidden input's change after its debounce. Only the
   // reply to that push confirms the edit. A patch can show identical HTML
   // before we send it, and typing again invalidates even an identical push.
@@ -262,5 +275,5 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     blurred = { el: new WeakRef(el), at: now() }
   }
 
-  return { typed, pushed, releaseRichChange, patching, keepsRichText, left, went, came, focused, unfocused, clear }
+  return { typed, pushed, offline, recovered, releaseRichChange, patching, keepsRichText, left, went, came, focused, unfocused, clear }
 }

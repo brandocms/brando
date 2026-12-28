@@ -249,6 +249,34 @@ test("an entry's rich text waits for the latest change reply even when an earlie
   assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
 })
 
+test('a form recovery reply covers only the offline typing in its snapshot', async () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>AB</p>', { entry: true })
+  const form = { querySelectorAll: () => [el] }
+  clock.active = el.editor
+  el.editor.focus = el.editor
+  inputs.typed(el)
+  inputs.offline(el, 2)
+  el.value = '<p>ABC</p>'
+  inputs.typed(el)
+  inputs.offline(el, 3)
+
+  clock.now = 60000
+  inputs.recovered(form, 2)
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>ABC</p>')
+  // Another field was the target of the recovered form.
+  inputs.recovered(form, 4)
+  assert.equal(patch(inputs, el, '<p>AB</p>').value, '<p>AB</p>')
+
+  el.value = '<p>New</p>'
+  inputs.typed(el)
+  const reply = pushChange(inputs, el)
+  inputs.recovered(form, 4)
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>New</p>')
+  await reply()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
+})
+
 test("an entry's rich text takes a value the server has from elsewhere", async () => {
   const { clock, inputs } = setup()
   const el = input('', { entry: true })

@@ -4100,8 +4100,11 @@ defmodule BrandoAdmin.Components.Form do
   # asks which to keep (`relation_conflicts`), and keeps asking
   # after another reconnect (`conflict_bases`). A page rendered without
   # bases asks nothing.
-  defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params}) do
+  defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params, identity: identity}) do
     offline = offline_fields(socket, params)
+    # The recovered form has a single target. Acknowledge the tab's input
+    # sequence so its other rich editors can retire their offline typing.
+    socket = if identity && offline != [], do: push_event(socket, "b:entry_recovered", identity), else: socket
     relations = relation_fields(socket)
     differs? = &(RelationRows.rows(previous, &1) != RelationRows.rows(changeset, &1))
     recovered = for field <- relations, field in offline or differs?.(field), do: field

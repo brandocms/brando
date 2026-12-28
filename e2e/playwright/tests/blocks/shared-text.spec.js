@@ -225,13 +225,17 @@ test.describe('Ordered entry fields', () => {
     expect((await storedProject(page, url)).introduction).toBe('<p>AB</p>')
   })
 
-  for (const loseReply of [false, true]) {
-    const reconnect = loseReply ? ', even after losing the validation reply' : ''
-    test('a focused rich editor takes an immediate restore after a peer saves its typing' + reconnect, async ({ page, secondUserPage: peer }) => {
+  for (const [phase, suffix] of [
+    ['online', ''],
+    ['interrupted', ', even after losing the validation reply'],
+    ['offline', ', including typing recovered from offline'],
+  ]) {
+    test('a focused rich editor takes an immediate restore after a peer saves its typing' + suffix, async ({ page, secondUserPage: peer }) => {
       await flag(page, 'off')
       const url = await project(page, '<p>First</p>')
-      // Stay inside the pending input window while the real debounce and save run.
-      await page.clock.setFixedTime(new Date())
+      // Online, keep the clock inside the typing window. Offline, let the debounce expire.
+      if (phase === 'offline') await page.clock.install()
+      else await page.clock.setFixedTime(new Date())
       const socket = await replies(page)
       await page.goto(url)
       await syncLV(page)
@@ -239,33 +243,45 @@ test.describe('Ordered entry fields', () => {
       const rich = editor(page)
       const submitted = () => intro(page).locator('.tiptap-text').evaluate(el => new FormData(el.form).get(el.name))
       const end = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End'
-      await rich.focus()
-      await rich.press(end)
-      if (loseReply) socket.hold()
-      await page.keyboard.insertText(' edit')
-      await expect(intro(peer).locator('.tiptap-text')).toHaveValue('<p>First edit</p>')
-      if (loseReply) {
-        // The peer has the edit. Rejoin without ever seeing the validation reply.
+      const disconnect = async () => {
         await page.evaluate(() => window.liveSocket.disconnect())
         await expect(page.locator('.phx-connected').first()).toBeHidden()
+      }
+      if (phase === 'offline') await disconnect()
+      await rich.focus()
+      await rich.press(end)
+      if (phase === 'interrupted') socket.hold()
+      await page.keyboard.insertText(' e')
+      await page.keyboard.insertText('dit')
+      const other = intro(peer).locator('.tiptap-text')
+      if (phase === 'interrupted') {
+        // The peer has the edit. Rejoin without ever seeing the validation reply.
+        await expect(other).toHaveValue('<p>First edit</p>')
+        await disconnect()
         socket.release()
+      }
+      if (phase === 'offline') await page.clock.fastForward(3100)
+      if (phase !== 'online') {
         await page.evaluate(() => window.liveSocket.connect())
         await syncLV(page)
         await rich.focus()
         await expect(rich).toHaveText('First edit')
       }
+      await expect(other).toHaveValue('<p>First edit</p>')
       await savePeer()
       expect((await storedProject(peer, url)).introduction).toBe('<p>First edit</p>')
       await expect(rich).toBeFocused()
 
-      await restore(peer, url, '<p>Restored</p>')
-      await expect(rich).toHaveText('Restored')
+      // A restore to text typed on the way to the final value is no longer a stale echo.
+      const restored = phase === 'offline' ? 'First e' : 'Restored'
+      await restore(peer, url, `<p>${restored}</p>`)
+      await expect(rich).toHaveText(restored)
       await expect(rich).toBeFocused()
-      expect(await submitted()).toBe('<p>Restored</p>')
+      expect(await submitted()).toBe(`<p>${restored}</p>`)
       await rich.press(end)
       await page.keyboard.insertText('!')
       await save(page)
-      expect((await storedProject(page, url)).introduction).toBe('<p>Restored!</p>')
+      expect((await storedProject(page, url)).introduction).toBe(`<p>${restored}!</p>`)
     })
   }
 

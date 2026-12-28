@@ -8,4 +8,4 @@
 
 - A rich text field preserves the stored source until you edit it and keeps your pending HTML even if an incoming update displays the same text.
 
-- After a colleague saves your edit, a rich text field shows restored text even while it has focus.
+- After a colleague saves your edit, a focused rich text field shows restored text, including when you typed offline.

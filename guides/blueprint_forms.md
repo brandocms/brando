@@ -873,6 +873,7 @@ editing the field keeps the original source. While your edit is on its
 way to the server, the form keeps your HTML even if an incoming update
 shows the same text. If a colleague saves your edit and someone then
 restores earlier text, you see it even with the cursor still in the field.
+This also applies to edits recovered when you reconnect.
 
 The HTML is sanitized when it is saved, and unsafe markup (scripts, event
 handlers, script addresses) is a validation error on the field: see the

@@ -6,6 +6,7 @@ import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import dirtyFields from '../../Presence/dirtyFields'
+import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
 import {
@@ -41,8 +42,14 @@ export default (app) => ({
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
-      if (stream && operation && target.form === this.$form) operation.value = `${stream}:${this.$form.brandoInputRevision}`
+      if (stream && operation && target.form === this.$form) {
+        operation.value = `${stream}:${this.$form.brandoInputRevision}`
+        if (this.onOfflineInput) pending.offline(target, this.$form.brandoInputRevision)
+      }
     }
+    this.handleEvent('b:entry_recovered', ({ stream: owner, sequence }) => {
+      if (owner === stream) pending.recovered(this.$form, sequence)
+    })
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
     this.textSession()
