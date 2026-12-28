@@ -19,7 +19,7 @@ defmodule Brando.EditSession.Text do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
-  defstruct [:doc, fields: %{}, clients: %{}]
+  defstruct [:doc, fields: %{}, clients: %{}, retired: %{}]
 
   def new, do: %__MODULE__{doc: document()}
 
@@ -570,7 +570,7 @@ defmodule Brando.EditSession.Text do
       for {_, %{snapshot: snapshot}} <- keep, do: :ok = Yex.apply_update(next.doc, snapshot)
       clients = Map.filter(text.clients, fn {_, name} -> MapSet.member?(names, name) end)
       names = for {_, field} <- drop, field.kind != :input, do: field.name
-      {names, %{next | fields: Map.new(keep), clients: clients}}
+      {names, %{next | fields: Map.new(keep), clients: clients, retired: text.retired}}
     end
   end
 end

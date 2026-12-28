@@ -283,9 +283,9 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for shared <- [false, true], stay <- [false, true] do
-    @tag shared: shared, stay: stay
-    test "a callback changing a saved field keeps its author's recovery copy, stay #{stay}, Yjs #{shared}", c do
+  for shared <- [false, true], stay <- [false, true], restart <- [false, true] do
+    @tag shared: shared, stay: stay, restart: restart
+    test "a callback keeps the overwritten field's recovery copy, stay #{stay}, restart #{restart}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
       replace(a, "subtitle", "My pending note", c.shared)
@@ -295,6 +295,14 @@ defmodule BrandoAdmin.OrderedEntryTest do
       identity = assigns(a).draft.identity
       form = params(a)
       token = collect(a, form, c.stay)
+
+      if c.restart do
+        :sys.replace_state(a.view.pid, fn state ->
+          Process.put({SyncTest, :after_save}, fn -> kill_session(entry) end)
+          state
+        end)
+      end
+
       render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
 
       if c.stay do
@@ -316,6 +324,31 @@ defmodule BrandoAdmin.OrderedEntryTest do
       render_click(again.target, "draft_restore", %{"id" => copy.id})
       assert shown(again, "subtitle") == "My pending note"
     end
+  end
+
+  test "an unavailable read after a callback leaves the recovery copy open", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "elsewhere")
+    type(a, "title", "Written after save")
+    type(a, "subtitle", "My pending note")
+    capture_copy(a)
+    identity = assigns(a).draft.identity
+    form = params(a)
+    token = collect(a, form, false)
+
+    :sys.replace_state(a.view.pid, fn state ->
+      Process.put({SyncTest, :after_save}, fn ->
+        kill_session(entry)
+        Repo.delete!(entry)
+      end)
+
+      state
+    end)
+
+    render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+    assert_redirect(a.view)
+    assert [copy] = Brando.Drafts.list(identity)
+    assert copy.payload["main"]["subtitle"] == "My pending note"
   end
 
   test "a partial insert moves the pending operation and recovery copy to the new entry", c do
@@ -416,9 +449,9 @@ defmodule BrandoAdmin.OrderedEntryTest do
     refute Map.has_key?(operations(entry), :note)
   end
 
-  for restart <- [false, true] do
-    @tag restart: restart
-    test "saving a private literal retires only the earlier public edit, restart #{restart}", c do
+  for transition <- [:none, :restart, :recheck] do
+    @tag transition: transition
+    test "saving a private literal retires only the earlier public edit, transition #{transition}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
       b = open(editor(), entry, "no-blocks")
@@ -429,9 +462,20 @@ defmodule BrandoAdmin.OrderedEntryTest do
       type(a, "subtitle", literal)
       assert shown(b, "subtitle") == "Public"
 
-      if c.restart do
-        kill_session(entry)
-        assert await_joined(a.view, entry) == await_joined(b.view, entry)
+      case c.transition do
+        :restart ->
+          kill_session(entry)
+          assert await_joined(a.view, entry) == await_joined(b.view, entry)
+
+        :recheck ->
+          pid = session(entry)
+          Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", event: "recheck_reads")
+          settle(a.view)
+          assert session(entry) == pid
+          assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
+
+        :none ->
+          :ok
       end
 
       save(a, put_in(params(a), ~w(article subtitle), literal))
@@ -442,6 +486,45 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
       save(a, put_in(params(a), ~w(article subtitle), literal))
       assert Repo.reload!(entry).subtitle == literal
+    end
+  end
+
+  for first <- [:retry, :older, :newer] do
+    @tag first: first
+    test "a saved private literal survives a retry and an older projection, first #{first}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      stream = Ecto.UUID.generate()
+      first = Map.put(params(a), "__entry_operation", stream <> ":1")
+      type(a, "subtitle", "Public", first)
+      shows(b, "subtitle", "Public")
+      type(a, "subtitle", literal, Map.put(params(a), "__entry_operation", stream <> ":2"))
+      if c.first != :retry, do: hold(b.view)
+      save(a, put_in(params(a), ~w(article subtitle), literal))
+      assert Repo.reload!(entry).subtitle == literal
+      refute Map.has_key?(operations(entry), :subtitle)
+
+      if c.first != :retry do
+        hold(a.view)
+        kill_session(entry)
+        [one, two] = if c.first == :older, do: [b, a], else: [a, b]
+        release(one.view)
+        pid = await_joined(one.view, entry)
+        release(two.view)
+        assert await_joined(two.view, entry) == pid
+        refute Map.has_key?(operations(entry), :subtitle)
+      end
+
+      type(a, "subtitle", "Public", first)
+      refute Map.has_key?(operations(entry), :subtitle)
+      assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
+      refute inspect(:sys.get_state(session(entry)).text) =~ "Sample markup"
+      type(a, "subtitle", "Latest", Map.put(params(a), "__entry_operation", stream <> ":3"))
+      shows(b, "subtitle", "Latest")
+      save(b)
+      assert Repo.reload!(entry).subtitle == "Latest"
     end
   end
 
@@ -570,6 +653,38 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(b)
       assert Repo.reload!(entry).title == "After preview"
     end
+  end
+
+  test "a working copy with the same content as an ordinary draft still detaches on restore", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    type(a, "title", "From revision")
+    type(a, "subtitle", "Restored")
+    shows(b, "subtitle", "Restored")
+    capture_copy(a)
+    [ordinary] = Brando.Drafts.list(assigns(a).draft.identity)
+    refute ordinary.payload["working_copy"]
+
+    Phoenix.LiveView.send_update(a.view.pid, Form,
+      id: "article_form",
+      action: :load_working_copy,
+      revision: 1,
+      revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
+    )
+
+    await(fn -> assigns(a).working_copy == 1 end)
+    type(b, "title", "After preview")
+    later = operations(entry).title.operation
+    again = resume_copy(a, entry, Map.put(c, :via, :reload))
+    assert assigns(again).working_copy == 1
+    assert %{title: %{operation: ^later, pending?: true}} = operations(entry)
+    save(again)
+    assert %{title: "From revision", subtitle: "Restored"} = Repo.reload!(entry)
+    refute operations(entry).subtitle.pending?
+    assert %{title: %{operation: ^later, pending?: true}} = operations(entry)
+    save(b)
+    assert Repo.reload!(entry).title == "After preview"
   end
 
   defp resume_copy(a, entry, %{via: via, current_user: user}) when via in [:reload, :legacy] do

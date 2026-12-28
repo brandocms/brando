@@ -5027,7 +5027,7 @@ defmodule BrandoAdmin.Components.Form do
 
     # The scoped read verifies the entry columns after callbacks. Keep
     # the save's loaded rows and blocks, which that read can omit.
-    baseline = Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
+    baseline = if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
     {SharedText.committed(socket, entry, result), baseline}
   end
 
@@ -5039,14 +5039,22 @@ defmodule BrandoAdmin.Components.Form do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
           {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source)
-          :not_found -> {{%{}, nil}, entry}
+          :not_found -> {{%{}, nil}, nil}
         end
 
       {:ok, receipts, operations} ->
         {{receipts, operations}, entry}
 
       _ ->
-        {{%{}, nil}, entry}
+        # The session can exit during a callback. The context's return
+        # predates that callback, so only the scoped read can settle a copy.
+        stored =
+          case fetch_entry(source, skip_blocks: true) do
+            {:ok, stored} -> stored
+            :not_found -> nil
+          end
+
+        {{%{}, nil}, stored}
     end
   end
 

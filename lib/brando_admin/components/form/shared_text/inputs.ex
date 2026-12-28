@@ -106,6 +106,8 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # A server action can explicitly change a hidden sibling of a custom
   # control. Only that user's form can collect such a change. Never treat
   # a browser posting an absent input as a grant.
+  def allowed?(member, key, %{retired?: true}), do: Map.has_key?(member.visible, key)
+
   def allowed?(member, key, held) do
     (Map.has_key?(member.visible, key) or own_action?(member, key, held)) and
       value_allowed?(member.access, key, held.value)
@@ -120,7 +122,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     held = member.operations[key]
 
     (Map.has_key?(member.visible, key) and unrestricted?(member.access, key)) or
-      (not is_nil(held) and held.version == versions[key] and allowed?(member, key, held))
+      (match?(%{version: _}, held) and held.version == versions[key] and allowed?(member, key, held))
   end
 
   def permitted?(member, key, value, versions) do

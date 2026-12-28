@@ -29,6 +29,16 @@ defmodule Brando.EditSession.Entry do
         do: {key, replica(field)}
   end
 
+  # A removed field has no value to project or collect. Its order still
+  # travels between replicas so an earlier observation cannot restore it.
+  def replicas(text, keys \\ :all)
+  def replicas(nil, _), do: %{}
+
+  def replicas(text, keys) do
+    retired = if keys == :all, do: text.retired, else: Map.take(text.retired, keys)
+    Map.merge(retired, project(text, keys))
+  end
+
   defp replica(field) do
     field
     |> Map.take([:operation, :order, :sequences, :contributors, :value, :initial])
@@ -60,8 +70,8 @@ defmodule Brando.EditSession.Entry do
         %{}
       end
 
-    field = field |> accept(op, epoch) |> Map.put(:contributors, contributors)
-    {replica(field), put_in(text.fields[id], field)}
+    field = field |> accept(op, epoch, text.retired[key]) |> Map.put(:contributors, contributors)
+    {replica(field), put_field(text, id, field)}
   end
 
   def bound(text, _, _, _, _), do: {nil, text}
@@ -70,13 +80,14 @@ defmodule Brando.EditSession.Entry do
     Enum.reduce(edits, {%{}, [], text}, fn edit, {changes, resets, text} = acc ->
       id = {:entry, edit.key}
       previous = text && text.fields[id]
+      retired = text && text.retired[edit.key]
       op = operation(client, edit.key, edit.identity, edit.source)
 
       with true <- current?(previous, edit, client),
-           true <- fresh?(previous, op),
+           true <- fresh?(retired || previous, op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
-        field = next.fields[id] |> accept(op, epoch) |> mark_discarded(edit.source)
-        {Map.put(changes, edit.key, replica(field)), names ++ resets, put_in(next.fields[id], field)}
+        field = next.fields[id] |> accept(op, epoch, retired) |> mark_discarded(edit.source)
+        {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
         _ -> acc
       end
@@ -121,8 +132,11 @@ defmodule Brando.EditSession.Entry do
 
   def fresh?(field, op), do: field[:operation] != op
 
-  defp accept(field, op, epoch) do
-    sequences = field[:sequences] || %{}
+  defp put_field(text, {:entry, key} = id, field),
+    do: %{text | fields: Map.put(text.fields, id, field), retired: Map.delete(text.retired, key)}
+
+  defp accept(field, op, epoch, retired) do
+    sequences = field[:sequences] || retired[:sequences] || %{}
 
     sequences =
       case op.id do
@@ -138,18 +152,30 @@ defmodule Brando.EditSession.Entry do
   def restore(text, held) do
     Enum.reduce(held, {%{}, [], text}, fn {key, replica}, {changes, resets, text} = acc ->
       id = {:entry, key}
-      previous = text && text.fields[id]
+      previous = text && (text.retired[key] || text.fields[id])
 
-      with true <- is_nil(previous) or is_nil(previous[:order]) or replica.order > previous.order,
-           {:ok, names, next} <- Text.input(text, id, replica.value, replica.initial, true) do
-        field = Map.merge(Map.delete(next.fields[id], :contributors), Map.drop(replica, [:pending?, :version]))
-        field = restore_pending(field, replica.pending?)
-        field = restore_contributors(field)
-        {Map.put(changes, key, replica(field)), names ++ resets, put_in(next.fields[id], field)}
+      with true <- is_nil(previous[:order]) or replica.order > previous.order,
+           {:ok, names, restored, next} <- restore_field(text, id, replica) do
+        {Map.put(changes, key, restored), names ++ resets, next}
       else
         _ -> acc
       end
     end)
+  end
+
+  defp restore_field(text, {:entry, key} = id, %{retired?: true} = marker) do
+    {names, text} = Text.drop(text || %Text{}, fn current, _ -> current == id end)
+    marker = Map.take(marker, [:retired?, :order, :sequences])
+    {:ok, names, marker, put_in(text.retired[key], marker)}
+  end
+
+  defp restore_field(text, id, replica) do
+    with {:ok, names, next} <- Text.input(text, id, replica.value, replica.initial, true) do
+      field = Map.merge(Map.delete(next.fields[id], :contributors), Map.drop(replica, [:pending?, :version]))
+      field = restore_pending(field, replica.pending?)
+      field = restore_contributors(field)
+      {:ok, names, replica(field), put_field(next, id, field)}
+    end
   end
 
   defp restore_pending(field, true), do: Map.delete(field, :saved_rev)
@@ -175,7 +201,13 @@ defmodule Brando.EditSession.Entry do
         acc -> Map.put(acc, id, %{field | order: order(epoch)})
       end
 
-    %{text | fields: fields}
+    retired =
+      for {{:entry, key} = id, %{operation: _, sequences: sequences}} <- previous.fields,
+          is_atom(key) and not is_map_key(fields, id),
+          into: text.retired,
+          do: {key, %{retired?: true, order: order(epoch), sequences: sequences}}
+
+    %{text | fields: fields, retired: retired}
   end
 
   defp settle_contributors(%{name: name, contributors: authors} = field, key, {:verified, versions, _}) do

@@ -68,7 +68,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          opts = join_options(member, creation, writable, held(member, old)),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
-      member = Map.put(member, :superseded, superseded(member.ref, old, pid))
+      member = Map.put(member, :superseded, superseded(member, old, socket.assigns.form.source))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}
@@ -77,9 +77,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def join(socket), do: {socket, []}
 
-  # Only a session restart carries the local changeset forward. A save
-  # rejoins with a fresh form even when the session stays the same.
-  defp superseded(ref, %{ref: ref, pid: old, superseded: held}, pid) when pid != old, do: held
+  # Both a permission refresh and a restart rejoin with the local edit.
+  # A save or reset rejoins with a fresh changeset.
+  defp superseded(%{ref: ref} = member, %{ref: ref, superseded: held}, source),
+    do: Map.filter(held, fn {key, _} -> local_literal?(member, source, key) end)
+
   defp superseded(_, _, _), do: %{}
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
@@ -113,7 +115,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     monitor = monitor(member.id, pid)
     member = Map.merge(member, %{pid: pid, monitor: monitor, operations: visible(member, operations)})
     remember(member)
-    values = Map.merge(values, Map.new(member.operations, fn {key, op} -> {key, op.value} end))
+    values = Map.merge(values, replica_values(member, member.operations))
     socket = assign(socket, :text_session, if(member.bound?, do: epoch))
     socket = if member.bound?, do: read_only_inputs(socket, member), else: socket
     {socket, Enum.reject(changes(socket, member, values), &unchanged?(socket.assigns.form.source, &1))}
@@ -143,6 +145,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp visible(member, operations), do: Map.filter(operations, fn {key, held} -> Inputs.allowed?(member, key, held) end)
 
+  defp replica_values(member, operations) do
+    Map.new(operations, fn
+      {key, %{retired?: true}} -> {key, Text.stored(member.entry, key)}
+      {key, op} -> {key, op.value}
+    end)
+  end
+
   defp monitor(id, pid) do
     case Process.get({__MODULE__, id}) do
       %{pid: ^pid, monitor: ref} ->
@@ -159,10 +168,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # opening it. Subsequent edits retain their identity across a restart.
   def detach_for_copy(socket, copy \\ nil) do
     replaced =
-      for {key, held} <- operations(socket),
-          is_nil(copy) or Brando.Drafts.checksum(held.operation) in (copy["replaced"] || []),
+      for {key, %{operation: op}} <- operations(socket),
+          is_nil(copy) or Brando.Drafts.checksum(op) in (copy["replaced"] || []),
           into: %{},
-          do: {key, held.operation}
+          do: {key, op}
 
     socket |> assign(:replaced_operations, replaced) |> detach()
   end
@@ -879,7 +888,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # :saved. Only pristine retained HTML belongs on the cast's base.
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
-      params = Enum.reduce(edits, params, &overlay_field(&1, &2, source))
+
+      params = Enum.reduce(edits, params, &overlay_input(&1, &2, source, versions))
       params = Enum.reduce(stored, params, &drop_input/2)
       stored = Map.new(stored)
       snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored, pid: member.pid}
@@ -1025,6 +1035,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp unchanged?(source, %{field: field, value: value}), do: Changeset.get_field(source, field) == value
 
+  defp overlay_input({key, _} = edit, params, source, versions) do
+    if versions[key] == :retired, do: keep_change(edit, params, source), else: overlay_field(edit, params, source)
+  end
+
   defp overlay_field({{_, _, _}, _} = row, params, _), do: Rows.overlay(row, params)
 
   defp overlay_field({{field, language}, value}, params, source) do
@@ -1124,7 +1138,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     held = visible(member, Map.merge(member.operations, fresh))
     remember(%{member | operations: held})
-    for {key, op} <- fresh, Map.has_key?(held, key), into: %{}, do: {key, op.value}
+    replica_values(member, Map.take(held, Map.keys(fresh)))
   end
 
   defp send_update(socket, _payload, origin) when origin == self(), do: socket

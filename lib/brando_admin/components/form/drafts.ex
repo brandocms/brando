@@ -338,7 +338,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       if capture.main != capture.comparison and
            Content.checksum(%{payload | "main" => capture.comparison}) == draft.baseline,
          do: draft.baseline,
-         else: Content.checksum(payload)
+         else: Content.restore_checksum(payload, draft.baseline)
 
     generation = max(capture.generation, draft.persisted + if(checksum != draft.checksum, do: 1, else: 0))
 
@@ -484,7 +484,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           | id: copy.id,
             generation: max(draft.generation, copy.generation),
             persisted: copy.generation,
-            checksum: Content.checksum(copy.payload),
+            checksum: Content.restore_checksum(copy.payload, draft.baseline),
             modules: Map.merge(copy.payload["modules"] || %{}, draft.modules)
         }
 
@@ -600,6 +600,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def check_save(_), do: :ok
 
+  # A scoped read could not verify the write. Keep the previous copy open.
+  def saved(%{assigns: %{draft: draft}} = socket, nil) when is_map(draft) do
+    socket
+    |> put_draft(%{draft | capture: nil, save_generation: nil, status: :error})
+    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: false})
+  end
+
   def saved(%{assigns: %{draft: draft}} = socket, entry) when is_map(draft) do
     generation = draft.save_generation || draft.generation
     cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
@@ -692,7 +699,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       draft
       | generation: generation,
         persisted: generation,
-        checksum: Content.checksum(payload),
+        checksum: Content.restore_checksum(payload, draft.baseline),
         status: :saved,
         saved_at: DateTime.utc_now()
     }

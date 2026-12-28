@@ -484,12 +484,12 @@ defmodule Brando.EditSession do
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
-    held = Map.filter(opts[:held] || %{}, fn {key, field} -> safe_edit?(session, key, field) end)
+    held = Map.filter(opts[:held] || %{}, fn {key, field} -> safe_replica?(session, key, field) end)
     {changes, names, text} = Entry.restore(session.text, held)
     session = replace_text(session, names, text)
     if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
     values = TextRows.values(session.clients[pid], Text.dirty(session.text))
-    values = if opts[:projection], do: {values, Entry.project(session.text)}, else: values
+    values = if opts[:projection], do: {values, Entry.replicas(session.text)}, else: values
     {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
   end
 
@@ -1002,22 +1002,35 @@ defmodule Brando.EditSession do
 
     # A targeted ordinary input replaces the previous raw value. Once
     # bound, the client sends the edit as a Yjs update instead.
+    op = %{author_id: session.clients[pid].user_id, id: identity}
+
     ordinary =
       for key <- targets,
           %{kind: :input} = previous <- [session.text && session.text.fields[{:entry, key}]],
-          Entry.fresh?(previous, %{author_id: session.clients[pid].user_id, id: identity}),
+          Entry.fresh?(previous, op),
           do: key
 
-    {:reply, {Map.drop(values, ordinary), Map.drop(versions, ordinary), seen}, session}
+    # No shared value survives a private write. A retry must keep the
+    # form's own field instead of casting the old browser value again.
+    retired =
+      for key <- targets,
+          marker = session.text && session.text.retired[key],
+          not Entry.fresh?(marker, op),
+          into: %{},
+          do: {key, :retired}
+
+    values = Map.merge(Map.drop(values, ordinary), retired)
+    versions = Map.merge(Map.drop(versions, ordinary), retired)
+    {:reply, {values, versions, seen}, session}
   end
 
   defp text_request(session, _pid, :operations), do: {:reply, Entry.project(session.text), session}
 
-  defp text_request(session, _pid, {:operations, keys}), do: {:reply, Entry.project(session.text, keys), session}
+  defp text_request(session, _pid, {:operations, keys}), do: {:reply, Entry.replicas(session.text, keys), session}
 
   defp text_request(session, pid, :projection) do
     values = TextRows.values(session.clients[pid], Text.values(session.text))
-    {:reply, {values, Entry.project(session.text)}, session}
+    {:reply, {values, Entry.replicas(session.text)}, session}
   end
 
   defp text_request(session, _, :rich_fields), do: {:reply, Text.rich_fields(session.text), session}
@@ -1074,7 +1087,7 @@ defmodule Brando.EditSession do
         receipts = Entry.receipts(session.clients[pid][:text_written], confirmed)
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
         saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
-        reply = if reply == :receipts, do: {:ok, receipts, Entry.project(saved.text)}, else: reply
+        reply = if reply == :receipts, do: {:ok, receipts, Entry.replicas(saved.text)}, else: reply
         {:reply, reply, saved}
     end
   end
@@ -1272,6 +1285,11 @@ defmodule Brando.EditSession do
 
   # A server caller can supply a field or rejoin with a replica without
   # going through the browser's input resolver. Check the baseline too.
+  defp safe_replica?(session, key, %{retired?: true}) when is_atom(key),
+    do: safe_seed?(session, {:entry, key}, nil, nil)
+
+  defp safe_replica?(session, key, field), do: safe_edit?(session, key, field)
+
   defp safe_edit?(session, key, field) do
     safe_seed?(session, {:entry, key}, nil, field.value) and Text.safe?(key, field.initial, session.rich)
   end
