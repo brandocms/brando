@@ -308,7 +308,7 @@ defmodule Brando.EditSessionTextTest do
     assert values == %{title: "New Title"}
     assert %{title: {name, 2}} = versions
     assert :sys.get_state(pid).clients[self()].text_written.collected == %{title: {{name, 2}, :pending}}
-    :ok = EditSession.text(pid, :release_write)
+    :ok = EditSession.text(pid, :release_rows)
   end
 
   test "a writer lost after collection protects an undo only until grace expires" do

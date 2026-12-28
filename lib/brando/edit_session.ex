@@ -200,7 +200,7 @@ defmodule Brando.EditSession do
     :exit, _ when elem(request, 0) == :collect_for_save ->
       # A timed-out call is still queued. Release it in mailbox order,
       # before this editor can register another save or leave.
-      GenServer.cast(pid, {:release_write, self()})
+      GenServer.cast(pid, {:release_rows, self()})
       :unavailable
 
     :exit, _ ->
@@ -209,7 +209,7 @@ defmodule Brando.EditSession do
 
   @doc """
   Take the entry's turn to write its lists. The caller has it on `:ok`, until
-  it reports the write (`{:committed, …}`), releases it (`:release_write`,
+  it reports the write (`{:committed, …}`), releases it (`:release_rows`,
   `release_turn/1`) or exits. `:busy` when another write kept it too long.
   An entry nobody else edits has no session, and needs no turn.
 
@@ -664,7 +664,7 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_cast({:release_write, pid}, session), do: {:noreply, release_rows(session, pid)}
+  def handle_cast({:release_rows, pid}, session), do: {:noreply, release_rows(session, pid)}
 
   def handle_cast({:release_turn, pid}, session), do: {:noreply, end_turn(session, pid)}
 
@@ -1128,7 +1128,7 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp text_request(session, pid, :release_write), do: {:reply, :ok, release_rows(session, pid)}
+  defp text_request(session, pid, :release_rows), do: {:reply, :ok, release_rows(session, pid)}
 
   defp text_request(session, pid, request) do
     with %{read_only: false, fields: fields} <- session.clients[pid],
