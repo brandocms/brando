@@ -13,9 +13,11 @@ defmodule Brando.EditSession.Text do
   the merged value. No browser-supplied path or HTML goes into the store.
   """
 
+  import Brando.EditSession.Rows, only: [is_row_key: 1]
+
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.RichText
-  alias Brando.EditSession.Text.Rows
+  alias Brando.EditSession.Rows
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
@@ -202,7 +204,11 @@ defmodule Brando.EditSession.Text do
   def dirty(nil), do: %{}
 
   def dirty(text) do
-    for {{:entry, key}, %{initial: initial, value: value}} <- text.fields, initial != value, into: %{}, do: {key, value}
+    for {{:entry, key}, %{initial: initial, value: value}} <- text.fields,
+        not is_row_key(key),
+        initial != value,
+        into: %{},
+        do: {key, value}
   end
 
   def pending?(field), do: field.rev > 0 and field[:saved_rev] != field.rev
@@ -275,7 +281,7 @@ defmodule Brando.EditSession.Text do
         _ -> loaded_associations(entry)
       end
 
-    %{seen: latest, loaded: loaded, associations: Rows.bound_associations(text, loaded)}
+    %{seen: latest, loaded: loaded, associations: bound_associations(text, loaded)}
   end
 
   # Keep the writer's own leaves if another save invalidates the read.
@@ -283,39 +289,78 @@ defmodule Brando.EditSession.Text do
 
   def verification(_, latest, _, {:working_copy, _}, _), do: %{seen: latest}
 
-  def verification(_, latest, entry, {:save, versions, keys}, _),
-    do: %{seen: latest, written: written(entry, versions, keys)}
+  def verification(_, latest, entry, {:save, versions, _}, text),
+    do: %{seen: latest, written: written(reading(text, entry), versions)}
+
+  # An outside writer's struct can have loaded an association whose rows
+  # hold a binding. A read refreshes just those.
+  defp bound_associations(nil, _), do: []
+
+  defp bound_associations(text, loaded),
+    do: for({:entry, {field, _, _}} <- Map.keys(text.fields), field in loaded, uniq: true, do: field)
+
+  # A read is authoritative only until the next write. Every field an editor
+  # touched needs one, as the writer's own struct can hold stale columns.
+  def verify?({:working_copy, _}, {:verified, %{seen: seen}}, current, _), do: seen != current
+  def verify?({:working_copy, _}, _, _, _), do: true
+
+  def verify?(:outside, {:verified, request}, current, text),
+    do: request.seen != current or bound_associations(text, request.loaded -- request.associations) != []
+
+  def verify?(:outside, _, _, text), do: entry_fields?(text)
+  def verify?(_, {:verified, %{seen: seen}}, current, _), do: seen != current
+  def verify?({:save, _, _}, seen, current, text), do: seen != current or entry_fields?(text)
+
+  defp entry_fields?(nil), do: false
+  defp entry_fields?(text), do: Enum.any?(text.fields, &match?({{:entry, _}, _}, &1))
 
   defp loaded_associations(%schema{} = entry),
     do: Enum.filter(schema.__schema__(:associations), &Ecto.assoc_loaded?(Map.fetch!(entry, &1)))
 
   defp loaded_associations(_), do: []
 
-  def written(entry, versions, keys) do
-    for {local, version} <- versions,
-        key = written_key(local, keys),
+  def written(entry, versions, _names \\ nil) do
+    for {key, version} <- versions,
         value <- [stored(entry, key)],
         value not in [:removed, :unloaded],
         into: %{},
         do: {key, {version, value}}
   end
 
+  @doc "`entry` as the session's registers name its rows."
+  def reading(nil, entry), do: entry
+
+  def reading(text, entry) do
+    registers = Rows.registers(text.fields)
+    if registers == %{}, do: entry, else: Rows.read(entry, registers)
+  end
+
   # A scoped read supplies the baseline for every leaf. Only a value on
   # the same row that still matches this write can be its normalization.
   def confirmed({:verified, %{written: written}}, entry, {:save, _, _}, writes) do
-    versions = for {key, {version, value}} <- written, stored(entry, key) == value, into: %{}, do: {key, version}
+    versions =
+      for {key, {version, value}} <- written, still?(key, value, stored(entry, key)), into: %{}, do: {key, version}
+
     {:verified, versions, writes}
   end
 
   def confirmed(_, _, :outside, writes), do: {:outside, writes}
   def confirmed(_, _, mode, _), do: mode
 
-  defp written_key({field, key, leaf}, keys), do: {field, get_in(keys, [field, key]) || key, leaf}
-  defp written_key(key, _), do: key
+  # Another write can have added a row since. The rows both hold tell
+  # whether this one's order is still there.
+  defp still?({:order, _, _, _}, written, stored) when is_list(stored),
+    do: Rows.common(written, stored) == Rows.common(stored, written)
+
+  defp still?(_, written, stored), do: written == stored
 
   def safe?(key, value, rich) do
-    Sensitive.safe?(value) and (is_nil(value) or key not in rich or Brando.RichText.sanitize_html(value) != :error)
+    Sensitive.safe?(value) and (is_nil(value) or not rich?(key, rich) or Brando.RichText.sanitize_html(value) != :error)
   end
+
+  # A row's input is rich text wherever the row is.
+  def rich?({:leaf, list, _, name}, rich), do: {:leaf, Rows.shape(list), name} in rich
+  def rich?(key, rich), do: key in rich
 
   # A plain alternate form or an outside writer can store literal text
   # that a rich editor would refuse. Invalidate a pristine binding without
@@ -323,32 +368,38 @@ defmodule Brando.EditSession.Text do
   def safe_baseline(nil, entry, _, _), do: entry
 
   def safe_baseline(text, entry, rich, mode) do
+    read = reading(text, entry)
+
     for {{:entry, key}, field} <- text.fields,
-        is_atom(key),
-        not safe?(key, stored(entry, key), rich),
-        reduce: entry do
+        is_atom(key) or match?({:leaf, _, _, _}, key),
+        value = stored(read, key),
+        value != :unloaded,
+        not safe?(key, value, rich),
+        reduce: read do
       acc ->
         keep? = pending?(field) and not superseded?(mode, key, field)
-        Map.put(acc, key, if(keep?, do: :unloaded, else: :removed))
+        withhold(acc, key, if(keep?, do: :unloaded, else: :removed))
     end
   end
+
+  defp withhold(%Rows.Read{} = read, key, state) when is_row_key(key), do: put_in(read.overrides[key], state)
+  defp withhold(%Rows.Read{} = read, key, state), do: %{read | entry: Map.put(read.entry, key, state)}
+  defp withhold(entry, key, state), do: Map.put(entry, key, state)
 
   defp superseded?({:verified, versions, _}, key, %{operation: op}), do: versions[key] == {:private, op}
   defp superseded?(_, _, _), do: false
 
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.
-  def saved(text, entry, mode, removed \\ %{}, moves \\ %{})
-  def saved(nil, _, _, _, _), do: {[], nil, []}
+  def saved(nil, _, _), do: {[], nil, []}
 
-  def saved(text, entry, mode, removed, moves) do
-    text = promote(text, moves)
-    mode = promote_versions(mode, moves)
+  def saved(text, entry, mode) do
+    read = reading(text, entry)
 
     {fields, reset, unloaded} =
       Enum.reduce(text.fields, {text.fields, %{}, []}, fn
         {{:entry, key} = id, field}, acc ->
-          value = field_value(field.kind, stored(entry, key, mode, removed))
+          value = baseline(key, field, stored(read, key))
           record_saved(acc, id, field, value, decision(mode, key, field, value))
 
         _, acc ->
@@ -359,28 +410,9 @@ defmodule Brando.EditSession.Text do
     {names, text, unloaded}
   end
 
-  defp promote(text, moves) when moves == %{}, do: text
-
-  defp promote(text, moves) do
-    fields =
-      Map.new(text.fields, fn
-        {{:entry, key}, field} -> {{:entry, Rows.move(key, moves)}, field}
-        other -> other
-      end)
-
-    %{text | fields: fields}
-  end
-
-  defp promote_versions({:save, versions, _}, moves), do: {:save, Rows.move_keys(versions, moves)}
-
-  defp promote_versions(:outside, moves), do: promote_versions({:outside, []}, moves)
-
-  defp promote_versions({:outside, writes}, moves) do
-    rows = Map.new(moves, fn {{field, _}, move} -> {{field, move.id}, move.versions} end)
-    {:outside, rows, writes}
-  end
-
-  defp promote_versions(mode, _), do: mode
+  # A row no write has stored yet keeps its place in the order.
+  defp baseline({:order, _, _, _}, field, stored) when is_list(stored), do: Rows.conform(field.value, stored)
+  defp baseline(_, field, stored), do: field_value(field.kind, stored)
 
   defp record_saved({fields, reset, unloaded}, {:entry, key}, _, :unloaded, _), do: {fields, reset, [key | unloaded]}
   defp record_saved({fields, reset, unloaded}, id, _, :removed, _), do: {fields, Map.put(reset, id, :removed), unloaded}
@@ -407,10 +439,6 @@ defmodule Brando.EditSession.Text do
   defp decision({:working_copy, _}, _, _, _), do: :take
   defp decision(:working_copy, _, _, _), do: :take
 
-  # An outside writer can be first to see this insert.
-  defp decision({:outside, rows, _}, {field, id, leaf}, binding, value) when is_map_key(rows, {field, id}),
-    do: decision({:save, rows[{field, id}]}, leaf, binding, value)
-
   # A form can be the first to read an outside replacement. Apply the
   # same pristine check before moving the baseline in either case.
   defp decision({:verified, versions, writes}, key, field, value) do
@@ -421,11 +449,12 @@ defmodule Brando.EditSession.Text do
     end
   end
 
-  defp decision({:outside, _, writes}, key, field, value), do: outside(key, field, value, writes)
+  defp decision({:outside, writes}, key, field, value), do: outside(key, field, value, writes)
+  defp decision(:outside, key, field, value), do: outside(key, field, value, [])
 
-  defp decision({:save, _}, _, %{rev: 0}, _), do: :take
+  defp decision({:save, _, _}, _, %{rev: 0}, _), do: :take
 
-  defp decision({:save, versions}, key, field, _),
+  defp decision({:save, versions, _}, key, field, _),
     do: if(versions[key] == {field.name, field.rev}, do: :take, else: :keep)
 
   # An undo can equal the old baseline. A saved revision is pending
@@ -521,22 +550,13 @@ defmodule Brando.EditSession.Text do
   # A normalization starts a new binding on a saved revision. An
   # explicit edit such as a draft restore still needs to be saved.
   defp replacement(fresh, old, source) do
-    metadata = Map.take(old, [:operation, :order, :sequences, :settled, :observed])
+    metadata = Map.take(old, [:operation, :order, :sequences, :settled, :observed, :row_id, :named])
     fresh = Map.merge(%{fresh | initial: old.initial, target: old.target, rev: 1}, metadata)
     if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
   end
 
-  defp stored(entry, key, {:working_copy, _}, _removed), do: stored(entry, key)
-
-  # A write that didn't give this new embedded row an id says nothing
-  # about it. Another editor can still be adding it to their list.
-  defp stored(%schema{} = entry, {field, "new-" <> _ = key, _} = local, mode, removed) when mode != :working_copy do
-    if match?(%{cardinality: :many}, schema.__schema__(:embed, field)) and key not in (removed[field] || []),
-      do: :unloaded,
-      else: stored(entry, local)
-  end
-
-  defp stored(entry, key, _mode, _removed), do: stored(entry, key)
+  def stored(%Rows.Read{} = read, key) when is_row_key(key), do: Rows.stored(read, key)
+  def stored(%Rows.Read{entry: entry}, key), do: stored(entry, key)
 
   def stored(entry, {field, key, leaf}) do
     case Map.get(entry, field) do
@@ -563,7 +583,11 @@ defmodule Brando.EditSession.Text do
   def values(nil), do: %{}
 
   def values(text) do
-    for {{:entry, key}, %{rev: rev, value: value}} <- text.fields, rev > 0, into: %{}, do: {key, value}
+    for {{:entry, key}, %{rev: rev, value: value}} <- text.fields,
+        rev > 0,
+        not is_row_key(key),
+        into: %{},
+        do: {key, value}
   end
 
   def drop(nil, _predicate), do: {[], nil}

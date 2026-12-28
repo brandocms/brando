@@ -37,6 +37,9 @@ defmodule Brando.EditSession do
   ## Saves
 
   The session holds unsaved state, never a second copy of the saved entry.
+  Writes of the entry's lists take turns (`take_turn/2`): a writer holds the
+  turn from its final collection until its context returns, and reads the
+  stored rows once it has it.
   A save reads the state (`fetch/3` with `purpose: :save`), goes through the
   entry's normal changeset and form pipeline, and then hands the session the
   rows it wrote (`rebase/4`): the session replays only the ops that arrived
@@ -65,12 +68,14 @@ defmodule Brando.EditSession do
   use GenServer, restart: :temporary
   use Brando.Tracing.Decorator
 
+  import Brando.EditSession.Rows, only: [is_row_key: 1]
+
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Data
   alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
-  alias Brando.EditSession.Text.Rows, as: TextRows
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.PubSub
@@ -195,12 +200,49 @@ defmodule Brando.EditSession do
     :exit, _ when elem(request, 0) == :collect_for_save ->
       # A timed-out call is still queued. Release it in mailbox order,
       # before this editor can register another save or leave.
-      GenServer.cast(pid, {:release_rows, self()})
+      GenServer.cast(pid, {:release_write, self()})
       :unavailable
 
     :exit, _ ->
       :error
   end
+
+  @doc """
+  Take the entry's turn to write its lists. The caller has it on `:ok`, until
+  it reports the write (`{:committed, …}`), releases it (`:release_write`,
+  `release_turn/1`) or exits. `:busy` when another write kept it too long.
+  An entry nobody else edits has no session, and needs no turn.
+
+  Without it a writer whose form was built on older rows would delete the
+  rows another one just added, or write an old list over a new one.
+  """
+  @spec take_turn(ref(), timeout()) :: :ok | :busy
+  def take_turn(ref, timeout \\ turn_timeout()) do
+    case whereis(ref) do
+      nil -> :ok
+      pid -> call_turn(pid, make_ref(), timeout)
+    end
+  end
+
+  defp call_turn(pid, request, timeout) do
+    GenServer.call(pid, {:take_turn, request}, timeout)
+  catch
+    :exit, {:timeout, _} ->
+      GenServer.cast(pid, {:cancel_turn, self(), request})
+      :busy
+
+    :exit, _ ->
+      :ok
+  end
+
+  @doc "Give up the turn, if the caller has it."
+  @spec release_turn(ref()) :: :ok
+  def release_turn(ref) do
+    if pid = whereis(ref), do: GenServer.cast(pid, {:release_turn, self()})
+    :ok
+  end
+
+  defp turn_timeout, do: :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:turn_timeout, 10_000)
 
   defp ensure_started(%{key: key, topic: topic}) do
     case whereis(key) do
@@ -454,8 +496,11 @@ defmodule Brando.EditSession do
        # A save or a new row ID invalidates a read independently of
        # each text root's revision. A collection records both.
        text_save: make_ref(),
-       text_removals: %{},
-       interrupted_rows: %{},
+       # what a writer that left during its write had collected
+       interrupted_writes: %{},
+       # who writes the entry's lists now, and who waits to (`take_turn/2`)
+       turn: nil,
+       turns: [],
        cursors: %{},
        # the blocks each editor changed (`Ops.op_uids/1`), kept after they
        # leave: whose work a block another write removes holds
@@ -479,15 +524,21 @@ defmodule Brando.EditSession do
     session = if session.language, do: session, else: register_language(session, opts[:language])
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
-    session = TextRows.track(session, pid, opts[:rows] || [])
-    session = put_in(session.clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
     session = restore_entries(session, opts[:held] || %{}, pid)
-    values = TextRows.values(session.clients[pid], Text.dirty(session.text))
+    values = Text.dirty(session.text)
     values = if opts[:projection], do: {values, Entry.replicas(session.text)}, else: values
-    {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
+    {:reply, {:ok, self(), session.data.epoch, values}, session}
+  end
+
+  def handle_call({:take_turn, request}, {pid, _} = from, session) do
+    case session.turn do
+      nil -> {:reply, :ok, %{session | turn: turn(pid, request)}}
+      %{pid: ^pid} = turn -> {:reply, :ok, %{session | turn: %{turn | request: request}}}
+      _ -> {:noreply, %{session | turns: session.turns ++ [{from, turn(pid, request)}]}}
+    end
   end
 
   def handle_call({:text, pid, request}, _from, session) do
@@ -613,7 +664,17 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_cast({:release_rows, pid}, session), do: {:noreply, release_rows(session, pid)}
+  def handle_cast({:release_write, pid}, session), do: {:noreply, release_rows(session, pid)}
+
+  def handle_cast({:release_turn, pid}, session), do: {:noreply, end_turn(session, pid)}
+
+  # The caller stopped waiting. Its turn can have come in between.
+  def handle_cast({:cancel_turn, pid, request}, session) do
+    {given_up, turns} = Enum.split_with(session.turns, fn {_, turn} -> turn.request == request end)
+    for {_, turn} <- given_up, do: Process.demonitor(turn.monitor, [:flush])
+    session = %{session | turns: turns}
+    {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
+  end
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 
@@ -635,7 +696,7 @@ defmodule Brando.EditSession do
       case session.clients do
         %{^pid => client} ->
           fields = MapSet.delete(client.fields, field)
-          client = if field == :shared_text, do: Map.drop(client, [:text_rows, :text_editor, :text_written]), else: client
+          client = if field == :shared_text, do: Map.delete(client, :text_written), else: client
 
           if MapSet.size(fields) == 0,
             do: remove_client(session, pid),
@@ -645,11 +706,14 @@ defmodule Brando.EditSession do
           session
       end
 
-    {:noreply, session |> TextRows.prune() |> maybe_schedule_stop()}
+    {:noreply, maybe_schedule_stop(session)}
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, pid, _reason}, session) do
+  def handle_info({:DOWN, ref, :process, pid, _reason}, session) do
+    session = %{session | turns: Enum.reject(session.turns, fn {_, turn} -> turn.monitor == ref end)}
+    session = if match?(%{monitor: ^ref}, session.turn), do: next_turn(session), else: session
+
     # A writer can lose its view in after_save. The context has returned,
     # but there is no successful announcement or receipt. Let peers read
     # the committed baseline before they cast their next save against it.
@@ -664,11 +728,11 @@ defmodule Brando.EditSession do
         data: Data.drop_client(session.data, {:detached, pid})
     }
 
-    {:noreply, session |> TextRows.interrupted(pid) |> remove_client(pid) |> TextRows.prune() |> maybe_schedule_stop()}
+    {:noreply, session |> interrupted(pid) |> remove_client(pid) |> maybe_schedule_stop()}
   end
 
-  def handle_info({:expire_rows, token}, session) do
-    {:noreply, update_in(session.interrupted_rows, &Map.delete(&1, token))}
+  def handle_info({:expire_write, token}, session) do
+    {:noreply, update_in(session.interrupted_writes, &Map.delete(&1, token))}
   end
 
   def handle_info({:rescue_timeout, field, group, token}, session) do
@@ -986,19 +1050,19 @@ defmodule Brando.EditSession do
     }
   end
 
-  defp text_snapshot(session, pid) do
-    client = session.clients[pid]
-    values = TextRows.values(client, Text.values(session.text))
-    versions = TextRows.values(client, Text.versions(session.text))
+  defp text_snapshot(session) do
     retired = (session.text && session.text.retired) || %{}
     markers = Map.new(retired, fn {key, _} -> {key, :retired} end)
-    {Map.merge(values, retired), Map.merge(versions, markers), session.text_save}
+    {Map.merge(Text.values(session.text), retired), Map.merge(Text.versions(session.text), markers), session.text_save}
   end
 
-  defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
+  defp text_request(session, _pid, :collect), do: {:reply, text_snapshot(session), session}
 
+  # The form shows a list's rows from its own replica. It asks here for the
+  # ordinary inputs alone.
   defp text_request(session, pid, {:validate, targets, identity}) do
-    {values, versions, seen} = text_snapshot(session, pid)
+    {values, versions, seen} = text_snapshot(session)
+    versions = Map.reject(versions, fn {key, _} -> is_row_key(key) end)
 
     # A targeted ordinary input replaces the previous raw value. Once
     # bound, the client sends the edit as a Yjs update instead.
@@ -1022,39 +1086,12 @@ defmodule Brando.EditSession do
 
   defp text_request(session, _pid, {:operations, keys}), do: {:reply, Entry.replicas(session.text, keys), session}
 
-  defp text_request(session, pid, :projection) do
-    values = TextRows.values(session.clients[pid], Text.values(session.text))
-    {:reply, {values, Entry.replicas(session.text)}, session}
-  end
+  defp text_request(session, _pid, :projection),
+    do: {:reply, {Text.values(session.text), Entry.replicas(session.text)}, session}
 
   defp text_request(session, _, :rich_fields), do: {:reply, Text.rich_fields(session.text), session}
 
-  defp text_request(session, pid, :values) do
-    {:reply, TextRows.values(session.clients[pid], Text.values(session.text)), session}
-  end
-
-  defp text_request(session, pid, :joined_ids) do
-    {:reply, TextRows.joined_ids(session.clients[pid]), session}
-  end
-
-  defp text_request(session, pid, :promotions) do
-    {:reply, TextRows.promotions(session.clients[pid]), session}
-  end
-
-  defp text_request(session, pid, :recoverable_rows) do
-    if is_map(session.clients[pid][:text_rows]),
-      do: {:reply, TextRows.recoverable(session, pid), session},
-      else: {:reply, :error, session}
-  end
-
-  defp text_request(session, pid, {:rows, keys, removed}) do
-    if is_map(session.clients[pid][:text_rows]) do
-      session = TextRows.track(session, pid, keys)
-      {:reply, :ok, TextRows.discard(session, pid, removed)}
-    else
-      {:reply, :error, session}
-    end
-  end
+  defp text_request(session, _pid, :values), do: {:reply, Text.values(session.text), session}
 
   defp text_request(session, _pid, {:block_values, field, uid}) do
     {:reply, Text.block_values(session.text, field, uid), session}
@@ -1063,38 +1100,35 @@ defmodule Brando.EditSession do
   defp text_request(session, pid, {:saved, entry, mode}),
     do: text_request(session, pid, {:saved, entry, mode, %{}, session.text_save})
 
-  defp text_request(session, pid, {:saved, entry, mode, removed, seen}),
-    do: text_request(session, pid, {:saved, entry, mode, removed, seen, :ok})
+  defp text_request(session, pid, {:saved, entry, mode, named, seen}),
+    do: text_request(session, pid, {:saved, entry, mode, named, seen, :ok})
 
-  defp text_request(session, pid, {:saved, entry, mode, removed, seen, reply}) do
-    removed =
-      if match?({:save, _, _}, mode),
-        do: TextRows.removals(session, pid, removed),
-        else: removed
+  # `named`: what the writer called the rows of a list without row ids
+  # (`Entry.name_rows/4`), for a session that began after the write.
+  defp text_request(session, pid, {:saved, entry, mode, named, seen, reply}) do
+    if Text.verify?(mode, seen, session.text_save, session.text) do
+      {:reply, {:verify, Text.verification(seen, session.text_save, entry, mode, session.text)}, session}
+    else
+      session = name_rows(session, pid, named)
+      read = Text.reading(session.text, entry)
+      confirmed = Text.confirmed(seen, read, mode, collected(session))
+      collected = session.clients[pid][:text_written][:operations] || %{}
 
-    case TextRows.saved(session, entry, mode, removed, seen) do
-      {:verify, latest} ->
-        {:reply, {:verify, Text.verification(seen, latest, entry, mode, session.text)}, session}
+      {held, written_at} =
+        case reply do
+          {:receipts, displaced, at} -> {Map.merge(displaced, collected), at}
+          _ -> {collected, nil}
+        end
 
-      {:ok, clients, moves} ->
-        confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
-        collected = session.clients[pid][:text_written][:operations] || %{}
-
-        {held, written_at} =
-          case reply do
-            {:receipts, displaced, at} -> {Map.merge(displaced, collected), at}
-            _ -> {collected, nil}
-          end
-
-        {receipts, notice} = Entry.confirmation(held, confirmed, entry, written_at)
-        clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
-        saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves, notice)
-        reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}
-        {:reply, reply, saved}
+      {receipts, notice} = Entry.confirmation(held, confirmed, read, written_at)
+      clients = if mode == :outside, do: session.clients, else: drop_write(session.clients, pid)
+      saved = save_text(%{session | clients: clients}, entry, confirmed, notice)
+      reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}
+      {:reply, reply, saved}
     end
   end
 
-  defp text_request(session, pid, :release_rows), do: {:reply, :ok, release_rows(session, pid)}
+  defp text_request(session, pid, :release_write), do: {:reply, :ok, release_rows(session, pid)}
 
   defp text_request(session, pid, request) do
     with %{read_only: false, fields: fields} <- session.clients[pid],
@@ -1109,7 +1143,7 @@ defmodule Brando.EditSession do
   # a timed-out collection, rules out this write. A DOWN never does.
   defp release_rows(session, pid) do
     write = session.clients[pid][:text_written]
-    session = %{session | clients: drop_write(session.clients, pid)}
+    session = end_turn(%{session | clients: drop_write(session.clients, pid)}, pid)
 
     if write && !write[:committed?] && write.collected != %{} do
       {names, text} = Text.refused(session.text, write.token, write.collected)
@@ -1126,6 +1160,64 @@ defmodule Brando.EditSession do
 
   defp drop_write(clients, _), do: clients
 
+  # Writers whose results other fields' reads have to be judged by, those
+  # that left during the write included.
+  defp collected(session) do
+    active = for {_, %{text_written: write}} <- session.clients, do: {write.token, write.collected}
+    active ++ Map.to_list(session.interrupted_writes)
+  end
+
+  # If the writer dies mid-call we cannot tell whether it committed. Keep
+  # what it collected until a read shows it, or grace expires.
+  defp interrupted(session, pid) do
+    case session.clients[pid][:text_written] do
+      nil ->
+        session
+
+      %{token: token, collected: collected} ->
+        Process.send_after(self(), {:expire_write, token}, session.grace_ms)
+        put_in(session.interrupted_writes[token], collected)
+    end
+  end
+
+  # A read settles only the leaves it loaded. A later restore may reuse
+  # an observed value while its writer is still in a callback.
+  defp observe(session, unloaded) do
+    clients =
+      Map.new(session.clients, fn
+        {pid, %{text_written: %{committed?: true} = write} = client} ->
+          {pid, put_in(client.text_written.collected, Map.take(write.collected, unloaded))}
+
+        other ->
+          other
+      end)
+
+    interrupted =
+      for {token, collected} <- session.interrupted_writes,
+          remaining = Map.take(collected, unloaded),
+          remaining != %{},
+          into: %{},
+          do: {token, remaining}
+
+    %{session | clients: clients, interrupted_writes: interrupted}
+  end
+
+  defp turn(pid, request), do: %{pid: pid, request: request, monitor: Process.monitor(pid)}
+
+  defp end_turn(%{turn: %{pid: pid, monitor: monitor}} = session, pid) do
+    Process.demonitor(monitor, [:flush])
+    next_turn(session)
+  end
+
+  defp end_turn(session, _), do: session
+
+  defp next_turn(%{turns: []} = session), do: %{session | turn: nil}
+
+  defp next_turn(%{turns: [{from, turn} | turns]} = session) do
+    GenServer.reply(from, :ok)
+    %{session | turn: turn, turns: turns}
+  end
+
   # The registry alias is for callers looking up a stored row by its
   # current language. All its editors subscribe to the stable row topic.
   defp register_language(%{key: {prefix, schema, id, nil}} = session, language) do
@@ -1141,9 +1233,9 @@ defmodule Brando.EditSession do
 
   defp register_language(session, _), do: session
 
-  defp save_text(session, entry, mode, removed, moves, notice) do
-    entry = Text.safe_baseline(session.text, entry, session.rich, mode)
-    {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
+  defp save_text(session, entry, mode, notice) do
+    baseline = Text.safe_baseline(session.text, entry, session.rich, mode)
+    {names, text, unloaded} = Text.saved(session.text, baseline, mode)
     text = Entry.saved(session.text, text, notice)
 
     # Send the order before this process can go DOWN. The save notice
@@ -1152,15 +1244,7 @@ defmodule Brando.EditSession do
       do: tell_text(session, {:retired, text.retired})
 
     session = register_language(session, Map.get(entry, :language))
-    session = TextRows.observe(session, moves, unloaded)
-
-    cursors =
-      Map.new(session.cursors, fn
-        {pid, {{:entry, key}, payload}} -> {pid, {{:entry, TextRows.move(key, moves)}, payload}}
-        other -> other
-      end)
-
-    session = %{session | cursors: cursors, text_save: make_ref()}
+    session = %{observe(session, unloaded) | text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
     replace_text(session, names, text)
   end
@@ -1191,27 +1275,22 @@ defmodule Brando.EditSession do
   # them together. A hidden sibling may only be approved for the exact
   # action this form submitted, never a later edit to the same key.
   defp write_text(session, pid, {:collect_for_save, checked, allowed}) do
-    client = session.clients[pid]
-    {values, versions, seen} = text_snapshot(session, pid)
+    {values, versions, seen} = text_snapshot(session)
 
     if Enum.all?(versions, fn {key, version} -> checked[key] == version end) do
       values = Map.take(values, allowed)
       versions = Map.take(versions, allowed)
 
       # A normalization can replace the binding without changing the
-      # field. Keep its session key and the exact version the form took.
+      # field. Keep the exact version the form took.
       collected =
-        for {key, version} <- versions,
-            version not in [:stored, :retired],
-            {{:entry, current}, _} <- [TextRows.resolve(client, {:entry, key}, nil)],
-            into: %{},
-            do: {current, {version, :pending}}
+        for {key, version} <- versions, version not in [:stored, :retired], into: %{}, do: {key, {version, :pending}}
 
       session =
         if collected == %{} do
           session
         else
-          session = put_write(session, pid, %{}, %{}, collected)
+          session = put_write(session, pid, %{}, collected)
           put_in(session.clients[pid][:text_written][:operations], Entry.collect(session.text, versions))
         end
 
@@ -1221,33 +1300,33 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp write_text(session, pid, {:written, keys}), do: write_text(session, pid, {:written, keys, %{}})
-
-  defp write_text(session, pid, {:written, keys, versions}) do
-    collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
-    session = put_write(session, pid, keys, versions, collected)
-    {:reply, :ok, %{session | text_save: make_ref()}}
+  # Ids for the added rows a write holds, `%{{list, row} => id}`. Every
+  # editor learns them before the write can be read.
+  defp write_text(session, pid, {:reserve, ids}) do
+    {changes, text} = Entry.reserve(session.text, ids, session.clients[pid], session.data.epoch)
+    session = %{session | text: text, text_save: make_ref()}
+    if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
+    {:reply, {:ok, changes}, session}
   end
 
   # Record the returned values before callbacks, without publishing a
-  # save. A scoped read already in flight must start again.
-  defp write_text(session, pid, {:committed, keys, versions, returned}) do
+  # save. A scoped read already in flight must start again. The next writer
+  # of the entry's lists can read what this one stored.
+  defp write_text(session, pid, {:committed, named, versions, returned}) do
     values = Map.new(returned, fn {_, {version, value}} -> {version, value} end)
     collected = get_in(session.clients, [pid, :text_written, :collected]) || %{}
     written = Map.new(collected, fn {key, {version, _}} -> {key, {version, values[version]}} end)
-    session = put_write(session, pid, keys, versions, written)
+    session = session |> name_rows(pid, named) |> put_write(pid, versions, written)
     session = put_in(session.clients[pid][:text_written][:committed?], true)
-    {:reply, :ok, %{session | text_save: make_ref()}}
+    {:reply, :ok, end_turn(%{session | text_save: make_ref()}, pid)}
   end
 
-  defp write_text(session, pid, {:replace, replacements}) do
+  defp write_text(session, _pid, {:replace, replacements}) do
     changes =
       for {key, value} <- replacements,
-          {current, _} = TextRows.resolve(session.clients[pid], {:entry, key}, nil),
-          current != nil,
-          safe_seed?(session, current, nil, value),
+          safe_seed?(session, {:entry, key}, nil, value),
           into: %{},
-          do: {current, value}
+          do: {{:entry, key}, value}
 
     {names, text} = Text.replace(session.text, changes)
     {:reply, :ok, replace_text(session, names, text)}
@@ -1258,7 +1337,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
-    {key, value} = TextRows.resolve(session.clients[pid], key, value)
+    key = canonical(session, key)
 
     if text_target?(session, pid, key) and safe_seed?(session, key, kind, value),
       do: bind_text(session, pid, key, kind, value, target),
@@ -1266,7 +1345,7 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
-    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
+    key = canonical(session, key)
 
     with %{fields: %{^key => %{name: ^name, kind: :rich, snapshot: _}}} <- session.text,
          true <- text_target?(session, pid, key) do
@@ -1280,8 +1359,8 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, {:update, key, name, encoded, path}) do
-    {key, _} = TextRows.resolve(session.clients[pid], key, nil)
-    check_html? = match?({:entry, _}, key) and elem(key, 1) in session.rich
+    key = canonical(session, key)
+    check_html? = match?({:entry, _}, key) and Text.rich?(elem(key, 1), session.rich)
 
     with true <- text_target?(session, pid, key),
          {:ok, field, text} <- Text.update(session.text, key, name, encoded, check_html?),
@@ -1303,6 +1382,22 @@ defmodule Brando.EditSession do
     end
   end
 
+  # A form can know a row by its other name.
+  defp canonical(%{text: %Text{} = text}, {:entry, key}) when is_row_key(key),
+    do: {:entry, Rows.canonical(key, text.fields |> Rows.registers() |> Rows.names())}
+
+  defp canonical(_, key), do: key
+
+  defp name_rows(session, _, named) when named == %{}, do: session
+
+  defp name_rows(session, pid, named) do
+    client = session.clients[pid] || %{user_id: nil}
+    {keys, text} = Entry.name_rows(session.text, named, client, session.data.epoch)
+    session = %{session | text: text}
+    tell_text(session, {:fields, keys}, pid)
+    session
+  end
+
   defp restore_entries(session, fields, origin) do
     held = Map.filter(fields, fn {key, field} -> safe_replica?(session, key, field) end)
     {changes, names, text} = Entry.restore(session.text, held)
@@ -1318,8 +1413,19 @@ defmodule Brando.EditSession do
 
   defp safe_replica?(session, key, field), do: safe_edit?(session, key, field)
 
+  defp safe_edit?(_, {kind, _, _, _}, _) when kind != :leaf, do: true
+
   defp safe_edit?(session, key, field) do
     Entry.allowed?(field, &safe_seed?(session, {:entry, key}, nil, &1)) and Text.safe?(key, field.initial, session.rich)
+  end
+
+  # Which rows a list has, and their order, are not input.
+  defp safe_seed?(_, {:entry, {kind, _, _, _}}, _, _) when kind != :leaf, do: true
+
+  defp safe_seed?(session, {:entry, {:leaf, list, _, name} = key}, kind, value) do
+    {_, schema, _, _} = session.key
+    rich = if kind == :rich, do: [{:leaf, Rows.shape(list), name}], else: session.rich
+    not Sensitive.field?(Rows.schema(schema, list), Rows.column(name)) and Text.safe?(key, value, rich)
   end
 
   defp safe_seed?(session, {:entry, key}, kind, value) when is_atom(key) or tuple_size(key) == 2 do
@@ -1332,12 +1438,11 @@ defmodule Brando.EditSession do
 
   # The collection, reserved IDs, returned values and any grace timer
   # belong to one save. The same editor's next save gets a fresh token.
-  defp put_write(session, pid, keys, versions, collected) do
+  defp put_write(session, pid, versions, collected) do
     token = get_in(session.clients, [pid, :text_written, :token]) || make_ref()
     operations = get_in(session.clients, [pid, :text_written, :operations]) || %{}
 
     put_in(session.clients[pid][:text_written], %{
-      keys: keys,
       versions: versions,
       collected: collected,
       token: token,
@@ -1435,7 +1540,7 @@ defmodule Brando.EditSession do
   defp replace_text(session, names, text) do
     if names != [], do: tell_text(session, {:reset, names})
     cursors = Map.reject(session.cursors, fn {_, {_, cursor}} -> cursor.name in names end)
-    TextRows.prune(%{session | text: text, cursors: cursors})
+    %{session | text: text, cursors: cursors}
   end
 
   defp clear_cursor(session, pid) do
@@ -1451,7 +1556,7 @@ defmodule Brando.EditSession do
 
   defp tell_text(session, message, except \\ nil) do
     for {pid, client} <- session.clients, pid != except, MapSet.member?(client.fields, :shared_text) do
-      send(pid, {:edit_text, self(), TextRows.message(client, message)})
+      send(pid, {:edit_text, self(), message})
     end
   end
 
