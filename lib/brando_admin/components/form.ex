@@ -5040,7 +5040,8 @@ defmodule BrandoAdmin.Components.Form do
 
     if pid || socket.assigns[:blocks_detached?] || callback do
       source = %{entry_source(socket) | entry_id: id}
-      announce_text_save(pid, entry, mode, SharedText.removals(socket), seen, source, SharedText.displaced(socket))
+      reply = {:receipts, SharedText.displaced(socket), snapshot[:written_at]}
+      announce_text_save(pid, entry, mode, SharedText.removals(socket), seen, source, reply)
     else
       {{%{}, nil, %{}}, entry}
     end
@@ -5049,11 +5050,11 @@ defmodule BrandoAdmin.Components.Form do
   # The exact operations this save committed can include another editor's
   # work. A later edit of the same field or an intervening write cannot be
   # inferred from the returned struct. Verify against one scoped read.
-  defp announce_text_save(pid, entry, mode, removed, seen, source, held) do
-    case pid && EditSession.text(pid, {:saved, entry, mode, removed, seen, {:receipts, held}}) do
+  defp announce_text_save(pid, entry, mode, removed, seen, source, reply) do
+    case pid && EditSession.text(pid, {:saved, entry, mode, removed, seen, reply}) do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
-          {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source, held)
+          {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source, reply)
           :not_found -> {{%{}, nil, %{}}, nil}
         end
 

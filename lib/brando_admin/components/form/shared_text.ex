@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     written = Text.written(entry, versions, keys)
     confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
     observed = Map.merge(displaced(socket), snapshot[:operations] || %{})
-    {receipts, notice} = Entry.confirmation(observed, confirmed, stored)
+    {receipts, notice} = Entry.confirmation(observed, confirmed, stored, snapshot[:written_at])
     fields = Entry.confirmed_fields(notice, stored, member.fields.rich)
     pid = EditSession.whereis(member.ref)
     if pid && fields != %{}, do: EditSession.text(pid, {:confirmed, fields})
@@ -638,8 +638,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # not for a different value the form asked it to write. Replacements
   # (e.g. a disambiguated URL) still need the subsequent database check.
   def accepted_versions(%{text_snapshot: %{versions: versions}} = save, entry) do
+    # A callback can finish after another save and a transfer back to
+    # this very value. Keep the order of the returns across a session exit.
+    written_at = System.unique_integer([:positive, :monotonic])
     accepted = Map.filter(versions, fn {key, _} -> accepted?(save, entry, key) end)
-    put_in(save.text_snapshot.versions, accepted)
+    update_in(save.text_snapshot, &Map.merge(&1, %{versions: accepted, written_at: written_at}))
   end
 
   def accepted_versions(save, _), do: save

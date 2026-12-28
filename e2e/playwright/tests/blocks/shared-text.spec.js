@@ -183,6 +183,47 @@ test.describe('Ordered entry fields', () => {
     expect((await storedProject(peer, url)).introduction).toBe(literal)
   })
 
+  for (const edited of [false, true]) {
+    test(`an equivalent rich text replacement keeps the ${edited ? 'typed HTML' : 'incoming source'} through blur`, async ({ page }) => {
+      await flag(page, 'off')
+      const url = await project(page, edited ? 'A' : '<p>AB</p>')
+      const socket = await replies(page)
+      await page.clock.install()
+      await page.goto(url)
+      await syncLV(page)
+      const rich = editor(page)
+      const input = intro(page).locator('.tiptap-text')
+      const submitted = () => input.evaluate(el => new FormData(el.form).get(el.name))
+      await rich.focus()
+      await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
+      await page.evaluate(() => {
+        window.replaced = new Promise(resolve => window.addEventListener('phx:b:tiptap:update', e => resolve(e.detail.html), { once: true }))
+      })
+      socket.hold()
+      const replacement = socket.received(frame => frame.includes('b:tiptap:update'))
+      await restore(page, url, 'AB')
+      await replacement
+
+      // Deliver the patch and its event before the input debounce can run.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
+      if (edited) await page.keyboard.insertText('B')
+      await expect(rich).toHaveText('AB')
+      await expect(input).toHaveValue('<p>AB</p>')
+      socket.release()
+      expect(await page.evaluate(() => window.replaced)).toBe('AB')
+      const expected = edited ? '<p>AB</p>' : 'AB'
+      expect.soft(await submitted()).toBe(expected)
+      const committed = socket.sent(frame => frame.includes('commit_tiptap'))
+      await rich.blur()
+      await committed
+      await page.clock.resume()
+      await syncLV(page)
+      expect.soft(await submitted()).toBe(expected)
+      await save(page)
+      expect((await storedProject(page, url)).introduction).toBe(expected)
+    })
+  }
+
   for (const scenario of ['plain', 'paragraph', 'replacement', 'correction']) {
     test(`the rich editor submits the source until typing, ${scenario}`, async ({ page, secondUserPage: peer }) => {
       await flag(page, 'off')

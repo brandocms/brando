@@ -999,13 +999,56 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(page).title == "Still New First"
   end
 
+  defp page_reader(page) do
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    {reader, _} = live_form(log_in_user(build_conn(), user), "/admin/pages/update/#{page.id}")
+    reader
+  end
+
+  for restart <- [:never, :before_restore, :after_restore, :after_both] do
+    @tag restart: restart
+    test "a delayed third editor keeps an outside restore after both writers leave, restart #{restart}", c do
+      %{page: page, a: a, b: b} = c
+      reader = page_reader(page)
+      assert %{ok: true} = text(a, replace(text(a, %{bind: true}), "First"))
+      task = pause_after_save(a, "page", &submit_and_exit/2)
+      assert_receive {:written, %{title: "First"}}, 5_000
+      assert %{ok: true} = text(b, replace(text(b, %{bind: true}), "Second"))
+      await(fn -> shown(reader) == "Second" end)
+      settle(reader)
+      hold(reader)
+
+      try do
+        Task.await(submit_and_exit(b, "page"))
+        assert_redirect(b)
+        assert %{title: "Second"} = saved = Repo.reload!(page)
+        if c.restart == :before_restore, do: kill_session(page)
+        saved |> Ecto.Changeset.change(title: "First") |> Brando.Content.Transfer.update_entry!()
+        if c.restart == :after_restore, do: kill_session(page)
+        send(a.pid, :announce)
+        Task.await(task)
+        assert_redirect(a)
+        if c.restart == :after_both, do: kill_session(page)
+      after
+        release(reader)
+      end
+
+      pid = await_joined(reader, page)
+      settle(reader)
+      assert Repo.reload!(page).title == "First"
+      assert shown(reader) == "First"
+      refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
+      save(reader, "page", form_params(render(reader), "#page_form_form"))
+      assert Repo.reload!(page).title == "First"
+    end
+  end
+
   for restart <- [:never, :between, :callback, :after_both], later <- ["Second", "First"] do
     @tag restart: restart, later: later
     test "a delayed third editor keeps #{later} after both writers leave, restart #{restart}", c do
       submit = fn view, root -> pause_after_save(view, root, &submit_and_exit/2) end
       {page, a, b, _, task, ref} = pause_title_render(c, submit)
-      user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-      {reader, _} = live_form(log_in_user(build_conn(), user), "/admin/pages/update/#{page.id}")
+      reader = page_reader(page)
       await_selector(reader, "[data-block-uid]")
       pid = EditSession.whereis(EditSession.ref_for(page))
       first = EditSession.text(pid, :operations).title.operation

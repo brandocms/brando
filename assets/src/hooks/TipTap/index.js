@@ -8,6 +8,7 @@ import { linkClass } from '../../components/TipTap/extensions/Link'
 import { normalizeUrl } from '../../components/TipTap/urlPolicy'
 import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
+import pending from '../../Presence/pending'
 import RichTextPreview from './preview'
 
 const readJSON = (value, fallback = {}) => { try { return value ? JSON.parse(value) : fallback } catch { return fallback } }
@@ -461,9 +462,12 @@ export default app => ({
       return
     }
     if (revision != null) this._revision = revision
-    // Different source strings can render as the same document. Keep the
-    // exact input until TipTap's onUpdate writes an actual edit.
-    if (html != null) this._input.value = html
+    // The targeted event follows the patch. Respect the same pending edit
+    // even when the incoming source renders as the document already shown.
+    if (html != null) {
+      if (this.entryRichText() && pending.keepsRichText(this._input, { value: html })) return
+      this._input.value = html
+    }
     this._shown = this._input.value
     if (!this._editor) {
       this.renderPreview()

@@ -1080,13 +1080,13 @@ defmodule Brando.EditSession do
         confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
         collected = session.clients[pid][:text_written][:operations] || %{}
 
-        held =
+        {held, written_at} =
           case reply do
-            {:receipts, displaced} -> Map.merge(displaced, collected)
-            _ -> collected
+            {:receipts, displaced, at} -> {Map.merge(displaced, collected), at}
+            _ -> {collected, nil}
           end
 
-        {receipts, notice} = Entry.confirmation(held, confirmed, entry)
+        {receipts, notice} = Entry.confirmation(held, confirmed, entry, written_at)
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
         saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves, notice)
         reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}

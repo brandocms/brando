@@ -167,8 +167,8 @@ during that time, Brando keeps the editor open even if you chose
 **Save and close** or **Save and create new**. Save again to include
 any block edits you made after Brando collected the blocks.
 
-If two saves finish out of order and the database holds the older text,
-you can keep typing and save the newer text from either tab. If the
+If two saves overlap and the older text is written last, you can
+keep typing and save the newer text from either tab. If the
 server adjusts a value, such as a URI that was already taken, both
 editors see the adjusted value unless someone has edited the field
 again. If an older save then writes its URI, the adjusted URI stays
@@ -192,7 +192,8 @@ editing the row you opened.
 
 An outside save updates fields with no pending edits. For example, if
 someone restores an earlier title while a form is finishing a save,
-both editors see the restored title. If the form fails validation,
+both editors see the restored title, even if their tabs receive
+earlier save notices after the session restarts. If the form fails validation,
 the restored title and the errors on other inputs stay visible. Saving
 a different field keeps the title. When the outside save includes
 subform rows, both editors see the updated text even if they first
@@ -868,7 +869,8 @@ input :introduction, :rich_text,
 `:rich_text` stores HTML. Configure its tools and named styles on the input.
 Existing markup stays readable when a tool is turned off. If another form
 stores plain text or markup the rich editor cannot display, saving without
-editing the field keeps the original source.
+editing the field keeps the original source. Once you type, the form
+keeps your edited HTML even if an incoming update shows the same text.
 
 The HTML is sanitized when it is saved, and unsafe markup (scripts, event
 handlers, script addresses) is a validation error on the field: see the

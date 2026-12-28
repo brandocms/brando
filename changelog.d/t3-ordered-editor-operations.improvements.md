@@ -4,4 +4,6 @@
 
 - Recovery copies keep each editor’s unsaved changes after a partial save, including the merged text of a field they edited together.
 
-- Saving an untouched rich text field preserves the source stored by another form, even when the editor displays different HTML.
+- Late save notices leave a restored title in place even after the editing session restarts.
+
+- Saving a rich text field keeps the stored source until you edit it, then keeps your HTML even if an incoming update displays the same text.

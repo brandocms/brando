@@ -302,7 +302,7 @@ defmodule Brando.EditSession.Entry do
     field
     |> Map.delete(:displaced)
     |> settle(maxima(field[:settled], proof[:settled]))
-    |> Map.put(:observed, proof[:observed] || at)
+    |> Map.put(:observed, max(field[:observed] || 0, proof[:observed] || at))
   end
 
   defp retire(field) do
@@ -323,9 +323,12 @@ defmodule Brando.EditSession.Entry do
   def identity(field), do: Map.drop(field, [:value, :initial, :displaced])
 
   # The context can normalize an edit. Fingerprint the verified column,
-  # never the submitted input. No value travels with the notice.
-  def confirmation(held, {:verified, versions, _}, entry) do
-    at = System.unique_integer([:positive, :monotonic])
+  # never the submitted input. Verification proves the value, but a
+  # callback returning late does not move the write ahead of another.
+  def confirmation(held, confirmed, entry, written_at \\ nil)
+
+  def confirmation(held, {:verified, versions, _}, entry, written_at) do
+    at = written_at || System.unique_integer([:positive, :monotonic])
 
     notice =
       for {key, %{operation: op, version: version} = field} <- held,
@@ -349,7 +352,7 @@ defmodule Brando.EditSession.Entry do
     {receipts, notice}
   end
 
-  def confirmation(_, _, _), do: {%{}, %{}}
+  def confirmation(_, _, _, _), do: {%{}, %{}}
 
   # Two notices can reach a reader after both writes. Only the write
   # whose result is still readable can supply a value for its operation.
