@@ -143,10 +143,16 @@ Save includes unsaved changes from both editors in the fields the saving
 form can write. A named form that omits the subtitle, for example, leaves
 an edit to that field pending in forms that offer it. If a save leaves
 one of your edits pending, your recovery copy keeps it, including on an
-entry's first save. Edits made while a save is being written or after
-another editor opened a revision as a working copy stay in the editor
-for the next save. When the entry's language changes, everyone editing
-that row stays together.
+entry's first save. A custom control can also set an omitted field on
+the server. Brando keeps that change in the author's copy and checks
+their permissions again on restore.
+
+Edits made while a save is being written or after another editor opened
+a revision as a working copy stay in the editor for the next save. This
+also applies when the editor takes over the working copy in another tab
+or restores it after reloading.
+
+When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
 before their first save.
 
@@ -615,9 +621,11 @@ input :slug, :slug, source: :title, show_url: true
 ```
 
 `:slug` fills itself from another field while editors type, until they edit
-the slug themselves on a new entry. A slug [locked](#common-options) for the
-editor (`readonly` or `disabled`) is generated the same way on the server,
-from the values the form saves, while it is empty:
+the slug themselves on a new entry. If the editor changes the source
+offline, the generated slug follows it on reconnect. A slug
+[locked](#common-options) for the editor (`readonly` or `disabled`) is
+generated the same way on the server, from the values the form saves,
+while it is empty:
 
 * `source`: the field, or list of fields, to build the slug from. The
   fields are checked when the Blueprint compiles.

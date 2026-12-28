@@ -68,6 +68,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          opts = join_options(member, creation, writable, held(member, old)),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
+      member = Map.put(member, :superseded, superseded(member.ref, old, pid))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}
@@ -75,6 +76,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def join(socket), do: {socket, []}
+
+  # Only a session restart carries the local changeset forward. A save
+  # rejoins with a fresh form even when the session stays the same.
+  defp superseded(ref, %{ref: ref, pid: old, superseded: held}, pid) when pid != old, do: held
+  defp superseded(_, _, _), do: %{}
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
 
@@ -130,7 +136,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     ]
   end
 
-  defp remember(member), do: Process.put({__MODULE__, member.id}, member)
+  defp remember(member) do
+    Process.put({__MODULE__, member.id}, member)
+    member
+  end
 
   defp visible(member, operations), do: Map.filter(operations, fn {key, held} -> Inputs.allowed?(member, key, held) end)
 
@@ -148,8 +157,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # A working copy replaces the operations this editor had seen when
   # opening it. Subsequent edits retain their identity across a restart.
-  def detach_for_copy(socket) do
-    replaced = Map.new(operations(socket), fn {key, held} -> {key, held.operation} end)
+  def detach_for_copy(socket, copy \\ nil) do
+    replaced =
+      for {key, held} <- operations(socket),
+          is_nil(copy) or Brando.Drafts.checksum(held.operation) in (copy["replaced"] || []),
+          into: %{},
+          do: {key, held.operation}
+
     socket |> assign(:replaced_operations, replaced) |> detach()
   end
 
@@ -200,8 +214,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           overlay_field({key, Brando.Drafts.Params.snapshot(held.value)}, acc, socket.assigns.form.source)
         end)
 
-      {private, _} = private_params(socket, params, [])
-      private
+      {private, _, actions} = private_params(socket, params, [])
+      {private, actions}
     else
       _ -> nil
     end
@@ -218,6 +232,34 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp local_literal?(member, source, key) do
     key in member.fields.rich and Map.has_key?(source.changes, key) and not Brando.RichText.refused?(source, key) and
       not Text.safe?(key, Changeset.get_field(source, key), member.fields.rich)
+  end
+
+  # Record what this input displaced when it first went private. Later
+  # operations can reach this replica while the literal is still on screen.
+  defp track_literals(member, changeset, fields) do
+    superseded =
+      for key <- member.fields.rich, key in fields, reduce: member.superseded do
+        acc ->
+          if local_literal?(member, changeset, key),
+            do: Map.put_new(acc, key, member.operations[key][:operation]),
+            else: Map.delete(acc, key)
+      end
+
+    if superseded == member.superseded, do: member, else: remember(%{member | superseded: superseded})
+  end
+
+  # A private write is never collected or receipted as a public edit.
+  # Verify the returned literal against storage before retiring its predecessor.
+  def written_versions(socket, save, entry) do
+    member = membership(socket)
+
+    for {key, op} <- member[:superseded] || %{},
+        not is_nil(op),
+        Map.has_key?(member.visible, key),
+        local_literal?(member, save.changeset, key),
+        Map.fetch!(entry, key) == Changeset.get_change(save.changeset, key),
+        into: save.text_snapshot[:versions] || %{},
+        do: {key, {:private, op}}
   end
 
   def authored(socket) do
@@ -255,22 +297,50 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     received = Enum.reject(received(socket), &Inputs.offline?(member, &1, offline))
 
-    omitted = received ++ hidden_edits(member, params)
+    actions = hidden_actions(socket, member)
+    params = Map.merge(params, actions)
+    omitted = received ++ hidden_edits(member, params, actions)
 
-    Enum.reduce(omitted, {params, params}, fn key, {private, comparison} ->
-      value = Brando.Drafts.Params.snapshot(Text.stored(socket.assigns.entry, key))
-      {omit(private, key), overlay_field({key, value}, comparison, socket.assigns.form.source)}
-    end)
+    {private, comparison} =
+      Enum.reduce(omitted, {params, params}, fn key, {private, comparison} ->
+        value = Brando.Drafts.Params.snapshot(Text.stored(socket.assigns.entry, key))
+        {omit(private, key), overlay_field({key, value}, comparison, socket.assigns.form.source)}
+      end)
+
+    {private, comparison, Map.keys(actions)}
+  end
+
+  # No browser input carries an omitted sibling. Take only the author's
+  # still-permitted server action, never a value posted under its name.
+  defp hidden_actions(_, nil), do: %{}
+
+  defp hidden_actions(socket, member) do
+    actions =
+      for {key, %{pending?: true, operation: %{source: :action}} = held} <- member.operations,
+          not Map.has_key?(member.visible, key),
+          do: {key, held}
+
+    with [_ | _] <- actions,
+         {:ok, current} <- authorized(socket, member),
+         true <- current.access.write? do
+      for {key, held} <- actions,
+          not Map.has_key?(current.visible, key),
+          Inputs.allowed?(current, key, held),
+          into: %{},
+          do: {to_string(key), Brando.Drafts.Params.snapshot(held.value)}
+    else
+      _ -> %{}
+    end
   end
 
   # Once hidden, a peer's operation is no longer in this replica. A
   # delayed capture can still contain it. An explicit local action on a
   # hidden sibling, by contrast, remains in the replica until saved.
-  defp hidden_edits(nil, _), do: []
+  defp hidden_edits(nil, _, _), do: []
 
-  defp hidden_edits(member, params) do
+  defp hidden_edits(member, params, actions) do
     for field <- Inputs.omitted(member),
-        not Map.has_key?(member.operations, field),
+        not Map.has_key?(actions, to_string(field)),
         {:ok, value} <- [Map.fetch(params, to_string(field))],
         value != Brando.Drafts.Params.snapshot(Text.stored(member.entry, field)),
         do: field
@@ -839,7 +909,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp request(member, params, target, {:validate, path, offline, identity}) do
     targets = Inputs.targets(member, params, target, path, offline)
-    {{:validate, targets, identity}, targets}
+    {{:validate, Map.keys(targets), identity}, targets}
   end
 
   defp request(_, _, _, purpose), do: {purpose, []}
@@ -847,7 +917,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def accept(%{member: member} = snapshot, changeset, edit) do
     if can_edit?(member) and is_map(edit.entry_params) do
       edits = Inputs.edits(member, edit.previous, changeset, Map.merge(edit, snapshot))
-      reveal(submit(member, edits), changeset)
+
+      member
+      |> track_literals(changeset, Map.keys(snapshot.targets))
+      |> submit(edits)
+      |> reveal(changeset)
     else
       []
     end
@@ -874,9 +948,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp submit(member, edits) do
     case EditSession.text(member.pid, {:fields, edits}) do
       {:ok, changes} ->
-        updated = %{member | operations: Map.merge(member.operations, changes)}
-        remember(updated)
-        updated
+        remember(%{member | operations: Map.merge(member.operations, changes)})
 
       _ ->
         member
@@ -1062,14 +1134,22 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{} = member <- membership(socket),
          {:ok, member} <- authorized(socket, member),
          true <- can_edit?(member) do
-      if mode != :translation,
-        do: submit(member, Inputs.replacements(member, socket.assigns.form.source, source, fields, mode))
+      if mode != :translation do
+        member = track_literals(member, source, fields)
+        edits = Inputs.replacements(member, socket.assigns.form.source, source, fields, mode)
+        submit(member, edits ++ restored_actions(socket, member, source, mode))
+      end
 
       if member.bound?, do: reset_rows(socket, member, source, mode)
     end
 
     socket
   end
+
+  defp restored_actions(%{assigns: %{draft: %{selected: %{payload: %{"actions" => names}}}}}, member, source, :restore),
+    do: Inputs.restored_actions(member, source, names)
+
+  defp restored_actions(_, _, _, _), do: []
 
   defp reset_rows(socket, member, source, mode) do
     rows = Rows.replacements(socket, source, member, mode)

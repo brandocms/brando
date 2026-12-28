@@ -13,7 +13,7 @@ defmodule Brando.Drafts.Content do
   # what it holds: a working copy that holds the saved entry is no change.
   defp normalize_payload(%{"main" => _, "blocks" => blocks} = payload) when is_map(blocks) do
     payload
-    |> Map.delete("working_copy")
+    |> Map.drop(["working_copy", "actions"])
     |> Map.new(fn
       {"blocks", fields} -> {"blocks", Map.new(fields, fn {name, rows} -> {name, ordered(rows, &entry_block/1)} end)}
       {key, value} -> {key, normalize(value)}

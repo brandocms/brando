@@ -101,8 +101,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert %{ok: true} = text(e, field, %{name: name, update: update})
   end
 
-  defp collect(e, form) do
-    render_hook(e.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "stay" => true})
+  defp collect(e, form, stay \\ true) do
+    render_hook(e.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "stay" => stay})
     assert_push_event(e.view, "b:submit", %{token: token}, 5_000)
     token
   end
@@ -283,6 +283,41 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
+  for shared <- [false, true], stay <- [false, true] do
+    @tag shared: shared, stay: stay
+    test "a callback changing a saved field keeps its author's recovery copy, stay #{stay}, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "elsewhere")
+      replace(a, "subtitle", "My pending note", c.shared)
+      replace(a, "title", "Written after save", c.shared)
+      shows(a, "title", "Written after save")
+      capture_copy(a)
+      identity = assigns(a).draft.identity
+      form = params(a)
+      token = collect(a, form, c.stay)
+      render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+
+      if c.stay do
+        settle(a.view)
+        assert operations(entry).subtitle.pending?
+        assert shown(a, "subtitle") == "My pending note"
+        kill_live(a.view)
+      else
+        assert_redirect(a.view)
+      end
+
+      assert %{title: "Written after save", subtitle: "Set by after_save"} = Repo.reload!(entry)
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"]["subtitle"] == "My pending note"
+      await(fn -> is_nil(session(entry)) end)
+      again = open(c.current_user, entry, "elsewhere")
+      assert has_element?(again.view, "[data-testid=draft-notice]")
+      assert copy.base_fingerprint == assigns(again).draft.base_fingerprint
+      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      assert shown(again, "subtitle") == "My pending note"
+    end
+  end
+
   test "a partial insert moves the pending operation and recovery copy to the new entry", c do
     a = open_form(c.current_user, "/admin/articles/create", "article")
     type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
@@ -381,6 +416,60 @@ defmodule BrandoAdmin.OrderedEntryTest do
     refute Map.has_key?(operations(entry), :note)
   end
 
+  for restart <- [false, true] do
+    @tag restart: restart
+    test "saving a private literal retires only the earlier public edit, restart #{restart}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      type(a, "subtitle", "Public")
+      shows(b, "subtitle", "Public")
+      capture_copy(a)
+      type(a, "subtitle", literal)
+      assert shown(b, "subtitle") == "Public"
+
+      if c.restart do
+        kill_session(entry)
+        assert await_joined(a.view, entry) == await_joined(b.view, entry)
+      end
+
+      save(a, put_in(params(a), ~w(article subtitle), literal))
+      assert Repo.reload!(entry).subtitle == literal
+      refute Map.has_key?(operations(entry), :subtitle)
+      refute Map.has_key?(assigns(a).saved_operations, :subtitle)
+      assert Brando.Drafts.list(assigns(a).draft.identity) == []
+      assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
+      save(a, put_in(params(a), ~w(article subtitle), literal))
+      assert Repo.reload!(entry).subtitle == literal
+    end
+  end
+
+  test "a literal cannot retire a newer peer edit or an edit the context left unwritten", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    type(a, "subtitle", "Public")
+    shows(b, "subtitle", "Public")
+    type(a, "subtitle", literal)
+    drop_subtitle(a, :prepare_update)
+    save(a, put_in(params(a), ~w(article subtitle), literal))
+    assert Repo.reload!(entry).subtitle == "Stored"
+    assert %{subtitle: %{value: "Public", pending?: true}} = operations(entry)
+
+    type(a, "subtitle", literal)
+    type(b, "subtitle", "Newer")
+    settle(a.view)
+    later = operations(entry).subtitle.operation
+    save(a, put_in(params(a), ~w(article subtitle), literal))
+    assert Repo.reload!(entry).subtitle == literal
+    assert %{subtitle: %{operation: ^later, pending?: true}} = operations(entry)
+    shows(a, "subtitle", "Newer")
+    save(b)
+    assert Repo.reload!(entry).subtitle == "Newer"
+  end
+
   test "a private literal stays on its form even after an earlier shared edit is saved", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "no-blocks")
@@ -421,24 +510,29 @@ defmodule BrandoAdmin.OrderedEntryTest do
     refute Map.has_key?(operations(entry), :subtitle)
   end
 
+  defp preview_copy(c) do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    replace(b, "title", "Replaced", c.shared)
+    replace(b, "subtitle", "Earlier", c.shared)
+    shows(a, "subtitle", "Earlier")
+
+    Phoenix.LiveView.send_update(a.view.pid, Form,
+      id: "article_form",
+      action: :load_working_copy,
+      revision: 1,
+      revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
+    )
+
+    shows(a, "title", "From revision")
+    {entry, a, b}
+  end
+
   for shared <- [false, true] do
     @tag shared: shared
     test "a working copy replaces prior typing and keeps edits made after detaching, Yjs #{shared}", c do
-      entry = article(c.current_user)
-      a = open(c.current_user, entry, "no-blocks")
-      b = open(editor(), entry, "no-blocks")
-      replace(b, "title", "Replaced", c.shared)
-      replace(b, "subtitle", "Earlier", c.shared)
-      shows(a, "subtitle", "Earlier")
-
-      Phoenix.LiveView.send_update(a.view.pid, Form,
-        id: "article_form",
-        action: :load_working_copy,
-        revision: 1,
-        revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
-      )
-
-      shows(a, "title", "From revision")
+      {entry, a, b} = preview_copy(c)
       replace(b, "subtitle", "After preview", c.shared)
       shows(b, "subtitle", "After preview")
       later = operations(entry).subtitle.operation
@@ -456,6 +550,56 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert Repo.reload!(entry).subtitle == "After preview"
       assert assigns(b).saved_operations == %{subtitle: later}
     end
+  end
+
+  for shared <- [false, true], via <- [:handover, :reload, :legacy] do
+    @tag shared: shared, via: via
+    test "a working copy via #{via} replaces only the edits seen before detaching, Yjs #{shared}", c do
+      {entry, a, b} = preview_copy(c)
+      replace(b, "title", "After preview", c.shared)
+      shows(b, "title", "After preview")
+      later = operations(entry).title.operation
+      again = resume_copy(a, entry, c)
+      assert assigns(again).working_copy == 1
+      assert shown(again, "title") == "From revision"
+      save(again)
+      assert %{title: "From revision", subtitle: "Restored"} = Repo.reload!(entry)
+      assert operations(entry).subtitle.pending? == (c.via == :legacy)
+      assert %{title: %{operation: ^later, pending?: true}} = operations(entry)
+      shows(b, "title", "After preview")
+      save(b)
+      assert Repo.reload!(entry).title == "After preview"
+    end
+  end
+
+  defp resume_copy(a, entry, %{via: via, current_user: user}) when via in [:reload, :legacy] do
+    capture_copy(a)
+    identity = assigns(a).draft.identity
+    [copy] = Brando.Drafts.list(identity)
+    refute Jason.encode!(copy.payload["working_copy"]) =~ "author_id"
+
+    if via == :legacy do
+      payload = put_in(copy.payload, ["working_copy"], %{"revision" => 1})
+
+      {:ok, _} =
+        Brando.Drafts.write(identity, copy.id, copy.generation + 1, payload, copy.base_fingerprint, copy.schema_version)
+    end
+
+    kill_live(a.view)
+    again = open(user, entry, "no-blocks")
+    shows(again, "title", "After preview")
+    render_click(again.target, "draft_restore", %{"id" => copy.id})
+    again
+  end
+
+  defp resume_copy(a, entry, %{via: :handover, current_user: user}) do
+    again = open(user, entry, "no-blocks")
+    shows(again, "title", "After preview")
+    again.view |> element("[data-testid=tab-notice] button[phx-click=brando_tab_claim]") |> render_click()
+    assert_push_event(a.view, "b:draft-release", %{}, 5_000)
+    capture_copy(a)
+    await(fn -> assigns(again).working_copy == 1 end)
+    again
   end
 
   @tag shared: true
@@ -696,6 +840,69 @@ defmodule BrandoAdmin.OrderedEntryTest do
     shows(b, "title", "Third")
   end
 
+  for peer <- [false, true] do
+    @tag peer: peer
+    test "an omitted action survives recapture and expiry without displacing a newer edit, peer #{peer}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "entries")
+      refute has_element?(a.view, "[name='article[subtitle]']")
+      changeset = Changeset.change(assigns(a).form.source, subtitle: "Set by a control")
+      Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: changeset)
+      settle(a.view)
+      drop_subtitle(a, :prepare_update)
+      save(a)
+      assert Repo.reload!(entry).subtitle == "Stored"
+      assert operations(entry).subtitle.pending?
+      identity = assigns(a).draft.identity
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"]["subtitle"] == "Set by a control"
+      capture_copy(a)
+      capture_copy(a, put_in(params(a), ~w(article subtitle), "Forged"))
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"]["subtitle"] == "Set by a control"
+      kill_live(a.view)
+      await(fn -> is_nil(session(entry)) end)
+      if c.peer, do: type(open(editor(), entry, "no-blocks"), "subtitle", "Newer")
+      again = open(c.current_user, entry, "entries")
+      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      save(again)
+
+      if c.peer do
+        assert Repo.reload!(entry).subtitle == "Stored"
+        assert %{subtitle: %{pending?: true, value: "Newer"}} = operations(entry)
+      else
+        assert Repo.reload!(entry).subtitle == "Set by a control"
+        assert Brando.Drafts.list(identity) == []
+      end
+    end
+  end
+
+  @tag mode: :groups
+  test "restoring a copy rechecks an omitted action's grants", c do
+    entry = article(c.current_user)
+    publish = "brando.synctest_articles.publish"
+    user = Users.insert_user(role: :editor, permissions: [@edit | @access] -- [publish])
+    group = Users.grant_permissions(user, [publish])
+    a = open(user, entry, "entries")
+    type(a, "title", "Edited")
+    changeset = Changeset.put_change(assigns(a).form.source, :status, :published)
+    Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: changeset)
+    settle(a.view)
+    capture_copy(a)
+    assert [copy] = Brando.Drafts.list(assigns(a).draft.identity)
+    assert copy.payload["main"]["status"] == "published"
+    kill_live(a.view)
+    await(fn -> is_nil(session(entry)) end)
+
+    Repo.delete!(Repo.get_by!(Membership, group_id: group.id, user_id: user.id))
+    refute Brando.Authorization.can?(user, :publish, Article)
+    again = open(user, entry, "entries")
+    render_click(again.target, "draft_restore", %{"id" => copy.id})
+    refute Map.has_key?(operations(entry), :status)
+    save(again)
+    assert %{title: "Edited", status: :draft} = Repo.reload!(entry)
+  end
+
   test "a control can set an omitted sibling without gaining the right to save a peer's next edit", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "entries")
@@ -793,6 +1000,22 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert %{title: "Newest", subtitle: "From the control"} = Repo.reload!(entry)
       assert assigns(a).saved_operations.title == title
     end
+  end
+
+  test "a control correcting a required blank replaces its raw input and validation error", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "entries")
+    type(a, "title", "")
+    source = assigns(a).form.source
+    assert Keyword.has_key?(source.errors, :title)
+    corrected = Changeset.put_change(source, :title, "Chosen title")
+    Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: corrected)
+    settle(a.view)
+    assert operations(entry).title.value == "Chosen title"
+    refute Keyword.has_key?(assigns(a).form.source.errors, :title)
+    assert shown(a, "title") == "Chosen title"
+    save(a)
+    assert Repo.reload!(entry).title == "Chosen title"
   end
 
   test "a validated blank the picker carries does not erase a later edit", c do
@@ -911,6 +1134,38 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(author)
       assert %{title: "My title", subtitle: "Even later"} = Repo.reload!(entry)
       assert assigns(author).saved_operations.subtitle == pending.operation
+    end
+  end
+
+  for manual <- [:never, :before, :offline] do
+    @tag manual: manual
+    test "recovering an offline title updates only a generated URI, manual #{manual}", c do
+      a = open_form(c.current_user, "/admin/pages/create", "page")
+      type(a, "title", "New page", put_in(params(a), ~w(page uri), "new-page"))
+      pid = EditSession.whereis(EditSession.ref(Brando.Pages.Page, "new-#{assigns(a).creation_id}"))
+      assert EditSession.text(pid, :operations).uri.operation.source == :derived
+      if c.manual == :before, do: type(a, "uri", "chosen")
+      # Keep this creation alive during the reconnect, as in production.
+      :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
+      offline = if c.manual == :offline, do: "page[title] page[uri]", else: "page[title]"
+      uri = if c.manual == :never, do: "offline-page", else: "chosen"
+
+      recovered =
+        params(a)
+        |> put_in(~w(page title), "Offline page")
+        |> put_in(~w(page uri), if(c.manual == :offline, do: uri, else: "offline-page"))
+        |> Map.put("__offline_edits", offline)
+        |> Map.put("_target", ["image_editor_upload"])
+
+      kill_live(a.view)
+      again = open_form(c.current_user, "/admin/pages/create", "page")
+      render_hook(again.target, "recover_form", recovered)
+      assert shown(again, "title") == "Offline page"
+      :sys.replace_state(pid, &%{&1 | grace_ms: 0})
+      assert shown(again, "uri") == uri
+      assert EditSession.text(pid, :operations).uri.operation.source == if(c.manual == :never, do: :derived, else: :input)
+      save(again, put_in(params(again), ~w(page status), "draft"))
+      assert %{title: "Offline page", uri: ^uri} = Repo.reload!(assigns(again).entry)
     end
   end
 

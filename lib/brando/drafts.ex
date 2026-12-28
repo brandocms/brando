@@ -119,7 +119,7 @@ defmodule Brando.Drafts do
 
   defp store_draft(existing, checksum, attrs) do
     if existing && existing.checksum == checksum do
-      update_metadata(existing, Map.take(attrs, [:generation, :expires_at]))
+      update_metadata(existing, Map.take(attrs, [:generation, :expires_at, :base_fingerprint]))
     else
       (existing || %EntryDraft{}) |> Changeset.change(attrs) |> Repo.repo().insert_or_update!(prefix: "public")
     end

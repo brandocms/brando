@@ -91,6 +91,10 @@ defmodule Brando.EditSession.Entry do
   defp current?(field, %{source: :discard, order: expected}, client),
     do: not is_nil(field) and field[:order] == expected and field.operation.author_id == client.user_id
 
+  # Restore a hidden action only into an empty session field. A live
+  # operation the recovering form cannot see must survive the restore.
+  defp current?(field, %{source: :action, order: nil}, _), do: is_nil(field[:order])
+
   # A generated slug belongs to the source edit. A manual value that
   # arrived while the source was being cast takes precedence.
   defp current?(field, %{source: :derived, order: expected}, _), do: field[:order] == expected

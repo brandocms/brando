@@ -308,16 +308,21 @@ defmodule Brando.EditSession.Text do
   # A plain alternate form or an outside writer can store literal text
   # that a rich editor would refuse. Invalidate a pristine binding without
   # retaining that markup, and leave an existing correction pending.
-  def safe_baseline(nil, entry, _), do: entry
+  def safe_baseline(nil, entry, _, _), do: entry
 
-  def safe_baseline(text, entry, rich) do
+  def safe_baseline(text, entry, rich, mode) do
     for {{:entry, key}, field} <- text.fields,
         is_atom(key),
         not safe?(key, stored(entry, key), rich),
         reduce: entry do
-      acc -> Map.put(acc, key, if(pending?(field), do: :unloaded, else: :removed))
+      acc ->
+        keep? = pending?(field) and not superseded?(mode, key, field)
+        Map.put(acc, key, if(keep?, do: :unloaded, else: :removed))
     end
   end
+
+  defp superseded?({:verified, versions, _}, key, %{operation: op}), do: versions[key] == {:private, op}
+  defp superseded?(_, _, _), do: false
 
   # A save covers only the roots and revisions it collected. An edit that
   # arrived later is still pending, even if it restored the original text.

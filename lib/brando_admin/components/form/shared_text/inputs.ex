@@ -179,19 +179,35 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # LiveView names the first input as a recovery target regardless of
   # where the editor typed. Only the hook knows the actual input names.
   def targets(member, params, _target, _path, offline) when is_list(offline) do
-    for key <- Map.keys(member.visible),
-        Map.has_key?(params, to_string(Entry.parent(key))),
-        offline?(member, key, offline),
-        do: key
+    inputs =
+      for key <- Map.keys(member.visible),
+          Map.has_key?(params, to_string(Entry.parent(key))),
+          offline?(member, key, offline),
+          do: key
+
+    with_slugs(member, params, inputs, inputs)
   end
 
   def targets(member, params, target, path, nil) do
-    for {key, input} <- member.visible,
-        field = Entry.parent(key),
-        Map.has_key?(params, to_string(field)),
-        (field == target and targeted?(key, path)) or
-          derived?(input, target, member, field) or untargeted?(member, key, params, path),
-        do: key
+    inputs =
+      for key <- Map.keys(member.visible),
+          field = Entry.parent(key),
+          Map.has_key?(params, to_string(field)),
+          (field == target and targeted?(key, path)) or untargeted?(member, key, params, path),
+          do: key
+
+    with_slugs(member, params, inputs, List.wrap(target))
+  end
+
+  # A generated slug has no input event of its own. A slug explicitly
+  # edited offline is a manual input even when its source changed too.
+  defp with_slugs(member, params, inputs, sources) do
+    for {key, %{type: :slug} = input} <- member.visible,
+        key not in inputs,
+        Map.has_key?(params, to_string(key)),
+        Enum.any?(sources, &derived?(input, &1, member, key)),
+        into: Map.new(inputs, &{&1, :input}),
+        do: {key, :derived}
   end
 
   # Recovery names the actual input. A translated column has one
@@ -253,11 +269,10 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         key not in edit.overlaid,
         {:ok, value} <- [fetch(params, key)],
         not Brando.RichText.refused?(changeset, field),
-        key in targets or fallback?(previous, changeset, key, edit),
+        Map.has_key?(targets, key) or fallback?(previous, changeset, key, edit),
         value <- [accepted(value, input, changeset, field)],
         shareable?(member, key, value),
-        source = if(derived?(input, edit.target, member, field), do: :derived, else: :input),
-        do: operation(member, key, value, source, edit.identity)
+        do: operation(member, key, value, Map.get(targets, key, :input), edit.identity)
   end
 
   defp fetch(params, {field, language}) do
@@ -303,6 +318,19 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         do: operation(member, key, value, mode, nil)
   end
 
+  # The recovery copy belongs to this user and named form. Only the
+  # server recorded these names, and the current grants still apply.
+  def restored_actions(member, source, names) do
+    for key <- member.fields.scalar,
+        to_string(key) in names,
+        not Map.has_key?(member.visible, key),
+        action?(member, key),
+        not Brando.RichText.refused?(source, key),
+        {:ok, value} <- [Changeset.fetch_change(source, key)],
+        shareable?(member, key, value),
+        do: Map.put(operation(member, key, value, :action, nil), :order, nil)
+  end
+
   defp read(source, {field, lang}), do: translations(Changeset.get_field(source, field))[lang] || ""
 
   defp read(source, field) do
@@ -315,7 +343,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # Raw browser values (for example "false") and their cast values
   # represent the same input on a validated form or a saved entry.
   def matches?(source, key, raw) do
-    value = read(source, key)
+    value = Map.get_lazy(source.changes, key, fn -> read(source, key) end)
     value == raw or (is_atom(key) and cast_matches?(source.data, key, raw, value))
   end
 
@@ -336,6 +364,9 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
       {:ok, raw} ->
         cond do
           matches?(source, key, raw) -> {:ok, held}
+          # put_change leaves an invalid input's old param and error
+          # intact. Recast the explicit correction through the form.
+          Keyword.has_key?(source.errors, field) -> Map.fetch(source.changes, key)
           # Setting the saved value removes the change. Replace the old
           # param too, or the input keeps showing the previous edit.
           absent? -> {:ok, read(source, key)}

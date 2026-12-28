@@ -50,7 +50,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       }
 
       baseline = Content.checksum(payload)
-      {_, own} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
+      {_, own, _} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
       current = Content.checksum(%{payload | "main" => own})
 
       state = %{
@@ -239,7 +239,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cs = Brando.RichText.validate_form(cs, blueprint)
     offline = String.split(main["__offline_edits"] || "", " ", trim: true)
     held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
-    {private, comparison} = SharedText.private_params(socket, held, offline)
+    {private, comparison, actions} = SharedText.private_params(socket, held, offline)
 
     capture = %{
       id: id,
@@ -247,6 +247,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       client_generation: params["generation"],
       request_id: params["request_id"],
       main: private,
+      actions: actions,
       comparison: comparison,
       parts: %{},
       expected: expected,
@@ -317,11 +318,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       "modules" => modules
     }
 
+    payload = with_actions(payload, capture[:actions])
+
     # a revision's working copy, unsaved: restored, it is one again
     payload =
       case socket.assigns[:working_copy] do
-        nil -> payload
-        revision -> Map.put(payload, "working_copy", %{"revision" => revision})
+        nil ->
+          payload
+
+        revision ->
+          # A tab taking over joins the live entry before it restores the
+          # copy. Only edits seen at the original detach may be replaced.
+          # Keep opaque identities without any other editor's details.
+          replaced = for {_, op} <- socket.assigns.replaced_operations, do: Drafts.checksum(op)
+          Map.put(payload, "working_copy", %{"revision" => revision, "replaced" => replaced})
       end
 
     checksum =
@@ -337,6 +347,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       _ -> fail_capture(socket)
     end
   end
+
+  defp with_actions(payload, [_ | _] = names), do: Map.put(payload, "actions", names)
+  defp with_actions(payload, _), do: payload
 
   defp persist_capture(socket, draft, checksum, generation, payload) do
     cond do
@@ -670,8 +683,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # A redirect may unmount the browser before it can recapture. Keep
   # this author's pending fields immediately, on the newly saved row.
-  defp keep_remaining(socket, draft, payload, remaining) do
-    payload = %{payload | "main" => remaining}
+  defp keep_remaining(socket, draft, payload, {remaining, actions}) do
+    payload = with_actions(%{payload | "main" => remaining}, actions)
     generation = max(draft.generation, draft.persisted) + 1
     {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
 

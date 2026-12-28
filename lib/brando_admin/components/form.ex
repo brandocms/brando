@@ -5002,14 +5002,14 @@ defmodule BrandoAdmin.Components.Form do
     mode =
       if socket.assigns[:blocks_detached?],
         do: {:working_copy, socket.assigns[:replaced_operations] || %{}},
-        else: {:save, snapshot[:versions] || %{}, keys}
+        else: {:save, SharedText.written_versions(socket, save, entry), keys}
 
-    result =
+    {result, stored} =
       if pid do
         source = %{entry_source(socket) | entry_id: id}
         announce_text_save(pid, entry, mode, SharedText.removals(socket), snapshot[:seen], source)
       else
-        {%{}, nil}
+        {{%{}, nil}, entry}
       end
 
     if save.mutation_type == :update do
@@ -5025,7 +5025,10 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    SharedText.committed(socket, entry, result)
+    # The scoped read verifies the entry columns after callbacks. Keep
+    # the save's loaded rows and blocks, which that read can omit.
+    baseline = Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
+    {SharedText.committed(socket, entry, result), baseline}
   end
 
   # The exact operations this save committed can include another editor's
@@ -5036,14 +5039,14 @@ defmodule BrandoAdmin.Components.Form do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
           {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source)
-          :not_found -> {%{}, nil}
+          :not_found -> {{%{}, nil}, entry}
         end
 
       {:ok, receipts, operations} ->
-        {receipts, operations}
+        {{receipts, operations}, entry}
 
       _ ->
-        {%{}, nil}
+        {{%{}, nil}, entry}
     end
   end
 
@@ -8382,7 +8385,7 @@ defmodule BrandoAdmin.Components.Form do
 
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     # The other tabs read the entry back: once all of the save is written.
-    socket = announce_save(socket, entry, save)
+    {socket, baseline} = announce_save(socket, entry, save)
     socket = remember_saved_rows(socket, save.changeset, entry)
 
     mutation_message =
@@ -8395,7 +8398,7 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply,
      socket
      |> assign(:take_after_save?, false)
-     |> Drafts.saved(entry)
+     |> Drafts.saved(baseline)
      |> maybe_offer_permalink_redirect(save.entry_or_default, entry, fn socket ->
        redirect_after_save_with_blocks(socket, entry, stale?, save)
      end)}
@@ -8688,14 +8691,14 @@ defmodule BrandoAdmin.Components.Form do
 
     {socket, stale?} = after_translation_save(socket, schema, entry)
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
-    socket = announce_save(socket, entry, save)
+    {socket, baseline} = announce_save(socket, entry, save)
     socket = remember_saved_rows(socket, save.changeset, entry)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
     {:noreply,
      socket
      |> assign(:take_after_save?, false)
-     |> Drafts.saved(entry)
+     |> Drafts.saved(baseline)
      |> maybe_offer_permalink_redirect(save.entry_or_default, entry, fn socket ->
        redirect_after_save(socket, entry, stale?, save)
      end)}
@@ -9475,7 +9478,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
-          |> SharedText.detach_for_copy()
+          |> SharedText.detach_for_copy(working_copy)
           |> assign(:blocks_detached?, true)
           |> assign(:working_copy, working_copy["revision"])
           |> put_revision_locked_values(revised),

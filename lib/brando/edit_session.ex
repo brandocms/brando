@@ -1127,7 +1127,7 @@ defmodule Brando.EditSession do
   defp register_language(session, _), do: session
 
   defp save_text(session, entry, mode, removed, moves) do
-    entry = Text.safe_baseline(session.text, entry, session.rich)
+    entry = Text.safe_baseline(session.text, entry, session.rich, mode)
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
     text = Entry.saved(session.text, text, session.data.epoch, mode)
     session = register_language(session, Map.get(entry, :language))
