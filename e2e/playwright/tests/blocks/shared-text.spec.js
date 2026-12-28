@@ -194,7 +194,6 @@ test.describe('Ordered entry fields', () => {
     const input = intro(page).locator('.tiptap-text')
     const submitted = () => input.evaluate(el => new FormData(el.form).get(el.name))
     await rich.focus()
-    await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
     await page.evaluate(() => {
       window.replacements = []
       window.addEventListener('phx:b:tiptap:update', e => window.replacements.push(e.detail.html))
@@ -209,6 +208,8 @@ test.describe('Ordered entry fields', () => {
     // Both restores predate this edit. Deliver them before the input can send it.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500))
     const validated = socket.received(socket.replyTo('validate'))
+    // Place the caret after the clock runs any pending focus handlers.
+    await rich.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
     await page.keyboard.insertText('B')
     await expect(rich).toHaveText('AB')
     expect(await submitted()).toBe('<p>AB</p>')
