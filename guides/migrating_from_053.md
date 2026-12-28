@@ -575,6 +575,11 @@ sender first, before the first compile.
   check with `Brando.Plug.Lockdown.authorize_session/1`. Recompile the
   router with the plug in the public pipeline. Keep configured locks
   through the [rollout](installation.md#upgrading-a-site-with-lockdown).
+- **Undoing proposals.** Apply `brando_260_add_undo_to_content_proposal_receipts`
+  before starting the new release, which keeps there what
+  [undoing a proposal](content_assistant.md#undoing-a-proposal) puts back.
+  A proposal applied before it can be undone when its revision or receipt is
+  certain to be how the entry was, and is refused otherwise.
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`

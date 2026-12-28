@@ -54,4 +54,37 @@ defmodule Brando.Content.Proposals.BaselineTest do
              assert Baseline.load(entry, %{"status" => %{"no" => "status"}}) == entry
            end) =~ "could not be loaded"
   end
+
+  test "what undo needs holds no redacted field, and refuses a proposal that changed one", c do
+    alias Brando.Content.Proposals.{Receipt, SetFields}
+    alias Brando.SelectCreateTest.Category
+
+    category = Repo.insert!(%Category{title: "Harbour", note: "for superusers"})
+    documents = %{"category" => Baseline.document(category)}
+    saved = Repo.update!(Ecto.Changeset.change(category, title: "Beach"))
+    receipt = %Receipt{id: Ecto.UUID.generate(), before: %{}, after: %{}}
+    undo = documents |> Baseline.encode(%{"category" => saved}) |> :erlang.binary_to_term()
+
+    refute inspect(undo, limit: :infinity, printable_limit: :infinity) =~ "for superusers"
+    refute undo.documents["category"].document |> :erlang.binary_to_term() |> Map.has_key?(:note)
+
+    title = %SetFields{target: {Category, category.id}, fields: %{"title" => "Beach"}}
+    assert {:ok, source} = Baseline.source(undo, receipt, "category", saved, [title])
+    assert %{title: "Harbour"} = source
+    refute Map.has_key?(source, :note)
+
+    # What it does not hold keeps what the entry has. The schema has no revisions
+    Repo.update!(Ecto.Changeset.change(saved, note: "changed since"))
+    assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Category, category.id, source, c.user)
+    assert %{title: "Harbour", note: "changed since"} = Repo.get!(Category, category.id)
+    refute Repo.get_by(Brando.Revisions.Revision, entry_type: to_string(Category), entry_id: category.id)
+
+    note = %SetFields{target: {Category, category.id}, fields: %{"note" => "changed"}}
+    assert Baseline.source(undo, receipt, "category", saved, [title, note]) == :error
+  end
+
+  test "a receipt does not show what it keeps for undo", c do
+    receipt = %Brando.Content.Proposals.Receipt{undo: "kept for undo", actor_id: c.user.id}
+    refute inspect(receipt) =~ "kept for undo"
+  end
 end

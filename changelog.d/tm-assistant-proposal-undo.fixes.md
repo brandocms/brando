@@ -1,0 +1,10 @@
+- **Undo** on an applied proposal puts each entry back exactly as it was before the proposal, lists, references, variables and block order included, also when its active revision was older than the entry or has been purged since.
+  Run `mix brando.gen.migrations` for `brando_260`, then `mix brando.migrate` before the new release starts.
+  In a release, run `bin/my_app eval "MyApp.ReleaseTasks.migrate()"` from the new release.
+  A proposal applied before the upgrade can still be undone when what its receipt holds is certain to be how the entry was. Otherwise undo is refused and names the entry: set it back by hand, or restore one of its revisions.
+
+- Undoing a proposal no longer overwrites an edit saved while it ran: undo is refused and the edit stays.
+
+- An editor with an entry open no longer sees a proposal's undo before all of its entries are put back, or one that failed.
+
+- Restoring a revision of an entry with a many-to-many relation no longer fails validation.

@@ -1,0 +1,622 @@
+defmodule Brando.Content.Proposals.UndoTest do
+  # Undoing an applied proposal puts back exactly what it replaced, whatever
+  # the revision history holds. Grouped: applying and undoing take the
+  # proposals' advisory lock.
+  use Brando.ConnCase, async: true, group: :shared_locks
+
+  import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.CreateEntry
+  alias Brando.Content.Proposals.DeleteBlock
+  alias Brando.Content.Proposals.InsertBlock
+  alias Brando.Content.Proposals.MoveBlock
+  alias Brando.Content.Proposals.Proposal
+  alias Brando.Content.Proposals.Receipt
+  alias Brando.Content.Proposals.Record
+  alias Brando.Content.Proposals.SetBlockActive
+  alias Brando.Content.Proposals.SetBlockDetails
+  alias Brando.Content.Proposals.SetBlockMedia
+  alias Brando.Content.Proposals.SetBlockSelection
+  alias Brando.Content.Proposals.SetBlockTable
+  alias Brando.Content.Proposals.SetBlockText
+  alias Brando.Content.Proposals.SetBlockValues
+  alias Brando.Content.Proposals.SetFields
+  alias Brando.Content.Proposals.SetRefConfig
+  alias Brando.Content.Proposals.SyncTranslation
+  alias Brando.Content.TableRow
+  alias Brando.Content.Transfer
+  alias Brando.Content.Transfer.Catalog
+  alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Content.Var
+  alias Brando.Drafts.Params
+  alias Brando.Pages.Page
+  alias Brando.ProposalFixtures
+  alias Brando.Repo
+  alias Brando.Revisions
+  alias Brando.Revisions.Revision
+  alias Brando.SyncTest
+  alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
+  alias Brando.Translations
+
+  setup do
+    c = ProposalFixtures.context()
+
+    module =
+      ProposalFixtures.module!(c.user, "Coast", "<h2>{{ heading }}</h2>{% ref refs.body %}",
+        refs: [ProposalFixtures.ref("body", %{type: "text", data: %{text: "Default"}})],
+        vars: [%{type: "string", key: "heading", label: %{"en" => "Heading", "no" => "Overskrift"}, value: "Harbour"}]
+      )
+
+    page =
+      Brando.Factory.insert(:page, creator: c.user, title: "Coast", uri: "coast-#{System.unique_integer([:positive])}")
+
+    [first, second] = for {text, n} <- [{"<p>One</p>", 0}, {"<p>Two</p>", 1}], do: block!(c.user, module, page, text, n)
+
+    Map.merge(c, %{module: module, page: page, target: {Page, page.id}, first: first, second: second})
+  end
+
+  defp block!(user, module, page, text, sequence) do
+    params = %{
+      "uid" => Brando.Utils.generate_uid(),
+      "type" => "module",
+      "module_id" => module.id,
+      "creator_id" => user.id,
+      "source" => to_string(Page.Blocks),
+      "refs" => [
+        %{
+          "uid" => Brando.Utils.generate_uid(),
+          "name" => "body",
+          "data" => %{"type" => "text", "data" => %{"text" => text}}
+        }
+      ],
+      "vars" => [
+        %{
+          "key" => "heading",
+          "type" => "string",
+          "label" => %{"en" => "Heading", "no" => "Overskrift"},
+          "value" => "Harbour"
+        }
+      ]
+    }
+
+    block =
+      %Brando.Content.Block{} |> Brando.Content.Block.recursive_block_changeset(params, user) |> Repo.insert!()
+
+    Repo.insert!(struct!(Page.Blocks, entry_id: page.id, block_id: block.id, sequence: sequence))
+    block.uid
+  end
+
+  defp apply!(operations, user) do
+    assert {:ok, %{problems: []} = proposal} = Proposals.propose(operations, user)
+    assert {:ok, _} = Proposals.approve(proposal.id, proposal.version, user)
+    assert {:ok, _} = Proposals.apply(proposal.id, proposal.version, user)
+    proposal
+  end
+
+  # Fields, a reference, a variable, a new block and the order of the blocks
+  defp operations(c) do
+    [
+      %SetFields{target: c.target, fields: %{title: "Coast in May", meta_title: "May"}},
+      %SetBlockText{target: c.target, block_uid: c.first, ref: "body", text: "<p>Changed</p>"},
+      %SetBlockValues{target: c.target, block_uid: c.first, values: %{heading: "Lighthouse"}},
+      %MoveBlock{target: c.target, block_uid: c.second, placement: {:before, c.first}},
+      %InsertBlock{target: c.target, module: c.module.id, texts: %{body: "<p>Beach</p>"}}
+    ]
+  end
+
+  # What is stored, block by block, without the ids of the rows: a row put
+  # back can be a new one
+  defp stored(schema, id, user), do: schema |> Catalog.load!(id, user) |> Params.snapshot() |> without_ids()
+
+  @row_ids ~w(id block_id parent_id table_row_id gallery_id breadcrumbs)
+  defp without_ids(map) when is_map(map),
+    do: for({key, value} <- map, key not in @row_ids, into: %{}, do: {key, without_ids(value)})
+
+  defp without_ids(list) when is_list(list), do: Enum.map(list, &without_ids/1)
+  defp without_ids(value), do: value
+
+  defp revisions(id), do: from(r in Revision, where: r.entry_type == ^to_string(Page) and r.entry_id == ^id)
+
+  # An active revision, then a write past it, as an import or a script makes
+  defp stale_revision!(c) do
+    before = Repo.get!(Page, c.page.id).title
+    set!(c.page.id, title: "Earlier contents")
+    {:ok, revision} = Revisions.create_revision(Catalog.load!(Page, c.page.id, c.user), c.user)
+    set!(c.page.id, title: before)
+    revision
+  end
+
+  defp set!(id, values), do: Repo.update_all(from(p in Page, where: p.id == ^id), set: values)
+
+  # A receipt as it was stored before it kept anything for undo
+  defp legacy!(proposal), do: Repo.update_all(from(r in Receipt, where: r.id == ^proposal.id), set: [undo: nil])
+
+  defp status(proposal), do: Repo.get!(Record, proposal.id).status
+
+  # Refused, and nothing written
+  defp assert_refused(proposal, c) do
+    applied = stored(Page, c.page.id, c.user)
+    history = Repo.all(from(r in revisions(c.page.id), order_by: r.revision, select: {r.revision, r.active}))
+
+    assert {:error, message} = Proposals.undo(proposal.id, c.user)
+    assert stored(Page, c.page.id, c.user) == applied
+    assert Repo.all(from(r in revisions(c.page.id), order_by: r.revision, select: {r.revision, r.active})) == history
+    assert status(proposal) == "applied"
+    message
+  end
+
+  describe "undo puts back what the proposal replaced" do
+    test "with an active revision older than the entry", c do
+      stale_revision!(c)
+      before = stored(Page, c.page.id, c.user)
+
+      proposal = apply!(operations(c), c.user)
+      refute stored(Page, c.page.id, c.user) == before
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert Repo.get!(Page, c.page.id).title == "Coast"
+      assert stored(Page, c.page.id, c.user) == before
+      assert status(proposal) == "undone"
+      assert Repo.one!(from(r in Receipt, where: r.id == ^proposal.id, select: is_nil(r.undo)))
+
+      # The history says so too
+      assert {:ok, {_revision, {_number, active}}} = Revisions.get_active_revision(Page, c.page.id)
+      assert active.title == "Coast"
+    end
+
+    test "with the revisions from before it purged", c do
+      stale_revision!(c)
+      before = stored(Page, c.page.id, c.user)
+      proposal = apply!(operations(c), c.user)
+      Repo.delete_all(from(r in revisions(c.page.id), where: r.active == false))
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    test "with no revision at all", c do
+      before = stored(Page, c.page.id, c.user)
+      proposal = apply!(operations(c), c.user)
+      Repo.delete_all(revisions(c.page.id))
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    # As Utilities removes a block nothing links to
+    test "with removed blocks whose rows are gone since, the blocks under them too", c do
+      c = ProposalFixtures.multi_context(c)
+      before = stored(Page, c.work.id, c.user)
+      uids = Enum.map(before["entry_blocks"], & &1["block"]["uid"])
+      proposal = apply!(for(uid <- uids, do: %DeleteBlock{target: {Page, c.work.id}, block_uid: uid}), c.user)
+      assert {2, _} = Repo.delete_all(from(b in Brando.Content.Block, where: b.uid in ^uids))
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.work.id, c.user) == before
+    end
+
+    test "with a block that was behind its module: undo does not upgrade it", c do
+      {1, _} =
+        Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^c.first), set: [module_version: 7])
+
+      before = stored(Page, c.page.id, c.user)
+      assert [%{"block" => %{"module_version" => 7}}, _] = before["entry_blocks"]
+      proposal = apply!(operations(c), c.user)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    test "in a table, a selection, a gallery, a reference's settings and a block's details", c do
+      c = ProposalFixtures.multi_context(c)
+      target = {Page, c.work.id}
+      [table, selection, media] = for _ <- 1..3, do: Brando.Utils.generate_uid()
+
+      [identity, naming] =
+        for page <- [c.identity, c.naming], do: elem(Brando.Content.create_identifier(Page, page), 1).id
+
+      modules = kinds!(c.user)
+
+      apply!(
+        [
+          %InsertBlock{target: target, module: modules.table.id, uid: table},
+          %SetBlockTable{target: target, block_uid: table, rows: [%{day: "Monday", open: true}, %{day: "Sunday"}]},
+          %InsertBlock{target: target, module: modules.selection.id, uid: selection},
+          %SetBlockSelection{target: target, block_uid: selection, identifiers: [naming, identity]},
+          %InsertBlock{
+            target: target,
+            module: modules.media.id,
+            uid: media,
+            media: %{gallery: {:gallery, [{:image, c.image.id}, {:video, c.video.id}]}}
+          }
+        ],
+        c.user
+      )
+
+      # As a save in the editor leaves the rows
+      Repo.update_all(from(r in TableRow, update: [set: [sync_uid: fragment("'row-' || ?", r.id)]]), [])
+      Repo.update_all(from(v in Var, where: not is_nil(v.table_row_id)), set: [creator_id: c.user.id])
+
+      before = stored(Page, c.work.id, c.user)
+      [alpha, beta, gamma] = c.child_uids
+
+      proposal =
+        apply!(
+          [
+            %SetBlockTable{target: target, block_uid: table, rows: [%{day: "Sunday", open: true}]},
+            %SetBlockSelection{target: target, block_uid: selection, identifiers: [identity]},
+            %SetBlockMedia{target: target, block_uid: media, ref: "gallery", asset: {:gallery, [{:video, c.video.id}]}},
+            %SetRefConfig{target: target, block_uid: alpha, ref: "clip", config: %{autoplay: true}},
+            %SetBlockDetails{target: target, block_uid: alpha, anchor: "alpha-case", description: "The first"},
+            %SetBlockActive{target: target, block_uid: beta, active: false},
+            %DeleteBlock{target: target, block_uid: gamma}
+          ],
+          c.user
+        )
+
+      refute stored(Page, c.work.id, c.user) == before
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.work.id, c.user) == before
+    end
+
+    test "after an import, which adds no revision", c do
+      {:ok, _} = Revisions.create_revision(Catalog.load!(Page, c.page.id, c.user), c.user)
+      import!(c)
+      before = stored(Page, c.page.id, c.user)
+      assert before["title"] == "Identity"
+
+      [%{"block" => %{"uid" => uid}} | _] = before["entry_blocks"]
+      target = {Page, c.page.id}
+
+      proposal =
+        apply!(
+          [
+            %SetFields{target: target, fields: %{title: "Renamed"}},
+            %SetBlockText{target: target, block_uid: uid, ref: "body", text: "<p>Rewritten</p>"}
+          ],
+          c.user
+        )
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    test "every field the entry got since keeps its value", c do
+      proposal = apply!([%SetFields{target: c.target, fields: %{title: "Coast in May"}}], c.user)
+
+      # A receipt stored before the schema had `css_classes`: no key, not nil
+      %{"entry" => entry} = kept = Repo.get!(Receipt, proposal.id).before[key(c)]
+      entry = Map.delete(entry, "css_classes")
+
+      update_before!(proposal, c, %{kept | "entry" => entry, "fingerprint" => digest(entry), "revision" => nil})
+      set!(c.page.id, css_classes: "wide")
+      update_after!(proposal, c)
+      legacy!(proposal)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{title: "Coast", css_classes: "wide"} = Repo.get!(Page, c.page.id)
+    end
+  end
+
+  # A module with a table, one with a selection and one with a gallery
+  defp kinds!(user) do
+    template =
+      Repo.insert!(%Brando.Content.TableTemplate{
+        uid: Brando.Utils.generate_uid(),
+        name: "Opening hours",
+        vars: [
+          %Var{type: :string, key: "day", label: "Day", sequence: 0},
+          %Var{type: :boolean, key: "open", label: "Open", sequence: 1}
+        ]
+      })
+
+    %{
+      table: ProposalFixtures.module!(user, "Hours", "<table></table>", table_template_id: template.id),
+      selection:
+        ProposalFixtures.module!(user, "Featured", "<div></div>",
+          datasource: true,
+          datasource_type: :selection,
+          datasource_module: "Elixir.BrandoIntegration.ModuleWithDatasource",
+          datasource_query: "chosen_pages"
+        ),
+      media:
+        ProposalFixtures.module!(user, "Slides", "<div>{% ref refs.gallery %}</div>",
+          refs: [ProposalFixtures.ref("gallery", %{type: "gallery", data: %{}})]
+        )
+    }
+  end
+
+  # The content of `c.identity`, written over the page
+  defp import!(c) do
+    {:ok, exported} = Transfer.export([%{schema: Page, id: c.identity.id}], c.user, media: false)
+    {:ok, archive} = Transfer.read(exported.binary)
+    [%{"key" => key}] = archive.bundle["entries"]
+
+    target = %{
+      "mode" => "update",
+      "id" => c.page.id,
+      "publication" => "preserve",
+      "attributes" => %{"uri" => c.page.uri}
+    }
+
+    {:ok, %{problems: []} = plan} = Transfer.preview(archive, %{key => target}, c.user, dependencies: %{})
+    {:ok, _} = Transfer.apply(plan, c.user)
+  end
+
+  defp key(c), do: Proposal.key(c.target)
+  defp digest(entry), do: entry |> Map.delete("breadcrumbs") |> Brando.Content.Definition.Value.digest()
+
+  defp update_before!(proposal, c, before) do
+    receipt = Repo.get!(Receipt, proposal.id)
+    receipt |> Ecto.Changeset.change(before: Map.put(receipt.before, key(c), before)) |> Repo.update!()
+  end
+
+  defp update_after!(proposal, c) do
+    receipt = Repo.get!(Receipt, proposal.id)
+    fingerprint = Page |> Catalog.load!(c.page.id, c.user) |> Transfer.entry_fingerprint()
+    after_apply = put_in(receipt.after, [key(c), "fingerprint"], fingerprint)
+    receipt |> Ecto.Changeset.change(after: after_apply) |> Repo.update!()
+  end
+
+  describe "lists" do
+    setup c do
+      {:ok, article} =
+        SyncTest.create_article(
+          %{title: "Article", slug: "undo-#{System.unique_integer([:positive])}", language: "en", status: "published"},
+          c.user
+        )
+
+      for page <- [c.identity, c.naming, c.page], do: {:ok, _} = Brando.Content.create_identifier(Page, page)
+      relate!(article, [c.identity, c.naming], c.user)
+      %{article: article, article_target: {Article, article.id}}
+    end
+
+    test "are put back in their order", c do
+      proposal = apply!([related(c, [c.page, c.identity])], c.user)
+      assert related_titles(c.article) == ["Coast", "Identity"]
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert related_titles(c.article) == ["Identity", "Naming"]
+    end
+
+    test "changed after the apply are kept, and undo refused", c do
+      proposal = apply!([%SetFields{target: c.article_target, fields: %{title: "Renamed"}}], c.user)
+      relate!(c.article, [c.naming], c.user)
+
+      assert {:error, message} = Proposals.undo(proposal.id, c.user)
+      assert message =~ "Renamed"
+      assert related_titles(c.article) == ["Naming"]
+      assert Repo.get!(Article, c.article.id).title == "Renamed"
+    end
+
+    test "of a receipt that kept no more than its snapshot are not guessed at", c do
+      renamed = apply!([%SetFields{target: c.article_target, fields: %{title: "Renamed"}}], c.user)
+      legacy!(renamed)
+      assert {:ok, _} = Proposals.undo(renamed.id, c.user)
+      assert related_titles(c.article) == ["Identity", "Naming"]
+
+      proposal = apply!([related(c, [c.page])], c.user)
+      legacy!(proposal)
+      assert {:error, message} = Proposals.undo(proposal.id, c.user)
+      assert message =~ "not stored in full"
+      assert related_titles(c.article) == ["Coast"]
+      assert status(proposal) == "applied"
+    end
+  end
+
+  defp related(c, pages),
+    do: %SetFields{target: c.article_target, fields: %{related_entries: for(page <- pages, do: {:entry, Page, page.id})}}
+
+  defp relate!(article, pages, user) do
+    rows =
+      for {page, n} <- Enum.with_index(pages) do
+        {:ok, identifier} = Brando.Content.get_identifier(Page, page)
+        %{identifier_id: identifier.id, sequence: n}
+      end
+
+    article = Article |> Repo.get!(article.id) |> Repo.preload(related_entries: :identifier)
+    {:ok, _} = article |> Article.changeset(%{related_entries: rows}, user) |> SyncTest.update_article(user)
+  end
+
+  defp related_titles(article) do
+    article = Article |> Repo.get!(article.id) |> Repo.preload(related_entries: :identifier)
+    article.related_entries |> Enum.sort_by(& &1.sequence) |> Enum.map(& &1.identifier.title)
+  end
+
+  # A translation takes more than its texts from its source: blocks, rows and the
+  # values it controls
+  test "a translation is put back with what it took from its source", c do
+    {:ok, source} =
+      SyncTest.create_article(
+        %{
+          title: "Tittel",
+          slug: "undo-source-#{System.unique_integer([:positive])}",
+          language: "no",
+          status: "published",
+          year: 2000,
+          items: [%{label: "En"}, %{label: "To"}],
+          quotes: [%{text: "Sitat"}]
+        },
+        c.user
+      )
+
+    TranslationFixtures.add_block(source, c.text_module, c.user, "<p>Avsnitt</p>", 0)
+    {:ok, target} = Translations.create_target(Article, source.id, :en, c.user)
+
+    %{items: [first, _second]} = source = Article |> Repo.get!(source.id) |> Repo.preload(:items)
+    changes = %{year: 2001, title: "Ny tittel", items: [%{label: "Tre"}, %{id: first.id, label: "En"}]}
+    {:ok, _} = source |> Article.changeset(changes, c.user) |> SyncTest.update_article(c.user)
+    TranslationFixtures.add_block(source, c.text_module, c.user, "<p>Nytt avsnitt</p>", 1)
+    Translations.source_saved(Repo.get!(Article, source.id))
+
+    before = owned(target.id)
+    work = open_work(target.id)
+    proposal = apply!([%SyncTranslation{target: {Article, target.id}}], c.user)
+    applied = owned(target.id)
+    for key <- ~w(title year items entry_blocks), do: refute(applied[key] == before[key])
+    refute open_work(target.id) == work
+
+    assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+    assert owned(target.id) == before
+    assert open_work(target.id) == work
+  end
+
+  defp open_work(id) do
+    for %{resolved_at: nil} = item <- Translations.get_pending_version(Article, id).work_items, do: {item.kind, item.path}
+  end
+
+  # As `stored/3`, with everything the entry owns
+  defp owned(id), do: Article |> Repo.get!(id) |> EntryCodec.preload() |> EntryCodec.snapshot() |> without_ids()
+
+  describe "a receipt from before it kept the entries" do
+    test "is undone from the revision, when that is how the entry was", c do
+      {:ok, _} = Revisions.create_revision(Catalog.load!(Page, c.page.id, c.user), c.user)
+      before = stored(Page, c.page.id, c.user)
+      proposal = apply!(operations(c), c.user)
+      legacy!(proposal)
+      # Only the revision is left to go by
+      kept = Repo.get!(Receipt, proposal.id).before[key(c)]
+      update_before!(proposal, c, put_in(kept, ["entry", "title"], "Something else"))
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    test "is undone from its snapshot, when the revision is older than the entry", c do
+      stale_revision!(c)
+      before = stored(Page, c.page.id, c.user)
+      proposal = apply!(operations(c), c.user)
+      legacy!(proposal)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
+
+    test "is refused when neither is how the entry was", c do
+      revision = stale_revision!(c)
+      proposal = apply!(operations(c), c.user)
+      legacy!(proposal)
+
+      kept = Repo.get!(Receipt, proposal.id).before[key(c)]
+      update_before!(proposal, c, put_in(kept, ["entry", "title"], "Something else"))
+
+      message = assert_refused(proposal, c)
+      assert message =~ "Coast in May"
+      assert message =~ "restore an earlier revision"
+
+      Repo.delete_all(from(r in revisions(c.page.id), where: r.revision == ^revision.revision))
+      assert_refused(proposal, c)
+    end
+  end
+
+  test "what the receipt keeps is used only as it was stored", c do
+    stale_revision!(c)
+    proposal = apply!(operations(c), c.user)
+    kept = Repo.get!(Receipt, proposal.id).before[key(c)]
+    update_before!(proposal, c, put_in(kept, ["entry", "title"], "Something else"))
+
+    # Another entry's content under this key
+    other = apply!([%SetFields{target: {Page, c.identity.id}, fields: %{title: "Other"}}], c.user)
+    undo = Repo.one!(from(r in Receipt, where: r.id == ^other.id, select: r.undo))
+    renamed = undo |> :erlang.binary_to_term() |> rename_document(c)
+    Repo.update_all(from(r in Receipt, where: r.id == ^proposal.id), set: [undo: :erlang.term_to_binary(renamed)])
+
+    assert_refused(proposal, c)
+  end
+
+  defp rename_document(%{documents: documents}, c),
+    do: %{documents: Map.new(documents, fn {_key, document} -> {key(c), document} end), saved: %{}}
+
+  describe "several entries" do
+    # The entries are put back in the order of their keys, so the last one fails
+    # after the first is written
+    setup c do
+      [first, last] = Enum.sort_by([c.page, c.identity], &Proposal.key({Page, &1.id}))
+      [%{block: %{uid: uid, module_id: module_id}} | _] = Catalog.load!(Page, last.id, c.user).entry_blocks
+      module = Repo.get!(Brando.Content.Module, module_id)
+
+      operations = [
+        %SetFields{target: {Page, first.id}, fields: %{title: "First, renamed"}},
+        %DeleteBlock{target: {Page, last.id}, block_uid: uid},
+        %CreateEntry{
+          schema: Page,
+          ref: "news",
+          fields: %{title: "News", uri: "news-#{first.id}", language: "en", template: "default.html"}
+        }
+      ]
+
+      before = for page <- [first, last], do: stored(Page, page.id, c.user)
+      proposal = apply!(operations, c.user)
+      Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.scoped("brando:mutations:#{inspect(Page)}"))
+      %{first: first, last: last, last_module: module, before: before, proposal: proposal}
+    end
+
+    test "are all left as they are when one cannot be put back, and nobody hears of it", c do
+      # The block undo would bring back is of a module in the trash
+      {:ok, _} =
+        c.last_module |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second)) |> Repo.update()
+
+      applied = for page <- [c.first, c.last], do: stored(Page, page.id, c.user)
+      created = Repo.get!(Receipt, c.proposal.id).mappings["created"]["news"]
+
+      assert {:error, _} = Proposals.undo(c.proposal.id, c.user)
+
+      assert for(page <- [c.first, c.last], do: stored(Page, page.id, c.user)) == applied
+      assert is_nil(Repo.get!(Page, created).deleted_at)
+      assert status(c.proposal) == "applied"
+      refute_received {:mutation, _, _, _}
+
+      # And undone once the module is back
+      Repo.update_all(from(m in Brando.Content.Module, where: m.id == ^c.last_module.id), set: [deleted_at: nil])
+      assert {:ok, _} = Proposals.undo(c.proposal.id, c.user)
+      assert for(page <- [c.first, c.last], do: stored(Page, page.id, c.user)) == c.before
+    end
+
+    test "are announced once all are put back", c do
+      assert {:ok, _} = Proposals.undo(c.proposal.id, c.user)
+
+      for page <- [c.first, c.last] do
+        id = page.id
+        assert_received {:mutation, Page, %{id: ^id}, :updated}
+      end
+
+      assert_received {:mutation, Page, _, :deleted}
+    end
+  end
+
+  test "needs the permission to restore and change each entry, with groups", c do
+    alias Brando.Authorization.{Groups, Scope}
+
+    put_test_env(:authorization_mode, :groups)
+    superuser = Brando.Factory.insert(:random_user, role: :superuser)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    owner = Scope.standalone(superuser)
+    editor = Brando.Factory.insert(:random_user, role: :user)
+
+    [restores, changes] =
+      for {name, actions} <- [{"Restore", [:read, :update, :publish, :restore]}, {"Change", [:read, :update, :publish]}] do
+        keys = Enum.map(actions, &Brando.Authorization.Catalog.get(&1, Page).key)
+        {:ok, group} = Groups.create(owner, %{name: "#{name} pages"}, ["brando.admin.access" | keys])
+        group
+      end
+
+    {:ok, :ok} = Groups.add_member(owner, restores.id, editor.id)
+    before = stored(Page, c.page.id, c.user)
+    proposal = apply!([%SetFields{target: c.target, fields: %{title: "Coast in May"}}], editor)
+
+    {:ok, :ok} = Groups.remove_member(owner, restores.id, editor.id)
+    assert {:error, _} = Proposals.undo(proposal.id, editor)
+    {:ok, :ok} = Groups.add_member(owner, changes.id, editor.id)
+    assert {:error, _} = Proposals.undo(proposal.id, editor)
+    assert Repo.get!(Page, c.page.id).title == "Coast in May"
+
+    {:ok, :ok} = Groups.add_member(owner, restores.id, editor.id)
+    # Someone else's proposal is not theirs to undo
+    assert {:error, _} = Proposals.undo(proposal.id, c.user)
+    assert {:ok, _} = Proposals.undo(proposal.id, editor)
+    assert stored(Page, c.page.id, c.user) == before
+  end
+end

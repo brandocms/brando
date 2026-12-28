@@ -9,13 +9,42 @@ defmodule Brando.Content.Proposals.Baseline do
   applied to. Reviewed against the entry as it is now, each change would show
   again on top of its own result: a copied block twice, a setting's new value
   as its old one, a removed block as "a block".
+
+  ## For undo
+
+  That snapshot leaves out what a review does not read, such as the rows of a
+  list. For undo the receipt keeps more, in its `undo` (`encode/2`):
+
+    * for each entry the proposal changed, a document: the entry with
+      everything it owns, encoded as a revision stores it, but without fields
+      a Blueprint redacts, passwords, or the records it only refers to. A
+      digest of the document and a fingerprint of the entry it was taken from
+      tell whether it still is that entry.
+    * a fingerprint of every entry the proposal saved, as it saved it
+      (`unchanged?/4`), which also covers the lists.
+
+  `source/5` gives the entry to put back. A receipt from before `brando_260`
+  has the revision that was active and the snapshot. Each is used only if it
+  has the fingerprint of the entry the proposal was applied to: the active
+  revision can be older than the entry, after an import for one. Neither
+  fingerprint speaks for what the snapshot leaves out, so an undo that needs
+  it is refused.
   """
   import Ecto.Query, only: [from: 2]
 
   require Logger
 
+  alias Brando.Blueprint.Sensitive
   alias Brando.Content.Identifier
+  alias Brando.Content.Proposals.{Receipt, SetFields, SyncTranslation, Translate}
+  alias Brando.Content.Transfer
+  alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Galleries.Gallery
   alias Brando.Repo
+  alias Brando.Revisions
+  alias Brando.Utils
+
+  @typep undo :: %{documents: %{String.t() => map()}, saved: %{String.t() => String.t()}}
 
   @doc """
   The entry as `snapshot` holds it. Without a snapshot, or if it no longer
@@ -35,6 +64,222 @@ defmodule Brando.Content.Proposals.Baseline do
   end
 
   def load(entry, _snapshot), do: entry
+
+  @doc """
+  What undo needs of an entry a proposal changes. Take it from `entry` as it
+  is loaded under its lock, before the proposal is saved.
+  """
+  @spec document(struct()) :: map()
+  def document(entry) do
+    entry = complete(entry)
+    document = entry |> restorable() |> Revisions.encode_snapshot()
+    %{document: document, digest: digest(document), fingerprint: EntryCodec.fingerprint(entry)}
+  end
+
+  @doc """
+  A receipt's `undo`: the `documents` of the entries the proposal changed, and
+  the fingerprints of the entries it `saved`, both by key.
+  """
+  @spec encode(%{String.t() => map()}, %{String.t() => struct()}) :: binary()
+  def encode(documents, saved) do
+    fingerprints = Map.new(saved, fn {key, entry} -> {key, entry |> complete() |> EntryCodec.fingerprint()} end)
+    Utils.term_to_binary(%{documents: documents, saved: fingerprints})
+  end
+
+  @doc "What the receipt keeps for undo: nothing in one from before it kept any, or one already undone."
+  @spec undo(Receipt.t()) :: undo()
+  def undo(%Receipt{id: id}) do
+    case Repo.one(from(r in Receipt, where: r.id == ^id, select: r.undo)) do
+      nil -> %{documents: %{}, saved: %{}}
+      undo -> Utils.binary_to_term(undo)
+    end
+  end
+
+  @doc "Whether `entry`, saved under `key`, is as the proposal of `receipt` left it, lists included."
+  @spec unchanged?(undo(), Receipt.t(), String.t(), struct()) :: boolean()
+  def unchanged?(undo, %Receipt{} = receipt, key, entry) do
+    Transfer.entry_fingerprint?(entry, receipt.after[key]["fingerprint"]) and
+      case undo.saved[key] do
+        nil -> true
+        fingerprint -> entry |> complete() |> EntryCodec.fingerprint?(fingerprint)
+      end
+  end
+
+  @doc """
+  The entry as it was before the proposal of `receipt` changed it, for
+  `Brando.Revisions.set_entry_to_snapshot/4`, or `:error` when nothing stored
+  is certain to be that. `entry` is the entry as the proposal left it.
+  """
+  @spec source(undo(), Receipt.t(), String.t(), struct(), [struct()]) :: {:ok, struct()} | :error
+  def source(undo, %Receipt{} = receipt, key, %schema{id: id} = entry, operations) do
+    before = receipt.before[key] || %{}
+    fields = changed_fields(operations, {schema, id})
+    unverified = Enum.reject(fields, &is_map_key(before["entry"] || %{}, &1))
+
+    with false <- Enum.any?(fields, &sensitive?(schema, &1)),
+         :error <- from_document(undo.documents[key], entry),
+         :error <- from_revision(before, unverified, entry) do
+      from_snapshot(before, unverified, entry)
+    else
+      true -> :error
+      found -> found
+    end
+  end
+
+  defp from_document(nil, _entry), do: :error
+
+  defp from_document(%{document: encoded, digest: digest, fingerprint: fingerprint}, %schema{id: id} = entry) do
+    with true <- digest(encoded) == digest,
+         {:ok, document} <- Revisions.decode_snapshot(encoded, schema, id),
+         true <- EntryCodec.fingerprint?(document, fingerprint),
+         true <- MapSet.subset?(withheld_rows(document), withheld_rows(complete(entry))) do
+      {:ok, document}
+    else
+      _ -> :error
+    end
+  end
+
+  # The rows with a field the document leaves out. One the proposal removed
+  # would come back without it.
+  defp withheld_rows(entry) do
+    for %schema{} = row <- EntryCodec.records(entry),
+        Enum.any?(schema.__schema__(:fields), &Sensitive.field?(schema, &1)),
+        into: MapSet.new(),
+        do: {schema, Map.get(row, :id)}
+  end
+
+  # What the revision holds past what is fingerprinted, such as a list, may be
+  # older than the entry was. It is left out, and the entry keeps what it has:
+  # refused when the proposal may have changed that (`unverified`).
+  defp from_revision(%{"revision" => number, "fingerprint" => fingerprint}, unverified, %schema{id: id} = entry)
+       when is_integer(number) do
+    with {:ok, {_revision, {_number, revision}}} <- Revisions.get_revision(schema, id, number),
+         verified = Map.drop(revision, schema.__schema__(:associations) -- block_associations(schema)),
+         true <- Transfer.entry_fingerprint?(verified, fingerprint),
+         true <- same?(unverified, revision, complete(entry)) do
+      {:ok, restorable(verified)}
+    else
+      _ -> :error
+    end
+  end
+
+  defp from_revision(_before, _unverified, _entry), do: :error
+
+  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, [], %schema{}) do
+    entry = snapshot |> to_struct(schema) |> only(snapshot)
+    if Transfer.entry_fingerprint?(entry, fingerprint), do: {:ok, entry}, else: :error
+  rescue
+    error ->
+      Logger.warning(
+        "The snapshot of #{inspect(schema)} in a proposal receipt does not load: #{inspect(error.__struct__)}"
+      )
+
+      :error
+  end
+
+  defp from_snapshot(_before, _unverified, _entry), do: :error
+
+  # The fields and associations of `target` the operations may have changed. A
+  # translation is saved from its pending version, which can hold any.
+  defp changed_fields(operations, {schema, _id} = target) do
+    operations
+    |> Enum.flat_map(fn
+      %SetFields{target: ^target, fields: fields} -> Map.keys(fields)
+      %type{target: ^target} when type in [Translate, SyncTranslation] -> Enum.map(content(schema), &to_string/1)
+      _op -> []
+    end)
+    |> Enum.uniq()
+  end
+
+  # Changed fields are named by strings, and may name no field
+  defp sensitive?(schema, name),
+    do: Enum.any?(schema.__schema__(:fields), &(to_string(&1) == name and Sensitive.field?(schema, &1)))
+
+  defp same?(names, revision, entry) do
+    [revision, entry] = Enum.map([revision, entry], &(&1 |> EntryCodec.snapshot() |> Map.take(names)))
+    Enum.all?(names, &is_map_key(revision, &1)) and revision == entry
+  end
+
+  @doc """
+  `entry` with everything it owns loaded, in a stable order: rows without an
+  order of their own come back from the database in any.
+  """
+  @spec complete(struct()) :: struct()
+  def complete(entry), do: entry |> EntryCodec.preload() |> in_order()
+
+  defp in_order(%schema{} = record) do
+    Enum.reduce(content(schema), record, fn name, record ->
+      case Map.get(record, name) do
+        [_ | _] = rows -> Map.put(record, name, rows |> Enum.map(&in_order/1) |> sorted(schema, name))
+        %{__struct__: related} = row when related != Ecto.Association.NotLoaded -> Map.put(record, name, in_order(row))
+        _ -> record
+      end
+    end)
+  end
+
+  defp sorted(rows, schema, name) do
+    case schema.__schema__(:association, name) do
+      # Embedded rows are stored in their order
+      nil -> rows
+      %{preload_order: [_ | _] = order} when order != [asc: :sequence] -> rows
+      _ -> Enum.sort_by(rows, &{Map.get(&1, :sequence), Map.get(&1, :id)})
+    end
+  end
+
+  # What an entry holds beside its own fields and its blocks
+  defp content(schema) do
+    owned = for {name, _related, _key} <- EntryCodec.owned(schema), do: name
+    collections = for {name, _related, _key, :many} <- EntryCodec.references(schema), do: name
+    galleries = Enum.filter(schema.__schema__(:associations), &(related(schema, &1) == Gallery))
+    Enum.uniq(owned ++ collections ++ galleries)
+  end
+
+  defp related(schema, name), do: Map.get(schema.__schema__(:association, name), :related)
+
+  defp block_associations(schema), do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}")
+
+  # `record` as a restore reads it: without the fields a recovery copy leaves
+  # out too, what is not loaded, and the records it only refers to by id (a
+  # block's module, a picture's image).
+  defp restorable(%schema{} = record) do
+    if function_exported?(schema, :__schema__, 1) do
+      fields = Enum.filter(Map.keys(record), &Sensitive.field?(schema, &1))
+      left_out = Enum.reject(schema.__schema__(:associations), &restored?(schema, &1, Map.get(record, &1)))
+      :maps.map(fn _key, value -> restorable(value) end, Map.drop(record, fields ++ left_out))
+    else
+      record
+    end
+  end
+
+  defp restorable(list) when is_list(list), do: Enum.map(list, &restorable/1)
+  defp restorable(value), do: value
+
+  defp restored?(_schema, _name, %Ecto.Association.NotLoaded{}), do: false
+
+  defp restored?(schema, name, _value) do
+    case schema.__schema__(:association, name) do
+      %Ecto.Association.BelongsTo{related: related} ->
+        name == :block or related == Gallery or List.keymember?(EntryCodec.owned(schema), name, 0)
+
+      _ ->
+        true
+    end
+  end
+
+  defp digest(document), do: :sha256 |> :crypto.hash(document) |> Base.encode16(case: :lower)
+
+  # `loaded` with only what `params` name: a field its schema has got since is
+  # left out, so that restoring keeps it, not empty.
+  defp only(%schema{} = loaded, %{} = params) do
+    named = Map.filter(loaded, fn {key, _} -> key in [:__struct__, :__meta__] or is_map_key(params, to_string(key)) end)
+
+    Enum.reduce(schema.__schema__(:associations) ++ schema.__schema__(:embeds), named, fn name, named ->
+      if is_map_key(named, name), do: Map.update!(named, name, &only(&1, params[to_string(name)])), else: named
+    end)
+  end
+
+  defp only(rows, params) when is_list(rows) and is_list(params), do: Enum.zip_with(rows, params, &only/2)
+  defp only(value, _params), do: value
 
   # Fields and embeds load as from JSON; the associations the snapshot holds,
   # one level at a time.
