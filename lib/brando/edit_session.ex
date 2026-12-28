@@ -484,10 +484,7 @@ defmodule Brando.EditSession do
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
-    held = Map.filter(opts[:held] || %{}, fn {key, field} -> safe_replica?(session, key, field) end)
-    {changes, names, text} = Entry.restore(session.text, held)
-    session = replace_text(session, names, text)
-    if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
+    session = restore_entries(session, opts[:held] || %{}, pid)
     values = TextRows.values(session.clients[pid], Text.dirty(session.text))
     values = if opts[:projection], do: {values, Entry.replicas(session.text)}, else: values
     {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
@@ -992,7 +989,9 @@ defmodule Brando.EditSession do
     client = session.clients[pid]
     values = TextRows.values(client, Text.values(session.text))
     versions = TextRows.values(client, Text.versions(session.text))
-    {values, versions, session.text_save}
+    retired = (session.text && session.text.retired) || %{}
+    markers = Map.new(retired, fn {key, _} -> {key, :retired} end)
+    {Map.merge(values, retired), Map.merge(versions, markers), session.text_save}
   end
 
   defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
@@ -1006,22 +1005,17 @@ defmodule Brando.EditSession do
 
     ordinary =
       for key <- targets,
-          %{kind: :input} = previous <- [session.text && session.text.fields[{:entry, key}]],
+          previous = session.text && (session.text.retired[key] || session.text.fields[{:entry, key}]),
+          previous[:retired?] || previous[:kind] == :input,
           Entry.fresh?(previous, op),
           do: key
 
-    # Only a fresh input for this field can replace a private write.
-    # Retries and sibling validations can still carry its public predecessor.
-    retired =
-      for {key, marker} <- (session.text && session.text.retired) || %{},
-          key not in targets or not Entry.fresh?(marker, op),
-          into: %{},
-          do: {key, :retired}
-
-    values = Map.merge(Map.drop(values, ordinary), retired)
-    versions = Map.merge(Map.drop(versions, ordinary), retired)
-    {:reply, {values, versions, seen}, session}
+    {:reply, {Map.drop(values, ordinary), Map.drop(versions, ordinary), seen}, session}
   end
+
+  # A writer can verify the save after this replacement session has
+  # already started. Its original operation order still applies.
+  defp text_request(session, _pid, {:confirmed, fields}), do: {:reply, :ok, restore_entries(session, fields, nil)}
 
   defp text_request(session, _pid, :operations), do: {:reply, Entry.project(session.text), session}
 
@@ -1189,17 +1183,17 @@ defmodule Brando.EditSession do
   # action this form submitted, never a later edit to the same key.
   defp write_text(session, pid, {:collect_for_save, checked, allowed}) do
     client = session.clients[pid]
-    versions = TextRows.values(client, Text.versions(session.text))
+    {values, versions, seen} = text_snapshot(session, pid)
 
     if Enum.all?(versions, fn {key, version} -> checked[key] == version end) do
-      values = Map.take(TextRows.values(client, Text.values(session.text)), allowed)
+      values = Map.take(values, allowed)
       versions = Map.take(versions, allowed)
 
       # A normalization can replace the binding without changing the
       # field. Keep its session key and the exact version the form took.
       collected =
         for {key, version} <- versions,
-            version != :stored,
+            version not in [:stored, :retired],
             {{:entry, current}, _} <- [TextRows.resolve(client, {:entry, key}, nil)],
             into: %{},
             do: {current, {version, :pending}}
@@ -1212,7 +1206,7 @@ defmodule Brando.EditSession do
           put_in(session.clients[pid][:text_written][:operations], Entry.collect(session.text, versions))
         end
 
-      {:reply, {values, versions, session.text_save}, session}
+      {:reply, {values, versions, seen}, session}
     else
       {:reply, {:check, versions}, session}
     end
@@ -1298,6 +1292,14 @@ defmodule Brando.EditSession do
     else
       _ -> {:reply, :error, session}
     end
+  end
+
+  defp restore_entries(session, fields, origin) do
+    held = Map.filter(fields, fn {key, field} -> safe_replica?(session, key, field) end)
+    {changes, names, text} = Entry.restore(session.text, held)
+    session = replace_text(session, names, text)
+    if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, origin)
+    session
   end
 
   # A server caller can supply a field or rejoin with a replica without

@@ -1582,6 +1582,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       send_update(BrandoAdmin.Components.Form,
         id: "#{schema.__naming__().singular}_form",
         event: "take_saved_entry",
+        confirmed: saved[:confirmed],
         keys: saved[:keys],
         tab: from
       )

@@ -425,8 +425,10 @@ defmodule BrandoAdmin.Components.Form do
   # fields this editor has not edited take the saved values. `keys` is the
   # saver's map of the new embedded rows it wrote (`RelationRows.written/2`),
   # `nil` for a save no form made; `tab` is the saver's, `nil` likewise.
-  def update(%{event: "take_saved_entry"} = message, socket),
-    do: {:ok, take_saved_entry(socket, %{keys: message[:keys], tabs: List.wrap(message[:tab])})}
+  def update(%{event: "take_saved_entry"} = message, socket) do
+    notice = %{keys: message[:keys], tabs: List.wrap(message[:tab]), confirmed: message[:confirmed]}
+    {:ok, take_saved_entry(socket, notice)}
+  end
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
@@ -2755,7 +2757,7 @@ defmodule BrandoAdmin.Components.Form do
   # Whether the editor is a superuser as the form shows it (no read: the
   # view's authorization, which an `{:authorization_changed, _}` refreshes
   # before `"recheck_reads"` draws the fields again). A save decides on
-  # the fresh grants from `SharedText.save_access/1`.
+  # the fresh grants from `SharedText.save_access/2`.
   defp superuser?(socket), do: BrandoAdmin.Authorization.superuser?(socket.assigns[:current_user])
 
   # The values the server put in the form for its locked inputs where they
@@ -2842,7 +2844,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # A save decides on the editor's superuser standing as stored now
-  # (`SharedText.save_access/1`), for the entry's fields and its rows'. The rows'
+  # (`SharedText.save_access/2`), for the entry's fields and its rows'. The rows'
   # locked inputs are cast as the server gives them, so the rows' own
   # changesets see what is written (`LockedFields.lock_row_params/5`).
   defp cast_entry_params(socket, entry, params, stale, access) do
@@ -4996,21 +4998,15 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp announce_save(socket, %{id: id} = entry, %{written_rows: keys} = save) do
-    snapshot = save.text_snapshot
-    pid = snapshot[:pid] || EditSession.whereis(EditSession.ref_for(entry))
-
     mode =
       if socket.assigns[:blocks_detached?],
         do: {:working_copy, socket.assigns[:replaced_operations] || %{}},
         else: {:save, SharedText.written_versions(socket, save, entry), keys}
 
-    {result, stored} =
-      if pid || socket.assigns[:blocks_detached?] do
-        source = %{entry_source(socket) | entry_id: id}
-        announce_text_save(pid, entry, mode, SharedText.removals(socket), snapshot[:seen], source)
-      else
-        {{%{}, nil}, entry}
-      end
+    {result, stored} = verify_save(socket, entry, mode, save)
+
+    {result, confirmed} =
+      if result, do: {result, %{}}, else: SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
 
     if save.mutation_type == :update do
       Phoenix.PubSub.broadcast(
@@ -5020,7 +5016,8 @@ defmodule BrandoAdmin.Components.Form do
          %{
            tab: BrandoAdmin.Presence.tab(),
            user_id: socket.assigns.current_user.id,
-           keys: SharedText.saved_keys(socket, keys)
+           keys: SharedText.saved_keys(socket, keys),
+           confirmed: confirmed
          }}
       )
     end
@@ -5028,8 +5025,24 @@ defmodule BrandoAdmin.Components.Form do
     # The scoped read verifies the entry columns after callbacks. Keep
     # the save's loaded rows and blocks, which that read can omit.
     baseline = if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
-    result = result || SharedText.interrupted(socket, snapshot, mode, entry, stored)
     {SharedText.committed(socket, entry, result), baseline}
+  end
+
+  defp verify_save(socket, %{id: id} = entry, mode, save) do
+    snapshot = save.text_snapshot
+    pid = snapshot[:pid] || EditSession.whereis(EditSession.ref_for(entry))
+
+    # A form callback can move or delete the row even when the first
+    # change arrived on submit and no text version was collected.
+    callback = save.form_blueprint.after_save
+    seen = unless callback, do: snapshot[:seen]
+
+    if pid || socket.assigns[:blocks_detached?] || callback do
+      source = %{entry_source(socket) | entry_id: id}
+      announce_text_save(pid, entry, mode, SharedText.removals(socket), seen, source)
+    else
+      {{%{}, nil}, entry}
+    end
   end
 
   # The exact operations this save committed can include another editor's
@@ -5076,6 +5089,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_saved_entry(%{assigns: %{entry: %{id: id}}} = socket, notice) when not is_nil(id) do
     case fetch_entry(entry_source(socket), skip_blocks: true) do
       {:ok, entry} ->
+        SharedText.confirmed(socket, entry, notice[:confirmed])
         received = received_lists(socket)
         opts = [keep: &(&1 not in received), keys: SharedText.saved_keys(socket, notice.keys), tabs: notice.tabs]
 
@@ -5094,8 +5108,14 @@ defmodule BrandoAdmin.Components.Form do
   # that saved.
   defp merge_notices(nil, notice), do: notice
 
-  defp merge_notices(earlier, notice),
-    do: %{keys: merge_keys(earlier.keys, notice.keys), tabs: earlier.tabs ++ notice.tabs}
+  defp merge_notices(earlier, notice) do
+    confirmed =
+      Map.merge(earlier[:confirmed] || %{}, notice[:confirmed] || %{}, fn _, a, b ->
+        if(a.order >= b.order, do: a, else: b)
+      end)
+
+    %{keys: merge_keys(earlier.keys, notice.keys), tabs: earlier.tabs ++ notice.tabs, confirmed: confirmed}
+  end
 
   # Two saves' maps of the rows they wrote, one map. A save no form made has
   # none (`nil`).
@@ -7247,7 +7267,7 @@ defmodule BrandoAdmin.Components.Form do
       submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
-    access = SharedText.save_access(socket)
+    access = SharedText.save_access(socket, params)
     superuser? = access.superuser?
 
     {cast, snapshot} =
@@ -7341,7 +7361,7 @@ defmodule BrandoAdmin.Components.Form do
       submitted_rows(socket, Map.get(params, singular))
 
     entry_or_default = entry || struct(schema)
-    access = SharedText.save_access(socket)
+    access = SharedText.save_access(socket, params)
     superuser? = access.superuser?
 
     {cast, snapshot} =

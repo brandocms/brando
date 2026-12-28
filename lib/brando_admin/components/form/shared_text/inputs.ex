@@ -226,12 +226,15 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # A custom control may send the whole form without a target. It
   # can continue its previous edit while peer values stay protected.
   defp untargeted?(member, key, params, nil) do
-    with %{operation: %{author_id: author}, value: previous, pending?: pending?} <- member.operations[key],
-         true <- not pending? or author == member.user.id,
-         {:ok, current} <- fetch(params, key) do
-      current != previous
-    else
-      _ -> false
+    case {member.operations[key], fetch(params, key)} do
+      {%{retired?: true} = marker, {:ok, current}} ->
+        current != Text.stored(member.entry, key) and not Entry.echo?(marker, current)
+
+      {%{operation: %{author_id: author}, value: previous, pending?: pending?}, {:ok, current}} ->
+        (not pending? or author == member.user.id) and current != previous
+
+      _ ->
+        false
     end
   end
 

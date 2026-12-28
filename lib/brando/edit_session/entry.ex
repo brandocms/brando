@@ -174,7 +174,7 @@ defmodule Brando.EditSession.Entry do
 
   defp restore_field(text, {:entry, key} = id, %{retired?: true} = marker) do
     {names, text} = Text.drop(text || %Text{}, fn current, _ -> current == id end)
-    marker = Map.take(marker, [:retired?, :order, :sequences])
+    marker = Map.take(marker, [:retired?, :order, :sequences, :echo])
     {:ok, names, marker, put_in(text.retired[key], marker)}
   end
 
@@ -211,13 +211,22 @@ defmodule Brando.EditSession.Entry do
       end
 
     retired =
-      for {{:entry, key} = id, %{operation: _, sequences: sequences}} <- previous.fields,
+      for {{:entry, key} = id, %{operation: _} = field} <- previous.fields,
           is_atom(key) and not is_map_key(fields, id),
           into: text.retired,
-          do: {key, %{retired?: true, order: order(epoch), sequences: sequences}}
+          do: {key, retire(field, order(epoch))}
 
     %{text | fields: fields, retired: retired}
   end
+
+  # A submit has no target. Recognize the public value it may still
+  # echo without retaining either the input or its private replacement.
+  defp retire(field, order),
+    do: %{retired?: true, order: order, sequences: field.sequences, echo: Brando.Drafts.checksum(field.value)}
+
+  def echo?(%{value: value}, value), do: true
+  def echo?(%{echo: echo}, value), do: Brando.Drafts.checksum(value) == echo
+  def echo?(_, _), do: false
 
   defp settle_contributors(%{name: name, contributors: authors} = field, key, {:verified, versions, _}) do
     case versions[key] do
@@ -246,11 +255,11 @@ defmodule Brando.EditSession.Entry do
       for {key, %{operation: op, version: version} = field} <- held,
           versions[key] in [version, {:private, op}],
           value <- [Text.stored(entry, key)],
-          into: held do
+          into: %{} do
         if Text.safe?(key, value, rich) do
           {key, Map.delete(%{field | pending?: false, initial: value, value: value}, :contributors)}
         else
-          {key, %{retired?: true, order: field.order, sequences: field.sequences}}
+          {key, retire(field, field.order)}
         end
       end
 

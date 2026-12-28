@@ -69,6 +69,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
       member = Map.put(member, :superseded, superseded(member, old, socket.assigns.form.source))
+      member = Map.put(member, :local_sequences, if(old && old.ref == member.ref, do: old.local_sequences, else: %{}))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}
@@ -206,10 +207,41 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     written = Text.written(entry, versions, keys)
     confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
     held = Map.merge(member.operations, snapshot[:operations] || %{})
-    Entry.interrupted(held, stored, confirmed, member.fields.rich)
+    {receipts, verified} = Entry.interrupted(held, stored, confirmed, member.fields.rich)
+
+    # The writer can leave without joining the replacement. Notify both
+    # the running session and editors still waiting to handle its DOWN.
+    pid = EditSession.whereis(member.ref)
+    if pid && verified != %{}, do: EditSession.text(pid, {:confirmed, verified})
+
+    notice = Map.new(verified, fn {key, field} -> {key, Map.drop(field, [:initial, :value])} end)
+    {{receipts, Map.merge(held, verified)}, notice}
   end
 
-  def interrupted(_, _, _, _, _), do: {%{}, nil}
+  def interrupted(_, _, _, _, _), do: {{%{}, nil}, %{}}
+
+  # Save notices carry only identities. Read each value in the receiving
+  # form's scope and let the session compare it with newer operations.
+  def confirmed(socket, entry, confirmed) when map_size(confirmed) > 0 do
+    with %{} = member <- membership(socket),
+         {:ok, current} <- authorized(socket, member) do
+      fields = confirmed_fields(current, entry, confirmed)
+      receive_operations(current, fields)
+      EditSession.text(current.pid, {:confirmed, fields})
+    end
+  end
+
+  def confirmed(_, _, _), do: :ok
+
+  defp confirmed_fields(member, entry, confirmed) do
+    for {key, marker} <- confirmed,
+        value = Text.stored(entry, key),
+        marker[:retired?] || Text.safe?(key, value, member.fields.rich),
+        held = if(marker[:retired?], do: marker, else: Map.merge(marker, %{initial: value, value: value})),
+        Inputs.allowed?(member, key, held),
+        into: %{},
+        do: {key, held}
+  end
 
   # Refresh the replica before the draft is settled. The write can
   # have dropped a field or a later edit can already have replaced it.
@@ -241,7 +273,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
             not Inputs.matches?(saved, key, value),
             not accepted?(save, save.written, key) or Text.stored(save.written, key) != Text.stored(saved.data, key),
             reduce: %{} do
-          acc -> overlay_field({key, Brando.Drafts.Params.snapshot(value)}, acc, saved)
+          acc -> overlay_field({key, Brando.Drafts.Params.snapshot(value)}, acc, :partial)
         end
 
       if pending != %{}, do: {pending, []}
@@ -281,16 +313,25 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Record what this input displaced when it first went private. Later
   # operations can reach this replica while the literal is still on screen.
-  defp track_literals(member, changeset, fields) do
+  defp track_literals(member, changeset, fields, identity \\ nil) do
     superseded =
       for key <- member.fields.rich, key in fields, reduce: member.superseded do
         acc ->
           if local_literal?(member, changeset, key),
-            do: Map.put_new(acc, key, member.operations[key][:operation]),
+            do: Map.put_new(acc, key, member.operations[key]),
             else: Map.delete(acc, key)
       end
 
-    if superseded == member.superseded, do: member, else: remember(%{member | superseded: superseded})
+    # A private input has no public operation to advance its stream.
+    # Retain the counter across saves and rejoins on this form alone.
+    sequences =
+      for key <- Map.keys(superseded), key in fields, identity, reduce: member.local_sequences do
+        acc -> Map.update(acc, {key, identity.stream}, identity.sequence, &max(&1, identity.sequence))
+      end
+
+    if superseded == member.superseded and sequences == member.local_sequences,
+      do: member,
+      else: remember(%{member | superseded: superseded, local_sequences: sequences})
   end
 
   # A private write is never collected or receipted as a public edit.
@@ -298,8 +339,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def written_versions(socket, save, entry) do
     member = membership(socket)
 
-    for {key, op} <- member[:superseded] || %{},
-        not is_nil(op),
+    for {key, %{operation: op}} <- member[:superseded] || %{},
         Map.has_key?(member.visible, key),
         local_literal?(member, save.changeset, key),
         Map.fetch!(entry, key) == Changeset.get_change(save.changeset, key),
@@ -452,12 +492,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Row locks, input grants and collection all use one current reading of
   # the account. Never carry it over to another validation or submit.
-  def save_access(socket) do
+  def save_access(socket, params) do
     with %{} = member <- membership(socket),
          {:ok, fresh} <- authorized(socket, member),
          true <- can_edit?(fresh) do
       remember(fresh)
-      %{superuser?: fresh.access.superuser?, member: fresh}
+      %{superuser?: fresh.access.superuser?, member: Map.put(fresh, :submission, identity(params))}
     else
       nil -> %{superuser?: Boundary.superuser?(socket.assigns.current_user), member: nil}
       _ -> %{superuser?: false, member: :forbidden}
@@ -851,6 +891,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp leaves(_, _), do: []
 
+  # The copy of an interrupted working revision contains only the
+  # languages still pending. Other translations belong to the next read.
+  defp translations(:partial, _field), do: %{}
+
   defp translations(source, field) do
     case I18nString.cast(Changeset.get_field(source, field)) do
       {:ok, map} -> map
@@ -924,17 +968,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
 
-      params = Enum.reduce(edits, params, &overlay_input(&1, &2, source, versions))
+      collected = Map.reject(versions, fn {_, version} -> version in [:stored, :retired] end)
+      local = protected_literals(member, source, purpose, targets, params) -- Map.keys(collected)
+      params = Enum.reduce(edits, params, &overlay_input(&1, &2, source, purpose))
       params = Enum.reduce(stored, params, &drop_input/2)
+      params = Enum.reduce(local, params, &keep_change({&1, nil}, &2, source))
       stored = Map.new(stored)
-      snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored, pid: member.pid}
+      snapshot = %{versions: collected, seen: seen, stored: stored, pid: member.pid}
 
       snapshot =
         if purpose == :collect_for_save,
           do: Map.merge(snapshot, %{omitted: Map.keys(omitted), operations: observations}),
-          else: Map.merge(snapshot, %{member: member, targets: targets, overlaid: Map.keys(versions)})
+          else: Map.merge(snapshot, %{member: member, targets: targets, overlaid: local ++ Map.keys(versions)})
 
-      {params, Enum.map(Map.keys(versions), &parent/1), snapshot}
+      {params, local ++ Enum.map(Map.keys(versions), &parent/1), snapshot}
     else
       :unavailable -> {params, [], %{unavailable?: true}}
       _ -> {params, [], %{}}
@@ -964,7 +1011,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       edits = Inputs.edits(member, edit.previous, changeset, Map.merge(edit, snapshot))
 
       member
-      |> track_literals(changeset, Map.keys(snapshot.targets))
+      |> track_literals(changeset, Map.keys(snapshot.targets) -- snapshot.overlaid, edit.identity)
       |> submit(edits)
       |> reveal(changeset)
     else
@@ -1073,9 +1120,32 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp unchanged?(source, %{field: field, value: value}), do: Changeset.get_field(source, field) == value
 
-  defp overlay_input({key, _} = edit, params, source, versions) do
-    if versions[key] == :retired, do: keep_change(edit, params, source), else: overlay_field(edit, params, source)
+  defp protected_literals(member, source, purpose, targets, params) do
+    identity =
+      case purpose do
+        {:validate, _, _, identity} -> identity
+        _ -> member[:submission]
+      end
+
+    for key <- member.fields.rich,
+        Map.has_key?(member.visible, key),
+        (identity && identity.sequence <= Map.get(member.local_sequences, {key, identity.stream}, 0)) ||
+          (local_literal?(member, source, key) and literal_echo?(member, key, targets, params)),
+        do: key
   end
+
+  defp literal_echo?(_, key, targets, _) when is_map(targets), do: not Map.has_key?(targets, key)
+  defp literal_echo?(member, key, _, params), do: Entry.echo?(member.superseded[key], params[to_string(key)])
+
+  defp overlay_input({key, %{retired?: true} = marker} = edit, params, source, purpose) do
+    cond do
+      match?({:validate, _, _, _}, purpose) -> keep_change(edit, params, source)
+      Entry.echo?(marker, params[to_string(key)]) -> drop_input(edit, params)
+      true -> params
+    end
+  end
+
+  defp overlay_input(edit, params, source, _), do: overlay_field(edit, params, source)
 
   defp overlay_field({{_, _, _}, _} = row, params, _), do: Rows.overlay(row, params)
 

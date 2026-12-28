@@ -34,7 +34,7 @@ defmodule Brando.Drafts.Restore do
 
         true ->
           params = Map.merge(draft.payload["main"], draft.payload["transformers"] || %{})
-          {params, blocks, unavailable} = check_media(source, entry, params, blocks, draft)
+          {params, blocks, unavailable} = prepare_fields(source, entry, params, blocks, draft)
           {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues, unavailable}
       end
     end
@@ -42,9 +42,10 @@ defmodule Brando.Drafts.Restore do
     _ -> {:error, "This recovery copy could not be applied. Its contents are still available below."}
   end
 
-  defp check_media(:version, _entry, params, blocks, _draft), do: {params, blocks, []}
+  defp prepare_fields(:version, _entry, params, blocks, _draft), do: {params, blocks, []}
 
-  defp check_media(:recovery_copy, %schema{} = entry, params, blocks, draft) do
+  defp prepare_fields(:recovery_copy, %schema{} = entry, params, blocks, draft) do
+    params = if draft.payload["working_copy"], do: restore_translations(params, entry), else: params
     name = Map.get(draft, :form_name, "default")
     form = Enum.find(schema.__forms__(), &(to_string(&1.name) == name))
     transformers = if form, do: form.transformers, else: []
@@ -52,6 +53,18 @@ defmodule Brando.Drafts.Restore do
     {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields), transformers)
     blocks = Map.new(blocks, fn {field, _rows} -> {field, filtered["entry_#{field}"]} end)
     {Map.drop(filtered, Map.keys(fields)), blocks, unavailable}
+  end
+
+  # A partially saved working copy holds only the translations its
+  # author still needs. Casting the sparse map alone clears the others.
+  defp restore_translations(params, %schema{} = entry) do
+    for key <- schema.__schema__(:fields),
+        schema.__schema__(:type, key) == Brando.Type.I18nString,
+        %{} = stored <- [Map.get(entry, key)],
+        %{} = pending <- [params[to_string(key)]],
+        reduce: params do
+      acc -> Map.put(acc, to_string(key), Map.merge(stored, pending))
+    end
   end
 
   defp build_changeset(params, entry, schema, user, blocks, opts) do

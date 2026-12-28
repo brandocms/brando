@@ -243,6 +243,18 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert_push_event(e.view, "b:draft-saved", %{}, 5_000)
   end
 
+  defp after_save(e, callback) do
+    cid = cid_of(e.view, "##{e.root}_form-el")
+
+    :sys.replace_state(e.view.pid, fn state ->
+      update_in(state.components, fn {components, ids, next} ->
+        {module, id, assigns, private, fingerprints} = components[cid]
+        assigns = put_in(assigns.form_blueprint.after_save, callback)
+        {Map.put(components, cid, {module, id, assigns, private, fingerprints}), ids, next}
+      end)
+    end)
+  end
+
   defp drop_subtitle(e, operation) do
     :sys.replace_state(e.view.pid, fn state ->
       Process.put({SyncTest, operation}, fn changeset ->
@@ -361,6 +373,56 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert %{title: "Published separately", subtitle: "My pending note"} = Repo.reload!(entry)
   end
 
+  for shared <- [false, true], observer <- [:first, :late, :editing] do
+    @tag shared: shared, observer: observer
+    test "a save to listing confirms only the collected edit when the observer is #{observer}, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "elsewhere")
+      b = open(editor(), entry, "no-blocks")
+      replace(a, "subtitle", "My pending note", c.shared)
+      replace(a, "title", "Written after save", c.shared)
+      shows(b, "subtitle", "My pending note")
+      shows(b, "title", "Written after save")
+      form = params(a)
+      token = collect(a, form, false)
+      if c.observer == :late, do: hold(b.view)
+
+      try do
+        :sys.replace_state(a.view.pid, fn state ->
+          Process.put({SyncTest, :after_save}, fn ->
+            kill_session(entry)
+            if c.observer != :late, do: await_joined(b.view, entry)
+            if c.observer == :editing, do: type(b, "title", "Newer")
+          end)
+
+          state
+        end)
+
+        render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+        assert_redirect(a.view)
+      after
+        if c.observer == :late, do: release(b.view)
+      end
+
+      await_joined(b.view, entry)
+      settle(b.view)
+      assert operations(entry).subtitle.pending?
+      assert operations(entry).title.pending? == (c.observer == :editing)
+
+      entry
+      |> Repo.reload!()
+      |> Changeset.change(title: "Published separately")
+      |> Repo.update!()
+      |> EditSession.sync_saved()
+
+      expected = if c.observer == :editing, do: "Newer", else: "Published separately"
+      await(fn -> assigns(b).entry.title == "Published separately" end)
+      shows(b, "title", expected)
+      save(b)
+      assert %{title: ^expected, subtitle: "My pending note"} = Repo.reload!(entry)
+    end
+  end
+
   for stay <- [false, true] do
     @tag stay: stay
     test "an unavailable read after a callback leaves the recovery copy open, stay #{stay}", c do
@@ -387,6 +449,22 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert [copy] = Brando.Drafts.list(identity)
       assert copy.payload["main"]["subtitle"] == "My pending note"
     end
+  end
+
+  test "a callback can remove the entry even when the first edit arrives on submit", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "elsewhere")
+    form = put_in(params(a), ~w(article title), "Written after save")
+    token = collect(a, form)
+    assert operations(entry) == %{}
+
+    :sys.replace_state(a.view.pid, fn state ->
+      Process.put({SyncTest, :after_save}, fn -> Repo.delete!(entry) end)
+      state
+    end)
+
+    render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+    assert_redirect(a.view)
   end
 
   for stay <- [false, true], peer <- [false, true] do
@@ -435,6 +513,46 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert shown(again, "title") == "Written after save"
       assert shown(again, "subtitle") == "My pending note"
     end
+  end
+
+  test "recovering a partial working copy leaves other languages as they are now", c do
+    note =
+      Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "A note", quotes: %{"en" => "First", "no" => "Først"}})
+
+    path = "/admin/rich-notes/update/#{note.id}/plain"
+    a = open_form(c.current_user, path, "note")
+    render_hook(a.target, "store_revision", %{})
+
+    await(fn ->
+      Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
+    end)
+
+    drawer = cid_of(a.view, "#note_form-revisions-drawer-tab-activity")
+    a.view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    await(fn -> assigns(a).working_copy == 0 end)
+    type(a, ["quotes", "no"], "Min tekst")
+    identity = assigns(a).draft.identity
+
+    callback = fn written, _ ->
+      written |> Changeset.change(quotes: Map.put(written.quotes, "no", "Adjusted")) |> Repo.update!()
+    end
+
+    after_save(a, callback)
+
+    render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(a)), "stay" => true})
+    settle(a.view)
+    assert Repo.reload!(note).quotes == %{"en" => "First", "no" => "Adjusted"}
+    assert [copy] = Brando.Drafts.list(identity)
+    kill_live(a.view)
+
+    note |> Repo.reload!() |> Changeset.change(quotes: %{"en" => "Later", "no" => "Adjusted"}) |> Repo.update!()
+    b = open_form(c.current_user, path, "note")
+    render_click(b.target, "draft_restore_compatible", %{"id" => copy.id})
+    assert shown(b, "quotes")["no"] == "Min tekst"
+    render_hook(b.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(b)), "stay" => true})
+    settle(b.view)
+    assert Repo.reload!(note).quotes == %{"en" => "Later", "no" => "Min tekst"}
+    assert copy.payload["main"]["quotes"] == %{"no" => "Min tekst"}
   end
 
   test "a partial insert moves the pending operation and recovery copy to the new entry", c do
@@ -645,6 +763,161 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(a, put_in(params(a), ~w(article subtitle), value))
       assert Repo.reload!(entry).subtitle == expected
       if c.event == :sibling, do: assert(Repo.reload!(entry).title == "Edited")
+    end
+  end
+
+  for timing <- [:collecting, :validated, :edited] do
+    @tag timing: timing
+    test "a retired field on an old submit leaves the private write intact, #{timing}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      type(a, "subtitle", "Public")
+      shows(b, "subtitle", "Public")
+      type(b, "title", "Another title")
+      posted = params(b)
+      token = if c.timing != :validated, do: collect(b, posted)
+      type(a, "subtitle", literal)
+      save(a, put_in(params(a), ~w(article subtitle), literal))
+      assert Repo.reload!(entry).subtitle == literal
+
+      case c.timing do
+        :collecting ->
+          commit(b, posted, token)
+
+        :validated ->
+          await(fn -> assigns(b).entry.subtitle == literal end)
+          type(b, "title", "Changed", posted)
+          save(b, put_in(posted, ~w(article title), "Changed"))
+          assert Repo.reload!(entry).title == "Changed"
+
+        :edited ->
+          commit(b, put_in(posted, ~w(article subtitle), "Last keystroke"), token)
+      end
+
+      expected = if c.timing == :edited, do: "Last keystroke", else: literal
+      assert Repo.reload!(entry).subtitle == expected
+    end
+  end
+
+  for saved <- [false, true] do
+    @tag saved: saved
+    test "delayed inputs cannot roll back a private correction across a restart, saved #{saved}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      corrected = ~s(<p onclick="example">Correction</p>)
+      stream = Ecto.UUID.generate()
+      type(a, "subtitle", "Public", Map.put(params(a), "__entry_operation", stream <> ":1"))
+      shows(b, "subtitle", "Public")
+      old = Map.put(params(a), "__entry_operation", stream <> ":2")
+      type(a, "subtitle", literal, old)
+      if c.saved, do: save(a, put_in(params(a), ~w(article subtitle), literal))
+      type(a, "subtitle", corrected, Map.put(params(a), "__entry_operation", stream <> ":4"))
+      kill_session(entry)
+      assert await_joined(b.view, entry) == await_joined(a.view, entry)
+      type(a, "subtitle", literal, old)
+      assert Changeset.get_field(assigns(a).form.source, :subtitle) == corrected
+      type(a, "subtitle", "Late ordinary input", Map.put(old, "__entry_operation", stream <> ":3"))
+      assert Changeset.get_field(assigns(a).form.source, :subtitle) == corrected
+      refute inspect(:sys.get_state(session(entry)).text) =~ "Correction"
+      save(a, put_in(params(a), ~w(article subtitle), corrected))
+      assert Repo.reload!(entry).subtitle == corrected
+    end
+  end
+
+  for saved <- [false, true] do
+    @tag saved: saved
+    test "a final echo of a public input cannot roll back a private correction, saved #{saved}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      corrected = ~s(<p onclick="example">Correction</p>)
+      type(a, "subtitle", "Public")
+      stale = params(a)
+      type(a, "subtitle", literal)
+      if c.saved, do: save(a, put_in(params(a), ~w(article subtitle), literal))
+      type(a, "subtitle", corrected)
+      type(a, "title", "Editing", stale)
+      assert Changeset.get_field(assigns(a).form.source, :subtitle) == corrected
+      save(a, put_in(stale, ~w(article title), "Editing"))
+      assert Repo.reload!(entry).subtitle == corrected
+    end
+  end
+
+  test "the last submit cannot replay an older private input over the correction", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    corrected = ~s(<p onclick="example">Correction</p>)
+    stream = Ecto.UUID.generate()
+    type(a, "subtitle", "Public", Map.put(params(a), "__entry_operation", stream <> ":1"))
+    old = Map.put(params(a), "__entry_operation", stream <> ":2")
+    type(a, "subtitle", literal, old)
+    posted = put_in(old, ~w(article subtitle), literal)
+    token = collect(a, posted)
+    type(a, "subtitle", corrected, Map.put(params(a), "__entry_operation", stream <> ":3"))
+    commit(a, posted, token)
+    assert Repo.reload!(entry).subtitle == corrected
+  end
+
+  test "a fresh custom control change without a target can replace a retired field", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    stream = Ecto.UUID.generate()
+    first = Map.put(params(a), "__entry_operation", stream <> ":1")
+    type(a, "subtitle", "Public", first)
+    shows(b, "subtitle", "Public")
+    type(a, "subtitle", literal, Map.put(params(a), "__entry_operation", stream <> ":2"))
+    save(a, put_in(params(a), ~w(article subtitle), literal))
+    a.view |> element(a.selector) |> render_change(put_in(first, ~w(article subtitle), "Public"))
+    refute Map.has_key?(operations(entry), :subtitle)
+    next = params(a) |> put_in(~w(article subtitle), "Custom edit") |> Map.put("__entry_operation", stream <> ":3")
+    a.view |> element(a.selector) |> render_change(next)
+    assert %{subtitle: %{value: "Custom edit", pending?: true}} = operations(entry)
+    shows(b, "subtitle", "Custom edit")
+    save(b)
+    assert Repo.reload!(entry).subtitle == "Custom edit"
+  end
+
+  for observer <- [:first, :late] do
+    @tag observer: observer
+    test "a private save to listing retires the old edit when the observer rejoins #{observer}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      type(a, "subtitle", "Public")
+      shows(b, "subtitle", "Public")
+      stale = params(b)
+      type(a, "subtitle", literal)
+
+      after_save(a, fn _, _ ->
+        kill_session(entry)
+        if c.observer == :first, do: await_joined(b.view, entry)
+      end)
+
+      form = put_in(params(a), ~w(article subtitle), literal)
+      token = collect(a, form, false)
+      if c.observer == :late, do: hold(b.view)
+
+      try do
+        render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+        assert_redirect(a.view)
+      after
+        if c.observer == :late, do: release(b.view)
+      end
+
+      await_joined(b.view, entry)
+      await(fn -> assigns(b).entry.subtitle == literal end)
+      refute Map.has_key?(operations(entry), :subtitle)
+      refute inspect(:sys.get_state(session(entry)).text) =~ "Sample markup"
+      save(b, stale)
+      assert Repo.reload!(entry).subtitle == literal
     end
   end
 
