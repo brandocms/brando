@@ -177,8 +177,12 @@ test('a preview opened between the two save requests sees later edits without ch
   await openPreview(page)
   await opening
   const first = waitForPreviewDocument(page)
+  const saved = socket.received(frame => frame.includes('b:draft-reset'))
   socket.release()
   expect(await first).toContain('<h2 class="heex-headline">Changed for preview</h2>')
+  // The preview can load before the write. Read the cached public page only
+  // once the save has finished.
+  await saved
   await expect.poll(async () => (await page.request.get('/coastal-gardens')).text())
     .toContain('<h2 class="heex-headline">Collected for save</h2>')
   await expect(input).toHaveValue('Changed for preview')
