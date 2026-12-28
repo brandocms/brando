@@ -869,8 +869,10 @@ input :introduction, :rich_text,
 `:rich_text` stores HTML. Configure its tools and named styles on the input.
 Existing markup stays readable when a tool is turned off. If another form
 stores plain text or markup the rich editor cannot display, saving without
-editing the field keeps the original source. Once you type, the form
-keeps your edited HTML even if an incoming update shows the same text.
+editing the field keeps the original source. While your edit is on its
+way to the server, the form keeps your HTML even if an incoming update
+shows the same text. If a colleague saves your edit and someone then
+restores earlier text, you see it even with the cursor still in the field.
 
 The HTML is sanitized when it is saved, and unsafe markup (scripts, event
 handlers, script addresses) is a validation error on the field: see the

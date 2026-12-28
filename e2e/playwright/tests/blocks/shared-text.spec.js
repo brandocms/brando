@@ -183,6 +183,34 @@ test.describe('Ordered entry fields', () => {
     expect((await storedProject(peer, url)).introduction).toBe(literal)
   })
 
+  test('a focused rich editor takes an immediate restore after a peer saves its typing', async ({ page, secondUserPage: peer }) => {
+    await flag(page, 'off')
+    const url = await project(page, '<p>First</p>')
+    // Stay inside the pending input window while the real debounce and save run.
+    await page.clock.setFixedTime(new Date())
+    await openProject(page, url)
+    const savePeer = await openProject(peer, url)
+    const rich = editor(page)
+    const submitted = () => intro(page).locator('.tiptap-text').evaluate(el => new FormData(el.form).get(el.name))
+    const end = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End'
+    await rich.focus()
+    await rich.press(end)
+    await page.keyboard.insertText(' edit')
+    await expect(intro(peer).locator('.tiptap-text')).toHaveValue('<p>First edit</p>')
+    await savePeer()
+    expect((await storedProject(peer, url)).introduction).toBe('<p>First edit</p>')
+    await expect(rich).toBeFocused()
+
+    await restore(peer, url, '<p>Restored</p>')
+    await expect(rich).toHaveText('Restored')
+    await expect(rich).toBeFocused()
+    expect(await submitted()).toBe('<p>Restored</p>')
+    await rich.press(end)
+    await page.keyboard.insertText('!')
+    await save(page)
+    expect((await storedProject(page, url)).introduction).toBe('<p>Restored!</p>')
+  })
+
   for (const edited of [false, true]) {
     test(`an equivalent rich text replacement keeps the ${edited ? 'typed HTML' : 'incoming source'} through blur`, async ({ page }) => {
       await flag(page, 'off')

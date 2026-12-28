@@ -134,6 +134,8 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     // values are the server's (a handed-over edit), and are taken.
     if (entryRichText(from)) {
       if (from.value === to.value) {
+        // The server has this exact HTML. A restore can arrive before the typing window ends.
+        lastInput.delete(from)
         typedValues.delete(from)
         return
       }

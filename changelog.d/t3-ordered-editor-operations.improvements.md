@@ -6,4 +6,6 @@
 
 - Late save notices leave a restored title in place even after the editing session restarts.
 
-- Saving a rich text field keeps the stored source until you edit it, then keeps your HTML even if an incoming update displays the same text.
+- A rich text field preserves the stored source until you edit it and keeps your pending HTML even if an incoming update displays the same text.
+
+- After a colleague saves your edit, a rich text field shows restored text even while it has focus.

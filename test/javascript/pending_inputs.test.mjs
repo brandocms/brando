@@ -228,6 +228,10 @@ test("an entry's rich text takes a value the server has from elsewhere", () => {
   clock.now = 1100
   patch(inputs, el, '<p>Typed</p>')
 
+  // The server agreed, so even a restore within the typing window wins.
+  clock.now = 1150
+  assert.equal(patch(inputs, el, '<p>Restored</p>').value, '<p>Restored</p>')
+
   // An edit handed over from another tab, with the editor still focused
   clock.now = 60000
   assert.equal(patch(inputs, el, '').value, '')
