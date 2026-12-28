@@ -5005,8 +5005,8 @@ defmodule BrandoAdmin.Components.Form do
 
     {result, stored} = verify_save(socket, entry, mode, save)
 
-    {result, confirmed} =
-      if result, do: {result, %{}}, else: SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
+    {receipts, operations, confirmed} =
+      result || SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
 
     if save.mutation_type == :update do
       Phoenix.PubSub.broadcast(
@@ -5025,7 +5025,7 @@ defmodule BrandoAdmin.Components.Form do
     # The scoped read verifies the entry columns after callbacks. Keep
     # the save's loaded rows and blocks, which that read can omit.
     baseline = if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
-    {SharedText.committed(socket, entry, result), baseline}
+    {SharedText.committed(socket, entry, {receipts, operations}), baseline}
   end
 
   defp verify_save(socket, %{id: id} = entry, mode, save) do
@@ -5039,25 +5039,25 @@ defmodule BrandoAdmin.Components.Form do
 
     if pid || socket.assigns[:blocks_detached?] || callback do
       source = %{entry_source(socket) | entry_id: id}
-      announce_text_save(pid, entry, mode, SharedText.removals(socket), seen, source)
+      announce_text_save(pid, entry, mode, SharedText.removals(socket), seen, source, SharedText.displaced(socket))
     else
-      {{%{}, nil}, entry}
+      {{%{}, nil, %{}}, entry}
     end
   end
 
   # The exact operations this save committed can include another editor's
   # work. A later edit of the same field or an intervening write cannot be
   # inferred from the returned struct. Verify against one scoped read.
-  defp announce_text_save(pid, entry, mode, removed, seen, source) do
-    case pid && EditSession.text(pid, {:saved, entry, mode, removed, seen, :receipts}) do
+  defp announce_text_save(pid, entry, mode, removed, seen, source, held) do
+    case pid && EditSession.text(pid, {:saved, entry, mode, removed, seen, {:receipts, held}}) do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
-          {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source)
-          :not_found -> {{%{}, nil}, nil}
+          {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source, held)
+          :not_found -> {{%{}, nil, %{}}, nil}
         end
 
-      {:ok, receipts, operations} ->
-        {{receipts, operations}, entry}
+      {:ok, receipts, operations, confirmed} ->
+        {{receipts, operations, confirmed}, entry}
 
       _ ->
         # The session can exit during a callback. The context's return
@@ -5079,17 +5079,22 @@ defmodule BrandoAdmin.Components.Form do
   # save (deleted, or out of what this editor may read) is left as the form
   # has it.
   defp take_saved_entry(%{assigns: %{processing: true}} = socket, notice) do
+    # The other editor's proof belongs to the replica now. Only the
+    # refresh of the form and rows waits for this submit to finish.
+    if is_map(notice[:confirmed]) and map_size(notice.confirmed) > 0, do: read_saved_entry(socket, notice)
     earlier = if socket.assigns[:take_after_save?], do: socket.assigns[:after_save_notice]
-    socket |> assign(:take_after_save?, true) |> assign(:after_save_notice, merge_notices(earlier, notice))
+
+    socket
+    |> assign(:take_after_save?, true)
+    |> assign(:after_save_notice, merge_notices(earlier, Map.delete(notice, :confirmed)))
   end
 
   defp take_saved_entry(%{assigns: %{entry_loading?: true}} = socket, _notice), do: socket
   defp take_saved_entry(%{assigns: %{working_copy: revision}} = socket, _notice) when not is_nil(revision), do: socket
 
   defp take_saved_entry(%{assigns: %{entry: %{id: id}}} = socket, notice) when not is_nil(id) do
-    case fetch_entry(entry_source(socket), skip_blocks: true) do
+    case read_saved_entry(socket, notice) do
       {:ok, entry} ->
-        SharedText.confirmed(socket, entry, notice[:confirmed])
         received = received_lists(socket)
         opts = [keep: &(&1 not in received), keys: SharedText.saved_keys(socket, notice.keys), tabs: notice.tabs]
 
@@ -5104,17 +5109,19 @@ defmodule BrandoAdmin.Components.Form do
 
   defp take_saved_entry(socket, _notice), do: socket
 
+  defp read_saved_entry(socket, notice) do
+    with {:ok, entry} <- fetch_entry(entry_source(socket), skip_blocks: true) do
+      SharedText.confirmed(socket, entry, notice[:confirmed])
+      {:ok, entry}
+    end
+  end
+
   # Two saves' notices, one: the maps of the rows they wrote, and the tabs
   # that saved.
   defp merge_notices(nil, notice), do: notice
 
   defp merge_notices(earlier, notice) do
-    confirmed =
-      Map.merge(earlier[:confirmed] || %{}, notice[:confirmed] || %{}, fn _, a, b ->
-        if(a.order >= b.order, do: a, else: b)
-      end)
-
-    %{keys: merge_keys(earlier.keys, notice.keys), tabs: earlier.tabs ++ notice.tabs, confirmed: confirmed}
+    %{keys: merge_keys(earlier.keys, notice.keys), tabs: earlier.tabs ++ notice.tabs}
   end
 
   # Two saves' maps of the rows they wrote, one map. A save no form made has
@@ -7268,6 +7275,7 @@ defmodule BrandoAdmin.Components.Form do
 
     entry_or_default = entry || struct(schema)
     access = SharedText.save_access(socket, params)
+    socket = assign(socket, :save_inputs, nil)
     superuser? = access.superuser?
 
     {cast, snapshot} =
@@ -7329,11 +7337,11 @@ defmodule BrandoAdmin.Components.Form do
     end)
   end
 
-  def handle_event("save", _params, %{assigns: assigns} = socket)
+  def handle_event("save", params, %{assigns: assigns} = socket)
       when assigns.has_blocks? or (assigns.has_transformers? and not assigns.all_transformers_received?) do
     if is_nil(socket.assigns[:save_token]) and collecting_save?(socket),
       do: {:noreply, socket},
-      else: collect_for_save(socket)
+      else: collect_for_save(assign(socket, :save_inputs, SharedText.collect_inputs(socket, params)))
   end
 
   @decorate span("brando.form.save",
@@ -7362,6 +7370,7 @@ defmodule BrandoAdmin.Components.Form do
 
     entry_or_default = entry || struct(schema)
     access = SharedText.save_access(socket, params)
+    socket = assign(socket, :save_inputs, nil)
     superuser? = access.superuser?
 
     {cast, snapshot} =
@@ -9171,7 +9180,7 @@ defmodule BrandoAdmin.Components.Form do
   defp discard_submit(socket), do: discard_submit(socket, socket.assigns.processing)
 
   defp discard_submit(socket, collected?) do
-    socket = assign(socket, save_token: nil, review_guard: nil, save_mode: nil)
+    socket = assign(socket, save_token: nil, save_inputs: nil, review_guard: nil, save_mode: nil)
 
     if collected? do
       if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
@@ -12366,7 +12375,7 @@ defmodule BrandoAdmin.Components.Form do
 
     offline = if recovery?, do: offline_inputs(params)
     identity = SharedText.identity(params)
-    purpose = {:validate, params["_target"], offline, identity}
+    purpose = {:validate, params, offline, identity}
 
     {changeset, echoed, snapshot} =
       cast_entry_edit(socket, entry_or_default, entry_params, target, stale, superuser?(socket), purpose)

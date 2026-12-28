@@ -107,8 +107,11 @@ defmodule BrandoAdmin.OrderedEntryTest do
     token
   end
 
+  defp write(e, form, token),
+    do: render_hook(e.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+
   defp commit(e, form, token) do
-    render_hook(e.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+    write(e, form, token)
     settle(e.view)
   end
 
@@ -255,6 +258,55 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end)
   end
 
+  defp save_with_paused_observer(writer, observer, entry, phase) do
+    if phase == :callback, do: after_save(writer, fn _, _ -> kill_session(entry) end)
+    form = params(writer)
+    token = collect(writer, form, false)
+    hold(observer.view)
+
+    try do
+      write(writer, form, token)
+      assert_redirect(writer.view)
+      if phase == :verified, do: kill_session(entry)
+    after
+      release(observer.view)
+    end
+
+    await_joined(observer.view, entry)
+    settle(observer.view)
+  end
+
+  defp during_save(writer, edit) do
+    parent = self()
+    ref = make_ref()
+
+    after_save(writer, fn _, _ ->
+      send(parent, {:written, ref})
+
+      receive do
+        {:resume, ^ref} -> :ok
+      after
+        10_000 -> raise "Timed out waiting for the concurrent edit"
+      end
+    end)
+
+    form = params(writer)
+    token = collect(writer, form, false)
+
+    task = Task.async(fn -> write(writer, form, token) end)
+
+    assert_receive {:written, ^ref}, 5_000
+
+    try do
+      edit.()
+    after
+      send(writer.view.pid, {:resume, ref})
+      Task.await(task, 10_000)
+    end
+
+    assert_redirect(writer.view)
+  end
+
   defp drop_subtitle(e, operation) do
     :sys.replace_state(e.view.pid, fn state ->
       Process.put({SyncTest, operation}, fn changeset ->
@@ -373,7 +425,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert %{title: "Published separately", subtitle: "My pending note"} = Repo.reload!(entry)
   end
 
-  for shared <- [false, true], observer <- [:first, :late, :editing] do
+  for shared <- [false, true], observer <- [:first, :late, :editing, :collecting, :verified] do
     @tag shared: shared, observer: observer
     test "a save to listing confirms only the collected edit when the observer is #{observer}, Yjs #{shared}", c do
       entry = article(c.current_user)
@@ -385,23 +437,28 @@ defmodule BrandoAdmin.OrderedEntryTest do
       shows(b, "title", "Written after save")
       form = params(a)
       token = collect(a, form, false)
-      if c.observer == :late, do: hold(b.view)
+      pending = if c.observer == :collecting, do: {params(b), collect(b, params(b))}
+      paused = c.observer in [:late, :collecting, :verified]
+      if paused, do: hold(b.view)
 
       try do
-        :sys.replace_state(a.view.pid, fn state ->
-          Process.put({SyncTest, :after_save}, fn ->
-            kill_session(entry)
-            if c.observer != :late, do: await_joined(b.view, entry)
-            if c.observer == :editing, do: type(b, "title", "Newer")
+        if c.observer != :verified do
+          :sys.replace_state(a.view.pid, fn state ->
+            Process.put({SyncTest, :after_save}, fn ->
+              kill_session(entry)
+              if not paused, do: await_joined(b.view, entry)
+              if c.observer == :editing, do: type(b, "title", "Newer")
+            end)
+
+            state
           end)
+        end
 
-          state
-        end)
-
-        render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+        write(a, form, token)
         assert_redirect(a.view)
+        if c.observer == :verified, do: kill_session(entry)
       after
-        if c.observer == :late, do: release(b.view)
+        if paused, do: release(b.view)
       end
 
       await_joined(b.view, entry)
@@ -416,10 +473,99 @@ defmodule BrandoAdmin.OrderedEntryTest do
       |> EditSession.sync_saved()
 
       expected = if c.observer == :editing, do: "Newer", else: "Published separately"
-      await(fn -> assigns(b).entry.title == "Published separately" end)
-      shows(b, "title", expected)
-      save(b)
+
+      if pending do
+        {posted, token} = pending
+        commit(b, posted, token)
+      else
+        await(fn -> assigns(b).entry.title == "Published separately" end)
+        shows(b, "title", expected)
+        save(b)
+      end
+
       assert %{title: ^expected, subtitle: "My pending note"} = Repo.reload!(entry)
+    end
+  end
+
+  for phase <- [:running, :callback, :verified] do
+    @tag phase: phase
+    test "a verified unchecked toggle and clear survive the writer leaving, #{phase}", c do
+      entry = article(c.current_user) |> Changeset.change(featured: true) |> Repo.update!()
+      a = open_form(c.current_user, "/admin/articles/update/#{entry.id}", "article")
+      b = open_form(editor(), "/admin/articles/update/#{entry.id}", "article")
+      type(a, "subtitle", "")
+      type(a, "featured", "false")
+      await(fn -> Changeset.get_field(assigns(b).form.source, :featured) == false end)
+      save_with_paused_observer(a, b, entry, c.phase)
+      assert %{subtitle: nil, featured: false} = Repo.reload!(entry)
+      assert %{subtitle: %{pending?: false}, featured: %{pending?: false}} = operations(entry)
+    end
+  end
+
+  for shared <- [false, true], restart <- [false, true] do
+    @tag shared: shared, restart: restart
+    test "a pending undo moves onto the verified baseline, restart #{restart}, Yjs #{shared}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      replace(a, "title", "Written", c.shared)
+      shows(b, "title", "Written")
+
+      during_save(a, fn ->
+        replace(b, "title", "Original", c.shared)
+        shows(b, "title", "Original")
+        if c.restart, do: kill_session(entry)
+      end)
+
+      await_joined(b.view, entry)
+      await(fn -> assigns(b).entry.title == "Written" end)
+      capture_copy(b)
+      assert [copy] = Brando.Drafts.list(assigns(b).draft.identity)
+      assert copy.payload["main"]["title"] == "Original"
+      assert %{title: %{initial: "Written", value: "Original", pending?: true}} = operations(entry)
+      Repo.reload!(entry) |> Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> assigns(b).entry.title == "Outside" end)
+      save(b)
+      assert Repo.reload!(entry).title == "Original"
+    end
+  end
+
+  for again <- [false, true] do
+    @tag shared: true, again: again
+    test "a rejoin settles only the Yjs contributions in the save, first author typed again #{again}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      writer = open(editor(), entry, "no-blocks")
+      edit_text(a, "title", " A", false)
+      for e <- [writer, b], do: shows(e, "title", "Original A")
+      capture_copy(a)
+
+      during_save(writer, fn ->
+        edit_text(b, "title", " B", false)
+        shows(a, "title", "Original A B")
+
+        if c.again do
+          edit_text(a, "title", " C", false)
+          shows(b, "title", "Original A B C")
+        end
+
+        kill_session(entry)
+      end)
+
+      expected = if c.again, do: "Original A B C", else: "Original A B"
+
+      for e <- [a, b] do
+        await_joined(e.view, entry)
+        await(fn -> assigns(e).entry.title == "Original A" end)
+        shows(e, "title", expected)
+        capture_copy(e)
+      end
+
+      assert [copy] = Brando.Drafts.list(assigns(b).draft.identity)
+      assert copy.payload["main"]["title"] == expected
+      own = Enum.map(Brando.Drafts.list(assigns(a).draft.identity), & &1.payload["main"]["title"])
+      assert own == if(c.again, do: [expected], else: [])
     end
   end
 
@@ -766,25 +912,48 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for timing <- [:collecting, :validated, :edited] do
-    @tag timing: timing
-    test "a retired field on an old submit leaves the private write intact, #{timing}", c do
+  for {event, public} <- [
+        collecting: "Public",
+        collecting: "",
+        patched: "Public",
+        queued: "Public",
+        validated: "Public",
+        edited: "Public",
+        untargeted: "Public",
+        custom: "Public",
+        submit: nil,
+        untargeted: nil
+      ] do
+    @tag event: event, public: public
+    test "a private save survives an echo of #{inspect(public)} but accepts a new edit, #{event}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
       b = open(editor(), entry, "no-blocks")
       literal = ~s(<p onclick="example">Sample markup</p>)
-      type(a, "subtitle", "Public")
-      shows(b, "subtitle", "Public")
+
+      if c.public do
+        type(a, "subtitle", c.public)
+        shows(b, "subtitle", c.public)
+      end
+
       type(b, "title", "Another title")
       posted = params(b)
-      token = if c.timing != :validated, do: collect(b, posted)
+      token = if c.event in [:collecting, :patched, :edited], do: collect(b, posted)
+      for n <- 1..7, do: type(a, "subtitle", "More #{n}")
+      shows(b, "subtitle", "More 7")
+      token = if c.event == :queued, do: collect(b, posted), else: token
+      next = params(b)
       type(a, "subtitle", literal)
+      refute params(a)["__entry_observed"]["subtitle"]
       save(a, put_in(params(a), ~w(article subtitle), literal))
       assert Repo.reload!(entry).subtitle == literal
 
-      case c.timing do
-        :collecting ->
-          commit(b, posted, token)
+      case c.event do
+        event when event in [:queued, :collecting] ->
+          commit(b, Map.delete(posted, "__entry_observed"), token)
+
+        :patched ->
+          commit(b, next, token)
 
         :validated ->
           await(fn -> assigns(b).entry.subtitle == literal end)
@@ -794,9 +963,15 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
         :edited ->
           commit(b, put_in(posted, ~w(article subtitle), "Last keystroke"), token)
+
+        event ->
+          await(fn -> assigns(b).entry.subtitle == literal end)
+          next = if event == :custom, do: put_in(posted, ~w(article subtitle), "Last keystroke"), else: posted
+          if event != :submit, do: b.view |> element(b.selector) |> render_change(next)
+          save(b, next)
       end
 
-      expected = if c.timing == :edited, do: "Last keystroke", else: literal
+      expected = if c.event in [:edited, :custom], do: "Last keystroke", else: literal
       assert Repo.reload!(entry).subtitle == expected
     end
   end
@@ -863,25 +1038,37 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Repo.reload!(entry).subtitle == corrected
   end
 
-  test "a fresh custom control change without a target can replace a retired field", c do
-    entry = article(c.current_user)
-    a = open(c.current_user, entry, "no-blocks")
-    b = open(editor(), entry, "no-blocks")
-    literal = ~s(<p onclick="example">Sample markup</p>)
-    stream = Ecto.UUID.generate()
-    first = Map.put(params(a), "__entry_operation", stream <> ":1")
-    type(a, "subtitle", "Public", first)
-    shows(b, "subtitle", "Public")
-    type(a, "subtitle", literal, Map.put(params(a), "__entry_operation", stream <> ":2"))
-    save(a, put_in(params(a), ~w(article subtitle), literal))
-    a.view |> element(a.selector) |> render_change(put_in(first, ~w(article subtitle), "Public"))
-    refute Map.has_key?(operations(entry), :subtitle)
-    next = params(a) |> put_in(~w(article subtitle), "Custom edit") |> Map.put("__entry_operation", stream <> ":3")
-    a.view |> element(a.selector) |> render_change(next)
-    assert %{subtitle: %{value: "Custom edit", pending?: true}} = operations(entry)
-    shows(b, "subtitle", "Custom edit")
-    save(b)
-    assert Repo.reload!(entry).subtitle == "Custom edit"
+  for predecessor <- [:none, :retired, :undo] do
+    @tag predecessor: predecessor
+    test "a custom control can correct a private field without a target, public predecessor #{predecessor}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      b = open(editor(), entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      stream = Ecto.UUID.generate()
+      first = Map.put(params(a), "__entry_operation", stream <> ":1")
+
+      if c.predecessor != :none do
+        type(a, "subtitle", "Public", first)
+        shows(b, "subtitle", "Public")
+      end
+
+      type(a, "subtitle", literal, Map.put(params(a), "__entry_operation", stream <> ":2"))
+
+      if c.predecessor == :retired do
+        save(a, put_in(params(a), ~w(article subtitle), literal))
+        a.view |> element(a.selector) |> render_change(put_in(first, ~w(article subtitle), "Public"))
+      end
+
+      if c.predecessor != :undo, do: refute(Map.has_key?(operations(entry), :subtitle))
+      value = if c.predecessor == :undo, do: "Public", else: "Custom edit"
+      next = params(a) |> put_in(~w(article subtitle), value) |> Map.put("__entry_operation", stream <> ":3")
+      a.view |> element(a.selector) |> render_change(next)
+      assert %{subtitle: %{value: ^value, pending?: true, operation: %{id: %{sequence: 3}}}} = operations(entry)
+      shows(b, "subtitle", value)
+      save(b)
+      assert Repo.reload!(entry).subtitle == value
+    end
   end
 
   for observer <- [:first, :late] do
@@ -1439,6 +1626,25 @@ defmodule BrandoAdmin.OrderedEntryTest do
     refute Map.has_key?(operations(entry), :status)
     save(again)
     assert %{title: "Edited", status: :draft} = Repo.reload!(entry)
+  end
+
+  for phase <- [:callback, :verified] do
+    @tag phase: phase
+    test "a waiting submit cannot revive an action on an omitted input, #{phase}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "entries")
+      b = open(editor(), entry, "no-blocks")
+      changeset = Changeset.change(assigns(a).form.source, subtitle: "From a control")
+      Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: changeset)
+      shows(b, "subtitle", "From a control")
+      posted = params(a)
+      token = collect(a, posted)
+      save_with_paused_observer(b, a, entry, c.phase)
+      refute operations(entry)[:subtitle] && operations(entry).subtitle.pending?
+      commit(a, posted, token)
+      assert assigns(a).saved_operations == %{}
+      assert Repo.reload!(entry).subtitle == "From a control"
+    end
   end
 
   test "a control can set an omitted sibling without gaining the right to save a peer's next edit", c do

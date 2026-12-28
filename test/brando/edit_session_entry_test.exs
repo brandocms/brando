@@ -27,7 +27,7 @@ defmodule Brando.EditSession.EntryTest do
     {pending, [], text} = Entry.edit(nil, [change(:title, "Edit", 1)], @author, 1)
     versions = Text.versions(text)
     {[], saved, []} = Text.saved(text, %{title: "Edit"}, {:verified, versions, []})
-    latest = Entry.project(Entry.saved(text, saved, 1))
+    latest = Entry.project(Entry.saved(text, saved))
     assert latest.title.operation == pending.title.operation
     refute latest.title.pending?
 
@@ -46,7 +46,12 @@ defmodule Brando.EditSession.EntryTest do
   test "verification after a session exits acknowledges a clear and a false value without replacing a later input" do
     {held, [], text} = Entry.edit(nil, [change(:title, "", 1), change(:featured, "false", 2)], @author, 1)
     stored = %{title: nil, featured: false}
-    {receipts, saved} = Entry.interrupted(held, stored, {:verified, Text.versions(text), []}, [])
+    mode = {:save, Text.versions(text), %{}}
+    verification = Text.verification(nil, 1, stored, mode, text)
+    proof = Text.confirmed({:verified, verification}, stored, mode, [])
+    {receipts, notice} = Entry.confirmation(held, proof)
+    saved = Entry.confirmed_fields(notice, stored, [])
+    assert Text.written(%{title: :removed, featured: :unloaded}, Text.versions(text), %{}) == %{}
     assert receipts == %{title: held.title.operation, featured: held.featured.operation}
     assert %{title: %{pending?: false, value: nil}, featured: %{pending?: false, value: false}} = saved
     {later, [], _} = Entry.edit(text, [change(:title, "Later", 1)], @peer, 1)
@@ -55,6 +60,50 @@ defmodule Brando.EditSession.EntryTest do
       {_, [], text} = Entry.restore(nil, first)
       {_, [], text} = Entry.restore(text, second)
       assert %{title: %{pending?: true, value: "Later"}} = Entry.project(text)
+    end
+  end
+
+  test "a losing edit and its retirement still advance that writer's stream" do
+    first = change(:title, "Edited", 1)
+    {held, [], text} = Entry.edit(nil, [first], @author, 1)
+    private = %{title: ~s(<p onclick="example">Private</p>)}
+    {recent, [], _} = Entry.edit(nil, [first], @peer, 2)
+
+    # Both a private write and a private baseline read after an ordinary
+    # write retire the same public input without exposing its replacement.
+    retired =
+      for versions <- [Text.versions(text), %{title: {:private, held.title.operation}}] do
+        {_, notice} = Entry.confirmation(held, {:verified, versions, []})
+        fields = Entry.confirmed_fields(notice, private, [:title])
+        assert %{title: %{retired?: true}} = fields
+        refute inspect(fields) =~ "Private"
+        fields
+      end
+
+    for earlier <- [held | retired], order <- [[earlier, recent], [recent, earlier]] do
+      text = Enum.reduce(order ++ order, nil, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
+      assert %{title: %{pending?: true, operation: %{author_id: 21}}} = Entry.project(text)
+      {_, [], restarted} = Entry.restore(nil, Entry.replicas(text))
+      assert {%{}, [], ^restarted} = Entry.edit(restarted, [first], @author, 3)
+      assert {%{title: _}, [], _} = Entry.edit(restarted, [change(:title, "Next", 2)], @author, 3)
+      assert {%{other: _}, [], _} = Entry.edit(restarted, [change(:other, "", 1)], @author, 3)
+    end
+  end
+
+  test "the earlier edit's later verification cannot erase proof of a same-value edit" do
+    input = change(:title, "Same", 1)
+    {first, [], before} = Entry.edit(nil, [input], @author, 1)
+    {last, [], after_edit} = Entry.edit(before, [input], @peer, 1)
+    stored = %{title: "Same"}
+    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(after_edit), []})
+    {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []})
+    newer = Entry.confirmed_fields(recent, stored, [])
+    older = Entry.confirmed_fields(prior, stored, [])
+
+    for observations <- [[last, older, newer], [older, newer, last], [newer, older, last]] do
+      text = Enum.reduce(observations, nil, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
+      assert Entry.project(text).title.operation == last.title.operation
+      refute Entry.project(text).title.pending?
     end
   end
 

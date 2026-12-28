@@ -653,7 +653,8 @@ defmodule Brando.EditSession do
     # A writer can lose its view in after_save. The context has returned,
     # but there is no successful announcement or receipt. Let peers read
     # the committed baseline before they cast their next save against it.
-    with %{committed?: true, operations: ops} when map_size(ops) > 0 <- session.clients[pid][:text_written] do
+    with %{committed?: true, operations: ops} <- session.clients[pid][:text_written],
+         true <- Enum.any?(ops, fn {_, field} -> field.pending? end) do
       tell_text(session, :saved, pid)
     end
 
@@ -1077,10 +1078,18 @@ defmodule Brando.EditSession do
 
       {:ok, clients, moves} ->
         confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
-        receipts = Entry.receipts(session.clients[pid][:text_written], confirmed)
+        collected = session.clients[pid][:text_written][:operations] || %{}
+
+        held =
+          case reply do
+            {:receipts, displaced} -> Map.merge(displaced, collected)
+            _ -> collected
+          end
+
+        {receipts, notice} = Entry.confirmation(held, confirmed)
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
-        saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
-        reply = if reply == :receipts, do: {:ok, receipts, Entry.replicas(saved.text)}, else: reply
+        saved = save_text(%{session | clients: clients}, entry, confirmed, removed, moves, notice)
+        reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}
         {:reply, reply, saved}
     end
   end
@@ -1104,7 +1113,7 @@ defmodule Brando.EditSession do
 
     if write && !write[:committed?] && write.collected != %{} do
       {names, text} = Text.refused(session.text, write.token, write.collected)
-      text = Entry.saved(session.text, text, session.data.epoch)
+      text = Entry.saved(session.text, text)
       if text != session.text, do: tell_text(session, :saved)
       replace_text(session, names, text)
     else
@@ -1132,10 +1141,10 @@ defmodule Brando.EditSession do
 
   defp register_language(session, _), do: session
 
-  defp save_text(session, entry, mode, removed, moves) do
+  defp save_text(session, entry, mode, removed, moves, notice) do
     entry = Text.safe_baseline(session.text, entry, session.rich, mode)
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
-    text = Entry.saved(session.text, text, session.data.epoch, mode)
+    text = Entry.saved(session.text, text, notice)
 
     # Send the order before this process can go DOWN. The save notice
     # can reach an observer too late to ask this session for its projection.

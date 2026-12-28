@@ -200,48 +200,54 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # Use the same verification as the session if it died after collection.
-  # The context may have normalized some of the inputs and dropped others.
+  # A private change is never collected. Include only the identity of the
+  # public edit it displaced, even if a later edit has since arrived.
+  def displaced(socket) do
+    for {key, %{version: _} = field} <- membership(socket)[:superseded] || %{},
+        into: %{},
+        do: {key, Map.drop(field, [:initial, :value])}
+  end
+
+  # The session died after collection. Verify the same observations and
+  # tell the replacement, even if the writer is about to leave.
   def interrupted(socket, %{pid: _} = snapshot, {:save, versions, keys} = mode, entry, stored) when not is_nil(stored) do
     member = membership(socket)
     written = Text.written(entry, versions, keys)
     confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
-    held = Map.merge(member.operations, snapshot[:operations] || %{})
-    {receipts, verified} = Entry.interrupted(held, stored, confirmed, member.fields.rich)
-
-    # The writer can leave without joining the replacement. Notify both
-    # the running session and editors still waiting to handle its DOWN.
+    observed = Map.merge(displaced(socket), snapshot[:operations] || %{})
+    {receipts, notice} = Entry.confirmation(observed, confirmed)
+    fields = Entry.confirmed_fields(notice, stored, member.fields.rich)
     pid = EditSession.whereis(member.ref)
-    if pid && verified != %{}, do: EditSession.text(pid, {:confirmed, verified})
-
-    notice = Map.new(verified, fn {key, field} -> {key, Map.drop(field, [:initial, :value])} end)
-    {{receipts, Map.merge(held, verified)}, notice}
+    if pid && fields != %{}, do: EditSession.text(pid, {:confirmed, fields})
+    held = merge_operations(member.operations, snapshot[:operations] || %{})
+    {receipts, merge_operations(held, fields), notice}
   end
 
-  def interrupted(_, _, _, _, _), do: {{%{}, nil}, %{}}
+  def interrupted(_, _, _, _, _), do: {%{}, nil, %{}}
 
-  # Save notices carry only identities. Read each value in the receiving
-  # form's scope and let the session compare it with newer operations.
-  def confirmed(socket, entry, confirmed) when map_size(confirmed) > 0 do
+  # Re-read values in the recipient's scope. A later private baseline
+  # retires the confirmed input without retaining its replacement.
+  def confirmed(socket, entry, notice) when map_size(notice) > 0 do
     with %{} = member <- membership(socket),
-         {:ok, current} <- authorized(socket, member) do
-      fields = confirmed_fields(current, entry, confirmed)
+         {:ok, current} <- authorized(socket, member, entry) do
+      fields = Entry.confirmed_fields(notice, entry, current.fields.rich)
+
+      # A control can have a pending action on a hidden sibling. Resolve
+      # it before filtering, since only pending actions are visible.
       receive_operations(current, fields)
-      EditSession.text(current.pid, {:confirmed, fields})
+
+      granted =
+        Map.filter(fields, fn {key, field} ->
+          Inputs.allowed?(current, key, field) or
+            (field.operation == current.operations[key][:operation] and
+               Inputs.permitted?(current, key, field[:value], nil))
+        end)
+
+      EditSession.text(current.pid, {:confirmed, granted})
     end
   end
 
   def confirmed(_, _, _), do: :ok
-
-  defp confirmed_fields(member, entry, confirmed) do
-    for {key, marker} <- confirmed,
-        value = Text.stored(entry, key),
-        marker[:retired?] || Text.safe?(key, value, member.fields.rich),
-        held = if(marker[:retired?], do: marker, else: Map.merge(marker, %{initial: value, value: value})),
-        Inputs.allowed?(member, key, held),
-        into: %{},
-        do: {key, held}
-  end
 
   # Refresh the replica before the draft is settled. The write can
   # have dropped a field or a later edit can already have replaced it.
@@ -474,8 +480,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     socket
   end
 
-  defp authorized(socket, member) do
-    entry = socket.assigns[:entry] || member.entry
+  defp authorized(socket, member), do: authorized(socket, member, socket.assigns[:entry] || member.entry)
+
+  defp authorized(socket, member, entry) do
     {prefix, schema, _, _} = member.ref.key
 
     with true <- prefix == Brando.Tenant.current_prefix(),
@@ -490,6 +497,51 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp can_edit?(member), do: Tabs.editing?() and member.access.write?
 
+  # Only a plain input another form can open as rich text can go private.
+  # Pair its public value with the Fields patch that actually displays it.
+  # A queued validation can then say which input its browser echoed.
+  def observed_inputs(assigns, form) do
+    member = Process.get({__MODULE__, assigns.id})
+
+    for {key, _} <- member[:mixed] || [],
+        is_map_key(member.visible, key),
+        digest when is_binary(digest) <- [fingerprint(member, assigns, key, form[key].value)],
+        into: %{},
+        do: {key, digest}
+  end
+
+  # Reuse the patch's public fingerprint on unrelated keystrokes. A
+  # cleared optional input is shown as an empty string, even when cast nil.
+  defp fingerprint(member, assigns, key, value) do
+    previous = assigns[:observed_inputs][key]
+
+    cond do
+      previous && assigns.form[key].value == value -> previous
+      Inputs.shareable?(member, key, value) -> Brando.Drafts.checksum(to_string(value))
+      true -> nil
+    end
+  end
+
+  # A submit reads the browser a second time. Remember which public inputs
+  # it sent on the first request in case their patches arrive in between.
+  def collect_inputs(socket, params) do
+    member = membership(socket)
+    submitted = params[socket.assigns.singular] || %{}
+    seen = observed(params)
+
+    for {key, _} <- member[:mixed] || [],
+        is_map_key(member.visible, key),
+        name = to_string(key),
+        is_map(submitted) and is_binary(seen[name]),
+        Inputs.shareable?(member, key, submitted[name]),
+        seen[name] == Brando.Drafts.checksum(submitted[name]),
+        into: %{},
+        do: {name, seen[name]}
+  end
+
+  defp observed(%{"__entry_observed" => seen}) when is_map(seen), do: seen
+  defp observed(_), do: %{}
+
   # Row locks, input grants and collection all use one current reading of
   # the account. Never carry it over to another validation or submit.
   def save_access(socket, params) do
@@ -497,7 +549,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, fresh} <- authorized(socket, member),
          true <- can_edit?(fresh) do
       remember(fresh)
-      %{superuser?: fresh.access.superuser?, member: Map.put(fresh, :submission, identity(params))}
+      seen = [observed(params), socket.assigns[:save_inputs] || %{}]
+      fresh = Map.merge(fresh, %{submission: identity(params), observed_inputs: seen})
+      %{superuser?: fresh.access.superuser?, member: fresh}
     else
       nil -> %{superuser?: Boundary.superuser?(socket.assigns.current_user), member: nil}
       _ -> %{superuser?: false, member: :forbidden}
@@ -970,7 +1024,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
       collected = Map.reject(versions, fn {_, version} -> version in [:stored, :retired] end)
       local = protected_literals(member, source, purpose, targets, params) -- Map.keys(collected)
-      params = Enum.reduce(edits, params, &overlay_input(&1, &2, source, purpose))
+      params = Enum.reduce(edits, params, &overlay_input(&1, &2, source, purpose, member))
       params = Enum.reduce(stored, params, &drop_input/2)
       params = Enum.reduce(local, params, &keep_change({&1, nil}, &2, source))
       stored = Map.new(stored)
@@ -999,8 +1053,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          do: {:ok, member, purpose}
   end
 
-  defp request(member, params, target, {:validate, path, offline, identity}) do
-    targets = Inputs.targets(member, params, target, path, offline)
+  defp request(member, params, target, {:validate, event, offline, identity}) do
+    member = Map.put(member, :observed_inputs, [observed(event)])
+    targets = Inputs.targets(member, params, target, event["_target"], offline)
     {{:validate, Map.keys(targets), identity}, targets}
   end
 
@@ -1135,17 +1190,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp literal_echo?(_, key, targets, _) when is_map(targets), do: not Map.has_key?(targets, key)
-  defp literal_echo?(member, key, _, params), do: Entry.echo?(member.superseded[key], params[to_string(key)])
+  defp literal_echo?(member, key, _, params), do: Inputs.echo?(member, key, params[to_string(key)])
 
-  defp overlay_input({key, %{retired?: true} = marker} = edit, params, source, purpose) do
+  defp overlay_input({key, %{retired?: true}} = edit, params, source, purpose, member) do
     cond do
       match?({:validate, _, _, _}, purpose) -> keep_change(edit, params, source)
-      Entry.echo?(marker, params[to_string(key)]) -> drop_input(edit, params)
+      Inputs.echo?(member, key, params[to_string(key)]) -> drop_input(edit, params)
       true -> params
     end
   end
 
-  defp overlay_input(edit, params, source, _), do: overlay_field(edit, params, source)
+  defp overlay_input(edit, params, source, _, _), do: overlay_field(edit, params, source)
 
   defp overlay_field({{_, _, _}, _} = row, params, _), do: Rows.overlay(row, params)
 
@@ -1245,12 +1300,21 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp receive_operations(member, operations) do
-    fresh = Map.filter(operations, fn {key, op} -> Entry.newer?(op, member.operations[key]) end)
-
-    held = visible(member, Map.merge(member.operations, fresh))
+    held = visible(member, merge_operations(member.operations, operations))
     remember(%{member | operations: held})
-    replica_values(member, Map.take(held, Map.keys(fresh)))
+
+    changed =
+      for key <- Map.keys(operations),
+          %{^key => field} <- [held],
+          field != member.operations[key],
+          into: %{},
+          do: {key, field}
+
+    replica_values(member, changed)
   end
+
+  defp merge_operations(previous, incoming),
+    do: Map.merge(previous, incoming, fn _, held, received -> Entry.reconcile(held, received) end)
 
   defp send_update(socket, _payload, origin) when origin == self(), do: socket
   defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.drop(payload, [:value, :operation]))

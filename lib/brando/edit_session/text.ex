@@ -284,7 +284,7 @@ defmodule Brando.EditSession.Text do
   def written(entry, versions, keys) do
     for {local, version} <- versions,
         key = written_key(local, keys),
-        value = stored(entry, key),
+        value <- [stored(entry, key)],
         value not in [:removed, :unloaded],
         into: %{},
         do: {key, {version, value}}
@@ -512,7 +512,7 @@ defmodule Brando.EditSession.Text do
   # A normalization starts a new binding on a saved revision. An
   # explicit edit such as a draft restore still needs to be saved.
   defp replacement(fresh, old, source) do
-    metadata = Map.take(old, [:operation, :order, :sequences])
+    metadata = Map.take(old, [:operation, :order, :sequences, :settled, :observed])
     fresh = Map.merge(%{fresh | initial: old.initial, target: old.target, rev: 1}, metadata)
     if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
   end

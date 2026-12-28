@@ -41,7 +41,7 @@ defmodule Brando.EditSession.Entry do
 
   defp replica(field) do
     field
-    |> Map.take([:operation, :order, :sequences, :contributors, :value, :initial])
+    |> Map.take([:operation, :order, :sequences, :contributors, :settled, :observed, :value, :initial])
     |> Map.put(:pending?, Text.pending?(field))
     |> Map.put(:version, {field.name, field.rev})
   end
@@ -58,13 +58,12 @@ defmodule Brando.EditSession.Entry do
     op = operation(client, key, identity, :text)
     field = text.fields[id]
 
-    # Text.update already advanced the revision. Keep the last pending
-    # revision per earlier author so a save in flight settles only those
-    # who hadn't edited the field again after its collection.
+    # Text.update already advanced the revision. Keep each contributor's
+    # original edit order, which survives a new binding on rejoin.
     contributors =
       if field[:operation] && field[:saved_rev] != field.rev - 1 do
         (field[:contributors] || %{})
-        |> Map.put(field.operation.author_id, field.rev - 1)
+        |> Map.put(field.operation.author_id, field.order)
         |> Map.delete(op.author_id)
       else
         %{}
@@ -136,7 +135,7 @@ defmodule Brando.EditSession.Entry do
     do: %{text | fields: Map.put(text.fields, id, field), retired: Map.delete(text.retired, key)}
 
   defp accept(field, op, epoch, retired) do
-    sequences = field[:sequences] || retired[:sequences] || %{}
+    sequences = maxima(field[:sequences], retired[:sequences])
 
     sequences =
       case op.id do
@@ -144,18 +143,77 @@ defmodule Brando.EditSession.Entry do
         _ -> sequences
       end
 
-    field |> Map.delete(:contributors) |> Map.merge(%{operation: op, order: order(epoch), sequences: sequences})
+    field
+    |> Map.delete(:contributors)
+    |> Map.merge(%{operation: op, order: order(epoch), sequences: sequences})
   end
 
   defp order(epoch), do: {epoch, System.unique_integer([:positive, :monotonic])}
 
+  # One rule for the session and each returning editor. The edit keeps its
+  # original order. A verified baseline can settle that edit, or advance
+  # the base under a later edit. Every observation contributes its stream
+  # counters and the identities of any Yjs contributions already saved.
+  def reconcile(nil, incoming), do: incoming
+
+  def reconcile(current, incoming) do
+    edit = if newer?(incoming, current), do: incoming, else: current
+    baseline = if observed(incoming) > observed(current), do: incoming, else: current
+
+    edit
+    |> advance_baseline(baseline)
+    |> Map.put(:sequences, maxima(current.sequences, incoming.sequences))
+    |> settle(maxima(current[:settled], incoming[:settled]))
+  end
+
+  defp newer?(%{order: order, operation: op} = a, %{order: order, operation: op} = b),
+    do: status(a) > status(b)
+
+  defp newer?(a, b), do: a.order > b.order
+
+  # A baseline learned from another write cannot outrank proof of this
+  # edit. A later write can still make a previously saved edit pending.
+  defp status(field) do
+    settled? = field[:pending?] != true or field[:settled][field.operation.author_id] == field.order
+    {settled?, observed(field)}
+  end
+
+  defp observed(field), do: {field[:observed] || 0, field[:retired?] == true}
+
+  defp advance_baseline(%{pending?: true} = edit, %{observed: at} = baseline) do
+    if observed(baseline) > observed(edit),
+      do: Map.merge(edit, %{initial: baseline[:initial], observed: at}),
+      else: edit
+  end
+
+  defp advance_baseline(edit, _), do: edit
+
+  defp maxima(nil, b), do: b || %{}
+  defp maxima(a, nil), do: a
+  defp maxima(a, b), do: Map.merge(a, b, fn _, left, right -> max(left, right) end)
+
+  defp settle(field, settled) when settled == %{}, do: field
+
+  defp settle(field, settled) do
+    field = Map.put(field, :settled, settled)
+
+    case field do
+      %{contributors: authors} ->
+        %{field | contributors: Map.reject(authors, fn {id, order} -> settled[id] == order end)}
+
+      _ ->
+        field
+    end
+  end
+
   def restore(text, held) do
     Enum.reduce(held, {%{}, [], text}, fn {key, replica}, {changes, resets, text} = acc ->
       id = {:entry, key}
-      previous = text && (text.retired[key] || text.fields[id])
+      previous = text && (text.retired[key] || current(text.fields[id]))
+      resolved = reconcile(previous, replica)
 
-      with true <- newer?(replica, previous),
-           {:ok, names, restored, next} <- restore_field(text, id, replica) do
+      with true <- resolved != previous,
+           {:ok, names, restored, next} <- restore_field(text, id, resolved) do
         {Map.put(changes, key, restored), names ++ resets, next}
       else
         _ -> acc
@@ -163,112 +221,114 @@ defmodule Brando.EditSession.Entry do
     end)
   end
 
-  # An interrupted save can certify the version it saw but cannot
-  # assign a new order. Break a tie only against that same observation.
-  def newer?(%{order: order, retired?: true}, %{order: order, operation: _}), do: true
-
-  def newer?(%{order: order, operation: op, pending?: false}, %{order: order, operation: op} = previous),
-    do: Map.get_lazy(previous, :pending?, fn -> Text.pending?(previous) end)
-
-  def newer?(replica, previous), do: is_nil(previous[:order]) or replica.order > previous.order
+  defp current(%{operation: _} = field), do: replica(field)
+  defp current(_), do: nil
 
   defp restore_field(text, {:entry, key} = id, %{retired?: true} = marker) do
     {names, text} = Text.drop(text || %Text{}, fn current, _ -> current == id end)
-    marker = Map.take(marker, [:retired?, :order, :sequences, :echo])
+    marker = retire(marker)
     {:ok, names, marker, put_in(text.retired[key], marker)}
   end
 
   defp restore_field(text, id, replica) do
-    with {:ok, names, next} <- Text.input(text, id, replica.value, replica.initial, true) do
+    with {:ok, names, next} <- restore_value(text, id, replica) do
       field = Map.merge(Map.delete(next.fields[id], :contributors), Map.drop(replica, [:pending?, :version]))
       field = restore_pending(field, replica.pending?)
-      field = restore_contributors(field)
       {:ok, names, replica(field), put_field(next, id, field)}
+    end
+  end
+
+  # Learning a counter, a contribution or a new baseline does not restart
+  # a binding or create a new revision of the same input.
+  defp restore_value(text, id, %{order: order, value: value} = replica) do
+    case text && text.fields[id] do
+      %{order: ^order, value: ^value} -> {:ok, [], text}
+      _ -> Text.input(text, id, value, replica.initial, true)
     end
   end
 
   defp restore_pending(field, true), do: Map.delete(field, :saved_rev)
   defp restore_pending(field, false), do: Map.put(field, :saved_rev, field.rev)
 
-  # All contributions in the replica belong to this new revision.
-  defp restore_contributors(%{contributors: authors} = field),
-    do: %{field | contributors: Map.new(authors, fn {author, _} -> {author, field.rev} end)}
+  # Only the baseline advances on a save. Assigning a new edit order here
+  # would let an earlier input win over an edit made during verification.
+  def saved(previous, text, notice \\ %{})
+  def saved(_, nil, _), do: nil
 
-  defp restore_contributors(field), do: field
+  def saved(previous, text, notice) do
+    at = System.unique_integer([:positive, :monotonic])
 
-  # An older replica with the same edit may still think it is pending.
-  # Both an acknowledgement and a new baseline outrank that observation.
-  def saved(previous, text, epoch, mode \\ nil)
-  def saved(_, nil, _, _), do: nil
-
-  def saved(previous, text, epoch, mode) do
     fields =
       for {{:entry, key} = id, %{operation: _} = field} <- text.fields,
-          field = settle_contributors(field, key, mode),
-          previous.fields[id] != field,
+          previous.fields[id] != field or is_map_key(notice, key),
           reduce: text.fields do
-        acc -> Map.put(acc, id, %{field | order: order(epoch)})
+        acc -> Map.put(acc, id, observe(field, notice[key], at))
       end
 
     retired =
       for {{:entry, key} = id, %{operation: _} = field} <- previous.fields,
           is_atom(key) and not is_map_key(fields, id),
           into: text.retired,
-          do: {key, retire(field, order(epoch))}
+          do: {key, retire(observe(field, notice[key], at))}
 
     %{text | fields: fields, retired: retired}
   end
 
-  # A submit has no target. Recognize the public value it may still
-  # echo without retaining either the input or its private replacement.
-  defp retire(field, order),
-    do: %{retired?: true, order: order, sequences: field.sequences, echo: Brando.Drafts.checksum(field.value)}
-
-  def echo?(%{value: value}, value), do: true
-  def echo?(%{echo: echo}, value), do: Brando.Drafts.checksum(value) == echo
-  def echo?(_, _), do: false
-
-  defp settle_contributors(%{name: name, contributors: authors} = field, key, {:verified, versions, _}) do
-    case versions[key] do
-      {^name, written} -> %{field | contributors: Map.reject(authors, fn {_, rev} -> rev <= written end)}
-      _ -> field
-    end
+  defp observe(field, proof, at) do
+    field
+    |> settle(maxima(field[:settled], proof[:settled]))
+    |> Map.put(:observed, proof[:observed] || at)
   end
 
-  defp settle_contributors(field, _, _), do: field
+  defp retire(field) do
+    field
+    |> Map.take([:order, :operation, :sequences, :observed, :settled])
+    |> Map.put(:retired?, true)
+  end
 
   def collect(nil, _), do: %{}
 
   def collect(text, versions) do
-    for {key, version} <- versions,
-        %{operation: op} = field <- [text.fields[{:entry, key}]],
-        Text.pending?(field),
+    for {key, _} <- versions,
+        %{operation: _} = field <- [text.fields[{:entry, key}]],
         into: %{},
-        do: {key, {version, op}}
+        do: {key, Map.drop(replica(field), [:value, :initial])}
   end
 
-  def interrupted(held, entry, {:verified, versions, _} = confirmed, rich) do
-    pending =
-      for {key, %{pending?: true, operation: op, version: version}} <- held, into: %{}, do: {key, {version, op}}
+  # Both save paths make the same identity-only notice. Only a matching
+  # operation can be settled. An older proof still settles its authors'
+  # contributions in a later Yjs edit, even on a different binding.
+  def confirmation(held, {:verified, versions, _}) do
+    at = System.unique_integer([:positive, :monotonic])
 
-    fields =
+    notice =
       for {key, %{operation: op, version: version} = field} <- held,
           versions[key] in [version, {:private, op}],
-          value <- [Text.stored(entry, key)],
           into: %{} do
-        if Text.safe?(key, value, rich) do
-          {key, Map.delete(%{field | pending?: false, initial: value, value: value}, :contributors)}
-        else
-          {key, retire(field, field.order)}
-        end
+        authors = Map.put(field[:contributors] || %{}, op.author_id, field.order)
+        marker = Map.take(field, [:operation, :order, :sequences, :version])
+        marker = Map.merge(marker, %{pending?: false, observed: at, settled: maxima(field[:settled], authors)})
+        {key, if(versions[key] == version, do: marker, else: retire(marker))}
       end
 
-    {receipts(%{operations: pending}, confirmed), fields}
+    receipts =
+      for {key, %{pending?: true, version: version, operation: op}} <- held,
+          versions[key] == version,
+          into: %{},
+          do: {key, op}
+
+    {receipts, notice}
   end
 
-  def receipts(%{operations: ops}, {:verified, versions, _}) do
-    for {key, {version, op}} <- ops, versions[key] == version, into: %{}, do: {key, op}
-  end
+  def confirmation(_, _), do: {%{}, %{}}
 
-  def receipts(_, _), do: %{}
+  def confirmed_fields(notice, entry, rich) do
+    Map.new(notice, fn {key, marker} ->
+      value = Text.stored(entry, key)
+
+      if marker[:retired?] || not Text.safe?(key, value, rich),
+        do: {key, retire(marker)},
+        else: {key, Map.merge(marker, %{initial: value, value: value})}
+    end)
+  end
 end

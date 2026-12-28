@@ -724,13 +724,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     modules = Modules.manifest(payload["blocks"])
     baseline = payload |> Map.put("modules", modules) |> Content.checksum()
 
-    clean? = draft.generation == draft.persisted and draft.checksum == draft.baseline
+    # A dirty generation can still be awaiting its first capture. With no
+    # open copy, the checksum tracks the baseline, even when the next
+    # capture will be an intentional undo to the old baseline.
+    baseline_only? = draft.checksum == draft.baseline
+    clean? = draft.generation == draft.persisted and baseline_only?
 
     socket
     |> put_draft(%{
       draft
       | baseline: baseline,
-        checksum: if(clean?, do: baseline, else: draft.checksum),
+        checksum: if(baseline_only?, do: baseline, else: draft.checksum),
         base_fingerprint: Drafts.fingerprint(entry),
         modules: Map.merge(modules, draft.modules),
         # This tab's own copy holds the edits the form still shows

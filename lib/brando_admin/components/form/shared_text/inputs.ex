@@ -227,8 +227,11 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # can continue its previous edit while peer values stay protected.
   defp untargeted?(member, key, params, nil) do
     case {member.operations[key], fetch(params, key)} do
-      {%{retired?: true} = marker, {:ok, current}} ->
-        current != Text.stored(member.entry, key) and not Entry.echo?(marker, current)
+      {_, {:ok, current}} when is_map_key(member.superseded, key) ->
+        not echo?(member, key, current)
+
+      {%{retired?: true}, {:ok, current}} ->
+        current != Text.stored(member.entry, key) and not echo?(member, key, current)
 
       {%{operation: %{author_id: author}, value: previous, pending?: pending?}, {:ok, current}} ->
         (not pending? or author == member.user.id) and current != previous
@@ -239,6 +242,14 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   end
 
   defp untargeted?(_, _, _, _), do: false
+
+  # A queued event carries the fingerprint of the public input shown
+  # by that form, however many other values the session has since seen.
+  def echo?(member, key, value) do
+    name = to_string(key)
+    digest = Brando.Drafts.checksum(value)
+    Enum.any?(member[:observed_inputs] || [], &(&1[name] == digest))
+  end
 
   defp targeted?({_, language}, [_, _, locale | _]), do: language == locale
   defp targeted?(_, _), do: true
