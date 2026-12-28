@@ -4100,11 +4100,8 @@ defmodule BrandoAdmin.Components.Form do
   # asks which to keep (`relation_conflicts`), and keeps asking
   # after another reconnect (`conflict_bases`). A page rendered without
   # bases asks nothing.
-  defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params, identity: identity}) do
+  defp settle_edit(true = _recovery?, socket, changeset, %{previous: previous, params: params}) do
     offline = offline_fields(socket, params)
-    # The recovered form has a single target. Acknowledge the tab's input
-    # sequence so its other rich editors can retire their offline typing.
-    socket = if identity && offline != [], do: push_event(socket, "b:entry_recovered", identity), else: socket
     relations = relation_fields(socket)
     differs? = &(RelationRows.rows(previous, &1) != RelationRows.rows(changeset, &1))
     recovered = for field <- relations, field in offline or differs?.(field), do: field
@@ -4170,6 +4167,24 @@ defmodule BrandoAdmin.Components.Form do
         do: changeset,
         else: keep_field(changeset, previous, field)
     end)
+  end
+
+  # A read-only tab keeps its offline edits in a private copy. A live text
+  # session may also overlay a newer peer value, so keep the original there
+  # too. In either mode the browser can retire the recovered typing on every
+  # rich input, even though LiveView targets only one control for the form.
+  defp recover_offline_inputs(socket, params) do
+    if offline_fields(socket, params) == [] do
+      socket
+    else
+      keep_copy? = not socket.assigns.tab_editing? or SharedText.active?(socket)
+      socket = if keep_copy?, do: Drafts.offline(socket, :main, params), else: socket
+
+      case SharedText.identity(params) do
+        nil -> socket
+        identity -> push_event(socket, "b:entry_recovered", identity)
+      end
+    end
   end
 
   # The entry fields typed into while the tab was offline, which the Form
@@ -6853,7 +6868,7 @@ defmodule BrandoAdmin.Components.Form do
   # The form counts as recovered all the same: a live preview recovered
   # with it waits for that (`maybe_finish_live_preview_recovery/1`).
   def handle_event("recover_form", params, %{assigns: %{tab_editing?: false}} = socket) do
-    socket = if offline_fields(socket, params) != [], do: Drafts.offline(socket, :main, params), else: socket
+    socket = recover_offline_inputs(socket, params)
     {:noreply, socket |> assign(:form_recovered?, true) |> maybe_finish_live_preview_recovery()}
   end
 
@@ -7009,14 +7024,7 @@ defmodule BrandoAdmin.Components.Form do
         :unchanged -> socket
       end
 
-    # A live shared root may already hold a newer peer edit. Keep the raw
-    # offline form as a separate recovery copy before applying that overlay.
-    socket =
-      if SharedText.active?(socket) and offline_fields(socket, params) != [],
-        do: Drafts.offline(socket, :main, params),
-        else: socket
-
-    validate(params, socket, true)
+    validate(params, recover_offline_inputs(socket, params), true)
   end
 
   def handle_event("open_block_upload_folder_browser", params, socket) do

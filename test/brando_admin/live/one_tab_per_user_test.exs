@@ -258,14 +258,17 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     a = open(c.conn, c.path, "tab-a")
     # its old process is gone: it opens as a tab beside the one that edits
     assert mode(a) == :waiting
+    stream = Ecto.UUID.generate()
 
     params =
       html
       |> recovery_params("#page_form_form")
       |> put_in(["page", "title"], "Typed offline")
       |> Map.put("__offline_edits", "page[title]")
+      |> Map.put("__entry_operation", stream <> ":3")
 
     a |> form() |> render_hook("recover_form", params)
+    assert_push_event(a, "b:entry_recovered", %{stream: ^stream, sequence: 3})
     assert field(a, :title) == "Om oss"
 
     main = Plug.Conn.Query.encode(Map.delete(params, "_target"))
