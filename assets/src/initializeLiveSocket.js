@@ -29,6 +29,7 @@ const SORTABLE_RUNTIME_CLASSES = [
 // #2992): see `Presence/pendingInputs.js`.
 window.addEventListener('pagehide', pending.clear)
 document.addEventListener('input', ({ target }) => pending.typed(target), true)
+document.addEventListener('phx:push', pending.pushed, true)
 document.addEventListener('focusin', ({ target }) => pending.focused(target), true)
 
 document.addEventListener(

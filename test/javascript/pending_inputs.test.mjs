@@ -218,15 +218,48 @@ test("an entry's rich text keeps what its editor wrote while a reply to an earli
   assert.equal(to.attribute, '<p>Typed more</p>')
 })
 
-test("an entry's rich text takes a value the server has from elsewhere", () => {
+function pushChange(inputs, target) {
+  let reply
+  const loadingComplete = new Promise(resolve => { reply = resolve })
+  inputs.pushed({ target, detail: { eventType: 'change', loadingComplete } })
+  return async () => { reply(); await loadingComplete }
+}
+
+test("an entry's rich text waits for the latest change reply even when an earlier edit had the same HTML", async () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>AB</p>', { entry: true })
+  clock.active = el.editor
+  el.editor.focus = el.editor
+  inputs.typed(el)
+  const earlier = pushChange(inputs, el)
+
+  // A second edit can return to the same text in the same clock tick.
+  el.value = '<p>ABC</p>'
+  inputs.typed(el)
+  el.value = '<p>AB</p>'
+  inputs.typed(el)
+  patch(inputs, el, '<p>AB</p>')
+  await earlier()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>AB</p>')
+
+  const latest = pushChange(inputs, el)
+  clock.now = 60000
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>AB</p>')
+  await latest()
+  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
+})
+
+test("an entry's rich text takes a value the server has from elsewhere", async () => {
   const { clock, inputs } = setup()
   const el = input('', { entry: true })
   clock.active = el.editor
   el.editor.focus = el.editor
   el.value = '<p>Typed</p>'
   inputs.typed(el)
+  const reply = pushChange(inputs, el)
   clock.now = 1100
   patch(inputs, el, '<p>Typed</p>')
+  await reply()
 
   // The server agreed, so even a restore within the typing window wins.
   clock.now = 1150

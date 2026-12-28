@@ -292,6 +292,9 @@ export default app => ({
   // taken: a recovered form that arrives after the rejoin is followed as
   // any other patch.
   disconnected() {
+    // LiveView drops outstanding refs on rejoin without resolving their
+    // promises. The recovered form takes over from the interrupted change.
+    pending.releaseRichChange(this._input)
     clearTimeout(this._holdTimer)
     if (!this._held) { this._heldValue = null; this._heldPatches = 0 }
     this._held = true
