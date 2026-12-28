@@ -146,10 +146,9 @@ const saveAndContinue = async page => {
   await page.getByRole('button', { name: 'Save and continue editing' }).click()
 }
 
-// The second editor is typing in the title when the first saves: the form
-// stays behind and refuses to save, and the notice's button loads the
-// session's version over the typing. What the first editor typed after
-// their save and shipped stays theirs, on both pages and in the save.
+// The second editor has focus when the first saves. Typing after the
+// save keeps the second form behind until the notice's button loads the
+// session's version. The first editor's subsequent subtitle survives it.
 test('an editor left behind with typing in a field loads the newer version with the button', async ({ page, secondUserPage }, testInfo) => {
   test.setTimeout(120000)
   const errors = []
@@ -159,7 +158,6 @@ test('an editor left behind with typing in a field loads the newer version with 
   const title = secondUserPage.locator('input[name="article[title]"]')
   const saved = await title.inputValue()
   await title.click()
-  await title.fill('Typed title')
   await syncLV(secondUserPage)
 
   await saveAndContinue(page)
@@ -167,6 +165,8 @@ test('an editor left behind with typing in a field loads the newer version with 
 
   const behind = otherPanel.locator('[data-translation-behind]')
   await expect(behind).toBeVisible({ timeout: 10000 })
+  await title.fill('Typed title')
+  await expect(page.locator('input[name="article[title]"]')).toHaveValue('Typed title')
   await expect(secondUserPage.locator('.blocks-wrapper .entry-block')).toHaveCount(3)
   await expect(title).toHaveValue('Typed title')
   await expect(secondUserPage.locator('input[name="article[year]"]')).toHaveValue('2024')
@@ -180,14 +180,14 @@ test('an editor left behind with typing in a field loads the newer version with 
   await expect(behind).toBeVisible()
   await expect(otherPanel.locator('input[name="translation_review[version_id]"]')).toHaveValue(first)
 
-  // The first editor types a subtitle and leaves the field: it ships
+  // The first editor's subtitle reaches the other form before blur.
   const subtitle = page.locator('textarea[name="article[subtitle]"]')
   const otherSubtitle = secondUserPage.locator('textarea[name="article[subtitle]"]')
   await subtitle.click()
   await subtitle.fill('Subtitle from the first')
   await syncLV(page)
-  await subtitle.press('Tab')
   await expect(otherSubtitle).toHaveValue('Subtitle from the first', { timeout: 10000 })
+  await subtitle.press('Tab')
 
   await behind.scrollIntoViewIfNeeded()
   await secondUserPage.screenshot({ path: testInfo.outputPath('translation-behind-desktop.png') })

@@ -138,17 +138,26 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     save_read(a)
     save_read(b)
-    # B writes after A's write and before A's rebase reaches it: the session
-    # takes the rebase only once B's write is done.
-    session = session_pid(c.identity)
-    :sys.suspend(session)
+    # Hold just the rebase. Both writers must still be able to collect
+    # their entry fields from the session before writing.
+    topic = EditSession.ref_for(c.identity).topic
+    Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
 
-    try do
-      save_write(a)
-      save_write(b)
-    after
-      :sys.resume(session)
-    end
+    :sys.replace_state(b.pid, fn state ->
+      Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
+      state
+    end)
+
+    save_write(a)
+    assert_receive {:edit_session, :blocks, %{kind: :rebase}} = rebase, 5_000
+    save_write(b)
+
+    :sys.replace_state(b.pid, fn state ->
+      Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
+      state
+    end)
+
+    send(b.pid, rebase)
 
     assert block_count(new) == 1
 
@@ -1029,7 +1038,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # rolled back, never existed.
   test "an outside write reaches open editors only once its transaction commits", c do
     _b = open(c.other_conn, c.identity)
-    ref = EditSession.ref(Page, c.identity.id, c.identity.language)
+    ref = EditSession.ref_for(c.identity)
     Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
     page = Repo.get!(Page, c.identity.id)
 

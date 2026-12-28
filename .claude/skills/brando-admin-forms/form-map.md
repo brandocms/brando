@@ -34,7 +34,14 @@ inputs: the `-- Locked media inputs --` comment, `locked_field?`,
 
 ## Entry field sync between editors
 
-The `## Entry field sync` comment in form.ex defines the assigns
+Ordinary input goes through `validate`, `cast_entry_edit`,
+`SharedText.overlay` and `SharedText.accept`. The form's grants are in
+`SharedText.Inputs`, field versions in `Brando.EditSession.Entry` and
+`Brando.EditSession.Text`. Follow `event: "edit_text"` through
+`apply_remote` and `cast_remote` on the receiving form. For a save, see
+`SharedText.with_row_ids`, `record_written_rows` and `announce_text_save`.
+
+The `## Collection sync` comment in form.ex defines the assigns
 (`synced_values`, `unshipped_fields`, `replaced_values`, `held_remote`).
 Shipping: `ship_all_field_changes`, `pending_changes`, `broadcast_field_changes`,
 `event: "ship_field_changes"`, `ship_fields_to` (a joining tab), `announce_join`,

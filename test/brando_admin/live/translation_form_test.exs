@@ -1457,8 +1457,8 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert saved.year == 2030
     end
 
-    # The form has unsaved typing in an entry field when the session moves
-    # on: it stays behind and refuses to submit. The panel's button loads the
+    # Typing in a focused field arrives just after the session moves
+    # on. The form stays behind and refuses to submit. The panel's button loads the
     # session's version, which replaces the typing in the entry fields and
     # keeps the block edits (they are the session's); then it saves.
     test "a form behind with typing in its fields refuses to save until its button loads the session's version",
@@ -1468,7 +1468,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       {_other, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
       uid = first_block_uid(c)
-      type_title(other, "Typed title")
+      focus_field(other, "title")
 
       change_source_again(c, 2030)
       save_and_stay(view)
@@ -1477,6 +1477,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       saved_at = load(c.target.id).updated_at
 
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_title(other, "Typed title")
       assert shown_title(other) == "Typed title"
       assert held_version(other) == to_string(first.id)
 
@@ -1504,6 +1505,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     test "a reviewed submit refused after the session advances releases its blocks for the next save",
          %{conn: conn} = c do
       view = open(conn, c.target.id)
+      await(fn -> form_assigns(view).translation.decided? end)
       uid = first_block_uid(c)
       type_title(view, "Typed title")
       view |> element("button[phx-click*='review_entry']") |> render_click()
@@ -1617,12 +1619,13 @@ defmodule BrandoAdmin.TranslationFormTest do
       view = open_version(conn, c.target.id, first)
       {_other, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
-      type_title(other, "Typed title")
+      focus_field(other, "title")
 
       change_source_again(c, 2030)
       save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_title(other, "Typed title")
 
       change_year(c, 2031)
       save_and_stay(view)
@@ -1675,13 +1678,14 @@ defmodule BrandoAdmin.TranslationFormTest do
       view = open_version(conn, c.target.id, first)
       {_other, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
-      type_title(other, "Typed title")
+      focus_field(other, "title")
 
       change_source_again(c, 2030)
       save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_title(other, "Typed title")
 
       {:ok, _} = SyncTest.update_article(c.target.id, %{slug: "written-elsewhere"}, c.current_user)
       refute Translations.pending_base_current?(Article, c.target.id, third.id)
@@ -1728,14 +1732,15 @@ defmodule BrandoAdmin.TranslationFormTest do
       view = open_version(conn, c.target.id, first)
       {_other, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
-      # typing that has not shipped yet: the first editor's save leaves it
-      type_field(other, "subtitle", "Typed subtitle")
+      # The final input arrives after the first editor's save.
+      focus_field(other, "subtitle")
 
       change_source_again(c, 2030)
       save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_field(other, "subtitle", "Typed subtitle")
 
       type_and_leave(view, "title", "Title from the first")
       await_selector(other, "input[name='article[title]'][value='Title from the first']")
@@ -1758,10 +1763,11 @@ defmodule BrandoAdmin.TranslationFormTest do
       view = open_version(conn, c.target.id, first)
       {_, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
-      type_field(other, "subtitle", "Local subtitle")
+      focus_field(other, "subtitle")
       change_source_again(c, 2030)
       save_and_stay(view)
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_field(other, "subtitle", "Local subtitle")
 
       target = with_target(view, cid_of(view, "#article_form-el"))
       path = ~w(article title)
@@ -1800,7 +1806,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert shown_title(other) == "Title from the first"
     end
 
-    defp focus_field(view, field),
+    def focus_field(view, field),
       do: view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("focus", %{"field" => "article[#{field}]"})
 
     defp blur_field(view, field),
@@ -2142,14 +2148,15 @@ defmodule BrandoAdmin.TranslationFormTest do
       view = open_version(conn, c.target.id, first)
       {_other, other_conn} = other_conn()
       other = open_version(other_conn, c.target.id, first)
-      # unsaved typing in an entry field keeps the form behind
-      type_title(other, "Typed title")
+      # The focused field waits for its last input across the save.
+      focus_field(other, "title")
 
       change_source_again(c, 2030)
       save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, c.target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
+      type_title(other, "Typed title")
       target = load(c.target.id)
 
       Brando.EditSessionRejoin.hold(view)
@@ -2298,6 +2305,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
       shown_year: 1,
       waiting?: 1,
       save_and_stay: 1,
+      focus_field: 2,
       type_title: 2,
       load_session_version: 1
     ]
@@ -2463,12 +2471,13 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     view = open_version(conn, c.target.id, first)
     {other_user, other_conn} = other_conn()
     other = open_version(other_conn, c.target.id, first)
-    type_title(other, "Typed title")
+    focus_field(other, "title")
 
     change_source_again(c, 2030)
     save_and_stay(view)
     await_selector(view, "input[name='article[year]'][value='2030']")
     await_selector(other, "#translation-panel [data-translation-behind]")
+    type_title(other, "Typed title")
 
     Brando.endpoint().subscribe("user:#{other_user.id}")
     other |> element("#translation-panel [data-testid=translation-ai-all]") |> render_click()

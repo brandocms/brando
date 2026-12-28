@@ -10,8 +10,8 @@ defmodule BrandoAdmin.SharedTextTest do
   alias Brando.Pages.Page
   alias Yex.Text
 
-  setup %{current_user: me, conn: conn} do
-    put_test_env(:collaborative_text, true)
+  setup %{current_user: me, conn: conn} = c do
+    put_test_env(:collaborative_text, Map.get(c, :shared, true))
     page = Factory.insert(:page, creator: me, title: "Om oss", uri: "om-oss-#{System.unique_integer([:positive])}")
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     other_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
@@ -57,6 +57,44 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp shown(view), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", "title"])
+
+  defp type_title(view, value) do
+    params = form_params(render(view), "#page_form_form")
+    input = params |> put_in(~w(page title), value) |> Map.put("_target", ~w(page title))
+    view |> element("#page_form_form") |> render_change(input)
+  end
+
+  for callback <- [:announce, :fail_callback] do
+    @tag shared: false, callback: callback, capture_log: true
+    test "ordinary undo during a peer's after_save callback survives #{callback}", %{a: a, b: b, page: page} = c do
+      type_title(a, "First")
+      await(fn -> shown(b) == "First" end)
+      pid = EditSession.whereis(EditSession.ref_for(page))
+      first = EditSession.text(pid, :operations).title.operation
+      task = pause_after_save(b, "page")
+      assert_receive {:written, %{title: "First"}}, 5_000
+      type_title(a, page.title)
+      undo = EditSession.text(pid, :operations).title.operation
+      refute first == undo
+
+      if c.callback == :announce do
+        send(b.pid, :announce)
+        Task.await(task, 5_000)
+        assert form_assigns(b).saved_operations == %{title: first}
+        await(fn -> shown(b) == page.title end)
+      else
+        fail_callback(b, task)
+        await(fn -> source(a).data.title == "First" end)
+      end
+
+      assert Repo.reload!(page).title == "First"
+      assert EditSession.text(pid, :operations).title.pending?
+      assert shown(a) == page.title
+      save(a, "page", form_params(render(a), "#page_form_form"))
+      assert Repo.reload!(page).title == page.title
+      assert form_assigns(a).saved_operations == %{title: undo}
+    end
+  end
 
   test "two writers and a stale validate use the session value", c do
     %{a: a, b: b, page: page} = c
@@ -151,7 +189,12 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   @tag :capture_log
-  test "a refused save leaves the merged value in the recovery copy", %{a: a, b: b, page: page, me: me} do
+  test "a refused save preserves a peer’s live text without adopting it in a private recovery copy", %{
+    a: a,
+    b: b,
+    page: page,
+    me: me
+  } do
     bound = text(b, %{bind: true})
     assert %{ok: true} = text(b, insert(bound, "Shared "))
     await(fn -> shown(a) == "Shared Om oss" end)
@@ -174,7 +217,26 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.get!(Page, page.id).title == "Om oss"
     assert shown(a) == "Shared Om oss"
     [copy] = Drafts.list(Drafts.identity(Page, page.id, me.id))
-    assert copy.payload["main"]["title"] == "Shared Om oss"
+    refute Map.has_key?(copy.payload["main"], "title")
+    assert copy.payload["main"]["uri"] == ""
+
+    # After contributing text, the merged field belongs in A's copy.
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "Our "))
+    await(fn -> shown(a) == "Our Shared Om oss" end)
+    params = a |> render() |> form_params("#page_form_form")
+
+    a
+    |> with_target(cid_of(a, "#page_form-el"))
+    |> render_hook("draft_capture", %{
+      "main" => Plug.Conn.Query.encode(params),
+      "blocks" => %{},
+      "generation" => 2,
+      "request_id" => 2
+    })
+
+    assert_push_event(a, "b:draft-saved", %{}, 5_000)
+    [copy] = Drafts.list(Drafts.identity(Page, page.id, me.id))
+    assert copy.payload["main"]["title"] == "Our Shared Om oss"
   end
 
   test "a locked input cannot bind to an editable form's document", %{me: me, conn: conn} do
@@ -1476,7 +1538,9 @@ defmodule BrandoAdmin.SharedTextTest do
     for view <- [a, b] do
       await(fn ->
         assigns = form_assigns(view)
-        assigns.form.source.data.subtitle == outside and assigns.synced_values[:subtitle] == saved.subtitle
+
+        assigns.form.source.data.subtitle == outside and
+          Ecto.Changeset.get_field(assigns.form.source, :subtitle) == saved.subtitle
       end)
     end
 
@@ -3506,7 +3570,10 @@ defmodule BrandoAdmin.SharedTextTest do
     await_selector(plain, "#{@panel} .ai-proposal[data-status=ready]")
 
     if action == "Replace" do
-      plain |> form("#article_form_form") |> render_change(%{"article" => %{"subtitle" => "Changed"}})
+      # Change the underlying record, so the suggestion conflicts and no
+      # pending edit masks the subsequent outside replacement.
+      article |> Ecto.Changeset.change(subtitle: "<p>Changed</p>") |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> Ecto.Changeset.get_field(source(plain), :subtitle) == "<p>Changed</p>" end)
       plain |> element("#{@panel} button", "Accept") |> render_click()
       await_selector(plain, "#{@panel} [data-testid=field-ai-conflict]")
     end
@@ -3587,26 +3654,33 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(article).subtitle == "Pending"
   end
 
-  defp locked_subtitle(c) do
-    {article, a, b, path} = subtitle_forms(c)
+  defp locked_subtitle(c, form \\ "no-blocks") do
+    {article, a, b, path} = subtitle_forms(c, form)
     assert %{ok: true} = text(a, replace(text(a, %{bind: true}, path), "Pending"), path)
     {article, a, b, path}
   end
 
-  defp subtitle_forms(c) do
+  defp subtitle_forms(c, form) do
     attrs = %{title: "Article", slug: "read-only", subtitle: "Before", language: "en", status: "draft"}
     {:ok, article} = Brando.SyncTest.create_article(attrs, c.me)
     url = "/admin/articles/update/#{article.id}/no-blocks"
     admin = Factory.insert(:random_user, role: :admin, config: %Brando.Users.UserConfig{})
     {a, _} = live_form(c.conn, url, "article_form")
-    {b, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), admin), url, "article_form")
+
+    {b, _} =
+      live_form(
+        log_in_user(Phoenix.ConnTest.build_conn(), admin),
+        "/admin/articles/update/#{article.id}/#{form}",
+        "article_form"
+      )
+
     path = ~w(article subtitle)
     assert %{error: true} = text(b, %{bind: true}, path)
     {article, a, b, path}
   end
 
   test "a stale form cannot reset a locked subtitle first bound after the peer saved", c do
-    {article, a, b, path} = subtitle_forms(c)
+    {article, a, b, path} = subtitle_forms(c, "locked")
     hold_notice(article, b)
     save(a, "article", put_in(article_params(a), path, "Saved"))
     assert_receive {:entry_saved, _}, 5_000
@@ -3620,7 +3694,7 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   test "a stale form saving only status cannot rebaseline a locked subtitle", c do
-    {article, a, b, path} = locked_subtitle(c)
+    {article, a, b, path} = locked_subtitle(c, "locked")
     pid = EditSession.whereis(EditSession.ref_for(article))
     hold_notice(article, b)
     save(a, "article", article_params(a))

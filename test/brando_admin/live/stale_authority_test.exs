@@ -907,12 +907,12 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       assert role_reads(view.pid) == 1
     end
 
-    test "a keystroke in an entry form reads the role no more than before", c do
+    test "a keystroke in an entry form reads the role once before sharing", c do
       page = Factory.insert(:page, title: "Before", uri: "stale-keystroke", status: :draft)
       {:ok, view, _} = live(c.conn, "/admin/pages/update/#{page.id}")
       role_reads(view.pid)
       view |> form("#page_form_form", %{"page" => %{"title" => "Typed"}}) |> render_change()
-      assert role_reads(view.pid) == 0
+      assert role_reads(view.pid) == 1
     end
   end
 

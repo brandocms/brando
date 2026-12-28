@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.RelationRows
+  alias BrandoAdmin.Components.Form.SharedText
 
   def init(%{assigns: %{draft: %{initialized?: true}}} = socket), do: socket
 
@@ -49,7 +50,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       }
 
       baseline = Content.checksum(payload)
-      current = Content.checksum(%{payload | "main" => main_params(socket, socket.assigns.form.source)})
+      {_, own} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
+      current = Content.checksum(%{payload | "main" => own})
 
       state = %{
         initialized?: true,
@@ -234,12 +236,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         do: socket.assigns.schema.changeset(socket.assigns.entry, raw, socket.assigns.current_user),
         else: socket.assigns.form.source
 
+    cs = Brando.RichText.validate_form(cs, blueprint)
+    offline = String.split(main["__offline_edits"] || "", " ", trim: true)
+    held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
+    {private, comparison} = SharedText.private_params(socket, held, offline)
+
     capture = %{
       id: id,
       generation: draft.generation,
       client_generation: params["generation"],
       request_id: params["request_id"],
-      main: held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale),
+      main: private,
+      comparison: comparison,
       parts: %{},
       expected: expected,
       kind: kind
@@ -316,7 +324,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         revision -> Map.put(payload, "working_copy", %{"revision" => revision})
       end
 
-    checksum = Content.checksum(payload)
+    checksum =
+      if capture.main != capture.comparison and
+           Content.checksum(%{payload | "main" => capture.comparison}) == draft.baseline,
+         do: draft.baseline,
+         else: Content.checksum(payload)
+
     generation = max(capture.generation, draft.persisted + if(checksum != draft.checksum, do: 1, else: 0))
 
     case persist_capture(socket, draft, checksum, generation, payload) do
@@ -656,16 +669,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     modules = Modules.manifest(payload["blocks"])
     baseline = payload |> Map.put("modules", modules) |> Content.checksum()
 
+    clean? = draft.generation == draft.persisted and draft.checksum == draft.baseline
+
     socket
     |> put_draft(%{
       draft
       | baseline: baseline,
+        checksum: if(clean?, do: baseline, else: draft.checksum),
         base_fingerprint: Drafts.fingerprint(entry),
         modules: Map.merge(modules, draft.modules),
         # This tab's own copy holds the edits the form still shows
         candidates: Enum.reject(candidates(socket, draft.identity, baseline), &(&1.id == draft.id))
     })
-    |> dirty()
+    |> then(&if(clean?, do: &1, else: dirty(&1)))
   rescue
     _ -> fail_capture(socket)
   end

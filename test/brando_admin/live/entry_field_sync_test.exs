@@ -1,8 +1,7 @@
 defmodule BrandoAdmin.EntryFieldSyncTest do
   # Two editors in one entry's fields (title, URI), through real LiveViews.
-  # Each edit is an op on the one field the editor changed: an editor ships
-  # what it changed since its last shipment, a value set back to the saved
-  # one included, and never a value it merely holds.
+  # The entry session orders the targeted inputs, including reverts. A
+  # stale sibling that the browser happens to send is never an edit.
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
@@ -101,19 +100,24 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     assert_both(c, %{"title" => "Om oss", "uri" => "om-oss-a"})
   end
 
-  # A cleared title doesn't cast: shipped, it would be the title A opened
-  # with, which A didn't type. B keeps the last title A sent.
-  test "a title cleared after it shipped sends the other editor nothing", c do
+  test "a cleared title reaches the peer before blur and remains blank across sibling edits", c do
     edit(c.a, "title", "Om oss, A")
     await_shown(c.b, "title", "Om oss, A")
 
-    edit(c.a, "title", "")
+    focus(c.a, "title")
+    type(c.a, "title", "")
+    await_shown(c.b, "title", "")
+    assert Keyword.has_key?(form_errors(c.b), :title)
+    blur(c.a)
     edit(c.a, "uri", "om-oss-a")
     await_shown(c.b, "uri", "om-oss-a")
     settle(c.a) && settle(c.b)
 
     assert shown(c.a, "title") == ""
-    assert shown(c.b, "title") == "Om oss, A"
+    assert shown(c.b, "title") == ""
+    type(c.b, "title", "Corrected")
+    await_shown(c.a, "title", "Corrected")
+    refute Keyword.has_key?(form_errors(c.a), :title)
   end
 
   test "a required field saved blank and cleared again reaches the other editor blank", c do
@@ -147,8 +151,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     await(fn -> form_field(b, :unpublish_at) == ~U[2026-03-01 10:00:00Z] end)
   end
 
-  # A date that doesn't cast is no change either: B keeps the last one A sent.
-  test "a date typed that doesn't cast sends the other editor nothing", c do
+  test "an invalid date and its correction reach the other editor as input", c do
     Repo.update_all(from(p in Page, where: p.id == ^c.page.id),
       set: [publish_at: ~U[2026-01-01 10:00:00Z], unpublish_at: ~U[2026-03-01 10:00:00Z]]
     )
@@ -164,7 +167,11 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     await_shown(b, "uri", "om-oss-a")
     settle(a) && settle(b)
 
-    assert form_field(b, :unpublish_at) == ~U[2026-06-01 10:00:00Z]
+    assert Keyword.has_key?(form_errors(b), :unpublish_at)
+    assert source(b).params["unpublish_at"] == "not a date"
+    edit_dates(b, "unpublish_at", %{"unpublish_at" => "2026-07-01T10:00:00Z"})
+    await(fn -> form_field(a, :unpublish_at) == ~U[2026-07-01 10:00:00Z] end)
+    refute Keyword.has_key?(form_errors(a), :unpublish_at)
   end
 
   # The date inputs don't redraw their value: a keystroke sends the dates as
@@ -183,11 +190,13 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     blur(view, field)
   end
 
-  defp form_errors(view) do
+  defp form_errors(view), do: source(view).errors
+
+  defp source(view) do
     {components, _, _} = :sys.get_state(view.pid).components
 
     Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source.errors
+      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source
       _ -> nil
     end)
   end
@@ -305,8 +314,8 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     end)
   end
 
-  # A's title reaches the joiner from B as well; the other editors are not
-  # sent values they already hold.
+  # A join reads the document directly. No scalar is rebroadcast on the
+  # collection topic, even when B is still typing.
   test "an editor who joins gets the unsaved fields", c do
     edit(c.a, "title", "Om oss, A")
     await_shown(c.b, "title", "Om oss, A")
@@ -322,7 +331,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     assert_both(c, %{"title" => "Om oss, A", "uri" => "om-oss-b"})
 
     to_everyone = for {:fields_shipped, %{to: nil, changes: changes}} <- messages(), change <- changes, do: change.field
-    assert to_everyone == [:uri]
+    assert to_everyone == []
   end
 
   # The reconnected tab's browser sends its old form (`recover_form`); the
@@ -381,9 +390,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     end)
   end
 
-  # Both send the title at once: each gets the other's value while still
-  # in the field, and leaving it, the one who typed ships theirs on top. The
-  # clocks make both end with the same title.
+  # A blur may arrive in any order. The last input wins.
   test "two editors leaving one field at once end with the same value", c do
     focus(c.a, "title")
     focus(c.b, "title")
@@ -394,7 +401,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     blur(c.b)
 
     settle(c.a) && settle(c.b)
-    assert shown(c.a, "title") == shown(c.b, "title")
+    assert_both(c, %{"title" => "Om oss, B"})
   end
 
   # "Save and continue editing": the form stays open after the save. A save
@@ -408,17 +415,14 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
   defp saved_title(page), do: Repo.get!(Page, page.id).title
 
-  # Clocks follow the wall clock, so an edit made after another one wins
-  # even when its tab has never heard of the other: here B opens after A's
-  # save and knows no clocks, and A's clocks are five edits ahead.
+  # An edit made after a reload wins even while an older editor cannot reply.
   test "edits after a save and a reload win, both ways", c do
     for n <- 1..5, do: edit(c.a, "title", "Om oss #{n}")
     await_shown(c.b, "title", "Om oss 5")
     save_and_stay(c.a)
     await(fn -> saved_title(c.page) == "Om oss 5" end)
 
-    # B reloads and edits before A has answered its join: B knows none of
-    # A's clocks when it ships.
+    # B reloads and edits while A is suspended.
     kill_live(c.b)
     :sys.suspend(c.a.pid)
     b = open(c.other_conn, c.page)
@@ -461,9 +465,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})
   end
 
-  # The same when the others' join reply reaches the tab after its
-  # recovered form: the recovery shipped the typing with a new clock,
-  # which the older value in the reply doesn't beat (`take_newer/2`).
+  # The same while the other editor cannot participate in recovery.
   test "typing done offline survives a join reply after the recovery", c do
     edit(c.b, "title", "Om oss, B")
     await_shown(c.a, "title", "Om oss, B")

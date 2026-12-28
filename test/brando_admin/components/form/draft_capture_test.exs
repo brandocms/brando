@@ -42,6 +42,7 @@ defmodule BrandoAdmin.Components.Form.DraftCaptureTest do
       client_generation: 1,
       request_id: 1,
       main: payload["main"],
+      comparison: payload["main"],
       expected: [{:block, "blocks"}, {:transformer, "items"}],
       parts: %{{:transformer, "items"} => payload["transformers"]["items"]},
       kind: kind

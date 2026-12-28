@@ -13,52 +13,119 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Blueprint.Forms
   alias Brando.Blueprint.Forms.Input
   alias Brando.EditSession
+  alias Brando.EditSession.Entry
   alias Brando.EditSession.Text
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.LockedFields
+  alias BrandoAdmin.Components.Form.SharedText.Inputs
   alias BrandoAdmin.Components.Form.SharedText.Rows
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
-  def join(%{assigns: %{entry: %{id: id} = entry, layout: :entry, blocks_detached?: false}} = socket)
-      when not is_nil(id) do
-    user = socket.assigns.current_user
-    ref = EditSession.ref_for(entry)
+  # A creation has no primary key yet. Only this editor of the same form
+  # in the same site can reconnect to its private session.
+  def new_creation(socket) do
+    id = Ecto.UUID.generate()
+    token = Phoenix.Token.sign(Brando.endpoint(), "entry creation", {creation_scope(socket), id})
+    socket |> assign(:creation_id, id) |> assign(:creation_token, token)
+  end
 
-    with true <- connected?(socket) and Brando.config(:collaborative_text) == true,
-         {:ok, record} <- readable(%{entry: entry, user: user, ref: ref}),
-         access = Tabs.current(),
-         writable = access.mode == :editing and Boundary.may_update?(user, record),
-         rows = Rows.keys(socket.assigns.form.source),
-         # Without sessionStorage a reconnect has no stable tab ID. Keep
-         # a waiting tab's receipts separate from the editing tab's.
-         opts = [user_id: user.id, tab: access[:browser_tab] || access.mode, read_only: not writable, rows: rows],
-         {:ok, pid, epoch, values} <- EditSession.join_text(ref, opts) do
-      id = socket.assigns.id
-      if match?(%{pid: previous} when previous != pid, membership(socket)), do: detach(socket)
-      monitor = monitor(id, pid)
+  def recover_creation(%{assigns: %{entry: %{id: nil}}} = socket, %{"__entry_creation" => token}) when is_binary(token) do
+    scope = creation_scope(socket)
 
-      member = %{
-        pid: pid,
-        monitor: monitor,
-        user: user,
-        entry: entry,
-        ref: ref,
-        form: socket.assigns.form_blueprint,
-        mixed: mixed_fields(entry.__struct__, socket.assigns.form_blueprint),
-        rows: rows
-      }
+    case Phoenix.Token.verify(Brando.endpoint(), "entry creation", token, max_age: :infinity) do
+      {:ok, {^scope, id}} when id != socket.assigns.creation_id ->
+        {:ok, socket |> assign(:creation_id, id) |> assign(:creation_token, token)}
 
-      Process.put({__MODULE__, id}, member)
-      socket = assign(socket, :text_session, if(writable, do: epoch, else: false))
-      {read_only_inputs(socket, member), changes(socket, member, values)}
+      _ ->
+        :unchanged
+    end
+  end
+
+  def recover_creation(_, _), do: :unchanged
+
+  defp creation_scope(%{assigns: assigns}),
+    do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
+
+  def identity(%{"__entry_operation" => <<stream::binary-size(36), ":", digits::binary>>}) when byte_size(digits) <= 16 do
+    with {:ok, id} <- Ecto.UUID.cast(stream), {n, ""} when n > 0 <- Integer.parse(digits) do
+      %{stream: id, sequence: n}
     else
-      _ -> if membership(socket), do: {detach(socket), []}, else: {socket, []}
+      _ -> nil
+    end
+  end
+
+  def identity(_), do: nil
+
+  def join(%{assigns: %{entry: %{id: id} = entry, layout: :entry, blocks_detached?: false}} = socket) do
+    creation = socket.assigns[:creation_id]
+    old = membership(socket)
+
+    with true <- connected?(socket) and (not is_nil(id) or not is_nil(creation)),
+         {:ok, member} <- authorized(socket, new_member(socket, entry, creation)),
+         writable = can_edit?(member),
+         opts = join_options(member, creation, writable, held(member, old)),
+         {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
+      if old && old.pid != pid, do: detach(socket)
+      joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
+    else
+      _ -> if old, do: {detach(socket), []}, else: {socket, []}
     end
   end
 
   def join(socket), do: {socket, []}
+
+  defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
+  defp held(_, _), do: %{}
+
+  defp new_member(socket, entry, creation) do
+    bound? = not is_nil(entry.id) and Brando.config(:collaborative_text) == true
+
+    %{
+      id: socket.assigns.id,
+      user: socket.assigns.current_user,
+      entry: entry,
+      ref: if(entry.id, do: EditSession.ref_for(entry), else: EditSession.ref(entry.__struct__, "new-#{creation}")),
+      form: socket.assigns.form_blueprint,
+      frontend: socket.assigns[:frontend_edit],
+      fields: Inputs.describe(socket),
+      mixed: mixed_fields(entry.__struct__, socket.assigns.form_blueprint),
+      rows: if(bound?, do: Rows.keys(socket.assigns.form.source), else: MapSet.new()),
+      bound?: bound?,
+      operations: %{}
+    }
+  end
+
+  defp joined(socket, member, pid, epoch, {values, operations}) do
+    monitor = monitor(member.id, pid)
+    member = Map.merge(member, %{pid: pid, monitor: monitor, operations: visible(member, operations)})
+    remember(member)
+    values = Map.merge(values, Map.new(member.operations, fn {key, op} -> {key, op.value} end))
+    socket = assign(socket, :text_session, if(member.bound?, do: epoch))
+    socket = if member.bound?, do: read_only_inputs(socket, member), else: socket
+    {socket, Enum.reject(changes(socket, member, values), &unchanged?(socket.assigns.form.source, &1))}
+  end
+
+  defp join_options(member, creation, writable, held) do
+    access = Tabs.current()
+
+    [
+      user_id: member.user.id,
+      tab: access[:browser_tab] || access.mode,
+      read_only: not writable,
+      form: member.form.name,
+      creation_id: creation,
+      language: Map.get(member.entry, :language),
+      rich: member.fields.rich,
+      rows: member.rows,
+      projection: true,
+      held: held
+    ]
+  end
+
+  defp remember(member), do: Process.put({__MODULE__, member.id}, member)
+
+  defp visible(member, operations), do: Map.filter(operations, fn {key, held} -> Inputs.allowed?(member, key, held) end)
 
   defp monitor(id, pid) do
     case Process.get({__MODULE__, id}) do
@@ -88,41 +155,184 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp membership(%{assigns: %{id: id}}), do: Process.get({__MODULE__, id})
   defp membership(_socket), do: nil
 
-  # Policies inspect persisted columns (e.g. the current owner). Query the
-  # scoped record, without form preloads, only in groups mode. Legacy mode
-  # checks the stored role and does not have per-record policies.
-  defp readable(%{entry: %schema{id: id} = entry, user: user, ref: ref}) do
-    record =
-      if Brando.Authorization.enabled?() do
-        scope = Boundary.actor_scope(user)
-        scope |> Brando.Authorization.scope(:read, schema) |> Brando.Repo.get(id)
-      else
-        entry
+  defp operations(socket) do
+    case membership(socket) do
+      nil -> %{}
+      member -> member.operations
+    end
+  end
+
+  def authored(socket) do
+    for {key, %{pending?: true, operation: op}} <- operations(socket),
+        op.author_id == socket.assigns.current_user.id,
+        uniq: true,
+        do: Entry.parent(key)
+  end
+
+  def received(socket) do
+    for {key, %{pending?: true, operation: op}} <- operations(socket),
+        op.author_id != socket.assigns.current_user.id,
+        do: key
+  end
+
+  # A private copy must never adopt a value just because the browser
+  # displayed it. Omit the other editor's leaves. Use the stored leaves
+  # only for deciding whether this editor has anything to recover.
+  def private_params(socket, params, offline) do
+    member = membership(socket)
+
+    params =
+      case member do
+        nil ->
+          params
+
+        member ->
+          for field <- member.fields.rich,
+              key = to_string(field),
+              not Inputs.shareable?(member, field, params[key]),
+              reduce: params do
+            acc -> Map.delete(acc, key)
+          end
       end
 
-    with %{__struct__: ^schema} <- record,
-         ^ref <- EditSession.ref_for(record),
-         :ok <- Boundary.authorize(user, :read, record) do
-      {:ok, record}
+    received =
+      for key <- received(socket),
+          name = socket.assigns.singular <> Enum.map_join(Entry.path(key), &"[#{&1}]"),
+          name not in offline,
+          do: key
+
+    omitted = received ++ hidden_edits(member, params)
+
+    Enum.reduce(omitted, {params, params}, fn key, {private, comparison} ->
+      value = Brando.Drafts.Params.snapshot(Text.stored(socket.assigns.entry, key))
+      {omit(private, key), overlay_field({key, value}, comparison, socket.assigns.form.source)}
+    end)
+  end
+
+  # Once hidden, a peer's operation is no longer in this replica. A
+  # delayed capture can still contain it. An explicit local action on a
+  # hidden sibling, by contrast, remains in the replica until saved.
+  defp hidden_edits(nil, _), do: []
+
+  defp hidden_edits(member, params) do
+    for field <- Inputs.omitted(member),
+        not Map.has_key?(member.operations, field),
+        {:ok, value} <- [Map.fetch(params, to_string(field))],
+        value != Brando.Drafts.Params.snapshot(Text.stored(member.entry, field)),
+        do: field
+  end
+
+  defp omit(params, {field, locale}), do: Map.update(params, to_string(field), %{}, &Map.delete(&1 || %{}, locale))
+  defp omit(params, field), do: Map.delete(params, to_string(field))
+
+  # Loading a partial copy or translation leaves an omitted input alone.
+  # This includes a second language of the same localized input.
+  defp missing(member, changeset, source) do
+    for {key, %{pending?: true} = held} <- visible(member, member.operations),
+        keep?(source, member, changeset, key, held),
+        into: %{},
+        do: {key, held.value}
+  end
+
+  # A picker can hold an older changeset than its parent. A field absent
+  # from its explicit changes must not undo another editor's typing.
+  defp keep?(:action, member, changeset, key, held) do
+    field = Entry.parent(key)
+    omitted? = not Map.has_key?(changeset.changes, field) and not Keyword.has_key?(changeset.errors, field)
+
+    held.operation.author_id != member.user.id and (omitted? or Inputs.carried?(changeset, key))
+  end
+
+  defp keep?(:translation, _, _, _, _), do: true
+  defp keep?(_, _, changeset, key, _), do: omitted?(changeset.params || %{}, key)
+
+  defp omitted?(params, {field, locale}), do: not Map.has_key?(params[to_string(field)] || %{}, locale)
+  defp omitted?(params, key), do: not Map.has_key?(params, to_string(key))
+
+  def keep_missing(socket, changeset, source) do
+    case membership(socket) do
+      nil -> []
+      member -> scalar_changes(changeset, missing(member, changeset, source))
+    end
+  end
+
+  def discard(socket, entry) do
+    with %{} = member <- membership(socket),
+         {:ok, member} <- authorized(socket, member),
+         true <- can_edit?(member) do
+      edits =
+        for {key, %{pending?: true, operation: op, order: order}} <- visible(member, member.operations),
+            op.author_id == member.user.id,
+            value <- [Text.stored(entry, key)],
+            Inputs.shareable?(member, key, value),
+            do: %{key: key, value: value, initial: value, source: :discard, identity: nil, order: order}
+
+      submit(member, edits)
+    end
+
+    socket
+  end
+
+  defp authorized(socket, member) do
+    entry = socket.assigns[:entry] || member.entry
+    {prefix, schema, _, _} = member.ref.key
+
+    with true <- prefix == Brando.Tenant.current_prefix(),
+         true <- entry.__struct__ == schema and entry.id == member.entry.id,
+         {:ok, access} <- Boundary.editor_access(member.user, entry) do
+      frontend = Map.get(socket.assigns, :frontend_edit, member.frontend)
+      {:ok, Inputs.authorize(%{member | entry: entry, frontend: frontend}, socket.assigns.form, access)}
     else
       _ -> :error
     end
-  rescue
-    _ -> :error
   end
 
-  defp writable?(member) do
-    with true <- Tabs.editing?(), {:ok, record} <- readable(member) do
-      Boundary.may_update?(member.user, record)
+  defp can_edit?(member), do: Tabs.editing?() and member.access.write?
+
+  # Row locks, input grants and collection all use one current reading of
+  # the account. Never carry it over to another validation or submit.
+  def save_access(socket) do
+    with %{} = member <- membership(socket),
+         {:ok, fresh} <- authorized(socket, member),
+         true <- can_edit?(fresh) do
+      %{superuser?: fresh.access.superuser?, member: fresh}
     else
-      _ -> false
+      nil -> %{superuser?: Boundary.superuser?(socket.assigns.current_user), member: nil}
+      _ -> %{superuser?: false, member: :forbidden}
     end
   end
 
-  def may_save?(socket) do
-    case membership(socket) do
+  # A controlling input can change with the submit itself or while the
+  # other editor's validation is in flight. Cast again without any inputs
+  # it hides. Each retry strictly reduces the original set of grants.
+  def restrict_collection(%{fields: %{conditional?: true}} = member, changeset) do
+    current = Inputs.authorize(member, Phoenix.Component.to_form(changeset), member.access)
+    hidden = member.offered -- current.offered
+
+    if hidden == [] do
+      :ok
+    else
+      EditSession.text(member.pid, :release_rows)
+      visible = Map.take(member.visible, Map.keys(current.visible))
+      {:retry, %{member | offered: member.offered -- hidden, visible: visible}}
+    end
+  end
+
+  def restrict_collection(_, _), do: :ok
+
+  # Block rendering can run between the final collection and the write.
+  # Check both the record and the collected inputs again before handing
+  # the changeset to the context.
+  def may_save?(socket, snapshot \\ %{superuser?: false}) do
+    with %{} = member <- membership(socket),
+         {:ok, fresh} <- authorized(socket, member),
+         true <- can_edit?(fresh),
+         true <- not snapshot.superuser? or fresh.access.superuser? do
+      versions = snapshot[:versions] || %{}
+      length(writable_keys(socket, fresh, versions, [])) == map_size(versions)
+    else
       nil -> true
-      member -> writable?(member)
+      _ -> false
     end
   end
 
@@ -131,9 +341,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # the collection even on validation failure. If a callback raises, let
   # the session's monitor handle the uncertain commit.
   def with_row_ids(socket, changeset, save, store) do
-    with %{pid: pid} <- membership(socket),
+    with %{pid: pid} = member <- membership(socket),
          nil <- get_in(save, [:text_snapshot, :unavailable?]),
-         {prepared, keys} <- if(changeset.valid?, do: Rows.assign_ids(changeset), else: {changeset, %{}}),
+         {prepared, keys} <-
+           if(member.bound? and changeset.valid?, do: Rows.assign_ids(changeset), else: {changeset, %{}}),
          true <- keys != %{} or get_in(save, [:text_snapshot, :versions]) not in [nil, %{}] do
       save =
         if keys == %{} do
@@ -174,12 +385,38 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  def active?(socket), do: not is_nil(membership(socket))
+  # A site's context can drop a change in prepare_changes. A returned
+  # column still equal to the old row is evidence for an undo or a no-op,
+  # not for a different value the form asked it to write. Replacements
+  # (e.g. a disambiguated URL) still need the subsequent database check.
+  def accepted_versions(%{text_snapshot: %{versions: versions}, changeset: changeset} = save, entry) do
+    accepted =
+      Map.filter(versions, fn
+        {{_, _, _}, _} ->
+          true
+
+        {key, _} ->
+          previous = Text.stored(changeset.data, key)
+          Text.stored(entry, key) != previous or requested(changeset, key) == previous
+      end)
+
+    put_in(save.text_snapshot.versions, accepted)
+  end
+
+  def accepted_versions(save, _), do: save
+
+  defp requested(changeset, {field, lang}), do: translations(changeset, field)[lang] || ""
+  defp requested(changeset, field), do: Changeset.get_field(changeset, field)
+
+  def active?(socket), do: match?(%{bound?: true}, membership(socket))
+
+  def joined?(socket), do: not is_nil(membership(socket))
 
   def event(socket, %{"path" => path} = params) when is_list(path) do
-    with %{pid: pid, user: user} = member <- membership(socket),
+    with %{pid: pid, user: user, bound?: true} = member <- membership(socket),
          true <- length(path) <= 12 and Enum.all?(path, &is_binary/1),
-         true <- writable?(member),
+         {:ok, member} <- authorized(socket, member),
+         true <- can_edit?(member),
          {:ok, key, kind, value, target} <- resolve(socket, member, path) do
       request(pid, key, kind, value, target, Map.put(params, :user, Map.take(user, [:id, :name])))
     else
@@ -216,8 +453,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def submitted_rows(socket, params, recovery?) when is_map(params) do
     case membership(socket) do
-      nil -> params
-      member -> Rows.fresh_keys(params, socket.assigns.form.source, submitted_keys(socket, member, recovery?))
+      %{bound?: true} = member ->
+        Rows.fresh_keys(params, socket.assigns.form.source, submitted_keys(socket, member, recovery?))
+
+      _ ->
+        params
     end
   end
 
@@ -261,7 +501,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def promotions(socket) do
-    with %{pid: pid} <- membership(socket),
+    with %{pid: pid, bound?: true} <- membership(socket),
          %{} = keys <- EditSession.text(pid, :promotions) do
       keys
     else
@@ -289,7 +529,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp mixed_fields(schema, form) do
-    for alternative <- schema.__forms__(),
+    forms = if function_exported?(schema, :__forms__, 0), do: schema.__forms__(), else: []
+
+    for alternative <- forms,
         alternative.name != form.name,
         tab <- alternative.tabs,
         group <- tab.fields,
@@ -326,12 +568,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def locked?(%{assigns: %{read_only_text: fields}}, field, _) when is_map_key(fields, field), do: true
 
   def locked?(socket, field, type) do
-    with %{pid: pid} <- membership(socket),
+    with %{pid: pid, bound?: true} <- membership(socket),
          %{} = fields <- EditSession.text(pid, :rich_fields) do
       not is_nil(lock(fields[field], type))
     else
-      nil -> false
       :error -> true
+      _ -> false
     end
   end
 
@@ -425,15 +667,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp kind(:rich_text), do: :rich
   defp kind(_), do: :plain
 
-  defp inputs(%{entry: %schema{}, form: form, user: user}) do
-    locked = LockedFields.keys(schema, form, Boundary.superuser?(user))
-
-    for tab <- form.tabs,
-        group <- tab.fields,
-        %Input{name: key} = input <- group.fields,
-        key not in locked,
-        !input.opts[:hidden],
-        pair <- leaves(input, schema.__schema__(:type, key)),
+  defp inputs(%{entry: %schema{}, visible: visible}) do
+    for {field, %Input{name: key} = input} <- visible,
+        key == Entry.parent(field),
+        {path, _} = pair <- leaves(input, schema.__schema__(:type, key)),
+        path == Entry.path(field),
         into: %{},
         do: pair
   end
@@ -466,6 +704,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     {rows, fields} = Enum.split_with(allowed, fn {key, _} -> match?({_, _, _}, key) end)
     source = socket.assigns.form.source
 
+    scalar_changes(source, fields) ++ Rows.changes(source, rows)
+  end
+
+  defp scalar_changes(source, fields) do
     values =
       Enum.reduce(fields, %{}, fn
         {{field, language}, value}, acc ->
@@ -476,20 +718,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           Map.put(acc, field, value)
       end)
 
-    scalar = for {field, value} <- values, do: %{field: field, value: value, assoc?: false}
-    scalar ++ Rows.changes(source, rows)
+    for {field, value} <- values, do: %{field: field, value: value, assoc?: false, ordered?: true}
   end
 
-  defp permitted(_, _, values, _) when values == %{}, do: []
+  defp permitted(socket, member, values, stale, versions \\ nil)
+  defp permitted(_, _, values, _, _) when values == %{}, do: []
 
-  defp permitted(socket, member, values, stale) do
-    inputs = inputs(member)
-
+  defp permitted(socket, member, values, stale, versions) do
     Enum.filter(values, fn
       # A stale list stays as it was on this form. Its old value cannot
       # acknowledge a shared revision.
       {{field, _, _} = key, _} -> field not in stale and Rows.permitted(socket.assigns.form.source, member, key)
-      {key, _} -> Map.has_key?(inputs, path(key))
+      {key, value} -> Inputs.permitted?(member, key, value, versions)
     end)
   end
 
@@ -497,10 +737,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # its DOM (or while the other editor's validate is still debounced).
   def overlay(params, socket, stale \\ [], purpose \\ :collect, target \\ nil)
 
+  def overlay(params, _, _, {:collect_for_save, :forbidden}, _), do: {params, [], %{refusal: :forbidden}}
+
   def overlay(params, socket, stale, purpose, target) when is_map(params) do
-    with %{} = member <- membership(socket),
-         {:ok, _} <- readable(member),
-         {values, versions, seen} <- collect(socket, member, stale, purpose) do
+    with {:ok, member, purpose} <- for_overlay(socket, purpose),
+         {omitted, params} = Inputs.filter(params, member),
+         {request, targets} = request(member, params, target, purpose),
+         {values, versions, seen} <- collect(socket, member, stale, request) do
       # A read-only single-line input loses line breaks. Ignore its copy,
       # but keep edits accepted before the first rich binding locked the
       # field. That binding has no shared revision to collect yet.
@@ -515,7 +758,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       params = Enum.reduce(edits, params, &overlay_field(&1, &2, source))
       params = Enum.reduce(stored, params, &drop_input/2)
       stored = Map.new(stored)
-      snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored}
+      snapshot = %{versions: Map.drop(versions, Map.keys(stored)), seen: seen, stored: stored, pid: member.pid}
+
+      snapshot =
+        if purpose == :collect_for_save,
+          do: Map.put(snapshot, :omitted, Map.keys(omitted)),
+          else: Map.merge(snapshot, %{member: member, targets: targets, overlaid: Map.keys(versions)})
+
       {params, Enum.map(Map.keys(versions), &parent/1), snapshot}
     else
       :unavailable -> {params, [], %{unavailable?: true}}
@@ -524,6 +773,61 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def overlay(params, _, _, _, _), do: {params, [], %{}}
+
+  defp for_overlay(_, {:collect_for_save, nil}), do: :error
+  defp for_overlay(_, {:collect_for_save, member}), do: {:ok, member, :collect_for_save}
+
+  defp for_overlay(socket, purpose) do
+    with %{} = member <- membership(socket),
+         {:ok, member} <- authorized(socket, member),
+         do: {:ok, member, purpose}
+  end
+
+  defp request(member, params, target, {:validate, path, offline, identity}) do
+    targets = Inputs.targets(member, params, target, path, offline)
+    {{:validate, targets, identity}, targets}
+  end
+
+  defp request(_, _, _, purpose), do: {purpose, []}
+
+  def accept(%{member: member} = snapshot, changeset, edit) do
+    if can_edit?(member) and is_map(edit.entry_params) do
+      edits = Inputs.edits(member, edit.previous, changeset, Map.merge(edit, snapshot))
+      reveal(submit(member, edits), changeset)
+    else
+      []
+    end
+  end
+
+  def accept(_, _, _), do: []
+
+  # A change to a controlling input can arrive from either editor. Once
+  # its sibling is visible, show that field's current session value too.
+  def revealed(socket, changeset), do: reveal(membership(socket), changeset)
+
+  defp reveal(%{fields: %{conditional?: true}} = member, changeset) do
+    current = Inputs.authorize(member, Phoenix.Component.to_form(changeset), member.access)
+    revealed = Map.keys(current.visible) -- Map.keys(member.visible)
+    current = %{current | operations: visible(current, member.operations)}
+    remember(current)
+    scalar_changes(changeset, receive_fields(current, revealed))
+  end
+
+  defp reveal(_, _), do: []
+
+  defp submit(member, []), do: member
+
+  defp submit(member, edits) do
+    case EditSession.text(member.pid, {:fields, edits}) do
+      {:ok, changes} ->
+        updated = %{member | operations: Map.merge(member.operations, changes)}
+        remember(updated)
+        updated
+
+      _ ->
+        member
+    end
+  end
 
   # Even before the first binding, a single-line input echoes the HTML
   # without CR or LF. A failed submit would retain that copy as an edit.
@@ -552,16 +856,21 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp collect(socket, member, stale, request) do
     case EditSession.text(member.pid, request) do
       {:check, versions} ->
-        keys = for {key, _} <- permitted(socket, member, versions, stale), do: key
+        keys = writable_keys(socket, member, versions, stale)
         collect(socket, member, stale, {:collect_for_save, versions, keys})
 
-      {values, versions, seen} when request == :collect ->
-        allowed = permitted(socket, member, values, stale)
+      {values, versions, seen} when request == :collect or elem(request, 0) == :validate ->
+        allowed = permitted(socket, member, values, stale, versions)
         {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen}
 
       result ->
         result
     end
+  end
+
+  defp writable_keys(socket, member, versions, stale) do
+    check = for key <- Map.keys(versions), do: {key, :check}
+    for {key, _} <- permitted(socket, member, check, stale, versions), do: key
   end
 
   defp parent({field, _, _}), do: field
@@ -573,8 +882,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # edit or an earlier value that the write normalized.
   def after_save(socket, fields \\ :all) do
     with %{pid: pid} = member <- membership(socket),
-         {:ok, _} <- readable(member),
-         %{} = values <- EditSession.text(pid, :values) do
+         {:ok, member} <- authorized(socket, member),
+         {values, operations} <- EditSession.text(pid, :projection) do
+      member = %{member | operations: visible(member, operations)}
+      remember(member)
       source = socket.assigns.form.source
       values = if fields == :all, do: values, else: Map.filter(values, &(parent(elem(&1, 0)) in fields))
       Enum.reject(changes(socket, member, values), &unchanged?(source, &1))
@@ -599,8 +910,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp overlay_field({field, value}, params, _), do: Map.put(params, to_string(field), value)
 
   def overlay_block(params, socket) do
-    with %{pid: pid} = member <- membership(socket),
-         {:ok, _} <- readable(member),
+    with %{pid: pid, bound?: true} = member <- membership(socket),
+         {:ok, member} <- authorized(socket, member),
          true <- Enum.any?(member.form.blocks, &(&1.name == socket.assigns.block_field)),
          [_ | _] = edits <- EditSession.text(pid, {:block_values, socket.assigns.block_field, socket.assigns.uid}) do
       Ops.overlay_text(params, edits, socket.assigns.form.source)
@@ -611,7 +922,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def receive_message(socket, pid, message) do
     with %{pid: ^pid} = member <- membership(socket),
-         {:ok, _} <- readable(member) do
+         {:ok, member} <- authorized(socket, member) do
       deliver(socket, member, message)
     else
       _ -> {socket, []}
@@ -641,10 +952,23 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     {push_event(socket, "b:text:reset", %{names: names}), []}
   end
 
+  defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
+    values = receive_fields(member, keys)
+    {socket, scalar_changes(socket.assigns.form.source, values)}
+  end
+
   defp deliver(socket, member, {:change, {:entry, field}, payload, origin}) do
     case changes(socket, member, %{field => payload.value}) do
-      [] -> {socket, []}
-      changes -> {send_update(socket, payload, origin), changes}
+      [] ->
+        {socket, []}
+
+      changes ->
+        changes =
+          if is_nil(payload[:operation]) or receive_operations(member, %{field => payload.operation}) != %{},
+            do: Enum.map(changes, &Map.put(&1, :local?, origin == self())),
+            else: []
+
+        {send_update(socket, payload, origin), changes}
     end
   end
 
@@ -654,26 +978,45 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       else: {socket, []}
   end
 
+  defp receive_fields(_, []), do: %{}
+
+  defp receive_fields(member, keys) do
+    case EditSession.text(member.pid, {:operations, keys}) do
+      %{} = operations -> receive_operations(member, operations)
+      _ -> %{}
+    end
+  end
+
+  defp receive_operations(member, operations) do
+    fresh =
+      Map.filter(operations, fn {key, op} ->
+        current = member.operations[key]
+        is_nil(current) or op.order > current.order
+      end)
+
+    held = visible(member, Map.merge(member.operations, fresh))
+    remember(%{member | operations: held})
+    for {key, op} <- fresh, Map.has_key?(held, key), into: %{}, do: {key, op.value}
+  end
+
   defp send_update(socket, _payload, origin) when origin == self(), do: socket
-  defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.delete(payload, :value))
+  defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.drop(payload, [:value, :operation]))
 
   def reset_fields(socket, fields, source, mode) do
-    with %{pid: pid} = member <- membership(socket),
-         true <- writable?(member) do
-      # Install the replacement before announcing the reset. A peer can
-      # rebind before its ordinary field-sync message arrives.
-      replacements =
-        for {_, {key, type}} <- inputs(member), key in fields, into: %{}, do: replacement(source, key, type)
+    with %{} = member <- membership(socket),
+         {:ok, member} <- authorized(socket, member),
+         true <- can_edit?(member) do
+      if mode != :translation,
+        do: submit(member, Inputs.replacements(member, socket.assigns.form.source, source, fields, mode))
 
-      rows = Rows.replacements(socket, source, member, mode)
-      if replacements != %{} or rows != %{}, do: EditSession.text(pid, {:replace, Map.merge(replacements, rows)})
+      if member.bound?, do: reset_rows(socket, member, source, mode)
     end
 
     socket
   end
 
-  defp replacement(source, key, language) when is_binary(language),
-    do: {{key, language}, translations(source, key)[language]}
-
-  defp replacement(source, key, _), do: {key, Changeset.get_field(source, key)}
+  defp reset_rows(socket, member, source, mode) do
+    rows = Rows.replacements(socket, source, member, mode)
+    if rows != %{}, do: EditSession.text(member.pid, {:replace, rows})
+  end
 end

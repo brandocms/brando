@@ -2883,6 +2883,11 @@ defmodule E2EFixtureController do
     send_resp(conn, 200, "")
   end
 
+  def collaborative_text(conn, %{"action" => "stored", "id" => id, "entry" => entry}) do
+    schema = %{"page" => Pages.Page, "module_set" => Brando.Content.ModuleSet}
+    json(conn, Map.take(Repo.get!(Map.fetch!(schema, entry), id), [:title, :uri]))
+  end
+
   def collaborative_text(conn, %{"action" => "stored", "id" => id}) do
     project = Repo.get!(E2eProject.Projects.Project, id)
     json(conn, Map.take(project, [:title, :introduction]))
@@ -2906,7 +2911,7 @@ defmodule E2EFixtureController do
     {:memory, bytes} = Process.info(pid, :memory)
     state = :sys.get_state(pid)
     snapshots = if state.text, do: Enum.sum(for {_, %{snapshot: data}} <- state.text.fields, do: byte_size(data)), else: 0
-    json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text)})
+    json(conn, %{bytes: bytes, snapshots: snapshots, document: not is_nil(state.text && state.text.doc)})
   end
 
   # Pages as synchronized translations, which have a trash (the SyncTest

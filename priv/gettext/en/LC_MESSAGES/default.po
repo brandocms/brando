@@ -6475,11 +6475,13 @@ msgid "Could not check which sites use these videos. Try again in a moment."
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/frontend_editor.ex
 #, elixir-autogen, elixir-format
 msgid "Could not collect the shared text. Nothing was saved. Try saving again."
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/frontend_editor.ex
 #, elixir-autogen, elixir-format
 msgid "Could not collect the shared text. Please try again."
 msgstr ""

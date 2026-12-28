@@ -198,21 +198,28 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       end
     end
 
-    # A required field B cleared is no change, only an error: it stays
-    # cleared, whether B is still in the field or has left it.
     for left? <- [false, true] do
-      test "a title B cleared stays cleared over A's save (left the field: #{left?})", c do
+      @tag :capture_log
+      test "a title B cleared stops A's save until corrected (left the field: #{left?})", c do
         focus(c.b, "module_set", "title")
         type(c.b, "module_set", "title", "")
         if unquote(left?), do: blur(c.b, "module_set", "title")
 
         pick(c.a, c.hero)
         save_and_stay(c.a, "module_set", false)
+        assert saved_modules(c.set) == []
+
+        for view <- [c.a, c.b] do
+          assert params(view, "module_set")["title"] == ""
+          assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)
+        end
+
+        type(c.b, "module_set", "title", "Corrected")
+        save_and_stay(c.a, "module_set", false)
         await(fn -> saved_modules(c.set) == [c.hero.id] end)
         await(fn -> chosen(c.b) == [c.hero.id] end)
-
-        assert params(c.b, "module_set")["title"] == ""
-        assert has_element?(c.b, "#module_set_form_form .field-error")
+        assert Repo.reload!(c.set).title == "Corrected"
+        refute has_element?(c.b, "#module_set_form_form .field-error")
       end
     end
 
@@ -240,26 +247,29 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       refute has_element?(c.b, "#module_set_form_form .field-error")
     end
 
-    # A's save changes the title B is clearing: B's blank and its error stay,
-    # and B leaving the field sends nothing back.
-    test "a title B cleared stays cleared over A's save of another title", c do
+    # An outside update replaces the baseline without acknowledging the clear.
+    test "a title B cleared stays cleared over an outside save of another title", c do
       focus(c.b, "module_set", "title")
       type(c.b, "module_set", "title", "")
 
-      type(c.a, "module_set", "title", "Set by A")
-      save_and_stay(c.a, "module_set", false)
-      await(fn -> Repo.get!(ModuleSet, c.set.id).title == "Set by A" end)
-      settle(c.b)
-
+      saved = c.set |> Ecto.Changeset.change(title: "Outside") |> Repo.update!()
+      Brando.EditSession.sync_saved(saved)
+      announce_save(ModuleSet, c.set.id)
+      await(fn -> form_assigns(c.b).entry.title == "Outside" end)
       assert params(c.b, "module_set")["title"] == ""
       blur(c.b, "module_set", "title")
       settle(c.a)
-      assert params(c.a, "module_set")["title"] == "Set by A"
-      assert params(c.b, "module_set")["title"] == ""
+
+      for view <- [c.a, c.b] do
+        assert params(view, "module_set")["title"] == ""
+        assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)
+      end
+
+      assert Repo.reload!(c.set).title == "Outside"
     end
 
     test "B's form takes the rows A saved, and B's next save keeps them", c do
-      # B is typing in the title when A saves: an edit A doesn't have.
+      # A's save includes the title even while B is still in it.
       focus(c.b, "module_set", "title")
       type(c.b, "module_set", "title", "Set, typed by B")
 
@@ -271,7 +281,8 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> Enum.sort(chosen(c.b)) == Enum.sort([c.hero.id, c.text.id]) end)
       assert params(c.b, "module_set")["title"] == "Set, typed by B"
 
-      # The title is still B's edit: leaving the field ships it.
+      assert Repo.reload!(c.set).title == "Set, typed by B"
+      # Leaving the field does not send a second edit.
       blur(c.b, "module_set", "title")
       await(fn -> params(c.a, "module_set")["title"] == "Set, typed by B" end)
 
@@ -488,13 +499,15 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     test "a recovery copy B captures after A's save has the saved rows", c do
       b = c.b
       focus(b, "module_set", "title")
-      type(b, "module_set", "title", "Set, typed in B")
+      type(b, "module_set", "title", "Before the save")
 
       pick(c.a, c.hero)
       pick(c.a, c.text)
       save_and_stay(c.a, "module_set", false)
       await(fn -> Enum.sort(chosen(b)) == Enum.sort([c.hero.id, c.text.id]) end)
 
+      await(fn -> form_assigns(b).entry.title == "Before the save" end)
+      type(b, "module_set", "title", "Set, typed in B")
       capture(b)
 
       [copy] = Brando.Drafts.list(form_assigns(b).draft.identity)
@@ -508,7 +521,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     # the rows in it are the ones A's save replaced.
     test "a recovery copy of the form B showed before A's save keeps A's rows", c do
       focus(c.b, "module_set", "title")
-      type(c.b, "module_set", "title", "Set, typed by B")
       before = render(c.b)
 
       pick(c.a, c.hero)
@@ -516,7 +528,13 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       save_and_stay(c.a, "module_set", false)
       await(fn -> Enum.sort(chosen(c.b)) == Enum.sort([c.hero.id, c.text.id]) end)
 
-      main = before |> form_params("#module_set_form_form") |> Plug.Conn.Query.encode()
+      type_in(c.b, "module_set", before, "title", "Set, typed by B")
+
+      main =
+        before
+        |> form_params("#module_set_form_form")
+        |> put_in(["module_set", "title"], "Set, typed by B")
+        |> Plug.Conn.Query.encode()
 
       c.b
       |> with_target(cid_of(c.b, "#module_set_form-el"))
@@ -766,7 +784,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     @tag :capture_log
     test "B's form takes A's save once B's own save fails", c do
       type(c.b, "page", "uri", "#{c.page.uri}-b")
-      type(c.b, "page", "title", "")
       c.b |> form_of("page") |> render_hook("save_redirect_target", %{})
       c.b |> element("#page_form_form") |> render_submit()
       assert form_assigns(c.b).processing
@@ -776,6 +793,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> Repo.get!(Page, c.page.id).publish_at != nil end)
       settle(c.b)
 
+      type(c.b, "page", "title", "")
       submit_collected(c.b)
       refute form_assigns(c.b).processing
       assert Repo.get!(Page, c.page.id).title == "Om oss"

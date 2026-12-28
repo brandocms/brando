@@ -123,14 +123,27 @@ Give `BrandoAdmin.Components.Form`:
 * slots: the optional `:instructions` and `:footer`. A `:header` slot is
   accepted and not shown.
 
-## Editing text together
+## Editing an entry together
 
-Two editors can type in the same field of a saved entry. Each sees the
-merged text as they work. In rich text a coloured caret shows where the
-other editor is working. Undo acts on your edits. Each form saves the
-merged text of the fields it can write. Saving a form with a locked
-field leaves that field open to changes from other writers.
-If the editor cannot collect the shared text in time, the form stays
+When two people open the same saved entry, each sees the other's field
+changes as the form validates them. This works on forms with or without
+blocks. The latest edit to a field wins. A required title left blank or
+an invalid date also reaches the other editor, who can correct it.
+Passwords, redacted fields and rejected rich text stay out of the session
+and recovery copies. Seeing a colleague's work alone creates no private
+recovery copy.
+
+Save includes unsaved changes from both editors in the fields the saving
+form can write. A named form that omits the subtitle, for example, leaves
+an edit to that field pending in forms that offer it. Changes made while
+a save is being written stay in the editor for the next save. When the
+entry's language changes, everyone editing that row stays together.
+Translations with their own IDs have separate sessions, as do new entries
+before their first save.
+
+Route editors of the same entry to the same node. Their session runs in
+memory on that node. Sites and environments have separate sessions.
+If the editor cannot collect the fields in time, the form stays
 open and nothing is saved. Try saving again.
 
 If you press Save again while Brando collects the entry or waits for
@@ -145,6 +158,13 @@ server adjusts a value, such as a URI that was already taken, both
 editors see the adjusted value unless someone has edited the field
 again. If an older save then writes its URI, the adjusted URI stays
 pending in both tabs for the next save.
+
+## Editing text together
+
+With `:collaborative_text` enabled, two editors can also type in the same
+text field at once. Each sees the merged text as they work. In rich text
+a coloured caret shows where the other editor is working. Undo acts on
+your edits. The form saves the merged text of the fields it can write.
 
 Shared text follows its row when you reorder a table or save a new
 subform row. You can open another field in that row or keep typing while
@@ -227,9 +247,9 @@ config :brando, :collaborative_text, true
 
 Start on a single node with two accounts and check your own forms,
 including restricted accounts, rich text styles and recovery copies.
-Editors of the same entry need to reach the same node. To turn sharing
-off, remove the option or set it to `false`. No database migration is
-needed. The ordinary editor opens no text document or extra connection.
+To turn off character-level editing, remove the option or set it to
+`false`. No database migration is needed. The ordinary editor continues
+to share whole fields over LiveView without allocating a Yjs document.
 
 * Brando shares plain and localized text inputs, textareas and Tiptap fields in the entry
   form and in keyed subform rows. In blocks it shares text variables,
@@ -259,8 +279,9 @@ needed. The ordinary editor opens no text document or extra connection.
   If the writer disconnects after storing the row but before announcing
   the save, an editor opening it during the session’s grace period can
   continue in the same shared field.
-  The session holds one Yjs document in memory, scoped by tenant, entry
-  and language. Browser bindings receive only the field they open over
+  The session holds one Yjs document in memory for that entry. Localized
+  inputs keep a separate value for each language. Browser bindings
+  receive only the field they open over
   the existing LiveView connection. Block order and nesting stay in the
   ordered block store.
   When the last editor leaves and the session's grace period expires, its

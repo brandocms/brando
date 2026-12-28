@@ -111,12 +111,12 @@ out. Assert on roles, test ids and structure.
 
 ## Entry form fields
 
-Every server-side write to an entry form field goes through the form's
-local-change path, the one that marks the field as changed for field sync
-(`put_local_form/2` in `lib/brando_admin/components/form.ex`),
-so it ships to the other editors in the entry. A write that bypasses it shows
-on one screen only, and the next field another editor ships puts the old value
-back. `test/brando_admin/live/entry_field_sync_test.exs` covers it.
+Send server-side writes through `put_local_form/2` in
+`lib/brando_admin/components/form.ex`. The edit session orders ordinary
+fields and a collection follows its own delivery path. A write that skips
+the form's local change path appears on one screen and can disappear on
+the next validation or save. See `test/brando_admin/live/ordered_entry_test.exs`
+and `test/brando_admin/live/entry_field_sync_test.exs`.
 
 ## Upgrade migration templates are history once shipped
 

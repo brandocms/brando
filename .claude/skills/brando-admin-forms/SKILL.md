@@ -45,7 +45,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `test/brando_admin/live_view/form/transformer_routing_test.exs` demonstrates the
   silent delivery failure when those IDs diverge.
 - Top-level asset ids and galleries become server-owned once Form writes them
-  (`own_asset/4`): the cast (`cast_entry_edit/6`, which `cast_entry_params/5`
+  (`own_asset/4`): the cast (`cast_entry_edit/7`, which `cast_entry_params/5`
   wraps for save) keeps their current value when params arrive, because the hidden inputs lag one render behind delivery. New writers
   of those fields must go through Form and mark ownership. Do not read them back
   from `validate` params. A writer that changes the key (`:meta_image_id`)
@@ -65,43 +65,37 @@ area in [the section map](form-map.md) and grep for the names it lists.
   validations see them, and puts them back on the changeset it writes,
   after the transformers' rows (`LockedFields.lock_rows/4`,
   `locked_rows_test.exs`).
-- Entry fields sync between editors as the fields each editor changed
-  ("Entry field sync" in Form): `validate` marks the field `_target` names
-  and other inputs whose value it changed; a change Form makes itself must
-  go through `put_local_form/2` (or `put_written_form/2` when no browser
-  event follows), or it never ships. Fields ship on focus, blur and save;
-  a button or a drag sends neither, so every local subform op
-  (`update_entries`: add, insert, a row's multi-select, the form builder's
-  edits) ships at once, and so does a `validate` whose `_target` is a
-  relation's drop or sort param (`row_control?/2`): a remove button, or a
-  drag (`Brando.SortableEmbeds` dispatches on the moved row's
-  `data-sort-input`). That param names the relation as the target, so a
-  removal is never read as the browser's old form (`drop_echoes/4`). A
-  `has_many` row never ships, and an
-  `embeds_many` goes as one value: an editor in one of its rows holds the
-  incoming list (`held_remote`) until they leave it, and if they changed a
-  row, their list wins. A value the form's rich-text check
-  refused (`Brando.RichText.refused?/2`, the field or a row) never ships,
-  from `pending_changes` or from a recovery's `share_recovered/3`, and stays
-  in `unshipped_fields` until corrected (a recovered one too), so another
-  editor's save keeps it; the others still see it marked
-  (`broadcast_dirty_fields`). Every path that puts values in the form
-  without a `validate` runs the check first (`put_written_form/2`,
-  `take_handed_over/3`), or `refused?` can't see them; a refused value goes
-  to the editor's other tab with the uncast ones (`tab_release`), and a
-  recovered one typed offline gets a clock of its own (`unsent_clocks`),
-  never sent, so an older value in a late join reply doesn't replace it. Received values go through
-  `apply_field_change/3`, which drops the browser's param for the field (the
-  form shows a param before a saved value), and only when their clock is
-  newer. Form recovery (`recover_form`) marks only the fields the Form hook
-  lists as typed into offline (`__offline_edits`); other recovered values
-  ship with the oldest clock (`share_recovered/3`), so any real edit beats
-  them, and values already received from other editors stay. Coverage
-  lives in `test/brando_admin/live/entry_field_sync_test.exs`.
+- An entry form joins the local `Brando.EditSession` even without blocks
+  or shared text. `Form.SharedText.Inputs` resolves writable fields for each
+  named form, including each offered language. `validate` sends the raw
+  target and a generated slug to `SharedText.accept/3`. Use
+  `put_local_form/2` for writes made by Form, `put_written_form/2` when no
+  browser event follows, and `:update_changeset` for a custom input's
+  explicit change to a hidden sibling. Never publish the whole changeset.
+  Invalid dates and clears are edits. Passwords, redacted fields and rich
+  text the form refused stay out of both the session and recovery.
+- `EditSession.Entry` orders whole-field edits and accepted Yjs updates
+  on the same field. A validation overlays the session's values except
+  for its own new inputs. A save takes only currently permitted versions.
+  `announce_save/3` verifies the returned values against the database
+  before retiring an edit. Keep a later edit even if it equals an older
+  saved value. A joining or restarted form gets the current operations,
+  including the author and identity of each, from the session.
+  `SharedText.private_params/3` keeps a received change out of the
+  observer's private copy. See `ordered_entry_test.exs` and
+  `shared_text_test.exs` under `test/brando_admin/live`.
+- Collections still use the field sync topic. A button or drag can send
+  neither focus nor blur, so a local subform operation and a validation
+  targeting a relation's drop or sort param (`row_control?/2`) ship at
+  once. A `has_many` row never ships. An `embeds_many` goes as one value.
+  An editor in a row holds the incoming list (`held_remote`) until they
+  leave it, and their own row edit wins. The form checks rich text
+  before shipping and compares clocks on receipt. See
+  `test/brando_admin/live/entry_field_sync_test.exs`.
 - A save reaches the other forms of the entry as `{:entry_saved, …}`
   ("Saves by other editors" in Form): each reads the entry back without its
-  blocks and rebuilds on it, keeping only its own unsaved fields
-  (`unshipped_fields`, `synced_values` that differ from the save, and the
+  blocks and rebuilds on it, applying pending operations and keeping local
+  collection edits (`unshipped_fields`, `synced_values` that differ from the save, and the
   has_many/has_one/many_to_many relations in `edited_relations`, marked
   when the editor changes them, never by another editor's multi-select),
   and moves its recovery baseline (`Drafts.rebase/2`; the blocks part when
@@ -161,15 +155,15 @@ area in [the section map](form-map.md) and grep for the names it lists.
   one take a version without changes or be `behind?`, which refuses the
   save. A form behind catches up in place (`catch_up_translation`,
   `Translation.catch_up/2`): it rebuilds on the saved entry without the
-  editor's own unsaved entry fields (`discard_entry_edits`, shipping saved
-  values for the ones it had shipped) and decides again as at mount. It does
+  editor's own unsaved entry fields (`discard_entry_edits` checks that a
+  later change has not superseded each edit) and decides again as at mount. It does
   so by itself when the editor has none (`own_entry_edits`: `unsaved_edits`
   less received values, the held version's own and the last-editor stamp)
   and is in no entry field (`maybe_catch_up`, asked again on `"blur"`: a
   rich text commits after a pause), otherwise from the panel's button
   (`"load_session_version"`); never while the form saves or holds a
   working copy. Any version load keeps the values received from other
-  editors (`keep_received`, so they don't ship back as this editor's) and
+  editors (`SharedText.keep_missing/3` and `keep_received`) and
   records the replaced input values as the AI fill does, against a
   `validate` sent before the load reached the browser. A read-only client (no update permission, a tab that
   does not edit) shows a version without setting it; after a session crash

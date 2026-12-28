@@ -112,6 +112,109 @@ test('disabled forms keep ordinary inputs without a text binding', async ({ page
   expect(events).toEqual([])
 })
 
+test.describe('Ordered entry fields', () => {
+  test.afterEach(async ({ page }) => flag(page, 'off'))
+
+  const createSet = async page => {
+    const response = await page.request.post('/__e2e/db/factory', {
+      data: { schema: 'Brando.Content.ModuleSet', attributes: { title: 'Coastal gardens' }, creator_id: 1, fields: ['id'] },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return '/admin/config/content/module_sets/update/' + (await response.json()).id
+  }
+
+  const stored = async (page, url, entry = 'page') => {
+    const id = url.split('/').at(-1)
+    const response = await page.request.post('/e2e/collaborative-text/stored', { data: { id, entry } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return response.json()
+  }
+
+  for (const mode of ['off', 'on']) {
+    test(`Yjs ${mode} / a cleared URL follows the title until a peer edits it`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, mode)
+      const url = await create(page)
+      const uri = p => p.locator('#page_uri')
+      const focus = input => mode === 'on' ? ready(input) : input.focus()
+      await peer.goto(url)
+      await syncLV(peer)
+      await expect(uri(peer)).toHaveValue('coastal-gardens')
+      await focus(uri(page))
+      await uri(page).fill('')
+      await uri(page).blur()
+      await expect(uri(peer)).toHaveValue('')
+      await focus(title(page))
+      await title(page).fill('Bøker & turer')
+      await expect(uri(peer)).toHaveValue('boker-and-turer')
+      await expect(uri(page)).toHaveValue('boker-and-turer')
+      await expect(title(page)).toBeFocused()
+      await focus(uri(peer))
+      await uri(peer).fill('manual-URL')
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await title(page).fill('')
+      await expect(title(peer)).toHaveValue('')
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await peer.getByTestId('submit').click()
+      const warning = peer.locator('dialog.admin-dialog')
+      await expect(warning).toBeVisible()
+      await expect(title(peer)).toHaveAttribute('aria-invalid', 'true')
+      expect(await stored(peer, url)).toEqual({ title: 'Coastal gardens', uri: 'coastal-gardens' })
+      await warning.getByRole('button', { name: 'OK', exact: true }).click()
+      await expect(title(peer)).toBeFocused()
+      await title(page).fill('New title')
+      await expect(title(page)).toBeFocused()
+      await expect(title(peer)).toHaveValue('New title')
+      await expect(title(peer)).toBeFocused()
+      await expect(uri(page)).toHaveValue('manual-URL')
+      await expect(uri(peer)).toHaveValue('manual-URL')
+      await peer.getByTestId('submit').click()
+      const redirect = peer.getByRole('dialog', { name: 'URL changed' })
+      await redirect.getByRole('button', { name: 'Continue without redirect' }).click()
+      await expect(peer).toHaveURL(/\/admin\/pages$/)
+      expect(await stored(peer, url)).toEqual({ title: 'New title', uri: 'manual-URL' })
+      await page.goto('/admin')
+      await peer.goto(url)
+      await syncLV(peer)
+      await expect(title(peer)).toHaveValue('New title')
+      await expect(uri(peer)).toHaveValue('manual-URL')
+    })
+  }
+
+  for (const mode of ['off', 'on']) for (const entry of ['page', 'module_set']) {
+    test(`${entry} / Yjs ${mode} / a peer saves a still-focused title`, async ({ page, secondUserPage: peer }) => {
+      await flag(page, mode)
+      const url = entry === 'page' ? await create(page) : await createSet(page)
+      const id = url.split('/').at(-1)
+      const visit = async p => {
+        await p.goto(url)
+        await syncLV(p)
+        await expect(p.locator('form.main-form')).not.toHaveAttribute('inert')
+        if (entry === 'page') await expect(p.locator('.entry-block')).toHaveCount(1)
+      }
+      await Promise.all([visit(page), visit(peer)])
+      if (mode === 'on') await ready(title(page))
+      const changed = 'A garden on the coast'
+      await title(page).fill(changed)
+      await expect(title(peer)).toHaveValue(changed)
+      await expect(title(page)).toBeFocused()
+      expect((await stored(page, url, entry)).title).toBe('Coastal gardens')
+      await expect(peer.getByTestId('draft-status')).toHaveText('No unsaved changes in this editor')
+      if (entry === 'page' && mode === 'off') {
+        const memory = await page.request.post('/e2e/collaborative-text/memory', { data: { id } })
+        expect(await memory.json()).toMatchObject({ document: false, snapshots: 0 })
+      }
+
+      await peer.getByTestId('submit').click()
+      await expect(peer).toHaveURL(/\/(pages|module_sets)$/)
+      expect((await stored(page, url, entry)).title).toBe(changed)
+      await page.goto('/admin')
+      await visit(peer)
+      await expect(title(peer)).toHaveValue(changed)
+      await expect(peer.getByTestId('draft-notice')).toBeHidden()
+    })
+  }
+})
+
 test.describe('Shared text', () => {
   test.setTimeout(90000)
   test.beforeEach(async ({ page }) => flag(page, 'on'))

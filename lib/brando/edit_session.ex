@@ -1,6 +1,6 @@
 defmodule Brando.EditSession do
   @moduledoc """
-  One process per entry being edited: the single order of block changes.
+  One process per entry being edited, ordering input and block changes.
 
   Every editor with the entry open holds a replica of the entry's block
   state (`BrandoAdmin.Components.Form.BlockField.Ops`). Editors do not send
@@ -13,8 +13,8 @@ defmodule Brando.EditSession do
   ## Lifecycle
 
   * Started on demand by the first editor that opens the entry
-    (`join/4`), under `Brando.EditSession.Supervisor`, and found through
-    `Brando.EditSession.Registry` by `{tenant prefix, schema, id, language}`.
+    (`join_text/2` or `join/4`), under `Brando.EditSession.Supervisor`. A
+    stored row's registry key and topic are stable across language edits.
   * Seeded from what that editor loaded. The session never reads the
     database; joiners bring their rows and the session checks they are the
     ones it was built on.
@@ -27,10 +27,11 @@ defmodule Brando.EditSession do
     empty: each replica notices (`:DOWN`), joins a new session seeded from
     its own state and casts again the ops the old one never confirmed.
 
-  With `config :brando, :collaborative_text, true`, entry forms also join
-  for text. The first binding seeds a field in the entry's ephemeral Yjs
+  Entry forms join even without blocks. Each field holds the accepted raw
+  value, its author and a version. With `config :brando, :collaborative_text,
+  true`, the first binding seeds the same field in an ephemeral Yjs
   document. A block text edit goes through the same reducer and revision
-  order as a structural change. Entry inputs read merged values at cast
+  order as a structural change. Entry inputs read current values at cast
   time, including when the saving browser still shows a previous value.
 
   ## Saves
@@ -65,7 +66,9 @@ defmodule Brando.EditSession do
   use Brando.Tracing.Decorator
 
   alias Brando.Authorization.Boundary
+  alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Data
+  alias Brando.EditSession.Entry
   alias Brando.EditSession.Text
   alias Brando.EditSession.Text.Rows, as: TextRows
   alias Brando.Tenant
@@ -100,9 +103,14 @@ defmodule Brando.EditSession do
     %{key: {Tenant.current_prefix(), schema, id, language}, topic: topic}
   end
 
-  @doc "The session reference for an entry struct."
+  @doc """
+  The session for a stored entry. Localizations have separate primary
+  keys. The language column of one of those rows is itself editable, so
+  neither its process identity nor its PubSub topic may depend on it.
+  Explicit language-scoped refs (`ref/3`) remain available independently.
+  """
   @spec ref_for(struct()) :: ref()
-  def ref_for(%schema{id: id} = entry), do: ref(schema, id, Map.get(entry, :language))
+  def ref_for(%schema{id: id}), do: ref(schema, id)
 
   @doc "The running session for `ref` or key, if any."
   @spec whereis(ref() | key()) :: pid() | nil
@@ -374,7 +382,7 @@ defmodule Brando.EditSession do
 
   defp rebase_all(%schema{id: id} = entry, mode) do
     if pid = whereis(ref_for(entry)) do
-      if mode == :carry and Brando.config(:collaborative_text) == true, do: sync_outside_text(pid, entry)
+      if mode == :carry, do: sync_outside_text(pid, entry)
       if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
     end
 
@@ -441,6 +449,8 @@ defmodule Brando.EditSession do
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
        text: nil,
+       rich: [],
+       language: nil,
        # A save or a new row ID invalidates a read independently of
        # each text root's revision. A collection records both.
        text_save: make_ref(),
@@ -466,11 +476,20 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_call({:join_text, pid, opts}, _from, session) do
+    session = if session.language, do: session, else: register_language(session, opts[:language])
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
     session = TextRows.track(session, pid, opts[:rows] || [])
     session = put_in(session.clients[pid][:text_editor], {opts[:user_id], opts[:tab]})
+    editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
+    session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
+    session = update_in(session.clients[pid], &Map.merge(&1, editor))
+    held = Map.filter(opts[:held] || %{}, fn {key, field} -> safe_edit?(session, key, field) end)
+    {changes, names, text} = Entry.restore(session.text, held)
+    session = replace_text(session, names, text)
+    if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
     values = TextRows.values(session.clients[pid], Text.dirty(session.text))
+    values = if opts[:projection], do: {values, Entry.project(session.text)}, else: values
     {:reply, {:ok, self(), session.data.epoch, values}, TextRows.prune(session)}
   end
 
@@ -634,6 +653,13 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_info({:DOWN, _ref, :process, pid, _reason}, session) do
+    # A writer can lose its view in after_save. The context has returned,
+    # but there is no successful announcement or receipt. Let peers read
+    # the committed baseline before they cast their next save against it.
+    with %{committed?: true, operations: ops} when map_size(ops) > 0 <- session.clients[pid][:text_written] do
+      tell_text(session, :saved, pid)
+    end
+
     session = %{
       session
       | detached: Map.delete(session.detached, pid),
@@ -971,6 +997,29 @@ defmodule Brando.EditSession do
 
   defp text_request(session, pid, :collect), do: {:reply, text_snapshot(session, pid), session}
 
+  defp text_request(session, pid, {:validate, targets, identity}) do
+    {values, versions, seen} = text_snapshot(session, pid)
+
+    # A targeted ordinary input replaces the previous raw value. Once
+    # bound, the client sends the edit as a Yjs update instead.
+    ordinary =
+      for key <- targets,
+          %{kind: :input} = previous <- [session.text && session.text.fields[{:entry, key}]],
+          Entry.fresh?(previous, %{author_id: session.clients[pid].user_id, id: identity}),
+          do: key
+
+    {:reply, {Map.drop(values, ordinary), Map.drop(versions, ordinary), seen}, session}
+  end
+
+  defp text_request(session, _pid, :operations), do: {:reply, Entry.project(session.text), session}
+
+  defp text_request(session, _pid, {:operations, keys}), do: {:reply, Entry.project(session.text, keys), session}
+
+  defp text_request(session, pid, :projection) do
+    values = TextRows.values(session.clients[pid], Text.values(session.text))
+    {:reply, {values, Entry.project(session.text)}, session}
+  end
+
   defp text_request(session, _, :rich_fields), do: {:reply, Text.rich_fields(session.text), session}
 
   defp text_request(session, pid, :values) do
@@ -1007,7 +1056,10 @@ defmodule Brando.EditSession do
   defp text_request(session, pid, {:saved, entry, mode}),
     do: text_request(session, pid, {:saved, entry, mode, %{}, session.text_save})
 
-  defp text_request(session, pid, {:saved, entry, mode, removed, seen}) do
+  defp text_request(session, pid, {:saved, entry, mode, removed, seen}),
+    do: text_request(session, pid, {:saved, entry, mode, removed, seen, :ok})
+
+  defp text_request(session, pid, {:saved, entry, mode, removed, seen, reply}) do
     removed =
       if match?({:save, _, _}, mode),
         do: TextRows.removals(session, pid, removed),
@@ -1019,8 +1071,10 @@ defmodule Brando.EditSession do
 
       {:ok, clients, moves} ->
         confirmed = Text.confirmed(seen, entry, mode, TextRows.collected(session, moves))
+        receipts = Entry.receipts(session.clients[pid][:text_written], confirmed)
+        reply = if reply == :receipts, do: {:ok, receipts}, else: reply
         clients = if mode == :outside, do: clients, else: drop_write(clients, pid)
-        save_text(%{session | clients: clients}, entry, confirmed, removed, moves)
+        save_text(%{session | clients: clients}, entry, confirmed, removed, moves, reply)
     end
   end
 
@@ -1043,7 +1097,8 @@ defmodule Brando.EditSession do
 
     if write && !write[:committed?] && write.collected != %{} do
       {names, text} = Text.refused(session.text, write.token, write.collected)
-      if names != [], do: tell_text(session, :saved)
+      text = Entry.saved(session.text, text, session.data.epoch)
+      if text != session.text, do: tell_text(session, :saved)
       replace_text(session, names, text)
     else
       session
@@ -1055,8 +1110,26 @@ defmodule Brando.EditSession do
 
   defp drop_write(clients, _), do: clients
 
-  defp save_text(session, entry, mode, removed, moves) do
+  # The registry alias is for callers looking up a stored row by its
+  # current language. All its editors subscribe to the stable row topic.
+  defp register_language(%{key: {prefix, schema, id, nil}} = session, language) do
+    language = language && to_string(language)
+
+    if language != session.language do
+      if session.language, do: Registry.unregister(@registry, {prefix, schema, id, session.language})
+      if language, do: Registry.register(@registry, {prefix, schema, id, language}, nil)
+    end
+
+    %{session | language: language}
+  end
+
+  defp register_language(session, _), do: session
+
+  defp save_text(session, entry, mode, removed, moves, reply) do
+    entry = Text.safe_baseline(session.text, entry, session.rich)
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
+    text = Entry.saved(session.text, text, session.data.epoch)
+    session = register_language(session, Map.get(entry, :language))
     session = TextRows.observe(session, moves, unloaded)
 
     cursors =
@@ -1067,18 +1140,27 @@ defmodule Brando.EditSession do
 
     session = %{session | cursors: cursors, text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
-    {:reply, :ok, replace_text(session, names, text)}
+    {:reply, reply, replace_text(session, names, text)}
+  end
+
+  defp write_text(session, pid, {:fields, edits}) do
+    edits = Enum.filter(edits, &safe_edit?(session, &1.key, &1))
+    {changes, names, text} = Entry.edit(session.text, edits, session.clients[pid], session.data.epoch)
+    session = replace_text(session, names, text)
+    if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
+    {:reply, {:ok, changes}, session}
   end
 
   defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
 
   # Check access in the form, then take the current values and guard
-  # them together. Only a new key needs another access check.
+  # them together. A hidden sibling may only be approved for the exact
+  # action this form submitted, never a later edit to the same key.
   defp write_text(session, pid, {:collect_for_save, checked, allowed}) do
     client = session.clients[pid]
     versions = TextRows.values(client, Text.versions(session.text))
 
-    if Enum.all?(versions, fn {key, _} -> is_map_key(checked, key) end) do
+    if Enum.all?(versions, fn {key, version} -> checked[key] == version end) do
       values = Map.take(TextRows.values(client, Text.values(session.text)), allowed)
       versions = Map.take(versions, allowed)
 
@@ -1091,7 +1173,14 @@ defmodule Brando.EditSession do
             into: %{},
             do: {current, {version, :pending}}
 
-      session = if collected == %{}, do: session, else: put_write(session, pid, %{}, %{}, collected)
+      session =
+        if collected == %{} do
+          session
+        else
+          session = put_write(session, pid, %{}, %{}, collected)
+          put_in(session.clients[pid][:text_written][:operations], Entry.collect(session.text, versions))
+        end
+
       {:reply, {values, versions, session.text_save}, session}
     else
       {:reply, {:check, versions}, session}
@@ -1122,6 +1211,7 @@ defmodule Brando.EditSession do
       for {key, value} <- replacements,
           {current, _} = TextRows.resolve(session.clients[pid], {:entry, key}, nil),
           current != nil,
+          safe_seed?(session, current, nil, value),
           into: %{},
           do: {current, value}
 
@@ -1136,7 +1226,7 @@ defmodule Brando.EditSession do
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
     {key, value} = TextRows.resolve(session.clients[pid], key, value)
 
-    if text_target?(session, pid, key),
+    if text_target?(session, pid, key) and safe_seed?(session, key, kind, value),
       do: bind_text(session, pid, key, kind, value, target),
       else: {:reply, :error, session}
   end
@@ -1157,23 +1247,55 @@ defmodule Brando.EditSession do
 
   defp write_text(session, pid, {:update, key, name, encoded, path}) do
     {key, _} = TextRows.resolve(session.clients[pid], key, nil)
+    check_html? = match?({:entry, _}, key) and elem(key, 1) in session.rich
 
     with true <- text_target?(session, pid, key),
-         {:ok, field, text} <- Text.update(session.text, key, name, encoded),
+         {:ok, field, text} <- Text.update(session.text, key, name, encoded, check_html?),
          {:ok, session} <- put_text(session, key, path, field.value, pid) do
-      change = %{name: name, update: Base.encode64(field.delta), value: field.value}
-      tell_text(session, {:change, key, change, pid})
+      text =
+        if session.text.fields[key].rev != field.rev do
+          identity = Base.url_encode64(:crypto.hash(:sha256, [name, encoded]), padding: false)
+          {operation, text} = Entry.bound(text, key, session.clients[pid], session.data.epoch, identity)
+          change = %{name: name, update: Base.encode64(field.delta), value: field.value, operation: operation}
+          tell_text(session, {:change, key, change, pid})
+          text
+        else
+          text
+        end
+
       {:reply, :ok, %{session | text: Text.track_target(text, key, path)}}
     else
       _ -> {:reply, :error, session}
     end
   end
 
+  # A server caller can supply a field or rejoin with a replica without
+  # going through the browser's input resolver. Check the baseline too.
+  defp safe_edit?(session, key, field) do
+    safe_seed?(session, {:entry, key}, nil, field.value) and Text.safe?(key, field.initial, session.rich)
+  end
+
+  defp safe_seed?(session, {:entry, key}, kind, value) when is_atom(key) or tuple_size(key) == 2 do
+    {_, schema, _, _} = session.key
+    rich = if kind == :rich, do: [key], else: session.rich
+    not Sensitive.field?(schema, Entry.parent(key)) and Text.safe?(key, value, rich)
+  end
+
+  defp safe_seed?(_, _, _, _), do: true
+
   # The collection, reserved IDs, returned values and any grace timer
   # belong to one save. The same editor's next save gets a fresh token.
   defp put_write(session, pid, keys, versions, collected) do
     token = get_in(session.clients, [pid, :text_written, :token]) || make_ref()
-    put_in(session.clients[pid][:text_written], %{keys: keys, versions: versions, collected: collected, token: token})
+    operations = get_in(session.clients, [pid, :text_written, :operations]) || %{}
+
+    put_in(session.clients[pid][:text_written], %{
+      keys: keys,
+      versions: versions,
+      collected: collected,
+      token: token,
+      operations: operations
+    })
   end
 
   defp bind_text(session, pid, key, kind, value, target) do
@@ -1182,7 +1304,7 @@ defmodule Brando.EditSession do
 
     case Text.bind(text, key, kind, value) do
       {:ok, field, text} ->
-        if is_nil(previous), do: announce_binding(session, pid, key, kind)
+        if is_nil(previous) or previous.kind == :input, do: announce_binding(session, pid, key, kind)
         cursors = for {other, {^key, cursor}} <- session.cursors, other != pid, do: cursor
         reply = %{name: field.name, snapshot: Base.encode64(field.snapshot), value: field.value, cursors: cursors}
         reply = if field[:deletion], do: Map.put(reply, :deletion, field.deletion), else: reply
@@ -1198,15 +1320,27 @@ defmodule Brando.EditSession do
   defp announce_binding(session, pid, {:entry, key}, :rich) when is_atom(key), do: tell_text(session, :rich_bound, pid)
   defp announce_binding(_, _, _, _), do: :ok
 
-  defp failed_bind(session, text, {:entry, key} = id, :rich, value)
-       when is_atom(key) and is_binary(value) and not is_map_key(text.fields, id) do
-    {field, text} = Text.retain(text, id, value)
-    tell_text(session, :rich_bound)
-    {:reply, {:read_only, Map.take(field, [:name, :value])}, %{session | text: text}}
+  defp failed_bind(session, text, {:entry, key} = id, :rich, value) when is_atom(key) and is_binary(value) do
+    case text.fields[id] do
+      nil ->
+        retain(session, Text.retain(text, id, value))
+
+      %{kind: :input} = input ->
+        field = %{input | kind: :rich}
+        retain(session, {field, put_in(text.fields[id], field)})
+
+      existing ->
+        {:reply, binding_error(existing, id, :rich), session}
+    end
   end
 
   defp failed_bind(session, text, key, kind, _) do
     {:reply, binding_error(text.fields[key], key, kind), session}
+  end
+
+  defp retain(session, {field, text}) do
+    tell_text(session, :rich_bound)
+    {:reply, {:read_only, Map.take(field, [:name, :value])}, %{session | text: text}}
   end
 
   defp binding_error(%{kind: :rich, snapshot: _} = field, {:entry, key}, :plain) when is_atom(key),

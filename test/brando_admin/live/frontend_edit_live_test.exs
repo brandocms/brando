@@ -176,6 +176,24 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
     defp field_editor(conn, page),
       do: live_form(conn, "/admin/frontend-edit?field=#{Brando.FrontendEdit.Fields.key(Page, page.id, :title)}", @form)
 
+    for mode <- [:block, :field] do
+      @tag mode: mode
+      test "a #{mode} sidebar cannot collect another input from a full editor", c do
+        owner = Brando.Test.Users.insert_user(role: :superuser)
+        {full, _} = live_form(log_in_user(build_conn(), owner), "/admin/pages/update/#{c.page.id}", @form)
+        {sidebar, _} = if c.mode == :field, do: field_editor(c.conn, c.page), else: editor(c.conn, c.intro.uid)
+        params = form_params(render(full), "##{@form}_form")
+        edit = params |> put_in(~w(page uri), "reserved-by-owner") |> Map.put("_target", ~w(page uri))
+        full |> element("##{@form}_form") |> render_change(edit)
+        settle(sidebar)
+        save(sidebar)
+        assert_push_event(sidebar, "b:frontend-edit", %{type: "saved"})
+        assert Repo.reload!(c.page).uri == c.page.uri
+        pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(c.page))
+        assert %{uri: %{pending?: true, value: "reserved-by-owner"}} = Brando.EditSession.text(pid, :operations)
+      end
+    end
+
     test "opens alone, without the entry's blocks", %{conn: conn, page: page, intro: intro} do
       {view, html} = field_editor(conn, page)
 
