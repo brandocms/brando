@@ -1010,12 +1010,11 @@ defmodule Brando.EditSession do
           Entry.fresh?(previous, op),
           do: key
 
-    # No shared value survives a private write. A retry must keep the
-    # form's own field instead of casting the old browser value again.
+    # Only a fresh input for this field can replace a private write.
+    # Retries and sibling validations can still carry its public predecessor.
     retired =
-      for key <- targets,
-          marker = session.text && session.text.retired[key],
-          not Entry.fresh?(marker, op),
+      for {key, marker} <- (session.text && session.text.retired) || %{},
+          key not in targets or not Entry.fresh?(marker, op),
           into: %{},
           do: {key, :retired}
 
@@ -1143,6 +1142,12 @@ defmodule Brando.EditSession do
     entry = Text.safe_baseline(session.text, entry, session.rich, mode)
     {names, text, unloaded} = Text.saved(session.text, entry, mode, removed, moves)
     text = Entry.saved(session.text, text, session.data.epoch, mode)
+
+    # Send the order before this process can go DOWN. The save notice
+    # can reach an observer too late to ask this session for its projection.
+    if text && text.retired != session.text.retired,
+      do: tell_text(session, {:retired, text.retired})
+
     session = register_language(session, Map.get(entry, :language))
     session = TextRows.observe(session, moves, unloaded)
 
@@ -1166,6 +1171,18 @@ defmodule Brando.EditSession do
   end
 
   defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
+
+  # Keep the exact observations with the writer too. A callback may
+  # outlive this session, even when an edit's notification is still queued.
+  defp write_text(session, pid, {:collect_for_save, checked, {:projection, allowed}}) do
+    case write_text(session, pid, {:collect_for_save, checked, allowed}) do
+      {:reply, {values, versions, seen}, next} ->
+        {:reply, {values, versions, seen, Entry.project(session.text, allowed)}, next}
+
+      other ->
+        other
+    end
+  end
 
   # Check access in the form, then take the current values and guard
   # them together. A hidden sibling may only be approved for the exact

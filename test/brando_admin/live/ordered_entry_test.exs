@@ -295,6 +295,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       identity = assigns(a).draft.identity
       form = params(a)
       token = collect(a, form, c.stay)
+      title = operations(entry).title.operation
 
       if c.restart do
         :sys.replace_state(a.view.pid, fn state ->
@@ -309,6 +310,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
         settle(a.view)
         assert operations(entry).subtitle.pending?
         assert shown(a, "subtitle") == "My pending note"
+        assert assigns(a).saved_operations == %{title: title}
+        refute operations(entry).title.pending?
         kill_live(a.view)
       else
         assert_redirect(a.view)
@@ -326,29 +329,112 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  test "an unavailable read after a callback leaves the recovery copy open", c do
+  test "a verified edit stays saved when an observer rejoins before the writer", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "elsewhere")
-    type(a, "title", "Written after save")
+    b = open(editor(), entry, "no-blocks")
     type(a, "subtitle", "My pending note")
-    capture_copy(a)
-    identity = assigns(a).draft.identity
-    form = params(a)
-    token = collect(a, form, false)
+    type(a, "title", "Written after save")
+    shows(b, "title", "Written after save")
 
     :sys.replace_state(a.view.pid, fn state ->
       Process.put({SyncTest, :after_save}, fn ->
         kill_session(entry)
-        Repo.delete!(entry)
+        await_joined(b.view, entry)
       end)
 
       state
     end)
 
-    render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
-    assert_redirect(a.view)
-    assert [copy] = Brando.Drafts.list(identity)
-    assert copy.payload["main"]["subtitle"] == "My pending note"
+    save(a)
+    refute operations(entry).title.pending?
+    assert operations(entry).subtitle.pending?
+
+    entry
+    |> Repo.reload!()
+    |> Changeset.change(title: "Published separately")
+    |> Repo.update!()
+    |> EditSession.sync_saved()
+
+    shows(a, "title", "Published separately")
+    save(a)
+    assert %{title: "Published separately", subtitle: "My pending note"} = Repo.reload!(entry)
+  end
+
+  for stay <- [false, true] do
+    @tag stay: stay
+    test "an unavailable read after a callback leaves the recovery copy open, stay #{stay}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "elsewhere")
+      type(a, "title", "Written after save")
+      type(a, "subtitle", "My pending note")
+      capture_copy(a)
+      identity = assigns(a).draft.identity
+      form = params(a)
+      token = collect(a, form, c.stay)
+
+      :sys.replace_state(a.view.pid, fn state ->
+        Process.put({SyncTest, :after_save}, fn ->
+          kill_session(entry)
+          Repo.delete!(entry)
+        end)
+
+        state
+      end)
+
+      render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+      assert_redirect(a.view)
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"]["subtitle"] == "My pending note"
+    end
+  end
+
+  for stay <- [false, true], peer <- [false, true] do
+    @tag stay: stay, peer: peer
+    test "a callback keeps the detached author's unsaved input, stay #{stay}, observer #{peer}", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "elsewhere")
+      b = if c.peer, do: open(editor(), entry, "no-blocks")
+
+      Phoenix.LiveView.send_update(a.view.pid, Form,
+        id: "article_form",
+        action: :load_working_copy,
+        revision: 1,
+        revision_entry: %{entry | title: "From revision"}
+      )
+
+      shows(a, "title", "From revision")
+      if b, do: type(b, "title", "Only the peer edited this"), else: await(fn -> is_nil(session(entry)) end)
+      type(a, "title", "Written after save")
+      type(a, "subtitle", "My pending note")
+      capture_copy(a)
+      identity = assigns(a).draft.identity
+      form = params(a)
+      token = collect(a, form, c.stay)
+      render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+
+      if c.stay do
+        settle(a.view)
+        # The browser captures again after a partial save.
+        capture_copy(a)
+        assert has_element?(a.view, "[data-testid=draft-notice]")
+        kill_live(a.view)
+      else
+        assert_redirect(a.view)
+      end
+
+      assert %{title: "Written after save", subtitle: "Set by after_save"} = Repo.reload!(entry)
+      assert [copy] = Brando.Drafts.list(identity)
+      assert copy.payload["main"] == %{"subtitle" => "My pending note"}
+      if b, do: assert(operations(entry).title.value == "Only the peer edited this")
+      assert copy.payload["working_copy"]["revision"] == 1
+      again = open(c.current_user, entry, "elsewhere")
+      assert copy.base_fingerprint == assigns(again).draft.base_fingerprint
+      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      assert assigns(again).working_copy == 1
+      assert shown(again, "title") == "Written after save"
+      assert shown(again, "subtitle") == "My pending note"
+    end
   end
 
   test "a partial insert moves the pending operation and recovery copy to the new entry", c do
@@ -526,6 +612,70 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(b)
       assert Repo.reload!(entry).subtitle == "Latest"
     end
+  end
+
+  for event <- [:sibling, :retry] do
+    @tag event: event
+    test "a delayed #{event} validation preserves the current private literal", c do
+      entry = article(c.current_user)
+      a = open(c.current_user, entry, "no-blocks")
+      literal = ~s(<p onclick="example">Sample markup</p>)
+      stream = Ecto.UUID.generate()
+      first = Map.put(params(a), "__entry_operation", stream <> ":1")
+      type(a, "subtitle", "Public", first)
+      stale = params(a)
+      type(a, "subtitle", literal, Map.put(stale, "__entry_operation", stream <> ":2"))
+      save(a, put_in(params(a), ~w(article subtitle), literal))
+      assert Repo.reload!(entry).subtitle == literal
+
+      expected =
+        case c.event do
+          :sibling ->
+            type(a, "title", "Edited", Map.put(stale, "__entry_operation", stream <> ":3"))
+            literal
+
+          :retry ->
+            newer = ~s(<p onclick="example">Corrected</p>)
+            type(a, "subtitle", newer, Map.put(params(a), "__entry_operation", stream <> ":3"))
+            type(a, "subtitle", "Public", first)
+            newer
+        end
+
+      value = Changeset.get_field(assigns(a).form.source, :subtitle)
+      save(a, put_in(params(a), ~w(article subtitle), value))
+      assert Repo.reload!(entry).subtitle == expected
+      if c.event == :sibling, do: assert(Repo.reload!(entry).title == "Edited")
+    end
+  end
+
+  test "an observer retains a private save when the writer leaves and the session exits", c do
+    entry = article(c.current_user)
+    a = open(c.current_user, entry, "no-blocks")
+    b = open(editor(), entry, "no-blocks")
+    literal = ~s(<p onclick="example">Sample markup</p>)
+    type(a, "subtitle", "Public")
+    shows(b, "subtitle", "Public")
+    hold(b.view)
+
+    try do
+      type(a, "subtitle", literal)
+      form = put_in(params(a), ~w(article subtitle), literal)
+      token = collect(a, form, false)
+      render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
+      assert_redirect(a.view)
+      assert Repo.reload!(entry).subtitle == literal
+      refute Map.has_key?(operations(entry), :subtitle)
+      kill_session(entry)
+    after
+      release(b.view)
+    end
+
+    await_joined(b.view, entry)
+    refute Map.has_key?(operations(entry), :subtitle)
+    assert Changeset.get_field(assigns(b).form.source, :subtitle) == literal
+    type(b, "subtitle", "Later")
+    save(b)
+    assert Repo.reload!(entry).subtitle == "Later"
   end
 
   test "a literal cannot retire a newer peer edit or an edit the context left unwritten", c do

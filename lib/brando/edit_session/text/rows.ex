@@ -149,6 +149,7 @@ defmodule Brando.EditSession.Text.Rows do
   end
 
   defp verify?(_, {:verified, %{seen: seen}}, session, _, _), do: seen != session.text_save
+  defp verify?(:working_copy, _, _, _, _), do: true
   defp verify?(:outside, _, session, rows, _), do: map_size(rows) > 0 or entry_bound?(session.text)
 
   defp verify?({:save, _, _}, seen, session, rows, stored) do

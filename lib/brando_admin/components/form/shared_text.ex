@@ -199,6 +199,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  # Use the same verification as the session if it died after collection.
+  # The context may have normalized some of the inputs and dropped others.
+  def interrupted(socket, %{pid: _} = snapshot, {:save, versions, keys} = mode, entry, stored) when not is_nil(stored) do
+    member = membership(socket)
+    written = Text.written(entry, versions, keys)
+    confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
+    held = Map.merge(member.operations, snapshot[:operations] || %{})
+    Entry.interrupted(held, stored, confirmed, member.fields.rich)
+  end
+
+  def interrupted(_, _, _, _, _), do: {%{}, nil}
+
   # Refresh the replica before the draft is settled. The write can
   # have dropped a field or a later edit can already have replaced it.
   def committed(socket, entry, {receipts, operations}) do
@@ -214,7 +226,31 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     Map.filter(member.operations, fn {_, held} -> Entry.authored?(held, member.user.id) end)
   end
 
-  def remaining(socket, saved, main) do
+  # A revision is detached from the session. Compare just this form's
+  # edits against the return from the context and the row after callbacks.
+  # A partial copy should restore only the inputs that are still missing.
+  def remaining(%{assigns: %{working_copy: revision}} = socket, saved, _main, save) when not is_nil(revision) do
+    with {:ok, member} <- authorized(socket, new_member(socket, socket.assigns.entry, nil)),
+         true <- can_edit?(member) do
+      submitted = save.changeset
+      previous = Changeset.change(submitted.data)
+      edits = Inputs.replacements(member, previous, submitted, Map.keys(submitted.changes), :restore)
+
+      pending =
+        for %{key: key, value: value} <- edits,
+            not Inputs.matches?(saved, key, value),
+            not accepted?(save, save.written, key) or Text.stored(save.written, key) != Text.stored(saved.data, key),
+            reduce: %{} do
+          acc -> overlay_field({key, Brando.Drafts.Params.snapshot(value)}, acc, saved)
+        end
+
+      if pending != %{}, do: {pending, []}
+    else
+      _ -> nil
+    end
+  end
+
+  def remaining(socket, saved, main, _save) do
     with %{} = member <- membership(socket),
          edits = Map.reject(private_edits(member), fn {key, held} -> Inputs.matches?(saved, key, held.value) end),
          true <- map_size(edits) > 0 do
@@ -515,25 +551,23 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # column still equal to the old row is evidence for an undo or a no-op,
   # not for a different value the form asked it to write. Replacements
   # (e.g. a disambiguated URL) still need the subsequent database check.
-  def accepted_versions(%{text_snapshot: %{versions: versions}, changeset: changeset} = save, entry) do
-    accepted =
-      Map.filter(versions, fn
-        {{_, _, _}, _} ->
-          true
-
-        {key, _} ->
-          previous = Text.stored(changeset.data, key)
-          written = Text.stored(entry, key)
-          # A different asset is a different pick, never a normalization.
-          if key in (save.text_snapshot[:asset_keys] || []),
-            do: written == requested(changeset, key),
-            else: written != previous or requested(changeset, key) == previous
-      end)
-
+  def accepted_versions(%{text_snapshot: %{versions: versions}} = save, entry) do
+    accepted = Map.filter(versions, fn {key, _} -> accepted?(save, entry, key) end)
     put_in(save.text_snapshot.versions, accepted)
   end
 
   def accepted_versions(save, _), do: save
+
+  defp accepted?(_, _, {_, _, _}), do: true
+
+  defp accepted?(save, entry, key) do
+    previous = Text.stored(save.changeset.data, key)
+    written = Text.stored(entry, key)
+    # A different asset is a different pick, never a normalization.
+    if key in (save.text_snapshot[:asset_keys] || []),
+      do: written == requested(save.changeset, key),
+      else: written != previous or requested(save.changeset, key) == previous
+  end
 
   defp requested(changeset, {field, lang}), do: translations(changeset, field)[lang] || ""
   defp requested(changeset, field), do: Changeset.get_field(changeset, field)
@@ -862,7 +896,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         field not in stale and Rows.permitted(socket.assigns.form.source, member, key)
 
       {key, value} ->
-        Inputs.permitted?(member, key, value, versions) and not local_literal?(member, socket.assigns.form.source, key)
+        Inputs.permitted?(member, key, value, versions) and
+          (versions[key] == :retired or not local_literal?(member, socket.assigns.form.source, key))
     end)
   end
 
@@ -876,7 +911,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with {:ok, member, purpose} <- for_overlay(socket, purpose),
          {omitted, params} = Inputs.filter(params, member),
          {request, targets} = request(member, params, target, purpose),
-         {values, versions, seen} <- collect(socket, member, stale, request) do
+         {values, versions, seen, observations} <- collect(socket, member, stale, request) do
       # A read-only single-line input loses line breaks. Ignore its copy,
       # but keep edits accepted before the first rich binding locked the
       # field. That binding has no shared revision to collect yet.
@@ -896,7 +931,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
       snapshot =
         if purpose == :collect_for_save,
-          do: Map.put(snapshot, :omitted, Map.keys(omitted)),
+          do: Map.merge(snapshot, %{omitted: Map.keys(omitted), operations: observations}),
           else: Map.merge(snapshot, %{member: member, targets: targets, overlaid: Map.keys(versions)})
 
       {params, Enum.map(Map.keys(versions), &parent/1), snapshot}
@@ -993,11 +1028,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     case EditSession.text(member.pid, request) do
       {:check, versions} ->
         keys = writable_keys(socket, member, versions, stale)
-        collect(socket, member, stale, {:collect_for_save, versions, keys})
+        collect(socket, member, stale, {:collect_for_save, versions, {:projection, keys}})
 
       {values, versions, seen} when request == :collect or elem(request, 0) == :validate ->
         allowed = permitted(socket, member, values, stale, versions)
-        {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen}
+        {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen, %{}}
+
+      {values, versions, seen} ->
+        {values, versions, seen, %{}}
 
       result ->
         result
@@ -1092,6 +1130,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     {push_event(socket, "b:text:reset", %{names: names}), []}
   end
 
+  defp deliver(socket, member, {:retired, markers}) do
+    # Only remember the order. The scoped read of the saved entry
+    # supplies this editor's value.
+    receive_operations(member, markers)
+    {socket, []}
+  end
+
   defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
     values = receive_fields(member, keys)
     {socket, changes(socket, member, values)}
@@ -1130,11 +1175,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp receive_operations(member, operations) do
-    fresh =
-      Map.filter(operations, fn {key, op} ->
-        current = member.operations[key]
-        is_nil(current) or op.order > current.order
-      end)
+    fresh = Map.filter(operations, fn {key, op} -> Entry.newer?(op, member.operations[key]) end)
 
     held = visible(member, Map.merge(member.operations, fresh))
     remember(%{member | operations: held})

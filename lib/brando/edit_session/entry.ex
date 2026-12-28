@@ -154,7 +154,7 @@ defmodule Brando.EditSession.Entry do
       id = {:entry, key}
       previous = text && (text.retired[key] || text.fields[id])
 
-      with true <- is_nil(previous[:order]) or replica.order > previous.order,
+      with true <- newer?(replica, previous),
            {:ok, names, restored, next} <- restore_field(text, id, replica) do
         {Map.put(changes, key, restored), names ++ resets, next}
       else
@@ -162,6 +162,15 @@ defmodule Brando.EditSession.Entry do
       end
     end)
   end
+
+  # An interrupted save can certify the version it saw but cannot
+  # assign a new order. Break a tie only against that same observation.
+  def newer?(%{order: order, retired?: true}, %{order: order, operation: _}), do: true
+
+  def newer?(%{order: order, operation: op, pending?: false}, %{order: order, operation: op} = previous),
+    do: Map.get_lazy(previous, :pending?, fn -> Text.pending?(previous) end)
+
+  def newer?(replica, previous), do: is_nil(previous[:order]) or replica.order > previous.order
 
   defp restore_field(text, {:entry, key} = id, %{retired?: true} = marker) do
     {names, text} = Text.drop(text || %Text{}, fn current, _ -> current == id end)
@@ -227,6 +236,25 @@ defmodule Brando.EditSession.Entry do
         Text.pending?(field),
         into: %{},
         do: {key, {version, op}}
+  end
+
+  def interrupted(held, entry, {:verified, versions, _} = confirmed, rich) do
+    pending =
+      for {key, %{pending?: true, operation: op, version: version}} <- held, into: %{}, do: {key, {version, op}}
+
+    fields =
+      for {key, %{operation: op, version: version} = field} <- held,
+          versions[key] in [version, {:private, op}],
+          value <- [Text.stored(entry, key)],
+          into: held do
+        if Text.safe?(key, value, rich) do
+          {key, Map.delete(%{field | pending?: false, initial: value, value: value}, :contributors)}
+        else
+          {key, %{retired?: true, order: field.order, sequences: field.sequences}}
+        end
+      end
+
+    {receipts(%{operations: pending}, confirmed), fields}
   end
 
   def receipts(%{operations: ops}, {:verified, versions, _}) do

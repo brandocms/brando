@@ -43,6 +43,21 @@ defmodule Brando.EditSession.EntryTest do
     end
   end
 
+  test "verification after a session exits acknowledges a clear and a false value without replacing a later input" do
+    {held, [], text} = Entry.edit(nil, [change(:title, "", 1), change(:featured, "false", 2)], @author, 1)
+    stored = %{title: nil, featured: false}
+    {receipts, saved} = Entry.interrupted(held, stored, {:verified, Text.versions(text), []}, [])
+    assert receipts == %{title: held.title.operation, featured: held.featured.operation}
+    assert %{title: %{pending?: false, value: nil}, featured: %{pending?: false, value: false}} = saved
+    {later, [], _} = Entry.edit(text, [change(:title, "Later", 1)], @peer, 1)
+
+    for [first, second] <- [[saved, later], [later, saved]] do
+      {_, [], text} = Entry.restore(nil, first)
+      {_, [], text} = Entry.restore(text, second)
+      assert %{title: %{pending?: true, value: "Later"}} = Entry.project(text)
+    end
+  end
+
   test "binding a typed field, replaying a delta and replacing it leave one value and version" do
     ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)

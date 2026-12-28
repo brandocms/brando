@@ -5005,7 +5005,7 @@ defmodule BrandoAdmin.Components.Form do
         else: {:save, SharedText.written_versions(socket, save, entry), keys}
 
     {result, stored} =
-      if pid do
+      if pid || socket.assigns[:blocks_detached?] do
         source = %{entry_source(socket) | entry_id: id}
         announce_text_save(pid, entry, mode, SharedText.removals(socket), snapshot[:seen], source)
       else
@@ -5028,6 +5028,7 @@ defmodule BrandoAdmin.Components.Form do
     # The scoped read verifies the entry columns after callbacks. Keep
     # the save's loaded rows and blocks, which that read can omit.
     baseline = if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
+    result = result || SharedText.interrupted(socket, snapshot, mode, entry, stored)
     {SharedText.committed(socket, entry, result), baseline}
   end
 
@@ -5035,7 +5036,7 @@ defmodule BrandoAdmin.Components.Form do
   # work. A later edit of the same field or an intervening write cannot be
   # inferred from the returned struct. Verify against one scoped read.
   defp announce_text_save(pid, entry, mode, removed, seen, source) do
-    case EditSession.text(pid, {:saved, entry, mode, removed, seen, :receipts}) do
+    case pid && EditSession.text(pid, {:saved, entry, mode, removed, seen, :receipts}) do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
           {:ok, stored} -> announce_text_save(pid, stored, mode, removed, {:verified, request}, source)
@@ -5054,7 +5055,7 @@ defmodule BrandoAdmin.Components.Form do
             :not_found -> nil
           end
 
-        {{%{}, nil}, stored}
+        {nil, stored}
     end
   end
 
@@ -8403,13 +8404,7 @@ defmodule BrandoAdmin.Components.Form do
 
     send(self(), {:toast, mutation_message})
 
-    {:noreply,
-     socket
-     |> assign(:take_after_save?, false)
-     |> Drafts.saved(baseline)
-     |> maybe_offer_permalink_redirect(save.entry_or_default, entry, fn socket ->
-       redirect_after_save_with_blocks(socket, entry, stale?, save)
-     end)}
+    finish_save(socket, entry, baseline, save, &redirect_after_save_with_blocks(&1, entry, stale?, save))
   end
 
   # The entry saved, but a block template failed, so its stored HTML is
@@ -8703,13 +8698,19 @@ defmodule BrandoAdmin.Components.Form do
     socket = remember_saved_rows(socket, save.changeset, entry)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
-    {:noreply,
-     socket
-     |> assign(:take_after_save?, false)
-     |> Drafts.saved(baseline)
-     |> maybe_offer_permalink_redirect(save.entry_or_default, entry, fn socket ->
-       redirect_after_save(socket, entry, stale?, save)
-     end)}
+    finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
+  end
+
+  defp finish_save(socket, entry, baseline, save, continue) do
+    socket = socket |> assign(:take_after_save?, false) |> Drafts.saved(baseline, Map.put(save, :written, entry))
+
+    # A callback can delete the row or move it out of this form's scope.
+    # Keep its recovery copy and avoid refreshing a row we could not read.
+    if is_nil(baseline) and save.save_redirect_target == :self do
+      {:noreply, socket |> assign(:entry_id, entry.id) |> assign(:processing, false) |> entry_not_found()}
+    else
+      {:noreply, maybe_offer_permalink_redirect(socket, save.entry_or_default, entry, continue)}
+    end
   end
 
   defp redirect_after_save(socket, entry, stale?, save) do
