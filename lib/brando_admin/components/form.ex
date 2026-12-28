@@ -1369,8 +1369,7 @@ defmodule BrandoAdmin.Components.Form do
             entry_id: entry_id,
             singular: singular,
             context: context,
-            form_blueprint: form_blueprint,
-            current_user: current_user
+            form_blueprint: form_blueprint
           }
         } = socket
       ) do
@@ -1382,16 +1381,13 @@ defmodule BrandoAdmin.Components.Form do
 
     updated_entry = apply(context, :"get_#{singular}!", [query_params])
 
-    updated_changeset = schema.changeset(updated_entry, %{}, current_user)
+    # A settings screen can have moved on to another language's entry, which
+    # has an edit session and recovery copies of its own.
+    moved? = socket.assigns.entry.id != updated_entry.id
+    socket = socket |> assign_read_entry(updated_entry) |> assign_refreshed_form()
+    socket = if moved?, do: socket |> assign(:draft, nil) |> Drafts.init(), else: socket
 
-    {:ok,
-     socket
-     |> assign_read_entry(updated_entry)
-     |> put_form(to_form(updated_changeset))
-     |> rebuild_preview_relations()
-     |> clear_owned_assets()
-     |> reset_locked_values()
-     |> force_svelte_remounts(:all)}
+    {:ok, socket |> announce_join() |> force_svelte_remounts(:all)}
   end
 
   # only used for allowing global sets to add "select" options.
@@ -1571,7 +1567,7 @@ defmodule BrandoAdmin.Components.Form do
       socket.assigns.initial_update && socket.assigns.entry_id ->
         {:ok, open_entry(socket)}
 
-      socket.assigns.initial_update && socket.assigns.layout == :entry ->
+      socket.assigns.initial_update ->
         {:ok, socket |> SharedText.new_creation() |> assign_entry() |> finish_form_update() |> join_text()}
 
       true ->
@@ -3751,19 +3747,41 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    join_text(socket)
+    socket |> follow_saves() |> join_text()
   end
 
   defp announce_join(socket), do: socket
+
+  # The LiveView subscribes to the entry its URL names. A settings screen
+  # finds its entry itself, and shows another one after the content language
+  # changes, so its form asks for the notices of other editors' saves.
+  defp follow_saves(%{assigns: %{layout: :settings, schema: schema, entry: %{id: id}}} = socket) do
+    topic = Brando.Tenant.Topic.entry("field_sync", schema, id)
+    previous = socket.assigns[:saves_topic]
+
+    cond do
+      not connected?(socket) or topic == previous ->
+        socket
+
+      topic in Registry.keys(Brando.pubsub(), self()) ->
+        socket
+
+      true ->
+        if previous, do: Phoenix.PubSub.unsubscribe(Brando.pubsub(), previous)
+        Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
+        assign(socket, :saves_topic, topic)
+    end
+  end
+
+  defp follow_saves(socket), do: socket
 
   defp join_text(socket) do
     {socket, changes} = SharedText.join(socket)
     apply_remote(socket, changes)
   end
 
-  defp collection?(%{assigns: %{layout: :entry, collection_fields: fields}}, field), do: field in fields
-  defp collection?(%{assigns: %{layout: :entry, schema: schema}}, field), do: field in collection_fields(schema)
-  defp collection?(_, _), do: true
+  defp collection?(%{assigns: %{collection_fields: fields}}, field), do: field in fields
+  defp collection?(%{assigns: %{schema: schema}}, field), do: field in collection_fields(schema)
 
   defp collection_fields(schema) do
     galleries = for {field, :gallery} <- asset_field_kinds(schema), do: field

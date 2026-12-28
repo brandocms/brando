@@ -57,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def identity(_), do: nil
 
-  def join(%{assigns: %{entry: %{id: id} = entry, layout: :entry, blocks_detached?: false}} = socket) do
+  def join(%{assigns: %{entry: %{id: id} = entry, blocks_detached?: false}} = socket) do
     creation = socket.assigns[:creation_id]
     old = membership(socket)
 
