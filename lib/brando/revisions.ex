@@ -469,14 +469,58 @@ defmodule Brando.Revisions do
   defp do_set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts) do
     entry_id = normalize_entry_id(entry_id)
     revision_number = normalize_revision_number(revision_number)
+
+    restore_entry(entry_schema, entry_id, user, opts, fn ->
+      revision = get_revision_record!(entry_schema, entry_id, revision_number)
+      {decode_revision!(revision), revision}
+    end)
+  end
+
+  @doc """
+  Restore an entry to `snapshot`, a copy of it kept outside the revisions
+  (`Brando.Content.Proposals.Baseline`): `decode_snapshot/3` gives it.
+
+  As `set_entry_to_revision/5`, except that:
+
+    * a field or an association the snapshot does not hold keeps what the entry
+      has now;
+    * a block whose row is gone comes back as a new row, under its uid;
+    * its blocks keep the module version they had, instead of being synced to
+      their modules;
+    * the history gets a new, active revision of the restored entry, when its
+      schema uses `Brando.Trait.Revisioned`.
+
+  Inside a `Brando.Repo.transaction/2`, editors and listings learn of it once
+  that commits.
+  """
+  @spec set_entry_to_snapshot(module(), integer(), struct(), user()) :: {:ok, struct()} | {:error, term()}
+  def set_entry_to_snapshot(entry_schema, entry_id, snapshot, user) do
+    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+      restore_entry(entry_schema, entry_id, user, [], fn -> {snapshot, nil} end)
+    end)
+  end
+
+  @doc "Encode an entry for `decode_snapshot/3`, as a revision stores it."
+  @spec encode_snapshot(struct()) :: binary()
+  def encode_snapshot(%_{} = entry), do: Utils.term_to_binary(entry)
+
+  @doc "Decode the snapshot of the entry `entry_id` of `entry_schema`."
+  @spec decode_snapshot(binary(), module(), integer()) :: {:ok, struct()} | {:error, :invalid_snapshot}
+  def decode_snapshot(snapshot, entry_schema, entry_id),
+    do: decode_revision(%{encoded_entry: snapshot, entry_type: to_string(entry_schema), entry_id: entry_id})
+
+  # `fetch` gives, under the entry's lock, the entry to restore and the
+  # revision that holds it, or nil for one the revisions do not hold.
+  defp restore_entry(entry_schema, entry_id, user, opts, fetch) do
     publish? = Keyword.get(opts, :publish?, false)
 
     result =
       Repo.transaction(fn ->
         lock_entry!(entry_schema, entry_id)
 
-        revision = get_revision_record!(entry_schema, entry_id, revision_number)
-        target_entry = revision |> decode_revision!() |> clear_invalid_colors(entry_schema, entry_id)
+        {target_entry, revision} = fetch.()
+        target_entry = if revision, do: target_entry, else: unlink_gone_blocks(entry_schema, target_entry)
+        target_entry = clear_invalid_colors(target_entry, entry_schema, entry_id)
         current_entry = load_for_restore(entry_schema, entry_id)
 
         # An entry in the trash is not published (the scheduled revision's
@@ -484,7 +528,7 @@ defmodule Brando.Revisions do
         if publish? and Map.get(current_entry, :deleted_at), do: Repo.rollback(:in_trash)
 
         guard_trashed_modules!(target_entry, current_entry)
-        cancel_pending_activation!(entry_schema, entry_id, revision_number, publish?, user)
+        if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision.revision, publish?, user)
 
         current_entry =
           if restore_missing_block_links!(entry_schema, entry_id, target_entry),
@@ -502,15 +546,17 @@ defmodule Brando.Revisions do
 
         with :ok <- Brando.Authorization.Boundary.change(user, :update, changeset),
              {:ok, updated_entry} <- Query.update(changeset),
-             {:ok, updated_entry} <- sync_restored_blocks(entry_schema, updated_entry, target_entry),
+             {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
           replaced = active_revision_number(to_string(entry_schema), entry_id)
-          deactivate_all_revisions(to_string(entry_schema), entry_id)
-          activate_revision(revision)
-          Brando.Activity.revision_restored(updated_entry, user, revision_number, replaced, publish?: publish?)
+          restored = activate_restored!(entry_schema, updated_entry, revision, user)
+
+          if restored,
+            do: Brando.Activity.revision_restored(updated_entry, user, restored, replaced, publish?: publish?),
+            else: Brando.Activity.saved(changeset, updated_entry, user)
 
           %{
             changeset: changeset,
@@ -524,7 +570,6 @@ defmodule Brando.Revisions do
 
     case result do
       {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id}} ->
-        Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         # Restoring writes past the context mutations, which queue this for
         # ordinary saves.
         Brando.Translations.source_saved(entry)
@@ -532,14 +577,41 @@ defmodule Brando.Revisions do
         Content.Blocks.enqueue_entry_for_render(%{schema: to_string(entry_schema), entry_id: entry.id})
         Cache.Query.evict({:ok, entry})
         Brando.MarkdownSources.Publication.entry_saved(entry, user)
-        broadcast_restored(entry_schema, entry)
-        # Whoever has the entry open moves onto the restored rows, keeping
-        # their unsaved work: the revisions drawer, a scheduled activation.
-        Brando.EditSession.sync_saved(entry)
+        announce_restored(entry_schema, entry, changeset, user)
         {:ok, entry}
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # A caller's transaction can still roll the restore back (undoing a proposal
+  # restores several entries in one): nobody hears of it before it commits.
+  defp announce_restored(entry_schema, entry, changeset, user) do
+    Repo.after_commit(
+      Brando.Tenant.capture_context(fn ->
+        Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
+        broadcast_restored(entry_schema, entry)
+        # Whoever has the entry open moves onto the restored rows, keeping
+        # their unsaved work: the revisions drawer, a scheduled activation.
+        Brando.EditSession.sync_saved(entry)
+      end)
+    )
+  end
+
+  # The number of the revision that is active once the entry is restored
+  defp activate_restored!(entry_schema, _entry, %Revision{} = revision, _user) do
+    deactivate_all_revisions(to_string(entry_schema), revision.entry_id)
+    activate_revision(revision)
+    revision.revision
+  end
+
+  defp activate_restored!(entry_schema, entry, nil, user) do
+    if entry_schema.has_trait(Brando.Trait.Revisioned) do
+      case create_revision(entry, user) do
+        {:ok, revision} -> revision.revision
+        {:error, reason} -> Repo.rollback(reason)
+      end
     end
   end
 
@@ -557,22 +629,40 @@ defmodule Brando.Revisions do
     end
   end
 
-  # The restored blocks are at their modules as they are now, or behind
-  # them; none shows a revision's old settings while it counts as current.
-  # The entry comes back as synced, for whoever has it open.
-  defp sync_restored_blocks(entry_schema, entry, target_entry) do
-    restored =
-      if function_exported?(entry_schema, :__blocks_fields__, 0),
-        do:
-          entry_schema.__blocks_fields__()
-          |> Enum.flat_map(&List.wrap(Map.get(target_entry, :"entry_#{&1.name}")))
-          |> BlockIdentity.index(),
-        else: %{}
+  # The blocks a revision restores are at their modules as they are now, or
+  # behind them; none shows a revision's old settings while it counts as
+  # current. A snapshot's are put back at the version they had, also one
+  # behind its module. The entry comes back as stored, for whoever has it open.
+  defp settle_blocks(entry_schema, entry, target_entry, revision) do
+    restored = index_blocks(entry_schema, target_entry)
 
-    case Content.Blocks.sync_restored_blocks(entry, restored) do
-      [] -> {:ok, entry}
-      _synced -> {:ok, load_for_restore(entry_schema, entry.id)}
-    end
+    settled =
+      if revision,
+        do: Content.Blocks.sync_restored_blocks(entry, restored),
+        else: restore_module_versions(index_blocks(entry_schema, entry), restored)
+
+    {:ok, if(settled == [], do: entry, else: load_for_restore(entry_schema, entry.id))}
+  end
+
+  defp index_blocks(entry_schema, entry) do
+    if function_exported?(entry_schema, :__blocks_fields__, 0),
+      do:
+        entry_schema.__blocks_fields__()
+        |> Enum.flat_map(&List.wrap(Map.get(entry, :"entry_#{&1.name}")))
+        |> BlockIdentity.index(),
+      else: %{}
+  end
+
+  defp restore_module_versions(blocks, restored) do
+    changed =
+      for {uid, %{id: id, module_version: current}} <- blocks,
+          %{module_version: version} when version != current <- [restored[uid]],
+          do: {version, id}
+
+    for {version, ids} <- Enum.group_by(changed, &elem(&1, 0), &elem(&1, 1)),
+        do: Repo.update_all(from(b in Content.Block, where: b.id in ^ids), set: [module_version: version])
+
+    changed
   end
 
   # A page's trail is computed from its parents, not content of the revision:
@@ -659,6 +749,7 @@ defmodule Brando.Revisions do
       |> drop_obfuscated_if_trashed(current_entry)
       |> drop_superuser_fields(current_entry, user)
       |> drop_locked_fields(current_entry, user, form)
+      |> name_collections_by_id(current_entry)
       |> keep_missing_belongs_to(current_entry)
 
     if publish? do
@@ -668,6 +759,15 @@ defmodule Brando.Revisions do
     else
       params
     end
+  end
+
+  # A many_to_many is cast from the ids of its records, not from the records
+  defp name_collections_by_id(params, %schema{}) do
+    for name <- schema.__schema__(:associations),
+        %Ecto.Association.ManyToMany{} <- [schema.__schema__(:association, name)],
+        records when is_list(records) <- [params[name]],
+        into: params,
+        do: {name, Enum.map(records, & &1.id)}
   end
 
   # A row the revision refers to that is gone since (a parent page the trash
@@ -744,6 +844,23 @@ defmodule Brando.Revisions do
 
       _ ->
         changeset
+    end
+  end
+
+  # A snapshot's root block whose row is gone is inserted again: its join row
+  # names neither. A row with its id and another uid is another block, in an
+  # environment put back from an archive.
+  defp unlink_gone_blocks(entry_schema, snapshot) do
+    if function_exported?(entry_schema, :__blocks_fields__, 0) do
+      Enum.reduce(entry_schema.__blocks_fields__(), snapshot, fn field, snapshot ->
+        links = snapshot |> Map.get(:"entry_#{field.name}") |> List.wrap()
+        ids = Enum.map(links, & &1.block_id)
+        uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^ids, select: {b.id, b.uid})))
+        links = Enum.map(links, &if(uids[&1.block_id] == &1.block.uid, do: &1, else: Map.drop(&1, [:id, :block_id])))
+        Map.replace(snapshot, :"entry_#{field.name}", links)
+      end)
+    else
+      snapshot
     end
   end
 
