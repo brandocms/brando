@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Pages.Page
   alias Brando.Villain.Blocks.GalleryBlock
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.MediaBlock
@@ -442,6 +443,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
       state = own(ops ++ [{:cat, {:delete, "a"}}], :cat)
       refute inspect(state) =~ "SECRET"
       assert {state.order, state.child_order["n"], Enum.sort(state.deleted)} == {~w(b c n), ["x"], ~w(a y)}
+    end
+  end
+
+  # None is known to be left. What one would cost is told here.
+  describe "a block that can't be copied" do
+    import ExUnit.CaptureLog
+
+    # A ref whose data is of a kind there is not can't be cast
+    @broken {:set_field, "a", ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, "data"], %{"type" => "SECRET"}, nil}
+
+    defp copied(ops) do
+      rows = for %{id: id, block: block} <- rows(), do: %Page.Blocks{id: id, block: block}
+      state = state(ops, rows)
+      for %{"block" => block} <- Settlement.snapshot(state, rows, Page.Blocks, :system), do: block
+    end
+
+    test "is there as it is saved, without the others' work or its value in the log" do
+      ops = [{:ann, @broken}, {:ann, set("x", ["anchor"], "ann")}, {:ann, set("b", ["block", "anchor"], "ann")}]
+
+      log =
+        capture_log(fn ->
+          assert [%{"uid" => "a", "refs" => [ref]} = a, %{"uid" => "b", "anchor" => "ann"}, %{"uid" => "c"}] = copied(ops)
+          assert %{"type" => "text", "data" => %{"text" => "saved"}} = ref["data"]
+          # the one below it has its own work
+          assert %{"uid" => "x", "anchor" => "ann"} = hd(a["children"])
+        end)
+
+      assert log =~ "could not be copied"
+      refute log =~ "SECRET"
+    end
+
+    test "does not cost the parts of an op that can be" do
+      log =
+        capture_log(fn ->
+          left = [{{:set_field, "a", :no_path, "SECRET", nil}, %{"a" => %{["block", "anchor"] => [by(:ann, 1)]}}}]
+          left = left ++ left([{:ann, set("b", ["block", "anchor"], "ann")}])
+          assert %{diffs: %{"b" => _}} = Settlement.state(rows(), OwnWork.of(left, rows(), :ann))
+        end)
+
+      assert log =~ "could not be copied"
+      refute log =~ "SECRET"
     end
   end
 end

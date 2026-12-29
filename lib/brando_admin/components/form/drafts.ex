@@ -727,16 +727,21 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   # The block fields with work of this editor's that the save did not store, as
-  # the copy holds them
+  # the copy holds them. One that can't be copied does not cost the others.
   defp blocks_left(%{assigns: %{current_user: user, block_map: block_map}}, %{blocks_left: blocks_left}) do
     for {field, block_module, _entry_blocks, _opts} <- block_map,
-        %{rows: rows} = blocks <- [blocks_left[field]],
-        %{authors: authors} = state when authors != %{} <- [own_blocks(blocks, user.id)],
+        %{} = blocks <- [blocks_left[field]],
+        left = Settlement.attempt("a block field", nil, fn -> field_left(blocks, block_module, user.id) end),
         into: %{},
-        do: {to_string(field), Settlement.snapshot(state, rows, block_module, user.id)}
+        do: {to_string(field), left}
   end
 
   defp blocks_left(_socket, _save), do: %{}
+
+  defp field_left(%{rows: rows} = blocks, block_module, user_id) do
+    state = own_blocks(blocks, user_id)
+    if state.authors != %{}, do: Settlement.snapshot(state, rows, block_module, user_id)
+  end
 
   # A working copy is this editor's alone
   defp own_blocks(%{state: state}, _user_id), do: state

@@ -57,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
       Enum.flat_map_reduce(left, stored, fn {op, authors}, now ->
         mine = own_marks(authors, mine?)
         op = without_places(op, Map.keys(authors) -- Map.keys(mine))
-        ops = ops(op, mine, now, account)
+        ops = Settlement.attempt("one's own part of an op, #{elem(op, 0)},", [], fn -> ops(op, mine, now, account) end)
         {Enum.map(ops, &{&1, mine}), Enum.reduce(ops, now, fn op, now -> Settlement.put(op, now) end)}
       end)
 

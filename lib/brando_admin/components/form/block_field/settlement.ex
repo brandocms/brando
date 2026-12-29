@@ -32,6 +32,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
+  require Logger
+
   @type left :: [{Ops.op(), Ops.authors()}]
   @type save :: %{
           required(:before) => [struct()] | term(),
@@ -164,7 +166,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   @spec state([struct()], left()) :: Ops.t()
   def state(rows, left) do
     Enum.reduce(left, Ops.from_entry_blocks(rows), fn {op, authors}, state ->
-      case Ops.apply_op(state, op) do
+      case apply_op(state, op) do
         {:ok, state} -> Ops.put_authors(state, authors)
         {:error, _} -> state
       end
@@ -174,19 +176,40 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   @doc "`state` with `op`, or as it is when `op` has no place in it."
   @spec put(Ops.op(), Ops.t()) :: Ops.t()
   def put(op, state) do
-    case Ops.apply_op(state, op) do
+    case apply_op(state, op) do
       {:ok, state} -> state
       {:error, _} -> state
     end
   end
 
-  @doc "The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on `rows`, as `user_id` may write them."
+  defp apply_op(state, op),
+    do: attempt("an op, #{elem(op, 0)},", {:error, :invalid_op}, fn -> Ops.apply_op(state, op) end)
+
+  @doc """
+  What `fun` gives, or `otherwise` when it raises. Work that can't be copied must
+  not cost the rest of what a copy holds. The log says what failed (`what`), and
+  never a value: it is somebody's unsaved text.
+  """
+  @spec attempt(String.t(), value, (-> value)) :: value when value: term()
+  def attempt(what, otherwise, fun) do
+    fun.()
+  rescue
+    error ->
+      Logger.error("[Settlement] #{what} could not be copied: #{inspect(error.__struct__)}")
+      otherwise
+  end
+
+  @doc """
+  The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on
+  `rows`, as `user_id` may write them. A block they can't be written with is
+  there as it is saved.
+  """
   @spec snapshot(Ops.t(), [struct()], module(), term()) :: [map()]
   def snapshot(%Ops{} = state, rows, block_module, user_id) do
     saved = Map.new(rows, &{&1.block.uid, &1})
     identities = BlockIdentity.index(rows)
 
-    for uid <- state.order do
+    root = fn state, uid ->
       {:ok, params} = Ops.materialize_root(state, uid)
 
       (saved[uid] || new_entry_block(block_module))
@@ -194,6 +217,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       |> BlockIdentity.keep_entry_block(identities, %{})
       |> Brando.Drafts.Params.snapshot()
     end
+
+    for uid <- state.order,
+        copy = attempt("a block", nil, fn -> root.(state, uid) end) || without_failing(state, uid, root),
+        do: copy
+  end
+
+  # The root `uid` without the work in it that can't be written: in one block of
+  # it, or else in all of them
+  defp without_failing(state, uid, root) do
+    changed = for block <- [uid | Ops.descendants(state, uid)], state.diffs[block] not in [nil, %{}], do: block
+
+    Enum.find_value(changed ++ [changed], fn blocks ->
+      state = blocks |> List.wrap() |> Enum.reduce(state, &without_work(&2, &1))
+      if Ops.known?(state, uid), do: attempt("a block", nil, fn -> root.(state, uid) end)
+    end)
+  end
+
+  defp without_work(state, uid) do
+    if state.statuses[uid] == :inserted,
+      do: put({:delete, uid}, state),
+      else: %{state | diffs: Map.delete(state.diffs, uid)}
   end
 
   defp new_entry_block(block_module),

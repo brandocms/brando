@@ -303,6 +303,65 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> shown_text(c.b, bobs) == "<p>Ann in Bob's</p>" and shown_text(c.b, anns) == "<p>Bob in Ann's</p>" end)
   end
 
+  # What a slot takes in is of the kind that was picked for it, by whoever
+  test "the saver's recovery copy has what was put in a slot for media, with their other fields", c do
+    data = %{available_blocks: ["picture", "gallery"], template_picture: %{}, template_gallery: %{}}
+    slot = Fixtures.ref("it", %{type: "media", data: data})
+    module = Fixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
+    kept = %{"available_blocks" => ["picture", "gallery"], "template_picture" => %{}, "template_gallery" => %{}}
+    ref = %{"name" => "it", "data" => %{"type" => "media", "data" => kept}}
+
+    for uid <- ~w(hers his) do
+      refs = [Map.put(ref, "uid", uid <> "-ref")]
+      add_root!(c, %{"uid" => uid, "type" => "module", "module_id" => module.id, "refs" => refs})
+    end
+
+    pick(c.a, "hers", "gallery")
+    pick(c.b, "his", "picture")
+    alt = ~w(entry_block block refs 0 data data alt)
+    await(fn -> c.a |> render() |> form_params("#entry_block_form-his") |> get_in(alt) != nil end)
+    set(c.a, "his", alt, "Ann in his")
+    type_title(c.a, "By Ann")
+
+    in_update(c.a, &%{&1 | changes: %{}})
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert [copy] = copies(c.article, c.ann)
+    assert copy.payload["main"]["title"] == "By Ann"
+
+    data =
+      for %{"block" => %{"uid" => uid, "refs" => [ref]}} <- copy.payload["blocks"]["blocks"],
+          into: %{},
+          do: {uid, ref["data"]}
+
+    assert %{"type" => "gallery", "data" => %{"allowed_types" => ["image", "video"]}} = data["hers"]
+    assert %{"type" => "picture", "data" => %{"alt" => "Ann in his"}} = data["his"]
+  end
+
+  defp pick(view, uid, kind) do
+    slot = "#block-#{uid}-ref-media-wrapper"
+    await(fn -> has_element?(view, slot) end)
+    view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => kind})
+    await(fn -> not has_element?(view, slot) end)
+  end
+
+  test "the saver's recovery copy of a removed row has what a colleague moved out of it", c do
+    c = two_rows(c)
+    drag(c.b, "x", {"left", 0}, {"right", 1})
+    await(fn -> Enum.map(shown_row(c.a, "right"), &elem(&1, 0)) == ~w(z x) end)
+    blocks(c.a, event: "delete_block", uid: "left")
+    await(fn -> state(c.article).order == ~w(one two three right) end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+    save(c.a, false)
+    assert_redirect(c.a)
+
+    copied =
+      for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
+
+    assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
+  end
+
   describe "a context that gives the entry back without its blocks" do
     setup c do
       giving_back(c.a, &Repo.get!(Article, &1.id))
