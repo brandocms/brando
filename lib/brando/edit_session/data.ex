@@ -150,15 +150,17 @@ defmodule Brando.EditSession.Data do
   Carry the work an editor holds (`held`, built on `held_base`) onto the
   session's state of a known field. Nothing to carry is `:joined`. The table
   rows it knows to be removed count as work: another editor who came back
-  first can still have typed in one. So do the blocks its first save wrote
-  (`:wrote`), whose rows the state has to know the names of.
+  first can still have typed in one. So do the blocks whose rows it can name
+  as they were before a save: the ones its first save wrote (`:wrote`), and
+  the ones that had other rows when it loaded them. The state has to know
+  the names of their rows, or its next change would leave out the others.
   """
   @spec merge_held(t(), field(), Ops.t(), Ops.t(), keyword()) :: {:joined | {:merged, [String.t()]}, t()}
   def merge_held(%__MODULE__{} = data, field, %Ops{} = held, %Ops{} = held_base, opts \\ []) do
     entry = Map.fetch!(data.fields, field)
-    wrote = opts[:wrote] || []
+    behind = (opts[:wrote] || []) ++ Ops.rewritten(held_base, entry.base)
 
-    if Ops.pristine?(held, held_base) and held.removed_rows == %{} and wrote == [] do
+    if Ops.pristine?(held, held_base) and held.removed_rows == %{} and behind == [] do
       {:joined, data}
     else
       # The session's rows, not the joiner's: a joiner whose blocks are the
@@ -167,7 +169,7 @@ defmodule Brando.EditSession.Data do
       {state, conflicts} =
         Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base, unconfirmed: opts[:unconfirmed])
 
-      state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, wrote)
+      state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, behind)
       rev = entry.rev + 1
       # A save in flight read the state before this merge: its rebase
       # replays the merge, or the work would be lost. Its lists hold the

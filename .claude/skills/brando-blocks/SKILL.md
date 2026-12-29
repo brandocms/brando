@@ -732,8 +732,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   state (`Data.join/6` → `{:merged, conflicts}`) — never resend only pending ops. Table
   rows are whole in a diff after a list op, so there the replica's confirmed rows go
   under the session's and its pending changes to them are made again
-  (`Ops.carry/4`, `:unconfirmed`). A first save's join names the blocks it wrote
-  (`:wrote`), whose row names the session keeps for events made before it. The
+  (`Ops.carry/4`, `:unconfirmed`). The session keeps the row names of the blocks a
+  joiner can still name as they were, for events made before the join: those its first
+  save wrote (`:wrote`), and those it had loaded with other rows than the session's. The
   session tracks the last op seq it handled per client and returns it with every
   state/rebase, so `Replica.reset/2` drops pending ops it already folded in. A carry
   conflict (another save removed a block this editor had unsaved work in) comes back to

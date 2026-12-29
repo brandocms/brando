@@ -18,7 +18,7 @@
 
 - Table rows removed or moved without saving stay so when the form comes back after a lost connection or a server restart, and rows someone else deleted meanwhile stay deleted.
 
-- When an editing session restarts, two editors' unsaved changes to the same table row are both kept.
+- When an editing session restarts, two editors' unsaved changes to the same table row are both kept, and so is a row one of them had just saved.
 
 - Typing in a new entry while its first save runs no longer empties the table being typed in, or stops the next save.
 

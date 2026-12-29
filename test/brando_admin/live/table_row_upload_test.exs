@@ -707,6 +707,28 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
+  # B comes back with the rows from before a save it never heard of. What was
+  # typed is handled before the rows it reads again are in its form.
+  test "typing that crosses the return to a new session keeps a row saved meanwhile", c do
+    {a, b} = two_editors(c)
+    typed = b |> posted(c, name_path(0), "Alicia") |> Plug.Conn.Query.encode()
+    form = cid_of(b, block_form(c))
+    hold(b)
+    kill_session(c.page)
+    await_joined(a, c.page)
+    add_row(a, c, 2, "Carol")
+    save_and_stay(a)
+    settle(a)
+    kill_session(c.page)
+    await_joined(a, c.page)
+
+    # lets B go on, with this last in what it was sent
+    queue_events(b, & &1.(form, "form", "validate_block", typed))
+    for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Carol))
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
+  end
+
   test "a row stored without a sync uid gets one, and an upload started before finds it", c do
     Repo.update_all(Brando.Content.TableRow, set: [sync_uid: nil])
     view = open(c)
