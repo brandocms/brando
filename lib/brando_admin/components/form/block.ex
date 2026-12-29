@@ -1943,18 +1943,21 @@ defmodule BrandoAdmin.Components.Form.Block do
     {:noreply, RichTextAI.finish(socket, id, request, result)}
   end
 
-  # The block field finds the note in its store and answers with "open_slot"
+  # A note this block shows opens with the answer to the click: a visit to a
+  # block in it waits for that (`Form/visitBlock.js`). One it has yet to hear of
+  # is for the block field to find in its store, which answers with "open_slot".
   def open_footnote(socket, %{"uid" => uid} = params) do
-    socket
-    |> assign(:pending_slot_uid, uid)
-    |> send_to_block_field(%{
-      event: "open_footnote",
-      owner_uid: socket.assigns.uid,
-      uid: uid,
-      ref_name: params["ref_name"],
-      title: gettext("Footnote") <> footnote_number(params)
-    })
+    name = params["ref_name"]
+    title = gettext("Footnote") <> footnote_number(params)
+    message = %{event: "open_footnote", owner_uid: socket.assigns.uid, uid: uid, ref_name: name, title: title}
+
+    if collection?(socket.assigns.children_forms[uid], :footnote, name),
+      do: open_slot(socket, uid, title),
+      else: socket |> assign(:pending_slot_uid, uid) |> send_to_block_field(message)
   end
+
+  defp collection?(nil, _kind, _name), do: false
+  defp collection?(form, kind, name), do: form[:slot_kind].value == kind and form[:slot_name].value == name
 
   defp open_slot(socket, uid, title), do: assign(socket, open_slot_uid: uid, slot_title: title, pending_slot_uid: nil)
 
@@ -1994,9 +1997,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   defp existing_region_uid(socket, name) do
-    Enum.find_value(socket.assigns.children_forms, fn {uid, form} ->
-      if form[:slot_kind].value == :region && form[:slot_name].value == name, do: uid
-    end)
+    Enum.find_value(socket.assigns.children_forms, fn {uid, form} -> if collection?(form, :region, name), do: uid end)
   end
 
   defp add_collection(socket, kind, name, module_set, initial, title) do

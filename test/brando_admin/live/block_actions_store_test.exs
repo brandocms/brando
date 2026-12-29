@@ -615,24 +615,43 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       {:ok, row: row.uid, note: note, view: view, cid: block_cid(view, row.uid)}
     end
 
-    test "closed before it opened stays closed", c do
-      queue_events(c.view, fn push ->
-        push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
-        push.(c.cid, "click", "close_block_slot", %{"slot_uid" => c.note})
-      end)
-
-      assert opened(c.view) == []
-      queue_events(c.view, & &1.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"}))
+    # A visit to a block in it goes on with the answer (`Form/visitBlock.js`)
+    test "opens with the answer to the click", c do
+      open = %{"uid" => c.note, "ref_name" => "body"}
+      assert c.view |> with_target(c.cid) |> render_hook("open_footnote", open) =~ "block-slot-drawer visible"
       assert opened(c.view) == [{"footnote", c.note}]
     end
 
-    test "opened after another one is the one that is open", c do
-      queue_events(c.view, fn push ->
-        push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
-        push.(c.cid, "click", "open_block_slot", %{"ref_name" => "side"})
-      end)
+    # The block asks its field for a note its own list lacks
+    for listed? <- [true, false] do
+      @tag listed?: listed?
+      test "closed before it opened stays closed (in the block's list: #{listed?})", c do
+        unless c.listed?, do: forget_children(c.view, c.row)
 
-      assert [{"region", _side}] = opened(c.view)
+        queue_events(c.view, fn push ->
+          push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
+          push.(c.cid, "click", "close_block_slot", %{"slot_uid" => c.note})
+        end)
+
+        assert open_slot(c.view, c.row) == nil
+        queue_events(c.view, & &1.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"}))
+        settle(c.view)
+        assert open_slot(c.view, c.row) == c.note
+      end
+
+      @tag listed?: listed?
+      test "opened after another one is the one that is open (in the block's list: #{listed?})", c do
+        unless c.listed?, do: forget_children(c.view, c.row)
+
+        queue_events(c.view, fn push ->
+          push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
+          push.(c.cid, "click", "open_block_slot", %{"ref_name" => "side"})
+        end)
+
+        settle(c.view)
+        assert [{"region", side}] = opened(c.view)
+        assert open_slot(c.view, c.row) == side
+      end
     end
   end
 
