@@ -398,7 +398,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       block ->
         at = index(socket, uid) + 1
-        {:ok, insert_copy(socket, copy(socket, Changeset.change(block), at), parent_uid, at)}
+        {:ok, if_allowed(socket, parent_uid, &insert_copy(&1, copy(&1, Changeset.change(block), at), parent_uid, at))}
     end
   end
 
@@ -2216,10 +2216,40 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if Ops.known?(ops, uid), do: show_child(ops, parent_uid, form, at, scroll?: true)
       refresh_live_preview(socket)
     else
-      send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
-      socket
+      parent_gone(socket)
     end
   end
+
+  defp parent_gone(socket) do
+    send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
+    socket
+  end
+
+  # `add` puts a copy under `parent_uid`, or at the root. A copy writes the
+  # galleries of its variables when it is made (`Blocks.duplicate_block/2`),
+  # so what would refuse it is asked first: the right to change the entry, as
+  # it is now, and the parent.
+  defp if_allowed(socket, parent_uid, add) do
+    cond do
+      socket.assigns.tab_editing? == false ->
+        socket
+
+      not may_change?(socket) ->
+        send(self(), {:toast, gettext("You do not have permission for this action.")})
+        socket
+
+      is_binary(parent_uid) and not Ops.known?(socket.assigns.block_ops, parent_uid) ->
+        parent_gone(socket)
+
+      true ->
+        add.(socket)
+    end
+  end
+
+  defp may_change?(%{assigns: %{entry: %schema{id: nil}, current_user: user}}),
+    do: Brando.Authorization.Boundary.authorize(user, :create, schema) == :ok
+
+  defp may_change?(socket), do: may_update?(socket)
 
   # A collection takes the modules of its set, whatever the picker was sent
   defp takes_module?(%{type: :slot, slot_module_set: set}, origin, id),
@@ -3346,15 +3376,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     with true <- socket.assigns.block_ops.order == [],
          {template_id, ""} <- Integer.parse(to_string(id)),
          true <- Enum.any?(socket.assigns.templates, &(&1.id == template_id)) do
-      socket =
-        template_id
-        |> Brando.Content.StartingTemplates.blocks()
-        |> Enum.with_index()
-        |> Enum.reduce(socket, fn {block, sequence}, acc ->
+      blocks = template_id |> Brando.Content.StartingTemplates.blocks() |> Enum.with_index()
+
+      add =
+        &Enum.reduce(blocks, &1, fn {block, sequence}, acc ->
           insert_pasted_root_block(acc, Changeset.change(block), sequence)
         end)
 
-      {:noreply, socket}
+      {:noreply, if_allowed(socket, nil, add)}
     else
       _ -> {:noreply, socket}
     end
@@ -4582,10 +4611,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
 
       %{block: block} when is_nil(parent_uid) ->
-        insert_pasted_root_block(socket, Changeset.change(block), at)
+        if_allowed(socket, nil, &insert_pasted_root_block(&1, Changeset.change(block), at))
 
       %{block: block} ->
-        insert_copy(socket, copy(socket, Changeset.change(block), at), parent_uid, at)
+        if_allowed(socket, parent_uid, &insert_copy(&1, copy(&1, Changeset.change(block), at), parent_uid, at))
     end
   end
 
@@ -4600,7 +4629,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # pages join table, and `list_orphaned_blocks/0` reads `source` to decide
   # what a block is still reachable through.
   defp copy(%{assigns: %{block_module: block_module, current_user: user}}, block_cs, at),
-    do: ContentBlocks.duplicate_block(block_cs, user_id: user.id, sequence: at, source: block_module)
+    do:
+      ContentBlocks.duplicate_block(block_cs,
+        user_id: user.id,
+        sequence: at,
+        source: block_module,
+        galleries: :unsaved
+      )
 
   defp insert_copy(socket, copy, nil, at) do
     %{block_module: block_module, current_user: user, entry: entry} = socket.assigns

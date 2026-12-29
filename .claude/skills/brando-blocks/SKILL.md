@@ -375,11 +375,13 @@ reads the same clipboard.
 * Paste forces `source:` to the **target** field's `block_module` (`duplicate_block/2`'s
   `:source` opt, applied recursively) — `source` names the join table `list_orphaned_blocks/0`
   reaches a block through, so a cross-schema paste must re-source.
-* `duplicate_ref/2` **deep-copies the ref's gallery** (`Galleries.duplicate_gallery/2`,
-  a real DB insert): images/videos/files are library assets and stay shared, but a gallery
-  is owned by its ref, so sharing the row would make the copy's edits hit the original.
-  The new `gallery_id` is written to the ref's *data* (not `put_assoc`ed) because the op
-  store snapshots a new block's applied state.
+* A copy has **galleries of its own**: images/videos/files are library assets and stay
+  shared, but a gallery is owned by its ref or var, so sharing the row would make the copy's
+  edits hit the original. In the editor a ref's is a change of the new ref, written by the save
+  that writes the copy (`galleries: :unsaved`), and holds media not saved yet. A var saves only
+  a gallery's id, so its copy is a real DB insert (`Galleries.duplicate_gallery/2`): duplicate
+  and paste ask first whether the editor may change the entry and the parent is there
+  (`if_allowed/3`). Proposals write both at once.
 
 ### Insert / Delete / Reorder
 All are **ops applied to the store** (`Ops.apply_op/2`), not list surgery:

@@ -166,6 +166,29 @@ defmodule Brando.Galleries do
     end
   end
 
+  @doc """
+  A copy of the gallery `id` that is not saved: `gallery` with every row of it
+  new, or, when it is not loaded or another gallery, the one stored under `id`.
+
+  For content that saves its gallery with it (a ref's, `cast_assoc/3`): the
+  gallery is written with what holds it, or not at all. As it is given, so
+  media added and not saved yet is in the copy too. `duplicate_gallery/2`
+  writes one at once.
+  """
+  @spec unsaved_copy(Gallery.t() | term(), id) :: {:ok, Gallery.t()} | {:error, {:gallery, :not_found}}
+  def unsaved_copy(%Gallery{id: id, gallery_objects: objects} = gallery, id) when is_list(objects) do
+    copies =
+      Enum.with_index(objects, fn object, index ->
+        Ecto.put_meta(%{object | id: nil, gallery_id: nil, sequence: index}, state: :built)
+      end)
+
+    {:ok, %Gallery{config_target: gallery.config_target, gallery_objects: copies}}
+  end
+
+  def unsaved_copy(_gallery, id) do
+    with {:ok, gallery} <- get_gallery(%{matches: %{id: id}, preload: @gallery_preloads}), do: unsaved_copy(gallery, id)
+  end
+
   defp normalize_gallery_objects(%Ecto.Association.NotLoaded{}), do: []
   defp normalize_gallery_objects(nil), do: []
   defp normalize_gallery_objects(objects) when is_list(objects), do: objects

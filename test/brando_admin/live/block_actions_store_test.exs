@@ -9,6 +9,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockFixtures
+  alias Brando.BlockMedia
   alias Brando.Content.Block
   alias Brando.EditSession
   alias Brando.Pages.Page
@@ -680,6 +681,55 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert hd(album.vars).gallery_id != hd(copy.vars).gallery_id
   end
 
+  describe "a copy's gallery" do
+    test "is written by the save that writes the copy, with an image not saved yet", c do
+      {box, album, [first, second]} = album!(c, "ref")
+      view = open(c)
+      add_image(view, album, second)
+      count = galleries()
+      click(view, box, "duplicate_block")
+      assert galleries() == count
+      save(view)
+
+      assert [_box, _other, %{children: [album]}, %{children: [copy]}] = saved(c.page)
+      assert {in_gallery(album), in_gallery(copy)} == {[first.id, second.id], [first.id, second.id]}
+      assert hd(album.refs).gallery_id != hd(copy.refs).gallery_id
+    end
+
+    test "is not written for a parent that is gone", c do
+      {box, album, [first, _]} = album!(c, "var")
+      view = open(c)
+      click(view, album, "copy_block")
+      click(view, box, "delete_block")
+      count = galleries()
+      to_field(view, event: "paste_child_block", uid: box)
+      assert galleries() == count
+
+      to_field(view, event: "paste_child_block", uid: c.uids.box)
+      save(view)
+      assert [%{children: [_text, _team, _table, pasted]}, _other] = saved(c.page)
+      assert in_gallery(pasted) == [first.id]
+    end
+
+    test "is not written for an account that may only read", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      {box, album, _images} = album!(c, "var")
+      view = open(c)
+      click(view, album, "copy_block")
+      c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
+      count = galleries()
+
+      click(view, box, "duplicate_block")
+      to_field(view, event: "paste_child_block", uid: box)
+      view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
+
+      assert galleries() == count
+      assert shown_children(view, box) == [album]
+      assert roots(view) == [c.uids.box, c.uids.other, box]
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "You do not have permission" <> _}}
+    end
+  end
+
   describe "a module picked for a place" do
     test "above a root block goes above it, wherever it is by then", c do
       view = open(c)
@@ -1040,6 +1090,14 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     objects = from(o in Brando.Galleries.GalleryObject, where: o.gallery_id == ^id, order_by: [o.sequence, o.id])
     Repo.all(from(o in objects, select: o.image_id))
   end
+
+  # Uploads for a gallery are taken one at a time, a moment apart
+  defp add_image(view, uid, image) do
+    BlockMedia.deliver(view, uid, "block_ref_gallery", image)
+    await(fn -> length(attributes(view, "#block-#{uid} .gallery-object", "id")) == 2 end)
+  end
+
+  defp galleries, do: Repo.aggregate(Brando.Galleries.Gallery, :count)
 
   defp in_container!(c, params) do
     [box, child] = [uid(), uid()]

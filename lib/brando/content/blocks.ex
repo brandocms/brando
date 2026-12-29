@@ -2820,6 +2820,11 @@ defmodule Brando.Content.Blocks do
       the join table a block is reachable through, so a stale one makes the
       block look orphaned to `list_orphaned_blocks/0`. Applied recursively to
       children. Omit to keep the original's source.
+    * `:galleries` - optional. A ref's gallery is copied with the ref, by
+      default as a gallery written at once. `:unsaved` leaves it to the save
+      that writes the copy, and takes it as the original has it, media not
+      saved yet included (`Brando.Galleries.unsaved_copy/2`). A variable's is
+      always written at once: a variable saves only the id.
   """
   def duplicate_block(block_cs, opts) do
     user_id = Keyword.fetch!(opts, :user_id)
@@ -2854,8 +2859,8 @@ defmodule Brando.Content.Blocks do
     |> Changeset.change()
     |> duplicate_vars(vars, user_id)
     |> duplicate_table_rows(table_rows, user_id)
-    |> duplicate_refs(refs, user_id)
-    |> duplicate_children(children, user_id, Keyword.get(opts, :source), mapping)
+    |> duplicate_refs(refs, user_id, Keyword.get(opts, :galleries))
+    |> duplicate_children(children, user_id, Keyword.get(opts, :source), mapping, Keyword.get(opts, :galleries))
     |> remap_footnote_markers(mapping)
     |> Map.put(:action, :insert)
   end
@@ -2863,7 +2868,7 @@ defmodule Brando.Content.Blocks do
   defp maybe_put_source(block, nil), do: block
   defp maybe_put_source(block, source), do: Map.put(block, :source, source)
 
-  def duplicate_children(changeset, children, current_user_id, source \\ nil, mapping \\ nil) do
+  def duplicate_children(changeset, children, current_user_id, source \\ nil, mapping \\ nil, galleries \\ nil) do
     duplicated_children =
       Enum.with_index(children, fn child, sequence ->
         child
@@ -2872,6 +2877,7 @@ defmodule Brando.Content.Blocks do
           user_id: current_user_id,
           sequence: sequence,
           source: source,
+          galleries: galleries,
           uid_mapping: mapping || Brando.Content.BlockSlots.uid_mapping(child)
         )
       end)
@@ -2968,7 +2974,9 @@ defmodule Brando.Content.Blocks do
     |> duplicate_vars(vars, user_id)
   end
 
-  def duplicate_refs(changeset, %Ecto.Association.NotLoaded{}, _) do
+  def duplicate_refs(changeset, refs, current_user_id, galleries \\ nil)
+
+  def duplicate_refs(changeset, %Ecto.Association.NotLoaded{}, _, _) do
     require Logger
 
     Logger.error("""
@@ -2984,12 +2992,25 @@ defmodule Brando.Content.Blocks do
     changeset
   end
 
-  def duplicate_refs(changeset, refs, current_user_id) do
-    duplicated_refs = Enum.map(refs, &duplicate_ref(&1, current_user_id))
+  def duplicate_refs(changeset, refs, current_user_id, galleries) do
+    duplicated_refs = Enum.map(refs, &duplicate_ref(&1, current_user_id, galleries))
     Changeset.put_assoc(changeset, :refs, duplicated_refs)
   end
 
-  def duplicate_ref(ref, current_user_id) do
+  def duplicate_ref(ref, current_user_id, galleries \\ nil)
+
+  # The new gallery is a change of the new ref's, as one just picked is
+  def duplicate_ref(%{gallery_id: id} = ref, current_user_id, :unsaved) when not is_nil(id) do
+    case Brando.Galleries.unsaved_copy(ref.gallery, id) do
+      {:ok, gallery} ->
+        %{ref | gallery_id: nil, gallery: nil} |> duplicate_ref(current_user_id) |> Changeset.put_assoc(:gallery, gallery)
+
+      {:error, _} ->
+        duplicate_ref(ref, current_user_id)
+    end
+  end
+
+  def duplicate_ref(ref, current_user_id, _galleries) do
     ref
     |> Map.merge(%{id: nil, block_id: nil, module_id: nil})
     |> clone_ref_gallery(current_user_id)
