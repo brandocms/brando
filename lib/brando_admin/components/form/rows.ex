@@ -322,6 +322,37 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   @doc """
+  `entry` as the base of a cast of the projection. A one-to-one row that Ecto
+  updates in place (`on_replace: :update`) would keep the values of the stored
+  one it replaces. It is left out, so that the cast makes another row.
+  """
+  def base_entry(%Context{} = ctx, entry) do
+    replaced =
+      for {{:member, list, _, _}, %{value: :present}} <- ctx.registers,
+          %{cardinality: :one, on_replace: :update} <- [spec(ctx, list)],
+          match?([{_, nil}], rows(ctx, list)),
+          uniq: true,
+          do: list
+
+    Enum.reduce(replaced, entry, &clear(&2, [], &1, ctx.names))
+  end
+
+  defp clear(owner, _, [field], _), do: Map.put(owner, field, nil)
+
+  defp clear(owner, parent, [field, row | nested], names) do
+    list = parent ++ [field]
+
+    case Rows.named_rows(owner, field, list, names) do
+      rows when is_list(rows) ->
+        rows = for {key, held} <- rows, do: if(key == row, do: clear(held, list ++ [row], nested, names), else: held)
+        Map.update!(owner, field, &if(is_list(&1), do: rows, else: List.first(rows)))
+
+      _ ->
+        owner
+    end
+  end
+
+  @doc """
   The rows' numbers, which name their inputs in the page (`inputs_for`). A row
   keeps its number wherever it goes, so an editor in it stays there.
   """

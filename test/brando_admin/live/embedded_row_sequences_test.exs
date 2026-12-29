@@ -388,6 +388,17 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert covers(c.entry) == [{"Apple", nil}, {"Zebra", c.image.id}]
     end
 
+    defp clear_feature(view), do: hand_back(view, Ecto.Changeset.put_embed(form_source(view), :feature, nil))
+
+    # A component of the site's own draws the inputs of a cleared feature itself
+    defp start_feature(view, title) do
+      event = view |> params() |> put_in(["brochure", "feature"], %{"title" => title})
+      event = event |> Map.put("_target", ["brochure", "feature", "title"]) |> with_operation(view)
+      view |> target() |> render_hook("validate", event)
+    end
+
+    defp shows_feature(view, title), do: await(fn -> params(view)["brochure"]["feature"]["title"] in List.wrap(title) end)
+
     test "goes nowhere when the row is gone", c do
       {a, b} = editors(c)
       upload = upload(b, 1)
@@ -934,6 +945,12 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # The register keys of what the session holds and nobody has stored
+  defp unsaved(entry) do
+    operations = EditSession.text(session(entry), :operations)
+    for {key, %{pending?: true}} <- operations, do: key
+  end
+
   test "two editors write two languages of one input", c do
     {a, b} = editors(c)
     [language, other | _] = posted(a) |> hd() |> Map.fetch!("note") |> Map.keys()
@@ -1210,6 +1227,28 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       save(b)
       assert %{id: id, title: "Again"} = Repo.reload!(c.entry).feature
       refute id == old
+    end
+
+    test "starts over when it is cleared and started again before a save", c do
+      image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")
+      write_outside(c.entry, feature: %RowsTest.Feature{id: Ecto.UUID.generate(), title: "Feature", cover_id: image.id})
+      old = Repo.reload!(c.entry).feature.id
+      {a, b} = editors(c)
+      clear_feature(a)
+      for view <- [a, b], do: shows_feature(view, [nil, ""])
+      start_feature(b, "Again")
+      for view <- [a, b], do: shows_feature(view, "Again")
+      assert params(a)["brochure"]["feature"]["cover_id"] in [nil, ""]
+      # More typing goes in the same new row
+      change(a, ["feature", "title"], "Again, by A")
+      await(fn -> feature(b) == "Again, by A" end)
+      save(a)
+      assert %{id: id, title: "Again, by A", cover_id: nil} = Repo.reload!(c.entry).feature
+      refute id == old
+      assert unsaved(c.entry) == []
+      change(b, ["feature", "title"], "Again, by B")
+      save(b)
+      assert %{id: ^id, title: "Again, by B"} = Repo.reload!(c.entry).feature
     end
 
     test "takes both editors' inputs, and an outside replacement", c do

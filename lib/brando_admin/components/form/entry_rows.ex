@@ -287,6 +287,18 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
+  @doc "`entry` as what `put_params/4` gives is cast on (`Rows.base_entry/2`)."
+  def base_entry(entry, nil), do: entry
+  def base_entry(entry, {ctx, _, _}), do: Rows.base_entry(ctx, entry)
+
+  @doc "The stored rows of every list, as what `changes/2` gives is cast on."
+  def base_lists(socket) do
+    case {socket.assigns[:entry], fields(socket)} do
+      {%{} = entry, [_ | _] = fields} -> socket |> context() |> Rows.base_entry(entry) |> Map.take(fields)
+      _ -> %{}
+    end
+  end
+
   def dress(changeset, nil), do: changeset
 
   def dress(changeset, {ctx, projected, purpose}) do

@@ -2974,6 +2974,8 @@ defmodule BrandoAdmin.Components.Form do
       |> PendingRows.drop(schema, stale)
       |> owned_params(owned, current)
 
+    entry = EntryRows.base_entry(entry, rows)
+
     entry
     |> schema.changeset(params, current_user)
     |> derive_locked_slugs(entry, params, socket, superuser?)
@@ -4526,7 +4528,7 @@ defmodule BrandoAdmin.Components.Form do
       {stored, ordered} = Enum.split_with(ordered, &(&1.value == :stored and &1[:list?] == true))
       params = Enum.reduce(ordered, params, &Map.put(&2, to_string(&1.field), &1.value))
       # A row's own data can hold what a component put there
-      lists = Map.take(socket.assigns[:entry] || %{}, EntryRows.fields(socket))
+      lists = EntryRows.base_lists(socket)
 
       current = %{
         current
