@@ -19,7 +19,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
     only: [
       open_tab: 4,
       await: 1,
-      browser_form: 2,
       form_assigns: 2,
       form_target: 1,
       form_title: 1,
@@ -35,7 +34,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
-  alias BrandoAdmin.Components.Form.Drafts
 
   setup %{conn: conn, current_user: me} do
     preserve_cache(:seo)

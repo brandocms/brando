@@ -354,7 +354,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   # A row's key (`TableRows.keys/1`), and its names if it is still there
   defp row_name(key, rows, list) do
-    {name, value} = with "row-" <> uid <- key, do: {"sync_uid", uid}, else: ("id-" <> id -> {"id", id})
+    {name, value} =
+      case key do
+        "id-" <> id -> {"id", id}
+        "row-" <> uid -> {"sync_uid", uid}
+        _ -> {"sync_uid", key}
+      end
+
     row = Enum.find(rows, &Ops.same_item?(&1, {name, value}))
     if row, do: Ops.identity_only(row, list), else: %{name => value}
   end
