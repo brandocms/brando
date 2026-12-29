@@ -142,6 +142,7 @@ defmodule Brando.Test.Forms do
   Options: `field:` (the schema's first block field by default),
   `sequence:` (the position; the end by default) and `form_id:`. It waits
   `wait_limit/1` for the block editor and for the new block.
+
   """
   @spec add_block(struct(), module(), Brando.Content.Module.t() | integer(), keyword()) :: String.t()
   def add_block(view, schema, module, opts \\ []) do
@@ -154,11 +155,63 @@ defmodule Brando.Test.Forms do
     Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.BlockField,
       id: field_id,
       event: "insert_block",
-      sequence: Keyword.get(opts, :sequence, length(known)),
+      sequence: Keyword.get(opts, :sequence, :end),
       module_id: module_id(module)
     )
 
     await_new_block(view, field_id, known, System.monotonic_time(:millisecond) + wait_limit())
+  end
+
+  @doc """
+  Bring the blocks of a long entry to the page, as scrolling through them does,
+  and return the rendered HTML.
+
+  An entry opens with its first 20 blocks, those inside other blocks counted,
+  and a button with its name for each of the others. A test that reads or fills
+  one of those asks for it first:
+
+      show_blocks(view, Project)
+      show_blocks(view, Project, uids: [block.uid])
+
+  Options: `uids:` (every block by default), `field:` (the schema's first block
+  field by default) and `form_id:`.
+  """
+  @spec show_blocks(struct(), module(), keyword()) :: String.t()
+  def show_blocks(view, schema, opts \\ []) do
+    field = opts[:field] || schema.__blocks_fields__() |> List.first() |> Map.fetch!(:name)
+    field_id = "#{opts[:form_id] || form_id(schema)}-blocks-#{field}"
+    await_selector(view, "##{field_id}-window")
+    do_show_blocks(view, field_id, opts[:uids], System.monotonic_time(:millisecond) + wait_limit())
+  end
+
+  defp do_show_blocks(view, field_id, wanted, deadline) do
+    html = LiveViewTest.render(view)
+
+    case missing_blocks(html, field_id, wanted) do
+      [] ->
+        html
+
+      uids ->
+        if System.monotonic_time(:millisecond) >= deadline, do: flunk("the blocks in ##{field_id} never appeared")
+
+        view
+        |> LiveViewTest.element("##{field_id}-window")
+        |> LiveViewTest.render_hook("show_blocks", %{"uids" => uids, "request" => 0})
+
+        do_show_blocks(view, field_id, wanted, deadline)
+    end
+  end
+
+  # Each placeholder lists the block it stands for and those in it
+  defp missing_blocks(html, field_id, wanted) do
+    missing =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("##{field_id}-wrapper [data-block-placeholder]")
+      |> LazyHTML.attribute("data-blocks")
+      |> Enum.flat_map(&String.split/1)
+
+    if wanted, do: Enum.filter(wanted, &(&1 in missing)), else: missing
   end
 
   defp module_id(%{id: id}), do: id

@@ -25,7 +25,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Placeholder do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Content.Block
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
 
   @footnote ~r/data-footnote-uid="([^"]+)"/
@@ -46,7 +45,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Placeholder do
         }
 
   @doc "What to show for each of `blocks`, whole with the blocks in them, by uid."
-  @spec describe([%Block{}]) :: %{optional(String.t()) => t()}
+  @spec describe([struct()]) :: %{optional(String.t()) => t()}
   def describe([]), do: %{}
 
   def describe(blocks) do

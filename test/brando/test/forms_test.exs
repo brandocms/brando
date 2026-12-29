@@ -2,6 +2,7 @@ defmodule Brando.Test.FormsTest do
   use Brando.LiveCase, async: true
   use Brando.Test
 
+  import Brando.BlockFixtures, only: [insert_root!: 4]
   import ExUnit.CaptureIO, only: [with_io: 2]
 
   alias Brando.Images.Image
@@ -74,6 +75,27 @@ defmodule Brando.Test.FormsTest do
     assert {:ok, _path} = save_form(view, Page)
 
     assert Brando.Repo.get!(Page, page.id).rendered_blocks =~ "<p>From the form</p>"
+  end
+
+  test "brings the blocks of a long entry, all of them or the ones named", %{conn: conn, current_user: user} do
+    module = Brando.ProposalFixtures.module!(user, "Text", "<p>{{ heading }}</p>", [])
+    page = insert_entry(Page, %{title: "Long"}, user: user)
+
+    for sequence <- 1..23,
+        do: insert_root!(user, page, sequence, %{"uid" => "long-#{sequence}", "module_id" => module.id})
+
+    {view, _html} = open_form(conn, page)
+    refute has_element?(view, "#block-long-21")
+
+    show_blocks(view, Page, uids: ["long-22"])
+    assert has_element?(view, "#block-long-22")
+    refute has_element?(view, "#block-long-21")
+
+    uid = add_block(view, Page, module)
+    show_blocks(view, Page)
+    for sequence <- 1..23, do: assert(has_element?(view, "#block-long-#{sequence}"))
+    assert {:ok, _path} = save_form(view, Page)
+    assert page |> Brando.EditSessionEditors.rows() |> List.last() |> then(& &1.block.uid) == uid
   end
 
   test "names a field the blueprint does not have", %{conn: conn, current_user: user} do

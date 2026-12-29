@@ -15,7 +15,10 @@ class Page extends EventTarget {
   elements = {}
   isConnected = true
   getElementById(id) { return this.elements[id] || null }
-  querySelector() { return this.alert || null }
+  querySelector(selector) {
+    if (!selector.startsWith('[data-block-placeholder]')) return this.alert || null
+    return this.placeholder?.blocks.some(uid => selector.includes(`~="${uid}"`)) ? this.placeholder : null
+  }
 }
 
 class Element extends EventTarget {
@@ -40,7 +43,10 @@ class Element extends EventTarget {
   querySelector(selector) { return Object.entries(this.parts).find(([part]) => selector.includes(part))?.[1] || null }
   hasAttribute() { return false }
   getClientRects() { return [1] }
-  scrollIntoView({ block }) { log.push(`scroll ${this.name} ${block}`) }
+  scrollIntoView({ block, behavior }) {
+    log.push(`scroll ${this.name} ${block}`)
+    this.jumped = behavior === 'instant'
+  }
   focus() { log.push(`focus ${this.name}`) }
 }
 
@@ -105,6 +111,47 @@ test('a missing block is reported, and gone to when it is drawn', async () => {
   log.push('patched')
   await settle()
   assert.deepEqual(log, ['then undefined', 'patched', 'then late', 'scroll late start'])
+})
+
+// What stands in for blocks that are not on the page yet, saying that it is drawn
+const placeholder = (...blocks) => {
+  const el = Object.assign(new Element('placeholder'), { blocks })
+  el.addEventListener('brando:show-block', ({ detail }) => log.push(`ask ${detail.uid}`))
+  page.placeholder = el
+  page.dispatchEvent(new CustomEvent('brando:block-placeholder', { detail: { blocks } }))
+}
+
+test('a block the page has a placeholder for is asked for, and jumped to', async () => {
+  placeholder('box', 'inner')
+  visitBlock('inner')
+  await settle()
+  assert.deepEqual(log, ['ask inner'])
+
+  const inner = add('inner')
+  mount('inner')
+  await settle()
+  assert.deepEqual(log, ['ask inner', 'scroll inner start'])
+  assert.ok(inner.jumped)
+  visitBlock('inner')
+  await settle()
+  assert.ok(!inner.jumped)
+})
+
+test('a placeholder that comes after the visit has begun is asked too, until the visit ends', async () => {
+  visitBlock('late')
+  await settle()
+  placeholder('other')
+  await settle()
+  assert.deepEqual(log, [], 'none is there for it')
+  placeholder('late')
+  assert.deepEqual(log, [], 'once the patch is in')
+  await settle()
+  assert.deepEqual(log, ['ask late'])
+
+  input('wheel')
+  placeholder('late')
+  await settle()
+  assert.deepEqual(log, ['ask late'])
 })
 
 test('the next visit ends the one before it, whatever that waits for', async () => {

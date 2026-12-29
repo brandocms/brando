@@ -4,6 +4,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   # page (`unmount_block/2`).
   use Brando.LiveCase, async: true
 
+  import Brando.BlockFixtures, only: [insert_root!: 4]
   import Brando.EditSessionEditors, only: [await: 1, rows: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
@@ -1356,20 +1357,5 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     children = [Map.put(params, "uid", child)]
     insert_root!(c.current_user, c.page, 2, %{"uid" => box, "type" => "container", "children" => children})
     {box, child}
-  end
-
-  defp insert_root!(user, page, sequence, params) do
-    block = %Block{} |> Block.recursive_block_changeset(row_params(params, user, sequence), user) |> Repo.insert!()
-    Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: sequence})
-    block
-  end
-
-  defp row_params(params, user, sequence) do
-    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, &2))
-
-    Map.merge(
-      %{"type" => "module", "creator_id" => user.id, "source" => to_string(Page.Blocks), "sequence" => sequence},
-      Map.put(params, "children", children)
-    )
   end
 end

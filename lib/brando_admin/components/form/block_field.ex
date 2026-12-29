@@ -881,8 +881,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # === What is on the page (`BlockField.Window`) ===
 
-  # The first blocks, as many as the Form gave this field (`window`), in one
-  # step with the rows and the session's state.
+  # The first blocks, as many as the Form gave this field (`window`), from what
+  # the edit session holds
   defp open_window(socket, false), do: socket
 
   defp open_window(%{assigns: %{focus: nil}} = socket, true) do
@@ -4159,7 +4159,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       <p :if={@source_locked && @focus.root} class="blocks-source-note">
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
       </p>
-      <.window id={@id} />
+      <.window id={@id} target={@myself} />
       <div class="blocks-content">
         <.live_component
           :if={@focus.root}
@@ -4382,7 +4382,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
         <.link :if={@source_url} navigate={@source_url}>{gettext("Change structure in the source")}</.link>
       </p>
-      <.window id={@id} />
+      <.window id={@id} target={@myself} />
       <div class={["blocks-content", @root_order == [] && !@note_collection? && !@source_locked && "is-empty"]}>
         <.live_component
           module={BrandoAdmin.Components.Form.BlockField.ModulePicker}
@@ -4601,10 +4601,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # of its own: a push from a hook locks its element until the answer, and
   # LiveView drops a block added inside two such locks.
   attr :id, :string, required: true
+  attr :target, :any, required: true
 
   defp window(assigns) do
     ~H"""
-    <span id={"#{@id}-window"} phx-hook="Brando.BlockWindow" hidden></span>
+    <span id={"#{@id}-window"} phx-hook="Brando.BlockWindow" phx-target={@target} hidden></span>
     """
   end
 

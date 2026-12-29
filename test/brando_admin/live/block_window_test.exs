@@ -5,10 +5,12 @@ defmodule BrandoAdmin.BlockWindowTest do
   # part is in block-window.spec.js.
   use Brando.LiveCase, async: true
 
+  import Brando.BlockFixtures, only: [insert_root!: 4]
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
 
-  alias Brando.Content.Block
+  alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
 
@@ -406,8 +408,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   end
 
   defp session(c) do
-    session = Brando.EditSession.whereis(Brando.EditSession.ref_for(c.page))
-    {:ok, %{state: state}} = Brando.EditSession.fetch(session, :blocks)
+    {:ok, %{state: state}} = c.page |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.fetch(:blocks)
     state
   end
 
@@ -520,22 +521,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   end
 
   defp roots!(c, roots) do
-    import Ecto.Query, only: [from: 2]
     first = Repo.aggregate(from(j in Page.Blocks, where: j.entry_id == ^c.page.id), :count)
-
-    for {params, sequence} <- Enum.with_index(roots, first) do
-      params = row_params(params, c.current_user, sequence)
-      block = %Block{} |> Block.recursive_block_changeset(params, c.current_user) |> Repo.insert!()
-      Repo.insert!(%Page.Blocks{entry_id: c.page.id, block_id: block.id, sequence: sequence})
-    end
-  end
-
-  defp row_params(params, user, sequence) do
-    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, &2))
-
-    Map.merge(
-      %{"type" => "module", "creator_id" => user.id, "source" => to_string(Page.Blocks), "sequence" => sequence},
-      Map.put(params, "children", children)
-    )
+    for {params, sequence} <- Enum.with_index(roots, first), do: insert_root!(c.current_user, c.page, sequence, params)
   end
 end

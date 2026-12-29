@@ -3378,11 +3378,13 @@ defmodule BrandoAdmin.Components.Form do
   defp block_windows(%{block_map: block_map, hidden_block_fields: hidden}) do
     block_map
     |> Enum.map(fn {name, _schema, entry_blocks, opts} ->
-      kind = if name in hidden, do: :hidden, else: if(opts[:footnote_fields], do: :notes, else: :shown)
-      {name, entry_blocks |> List.wrap() |> Enum.map(& &1.block) |> Window.count(), kind}
+      {name, entry_blocks |> List.wrap() |> Enum.map(& &1.block) |> Window.count(), window_kind(name in hidden, opts)}
     end)
     |> Window.shares()
   end
+
+  defp window_kind(true, _opts), do: :hidden
+  defp window_kind(false, opts), do: if(opts[:footnote_fields], do: :notes, else: :shown)
 
   # Every change to the form goes through here, so the block fields a
   # `hidden:`/`show_if:` option hides (e.g. `hidden: {:type, :external_link}`)

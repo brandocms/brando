@@ -30,7 +30,7 @@ defmodule Brando.Test do
   | `insert_user/1`, `grant_permissions/2` | users with a legacy role or group permissions |
   | `seed_preset_groups/0` | commits the preset groups once, from `test_helper.exs` |
   | `log_in_user/2`, `log_in_as/2` | a conn logged in to the admin |
-  | `open_form/3`, `fill_form/4`, `add_block/4`, `save_form/4`, `form_errors/2` | an entry's admin form |
+  | `open_form/3`, `fill_form/4`, `add_block/4`, `show_blocks/3`, `save_form/4`, `form_errors/2` | an entry's admin form |
   | `use_cassette/3` | recorded AI calls, see `Brando.AI.Cassette` |
 
   Inside `Brando.Tenant.with_prefix/2`, the entry, asset and block helpers
@@ -71,6 +71,7 @@ defmodule Brando.Test do
   # Admin forms
   defdelegate fill_form(view, schema, attrs, opts \\ []), to: Forms
   defdelegate add_block(view, schema, module, opts \\ []), to: Forms
+  defdelegate show_blocks(view, schema, opts \\ []), to: Forms
   defdelegate save_form(view, schema, attrs \\ %{}, opts \\ []), to: Forms
   defdelegate form_errors(view_or_html, schema), to: Forms
 

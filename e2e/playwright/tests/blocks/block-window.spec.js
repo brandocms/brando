@@ -264,7 +264,7 @@ test.describe('A long entry', () => {
 
     await visit(page)
     await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
-    await page.getByRole('button', { name: 'Skjul hovedblokker' }).click()
+    await page.getByRole('button', { name: 'Kollaps rotblokker' }).click()
     await expect(block(page, 1).locator('.base-block').first()).toHaveClass(/collapsed/)
     await settled(page)
     await scrollTo(block(page, 39))
