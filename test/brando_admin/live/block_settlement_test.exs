@@ -1,0 +1,229 @@
+defmodule BrandoAdmin.BlockSettlementTest do
+  # A save settles a change to a block when the write asked for it, the site's
+  # context returned it and the entry still has it once its callbacks have run.
+  # Whatever fails one of the three is still its author's unsaved work, in every
+  # editor's form. Two editors in an article whose context a test decides.
+  # Grouped, one at a time: ProposalFixtures' module saves broadcast to every
+  # open form
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.TwoArticleEditors
+
+  alias Brando.Content.Block
+  alias Brando.EditSession
+  alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.SyncTest.Article
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias Ecto.Changeset
+
+  setup :two_editors
+
+  test "a save that stores everything leaves nothing pending", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+    describe(c.b, "two", "Two by Bob")
+    save(c.a)
+
+    assert stored(c.article) == [
+             {"one", nil, "<p>One by Ann</p>"},
+             {"two", "Two by Bob", "<p>two</p>"},
+             {"three", nil, "<p>three</p>"}
+           ]
+
+    assert %{authors: authors, diffs: diffs} = state(c.article)
+    assert {authors, diffs} == {%{}, %{}}
+  end
+
+  test "a field the site's code drops stays its author's unsaved work, and the next save stores it", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+    describe(c.b, "one", "Described by Bob")
+    await(fn -> description(c.a, "one") == "Described by Bob" end)
+    in_context(c.a, &without(&1, "one", [:description]))
+    save(c.a)
+
+    assert hd(stored(c.article)) == {"one", nil, "<p>One by Ann</p>"}
+    assert unsaved(c.article, "one") == [c.bob.id]
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Bob" end)
+
+    save(c.a)
+    assert hd(stored(c.article)) == {"one", "Described by Bob", "<p>One by Ann</p>"}
+    assert unsaved(c.article, "one") == []
+  end
+
+  test "text in a ref the site's code drops keeps the ref's other settings as they are stored", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+
+    in_context(c.a, &without(&1, "one", [:refs]))
+
+    # something else in the same ref is stored meanwhile
+    after_save(c.a, fn article, _user ->
+      [%{block: %{refs: [ref]}} | _] = EditSession.saved_rows(Article, article.id).blocks
+      ref |> Changeset.change(description: "Kept") |> Repo.update!()
+    end)
+
+    save(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "one") == "<p>One by Ann</p>" end)
+
+    save(c.b)
+    assert hd(stored(c.article)) == {"one", nil, "<p>One by Ann</p>"}
+    assert hd(hd(EditSession.saved_rows(Article, c.article.id).blocks).block.refs).description == "Kept"
+    assert state(c.article).diffs == %{}
+  end
+
+  test "a value the site's code makes another settles it", c do
+    describe(c.a, "one", "described by ann")
+
+    in_context(
+      c.a,
+      &in_block(&1, "one", fn block -> Changeset.update_change(block, :description, fn d -> String.upcase(d) end) end)
+    )
+
+    save(c.a)
+
+    assert hd(stored(c.article)) == {"one", "DESCRIBED BY ANN", "<p>one</p>"}
+    assert unsaved(c.article, "one") == []
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "DESCRIBED BY ANN" end)
+  end
+
+  test "a value a callback replaces after the write is unsaved again", c do
+    describe(c.a, "one", "Described by Ann")
+
+    after_save(c.a, fn _article, _user ->
+      Block |> Repo.get_by!(uid: "one") |> Changeset.change(description: "Replaced") |> Repo.update!()
+    end)
+
+    save(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Ann" end)
+  end
+
+  test "a new block the site's code leaves out stays new, with everybody's work in it", c do
+    blocks(c.a, event: "insert_block", sequence: 1, module_id: c.text_module.id)
+
+    await(fn -> length(state(c.article).order) == 4 end)
+    [_, uid | _] = state(c.article).order
+    await(fn -> has_element?(c.b, "#entry_block_form-#{uid}") end)
+    type(c.b, uid, "<p>New by Bob</p>")
+    await(fn -> shown_text(c.a, uid) == "<p>New by Bob</p>" end)
+
+    in_context(c.a, fn blocks -> Enum.reject(blocks, &(Changeset.get_field(&1, :block).uid == uid)) end)
+    save(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+    assert %{order: ["one", ^uid, "two", "three"], statuses: %{^uid => :inserted}} = state(c.article)
+    assert unsaved(c.article, uid) == Enum.sort([c.ann.id, c.bob.id])
+
+    save(c.b)
+    assert [{"one", _, _}, {^uid, _, "<p>New by Bob</p>"}, _, _] = stored(c.article)
+    assert state(c.article).authors == %{}
+  end
+
+  test "a removal and a new order the site's code ignores are still to be saved", c do
+    blocks(c.a, event: "delete_block", uid: "one")
+
+    target = with_target(c.b, cid_of(c.b, "#article_form-blocks-blocks-wrapper"))
+    await(fn -> state(c.article).order == ["two", "three"] end)
+    await(fn -> not has_element?(c.b, "#entry_block_form-one") end)
+    render_hook(target, "reposition", %{"uid" => "three", "old" => 1, "new" => 0})
+    await(fn -> state(c.article).order == ["three", "two"] end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+
+    save(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+    assert %{order: ["three", "two"], deleted: ["one"]} = state = state(c.article)
+    assert Ops.marks(state, "one").removed |> hd() |> Map.get(:author_id) == c.ann.id
+    assert Ops.marks(state, "three").place |> hd() |> Map.get(:author_id) == c.bob.id
+
+    save(c.b)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(three two)
+    assert %{authors: authors, deleted: []} = state(c.article)
+    assert authors == %{}
+  end
+
+  # Markup is a superuser's to change. A save by anyone else writes the block
+  # with the markup it had, and must not take the change for saved.
+  test "markup an editor may not save stays the superuser's unsaved work", %{article: article} = c do
+    icon =
+      Fixtures.module!(c.user, "Icon", "{% ref refs.icon %}",
+        refs: [Fixtures.ref("icon", %{type: "svg", data: %{code: "<svg><!-- module --></svg>"}})]
+      )
+
+    ref = %{"uid" => "icon-ref", "name" => "icon", "data" => %{"type" => "svg", "data" => %{"code" => "<svg></svg>"}}}
+
+    params = %{
+      "uid" => "icon",
+      "type" => "module",
+      "module_id" => icon.id,
+      "source" => to_string(Article.Blocks),
+      "refs" => [ref]
+    }
+
+    block = %Block{} |> Block.recursive_block_changeset(params, c.ann) |> Repo.insert!()
+    Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: 3})
+    EditSession.sync_saved(article)
+    editor = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    d = open(log_in_user(Phoenix.ConnTest.build_conn(), editor), article)
+    code = ["entry_block", "block", "refs", "0", "data", "data", "code"]
+    stored = fn -> hd(List.last(EditSession.saved_rows(Article, article.id).blocks).block.refs).data.data.code end
+
+    await(fn -> has_element?(c.a, "#entry_block_form-icon") end)
+    set(c.a, "icon", code, "<svg><path/></svg>")
+    await(fn -> unsaved(article, "icon") == [c.ann.id] end)
+    describe(d, "one", "By an editor")
+    save(d)
+    assert hd(stored(article)) == {"one", "By an editor", "<p>one</p>"}
+    assert stored.() == "<svg></svg>"
+    assert unsaved(article, "icon") == [c.ann.id]
+    assert unsaved(article, "one") == []
+
+    save(c.a)
+    assert stored.() == "<svg><path/></svg>"
+    assert unsaved(article, "icon") == []
+  end
+
+  # A redirect takes the page away before it can capture again
+  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+    describe(c.a, "one", "Described by Ann")
+    describe(c.b, "two", "Described by Bob")
+    await(fn -> description(c.a, "two") == "Described by Bob" end)
+
+    in_context(c.a, fn blocks -> Enum.reduce(~w(one two), blocks, &without(&2, &1, [:description])) end)
+
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    assert unsaved(c.article, "two") == [c.bob.id]
+    await(fn -> description(c.b, "one") == "Described by Ann" end)
+
+    assert [copy] = copies(c.article, c.ann)
+
+    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
+             "Described by Ann",
+             nil,
+             nil
+           ]
+
+    assert copy.payload["main"]["title"] == "Blocks"
+  end
+
+  # What is typed while the save runs is on top of what it left
+  test "a change made during a save goes over the one the save dropped", c do
+    describe(c.a, "one", "First")
+    test = self()
+
+    in_context(c.a, fn blocks ->
+      describe(c.b, "two", "By Bob meanwhile")
+      send(test, :written)
+      without(blocks, "one", [:description])
+    end)
+
+    save(c.a)
+    assert_received :written
+    assert unsaved(c.article, "one") == [c.ann.id]
+    assert unsaved(c.article, "two") == [c.bob.id]
+    describe(c.b, "one", "Over it")
+    await(fn -> description(c.a, "one") == "Over it" end)
+    assert unsaved(c.article, "one") == [c.bob.id]
+  end
+end
