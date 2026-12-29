@@ -159,6 +159,7 @@ defmodule Brando.Query.Mutations do
         %{matches: %{id: id}}
       end
 
+    lock_page_tree(module, params)
     lock_row(module, id)
 
     with {:ok, entry} <- apply(context, :"get_#{name}", [get_opts]),
@@ -214,6 +215,7 @@ defmodule Brando.Query.Mutations do
     pubsub? = Keyword.get(opts, :pubsub, true)
     # The status a changeset rendered by its caller was rendered with
     rendered_status = status(changeset)
+    lock_page_tree(module, changeset.changes)
 
     with changeset <- Publisher.maybe_override_status(changeset),
          changeset <- ContentModified.stamp(changeset, user),
@@ -276,6 +278,18 @@ defmodule Brando.Query.Mutations do
   # for rows that refer to the entry.
   defp lock_row(module, id),
     do: Repo.one(from(e in module, where: e.id == ^id, select: e.id, lock: "FOR NO KEY UPDATE"))
+
+  # A page that gets a parent takes the page tree's lock before any row, as a
+  # delete does (`Brando.Pages`): waiting for it with the page locked would
+  # deadlock with a delete or a move above that page, which writes its trail.
+  # A page moved to the top can't close a cycle, and takes no such lock.
+  defp lock_page_tree(Brando.Pages.Page, %{parent_id: parent_id}) when parent_id not in [nil, ""],
+    do: Brando.Pages.lock_page_tree()
+
+  defp lock_page_tree(Brando.Pages.Page, %{"parent_id" => parent_id}) when parent_id not in [nil, ""],
+    do: Brando.Pages.lock_page_tree()
+
+  defp lock_page_tree(_module, _params), do: :ok
 
   # The entry as it is saved. The changeset may have been loaded long before
   # it is saved (a form holds one while it is open), and what was saved
