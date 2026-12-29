@@ -333,6 +333,15 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   end
 
   @doc """
+  Whether a click in a picker makes a choice, or takes it back. The browser says
+  it (`"pick"`), by what it showed: another editor can have made the same
+  choice since, and then the click changes nothing. One that doesn't say is the
+  opposite of what is there.
+  """
+  def pick?(%{"pick" => pick}, _picked?), do: pick in [true, "true"]
+  def pick?(_params, picked?), do: not picked?
+
+  @doc """
   Sends `ops` on the rows of `field`, an input's own list, to the form that has
   them (`BrandoAdmin.Components.Form.EntryRows.edit/3`). In a subform's row
   they go by way of the subform, which knows whose row it is.
@@ -347,15 +356,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       )
 
   def edit_list(%{assigns: %{field: field}}, ops), do: edit_rows(field.form.source.data.__struct__, field.field, ops)
-
-  @doc """
-  Whether a click in a picker makes a choice, or takes it back. The browser says
-  it (`"pick"`), by what it showed: another editor can have made the same
-  choice since, and then the click changes nothing. One that doesn't say is the
-  opposite of what is there.
-  """
-  def pick?(%{"pick" => pick}, _picked?), do: pick in [true, "true"]
-  def pick?(_params, picked?), do: not picked?
 
   @doc "The same for the list `field`, or `{field, key, nested}`, of an entry of `schema`."
   def edit_rows(schema, field, ops) do

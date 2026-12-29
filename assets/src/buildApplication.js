@@ -90,7 +90,7 @@ export default (hooks, enableDebug = false) => {
   // to server truth on the next patch — JS.toggle_class would putSticky the
   // class and fight the server render (e.g. deselect re-appearing as selected).
   // The push that follows sends `phx-value-pick`: a pick if the row shows as
-  // selected now, however far behind the server is.
+  // selected now, also when the last click's pick hasn't been drawn yet.
   window.addEventListener('b:option:toggle-selected', ({ target }) => {
     const toggled = target.classList.toggle('option-selected')
     target.setAttribute('phx-value-pick', target.classList.contains('selected') !== toggled)

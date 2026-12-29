@@ -192,7 +192,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       `upload_key/1` names never comes;
     * `{:deliver, key, ref, values}`: what the upload `ref` puts in the row
       `key`, unless its card is gone;
-    * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back.
+    * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back. One
+      made just now, which the form hasn't drawn, goes by `pick_key/1`.
 
   `field` can be `{field, key, nested}`, the list `nested` in the row `key`.
   """
