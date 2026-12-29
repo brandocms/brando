@@ -831,6 +831,23 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert hd(album.vars).gallery_id != hd(copy.vars).gallery_id
   end
 
+  # The editor has no fields for such a ref, and a copy no saved row to keep it in
+  test "a copy keeps a ref its module shows only sometimes, when it is typed in", c do
+    refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "Default"}})]
+    code = "{% ref refs.body %}{% if more %}{% ref refs.more %}{% endif %}"
+    module = Fixtures.module!(c.current_user, "Sometimes", code, refs: refs)
+    params = [text_params("<p>Body</p>"), %{text_params("<p>More</p>") | "name" => "more"}]
+    row = insert_root!(c.current_user, c.page, 2, %{"uid" => uid(), "module_id" => module.id, "refs" => params})
+    view = open(c)
+    click(view, row.uid, "duplicate_block")
+    [_box, _other, _row, copy] = roots(view)
+    set(view, copy, ~w(entry_block block refs 0 data data text), "<p>Typed</p>")
+    save(view)
+
+    assert [_box, _other, _row, %{uid: ^copy, refs: refs}] = saved(c.page)
+    assert Map.new(refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "more" => "<p>More</p>"}
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")
