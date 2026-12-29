@@ -1,0 +1,207 @@
+defmodule Brando.Translations.PendingPayloadTest do
+  # What a pending version's payload may bring into the translation's save:
+  # its status, dates and place in a listing are the translation's as it is
+  # saved now, whatever they were when the version was computed; and a
+  # payload that cannot be read is computed again, never shown or saved as
+  # empty content.
+  # Grouped: a proposal's apply takes the authorization lock until the test
+  # ends.
+  use Brando.ConnCase, async: true, group: :shared_locks
+
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.Receipt
+  alias Brando.Content.Proposals.Review
+  alias Brando.Content.Proposals.SyncTranslation
+  alias Brando.Content.Proposals.Translate
+  alias Brando.Factory
+  alias Brando.Pages
+  alias Brando.Pages.Page
+  alias Brando.Translations
+  alias Brando.Translations.PendingVersion
+  alias Brando.Translations.Work
+
+  setup do
+    put_test_env(Page, translatable: [mode: :synchronized, source_controlled_fields: [:css_classes]])
+    user = Factory.insert(:random_user, role: :superuser)
+
+    uri = "om-oss-#{System.unique_integer([:positive])}"
+    params = Factory.params_for(:page, title: "Om oss", uri: uri, language: :no, status: :published, vars: [])
+    {:ok, source} = Pages.create_page(params, user)
+
+    {:ok, target} = Translations.create_target(Page, source.id, :en, user)
+    # The source's change, which the translation's pending version holds
+    {:ok, _} = Pages.update_page(source.id, %{css_classes: "wide"}, user)
+    %{user: user, source: source, target: target}
+  end
+
+  # A save from the listing, while the recompute it queues has not run
+  defp in_listing(c, params), do: {:ok, _} = manual(fn -> Pages.update_page(c.target.id, params, c.user) end)
+
+  defp manual(fun), do: Oban.Testing.with_testing_mode(:manual, fun)
+  defp at(seconds), do: DateTime.utc_now() |> DateTime.add(seconds) |> DateTime.truncate(:second)
+  defp saved(c), do: Repo.get!(Page, c.target.id)
+
+  defp publishing_jobs(c) do
+    Repo.all(
+      from j in Oban.Job,
+        where: j.worker == "Brando.Worker.EntryPublisher" and fragment("(?->>'id')::int", j.args) == ^c.target.id,
+        order_by: j.id,
+        select: {j.state, fragment("?->>'status'", j.args)}
+    )
+  end
+
+  defp save_work(c),
+    do: manual(fn -> Translations.save_work(Page, c.target.id, %{texts: %{"title" => "About us"}}, c.user) end)
+
+  defp apply_translate(c) do
+    {:ok, %{units: units}} = Work.translation_units(Page, c.target.id)
+    units = Enum.filter(units, &(&1.answerable and &1.key == "title"))
+    digest = Work.token(%{type: to_string(Page), id: c.target.id, language: "en"}, units)
+    op = %Translate{target: {Page, c.target.id}, source_digest: digest, texts: %{"title" => "About us"}}
+    {:ok, %{problems: []} = proposal} = Proposals.propose([op], c.user)
+    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+    assert {:ok, %Receipt{}} = result = manual(fn -> Proposals.apply(proposal.id, proposal.version, c.user) end)
+    result
+  end
+
+  for {name, save} <- [{"saving answered work", :save_work}, {"a translate proposal", :apply_translate}] do
+    describe "#{name}, with the translation saved in the listing since the version was computed," do
+      test "keeps it published", c do
+        in_listing(c, %{status: :published})
+        assert {:ok, _} = unquote(save)(c)
+
+        assert %{title: "About us", css_classes: "wide", status: :published} = saved(c)
+      end
+
+      test "keeps it scheduled, with its dates and jobs", c do
+        {publish_at, unpublish_at} = {at(3600), at(7200)}
+        in_listing(c, %{status: :pending, publish_at: publish_at, unpublish_at: unpublish_at})
+        assert {:ok, _} = unquote(save)(c)
+
+        assert %{title: "About us", css_classes: "wide", status: :pending} = page = saved(c)
+        assert {page.publish_at, page.unpublish_at} == {publish_at, unpublish_at}
+        assert publishing_jobs(c) == [{"scheduled", "published"}, {"scheduled", "disabled"}]
+      end
+
+      test "keeps it unpublished, with its dates cleared", c do
+        in_listing(c, %{status: :pending, publish_at: at(3600), unpublish_at: at(7200)})
+        %{group_id: group_id, id: member_id} = Translations.get_member(Page, c.target.id)
+        {:ok, _} = Translations.resync_target(group_id, member_id)
+        in_listing(c, %{status: :draft, publish_at: nil, unpublish_at: nil})
+        assert {:ok, _} = unquote(save)(c)
+
+        assert %{title: "About us", status: :draft, publish_at: nil, unpublish_at: nil} = saved(c)
+        assert publishing_jobs(c) == []
+      end
+
+      test "keeps its place", c do
+        {1, _} = Repo.update_all(from(p in Page, where: p.id == ^c.target.id), set: [sequence: 7])
+        assert {:ok, _} = unquote(save)(c)
+
+        assert %{title: "About us", sequence: 7} = saved(c)
+      end
+    end
+  end
+
+  describe "a pending version whose payload cannot be read" do
+    # Bytes that are no term, a term that is no entry, and an entry of
+    # another type
+    @unreadable %{
+      "cut short" => <<131, 104, 3>>,
+      "not an entry" => :erlang.term_to_binary(%{title: "Om oss"}),
+      "another type's entry" => :erlang.term_to_binary(%Brando.Pages.Fragment{})
+    }
+
+    defp corrupt(c, payload \\ <<131, 104, 3>>) do
+      version = Translations.get_pending_version(Page, c.target.id)
+      {1, _} = Repo.update_all(from(v in PendingVersion, where: v.id == ^version.id), set: [payload: payload])
+      version
+    end
+
+    defp open_work(version),
+      do: for(%{resolved_at: nil} = item <- version.work_items, do: {item.kind, item.path}) |> Enum.sort()
+
+    for {name, payload} <- @unreadable do
+      test "is computed again when it is opened (#{name})", c do
+        old = corrupt(c, unquote(payload))
+        assert %{pending: %PendingVersion{} = version} = Translations.editor_state(Page, c.target.id)
+
+        assert version.id != old.id
+        assert Repo.get!(PendingVersion, old.id).status == :superseded
+        assert open_work(version) == open_work(old)
+        assert %Page{title: "Om oss", css_classes: "wide"} = Translations.pending_content(version, saved(c))
+      end
+    end
+
+    test "is computed again for a translation in the trash", c do
+      {:ok, trashed} = Pages.delete_page(c.target.id, c.user)
+      old = corrupt(c)
+      assert %{pending: %PendingVersion{} = version} = Translations.editor_state(Page, c.target.id)
+
+      assert version.id != old.id
+      assert %{css_classes: "wide", uri: uri} = Translations.pending_content(version, trashed)
+      assert uri == trashed.uri
+    end
+
+    test "opens as no version when its source is gone too", c do
+      old = corrupt(c)
+      Repo.update_all(from(p in Page, where: p.id == ^c.source.id), set: [deleted_at: DateTime.utc_now(:second)])
+
+      assert %{pending: nil} = Translations.editor_state(Page, c.target.id)
+      assert Repo.get!(PendingVersion, old.id).status == :pending
+    end
+
+    test "is computed again before answered work is saved", c do
+      corrupt(c)
+      assert {:ok, _} = save_work(c)
+      assert %{title: "About us", css_classes: "wide"} = saved(c)
+    end
+
+    test "is computed again for a proposal's review, and what it takes", c do
+      {:ok, %{problems: []} = proposal} = Proposals.propose([%SyncTranslation{target: {Page, c.target.id}}], c.user)
+      corrupt(c)
+
+      assert [%{changes: [%{open: 1, takes: %{values: 1}}]}] = Review.entries(proposal)
+      corrupt(c)
+      assert {:ok, %{changed?: true, shared: %{"css_classes" => "wide"}}} = Translations.pending_takes(Page, c.target.id)
+    end
+
+    # A form that loaded the version before it became unreadable, and saves
+    test "is computed again for the save of a form that holds it", c do
+      version = corrupt(c)
+      {:ok, target} = Translations.load_entry(Page, c.target.id)
+      changeset = Page.changeset(target, %{title: "About us", css_classes: "wide"}, c.user)
+
+      assert {:ok, changeset} = Translations.check_target_save(Page, target.id, changeset, version.id)
+      {:ok, _} = Pages.update_page(changeset, c.user, editor_review: true)
+
+      assert {:ok, %{open: open, stale: false}} =
+               Translations.target_saved(Page, target.id, %{version_id: version.id, acknowledged: []})
+
+      assert %{title: "About us", css_classes: "wide"} = saved(c)
+      assert open == length(open_work(version)) - 2
+    end
+
+    # The source was saved again since: what the form took from the version
+    # it holds can't be told from a forged change, nor its work from newer
+    test "refuses the save of a form that holds it once the source has moved on", c do
+      version = corrupt(c)
+      {:ok, _} = Pages.update_page(c.source.id, %{css_classes: "narrow"}, c.user)
+      {:ok, target} = Translations.load_entry(Page, c.target.id)
+      open = length(open_work(Translations.get_pending_version(Page, target.id)))
+
+      structural = Page.changeset(target, %{css_classes: "wide"}, c.user)
+
+      assert {:error, {:source_controlled, ["css_classes"]}} =
+               Translations.check_target_save(Page, target.id, structural, version.id)
+
+      text = Page.changeset(target, %{title: "About us"}, c.user)
+      assert {:ok, %{changes: %{title: "About us"}}} = Translations.check_target_save(Page, target.id, text, version.id)
+
+      review = %{version_id: version.id, acknowledged: ["title"]}
+      assert {:ok, %{open: ^open}} = Translations.target_saved(Page, target.id, review)
+    end
+  end
+end

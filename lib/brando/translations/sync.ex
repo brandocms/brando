@@ -73,6 +73,13 @@ defmodule Brando.Translations.Sync do
                              palette_origin fragment_id slot_name slot_kind slot_module_set multi
                              datasource source active module_version)a
 
+  @doc """
+  The fields each language version has for itself, outside what is compared
+  and synchronized: its status and dates, its place in a listing, who wrote
+  it and when. A change to one makes no pending version stale.
+  """
+  def entry_fields, do: @excluded_fields
+
   @type row :: {String.t(), :text | :shared | :local | :structure, term()}
 
   @doc """

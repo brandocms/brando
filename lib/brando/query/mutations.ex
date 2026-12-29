@@ -139,7 +139,8 @@ defmodule Brando.Query.Mutations do
   @decorate span("brando.query.update", schema: :module, entry_id: :id)
   def update(context, module, name, id, params, opts) do
     user = Keyword.fetch!(opts, :user)
-    Boundary.run(user, :update, module, &do_update(context, module, name, id, params, Keyword.put(opts, :user, &1)))
+    mutation = &do_update(context, module, name, id, params, Keyword.put(opts, :user, &1))
+    Boundary.run(user, :update, module, in_own_or_callers_transaction(mutation))
   end
 
   defp do_update(context, module, name, id, params, opts) do
@@ -166,6 +167,7 @@ defmodule Brando.Query.Mutations do
          changeset <- set_action(changeset, :update),
          :ok <- Boundary.change(user, :update, changeset),
          {:ok, entry} <- Query.update(changeset),
+         {entry, changeset} = with_saved_publishing(entry, changeset),
          {:ok, identifier_result} <- Content.update_identifier(module, entry),
          {:ok, _} <- Publisher.schedule_publishing(entry, changeset, user) do
       if has_changes(changeset) do
@@ -219,6 +221,7 @@ defmodule Brando.Query.Mutations do
          :ok <- ContentBlocks.guard_added_modules(changeset),
          {changeset, resynced?} = sync_written_blocks(changeset),
          {:ok, entry} <- Query.update(changeset),
+         {entry, changeset} = with_saved_publishing(entry, changeset),
          {:ok, entry} <- maybe_preload(entry, preloads),
          {:ok, identifier_result} <- Content.update_identifier(module, entry),
          {:ok, _} <- Publisher.schedule_publishing(entry, changeset, user) do
@@ -263,6 +266,21 @@ defmodule Brando.Query.Mutations do
     end
   end
 
+  # The write holds the row's lock. A status or publishing date it leaves
+  # alone may have changed since `changeset` was loaded (the entry was
+  # published in the listing while its form was open): the identifier, the
+  # revision and Activity take it as it is saved.
+  defp with_saved_publishing(%module{id: id} = entry, changeset) do
+    fields =
+      Enum.filter(
+        [:status, :publish_at, :unpublish_at],
+        &(&1 in module.__schema__(:fields) and not is_map_key(changeset.changes, &1))
+      )
+
+    saved = (fields != [] && Repo.one(from e in module, where: e.id == ^id, select: map(e, ^fields))) || %{}
+    {struct(entry, saved), %{changeset | data: struct(changeset.data, saved)}}
+  end
+
   # One transaction, as group authorization runs a save already: the entry,
   # its identifier, revision and Activity are written together, so a save
   # Postgres cancels at any step has written nothing and can be saved again.
@@ -270,6 +288,17 @@ defmodule Brando.Query.Mutations do
   # until the module is in the trash. `mutation` takes the user
   # `Boundary.run/4` hands it.
   defp atomically(mutation), do: &in_transaction(mutation, &1)
+
+  # The same for an update by params, so another save waits until the entry's
+  # revision is written too. Inside a caller's transaction it is part of that
+  # one: a refusal returned there must not end it, as rolling back would
+  # (`Brando.Worker.EntryPublisher` clears the date of an entry whose update
+  # was refused).
+  defp in_own_or_callers_transaction(mutation) do
+    fn user ->
+      if Repo.repo().in_transaction?(), do: mutation.(user), else: in_transaction(mutation, user)
+    end
+  end
 
   defp in_transaction(mutation, user) do
     case Repo.transaction(fn -> commit_or_rollback(mutation.(user)) end) do

@@ -1,0 +1,306 @@
+defmodule Brando.Revisions.ConcurrencyTest do
+  # Restoring, activating and capturing revisions while another connection
+  # writes the same entry, its revisions or its schedule. One process stops
+  # at a query until the test lets it go on; the locks and commits are real.
+  # Not async: swaps the repo for the node, and sets an authorization and a
+  # tenancy mode
+  use ExUnit.Case, async: false
+
+  import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Authorization.Migration
+  alias Brando.Factory
+  alias Brando.Pages
+  alias Brando.Pages.Page
+  alias Brando.Publisher
+  alias Brando.Revisions
+  alias Brando.Revisions.Revision
+  alias Brando.Tenant
+  alias Brando.Tenant.Registry
+  alias Brando.Test.Committed
+  alias Brando.Test.Committed.Repo
+  alias Brando.Test.QueryPause
+  alias Brando.Worker.EntryPublisher
+
+  @handler __MODULE__
+
+  setup_all do
+    Committed.template()
+  end
+
+  setup %{template: template} = tags do
+    :ok = Committed.start(template)
+    mode = Map.get(tags, :mode, :legacy)
+    put_test_env(:tenancy_mode, :none)
+    put_test_env(:authorization_mode, mode)
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    if mode == :groups, do: {:ok, _} = Migration.run()
+
+    :ok = QueryPause.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &pause_point/1)
+    on_exit(fn -> :telemetry.detach(@handler) end)
+
+    # Revision 0 holds "First", the active revision 1 and the page "Second"
+    params = Factory.params_for(:page, title: "First", vars: [], status: :draft)
+    {:ok, page} = Pages.create_page(params, user)
+    {:ok, _} = Pages.update_page(page.id, %{title: "Second"}, user)
+    %{user: user, page: page}
+  end
+
+  for mode <- [:legacy, :groups] do
+    describe "restoring a revision while the inactive ones are purged (#{mode})" do
+      @describetag mode: mode
+
+      test "a purge that comes after the restore read it leaves it", c do
+        restore =
+          start_paused(:revision_read, fn -> Revisions.set_entry_to_revision(Page, c.page.id, 0, c.user) end)
+
+        purge = Task.async(fn -> Revisions.purge_revisions(Page, c.page.id, c.user) end)
+        settle(purge)
+        resume(restore, :revision_read)
+
+        assert {:ok, %{title: "First"}} = Task.await(restore, 10_000)
+        assert {purged, _} = Task.await(purge, 10_000)
+        assert title(c.page) == "First"
+        assert active(c.page) == [0]
+        # The purge took the revision the restore replaced, or nothing
+        assert purged in [0, 1]
+      end
+
+      test "a restore that waits for the purge finds it gone and changes nothing", c do
+        test = self()
+
+        purge =
+          Task.async(fn ->
+            Brando.Repo.transaction(fn ->
+              result = Revisions.delete_revision(Page, c.page.id, 0, c.user)
+              send(test, :purged)
+
+              receive do
+                :commit -> result
+              end
+            end)
+          end)
+
+        assert_receive :purged, 10_000
+        restore = Task.async(fn -> Revisions.set_entry_to_revision(Page, c.page.id, 0, c.user) end)
+        settle(restore)
+        send(purge.pid, :commit)
+
+        assert {:ok, {1, _}} = Task.await(purge, 10_000)
+        assert {:error, {:revision, :not_found}} = Task.await(restore, 10_000)
+        assert title(c.page) == "Second"
+        assert active(c.page) == [1]
+      end
+    end
+
+    describe "a scheduled activation whose schedule changes after it checked its job (#{mode})" do
+      @describetag mode: mode
+
+      setup c do
+        %{job: due_job(c.page, c.user)}
+      end
+
+      test "does nothing when it was moved to later", c do
+        activation = start_paused(:job_checked, fn -> EntryPublisher.perform(c.job) end)
+        {:ok, moved} = manual(fn -> Publisher.schedule_revision(Page, c.page.id, 0, at(7200), c.user) end)
+        resume(activation, :job_checked)
+
+        assert :ok = Task.await(activation, 10_000)
+        assert %{title: "Second", status: :draft} = Repo.get!(Page, c.page.id)
+        assert active(c.page) == [1]
+        # The new schedule stands
+        assert Repo.get!(Oban.Job, moved.id).state == "scheduled"
+        assert scheduled(c.page) == [0]
+      end
+
+      test "does nothing when it was cancelled", c do
+        activation = start_paused(:job_checked, fn -> EntryPublisher.perform(c.job) end)
+        :ok = manual(fn -> Publisher.cancel_scheduled_revision(Page, c.page.id, 0, c.user) end)
+        resume(activation, :job_checked)
+
+        assert :ok = Task.await(activation, 10_000)
+        assert %{title: "Second", status: :draft} = Repo.get!(Page, c.page.id)
+        assert active(c.page) == [1]
+        assert scheduled(c.page) == []
+      end
+
+      test "publishes when nothing replaced it", c do
+        activation = start_paused(:job_checked, fn -> EntryPublisher.perform(c.job) end)
+        resume(activation, :job_checked)
+
+        assert {:ok, %{title: "First", status: :published}} = Task.await(activation, 10_000)
+        assert active(c.page) == [0]
+      end
+    end
+  end
+
+  # The last attempt drops the schedule when it fails, here because its user
+  # is gone, before the restore takes the entry's lock
+  @tag mode: :groups
+  test "the last attempt of a scheduled activation leaves a schedule made since", c do
+    job = due_job(c.page, c.user, %{"user_id" => -1})
+    job = %{job | attempt: 10, max_attempts: 10}
+
+    activation = start_paused(:job_checked, fn -> EntryPublisher.perform(job) end)
+    {:ok, moved} = manual(fn -> Publisher.schedule_revision(Page, c.page.id, 0, at(7200), c.user) end)
+    resume(activation, :job_checked)
+
+    assert {:error, :forbidden} = Task.await(activation, 10_000)
+    assert Repo.get!(Oban.Job, moved.id).state == "scheduled"
+    assert scheduled(c.page) == [0]
+  end
+
+  # Ids repeat across environments: the same page and revision is scheduled
+  # in two of them, each by a job that names its own
+  describe "a scheduled activation in a site's environment" do
+    setup c do
+      put_test_env(:tenancy_mode, :multi)
+      Tenant.Cache.clear()
+
+      on_exit(fn ->
+        Tenant.put_prefix(nil)
+        Tenant.Cache.clear()
+      end)
+
+      {:ok, site} =
+        Registry.create_site(%{
+          name: "Scheduled",
+          key: "scheduled",
+          languages: ["en"],
+          default_language: "en",
+          status: :active,
+          delivery_mode: :dynamic
+        })
+
+      [first, second] =
+        for key <- ["first", "second"] do
+          {:ok, environment} =
+            Registry.create_environment(site, %{name: key, key: key, live: key == "first"}, actor: :system)
+
+          prefix = Tenant.prefix(site, environment)
+          :ok = Brando.Environments.Schema.create(prefix)
+          :ok = Brando.TenantCloners.clone_structure("public", prefix)
+          Tenant.with_prefix(prefix, fn -> scheduled_page(c.user) end)
+        end
+
+      assert first.page.id == second.page.id
+      %{first: first, second: second}
+    end
+
+    test "publishes when only the other environment's was moved", c do
+      activation = start_paused(:job_checked, fn -> EntryPublisher.perform(c.first.job) end)
+      move(c.second, c.user)
+      resume(activation, :job_checked)
+
+      assert {:ok, %{title: "First", status: :published}} = Task.await(activation, 10_000)
+      assert title(c.first) == "First"
+      assert title(c.second) == "Second"
+    end
+
+    test "does nothing when its own was moved", c do
+      activation = start_paused(:job_checked, fn -> EntryPublisher.perform(c.first.job) end)
+      move(c.first, c.user)
+      resume(activation, :job_checked)
+
+      assert :ok = Task.await(activation, 10_000)
+      assert title(c.first) == "Second"
+      assert Tenant.with_prefix(c.first.prefix, fn -> scheduled(c.first.page) end) == [0]
+    end
+
+    # The page as in the module's setup, its revision 0 due
+    defp scheduled_page(user) do
+      # The environments of this test share the tables' sequences
+      Repo.query!("SELECT setval(pg_get_serial_sequence('public.pages', 'id'), 1000)")
+      params = Factory.params_for(:page, title: "First", vars: [], status: :draft)
+      {:ok, page} = manual(fn -> Pages.create_page(params, user) end)
+      {:ok, _} = manual(fn -> Pages.update_page(page.id, %{title: "Second"}, user) end)
+      %{prefix: Tenant.current_prefix(), page: page, job: due_job(page, user)}
+    end
+
+    defp move(%{prefix: prefix, page: page}, user) do
+      Tenant.with_prefix(prefix, fn ->
+        {:ok, _} = manual(fn -> Publisher.schedule_revision(Page, page.id, 0, at(7200), user) end)
+      end)
+    end
+  end
+
+  # An update by params writes the entry, then its revision. `actor` is who
+  # makes it: group authorization gives a user's update a transaction of its
+  # own, and nothing did for the others.
+  for {mode, actor} <- [legacy: :user, legacy: :system, groups: :user, groups: :system] do
+    @tag mode: mode
+    test "the active revision holds the last of two updates (#{mode}, #{actor})", c do
+      actor = if unquote(actor) == :user, do: c.user, else: :system
+      first = start_paused(:page_written, fn -> Pages.update_page(c.page.id, %{title: "Third"}, actor) end)
+      second = Task.async(fn -> Pages.update_page(c.page.id, %{title: "Fourth"}, actor) end)
+      settle(second)
+      resume(first, :page_written)
+
+      assert {:ok, %{title: "Third"}} = Task.await(first, 10_000)
+      assert {:ok, %{title: "Fourth"}} = Task.await(second, 10_000)
+      assert title(c.page) == "Fourth"
+      assert [number] = active(c.page)
+      assert {:ok, {_, {_, %{title: "Fourth"}}}} = Revisions.get_revision(Page, c.page.id, number)
+      assert {:ok, {_, {_, %{title: "Third"}}}} = Revisions.get_revision(Page, c.page.id, number - 1)
+    end
+  end
+
+  # What pauses a process waiting for `point`, once the query has run
+  defp pause_point(%{source: "revisions", query: "SELECT" <> _}), do: :revision_read
+  defp pause_point(%{source: "oban_jobs", query: "SELECT" <> _}), do: :job_checked
+  # The entry's identifier is read right after the entry is written
+  defp pause_point(%{source: "content_identifiers", query: "SELECT" <> _}), do: :page_written
+  defp pause_point(_metadata), do: nil
+
+  # `fun` in a task of its own, stopped at `point`
+  defp start_paused(point, fun) do
+    test = self()
+
+    task =
+      Task.async(fn ->
+        Process.put(@handler, {test, point})
+        fun.()
+      end)
+
+    assert_receive {:paused, ^point, _pid}, 10_000
+    task
+  end
+
+  defp resume(task, point), do: send(task.pid, {:resume, point})
+
+  # Lets `task` finish, or reach the lock another process holds: it may do
+  # either, and the test holds for both
+  defp settle(task) do
+    pid = task.pid
+
+    Enum.find_value(1..200, fn _ ->
+      if not Process.alive?(pid) or waiting_for_lock?(), do: true, else: Process.sleep(25) && nil
+    end) || flunk("The other write neither finished nor waited for a lock")
+  end
+
+  defp waiting_for_lock? do
+    Repo.query!("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").rows !=
+      []
+  end
+
+  # Revision 0 of `page`, scheduled, and its job once its time has come
+  defp due_job(page, user, args \\ %{}) do
+    {:ok, job} = manual(fn -> Publisher.schedule_revision(Page, page.id, 0, at(3600), user) end)
+    due = [args: Map.merge(job.args, args), scheduled_at: at(-1)]
+    {1, _} = Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: due], prefix: "public")
+    Brando.Repo.get!(Oban.Job, job.id)
+  end
+
+  defp manual(fun), do: Oban.Testing.with_testing_mode(:manual, fun)
+  defp at(seconds), do: DateTime.utc_now() |> DateTime.add(seconds) |> DateTime.truncate(:second)
+  defp title(%{prefix: prefix, page: page}), do: Repo.get!(Page, page.id, prefix: prefix).title
+  defp title(page), do: Repo.get!(Page, page.id).title
+
+  defp active(page), do: numbers(from r in Revision, where: r.active and r.entry_id == ^page.id)
+  defp scheduled(page), do: numbers(from r in Revision, where: r.scheduled and r.entry_id == ^page.id)
+
+  defp numbers(query),
+    do:
+      Brando.Repo.all(from r in query, where: r.entry_type == ^to_string(Page), order_by: r.revision, select: r.revision)
+end

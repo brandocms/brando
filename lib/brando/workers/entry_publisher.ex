@@ -101,7 +101,9 @@ defmodule Brando.Worker.EntryPublisher do
   # A scheduled revision's time is its job's: moving it (in the revisions
   # drawer or the calendar) cancels the job and queues another. A job that
   # is no longer the revision's one waiting job, or whose time has not come,
-  # is stale and does nothing, so it cannot publish early. A job built
+  # is stale and does nothing, so it cannot publish early. Asked before the
+  # restore and again under the entry's lock, which moving or cancelling a
+  # schedule takes too. A job built
   # without a row (a test, a manual run) has nothing to compare with.
   defp current_revision_job?(%Oban.Job{id: nil}), do: true
 
@@ -135,7 +137,9 @@ defmodule Brando.Worker.EntryPublisher do
 
     schema = Module.concat(List.wrap(schema))
 
-    case Revisions.set_entry_to_revision(schema, id, revision, user, publish?: true) do
+    current? = fn -> current_revision_job?(job) end
+
+    case Revisions.set_entry_to_revision(schema, id, revision, user, publish?: true, still_current?: current?) do
       {:ok, new_entry} ->
         Logger.info("""
 
@@ -146,21 +150,23 @@ defmodule Brando.Worker.EntryPublisher do
         BrandoAdmin.LiveView.Listing.update_list_entries(schema)
         {:ok, new_entry}
 
+      # Moved or cancelled since the job looked: the schedule there is now,
+      # if any, has a job of its own.
+      {:error, :replaced} ->
+        :ok
+
       # An entry in the trash is not published. The schedule is dropped,
       # with a note in Activity, so a restore brings back the entry as it
       # was; an editor can schedule the revision again.
       {:error, :in_trash} ->
-        Revisions.drop_schedule_in_trash(schema, id, revision, user, fn -> current_revision_job?(job) end)
+        Revisions.drop_schedule_in_trash(schema, id, revision, user, current?)
         {:cancel, :in_trash}
 
       # The revision would bring back a block of a module in the trash:
       # trying again gives the same answer. The schedule is dropped, with a
       # note in Activity naming the module and the block.
       {:error, {:module_in_trash, refusal}} ->
-        Revisions.drop_schedule_with_trashed_module(schema, id, revision, user, refusal, fn ->
-          current_revision_job?(job)
-        end)
-
+        Revisions.drop_schedule_with_trashed_module(schema, id, revision, user, refusal, current?)
         {:cancel, :module_in_trash}
 
       # The revision no longer validates, such as a fragment key that no
@@ -543,13 +549,13 @@ defmodule Brando.Worker.EntryPublisher do
   end
 
   defp release_failed_revision_schedule(
-         %Oban.Job{attempt: attempt, max_attempts: max_attempts},
+         %Oban.Job{attempt: attempt, max_attempts: max_attempts} = job,
          schema,
          id,
          revision
        )
        when is_integer(attempt) and is_integer(max_attempts) and attempt >= max_attempts do
-    Revisions.mark_revision_scheduled(schema, id, revision, false)
+    Revisions.release_schedule(schema, id, revision, fn -> current_revision_job?(job) end)
   end
 
   defp release_failed_revision_schedule(_job, _schema, _id, _revision), do: :ok

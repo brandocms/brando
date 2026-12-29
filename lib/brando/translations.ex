@@ -941,10 +941,11 @@ defmodule Brando.Translations do
   @doc """
   Recomputes one synchronized target's pending version against its saved
   content, at the group's current source generation. Unresolved work carries
-  over; nothing new is asked for review. `{:error, :group_not_found}` when the
+  over; nothing new is asked for review. A translation in the trash is left
+  out unless `with_deleted: true`. `{:error, :group_not_found}` when the
   group is gone, its source deleted since.
   """
-  def resync_target(group_id, member_id) do
+  def resync_target(group_id, member_id, opts \\ []) do
     Repo.transaction(fn ->
       group =
         Repo.one(from g in Group, where: g.id == ^group_id, lock: "FOR UPDATE") ||
@@ -952,7 +953,7 @@ defmodule Brando.Translations do
 
       with %Member{role: :target, synchronized: true} = member <- Repo.get(Member, member_id),
            {:ok, source} <- load_group_source(group) do
-        sync_member(entry_schema(group), source, member, group.source_generation, false)
+        sync_member(entry_schema(group), source, member, group.source_generation, false, opts)
       else
         _ -> :skipped
       end
@@ -1032,8 +1033,9 @@ defmodule Brando.Translations do
   # the pending version against the saved translation.
   defp save_target(schema, member, review) do
     group = Repo.one!(from g in Group, where: g.id == ^member.group_id, lock: "FOR UPDATE")
+    # First: reading it may compute the current version again
+    reviewed = held_version(schema, member, review[:version_id])
     current = current_pending(member.id)
-    reviewed = reviewed_version(member, review)
 
     previous =
       case {current, reviewed} do
@@ -1080,7 +1082,7 @@ defmodule Brando.Translations do
       {:ok, saved} = load_entry(schema, entry_id, with_deleted: true)
 
       reference =
-        case reviewed_version(member, %{version_id: version_id}) do
+        case held_version(schema, member, version_id) do
           nil -> saved
           version -> pending_content(version, saved)
         end
@@ -1291,14 +1293,33 @@ defmodule Brando.Translations do
     end
   end
 
-  defp reviewed_version(_member, nil), do: nil
+  @doc """
+  The pending version `id` of the translation `member`, with its work items,
+  as a form that works from it holds it: the current one, or one superseded
+  since. `nil` when `member` has none by that id.
 
-  defp reviewed_version(member, review) do
-    with id when not is_nil(id) <- review[:version_id],
-         %PendingVersion{member_id: member_id} = version when member_id == member.id <-
-           Repo.get(PendingVersion, id) |> Repo.preload(:work_items) do
-      version
-    else
+  One whose payload cannot be read is replaced by the pending version
+  computed again, when that comes from the same save of the source; `nil`
+  otherwise.
+  """
+  def held_version(_schema, _member, nil), do: nil
+
+  def held_version(schema, %Member{id: member_id} = member, id) do
+    case Repo.get(PendingVersion, id) do
+      %PendingVersion{member_id: ^member_id} = version ->
+        if readable?(version, schema),
+          do: Repo.preload(version, :work_items),
+          else: computed_again(schema, member, version.source_generation)
+
+      _ ->
+        nil
+    end
+  end
+
+  # The member's pending version, when it comes from the source save `generation`
+  defp computed_again(schema, member, generation) do
+    case readable_pending(schema, member) do
+      %PendingVersion{source_generation: ^generation} = version -> version
       _ -> nil
     end
   end
@@ -1978,11 +1999,14 @@ defmodule Brando.Translations do
   defp texts(entry, schema, uids),
     do: for({path, :text, value} <- Sync.flatten_entry(entry, schema, nil, uids), into: %{}, do: {path, value})
 
-  @doc "Returns the pending version of an entry with its work items, or nil."
+  @doc """
+  Returns the pending version of an entry with its work items, or nil. One
+  whose payload cannot be read is computed again first.
+  """
   def get_pending_version(schema, entry_id) do
     case get_member(schema, entry_id) do
       nil -> nil
-      member -> current_pending(member.id)
+      member -> readable_pending(schema, member)
     end
   end
 
@@ -1995,7 +2019,10 @@ defmodule Brando.Translations do
 
   @doc """
   A pending version's content for `entry`, the translation it was computed
-  for, as its form loads it. The fields the trash obfuscates (a page's `uri`)
+  for, as its form loads it. What does not follow the source and makes no new
+  version when it changes (the status, the publishing dates, the place in a
+  listing: `Sync.entry_fields/0`) is `entry`'s, not what it was when the
+  version was computed. The fields the trash obfuscates (a page's `uri`)
   stay as `entry` has them when either is in the trash: a version taken
   before the trash holds the names it freed, which another entry may have
   taken since, and one taken in the trash holds their trash form. A new
@@ -2004,11 +2031,13 @@ defmodule Brando.Translations do
   def pending_content(%PendingVersion{} = version, entry) do
     payload = version |> decode_payload() |> Sync.own_new_ref_galleries()
 
-    case obfuscated_fields(entry) do
-      [] -> payload
-      _fields when is_nil(entry.deleted_at) and is_nil(payload.deleted_at) -> payload
-      fields -> struct(payload, Map.take(entry, fields))
-    end
+    obfuscated =
+      case obfuscated_fields(entry) do
+        [_ | _] when is_nil(entry.deleted_at) and is_nil(payload.deleted_at) -> []
+        fields -> fields
+      end
+
+    struct(payload, Map.take(entry, Sync.entry_fields() ++ obfuscated))
   end
 
   defp obfuscated_fields(%schema{}) do
@@ -2435,7 +2464,7 @@ defmodule Brando.Translations do
   # scheduled release, an API update) queues a recompute, but the editor may
   # open before it runs, and the old payload would overwrite that save.
   defp fresh_pending(schema, member) do
-    case current_pending(member.id) do
+    case readable_pending(schema, member) do
       %PendingVersion{base_fingerprint: base} = pending ->
         if stale_base?(schema, member, base) do
           resync_target(member.group_id, member.id)
@@ -2447,6 +2476,29 @@ defmodule Brando.Translations do
       nil ->
         nil
     end
+  end
+
+  # A version whose payload cannot be read says nothing about the
+  # translation. It is computed again from the source, as a stale one is, for
+  # a translation in the trash too. With no source to compute it from (that is
+  # in the trash), there is no version to work from.
+  defp readable_pending(schema, member) do
+    version = current_pending(member.id)
+
+    if is_nil(version) or readable?(version, schema) do
+      version
+    else
+      Logger.warning("Pending version #{version.id} of #{inspect(schema)} #{member.entry_id} cannot be read")
+      resync_target(member.group_id, member.id, with_deleted: true)
+      recomputed = current_pending(member.id)
+      if recomputed && recomputed.id != version.id, do: recomputed
+    end
+  end
+
+  defp readable?(version, schema) do
+    match?(%{__struct__: ^schema}, decode_payload(version))
+  rescue
+    ArgumentError -> false
   end
 
   @doc """
