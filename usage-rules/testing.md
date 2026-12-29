@@ -209,6 +209,12 @@ end
   name the blueprint does not have raises.
 - `add_block/4` adds a block from a module, as picking it in the block
   editor does, and returns the new block's uid.
+- `show_blocks/3` brings the blocks of a long entry to the page. A form opens
+  with an entry's first 20 blocks, those inside other blocks counted, and a
+  button with its name for each of the others, which the browser fetches as
+  the editor scrolls. A test that reads or fills a block further down asks for
+  it first: `show_blocks(view, Project)` for all of them, or with
+  `uids: [block.uid]`. Saving needs none of them.
 - `save_form/4` saves as the browser does: on a form with block fields or
   transformers the first submit collects them and the second writes; a form
   without either writes on the first. It returns `{:ok, path}` or
