@@ -14,7 +14,7 @@
   "devDependencies": {
     "@brandocms/europacss-cli": "0.1.0-beta.2",
     "@brandocms/vite-plugin-europacss": "0.1.0-beta.2",
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
     "svelte": "^5.57.2",
     "vite": "^8.3.3"
   },
