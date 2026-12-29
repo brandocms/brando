@@ -54,9 +54,10 @@ saved entry. Scheduled revisions carry a **Scheduled** label. Changing the
 selection leaves the form, the active revision and the schedule intact.
 
 A field, a list or a block field the schema got after a revision was stored is
-left out: the revision doesn't say what it held. An image, video or related
-entry that is gone, or that you may not read, is listed as unavailable with its
-ID.
+left out: the revision doesn't say what it held. A value its field no longer
+accepts, such as a removed option, is shown as it was stored. An image, video or
+related entry that is gone, or that you may not read, is listed as unavailable
+with its ID.
 
 Brando renders the stored revision with today's preview template, styles
 and associated assets. The comparison cannot recreate a past frontend

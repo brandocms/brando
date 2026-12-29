@@ -6,7 +6,7 @@
 
 - Activating a revision, or undoing a proposal, never takes a block that belongs to another entry by now.
 
-- Comparing two versions of an entry leaves out a field, list or block field one of them is from before, instead of showing it as emptied.
+- Comparing two versions of an entry leaves out a field, list or block field one of them is from before, instead of showing it as emptied, and shows a value its field no longer accepts.
 
 - A synchronized translation keeps the anchor, description and slot settings set on its blocks while its next update from the source was waiting.
 

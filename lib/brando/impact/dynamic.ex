@@ -9,6 +9,7 @@ defmodule Brando.Impact.Dynamic do
   alias Brando.EntryDocument
   alias Brando.Impact.{Page, Photos, Resources, Visual}
   alias Brando.{LivePreview, Repo, Revisions}
+  alias Ecto.Changeset
 
   def load(schema, id, user) do
     with :ok <- Boundary.authorize_record(user, :read, schema, id),
@@ -33,7 +34,8 @@ defmodule Brando.Impact.Dynamic do
 
   A revision is as restoring it would leave the entry, with the records it refers
   to as they are now. What it does not say of a field or a list is as on the other
-  side, so the comparison leaves it out.
+  side, so the comparison leaves it out. A value its field no longer takes, which
+  a restore is refused for, is as it was stored.
   """
   def versions(request, from, to, user) do
     %{entry: %schema{id: id}} = request
@@ -93,7 +95,7 @@ defmodule Brando.Impact.Dynamic do
   defp restored(document, %schema{} = saved, current, form, user) do
     {document, _} = Brando.Color.clear_invalid(document)
     params = Revisions.restore_params(document, saved, user, form)
-    entry = saved |> schema.changeset(params, user) |> Brando.Utils.apply_changes_recursively()
+    entry = saved |> schema.changeset(params, user) |> with_refused() |> Brando.Utils.apply_changes_recursively()
 
     # As in the editor's working copy, block trees belong to the revision
     blocks = for %{name: name} <- form.blocks, field = :"entry_#{name}", EntryDocument.held?(document, field), do: field
@@ -106,6 +108,23 @@ defmodule Brando.Impact.Dynamic do
     |> Map.merge(Map.take(current, unsaid))
     |> EntryDocument.with_references()
   end
+
+  # A value its field no longer takes keeps the revision from being restored. It
+  # is shown as it was stored: without it the review would show no change.
+  defp with_refused(%Changeset{types: types} = changeset) do
+    refused =
+      for {field, _} <- changeset.errors,
+          not match?({tag, _} when tag in [:assoc, :embed], types[field]),
+          {:ok, value} <- [Map.fetch(changeset.params || %{}, to_string(field))],
+          into: %{},
+          do: {field, value}
+
+    changes = Map.new(changeset.changes, fn {name, value} -> {name, with_refused(value)} end)
+    %{changeset | changes: Map.merge(changes, refused)}
+  end
+
+  defp with_refused([%Changeset{} | _] = rows), do: Enum.map(rows, &with_refused/1)
+  defp with_refused(value), do: value
 
   def fingerprint(nil), do: nil
 

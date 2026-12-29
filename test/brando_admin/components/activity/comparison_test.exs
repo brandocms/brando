@@ -98,6 +98,26 @@ defmodule BrandoAdmin.Components.Activity.ComparisonTest do
     end
   end
 
+  # A restore refuses it (`Brando.Revisions.ChangedSinceTest`), and the editor
+  # reads here what to change
+  test "a value its field no longer takes is shown as it was stored, in both", c do
+    [item, other] = c.article.items
+    Stored.revision!(c.article, 0)
+    Stored.revision!(%{c.article | year: "around 1900", language: :sv, items: [%{item | label: 7}, other]}, 1)
+
+    assert {:ok, %{sections: sections}} = build(0, 1, c.user)
+    {pair, reviewed} = versions(c, c.article, "saved", "1")
+
+    for changed <- [changed(sections), reviewed] do
+      assert [{before, proposed}] = changed
+      assert ["2026", "no"] == Enum.sort(before -- proposed) -- [item.label]
+      assert ["around 1900", "sv"] == Enum.sort(proposed -- before) -- ["7"]
+    end
+
+    assert [%{label: 7, link: link}, %{label: label}] = pair.proposed.items
+    assert {link, label} == {item.link, other.label}
+  end
+
   test "an image that is gone, and one the viewer may not read, are both unavailable", c do
     put_test_env(:authorization_mode, :groups)
     {:ok, _} = Brando.Authorization.Migration.run()
