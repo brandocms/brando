@@ -49,8 +49,11 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     Entry.authored?(held, user_id) and not Changes.same?(Rows.spec(ctx, list), name, held.value, stored)
   end
 
-  defp mine?(ctx, key, held, user_id),
-    do: Entry.authored?(held, user_id) and held.value != Registers.stored(ctx.read, key)
+  # A row the form opened with is there though nothing of it is stored
+  defp mine?(ctx, key, held, user_id) do
+    Entry.authored?(held, user_id) and
+      (held.value != Registers.stored(ctx.read, key) or (held.value == :absent and is_map_key(ctx.state.layer, key)))
+  end
 
   defp moved(held, user_id), do: for({row, ^user_id} <- held[:moved] || %{}, do: row)
 
@@ -311,7 +314,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
     added =
       for %{key: {:member, list, "new-" <> _ = row, _} = key, value: :present} <- compared,
-          not is_map_key(ctx.registers, key),
+          not in_session?(ctx, key),
           into: MapSet.new(),
           do: {list, row}
 
@@ -352,7 +355,10 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     do: edit[:move?] != true and {list, row} in added and in_list?(ctx, list, row, added)
 
   defp told?(ctx, %{key: {:leaf, list, row, _} = key}, added),
-    do: not is_map_key(ctx.registers, key) and in_list?(ctx, list, row, added)
+    do: not in_session?(ctx, key) and in_list?(ctx, list, row, added)
+
+  # What the form opened with is nobody's edit
+  defp in_session?(ctx, key), do: ctx.registers[key] != ctx.state.layer[key]
 
   # The row, and every row around it, is there or among those added
   defp in_list?(ctx, list, row, added) do
@@ -391,15 +397,20 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   defp from_page(ctx, operation, posted) do
     with key when key != nil <- key(ctx, operation),
-         false <- is_map_key(ctx.registers, key) do
+         false <- in_session?(ctx, key) do
       case {operation["op"], posted} do
-        {"type", %{^key => value}} -> [Map.put(operation, "value", value)]
+        {"type", %{^key => value}} -> if opened_with?(ctx, key, value), do: [], else: [Map.put(operation, "value", value)]
         {"type", _} -> []
         _ -> [operation]
       end
     else
       _ -> []
     end
+  end
+
+  defp opened_with?(ctx, {_, list, _, name} = key, value) do
+    held = ctx.state.layer[key]
+    held != nil and Changes.same?(Rows.spec(ctx, list), name, value, held.value)
   end
 
   defp register(ctx, "type", list, row, operation) do

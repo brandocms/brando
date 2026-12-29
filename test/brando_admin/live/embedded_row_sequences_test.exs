@@ -1727,6 +1727,36 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert Enum.map(sections, &{&1.heading, &1.pages}) == [{"Second", nil}, {"Contents", 3}]
   end
 
+  # The section a new brochure starts with, and what its editor did to it
+  describe "a new entry's page gives back" do
+    defp come_back(c, act, page_of \\ & &1) do
+      open_new = fn -> c.conns.a |> live_form("/admin/brochures/create/starting", "brochure_form") |> elem(0) end
+      view = open_new.()
+      act.(view)
+      page = view |> params() |> Map.put("_target", ["image_editor_upload"]) |> page_of.()
+      pid = creation_session(view)
+      kill_live(view)
+      if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
+      view = open_new.()
+      view |> target() |> render_hook("recover_form", page)
+      view
+    end
+
+    test "what was typed over the text of a row it starts with", c do
+      type = &change(&1, heading(0), "Contents by A")
+      assert headings(come_back(c, type)) == ["Contents by A"]
+      assert headings(come_back(c, type, &Map.drop(&1, ["_rows_rev", "_rows_own"]))) == ["Contents by A"]
+    end
+
+    test "the removal of a row it starts with, and none of its text as the editor's", c do
+      view = come_back(c, &remove(&1, 0))
+      assert headings(view) == []
+      view = come_back(c, &change(&1, ["sections", "0", "pages"], "3"))
+      remove(view, 0)
+      refute has_element?(view, "[data-testid=loose-rows]", "Contents")
+    end
+  end
+
   defp creation_session(view), do: Process.info(view.pid, :dictionary) |> elem(1) |> Enum.find_value(&session_pid/1)
   defp session_pid({{BrandoAdmin.Components.Form.SharedText, _}, %{pid: pid}}), do: pid
   defp session_pid(_), do: nil
