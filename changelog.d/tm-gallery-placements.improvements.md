@@ -1,1 +1,1 @@
-- Editors who change the same gallery at once all keep their changes: the pictures they add, move and remove, and each caption, alt text and setting of a picture, in a gallery on the entry and in one of its rows.
+- Editors who change the same gallery at once all keep their changes: the pictures they add, move and remove, and each caption, alt text and setting of a picture, in a gallery on the entry, in one of its rows and in a block.

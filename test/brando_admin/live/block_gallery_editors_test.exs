@@ -20,7 +20,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     page = Factory.insert(:page, creator: c.current_user, title: "Gallery", uri: uri)
     images = for _ <- 1..4, do: Factory.insert(:image, creator_id: c.current_user.id, status: :processed)
     c = Map.merge(c, %{page: page, uid: uid(), images: images})
-    insert_block!(c, block(c[:album], c))
+    insert_block!(c, if(c[:picture], do: picture(c), else: block(c[:album], c)))
     colleague = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     {:ok, Map.put(c, :other_conn, log_in_user(Phoenix.ConnTest.build_conn(), colleague))}
   end
@@ -104,13 +104,10 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
            %{copy: copy} = c do
         hook(c.a, copy, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 2})
 
-        # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
-        %{edit_image: %{block_target: {module, id}} = edit} = component(c.a, Form)
-        edit = Map.take(edit, [:old_image_id, :gallery_object])
+        reply = copy_reply(c.a, image(c, "d"))
         change(c.b, copy, c.theirs)
         await(fn -> shown(c.a, copy) == shown(c.b, copy) end)
-        reply = [id: id, event: "image_editor_new_copy", new_image: image(c, "d")] ++ Map.to_list(edit)
-        Phoenix.LiveView.send_update(c.a.pid, module, reply)
+        reply.()
         for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == c.shown end)
         ends_with(copy, c.a, c.shown)
       end
@@ -159,7 +156,46 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     for view <- [a, b], do: await(fn -> shown(view, c) == [b: "1", c: ""] end)
   end
 
+  # The image of a picture block goes by the same rule
+  for {theirs, stays} <- [{:none, false}, {:other, true}] do
+    @tag picture: true, theirs: theirs, stays: stays
+    test "a copy from the image editor leaves a picture chosen since alone (#{theirs})", c do
+      {a, b} = editors(c)
+      picture = fn view -> view |> params(c) |> get_in(~w(entry_block block refs 0 image_id)) end
+      hook(a, c, "open_image_editor", %{})
+      reply = copy_reply(a, image(c, "d"))
+      if c.theirs == :other, do: BlockMedia.deliver(b, c.uid, "block_ref_picture", image(c, "b"))
+      await(fn -> picture.(a) == picture.(b) end)
+      reply.()
+      expected = to_string(image(c, if(c.stays, do: "b", else: "d")).id)
+      for view <- [a, b], do: await(fn -> picture.(view) == expected end)
+    end
+  end
+
+  # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
+  defp copy_reply(view, copy) do
+    %{edit_image: %{block_target: {module, id}} = edit} = component(view, Form)
+    reply = [id: id, event: "image_editor_new_copy", new_image: copy]
+    reply = reply ++ Map.to_list(Map.take(edit, [:old_image_id, :gallery_object]))
+
+    fn ->
+      Phoenix.LiveView.send_update(view.pid, module, reply)
+      settle(view)
+    end
+  end
+
   ## The block
+
+  defp picture(c) do
+    module =
+      Fixtures.module!(c.current_user, "Picture", "{% ref refs.it %}",
+        refs: [Fixtures.ref("it", %{type: "picture", data: %{}})]
+      )
+
+    data = %{"type" => "picture", "data" => %{}}
+    ref = %{"uid" => uid(), "name" => "it", "data" => data, "image_id" => image(c, "a").id}
+    %{"module_id" => module.id, "refs" => [ref]}
+  end
 
   defp block(album, c) do
     objects = for {letter, n} <- album |> String.graphemes() |> Enum.with_index(), do: {image(c, letter), n}
@@ -201,7 +237,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
   defp open(conn, c) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "#block-#{c.uid} .gallery-upload-wrapper")
+    await_selector(view, "#block-#{c.uid} [data-kind^=block_ref]")
     view
   end
 
@@ -228,7 +264,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
   defp hook(view, c, event, params) do
     [id] =
-      view |> render() |> Floki.parse_document!() |> Floki.attribute("#block-#{c.uid} .gallery-upload-wrapper", "id")
+      view |> render() |> Floki.parse_document!() |> Floki.attribute("#block-#{c.uid} [data-kind^=block_ref]", "id")
 
     view |> with_target(cid_of(view, "##{id}")) |> render_click(event, params)
     settle(view)

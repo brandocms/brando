@@ -846,7 +846,12 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   items have no identity, or two items named alike, is set whole, last arrival wins. A row's
   `id` comes first; an item without one is named by what it holds: a select var's option by
   its `value`, a new gallery object by its `image_id`/`video_id` (`identity/2`). Nothing
-  extra is stored. A selection's metas (`identifier_metas`, one JSON map
+  extra is stored. In a gallery, an image used twice and not saved goes by the number of the use
+  while lists are merged, an editor who put in or took out pictures and moved none takes the
+  order others gave them, and the first picture goes into the gallery there is by then
+  (`key_changes/6` for `"gallery"`). Its texts (`gallery_object_overrides`) are merged field by
+  field. What waits for an answer about an unsaved picture (a copy in the image editor, an open
+  popover) goes by its override's `uid` (`GalleryBlock`'s `named`), never by its placement. A selection's metas (`identifier_metas`, one JSON map
   saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
   changed value under its entry, and an entry or field that left the
   selection as `Brando.Content.IdentifierMetas.removed/0` (never nil: the
