@@ -32,13 +32,13 @@ defmodule Brando.EditSession.Rows do
   Removed rows stay in the order, which is the place an undo returns them to.
   """
 
+  import Brando.EditSession.RowKey
+
   alias Brando.EditSession.Rows.Read
   alias Brando.Type.I18nString
 
   @type list_address :: [atom() | String.t(), ...]
   @type key :: {:member | :order | :leaf, list_address(), String.t() | nil, term()}
-
-  defguard is_row_key(key) when is_tuple(key) and tuple_size(key) == 4 and elem(key, 0) in [:member, :order, :leaf]
 
   defmodule Read do
     @moduledoc "An entry as it was read, with its rows by name."

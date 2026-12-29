@@ -6,7 +6,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   """
 
   use Gettext, backend: Brando.Gettext
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3]
 

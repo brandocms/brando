@@ -68,7 +68,7 @@ defmodule Brando.EditSession do
   use GenServer, restart: :temporary
   use Brando.Tracing.Decorator
 
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
 
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Sensitive

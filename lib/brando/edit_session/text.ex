@@ -13,7 +13,7 @@ defmodule Brando.EditSession.Text do
   the merged value. No browser-supplied path or HTML goes into the store.
   """
 
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
 
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.RichText

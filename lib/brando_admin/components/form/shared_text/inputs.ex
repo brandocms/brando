@@ -5,7 +5,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   everything in a changeset is a list of inputs the editor can write.
   """
 
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
 
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive

@@ -17,7 +17,7 @@ defmodule Brando.EditSession.Entry do
   gives the same result, even if an editor with no edits joined first.
   """
 
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
 
   alias Brando.EditSession.Rows
   alias Brando.EditSession.Text

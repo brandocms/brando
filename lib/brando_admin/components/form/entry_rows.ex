@@ -10,7 +10,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   reducer.
   """
 
-  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Brando.EditSession.RowKey
   import Phoenix.Component, only: [assign: 3]
 
   alias Brando.EditSession
