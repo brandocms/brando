@@ -51,36 +51,41 @@ defmodule Brando.Content.Transfer.EntryCodec do
   def preload(_, depth) when depth > 20,
     do: Error.fail!(dgettext("content_transfer", "Owned entry content exceeds 20 nested levels."))
 
+  # A stored version can lack a relation its schema has got since
+  # (`Brando.EntryDocument`): that has nothing to load
   def preload(entry, depth) do
     schema = entry.__struct__
 
-    entry =
+    blocks =
       if function_exported?(schema, :__blocks_fields__, 0),
-        do: Repo.preload(entry, Brando.Content.BlockPreloads.for_schema(schema)),
-        else: entry
+        do: Enum.filter(Brando.Content.BlockPreloads.for_schema(schema), fn {name, _} -> is_map_key(entry, name) end),
+        else: []
+
+    entry = Repo.preload(entry, blocks)
 
     galleries =
       for name <- schema.__schema__(:associations),
+          is_map_key(entry, name),
           Map.get(schema.__schema__(:association, name), :related) == Brando.Galleries.Gallery,
           do: {name, :gallery_objects}
 
     entry = Repo.preload(entry, galleries)
-    collections = for {name, _, _, :many} <- references(schema), do: name
+    collections = for {name, _, _, :many} <- references(schema), is_map_key(entry, name), do: name
     entry = Repo.preload(entry, collections)
 
-    Enum.reduce(owned(schema), entry, fn {name, related, _owner_key}, acc ->
-      acc = if name in schema.__schema__(:associations), do: Repo.preload(acc, name), else: acc
+    for {name, _related, _owner_key} <- owned(schema), is_map_key(entry, name), reduce: entry do
+      acc ->
+        acc = if name in schema.__schema__(:associations), do: Repo.preload(acc, name), else: acc
 
-      value =
-        case Map.get(acc, name) do
-          nil -> nil
-          values when is_list(values) -> Enum.map(values, &preload(&1, depth + 1))
-          value -> preload(value, depth + 1)
-        end
+        value =
+          case Map.get(acc, name) do
+            nil -> nil
+            values when is_list(values) -> Enum.map(values, &preload(&1, depth + 1))
+            value -> preload(value, depth + 1)
+          end
 
-      _ = related
-      Map.put(acc, name, value)
-    end)
+        Map.put(acc, name, value)
+    end
   end
 
   def blank(schema) do

@@ -90,6 +90,9 @@ defmodule Brando.Content.Proposals.TranslationWork do
     end
   end
 
+  defp translation(_schema, _entry, %{pending: {:error, _}}, _language, _after_key, _actor),
+    do: Error.fail!(Translations.unreadable_message())
+
   defp translation(schema, entry, state, language, after_key, actor) do
     source = readable_source!(schema, state.source.id, actor)
     own = to_string(entry.language)

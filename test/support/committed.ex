@@ -7,7 +7,7 @@ defmodule Brando.Test.Committed do
 
   Dropping a database waits for a PostgreSQL checkpoint, seconds each on a
   busy server, so the template is migrated once per run and every database
-  is dropped when the run ends, all at once: concurrent drops share their
+  is dropped when the run ends, several at once: concurrent drops share their
   checkpoints. A run killed before then leaves them, named and marked as an
   upgrade test's are, and the next run in this checkout drops them
   (`Brando.Test.Database.start_repo!/0`).
@@ -88,13 +88,14 @@ defmodule Brando.Test.Committed do
 
   # Also after each run of `--repeat-until-failure`, which then migrates a
   # new template. A drop that fails is reported and left to the next run: the
-  # run's result is the tests'.
+  # run's result is the tests'. Each takes a connection, and PostgreSQL has 100
+  # for all the partitions, of which the others are still testing.
   defp drop_all do
     :persistent_term.erase({__MODULE__, :template})
 
     __MODULE__.Dropped
     |> Agent.get_and_update(&{&1, []})
-    |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 100)
+    |> Task.async_stream(&drop/1, timeout: :infinity, max_concurrency: 16)
     |> Stream.run()
   end
 

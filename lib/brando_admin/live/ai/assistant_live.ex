@@ -910,7 +910,11 @@ defmodule BrandoAdmin.AI.AssistantLive do
 
       <.stale_notice :if={@stale} stale={@stale} />
 
-      <div :if={@problems? and !@receipt} class="assistant-feedback is-warning" role="status">
+      <div
+        :if={@problems? and !@receipt and @proposal.status != "undone"}
+        class="assistant-feedback is-warning"
+        role="status"
+      >
         <p>{gettext("This proposal cannot be applied yet. Ask the assistant to adjust it.")}</p>
         <ul class="assistant-feedback-problems">
           <li :for={{entry, problem} <- @entry_problems}>
