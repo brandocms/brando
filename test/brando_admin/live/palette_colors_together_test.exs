@@ -114,6 +114,33 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     assert stored(c.palette) == ["Sand", "Clay"]
   end
 
+  # The version before this one drew the page, which says nothing of its colors
+  for {names, shown} <- [
+        {["Paper", "Sea"], ["Paper", "Sea", "New"]},
+        {["Ink", "Clay", "Sea"], ["Ink", "Paper by A", "Sea", "New"]}
+      ] do
+    @tag names: names, shown: shown
+    test "a page from before the upgrade puts what it has in the stored colors, #{length(names)} by now", c do
+      c.a |> element("#palette_colors-table .add-entry-button") |> render_click()
+      rename(c.a, 1, "Paper by A")
+      rename(c.a, 3, "New")
+      page = c.a |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
+      # A stored color had no key in it
+      nameless = fn {index, color} ->
+        {index, if(color["_key"] =~ "new-at-", do: Map.delete(color, "_key"), else: color)}
+      end
+
+      page = update_in(page["palette"]["colors"], &Map.new(&1, nameless))
+      for view <- [c.a, c.b], do: kill_live(view)
+      if pid = EditSession.whereis(EditSession.ref_for(c.palette)), do: Process.exit(pid, :kill)
+      write_outside(c.palette, c.names)
+
+      {a, _} = live_form(c.conn, c.path, "palette_form")
+      a |> target() |> render_hook("recover_form", page)
+      assert names(a) == c.shown
+    end
+  end
+
   test "a save of something else leaves the colors as they are stored", c do
     rename(c.a, 1, "Paper by A")
     save(c.a)

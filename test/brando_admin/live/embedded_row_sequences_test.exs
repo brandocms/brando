@@ -961,8 +961,16 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
   end
 
-  # A page the version before this one drew says nothing of its rows
-  test "a page from before the upgrade gives back the rows it had", c do
+  # The page of a form the version before this one drew, which says nothing of
+  # its rows, once its editor's connection and the session are gone
+  defp page_from_before(view, entry) do
+    page = view |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
+    kill_live(view)
+    if pid = session(entry), do: Process.exit(pid, :kill)
+    page
+  end
+
+  test "a page from before the upgrade gives back its new rows and what was typed in the stored ones", c do
     c.entry |> Ecto.Changeset.change(feature: %RowsTest.Feature{title: "Feature"}) |> Repo.update!()
     a = open(c.conns.a, c.entry)
     change(a, heading(0), "One by A")
@@ -971,16 +979,56 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     move(a, [3, 0, 1, 2])
     remove(a, 3)
     change(a, ["feature", "title"], "Feature by A")
-    page = a |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
-    kill_live(a)
-    if pid = session(c.entry), do: Process.exit(pid, :kill)
+    page = page_from_before(a, c.entry)
 
     a = open(c.conns.a, c.entry)
     a |> target() |> render_hook("recover_form", page)
-    assert headings(a) == ["Four by A", "One by A", "Two"]
+    # The page can't say whether its editor removed Three or never had it
+    assert headings(a) == ["Four by A", "One by A", "Two", "Three"]
     save(a)
     assert %{sections: sections, feature: %{title: "Feature by A"}} = Repo.reload!(c.entry)
-    assert Enum.map(sections, & &1.heading) == ["Four by A", "One by A", "Two"]
+    assert Enum.map(sections, & &1.heading) == ["Four by A", "One by A", "Two", "Three"]
+  end
+
+  # Another editor has saved since
+  test "a page from before the upgrade takes back nothing of a colleague's rows", c do
+    a = open(c.conns.a, c.entry)
+    change(a, heading(0), "One by A")
+    change(a, heading(1), "Two by A")
+    add(a)
+    change(a, heading(3), "Four by A")
+    page = page_from_before(a, c.entry)
+    [one, _, three] = c.entry.sections
+    five = %RowsTest.Section{id: Ecto.UUID.generate(), heading: "Five by B"}
+    write_outside(c.entry, sections: [five, three, one])
+
+    a = open(c.conns.a, c.entry)
+    a |> target() |> render_hook("recover_form", page)
+    assert headings(a) == ["Five by B", "Three", "Four by A", "One by A"]
+    refute has_element?(a, "[data-testid=loose-rows]")
+    save(a)
+    assert stored_headings(c.entry) == ["Five by B", "Three", "Four by A", "One by A"]
+  end
+
+  test "a page from before the upgrade shows its editor what they typed offline in a row that is gone", c do
+    a = open(c.conns.a, c.entry)
+    change(a, heading(0), "One by A")
+    page = page_from_before(a, c.entry)
+    [_, _, three] = c.entry.sections
+    write_outside(c.entry, sections: [three])
+
+    page =
+      page
+      |> put_in(["brochure" | heading(1)], "Two by A, offline")
+      |> put_in(["brochure" | heading(2)], "Three by A, offline")
+      |> Map.put("__offline_edits", "brochure[sections][1][heading] brochure[sections][2][heading]")
+
+    a = open(c.conns.a, c.entry)
+    a |> target() |> render_hook("recover_form", page)
+    assert headings(a) == ["Three by A, offline"]
+    notice = a |> element("[data-testid=loose-rows]") |> render()
+    assert notice =~ "Two by A, offline"
+    refute notice =~ "One by A"
   end
 
   test "a new entry's page from before the upgrade gives back its rows once", c do
@@ -1442,6 +1490,24 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       save(a)
       assert stored_headings(c.entry) == ["One", "Between", "Two"]
       assert stored_labels(c.entry) == [["1a", "1ab", "1b"], [], ["2a", "2b"]]
+    end
+
+    test "is given back by a page from before the upgrade as its own list is", c do
+      a = open(c.conns.a, c.entry, "custom")
+      change(a, ["sections", "0", "links", "0", "label"], "1a by A")
+      change(a, ["sections", "1", "links", "0", "label"], "2a by A")
+      add_in_page(a, ["sections", "0", "links"], 2, %{"label" => "1c by A"})
+      await(fn -> hd(labels(a)) == ["1a by A", "1b", "1c by A"] end)
+      page = page_from_before(a, c.entry)
+      # A colleague has taken out the second link and the second section
+      [%{links: [link, _]} = one, _] = c.entry.sections
+      by_b = %RowsTest.Link{id: Ecto.UUID.generate(), label: "By B"}
+      write_outside(c.entry, sections: [%{one | links: [by_b, link]}])
+
+      a = open(c.conns.a, c.entry, "custom")
+      a |> target() |> render_hook("recover_form", page)
+      assert labels(a) == [["By B", "1a by A", "1c by A"]]
+      refute has_element?(a, "[data-testid=loose-rows]")
     end
 
     # Inputs a component writes by hand can name no row at all

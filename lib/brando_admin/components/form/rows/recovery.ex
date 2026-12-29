@@ -298,12 +298,25 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   inputs changed while it was away. What the session holds is newer than the
   page, unless it was changed offline.
   """
-  # A page the version before 0.55 drew has no marker at all, and says nothing
-  # of its rows. Where they differ from the stored ones they are taken for this
-  # editor's own. TODO: remove in 0.56
-  def page_edits(ctx, params, nil, _, opts) do
-    edits = Changes.event(page(ctx, nil), params, nil, Keyword.put(opts, :shown, opened(ctx)))
-    Enum.reject(edits, &is_map_key(ctx.registers, &1.key))
+  # A page the version before 0.55 drew has no marker at all, and can't say
+  # what it knew. A stored row it lacks can be one a colleague has saved since,
+  # a saved one that is gone theirs to delete, and another order theirs too.
+  # So it gives back the rows that are new, the values in the rows both have,
+  # and what was typed offline. TODO: remove in 0.56
+  def page_edits(ctx, params, nil, offline, opts) do
+    known = page(ctx, nil)
+    params = part_nameless(ctx, params)
+    typed = for path <- offline, %{key: {:leaf, _, _, _}} = edit <- Changes.event(known, params, path, opts), do: edit
+    compared = Changes.event(known, params, nil, Keyword.put(opts, :shown, opened(ctx)))
+
+    added =
+      for %{key: {:member, list, "new-" <> _ = row, _} = key, value: :present} <- compared,
+          not is_map_key(ctx.registers, key),
+          into: MapSet.new(),
+          do: {list, row}
+
+    typed_keys = Enum.map(typed, & &1.key)
+    Enum.filter(compared, &(&1.key not in typed_keys and told?(ctx, &1, added))) ++ typed
   end
 
   def page_edits(ctx, params, marker, offline, opts) do
@@ -314,6 +327,40 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     changed = for path <- offline, edit <- Changes.event(known, params, path, opts), do: edit
 
     edits(ctx, %{work | "own" => own}, Keyword.delete(opts, :identity)) ++ changed
+  end
+
+  # A stored row without an id is told by its place in such a page. When there
+  # is another number of them by now they are other rows, and storage lacks
+  # these, as it does one with an id that is gone.
+  defp part_nameless(ctx, params) do
+    for {field, %{cardinality: :many, schema: schema}} <- ctx.grants.lists,
+        schema.__schema__(:primary_key) == [],
+        name = Atom.to_string(field),
+        %{} = rows <- [params[name]],
+        nameless = for({index, %{} = row} <- rows, not is_map_key(row, "_key"), do: {index, row}),
+        length(nameless) != length(Rows.stored_keys(ctx, [field])),
+        {index, row} <- nameless,
+        reduce: params do
+      params -> put_in(params[name][index], Map.put(row, "id", "gone-#{index}"))
+    end
+  end
+
+  defp told?(ctx, %{key: {:member, list, row, _}} = edit, added),
+    do: edit.value == :present and {list, row} in added and in_list?(ctx, list, row, added)
+
+  defp told?(ctx, %{key: {:order, list, _, _}, place: {row, _}} = edit, added),
+    do: edit[:move?] != true and {list, row} in added and in_list?(ctx, list, row, added)
+
+  defp told?(ctx, %{key: {:leaf, list, row, _} = key}, added),
+    do: not is_map_key(ctx.registers, key) and in_list?(ctx, list, row, added)
+
+  # The row, and every row around it, is there or among those added
+  defp in_list?(ctx, list, row, added) do
+    ({list, row} in added or there?(ctx, list, row)) and
+      case Enum.split(list, -2) do
+        {[], _} -> true
+        {outer, [owner, _]} -> in_list?(ctx, outer, owner, added)
+      end
   end
 
   # What a form shows before anyone has changed it. An unstarted one-to-one
