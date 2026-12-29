@@ -30,6 +30,10 @@ defmodule Brando.Content.Proposals.Baseline do
   fingerprint speaks for what the snapshot leaves out, so an undo that needs
   it is refused, and so is one that would delete a created entry with rows in it
   (`unrecorded_rows?/3`).
+
+  The release before `brando_260` undoes from the revision a receipt names,
+  whatever it holds. A receipt names one only if it is the entry as it was
+  (`revision_of?/2`).
   """
   import Ecto.Query, only: [from: 2]
 
@@ -240,6 +244,13 @@ defmodule Brando.Content.Proposals.Baseline do
   # Changed fields are named by strings, and may name no field
   defp sensitive?(schema, name),
     do: Enum.any?(schema.__schema__(:fields), &(to_string(&1) == name and Sensitive.field?(schema, &1)))
+
+  @doc """
+  Whether `revision` is `entry` as it is, with everything the entry owns: the
+  active revision can be older, or hold less.
+  """
+  @spec revision_of?(struct(), struct()) :: boolean()
+  def revision_of?(revision, entry), do: differing(complete(entry), in_order(revision)) == []
 
   @doc """
   The fields and associations of `expected` that `entry` (`complete/1`) holds

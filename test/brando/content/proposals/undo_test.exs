@@ -737,6 +737,27 @@ defmodule Brando.Content.Proposals.UndoTest do
     end
   end
 
+  # The release before undoes from the revision the receipt names, so it names
+  # one only if that is how the entry was
+  test "the receipt names the active revision only when it holds the entry, lists included", c do
+    revision = &Repo.get!(Receipt, &1.id).before[&2]["revision"]
+    set_title = &apply!([%SetFields{target: &1, fields: %{title: &2}}], c.user)
+
+    {:ok, page} = Brando.Pages.update_page(c.page.id, %{title: "Saved"}, c.user)
+    {:ok, {_, {number, _}}} = Revisions.get_active_revision(Page, page.id)
+    assert revision.(set_title.(c.target, "Coast in May"), key(c)) == number
+
+    stale_revision!(c)
+    assert revision.(set_title.(c.target, "Coast in June"), key(c)) == nil
+
+    {:ok, article} = SyncTest.create_article(article_params("Listed"), c.user)
+    {:ok, _} = Brando.Content.create_identifier(Page, c.identity)
+    key = Proposal.key({Article, article.id})
+    assert is_integer(revision.(set_title.({Article, article.id}, "Renamed"), key))
+    insert_related!(article, c.identity)
+    assert revision.(set_title.({Article, article.id}, "Renamed again"), key) == nil
+  end
+
   test "what the receipt keeps is used only as it was stored", c do
     stale_revision!(c)
     proposal = apply!(operations(c), c.user)

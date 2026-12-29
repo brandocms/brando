@@ -2,6 +2,7 @@
   Run `mix brando.gen.migrations` for `brando_260`, then `mix brando.migrate` before the new release starts.
   In a release, run `bin/my_app eval "MyApp.ReleaseTasks.migrate()"` from the new release.
   A proposal applied before the upgrade can still be undone when what its receipt holds is certain to be how the entry was. Otherwise undo is refused and names the entry: set it back by hand, or restore one of its revisions.
+  After rolling back, the earlier release refuses to undo a proposal applied since when the entry's active revision was not how the entry was.
 
 - Undoing a proposal is refused, and nothing changed, when an entry cannot come back as it was: another entry has taken its address, or an image or page it referred to is deleted. The message names the fields.
 

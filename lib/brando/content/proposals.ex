@@ -4984,8 +4984,6 @@ defmodule Brando.Content.Proposals do
     entries = current!(proposal, actor)
     check_translated_sources!(proposal, locked: order)
     check_follows_source!(proposal)
-    # The revision each entry is at now, for its history. It can be older than
-    # the entry: undo goes by the documents below.
     revisions = Map.new(entries, fn {target, entry} -> {target, revision_before(target, entry, user)} end)
 
     # Before the entries are saved, so what they render shows the new file.
@@ -5406,28 +5404,25 @@ defmodule Brando.Content.Proposals do
   defp proposal_schema(proposal, target), do: Map.get(proposal.targets, target)
 
   # An entry never saved with a revision gets one of its state now, so its
-  # history shows what the proposal changed.
-  defp revision_before(target, entry, user) do
-    case active_revision(target) do
-      nil ->
-        with true <- elem(target, 0).has_trait(Brando.Trait.Revisioned),
-             {:ok, revision} <- Brando.Revisions.create_revision(entry, user) do
-          revision.revision
-        else
-          _ -> nil
-        end
+  # history shows what the proposal changed. The number of the active one is
+  # kept only when that revision holds the entry as it is: a release from before
+  # `brando_260` undoes from it unseen, and refuses without one.
+  defp revision_before({schema, _id} = target, entry, user) do
+    if schema.has_trait(Brando.Trait.Revisioned) do
+      if is_nil(active_revision(target, entry)), do: Brando.Revisions.create_revision(entry, user)
 
-      number ->
-        number
+      case active_revision(target, entry) do
+        {number, true} -> number
+        _ -> nil
+      end
     end
   end
 
-  defp active_revision({schema, id}) do
-    if schema.has_trait(Brando.Trait.Revisioned) do
-      case Brando.Revisions.get_active_revision(schema, id) do
-        {:ok, {_revision, {number, _entry}}} -> number
-        _ -> nil
-      end
+  # Its number, and whether it holds the entry as it is
+  defp active_revision({schema, id}, entry) do
+    case Brando.Revisions.get_active_revision(schema, id) do
+      {:ok, {_revision, {number, revision}}} -> {number, Baseline.revision_of?(revision, entry)}
+      _ -> nil
     end
   rescue
     _ -> nil

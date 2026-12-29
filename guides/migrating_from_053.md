@@ -579,7 +579,11 @@ sender first, before the first compile.
   before starting the new release, which keeps there what
   [undoing a proposal](content_assistant.md#undoing-a-proposal) puts back.
   A proposal applied before it can be undone when its revision or receipt is
-  certain to be how the entry was, and is refused otherwise.
+  certain to be how the entry was, and is refused otherwise. After rolling
+  back, the earlier release undoes from the revision a proposal names. The new
+  release names one only when that revision is how the entry was, lists
+  included. Undo of the other proposals it applied is refused there, with "An
+  entry has no earlier revision to go back to."
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
