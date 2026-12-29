@@ -227,15 +227,22 @@ defmodule Brando.Content.Proposals.Baseline do
 
   @doc """
   `entry` with everything it owns loaded, in a stable order: rows without an
-  order of their own come back from the database in any.
+  order of their own come back from the database in any. The records of a
+  many-to-many are named by their ids: they are no content of the entry.
   """
   @spec complete(struct()) :: struct()
   def complete(entry), do: entry |> EntryCodec.preload() |> in_order()
 
   defp in_order(%schema{} = record) do
-    Enum.reduce(content(schema), record, fn name, record ->
+    collections =
+      for {name, _related, _key, :many} <- EntryCodec.references(schema),
+          records when is_list(records) <- [Map.get(record, name)],
+          into: %{},
+          do: {name, records |> Enum.map(&%{id: &1.id}) |> Enum.sort()}
+
+    Enum.reduce(content(schema), Map.merge(record, collections), fn name, record ->
       case Map.get(record, name) do
-        [_ | _] = rows -> Map.put(record, name, rows |> Enum.map(&in_order/1) |> sorted(schema, name))
+        [%_{} | _] = rows -> Map.put(record, name, rows |> Enum.map(&in_order/1) |> sorted(schema, name))
         %{__struct__: related} = row when related != Ecto.Association.NotLoaded -> Map.put(record, name, in_order(row))
         _ -> record
       end

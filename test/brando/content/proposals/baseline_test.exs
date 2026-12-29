@@ -83,6 +83,62 @@ defmodule Brando.Content.Proposals.BaselineTest do
     assert Baseline.source(undo, receipt, "category", saved, [title, note]) == :error
   end
 
+  defmodule Tag do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "tags" do
+      field :name, :string
+    end
+  end
+
+  defmodule Photo do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "BaselineTest",
+      schema: "Photo",
+      singular: "photo",
+      plural: "photos",
+      gettext_module: Brando.Gettext
+
+    table "photos"
+    identifier false
+    persist_identifier false
+
+    relations do
+      relation :tags, :many_to_many, module: Tag, join_through: "photos_to_tags", on_replace: :delete, cast: true
+    end
+  end
+
+  test "a record of a many-to-many renamed since is no change of the entry", c do
+    alias Brando.Content.Proposals.Receipt
+
+    Repo.query!("ALTER TABLE tags ADD COLUMN name text")
+    [first, second] = for name <- ["Coast", "Harbour"], do: Repo.insert!(%Tag{name: name})
+    photo = Repo.insert!(%Photo{tags: [second, first]})
+    load = fn -> Repo.get!(Photo, photo.id) end
+    documents = %{"photo" => Baseline.document(load.())}
+
+    photo |> Ecto.Changeset.change() |> Ecto.Changeset.put_assoc(:tags, [second]) |> Repo.update!()
+    undo = documents |> Baseline.encode(%{"photo" => load.()}) |> :erlang.binary_to_term()
+    receipt = %Receipt{before: %{}, after: %{"photo" => %{"fingerprint" => Transfer.entry_fingerprint(load.())}}}
+
+    Repo.update!(Ecto.Changeset.change(first, name: "Kysten"))
+    Repo.update!(Ecto.Changeset.change(second, name: "Havna"))
+    assert Baseline.unchanged?(undo, receipt, "photo", load.())
+    assert {:ok, source} = Baseline.source(undo, receipt, "photo", load.(), [])
+
+    # The photos have no context to render them
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Photo, photo.id, source, c.user)
+    end)
+
+    assert MapSet.new(Repo.preload(load.(), :tags).tags, & &1.name) == MapSet.new(["Kysten", "Havna"])
+    # As the proposal left it, it had one of them
+    refute Baseline.unchanged?(undo, receipt, "photo", load.())
+  end
+
   test "a snapshot gives back only what differs from the entry", c do
     alias Brando.Content.Proposals.{Receipt, SetFields}
 
