@@ -139,10 +139,7 @@ defmodule Brando.Galleries do
   @spec duplicate_gallery(id | Gallery.t(), user | integer) ::
           {:ok, Gallery.t()} | {:error, changeset} | {:error, {:gallery, :not_found}}
   def duplicate_gallery(gallery_id, user) when is_integer(gallery_id) or is_binary(gallery_id) do
-    case get_gallery(%{matches: %{id: gallery_id}, preload: @gallery_preloads}) do
-      {:ok, gallery} -> duplicate_gallery(gallery, user)
-      {:error, _} -> {:error, {:gallery, :not_found}}
-    end
+    with {:ok, gallery} <- held_gallery(gallery_id), do: duplicate_gallery(gallery, user)
   end
 
   def duplicate_gallery(%Gallery{} = gallery, user) do
@@ -160,10 +157,8 @@ defmodule Brando.Galleries do
 
     # Part of copying the content that holds the gallery, which is authorized
     # as a whole: no gallery grant of its own.
-    case insert_gallery(%{config_target: gallery.config_target, gallery_objects: objects}, user) do
-      {:ok, new_gallery} -> get_gallery(%{matches: %{id: new_gallery.id}, preload: @gallery_preloads})
-      {:error, _} = error -> error
-    end
+    with {:ok, %{id: id}} <- insert_gallery(%{config_target: gallery.config_target, gallery_objects: objects}, user),
+         do: held_gallery(id)
   end
 
   @doc """
@@ -187,7 +182,17 @@ defmodule Brando.Galleries do
   end
 
   def unsaved_copy(_gallery, id) do
-    with {:ok, gallery} <- get_gallery(%{matches: %{id: id}, preload: @gallery_preloads}), do: unsaved_copy(gallery, id)
+    with {:ok, gallery} <- held_gallery(id), do: unsaved_copy(gallery, id)
+  end
+
+  # As part of the content that holds it, which whoever copies or edits it has
+  # been allowed to: to one whose groups may not read galleries, `get_gallery/1`
+  # says there is none, and the copy would share the original's.
+  defp held_gallery(id) do
+    case Brando.Repo.one(from(g in Gallery, where: g.id == ^id and is_nil(g.deleted_at), preload: ^@gallery_preloads)) do
+      nil -> {:error, {:gallery, :not_found}}
+      gallery -> {:ok, gallery}
+    end
   end
 
   defp normalize_gallery_objects(%Ecto.Association.NotLoaded{}), do: []
