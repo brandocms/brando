@@ -351,19 +351,15 @@ defmodule BrandoAdmin.Components.Form.Rows do
     Enum.reduce(replaced, entry, &clear(&2, [], &1, ctx.names))
   end
 
+  # `owner`, the entry or a row at the address `parent`, without the row in
+  # the one-to-one field `path` leads to
   defp clear(owner, _, [field], _), do: Map.put(owner, field, nil)
 
-  defp clear(owner, parent, [field, row | nested], names) do
+  defp clear(owner, parent, [field, row | path], names) do
     list = parent ++ [field]
-
-    case Rows.named_rows(owner, field, list, names) do
-      rows when is_list(rows) ->
-        rows = for {key, held} <- rows, do: if(key == row, do: clear(held, list ++ [row], nested, names), else: held)
-        Map.update!(owner, field, &if(is_list(&1), do: rows, else: List.first(rows)))
-
-      _ ->
-        owner
-    end
+    clear_in = fn {key, held} -> if key == row, do: clear(held, list ++ [row], path, names), else: held end
+    rows = owner |> Rows.named_rows(field, list, names) |> Enum.map(clear_in)
+    Map.update!(owner, field, &if(is_list(&1), do: rows, else: List.first(rows)))
   end
 
   @doc """

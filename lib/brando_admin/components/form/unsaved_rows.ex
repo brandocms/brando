@@ -166,7 +166,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
       socket
     else
       ctx = EntryRows.context(socket)
-      used = MapSet.union(ctx.state.used, Changes.used(ctx, params))
+      used = MapSet.union(ctx.state.used, ctx |> Recovery.page(marker) |> Changes.used(params))
       edits = Recovery.page_edits(ctx, params, marker, offline, source: :input, identity: identity)
       edits = Enum.map(EntryRows.allowed(socket, ctx, edits), &let_go(&1, EntryRows.try_edits(socket, ctx, edits)))
       socket |> EntryRows.put_state(%{ctx.state | used: used}) |> EntryRows.submit(edits)

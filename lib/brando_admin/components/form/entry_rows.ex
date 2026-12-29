@@ -88,7 +88,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       edits =
         if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
 
-      used = MapSet.union(state.used, Changes.used(ctx, params))
+      used = MapSet.union(state.used, Changes.used(ctx, params, opts))
 
       socket
       |> put_state(%{Rows.acknowledged(state, rev) | used: used})
@@ -384,7 +384,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     else
       ctx = context(socket)
       state = ctx |> Rows.number_rows() |> Rows.keep_records(changeset, lists) |> Rows.drawn(changeset, ctx)
-      {put_state(socket, state), Rows.stamp(changeset, state, Recovery.marker(ctx, user_id(socket)))}
+      {put_state(socket, state), Rows.stamp(changeset, state, Recovery.marker(%{ctx | state: state}, user_id(socket)))}
     end
   end
 
@@ -700,9 +700,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   defp resolve_row(ctx, list, index, _) do
-    with {index, ""} <- Integer.parse(to_string(index)),
-         do: Enum.at(Rows.rows(ctx, list), index),
-         else: (_ -> nil)
+    case Integer.parse(to_string(index)) do
+      {index, ""} -> Enum.at(Rows.rows(ctx, list), index)
+      _ -> nil
+    end
   end
 
   @doc "Whether `changeset`, a save's, writes any list, so that it needs the entry's turn (`EditSession.take_turn/2`)."

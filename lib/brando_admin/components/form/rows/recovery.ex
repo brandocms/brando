@@ -17,7 +17,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   Work is JSON: `"own"`, the operations in the order they apply, and
   `"names"`, the other names its rows can have by then
-  (`Brando.EditSession.Rows`).
+  (`Brando.EditSession.Rows`). The page also has `"numbers"`, LiveView's for
+  the rows without an id.
   """
 
   alias Brando.EditSession.Entry
@@ -250,7 +251,37 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   def marker(ctx, user_id) do
     work = own(ctx, user_id)
     own = Enum.map(work["own"], &Map.take(&1, ["op", "list", "row", "name", "after"]))
-    if own != [] or work["names"] != [], do: Jason.encode!(%{work | "own" => own})
+    numbers = numbers(ctx)
+
+    if own != [] or work["names"] != [] or numbers != [],
+      do: Jason.encode!(%{work | "own" => own} |> Map.put("numbers", numbers))
+  end
+
+  # A row without an id can be on the page by its number alone. The next form
+  # numbers its rows anew.
+  defp numbers(ctx) do
+    for {list, numbers} <- ctx.state.numbers,
+        {row, stored} <- Rows.rows(ctx, list),
+        is_nil(stored) or is_nil(Map.get(stored, :id)),
+        number = numbers[row],
+        do: [plain(list), row, number]
+  end
+
+  @doc "`ctx` as the page with `marker` had its rows: by its names and numbers for them."
+  def page(ctx, marker) do
+    work = decode(marker)
+    ctx = naming(ctx, work)
+
+    numbers =
+      for [list, row, number] when is_binary(row) and is_integer(number) <- List.wrap(work["numbers"]),
+          {:ok, list} <- [address(ctx, list)],
+          reduce: %{} do
+        numbers ->
+          row = Registers.canonical_row(list, row, ctx.names)
+          Map.update(numbers, list, %{row => number}, &Map.put(&1, row, number))
+      end
+
+    %{ctx | state: %{ctx.state | numbers: numbers}}
   end
 
   @doc """
@@ -261,7 +292,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   """
   def page_edits(ctx, params, marker, offline, opts) do
     work = decode(marker)
-    known = naming(ctx, work)
+    known = page(ctx, marker)
     posted = known |> Changes.posted(params) |> Map.new()
     own = work["own"] |> List.wrap() |> Enum.flat_map(&from_page(known, &1, posted))
     changed = for path <- offline, edit <- Changes.event(known, params, path, opts), do: edit

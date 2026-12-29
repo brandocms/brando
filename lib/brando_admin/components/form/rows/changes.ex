@@ -33,7 +33,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   def event(ctx, params, target, opts) when is_map(params) do
     posted = for {field, spec} <- ctx.grants.lists, do: {[field], spec, params}
 
-    dropped = Enum.flat_map(posted, fn {list, spec, params} -> dropped(ctx, list, spec, params) end)
+    dropped = Enum.flat_map(posted, fn {list, spec, params} -> dropped(ctx, list, spec, params, opts) end)
     dropped ++ targeted(ctx, posted, target, opts)
   end
 
@@ -45,7 +45,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp targeted(ctx, posted, [name | path], opts) do
     Enum.flat_map(posted, fn {list, spec, params} ->
       cond do
-        name == Atom.to_string(spec.field) -> input(ctx, list, spec, params[name], path, opts)
+        name == Atom.to_string(spec.field) -> input(ctx, list, spec, params, path, opts)
         name == spec.sort -> sorted(ctx, list, spec, params, opts)
         true -> []
       end
@@ -55,47 +55,57 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp targeted(_, _, _, _), do: []
 
   # One input, in the row its position names in this very event
-  defp input(ctx, list, spec, rows, path, opts) do
-    with {row, params, [name | rest]} when is_map(params) <- posted_row(ctx, list, spec, rows, path),
-         {row, added} <- named_row(ctx, list, row, params, opts) do
-      case column(spec, name) do
-        nil when name == @deleted -> if deleted?(params), do: [remove(ctx, list, row, [])], else: []
-        nil -> added ++ inside(ctx, list ++ [row], spec, params, [name | rest], opts)
-        column -> added ++ leaf(ctx, list, row, language(spec, column, rest), params[name], opts)
-      end
+  defp input(ctx, list, spec, params, path, opts) do
+    with {{above, row, params}, path} <- posted_row(ctx, list, spec, params, path, opts),
+         {row, added} <- named_row(ctx, list, row, above, opts) do
+      added ++ row_input(ctx, list, spec, {row, params}, path, opts)
     else
       _ -> []
     end
   end
 
+  defp row_input(ctx, list, _, {row, params}, [@deleted | _], _),
+    do: if(deleted?(params), do: [remove(ctx, list, row, [])], else: [])
+
+  defp row_input(ctx, list, spec, {row, params}, [name | rest] = path, opts) do
+    if column = column(spec, name),
+      do: leaf(ctx, list, row, language(spec, column, rest), params[name], opts),
+      else: inside(ctx, list ++ [row], spec, params, path, opts)
+  end
+
+  defp row_input(_, _, _, _, _, _), do: []
+
   defp inside(ctx, row, spec, params, path, opts) do
     nested = for field <- spec.schema.__schema__(:embeds), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}
-    dropped = for {list, spec, params} <- nested, edit <- dropped(ctx, list, spec, params), do: edit
+    dropped = for {list, spec, params} <- nested, edit <- dropped(ctx, list, spec, params, opts), do: edit
     targeted(ctx, nested, path, opts) ++ dropped
   end
 
   # A row with no name of any kind is one a component of the site's own made
-  # up in the browser. One with a number was drawn from here, and is gone.
-  defp named_row(_, _, nil, %{"_persistent_id" => _}, _), do: nil
+  # up in the browser. It goes where the browser has it.
+  defp named_row(_, _, :gone, _, _), do: nil
 
-  defp named_row(ctx, list, nil, _, opts) do
+  defp named_row(ctx, list, nil, above, opts) do
     row = SubformHelpers.generate_row_key()
-    last = with {row, _} <- ctx |> Rows.rows(list) |> List.last(), do: row
-    {row, insert(ctx, list, row, last, opts)}
+    {row, insert(ctx, list, row, above, opts)}
   end
 
   defp named_row(_, _, row, _, _), do: {row, []}
 
-  defp posted_row(ctx, list, %{cardinality: :one}, params, path), do: {row_key(ctx, list, params, 0), params, path}
+  # `{{key of the row above, key, params}, path in the row}`
+  defp posted_row(ctx, list, %{cardinality: :one} = spec, params, path, opts) do
+    with [{_, row, params}] <- keyed(ctx, list, spec, params, opts), do: {{nil, row, params}, path}
+  end
 
-  defp posted_row(ctx, list, _, rows, [index | path]) do
-    case Enum.find(indexed(rows), &(elem(&1, 0) == index)) do
-      {index, params} -> {row_key(ctx, list, params, index), params, path}
-      nil -> nil
+  defp posted_row(ctx, list, spec, params, [index | path], opts) do
+    {above, rows} = ctx |> keyed(list, spec, params, opts) |> Enum.split_while(&(elem(&1, 0) != index))
+
+    with [{_, row, params} | _] <- rows do
+      {{above |> Enum.reverse() |> Enum.find_value(&(is_binary(elem(&1, 1)) && elem(&1, 1))), row, params}, path}
     end
   end
 
-  defp posted_row(_, _, _, _, _), do: nil
+  defp posted_row(_, _, _, _, _, _), do: nil
 
   defp column(spec, name), do: Enum.find(spec.columns, &(Atom.to_string(&1) == name))
 
@@ -142,24 +152,19 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp known?(ctx, list, row),
     do: is_map_key(ctx.registers, Registers.member(list, row)) or List.keymember?(Rows.rows(ctx, list), row, 0)
 
-  defp dropped(ctx, list, spec, params) do
-    rows = indexed(params[Atom.to_string(spec.field)])
-
+  defp dropped(ctx, list, spec, params, opts) do
     for index <- List.wrap(params[spec.drop]),
         index not in [nil, ""],
-        {^index, row} <- rows,
-        key = row_key(ctx, list, row, index),
-        key != nil,
-        do: remove(ctx, list, key, [])
+        {^index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts),
+        do: remove(ctx, list, row, [])
   end
 
   # The positions are those the browser drew, and the sort param the order
   # it has now.
   defp sorted(ctx, list, spec, params, opts) do
-    rows = indexed(params[Atom.to_string(spec.field)])
-    keys = Map.new(rows, fn {index, row} -> {index, row_key(ctx, list, row, index)} end)
-    from = rows |> Enum.map(&keys[elem(&1, 0)]) |> Enum.reject(&is_nil/1)
-    to = params[spec.sort] |> List.wrap() |> Enum.map(&keys[&1]) |> Enum.reject(&is_nil/1)
+    keys = for {index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts), do: {index, row}
+    from = Enum.map(keys, &elem(&1, 1))
+    to = for index <- List.wrap(params[spec.sort]), {^index, row} <- keys, do: row
     for {row, anchor} <- Registers.moves(from, to), do: move(ctx, list, row, anchor, opts)
   end
 
@@ -178,8 +183,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     drawn = shown[Registers.order(list)] || []
 
     rows =
-      for {index, row} <- listed(spec, params),
-          key = row_key(ctx, list, row, index) || made_up(row),
+      for {_, key, row} when key != :gone <- keyed(ctx, list, spec, params, opts),
+          key = key || SubformHelpers.generate_row_key(),
           # A one-to-one field with no row yet shows whatever its inputs start
           # with. That is nobody's edit: the row starts with an event that
           # names an input.
@@ -202,9 +207,6 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp resorted(ctx, list, spec, params, opts),
     do: if(is_list(params[spec.sort]), do: sorted(ctx, list, spec, params, opts), else: [])
-
-  defp made_up(%{"_persistent_id" => _}), do: nil
-  defp made_up(_), do: SubformHelpers.generate_row_key()
 
   # A row the browser hadn't drawn from here can only be one a component of
   # the site's own made up. It is a new row, where the browser has it.
@@ -262,8 +264,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   def posted(_, _), do: []
 
   defp posted(ctx, list, spec, params) do
-    for {index, row} <- listed(spec, params),
-        key = row_key(ctx, list, row, index),
+    for {_, key, row} when is_binary(key) <- keyed(ctx, list, spec, params, []),
         leaf <- posted_values(ctx, list, spec, key, row),
         do: leaf
   end
@@ -461,17 +462,17 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   ## Posted rows
 
-  @doc "The rows of a posted list, `{index, params}`, in the order their positions were drawn."
-  def indexed(rows) when is_map(rows) and not is_struct(rows) do
+  # The rows of a posted list, `{index, params}`, in the order their positions were drawn
+  defp indexed(rows) when is_map(rows) and not is_struct(rows) do
     rows
     |> Enum.filter(fn {index, _} -> match?({_, ""}, Integer.parse(to_string(index))) end)
     |> Enum.sort_by(&String.to_integer(elem(&1, 0)))
   end
 
-  def indexed(rows) when is_list(rows),
+  defp indexed(rows) when is_list(rows),
     do: rows |> Enum.with_index() |> Enum.map(fn {row, index} -> {to_string(index), row} end)
 
-  def indexed(_), do: []
+  defp indexed(_), do: []
 
   # The rows a list, one-to-one or not, was posted with
   defp listed(spec, params) do
@@ -480,47 +481,68 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     Enum.filter(rows, fn {_, row} -> is_map(row) end)
   end
 
-  @doc """
-  The key of a posted row: its id, or the key it was drawn with. The inputs a
-  site draws itself carry LiveView's number for the row (`inputs_for`).
-  """
-  def row_key(ctx, list, params, index) when is_map(params) do
-    key = PendingRows.param_key(params) || numbered(ctx, list, params, index)
-    Registers.canonical_row(list, key, ctx.names)
+  # The rows of a posted list as `{index, key, params}`. A row is named by its
+  # id, by the key it was drawn with, or by LiveView's number for it, which is
+  # all that `inputs_for` in a component of the site's own gives an unsaved
+  # one: `:gone` when no row has that number any more. A list the form has yet
+  # to number has them by the places its browser drew. A row with none of
+  # these among others that have is one the browser has made up, and its key
+  # is nil. Where no row has any, each is the one drawn in its place.
+  defp keyed(ctx, list, spec, params, opts) do
+    rows =
+      for {index, row} <- listed(spec, params),
+          do: {index, Registers.canonical_row(list, PendingRows.param_key(row), ctx.names), row}
+
+    if Enum.all?(rows, &elem(&1, 1)), do: rows, else: number_keys(ctx, list, spec, rows, opts[:shown])
   end
 
-  def row_key(_, _, _, _), do: nil
+  defp number_keys(ctx, list, spec, rows, shown) do
+    places = ctx |> drawn_rows(list, spec, shown) |> Enum.with_index() |> Map.new()
+    places = Map.drop(places, Enum.map(rows, &elem(&1, 1)))
+    named? = spec.cardinality == :many and Enum.any?(rows, fn {_, key, row} -> key || row["_persistent_id"] end)
 
-  defp numbered(ctx, list, params, index) do
-    rows = ctx |> Rows.rows(list) |> Enum.map(&elem(&1, 0))
-    number = params["_persistent_id"]
+    key =
+      case ctx.state.numbers[list] do
+        _ when not named? -> fn index, _ -> numbered(places, index) end
+        nil -> fn _, number -> numbered(places, number) end
+        held -> fn _, number -> number && (numbered(held, number) || :gone) end
+      end
+
+    for {index, named, row} <- rows, do: {index, named || key.(index, row["_persistent_id"]), row}
+  end
+
+  defp numbered(numbers, number),
+    do: Enum.find_value(numbers, fn {row, held} -> if to_string(held) == number, do: row end)
+
+  defp drawn_rows(ctx, list, spec, shown) do
+    drawn = if is_map(shown), do: shown[Registers.order(list)] || [], else: Enum.map(Rows.rows(ctx, list), &elem(&1, 0))
 
     cond do
-      Rows.spec(ctx, list).cardinality == :one -> List.first(rows) || Rows.implicit_key(ctx, list)
-      numbers = number && ctx.state.numbers[list] -> row_numbered(numbers, number)
-      true -> Enum.at(rows, index |> to_string() |> String.to_integer())
+      drawn != [] or spec.cardinality == :many -> drawn
+      is_map(shown) and is_map_key(shown, Registers.implicit(list)) -> [shown[Registers.implicit(list)]]
+      true -> [Rows.implicit_key(ctx, list)]
     end
   end
 
-  defp row_numbered(numbers, number) do
-    with {row, _} <- Enum.find(numbers, fn {_, held} -> to_string(held) == number end), do: row
-  end
+  @doc "The inputs an event says someone has been in, `{list, row, column}`. `opts` as for `event/4`."
+  def used(ctx, params, opts \\ [])
 
-  @doc "The inputs an event says someone has been in, `{list, row, column}`."
-  def used(ctx, params) when is_map(params) do
-    for {field, spec} <- ctx.grants.lists, used <- used_rows(ctx, [field], spec, params), into: MapSet.new(), do: used
-  end
-
-  def used(_, _), do: MapSet.new()
-
-  defp used_rows(ctx, list, spec, params) do
-    for {index, params} <- listed(spec, params),
-        row = row_key(ctx, list, params, index),
-        used <- used_row(ctx, list, spec, row, params),
+  def used(ctx, params, opts) when is_map(params) do
+    for {field, spec} <- ctx.grants.lists,
+        used <- used_rows(ctx, [field], spec, params, opts),
+        into: MapSet.new(),
         do: used
   end
 
-  defp used_row(ctx, list, spec, row, params) do
+  def used(_, _, _), do: MapSet.new()
+
+  defp used_rows(ctx, list, spec, params, opts) do
+    for {_, row, params} when is_binary(row) <- keyed(ctx, list, spec, params, opts),
+        used <- used_row(ctx, list, spec, {row, params}, opts),
+        do: used
+  end
+
+  defp used_row(ctx, list, spec, {row, params}, opts) do
     own =
       for {name, _} <- params,
           column = column(spec, name),
@@ -530,7 +552,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     nested =
       for field <- spec.schema.__schema__(:embeds),
           address = list ++ [row, field],
-          used <- used_rows(ctx, address, Rows.spec(ctx, address), params),
+          used <- used_rows(ctx, address, Rows.spec(ctx, address), params, opts),
           do: used
 
     own ++ nested

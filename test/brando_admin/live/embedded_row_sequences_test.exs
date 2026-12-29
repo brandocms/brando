@@ -847,6 +847,32 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # A component of the site's own names an unsaved row with LiveView's number alone
+  test "a page of the site's own rows gives back an unsaved one among the stored", c do
+    b = open(c.conns.b, c.entry, "custom")
+    row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%RowsTest.Section{heading: "New"})
+    [one | rest] = Ecto.Changeset.get_embed(form_source(b), :sections)
+    hand_back(b, Ecto.Changeset.put_embed(form_source(b), :sections, [one, row | rest]))
+    await(fn -> headings(b) == ["One", "New", "Two", "Three"] end)
+    change(b, heading(1), "New by B")
+    page = b |> params() |> Map.put("_target", ["image_editor_upload"])
+    refute Map.has_key?(Enum.at(posted(b), 1), "_key")
+    kill_live(b)
+    if pid = session(c.entry), do: Process.exit(pid, :kill)
+
+    b = open(c.conns.b, c.entry, "custom")
+
+    page =
+      page
+      |> put_in(["brochure" | heading(1)], "New by B, offline")
+      |> Map.put("__offline_edits", "brochure[sections][1][heading]")
+
+    b |> target() |> render_hook("recover_form", page)
+    assert headings(b) == ["One", "New by B, offline", "Two", "Three"]
+    save(b)
+    assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
+  end
+
   describe "typing offline" do
     test "in a row that has moved since goes into that row", c do
       {a, b} = editors(c)
@@ -1278,6 +1304,33 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       save(b)
       assert stored_labels(c.entry) == [["1a", "1b", "1c"], ["2a", "2b"]]
       assert hd(stored(c.entry)).links |> Enum.map(& &1.id) == ids
+    end
+
+    test "gets a row its component adds between two others, which stay as they were", c do
+      {a, b} = editors(c, "custom")
+      add_in_page(a, ["sections"], 1, %{"heading" => "Between"})
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Between", "Two"] end)
+      add_in_page(b, ["sections", "0", "links"], 1, %{"label" => "1ab"})
+      for view <- [a, b], do: await(fn -> hd(labels(view)) == ["1a", "1ab", "1b"] end)
+      save(a)
+      assert stored_headings(c.entry) == ["One", "Between", "Two"]
+      assert stored_labels(c.entry) == [["1a", "1ab", "1b"], [], ["2a", "2b"]]
+    end
+
+    # Inputs a component writes by hand can name no row at all
+    test "takes a change from inputs that say no more of a row than its place", c do
+      {a, b} = editors(c, "custom")
+      drawn = params(b)
+      change(a, ["drop_sections_ids"], ["0"])
+      for view <- [a, b], do: await(fn -> headings(view) == ["Two"] end)
+      rows = drawn["brochure"]["sections"]
+
+      rows =
+        Map.new(rows, fn {index, row} -> {index, Map.take(row, ["heading"])} end) |> put_in(["1", "heading"], "Two by B")
+
+      event = drawn |> put_in(["brochure", "sections"], rows) |> Map.put("_target", ["brochure" | heading(1)])
+      b |> target() |> render_hook("validate", with_operation(event, b))
+      for view <- [a, b], do: await(fn -> headings(view) == ["Two by B"] end)
     end
 
     test "goes with its row, and the text typed in it is shown to its author", c do
