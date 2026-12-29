@@ -7,6 +7,7 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
   alias Brando.Pages.Page
@@ -102,6 +103,8 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
       blocks(c.view, event: "delete_block", uid: hd(c.uids))
       assert_told()
       await(fn -> shown(c.view) == c.uids end)
+      # there is nothing to undo
+      refute has_element?(c.view, "[data-testid=block-bin]")
 
       target = with_target(c.view, cid_of(c.view, "##{@blocks}-wrapper"))
       render_hook(target, "reposition", %{"uid" => hd(c.uids), "old" => 0, "new" => 2})
@@ -121,5 +124,21 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
       refute_receive %Phoenix.Socket.Broadcast{event: "toast"}, 200
       assert collapsed.(view) == "true"
     end
+  end
+
+  # The role is read again with each change
+  test "someone whose account may only read by now sees that a deletion is not undone", %{uids: [first | rest]} = c do
+    view = open(log_in(role: :editor), "/admin/pages/update/#{c.identity.id}")
+    await_selector(view, "[data-block-uid]")
+    blocks(view, event: "delete_block", uid: first)
+    await(fn -> session_order(c.identity) == rest and has_element?(view, ".block-bin-undo") end)
+
+    %{current_user: user} = :sys.get_state(view.pid).socket.assigns
+    Repo.update_all(from(u in Brando.Users.User, where: u.id == ^user.id), set: [role: :user])
+    watch_toasts(view)
+    view |> element(".block-bin-undo") |> render_click()
+    assert_told()
+    await(fn -> shown(view) == rest end)
+    assert session_order(c.identity) == rest
   end
 end

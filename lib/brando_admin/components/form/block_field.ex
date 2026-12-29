@@ -795,7 +795,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       %Replica{session: session} = replica ->
         read_only = read_only?(socket)
         EditSession.set_read_only(session, read_only)
-        # what it only looked at was never sent (`submit_to_session/3`)
+        # what it only looked at was never sent (`submit_to_session/2`)
         pending = if replica.read_only and not read_only, do: [], else: replica.pending
         {:ok, assign(socket, :edit_session, %{replica | read_only: read_only, pending: pending})}
 
@@ -1077,17 +1077,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # same. It refuses it, and the blocks go back to what the others have
   # (`rejected/4`). What is only this editor's view of the entry, a version or a
   # copy they look at and the blocks they collapse, stays with them.
-  defp submit_to_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, op, mode) do
+  defp submit_to_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, op) do
     replica = %{replica | read_only: replica.read_only or demoted?(socket)}
     {replica, seq} = Replica.local(replica, op)
 
-    unless replica.read_only and (mode == :replay or view_only?(op)),
+    unless replica.read_only and view_only?(op),
       do: EditSession.submit(session, socket.assigns.block_field, op, seq)
 
     assign(socket, :edit_session, replica)
   end
 
-  defp submit_to_session(socket, _op, _mode), do: socket
+  defp submit_to_session(socket, _op), do: socket
 
   # Asked per op: an account demoted with the form open would otherwise keep
   # writing through the flag it joined with, into the next editor's save. Only
@@ -1102,6 +1102,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp view_only?({:set_field, _uid, path, _value, _rev}), do: List.last(path) == "collapsed" and length(path) < 3
+  defp view_only?(op) when elem(op, 0) in [:carry, :replace_state], do: true
   defp view_only?(_op), do: false
 
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
@@ -1131,6 +1132,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> assign(edit_session: replica, reverts: reverts)
         |> show_state(displayed, :all)
+        |> out_of_bin(op)
         |> rejected(direction, op, message.reason)
 
       :stale ->
@@ -1559,6 +1561,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp position(_socket, _parent, at), do: at
+
+  # A block whose deletion was refused is there again: there is none to undo
+  defp out_of_bin(socket, {:delete, uid}) do
+    if Ops.known?(socket.assigns.block_ops, uid),
+      do: update(socket, :block_bin, fn bin -> Enum.reject(bin, &(hd(&1.uids) == uid)) end),
+      else: socket
+  end
+
+  defp out_of_bin(socket, _op), do: socket
 
   # An undo or redo (`direction`) another editor's op got to first
   defp rejected(socket, direction, _op, :conflict) when direction != nil, do: refuse_revert(socket, direction)
@@ -2194,7 +2205,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> show_state(restored, :all)
     |> refresh_roots(restored.order -- (restored.order -- socket.assigns.root_order))
-    |> submit_to_session(op, :replay)
+    |> submit_to_session(op)
     |> clear_undo()
     |> blocks_changed(true)
     |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
@@ -2892,7 +2903,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> assign_ops(ops_state)
         |> blocks_changed(true)
         |> forget_undo(op, mode)
-        |> submit_to_session(op, mode)
+        |> submit_to_session(op)
         |> recheck_after_race(op, shown)
 
       {:error, reason} ->
@@ -3419,6 +3430,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp restore_failed({:unknown_parent, _uid}),
     do: gettext("Another editor removed the block it was in, so the deleted block was not put back.")
 
+  defp restore_failed(:read_only), do: gettext("You do not have permission for this action.")
 
   defp restore_failed(_reason), do: gettext("The deleted block could not be put back.")
 
