@@ -73,6 +73,13 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
     Phoenix.LiveView.send_update(pid, Transformer, params)
   end
 
+  # Another video from the picker for a card, or none (nil)
+  defp choose(form, label, video) do
+    card = %{"dom_id" => card(form, label).dom_id, "kind" => "video"}
+    if video, do: hook(form, "pick_asset", card), else: hook(form, "clear_asset", card)
+    if video, do: hook(form, "select_video", %{"id" => video.id})
+  end
+
   # Each card's label and what it shows, and each stored row's
   defp shown(form), do: Enum.map(transformer(form).items, &media(&1.entry))
   defp media(row), do: {row.label, row.cover_id, row.clip_id}
@@ -181,13 +188,23 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
       end
     end
 
-    test "adds no row in a form that has mounted again, when its row is gone", c do
-      video = request_url(c.a, "tf-a", c.key)
-      kill_live(c.a.view)
-      hook(c.b, "remove_entry", %{"dom_id" => card(c.b, "A").dom_id})
-      a = open(c.a_conn, c.article, "a")
-      hook(a, "video_upload_complete", video.done)
-      ends_with(c, [a, c.b], [{"B", nil, nil}])
+    # Removed by a colleague, or saved and the session that knew both its
+    # names gone
+    for {name, gone} <- [{"its row is gone", :removed}, {"nobody knows its row by that name", :renamed}] do
+      @tag gone: gone
+      test "adds no row in a form that has mounted again, when #{name}, and says so", c do
+        video = request_url(c.a, "tf-a", c.key)
+        kill_live(c.a.view)
+        if c.gone == :removed, do: hook(c.b, "remove_entry", %{"dom_id" => card(c.b, "A").dom_id})
+        done = if c.gone == :renamed, do: %{video.done | "row_key" => "new-a"}, else: video.done
+        a = open(c.a_conn, c.article, "a")
+        hook(a, "video_upload_complete", done)
+        gone = "The upload is in the library. Its row was removed while it uploaded, so it was not added to the form."
+        assert_reply(a.view, %{error: ^gone})
+        assert_push_event(a.view, "b:toast", %{message: ^gone})
+        assert Repo.get!(Video, video.id)
+        ends_with(c, [a, c.b], if(c.gone == :removed, do: [{"B", nil, nil}], else: c.before))
+      end
     end
 
     # A page from before this version doesn't say which row, which had the
@@ -199,6 +216,54 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
       a = open(c.a_conn, c.article, "a")
       hook(a, "video_upload_complete", video.done)
       assert shown(a) == [{"A", nil, video.id}, {"B", nil, nil}]
+    end
+  end
+
+  # Large files take minutes, and the card can be given something else by then
+  describe "a file for a card that has been changed" do
+    @changed "The upload is in the library. Its card was changed while it uploaded, so it was not added to the form."
+
+    for kind <- [:image, :video], chosen <- [:another, :nothing] do
+      @tag kind: kind, chosen: chosen
+      test "to #{chosen}, by a colleague, stays in the library as the #{kind} it is, and says so", c do
+        [a, b] = [open(c.a_conn, c.article, "a"), open(c.b_conn, c.article, "b")]
+        key = replace(a, "A", "tf-a", to_string(c.kind))
+        video = if c.kind == :video, do: request_url(a, "tf-a", key)
+        chosen = if c.chosen == :another, do: Factory.insert(:video)
+        choose(b, "A", chosen)
+        rows = [{"A", nil, chosen && chosen.id}, {"B", nil, nil}]
+        await(fn -> shown(a) == rows end)
+        assert %{ref: "tf-a"} = card(a, "A").replacing
+
+        if video,
+          do: hook(a, "video_upload_complete", video.done),
+          else: deliver(a, "tf-a", Factory.insert(:image), key)
+
+        ends_with(c, [a, b], rows)
+        assert card(a, "A").replacing == nil
+        assert_push_event(a.view, "b:toast", %{message: @changed})
+        if video, do: assert_reply(a.view, %{error: @changed})
+        if video, do: assert(Repo.get!(Video, video.id))
+      end
+
+      @tag kind: kind, chosen: chosen
+      test "to #{chosen}, by its own editor, was given up then: the #{kind} changes nothing", c do
+        a = open(c.a_conn, c.article, "a")
+        key = replace(a, "A", "tf-a", to_string(c.kind))
+        video = if c.kind == :video, do: request_url(a, "tf-a", key)
+        chosen = if c.chosen == :another, do: Factory.insert(:video)
+        choose(a, "A", chosen)
+        replacing = card(a, "A").replacing
+
+        # It was on its way already
+        if video,
+          do: hook(a, "video_upload_complete", video.done),
+          else: deliver(a, "tf-a", Factory.insert(:image), key)
+
+        ends_with(c, [a], [{"A", nil, chosen && chosen.id}, {"B", nil, nil}])
+        assert replacing == nil
+        assert_push_event(a.view, "transformer:abort_upload", %{ref: "tf-a"})
+      end
     end
   end
 

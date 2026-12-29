@@ -20,9 +20,11 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   | --- | --- | --- | --- | --- |
   | has a card and no row | `:waiting` | adds the card's row, named by the ref (`EntryRows.upload_key/1`), after the row before it | the card says so | dropped |
   | has arrived, and its row isn't drawn yet | `:waiting`, with the row's `:key` | nothing | nothing | the row goes |
-  | replaces the asset of a card's row | `:replacing`, by the row's name | the row gets it | the row keeps what it has, and an alert says so | dropped |
+  | replaces the asset of a card's row | `:replacing`, by the row's name, with what the card showed then | the row gets it if it still shows that. Otherwise it stays in the library | the row keeps what it has, and an alert says so | dropped |
   | is dropped | the entry's document | nothing | an alert | |
-  | is unknown: the form has mounted again | nowhere | the row that travels with it (`row_key`) gets it, if it is there. Without one it adds a row | an alert | |
+  | is unknown: the form has mounted again | nowhere | the row that travels with it (`row_key`) gets it. If that is gone, it stays in the library. Without one it adds a row | an alert | |
+
+  The editor is told of a file that stays in the library (`left_in_library/2`).
 
   A row's name is the same before and after its first save, its key is not
   (`SubformHelpers.row_name/1`).
@@ -126,10 +128,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # the Form component. A component-local upload preflights correctly and then
   # crashes on the first progress tick with an unknown upload ref.
   def update(%{event: "upload_complete", asset: %Brando.Videos.Video{} = video} = assigns, socket),
-    do: {:ok, deliver(socket, assigns, socket.assigns.video_field, video)}
+    do: {:ok, socket |> deliver(assigns, socket.assigns.video_field, video) |> elem(1)}
 
   def update(%{event: "upload_complete", asset: %Brando.Images.Image{} = image} = assigns, socket),
-    do: {:ok, deliver(socket, assigns, socket.assigns.image_field, image)}
+    do: {:ok, socket |> deliver(assigns, socket.assigns.image_field, image) |> elem(1)}
 
   def update(assigns, socket) do
     read_generation = socket.assigns[:read_generation]
@@ -158,8 +160,9 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # asset of the card it was dropped on. After a remount neither is here any
   # more: the row an upload adds is named by its ref, and the one it replaces
   # an asset in travels with it (`row_key`). Whether the card has been removed
-  # since is in the entry's document, where `drop_uploads/2` put it.
-  defp deliver(socket, _, nil, _), do: socket
+  # since is in the entry's document, where `drop_uploads/2` put it. Returns
+  # why the file is in no row, nil when nothing keeps it out, and the socket.
+  defp deliver(socket, _, nil, _), do: {nil, socket}
 
   defp deliver(socket, delivery, asset_field, asset) do
     socket = keep_media(socket, asset)
@@ -167,25 +170,55 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
     case find_upload(socket, ref) do
       {:pending, upload} ->
-        add_upload_row(socket, upload, asset_field, asset)
+        {nil, add_upload_row(socket, upload, asset_field, asset)}
 
       {:replacing, name} ->
-        socket |> put_replacement(name, ref, asset_field, asset) |> stop_replacing(name) |> redraw()
+        shown? = shown_assets(socket, find_row(socket, name)) == socket.assigns.replacing[name].shown
+        socket = socket |> stop_replacing(name) |> redraw()
+
+        if shown?,
+          do: {nil, put_replacement(socket, name, ref, asset_field, asset)},
+          else: left_in_library(socket, :changed)
 
       nil ->
-        cond do
-          delivery[:row_key] && ref not in socket.assigns.cancelled_refs ->
-            put_replacement(socket, delivery.row_key, ref, asset_field, asset)
-
-          # A page from before an upgrade doesn't say which row its video is
-          # for, and that version put the video in the row at once
-          match?(%Brando.Videos.Video{}, asset) and held?(socket, asset_field, asset) ->
-            socket
-
-          true ->
-            append_asset_row(socket, ref, asset_field, asset)
-        end
+        deliver_unknown(socket, delivery, asset_field, asset)
     end
+  end
+
+  defp deliver_unknown(%{assigns: assigns} = socket, delivery, asset_field, asset) do
+    ref = delivery[:ref]
+    row_key = if ref not in assigns.cancelled_refs, do: delivery[:row_key]
+
+    cond do
+      row_key && find_row(socket, row_key) ->
+        {nil, put_replacement(socket, row_key, ref, asset_field, asset)}
+
+      row_key ->
+        left_in_library(socket, :gone)
+
+      # A page from before an upgrade doesn't say which row its video is
+      # for, and that version put the video in the row at once
+      match?(%Brando.Videos.Video{}, asset) and held?(socket, asset_field, asset) ->
+        {nil, socket}
+
+      true ->
+        {nil, append_asset_row(socket, ref, asset_field, asset)}
+    end
+  end
+
+  defp left_in_library(socket, why) do
+    message =
+      case why do
+        :gone ->
+          gettext("The upload is in the library. Its row was removed while it uploaded, so it was not added to the form.")
+
+        :changed ->
+          gettext(
+            "The upload is in the library. Its card was changed while it uploaded, so it was not added to the form."
+          )
+      end
+
+    {message, push_event(socket, "b:toast", %{level: :error, message: message})}
   end
 
   defp held?(socket, field, %{id: id}), do: Enum.any?(socket.assigns.items, &(Map.get(&1.entry, :"#{field}_id") == id))
@@ -1006,6 +1039,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     with %{} = state <- upload_state(file),
          %{pending: nil} = item <- find_item(socket, dom_id) do
       name = SubformHelpers.row_name(item.row)
+      state = Map.put(state, :shown, shown_assets(socket, item))
       {:noreply, socket |> drop_uploads([item]) |> update(:replacing, &Map.put(&1, name, state)) |> redraw()}
     else
       _ -> {:noreply, socket}
@@ -1206,7 +1240,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
     case ProviderVideoUpload.complete(ProviderVideoUpload.actor(socket), params) do
       {:ok, video} ->
-        {:noreply, deliver(socket, %{ref: ref, row_key: params["row_key"]}, socket.assigns.video_field, video)}
+        case deliver(socket, %{ref: ref, row_key: params["row_key"]}, socket.assigns.video_field, video) do
+          {nil, socket} -> {:noreply, socket}
+          {message, socket} -> {:reply, %{error: message}, socket}
+        end
 
       failed ->
         message = ProviderVideoUpload.complete_error_message(failed)
@@ -1268,6 +1305,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   end
 
   defp find_item(socket, dom_id), do: Enum.find(socket.assigns.items, &(&1.dom_id == dom_id))
+
+  # The card of the row `key`, which can be its name too
+  defp find_row(socket, key),
+    do: Enum.find(socket.assigns.items, &(is_nil(&1.pending) && key in [&1.key, SubformHelpers.row_name(&1.row)]))
 
   # The key of the last row in `items`, nil when there is none. A placeholder
   # whose file has landed has its row, though the form hasn't drawn it yet.
@@ -1347,10 +1388,17 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     end
   end
 
+  # What the editor chooses, or takes away, stands over a file still on its way
+  # to the card.
   defp put_item_asset(socket, item, field, asset) do
     socket = if asset, do: keep_media(socket, asset), else: socket
+    socket = if item.replacing, do: socket |> drop_uploads([item]) |> redraw(), else: socket
     edit_rows(socket, [{:put, item.key, %{"#{field}_id" => asset && asset.id}}])
   end
+
+  # The ids of what a card shows
+  defp shown_assets(_, nil), do: nil
+  defp shown_assets(socket, item), do: for(field <- socket.assigns.asset_fields, do: Map.get(item.entry, :"#{field}_id"))
 
   # An entry holds an image or a video. Dropping one kind on an entry of the
   # other swaps it, rather than leaving both set.

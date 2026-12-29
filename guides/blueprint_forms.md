@@ -1469,7 +1469,9 @@ uploaded asset (`nil` when adding an empty entry). Without it, each entry
 starts as an empty struct of the related schema.
 
 A single file dropped on an entry replaces its image or video. The entry keeps
-the one it has until the file has arrived, and is saved with that.
+the one it has until the file has arrived, and is saved with that. If someone
+picks another one for the entry in the meantime, or removes the one it has,
+that stands and the file stays in the library.
 
 * `listing`: a summary component. It receives `@entry` (the related struct
   with its assets), `@dom_id` and `@target`. A button can change a field in

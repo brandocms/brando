@@ -10,7 +10,11 @@
 
 - Videos waiting to be sent to a provider no longer stop when the one before them is cancelled.
 
-- Picking something in a multi-select or as a related entry just after a colleague picked it no longer takes it out again.
+- A file dropped on a transformer's card no longer replaces an image or video that was picked for the card, or brings one back that was removed, while the file uploaded: it stays in the library, and the editor is told.
+
+- A video that finishes uploading to a provider for a card that has been removed is no longer reported as added: the upload says that it is in the library.
+
+- Picking something in a multi-select, as a related entry, as a link's entry or in a block's entry picker just after a colleague picked it no longer takes it out again.
 
 - A text that a rich text field may not hold, such as one with a script in it, stays in the form it was typed in until its editor corrects it. Typed in a row, it is in no recovery copy, and another tab that takes over editing doesn't get it.
 
