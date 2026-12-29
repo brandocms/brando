@@ -1067,8 +1067,7 @@ defmodule Brando.Environments do
     with true <- Schema.exists?(source_prefix),
          true <- Schema.exists?(target_prefix),
          :ok <- schema_cloner().clone_schema(target_prefix, archive_prefix),
-         :ok <- Schema.drop(target_prefix),
-         :ok <- clone_with_recovery(source_prefix, target_prefix, archive_prefix, opts) do
+         :ok <- replace_content(target, source_prefix, target_prefix, archive_prefix, opts) do
       log =
         log_operation!(site.id, :copy,
           source_environment_id: source.id,
@@ -1090,6 +1089,30 @@ defmodule Brando.Environments do
       false -> {:error, :source_or_target_schema_not_found}
       {:error, _reason} = error -> error
     end
+  end
+
+  # An editor's unsaved work on the old content must not be stored against the
+  # new, whose IDs may be other entries'. The content gets its new name before
+  # the old is dropped, so a write of that work finds one or the other, and
+  # the old name again when it is still, or once more, the old content.
+  defp replace_content(target, source_prefix, target_prefix, archive_prefix, opts) do
+    {:ok, content_id} = Registry.content_id(target_prefix)
+    :ok = Registry.put_content_id(target, Ecto.UUID.generate())
+
+    result =
+      with :ok <- Schema.drop(target_prefix),
+           do: clone_with_recovery(source_prefix, target_prefix, archive_prefix, opts)
+
+    case result do
+      :ok -> :ok
+      {:error, {:copy_failed, _reason, {:error, _not_recovered}}} -> result
+      {:error, _reason} -> put_content_back(target, content_id, result)
+    end
+  end
+
+  defp put_content_back(target, content_id, result) do
+    :ok = Registry.put_content_id(target, content_id)
+    result
   end
 
   # The copy's webhooks and notification routes are the source's: they are

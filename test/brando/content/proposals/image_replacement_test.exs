@@ -19,6 +19,7 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
   alias Brando.{Factory, Images, Repo}
   alias Brando.Images.Image
   alias Brando.Pages.Page
+  alias Brando.Test.RecoveryDrafts
   alias Ecto.Changeset
 
   setup do
@@ -58,9 +59,14 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
     Brando.Images.Source.record(new, "figma", "b", nil, "default")
     Brando.Images.Source.record(new, "figma", "b", "90", "default")
 
+    [kept, gone] = for image <- [old, new], do: RecoveryDrafts.draft(image, c.user)
+    for draft <- [kept, gone], do: {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("title", "A", 1)])
+
     {:ok, proposal} = Proposals.propose([replace(old, new)], c.user)
     assert proposal.problems == []
     assert {:ok, _receipt} = approve_and_apply(proposal, c.user)
+    assert %{status: :open} = RecoveryDrafts.header(kept)
+    assert RecoveryDrafts.header(gone) == nil
 
     assert Brando.Images.Source.images("figma", [{"a", nil}, {"b", nil}, {"b", "90"}], "default", c.user) ==
              %{{"b", nil} => old.id, {"b", "90"} => old.id}

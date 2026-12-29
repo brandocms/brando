@@ -6,18 +6,19 @@ defmodule Brando.Tenant.ScopedRows do
   an environment's schema keeps them, with no foreign key to the environment.
   Nothing removes them with the environment, and a later site with the same keys
   would read them, so deleting a site or an environment deletes them here too. An
-  assistant conversation's messages and runs go with it.
+  assistant conversation's messages and runs go with it, and a recovery draft's
+  edits.
 
-  Form submissions and entry drafts hold the tenant prefix in `scope`. The other
-  tables hold a digest of the
+  Form submissions and unsaved work on entries hold the tenant prefix in `scope`.
+  The other tables hold a digest of the
   database's host, port and name and the tenant prefix. Rows written before the
   database moved hold another digest, and these functions do not reach them.
 
   Rows left by a deletion before this existed are found by `orphaned/0`. A digest
   says nothing by itself, and one matching nothing known may be a moved database's
-  live row, so only a prefix stored in `forms_submissions`, `entry_drafts` or
-  `ai_guidance_versions` makes a scope a candidate. Digest rows of a deleted site
-  with no such trace stay.
+  live row, so only a prefix stored in `forms_submissions`, `entry_drafts`,
+  `entry_recovery_drafts` or `ai_guidance_versions` makes a scope a candidate.
+  Digest rows of a deleted site with no such trace stay.
   """
   import Ecto.Query, only: [from: 2]
 
@@ -30,7 +31,7 @@ defmodule Brando.Tenant.ScopedRows do
   alias Brando.Tenant.Registry
   alias Brando.Tenant.Setup
 
-  @prefix_tables ~w(forms_submissions entry_drafts)
+  @prefix_tables ~w(forms_submissions entry_drafts entry_recovery_drafts)
 
   @digest_tables ~w(
     ai_conversations
@@ -43,10 +44,18 @@ defmodule Brando.Tenant.ScopedRows do
 
   @public_opts [prefix: "public"]
 
-  @doc "Deletes the rows of the environments with these prefixes. `public` is never one."
+  @doc """
+  Deletes the rows of the environments with these prefixes, in the transaction
+  that deletes the environments. `public` is never one.
+  """
   @spec delete([String.t()]) :: :ok
   def delete(prefixes) when is_list(prefixes) do
-    prefixes |> Enum.filter(&Tenant.valid_prefix?/1) |> delete_rows()
+    prefixes = Enum.filter(prefixes, &Tenant.valid_prefix?/1)
+    # A write of unsaved work holds its environment's row before its draft's
+    # (`Brando.Drafts.Store`). Taken in that order here too, it commits before
+    # this deletes, or finds the environment gone.
+    Registry.lock_environments(prefixes)
+    delete_rows(prefixes)
     :ok
   end
 
@@ -55,9 +64,9 @@ defmodule Brando.Tenant.ScopedRows do
   table holds: `%{"tenant_old_production" => %{"forms_submissions" => 12}}`.
 
   A scope counts only when it is stored as a tenant prefix in `forms_submissions`,
-  `entry_drafts` or `ai_guidance_versions`, no registered environment has it and
-  no schema by that name exists. Without tenancy, or with no environment registered
-  at all, there are none.
+  `entry_drafts`, `entry_recovery_drafts` or `ai_guidance_versions`, no registered
+  environment has it and no schema by that name exists. Without tenancy, or with no
+  environment registered at all, there are none.
   """
   @spec orphaned() :: %{String.t() => %{String.t() => pos_integer()}}
   def orphaned do

@@ -18,6 +18,7 @@ defmodule Brando.Users.AccountLifecycleTest do
   alias Brando.MCP
   alias Brando.MCP.AuthorizationCode
   alias Brando.MCP.Grant
+  alias Brando.Test.RecoveryDrafts
   alias Brando.Test.Users, as: TestUsers
   alias Brando.Users
   alias Brando.Users.SecurityEvent
@@ -424,12 +425,16 @@ defmodule Brando.Users.AccountLifecycleTest do
     end
 
     test "recovery drafts stay with the account", %{source: source, recipient: recipient} do
-      identity = Brando.Drafts.identity(Brando.Pages.Page, 1, source.id)
+      page = Brando.Factory.insert(:page)
+      identity = Brando.Drafts.identity(Brando.Pages.Page, page.id, source.id)
       {:ok, _} = Brando.Drafts.write(identity, Ecto.UUID.generate(), 1, %{"title" => "Unsaved"}, "base", 1)
+      draft = RecoveryDrafts.draft(page, source)
+      {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("title", "Unsaved", 1)])
 
       assert_stays(source, recipient, "entry_drafts", "owner_id")
+      assert_stays(source, recipient, "entry_recovery_drafts", "owner_id")
 
-      assert Brando.Drafts.list(%{identity | owner_id: recipient.id}) == []
+      assert Brando.Drafts.offers(%{identity | owner_id: recipient.id}) == %{drafts: [], copies: []}
     end
 
     # A queued build runs on the authority of who requested it (`Brando.Worker.SSGBuild`)

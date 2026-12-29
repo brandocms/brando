@@ -1,0 +1,578 @@
+defmodule Brando.Drafts.Store do
+  @moduledoc """
+  Durable private recovery of the edits an edit session has accepted.
+
+  A draft (`Brando.Drafts.RecoveryDraft`) belongs to one account, one named
+  form of one entry and one session, with a row per address holding its
+  latest value (`Brando.Drafts.RecoveryEdit`). `store/1` writes them, `take/2`
+  hands a draft to the session that restores it, `settle/2` and `discard/1`
+  close it, and `offers/2` lists what an account can come back to. `collect/2`
+  and `first_save/2` are the parts a save does in its own transaction.
+
+  ## Late writes
+
+  A write can commit long after it was sent, and its reply can be lost. So a
+  draft takes writes only from the session whose `writer` token it holds, and
+  only while it is open. A closed draft is never opened again. Within a draft
+  an edit replaces one with a lower `operation`, and a row emptied for an
+  operation refuses that operation and every earlier one.
+
+  ## Lock order
+
+  Every transaction here, a save, a deletion and an environment copy take
+  what they need in one order: the entry's row (a new entry's table), the
+  environment's row, the owner's, the new entry's advisory lock, then drafts
+  by ID. A write therefore commits before what removes or replaces its
+  entry, or finds it gone.
+
+  ## Values
+
+  Nothing here logs or raises a stored value. A database error may quote the
+  values it was given, so it is logged by its code and returned as `:failed`.
+  """
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Drafts.Access
+  alias Brando.Drafts.RecoveryDraft
+  alias Brando.Drafts.RecoveryEdit
+  alias Brando.Repo
+  alias Brando.Tenant.Registry
+  alias Brando.Users.User
+  alias Ecto.Changeset
+
+  require Logger
+
+  @typedoc """
+  What one session has to store for one draft.
+
+    * `draft`: the header, with the writer's token and, to change it, a `payload`;
+    * `edits`: `RecoveryEdit`s. One without a value settles its address: a
+      save was verified to hold that operation;
+    * `moved`: the addresses these edits were restored from, by the ID of the
+      draft they came from, which this session has taken (`take/2`);
+    * `continues`: the settled draft of the same work before this one.
+  """
+  @type flush :: %{
+          required(:draft) => RecoveryDraft.t(),
+          optional(:edits) => [RecoveryEdit.t()],
+          optional(:moved) => %{Ecto.UUID.t() => [[String.t() | integer()]]},
+          optional(:continues) => Ecto.UUID.t() | nil
+        }
+
+  @typedoc """
+  Why nothing was stored: another session has the draft (`:taken`), it is
+  closed, its entry, owner or content is gone, or the database failed.
+  """
+  @type refusal :: :taken | :closed | :entry_deleted | :owner_deleted | :content_replaced | :failed
+
+  @header RecoveryDraft.__schema__(:fields) -- [:payload]
+  @belongs [:owner_id, :scope, :entry_type, :form_name, :content_id]
+  @no_log [log: false]
+
+  @doc """
+  Stores each flush in a transaction of its own, so an account's that fails
+  leaves the others stored. Returns each draft's status, or why nothing of
+  its flush was stored, by draft ID.
+  """
+  @spec store([flush()]) :: %{Ecto.UUID.t() => {:ok, :open | :settled} | {:error, refusal()}}
+  def store(flushes), do: Map.new(flushes, &{&1.draft.id, store_draft(&1)})
+
+  @doc "Settles addresses a save was verified to hold, by the operations in `edits`."
+  @spec settle(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
+  def settle(draft, edits), do: store_draft(%{draft: draft, edits: Enum.map(edits, &%{&1 | value: nil})})
+
+  defp store_draft(%{draft: %RecoveryDraft{} = draft} = flush) do
+    flush = Map.merge(%{edits: [], moved: %{}, continues: nil}, flush)
+
+    transaction("Storing recovery edits", fn ->
+      draft = hold!(draft)
+      headers = lock_headers([draft.id, flush.continues | Map.keys(flush.moved)])
+      write(headers[draft.id], draft, flush, headers)
+    end)
+  end
+
+  defp write(nil, _draft, %{edits: [], moved: moved}, _headers) when moved == %{}, do: :settled
+
+  defp write(nil, draft, flush, headers) do
+    insert!(draft)
+    continue(flush.continues, draft)
+    write_flush(draft, flush, headers)
+  end
+
+  defp write(header, draft, flush, headers) do
+    writable!(header, draft)
+    # Its new entry was saved, and is gone
+    unless header.entry_id in [nil, draft.entry_id], do: Repo.rollback(:entry_deleted)
+    update_header!(header, draft)
+    write_flush(draft, flush, headers)
+  end
+
+  defp write_flush(draft, flush, headers) do
+    for {id, addresses} <- flush.moved, do: move!(headers[id], addresses, draft)
+    write_edits(draft.id, flush.edits)
+    close_if_empty(draft.id, :settled)
+  end
+
+  # What must still be there, and stay until the write has committed
+  defp hold!(%{entry_id: nil} = draft) do
+    schema = schema(draft)
+    # A table that is read cannot be dropped
+    Repo.one(from(e in schema, select: 1, limit: 1), [prefix: draft.scope] ++ @no_log)
+    hold_content!(draft)
+    hold_owner!(draft)
+    hold_creation(draft)
+
+    # Its first save can have committed since the flush was collected
+    case created_entry(schema, draft, draft.content_id) do
+      nil -> draft
+      id -> %{draft | entry_id: id}
+    end
+  end
+
+  defp hold!(draft) do
+    unless hold_entry(schema(draft), draft.entry_id, :share, draft.scope), do: Repo.rollback(:entry_deleted)
+    hold_content!(draft)
+    hold_owner!(draft)
+    draft
+  end
+
+  defp schema(%{entry_type: type}), do: String.to_existing_atom(type)
+
+  @doc """
+  Locks the entry's row until the caller's transaction ends, and says whether
+  it is there. `:share` keeps it from being deleted, `:update` from any other
+  write too.
+  """
+  @spec hold_entry(module(), term(), :share | :update, String.t()) :: boolean()
+  def hold_entry(schema, id, lock, scope) do
+    query = from(e in schema, where: e.id == ^id, select: true)
+
+    query =
+      case lock do
+        :share -> from(e in query, lock: "FOR KEY SHARE")
+        :update -> from(e in query, lock: "FOR UPDATE")
+      end
+
+    Repo.one(query, [prefix: scope] ++ @no_log) == true
+  end
+
+  defp hold_content!(draft) do
+    unless Registry.content_id(draft.scope, lock: true) == {:ok, draft.content_id},
+      do: Repo.rollback(:content_replaced)
+  end
+
+  # Before any draft: purging the account deletes its drafts after its row
+  defp hold_owner!(draft) do
+    unless hold_entry(User, draft.owner_id, :share, "public"), do: Repo.rollback(:owner_deleted)
+  end
+
+  # A new entry has no row to lock
+  defp hold_creation(%{creation_id: id}) do
+    Ecto.Adapters.SQL.query!(
+      Repo.repo(),
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 2694))",
+      ["creation:" <> id],
+      @no_log
+    )
+  end
+
+  # The entry the first save of a creation wrote. A receipt counts only for
+  # the content it was written for, and while the entry is there.
+  defp created_entry(schema, %{creation_id: creation_id, scope: scope}, content_id) do
+    receipt =
+      Repo.one(
+        from(d in RecoveryDraft,
+          where: d.creation_id == ^creation_id and not is_nil(d.entry_id),
+          select: {d.entry_id, d.content_id}
+        ),
+        @no_log
+      )
+
+    with {entry_id, ^content_id} <- receipt,
+         true <- hold_entry(schema, entry_id, :share, scope) do
+      entry_id
+    else
+      _ -> nil
+    end
+  end
+
+  defp lock_headers(ids) do
+    ids = ids |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    from(d in RecoveryDraft, where: d.id in ^ids, order_by: d.id, select: struct(d, ^@header), lock: "FOR UPDATE")
+    |> Repo.all(@no_log)
+    |> Map.new(&{&1.id, &1})
+  end
+
+  defp writable!(nil, _draft), do: Repo.rollback(:closed)
+  defp writable!(%{status: status}, _draft) when status != :open, do: Repo.rollback(:closed)
+
+  defp writable!(header, draft) do
+    unless header.writer == draft.writer and Map.take(header, @belongs) == Map.take(draft, @belongs),
+      do: Repo.rollback(:taken)
+  end
+
+  defp insert!(draft) do
+    # With an entry it would be a second receipt of the first save
+    creation_id = if is_nil(draft.entry_id), do: draft.creation_id
+
+    Repo.insert!(
+      struct!(
+        RecoveryDraft,
+        draft
+        |> Map.take(@belongs ++ [:id, :entry_id, :writer, :payload])
+        |> Map.put(:creation_id, creation_id)
+      ),
+      @no_log
+    )
+  end
+
+  defp update_header!(header, draft) do
+    entry =
+      if is_nil(header.entry_id) and draft.entry_id, do: [entry_id: draft.entry_id, creation_id: nil], else: []
+
+    payload = if draft.payload, do: [payload: draft.payload], else: []
+    update_header(header.id, entry ++ payload)
+  end
+
+  defp update_header(_id, []), do: :ok
+
+  defp update_header(id, attrs) do
+    Repo.update_all(from(d in RecoveryDraft, where: d.id == ^id), [set: attrs], @no_log)
+    :ok
+  end
+
+  # Only a pointer for a page that still names the earlier draft: that one
+  # being purged already changes nothing
+  defp continue(nil, _draft), do: :ok
+
+  defp continue(id, draft) do
+    query = from(d in RecoveryDraft, where: d.id == ^id and d.writer == ^draft.writer and is_nil(d.next_id))
+    Repo.update_all(query, [set: [next_id: draft.id]], @no_log)
+  end
+
+  # Sent again after its reply was lost, the move has been made already
+  defp move!(%{status: :moved, next_id: id}, _addresses, %{id: id}), do: :ok
+
+  defp move!(source, addresses, draft) do
+    writable!(source, draft)
+    empty(from(e in RecoveryEdit, where: e.draft_id == ^source.id and e.address in ^addresses))
+    update_header(source.id, next_id: draft.id)
+    close_if_empty(source.id, :moved)
+  end
+
+  defp write_edits(_draft_id, []), do: :ok
+
+  defp write_edits(draft_id, edits) do
+    stored = stored_edits(draft_id, Enum.map(edits, & &1.address))
+    now = DateTime.utc_now()
+
+    rows =
+      edits
+      |> Enum.reduce(%{}, fn edit, rows ->
+        case replace(edit, rows[edit.address] || stored[edit.address]) do
+          nil -> rows
+          row -> Map.put(rows, edit.address, row)
+        end
+      end)
+      |> Enum.map(fn {address, row} ->
+        row
+        |> Map.take([:value, :base, :label, :operation, :streams, :collected])
+        |> Map.merge(%{draft_id: draft_id, address: address, updated_at: now})
+      end)
+
+    Repo.insert_all(
+      RecoveryEdit,
+      rows,
+      [
+        on_conflict: {:replace, [:value, :base, :label, :operation, :streams, :collected, :updated_at]},
+        conflict_target: [:draft_id, :address]
+      ] ++ @no_log
+    )
+  end
+
+  # Without the values, which are not needed to decide what replaces them
+  defp stored_edits(draft_id, addresses) do
+    from(e in RecoveryEdit,
+      where: e.draft_id == ^draft_id and e.address in ^addresses,
+      select: %{
+        address: e.address,
+        operation: e.operation,
+        streams: e.streams,
+        collected: e.collected,
+        empty?: is_nil(e.value)
+      }
+    )
+    |> Repo.all(@no_log)
+    |> Map.new(&{&1.address, &1})
+  end
+
+  defp replace(edit, nil), do: replacement(edit, %{streams: %{}, collected: nil})
+
+  defp replace(edit, stored) do
+    if edit.operation > stored.operation or (edit.operation == stored.operation and not empty?(stored)),
+      do: replacement(edit, stored)
+  end
+
+  defp empty?(%RecoveryEdit{value: value}), do: is_nil(value)
+  defp empty?(%{empty?: empty?}), do: empty?
+
+  defp replacement(edit, stored) do
+    edit = %{edit | streams: Map.merge(stored.streams, edit.streams, fn _stream, a, b -> max(a, b) end)}
+
+    if empty?(edit),
+      do: %{edit | base: nil, label: nil, collected: nil},
+      else: %{edit | collected: edit.collected || stored.collected}
+  end
+
+  defp close_if_empty(id, status) do
+    held = from(e in RecoveryEdit, where: e.draft_id == ^id and not is_nil(e.value), select: true, limit: 1)
+    if Repo.one(held, @no_log), do: :open, else: close(id, status)
+  end
+
+  # What says who held it, and what of it was taken, stays: a late write
+  # must find it closed
+  defp close(id, status) do
+    empty(from(e in RecoveryEdit, where: e.draft_id == ^id and not is_nil(e.value)))
+    update_header(id, status: status, closed_at: DateTime.utc_now(), payload: %{})
+    status
+  end
+
+  defp empty(query),
+    do: Repo.update_all(query, [set: [value: nil, base: nil, label: nil, collected: nil]], @no_log)
+
+  @doc """
+  The account's open drafts for this form and entry, newest first, with their
+  `edits`. The draft of the session with the token `:held` is left out.
+
+  With `:stored`, a function giving the checksum of an address's stored value
+  (`nil` for one that is not there), an edit made over another value is
+  marked `saved_since`.
+  """
+  @spec offers(map(), keyword()) :: [RecoveryDraft.t()]
+  def offers(identity, opts \\ []) do
+    held = opts[:held]
+    drafts = from(d in Access.owned(RecoveryDraft, identity), where: d.status == :open)
+    drafts = if held, do: from(d in drafts, where: d.writer != ^held), else: drafts
+    content = Registry.content_id(identity.scope)
+
+    drafts
+    |> Repo.all(@no_log)
+    |> with_edits()
+    |> Enum.reject(&(&1.edits == []))
+    |> Enum.map(fn draft ->
+      %{draft | review_only: content != {:ok, draft.content_id}, edits: Enum.map(draft.edits, &mark(&1, opts[:stored]))}
+    end)
+    |> Enum.sort_by(&latest/1, {:desc, DateTime})
+  end
+
+  defp latest(draft), do: draft.edits |> Enum.map(& &1.updated_at) |> Enum.max(DateTime)
+
+  defp mark(edit, nil), do: edit
+  defp mark(edit, stored), do: %{edit | saved_since: stored.(edit.address) != edit.base}
+
+  defp with_edits(drafts) do
+    ids = Enum.map(drafts, & &1.id)
+
+    edits =
+      from(e in RecoveryEdit,
+        where: e.draft_id in ^ids and not is_nil(e.value),
+        order_by: [e.operation, e.address]
+      )
+      |> Repo.all(@no_log)
+      |> Enum.group_by(& &1.draft_id, &%{&1 | possibly_saved: &1.collected == &1.operation})
+
+    Enum.map(drafts, &%{&1 | edits: Map.get(edits, &1.id, [])})
+  end
+
+  @doc """
+  Takes an offered draft for the session with the token `writer`, which then
+  moves its edits as it stores them. Of several that take, restore or discard
+  the same offer, the first wins; the others are `:taken` or `:closed`.
+
+  Returns the draft as it is now.
+  """
+  @spec take(RecoveryDraft.t(), Ecto.UUID.t()) :: {:ok, RecoveryDraft.t()} | {:error, refusal() | :forbidden}
+  def take(%RecoveryDraft{} = offered, writer) do
+    transaction("Taking a recovery draft", fn ->
+      authorized!(offered)
+      # Its edits name rows of content that is gone
+      hold_content!(offered)
+      writable!(lock_headers([offered.id])[offered.id], offered)
+      update_header(offered.id, writer: writer)
+      [draft] = with_edits([Repo.get!(RecoveryDraft, offered.id, @no_log)])
+      draft
+    end)
+  end
+
+  @doc """
+  Discards an offered draft for good. One with edits the offer did not show
+  is kept: `{:error, :changed}`.
+  """
+  @spec discard(RecoveryDraft.t()) :: :ok | {:error, refusal() | :forbidden | :changed}
+  def discard(%RecoveryDraft{} = offered) do
+    change_offer("Discarding a recovery draft", offered, fn ->
+      [now] = with_edits([offered])
+      if operations(now) != operations(offered), do: Repo.rollback(:changed)
+      close(offered.id, :discarded)
+    end)
+  end
+
+  defp operations(draft), do: Map.new(draft.edits, &{&1.address, &1.operation})
+
+  @doc "Keeps an offered draft, without asking about it again."
+  @spec dismiss(RecoveryDraft.t()) :: :ok | {:error, refusal() | :forbidden}
+  def dismiss(%RecoveryDraft{} = offered) do
+    change_offer("Dismissing a recovery draft", offered, fn ->
+      update_header(offered.id, dismissed_at: DateTime.utc_now())
+    end)
+  end
+
+  defp change_offer(what, offered, fun) do
+    result =
+      transaction(what, fn ->
+        authorized!(offered)
+        writable!(lock_headers([offered.id])[offered.id], offered)
+        fun.()
+      end)
+
+    with {:ok, _result} <- result, do: :ok
+  end
+
+  defp authorized!(offered) do
+    unless Access.authorized?(Access.identity(offered)), do: Repo.rollback(:forbidden)
+  end
+
+  @doc """
+  Marks, in the transaction that writes `changeset`, the edits the save
+  collected. If the session is gone before it has verified the save, they
+  are offered as possibly saved. `flushes` name each draft and the
+  operations that were collected; a draft that has changed hands or holds
+  another operation is left as it is. An update without changes writes
+  nothing, and marks nothing.
+  """
+  @spec collect(Changeset.t(), [flush()]) :: Changeset.t()
+  def collect(changeset, []), do: changeset
+
+  def collect(changeset, flushes) do
+    Changeset.prepare_changes(changeset, fn %{data: %schema{id: id}} = changeset ->
+      # Before the drafts, as a flush does. The update that follows can need
+      # this lock (a changed slug), and would wait for a flush waiting for us.
+      hold_entry(schema, id, :update, Brando.Drafts.scope())
+      mark_collected(flushes)
+      changeset
+    end)
+  end
+
+  defp mark_collected(flushes) do
+    headers = flushes |> Enum.map(& &1.draft.id) |> lock_headers()
+
+    for %{draft: %{writer: writer} = draft} = flush <- flushes,
+        match?(%{status: :open, writer: ^writer}, headers[draft.id]) do
+      collected = Map.new(flush[:edits] || [], &{&1.address, &1.operation})
+      stored = stored_edits(draft.id, Map.keys(collected))
+      addresses = for {address, %{operation: op, empty?: false}} <- stored, collected[address] == op, do: address
+
+      from(e in RecoveryEdit,
+        where: e.draft_id == ^draft.id and e.address in ^addresses,
+        update: [set: [collected: e.operation]]
+      )
+      |> Repo.update_all([], @no_log)
+    end
+  end
+
+  @doc """
+  Makes the insert of `changeset` the only first save of the new entry
+  `flush.draft.creation_id` names.
+
+  It takes the entry's ID inside the insert's transaction and leaves it on
+  the creation's draft as a receipt, or on a closed draft of its own when
+  that one is not stored yet. A second first save, at the same time or after
+  a callback failed, finds the receipt and is refused with a changeset whose
+  `saved_entry/1` is the entry. The collected edits are marked, as `collect/2` does.
+
+  A refused insert returns the changeset with the ID it had taken: pass it
+  through `clear_reserved_id/1`. An entry whose ID no sequence gives is
+  inserted without a receipt.
+  """
+  @spec first_save(Changeset.t(), flush()) :: Changeset.t()
+  def first_save(changeset, %{draft: %RecoveryDraft{} = draft} = flush) do
+    Changeset.prepare_changes(changeset, fn %{data: %schema{}} = changeset ->
+      content_id =
+        case Registry.content_id(draft.scope, lock: true) do
+          {:ok, content_id} -> content_id
+          :error -> nil
+        end
+
+      hold_entry(User, draft.owner_id, :share, "public")
+      hold_creation(draft)
+
+      case created_entry(schema, draft, content_id) do
+        nil -> reserve(changeset, schema, flush, content_id)
+        id -> Changeset.add_error(changeset, :id, "has already been saved", validation: :first_save, entry_id: id)
+      end
+    end)
+  end
+
+  defp reserve(changeset, schema, flush, content_id) do
+    case changeset.changes[:id] || Repo.next_id(schema) do
+      nil ->
+        changeset
+
+      id ->
+        write_receipt(%{flush.draft | entry_id: id, content_id: content_id})
+        mark_collected([flush])
+        Changeset.put_change(changeset, :id, id)
+    end
+  end
+
+  defp write_receipt(draft) do
+    %{writer: writer, content_id: content_id} = draft
+
+    own? =
+      match?(%{status: :open, writer: ^writer, content_id: ^content_id}, lock_headers([draft.id])[draft.id])
+
+    # An earlier receipt that did not count makes room for this one
+    earlier = from(d in RecoveryDraft, where: d.creation_id == ^draft.creation_id and not is_nil(d.entry_id))
+    Repo.update_all(earlier, [set: [creation_id: nil]], @no_log)
+
+    if own? do
+      update_header(draft.id, entry_id: draft.entry_id, creation_id: draft.creation_id)
+    else
+      receipt = Map.take(draft, @belongs ++ [:entry_id, :creation_id, :writer])
+      closed = %{id: Ecto.UUID.generate(), status: :settled, closed_at: DateTime.utc_now()}
+      Repo.insert!(struct!(RecoveryDraft, Map.merge(receipt, closed)), @no_log)
+    end
+  end
+
+  @doc "The entry a first save was refused for, since it is saved already (`first_save/2`)."
+  @spec saved_entry(Changeset.t()) :: integer() | nil
+  def saved_entry(%Changeset{errors: errors}) do
+    with {_message, opts} <- errors[:id], :first_save <- opts[:validation], do: opts[:entry_id], else: (_ -> nil)
+  end
+
+  @doc "A refused insert's changeset without the ID `first_save/2` took for it: no entry has it."
+  @spec clear_reserved_id(Changeset.t()) :: Changeset.t()
+  def clear_reserved_id(%Changeset{} = changeset), do: Changeset.delete_change(changeset, :id)
+
+  @doc """
+  Runs `fun` in a transaction. An error is logged as `what` failed, without
+  its message, and returned as `:failed`.
+  """
+  @spec transaction(String.t(), (-> result)) :: {:ok, result} | {:error, term()} when result: var
+  def transaction(what, fun) do
+    Repo.transaction(fun)
+  rescue
+    error -> failed(what, kind(error))
+  catch
+    :exit, _reason -> failed(what, "the database could not be reached")
+  end
+
+  defp kind(%Postgrex.Error{postgres: %{code: code}}), do: to_string(code)
+  defp kind(error), do: inspect(error.__struct__)
+
+  defp failed(what, kind) do
+    Logger.error("[Brando.Drafts] #{what} failed: #{kind}")
+    {:error, :failed}
+  end
+end

@@ -1,5 +1,6 @@
 defmodule Brando.DraftsTest do
   use Brando.ConnCase, async: true
+  import Ecto.Query, only: [from: 2]
   alias Brando.DraftFixtures
   alias Brando.Drafts
   alias Brando.Drafts.Content
@@ -129,6 +130,19 @@ defmodule Brando.DraftsTest do
     assert Drafts.get(ctx.identity, other.id).payload == ctx.payload
   end
 
+  test "a copy that cannot be stored is an error without its content", ctx do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        # jsonb refuses the null character, and quotes what it was given
+        payload = %{"main" => %{"title" => "secret words\0"}}
+        assert {:error, :failed} = Drafts.write(ctx.identity, ctx.id, 1, payload, "base", 0)
+      end)
+
+    assert log =~ "Storing a recovery copy failed: untranslatable_character"
+    refute log =~ "secret"
+    assert {:ok, _} = Drafts.write(ctx.identity, ctx.id, 2, ctx.payload, "base", 0)
+  end
+
   test "independent editing sessions keep their own copies", ctx do
     other_id = Ecto.UUID.generate()
     assert {:ok, _} = Drafts.write(ctx.identity, ctx.id, 1, ctx.payload, "base", 0)
@@ -148,6 +162,37 @@ defmodule Brando.DraftsTest do
     assert {:ok, _} = Drafts.begin_restore(ctx.identity, ctx.id)
     assert {:ok, _} = Drafts.discard(ctx.identity, ctx.id)
     assert Drafts.list(ctx.identity) == []
+  end
+
+  test "an unsaved copy never expires, also where a site set a lifetime", ctx do
+    put_test_env(:draft_retention_days, 0)
+    put_test_env(:resolved_draft_retention_days, 0)
+    dismissed = Ecto.UUID.generate()
+
+    for id <- [ctx.id, dismissed] do
+      assert {:ok, _} = Drafts.write(ctx.identity, id, 1, %{"main" => %{"title" => id}}, "base", 0)
+    end
+
+    assert {:ok, _} = Drafts.dismiss(ctx.identity, dismissed)
+
+    # As the previous release writes them while both run: with a lifetime
+    [past, soon] = for hours <- [-1, 24], do: DateTime.add(DateTime.utc_now(), hours, :hour)
+    Brando.Repo.update_all(from(d in EntryDraft, where: d.id == ^ctx.id), set: [expires_at: past])
+    Brando.Repo.update_all(from(d in EntryDraft, where: d.id == ^dismissed), set: [expires_at: soon])
+    assert length(Drafts.list(ctx.identity)) == 2
+    assert Drafts.get(ctx.identity, ctx.id)
+
+    assert :ok = Brando.Worker.DraftPurger.perform(%Oban.Job{})
+
+    # What that release's purge deletes, a week after
+    later = DateTime.add(DateTime.utc_now(), 7, :day)
+    assert {0, _} = Brando.Repo.delete_all(from(d in EntryDraft, where: d.expires_at < ^later))
+    assert length(Drafts.list(ctx.identity)) == 2
+
+    # A closed one still goes, and not at once: it refuses late writes
+    assert {:ok, _} = Drafts.discard(ctx.identity, ctx.id)
+    assert {0, _} = Drafts.purge()
+    assert {1, _} = Brando.Repo.delete_all(from(d in EntryDraft, where: d.expires_at < ^DateTime.add(later, 1)))
   end
 
   test "purges expired copies while retaining recent resolved copies", ctx do

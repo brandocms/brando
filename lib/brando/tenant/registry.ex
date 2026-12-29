@@ -355,6 +355,75 @@ defmodule Brando.Tenant.Registry do
     |> Repo.one(@public_opts)
   end
 
+  @doc """
+  Names the content in the schema `prefix`: `{:ok, content_id}`, or `:error`
+  when no environment has the prefix. `public` is no environment's, and its
+  content is never replaced: `{:ok, nil}`.
+
+  An environment copy replaces the content under the same schema name, so the
+  prefix and an entry's ID do not say which content they were read from.
+  With `lock: true` the content stays until the caller's transaction ends.
+  """
+  @spec content_id(String.t(), keyword()) :: {:ok, Ecto.UUID.t() | nil} | :error
+  def content_id(prefix, opts \\ [])
+  def content_id("public", _opts), do: {:ok, nil}
+
+  # The column is not in `Environment`: the sites are read at boot, before a
+  # release may have migrated
+  def content_id(prefix, opts) do
+    query = from([environment, _site] in by_prefix([prefix]), select: type(environment.content_id, Ecto.UUID))
+
+    query =
+      if opts[:lock],
+        do: from([environment, _site] in query, lock: fragment("FOR SHARE OF ?", environment)),
+        else: query
+
+    case Repo.one(query, @public_opts) do
+      nil -> :error
+      content_id -> {:ok, content_id}
+    end
+  end
+
+  @doc """
+  Names the environment's content anew, before it is replaced, or as it was
+  when the content came back (`content_id/2`).
+  """
+  @spec put_content_id(Environment.t(), Ecto.UUID.t()) :: :ok
+  def put_content_id(%Environment{id: id}, content_id) do
+    query =
+      from(environment in "environments",
+        where: environment.id == ^id,
+        update: [set: [content_id: type(^content_id, Ecto.UUID)]]
+      )
+
+    {1, _} = Repo.update_all(query, [], @public_opts)
+    :ok
+  end
+
+  @doc """
+  Locks the rows of the environments with these prefixes until the caller's
+  transaction ends, before it deletes what names them.
+  """
+  @spec lock_environments([String.t()]) :: :ok
+  def lock_environments(prefixes) do
+    from([environment, _site] in by_prefix(prefixes),
+      order_by: environment.id,
+      select: environment.id,
+      lock: fragment("FOR UPDATE OF ?", environment)
+    )
+    |> Repo.all(@public_opts)
+
+    :ok
+  end
+
+  defp by_prefix(prefixes) do
+    from(environment in "environments",
+      join: site in "sites",
+      on: site.id == environment.site_id,
+      where: fragment("'tenant_' || ? || '_' || ?", site.key, environment.key) in ^prefixes
+    )
+  end
+
   @spec create_environment(Site.t() | pos_integer(), map(), keyword()) ::
           {:ok, Environment.t()} | {:error, Ecto.Changeset.t()}
   def create_environment(site, attrs, opts \\ [])
