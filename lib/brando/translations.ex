@@ -2501,10 +2501,29 @@ defmodule Brando.Translations do
   end
 
   defp readable?(version, schema) do
-    match?(%{__struct__: ^schema}, decode_payload(version))
+    payload = decode_payload(version)
+    is_struct(payload, schema) and complete?(payload)
   rescue
     ArgumentError -> false
   end
+
+  # Whether every record in a payload has every relation its schema has. One
+  # that lacks a relation (stored before the schema got it, or damaged) is
+  # not one whose relation is empty: read so, its save would delete the
+  # translation's rows. A field it lacks is no reason to compute it again:
+  # the save leaves that as the translation has it.
+  defp complete?(records) when is_list(records), do: Enum.all?(records, &complete?/1)
+
+  defp complete?(%schema{} = record) do
+    relations =
+      if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1),
+        do: schema.__schema__(:associations) ++ schema.__schema__(:embeds),
+        else: []
+
+    Enum.all?(relations, &is_map_key(record, &1)) and record |> Map.from_struct() |> Map.values() |> complete?()
+  end
+
+  defp complete?(_value), do: true
 
   @doc """
   Whether pending version `version_id` of the translation `entry_id` was

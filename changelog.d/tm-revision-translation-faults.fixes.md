@@ -2,7 +2,7 @@
 
 - Saving a form writes what was saved elsewhere since it was opened, such as a new title or a publish in the listing, to the entry's identifier and new revision as well.
 
-- A translation whose pending version cannot be read opens, with the version computed again from its source, instead of crashing the form.
+- A translation whose pending version cannot be read, or lacks a relation its content type has, opens with the version computed again from its source, instead of crashing the form or losing its blocks.
 
 - Restoring a revision while the purge runs no longer leaves the entry without an active revision.
 

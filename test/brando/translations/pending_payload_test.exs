@@ -254,6 +254,88 @@ defmodule Brando.Translations.PendingPayloadTest do
     end
   end
 
+  # A version stored before its schema, or a damaged one that still decodes
+  describe "a pending version whose payload lacks" do
+    setup c do
+      {source, target} = articles(c, ["<p>Første</p>", "<p>Andre</p>"])
+      {:ok, _} = SyncTest.update_article(source.id, %{year: 2026}, c.user)
+      %{article: target, version: Translations.get_pending_version(Article, target.id)}
+    end
+
+    defp store(version, fun) do
+      payload = version |> Translations.decode_payload() |> fun.() |> :erlang.term_to_binary()
+      {1, _} = Repo.update_all(from(v in PendingVersion, where: v.id == ^version.id), set: [payload: payload])
+    end
+
+    defp save_article(c) do
+      answer = %{texts: %{"title" => "Title"}}
+      assert {:ok, _} = manual(fn -> Translations.save_work(Article, c.article.id, answer, c.user) end)
+      {:ok, article} = Translations.load_entry(Article, c.article.id)
+      article
+    end
+
+    defp in_blocks(payload, fun),
+      do: Map.update!(payload, :entry_blocks, fn joins -> Enum.map(joins, &%{&1 | block: fun.(&1.block)}) end)
+
+    for {name, relation} <- [{"its blocks", :entry_blocks}, {"its subform rows", :items}, {"embedded rows", :quotes}] do
+      test "#{name} is computed again, and keeps them", c do
+        store(c.version, &Map.delete(&1, unquote(relation)))
+        assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+        assert id != c.version.id
+
+        assert %{title: "Title", year: 2026, entry_blocks: [_, _]} = article = save_article(c)
+        assert %{items: [%{label: "Punkt"}], quotes: [%{text: "Sitat"}]} = article
+      end
+    end
+
+    test "a relation of its blocks is computed again, and keeps what they hold", c do
+      store(c.version, &in_blocks(&1, fn block -> Map.delete(block, :refs) end))
+
+      assert %{year: 2026, entry_blocks: [first, second]} = save_article(c)
+
+      assert [["<p>Første</p>"], ["<p>Andre</p>"]] =
+               for(%{block: b} <- [first, second], do: for(r <- b.refs, do: r.data.data.text))
+
+      assert Repo.get!(PendingVersion, c.version.id).status == :superseded
+    end
+
+    test "its blocks is computed again for a form that holds it", c do
+      store(c.version, &Map.delete(&1, :entry_blocks))
+      {:ok, article} = Translations.load_entry(Article, c.article.id)
+      emptied = article |> Article.changeset(%{year: 2026}, c.user) |> Ecto.Changeset.put_assoc(:entry_blocks, [])
+
+      assert {:error, {:source_controlled, ["entry_blocks" <> _ | _]}} =
+               Translations.check_target_save(Article, article.id, emptied, c.version.id)
+    end
+
+    # Added to the schema since: the translation has its value
+    test "a field is as it was stored, and leaves the field as it is saved", c do
+      {:ok, _} = manual(fn -> SyncTest.update_article(c.article.id, %{featured: true}, c.user) end)
+      store(c.version, &Map.drop(&1, [:featured, :subtitle]))
+
+      version = Translations.get_pending_version(Article, c.article.id)
+      assert version.id == c.version.id
+      {:ok, article} = Translations.load_entry(Article, c.article.id)
+      assert %{featured: true, subtitle: nil, year: 2026} = Translations.pending_content(version, article)
+
+      assert %{title: "Title", featured: true, year: 2026, entry_blocks: [_, _]} = save_article(c)
+    end
+  end
+
+  # What the source removed is an empty relation, not one that is missing
+  test "a pending version without blocks takes the translation's away", c do
+    {source, target} = articles(c, ["<p>Første</p>"])
+    {:ok, source} = Translations.load_entry(Article, source.id)
+    emptied = source |> Ecto.Changeset.change() |> Ecto.Changeset.put_assoc(:entry_blocks, [])
+    {:ok, _} = SyncTest.update_article(emptied, c.user)
+
+    version = Translations.get_pending_version(Article, target.id)
+    assert {:ok, _} = Translations.save_work(Article, target.id, %{texts: %{"title" => "Title"}}, c.user)
+    assert {:ok, %{title: "Title", entry_blocks: []}} = Translations.load_entry(Article, target.id)
+    # It was read as it is, and applied
+    assert Repo.get!(PendingVersion, version.id).status == :applied
+  end
+
   # Each language has its own, which the source does not control: a change
   # to one makes no pending version stale either
   describe "a translation's own references, changed since the version was computed," do
