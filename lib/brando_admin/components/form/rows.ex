@@ -282,11 +282,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   # `new?`: the row is in one that the cast starts over
   defp row_params(ctx, spec, list, {row, stored}, purpose, new?) do
-    id = stored && stored_id(stored)
-    new? = new? or starts_over?(spec, stored, id)
-    params = if id, do: %{"id" => to_string(id)}, else: %{}
-    params = if id == nil or new?, do: Map.put(params, @key, row), else: params
-    params = if stored && new?, do: Map.merge(columns(stored, spec), params), else: params
+    new? = new? or starts_over?(spec, stored)
+    params = named_params(spec, row, stored, new?)
     params = if purpose == :collect, do: params, else: number(params, ctx, list, row)
     params = if purpose != :collect and renamed?(row, stored), do: Map.put(params, @name, row), else: params
 
@@ -300,9 +297,17 @@ defmodule BrandoAdmin.Components.Form.Rows do
   # The cast makes a new row of a stored one it can't find by an id, unless
   # the relation updates its one row in place. What that row held has to be in
   # the params, whole.
-  defp starts_over?(_, nil, _), do: false
-  defp starts_over?(%{cardinality: :one, on_replace: :update}, _, _), do: false
-  defp starts_over?(_, _, id), do: is_nil(id)
+  defp starts_over?(_, nil), do: false
+  defp starts_over?(%{cardinality: :one, on_replace: :update}, _), do: false
+  defp starts_over?(_, stored), do: is_nil(stored_id(stored))
+
+  defp named_params(_, row, nil, _), do: %{@key => row}
+
+  defp named_params(spec, row, stored, new?) do
+    id = stored_id(stored)
+    params = if id, do: %{"id" => to_string(id)}, else: %{@key => row}
+    if new?, do: stored |> columns(spec) |> Map.put(@key, row) |> Map.merge(params), else: params
+  end
 
   defp columns(stored, spec), do: Map.new(spec.stored, &{to_string(&1), Rows.input(stored, &1)})
 

@@ -399,7 +399,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     with key when key != nil <- key(ctx, operation),
          false <- in_session?(ctx, key) do
       case {operation["op"], posted} do
-        {"type", %{^key => value}} -> if opened_with?(ctx, key, value), do: [], else: [Map.put(operation, "value", value)]
+        {"type", %{^key => value}} -> typed_over(ctx, key, Map.put(operation, "value", value))
         {"type", _} -> []
         _ -> [operation]
       end
@@ -408,9 +408,10 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     end
   end
 
-  defp opened_with?(ctx, {_, list, _, name} = key, value) do
+  # What the row started with, sent back as it was, is not typed
+  defp typed_over(ctx, {_, list, _, name} = key, %{"value" => value} = operation) do
     held = ctx.state.layer[key]
-    held != nil and Changes.same?(Rows.spec(ctx, list), name, value, held.value)
+    if held && Changes.same?(Rows.spec(ctx, list), name, value, held.value), do: [], else: [operation]
   end
 
   defp register(ctx, "type", list, row, operation) do

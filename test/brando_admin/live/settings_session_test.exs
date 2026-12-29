@@ -160,7 +160,8 @@ defmodule BrandoAdmin.SettingsSessionTest do
     type(b, ["type_config", "vat_id"], "NO 222")
     page = b |> params() |> Map.put("_target", ["image_editor_upload"])
     for e <- [a, b], do: kill_live(e.view)
-    if pid = english |> EditSession.ref_for() |> EditSession.whereis(), do: Process.exit(pid, :kill)
+    pid = english |> EditSession.ref_for() |> EditSession.whereis()
+    if pid, do: Process.exit(pid, :kill)
     b = open("identity", "identity")
     assert value(b, "type_config")["vat_id"] == "NO 111"
     b.view |> with_target(cid_of(b.view, "#identity_form-el")) |> render_hook("recover_form", page)
