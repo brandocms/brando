@@ -504,6 +504,72 @@ defmodule BrandoAdmin.BlockWindowTest do
     end
   end
 
+  describe "a block gone back to in the editor on the website" do
+    setup do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      :ok
+    end
+
+    test "is as it was left, and so is one in the container it is seen with", c do
+      [box, one, two, team, ann, bob] = uids(6)
+      roots!(c, [container(box, [text(c, one, "One"), text(c, two, "Two"), team(c, team, [{ann, "Ann"}, {bob, "Bob"}])])])
+
+      {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{one}")
+      Brando.Test.await_selector(view, "#block-#{one}")
+      type(view, one, @text, "<p>Mine</p>")
+      select(view, team)
+      set(view, ann, @name, "Anne")
+
+      select(view, one)
+      assert typed(view, one, @text) == "<p>Mine</p>"
+      select(view, team)
+      assert typed(view, ann, @name) == "Anne"
+
+      select(view, box)
+      assert drawn(view) == [box, one, two, team, ann, bob]
+      assert typed(view, one, @text) == "<p>Mine</p>"
+      assert typed(view, ann, @name) == "Anne"
+
+      type(view, one, @text, "<p>Mine again</p>")
+      select(view, two)
+      select(view, box)
+      assert typed(view, one, @text) == "<p>Mine again</p>"
+    end
+
+    test "is as it was left when a colleague took it out and put it back", c do
+      [one, two] = texts!(c, 2)
+      {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{one}")
+      Brando.Test.await_selector(view, "#block-#{one}")
+      type(view, one, @root_text, "<p>Mine</p>")
+
+      colleague = c |> colleague() |> open()
+      click(colleague, one, "delete_block")
+      await(fn -> drawn(view) == [] end)
+      colleague |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      await(fn -> drawn(view) == [one] end)
+      assert typed(view, one, @root_text) == "<p>Mine</p>"
+      assert roots(colleague) == [one, two]
+    end
+
+    test "has the blocks of its notes as they were left, and those added there", c do
+      [box, owner, other, slot, inner] = uids(5)
+      owner_block = Map.put(text(c, owner, noted(slot)), "children", [note(c, slot, inner)])
+      roots!(c, [container(box, [owner_block, text(c, other, "Other")])])
+
+      {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{owner}")
+      Brando.Test.await_selector(view, "#block-#{inner}")
+      type(view, inner, @text, "<p>My note</p>")
+      click(view, inner, "duplicate_block")
+      assert [^inner, copy] = notes = attributes(view, "#block-slot-drawer-#{slot} [data-parent_uid]", "data-uid")
+
+      select(view, other)
+      select(view, owner)
+      assert attributes(view, "#block-slot-drawer-#{slot} [data-parent_uid]", "data-uid") == notes
+      assert typed(view, inner, @text) == "<p>My note</p>"
+      assert typed(view, copy, @text) == "<p>My note</p>"
+    end
+  end
+
   describe "the block fields of an entry" do
     setup %{current_user: user} do
       # `Article` hides its blocks at this title, and has notes in another form
@@ -632,6 +698,12 @@ defmodule BrandoAdmin.BlockWindowTest do
     |> render_hook("show_blocks", %{"uids" => uids, "request" => request})
 
     assert_push_event(view, "b:blocks_shown", %{request: ^request})
+    settle(view)
+  end
+
+  defp select(view, uid) do
+    view |> element("#frontend-editor") |> render_hook("select", %{"uid" => uid})
+    Brando.Test.await_selector(view, ".focus-target[data-block-uid='#{uid}']")
     settle(view)
   end
 

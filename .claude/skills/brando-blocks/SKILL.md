@@ -210,7 +210,13 @@ of a long entry may never have been.
 - A seed comes with the uids that may mount in it (`mounts`), read when the block first makes its
   children. A footnote or region drawer is always drawn, and its blocks count like others.
 - A block that has mounted stays until the form's process ends. Its text undo, selection, open
-  settings and uploads are in it, and one more costs a keystroke next to nothing.
+  settings and uploads are in it, and one more costs a keystroke next to nothing. Frontend edit
+  mode is the exception: it draws the selected block and those it is in, so a block the selection
+  leaves is gone and mounts again when it returns. Each new selection makes the seeds anew from the
+  store (`follow_focus` in `BlockField` and `Block`).
+- **Whatever is drawn, for the first time or again, comes from the store as it is then.** A seed
+  that can be read later than it was made is a bug: drop it, or make it again, when what it was
+  made from can have changed.
 - `"show_blocks"` (`uids`, nearest first) draws up to 20 with the blocks they are in: `draw_roots/3`
   for roots, `show_children` to each parent on the way, whose forms are made from the store since
   its own may be behind. `b:blocks_shown` answers when they are drawn. An unknown uid does nothing.

@@ -403,6 +403,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     # `maybe_register_block_wanting_entry/1`, and they keep receiving it
     # through the targeted `send_update` fan-out that registration exists for.
     {entry_seed, assigns} = Map.pop(assigns, :parent_entry, Map.get(assigns, :entry, socket.assigns[:translation_seed]))
+    given = assigns
+    focus = socket.assigns[:focus]
     assigns = reentry_assigns(assigns, socket, entry_seed)
 
     form = assigns[:form] || socket.assigns.form
@@ -446,6 +448,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     end)
     |> assign_focus()
     |> maybe_assign_children()
+    |> follow_focus(focus, given)
     |> maybe_assign_module()
     |> remember_translation_seed(entry_seed)
     |> maybe_assign_container()
@@ -1787,18 +1790,41 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp held_children(children), do: children
 
   defp do_assign_children(%{assigns: %{children: children, mounts: mounts}} = socket) do
-    current_user_id = socket.assigns.current_user_id
     children = held_children(children)
 
-    {drawn, waiting} =
-      Enum.split_with(children, &(Window.mounts?(mounts, extract_uid(&1)) or child_field(&1, :type) == :slot))
-
-    children_forms = Map.new(drawn, &{extract_uid(&1), child_seed(&1, current_user_id)})
-
     socket
-    |> assign(:children_forms, children_forms)
-    |> assign(:placeholders, waiting |> Enum.map(&child_block/1) |> Placeholder.describe())
+    |> seed_children(children, mounts)
     |> assign_new(:block_list, fn -> Enum.map(children, &extract_uid(&1)) end)
+  end
+
+  # Frontend edit mode: the selection has moved, and this block draws others of
+  # those in it than before. They mount from the forms made here, of the children
+  # BlockField has just read from the store: the ones it had can be from before
+  # they were edited, or before others were put in them. One that stays on the
+  # page has read its form and keeps what it has.
+  defp follow_focus(%{assigns: %{block_initialized: true}} = socket, was, %{focus: focus, children: [_ | _] = children} = given)
+       when focus != was,
+       do: seed_children(socket, held_children(children), given.mounts)
+
+  defp follow_focus(socket, _was, _given), do: socket
+
+  defp seed_children(socket, children, mounts) do
+    %{children_forms: shown, current_user_id: current_user_id} = socket.assigns
+
+    {drawn, waiting} =
+      Enum.split_with(children, fn child ->
+        uid = extract_uid(child)
+        Window.mounts?(mounts, uid) or is_map_key(shown, uid) or child_field(child, :type) == :slot
+      end)
+
+    forms = Map.new(drawn, &{extract_uid(&1), child_seed(&1, current_user_id)})
+
+    assign(socket,
+      children_forms: Map.merge(shown, forms),
+      placeholders: waiting |> Enum.map(&child_block/1) |> Placeholder.describe(),
+      mounts: mounts,
+      child_mounts: %{}
+    )
   end
 
   defp child_block(%Changeset{} = child), do: Utils.apply_changes_recursively(child)

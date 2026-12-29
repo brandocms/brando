@@ -893,13 +893,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp open_window(socket, true), do: socket |> assign(:seed_forms, %{}) |> place_roots()
 
-  # Frontend edit mode draws the root with the selected block alone. One that is
-  # selected anew mounts again, from what the store has now.
+  # Frontend edit mode draws the selected block and the blocks it is in, no others.
+  # One that is drawn because of a new selection mounts from what the store has
+  # now. In a root that stays, each block chooses among those in it (`Block`,
+  # `follow_focus/3`).
   defp follow_focus(%{assigns: %{focus: focus}} = socket, was) when focus == was or is_nil(was), do: socket
-
-  defp follow_focus(%{assigns: %{focus: %{root: root, target: target}}} = socket, %{root: root}) when is_binary(target),
-    do: show_blocks(socket, [target])
-
   defp follow_focus(socket, _was), do: socket |> assign(seed_forms: %{}, mounts: %{}) |> place_roots()
 
   # Each root is on the page, with a seed to mount from, or has a placeholder:
@@ -910,9 +908,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp place_roots(%{assigns: %{focus: %{root: root, target: target}}} = socket) do
     %{block_ops: ops, seed_forms: seeds} = socket.assigns
 
-    if is_binary(root) and root in ops.order and not is_map_key(seeds, root),
-      do: draw_roots(socket, [root], Window.near(ops, [target])),
-      else: socket
+    cond do
+      root not in ops.order -> assign(socket, seed_forms: %{}, mounts: %{})
+      is_map_key(seeds, root) -> socket
+      true -> draw_roots(socket, [root], Window.near(ops, [target]))
+    end
   end
 
   defp place_roots(socket) do
@@ -2947,23 +2947,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: socket |> root_changeset(socket.assigns.block_ops, root_uid) |> Changeset.get_assoc(:block, :struct)
 
   # The mounted root takes its new form through `replace_form`. Its seed
-  # is only read when it mounts again, and writing `@seed_forms` would
-  # re-render every root's shell (AGENTS.md: derived assigns) — so it is left
-  # alone, except in frontend edit mode, where a root mounts again whenever
-  # the selection moves to it.
+  # is only read when it mounts, and writing `@seed_forms` would re-render every
+  # root's shell (AGENTS.md: derived assigns), so it is left alone.
   defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
     form = materialized_form(socket, socket.assigns.block_ops, root_uid)
 
     # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
-    if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus) do
+    if targets == [] or root_uid in targets do
       replace_block(socket, root_uid, form, remount, true)
     else
       if {:field, root_uid} in targets, do: replace_block(socket, root_uid, form, remount, false)
       replace_child_fields(socket, form, remount, List.delete(targets, {:field, root_uid}))
     end
 
-    if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
+    socket
   end
 
   defp replace_child_fields(_socket, _form, _remount, []), do: :ok
