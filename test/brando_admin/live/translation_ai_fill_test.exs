@@ -291,6 +291,27 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert open_items(target.id) == []
     end
 
+    # A long entry opens with its first blocks (`BlockField.Window`)
+    test "fills and saves the blocks that are not on the page", %{conn: conn, current_user: user} = c do
+      source = source(c, "Lang", "Første avsnitt")
+      for n <- 1..24, do: TranslationFixtures.add_block(source, c.module, user, "Avsnitt #{n}", n)
+      {:ok, target} = Translations.create_target(Article, source.id, :en, user)
+      answer(&("EN " <> &1["source"]))
+      view = open(conn, target.id)
+      last = List.last(load(target.id).entry_blocks).block
+      assert has_element?(view, "#placeholder-#{last.uid}")
+
+      translate_all(view)
+      render_async(view, 5_000)
+      key = "entry_blocks/#{last.sync_uid}/refs/body/text"
+      await(fn -> has_element?(view, "#{item(key)}[data-ai='filled']") end)
+      save(view)
+
+      texts = for %{block: %{refs: [ref]}} <- load(target.id).entry_blocks, do: ref.data.data.text
+      assert texts == ["EN Første avsnitt" | Enum.map(1..24, &"EN Avsnitt #{&1}")]
+      assert open_items(target.id) == []
+    end
+
     test "an item's own action fills only that item", %{conn: conn, target: target} do
       answer(&("EN " <> &1["source"]))
       view = open(conn, target.id)

@@ -5,7 +5,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   # part is in block-window.spec.js.
   use Brando.LiveCase, async: true
 
-  import Brando.BlockFixtures, only: [insert_root!: 4]
+  import Brando.BlockFixtures, only: [insert_root!: 4, insert_root!: 5]
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
@@ -13,6 +13,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.SyncTest.Article
 
   @root_text ~w(entry_block block refs 0 data data text)
   @text ~w(child_block refs 0 data data text)
@@ -244,6 +245,49 @@ defmodule BrandoAdmin.BlockWindowTest do
       assert_push_event(view, "b:visit_block", %{uid: ^one})
     end
 
+    test "duplicates and copies a container with the blocks in it that were never drawn", c do
+      inner = uids(30)
+      box = uid()
+      roots!(c, [container(box, Enum.map(inner, &text(c, &1, "In #{&1}")))])
+      view = open(c)
+
+      click(view, box, "duplicate_block")
+      click(view, box, "copy_block")
+      view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
+      settle(view)
+      save(view)
+
+      texts = Enum.map(inner, &"<p>In #{&1}</p>")
+      assert [^texts, ^texts, ^texts] = for(root <- saved(c.page), do: Enum.map(root.children, &body/1))
+    end
+
+    for {event, param} <- [{"activate_revision", "value"}, {"select_revision", "revision"}] do
+      @tag event: event, param: param
+      test "is replaced whole by a revision (#{event})", c do
+        uids = texts!(c, 24)
+
+        {:ok, %{revision: revision}} =
+          c.page |> Repo.preload(Brando.Blueprint.preloads_for(Page)) |> Brando.Revisions.create_revision(c.current_user)
+
+        [added] = texts!(c, 1)
+        renamed = Enum.at(uids, 22)
+        Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^renamed), set: [description: "Later"])
+
+        view = open(c)
+        assert roots(view) == uids ++ [added]
+        assert said(view, renamed) == "Module | Text Later"
+
+        drawer = with_target(view, cid_of(view, "#page_form-revisions-drawer-tab-activity"))
+        render_hook(drawer, c.event, %{c.param => revision})
+        await(fn -> roots(view) == uids end)
+        assert said(view, renamed) == "Module | Text"
+        assert drawn(view) == Enum.take(uids, 20)
+
+        if c.event == "select_revision", do: save(view)
+        assert Enum.map(saved(c.page), &{&1.uid, &1.description}) == Enum.map(uids, &{&1, nil})
+      end
+    end
+
     test "a save leaves on the page what was there", c do
       uids = texts!(c, 25)
       view = open(c)
@@ -324,6 +368,42 @@ defmodule BrandoAdmin.BlockWindowTest do
       assert attributes(view, "#block-#{two} .field-error", "class") == ["field-error"]
       assert attributes(view, "#block-#{one} .field-error", "class") == []
       assert typed(view, two, @name) == "gone"
+    end
+  end
+
+  describe "the block fields of an entry" do
+    setup %{current_user: user} do
+      # `Article` hides its blocks at this title, and has notes in another form
+      {:ok, article} =
+        Brando.SyncTest.create_article(
+          %{title: "Hide the blocks", slug: "long", language: "no", status: "published", year: 2020},
+          user
+        )
+
+      {:ok, article: article}
+    end
+
+    test "share the first blocks, and each draws its own", %{article: article} = c do
+      blocks = article_texts!(c, Article.Blocks, 15)
+      notes = article_texts!(c, Article.Notes, 15)
+      {view, _html} = live_form(c.conn, "/admin/articles/update/#{article.id}/notes", "article_form")
+      Brando.Test.await_selector(view, "#block-field-notes")
+
+      assert drawn(view) == blocks ++ Enum.take(notes, 5)
+      show(view, [List.last(notes)], "#block-field-notes")
+      assert drawn(view) == blocks ++ Enum.take(notes, 5) ++ [List.last(notes)]
+    end
+
+    test "open with none of a hidden one's, until it shows", %{article: article} = c do
+      uids = article_texts!(c, Article.Blocks, 25)
+      {view, _html} = live_form(c.conn, "/admin/articles/update/#{article.id}", "article_form")
+      Brando.Test.await_selector(view, "#block-field-blocks")
+      assert waiting(view) == uids
+
+      params = view |> render() |> form_params("#article_form_form") |> put_in(["article", "title"], "Long")
+      view |> element("#article_form_form") |> render_change(Map.put(params, "_target", ["article", "title"]))
+      show(view, Enum.take(uids, 2))
+      assert drawn(view) == Enum.take(uids, 2)
     end
   end
 
@@ -413,11 +493,11 @@ defmodule BrandoAdmin.BlockWindowTest do
   end
 
   # As the page asks, and hears when they are there
-  defp show(view, uids) do
+  defp show(view, uids, field \\ "#block-field-blocks") do
     request = System.unique_integer([:positive])
 
     view
-    |> with_target(cid_of(view, "#block-field-blocks"))
+    |> with_target(cid_of(view, field))
     |> render_hook("show_blocks", %{"uids" => uids, "request" => request})
 
     assert_push_event(view, "b:blocks_shown", %{request: ^request})
@@ -489,6 +569,10 @@ defmodule BrandoAdmin.BlockWindowTest do
     uids = uids(count)
     roots!(c, for({uid, n} <- Enum.with_index(uids), do: Map.merge(text(c, uid, "#{n}"), Map.get(extra, n, %{}))))
     uids
+  end
+
+  defp article_texts!(c, join, count) do
+    for n <- 1..count, do: insert_root!(c.current_user, c.article, n, text(c, uid(), "#{n}"), join).uid
   end
 
   defp text(c, uid, text) do

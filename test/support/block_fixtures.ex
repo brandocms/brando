@@ -30,21 +30,22 @@ defmodule Brando.BlockFixtures do
   end
 
   @doc """
-  Saves a block on `page` as its root number `sequence`, from `params` as a
-  form has them, with the blocks in it under `"children"`. A block without a
-  type is a module's.
+  Saves a block as root number `sequence` of `entry`, in the block field with
+  the join schema `join`, from `params` as a form has them, with the blocks in
+  it under `"children"`. A block without a type is a module's.
   """
-  def insert_root!(user, page, sequence, params) do
-    block = %Block{} |> Block.recursive_block_changeset(row_params(params, user, sequence), user) |> Brando.Repo.insert!()
-    Brando.Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: sequence})
+  def insert_root!(user, entry, sequence, params, join \\ Page.Blocks) do
+    params = row_params(params, user, join, sequence)
+    block = %Block{} |> Block.recursive_block_changeset(params, user) |> Brando.Repo.insert!()
+    Brando.Repo.insert!(struct(join, entry_id: entry.id, block_id: block.id, sequence: sequence))
     block
   end
 
-  defp row_params(params, user, sequence) do
-    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, &2))
+  defp row_params(params, user, join, sequence) do
+    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, join, &2))
 
     Map.merge(
-      %{"type" => "module", "creator_id" => user.id, "source" => to_string(Page.Blocks), "sequence" => sequence},
+      %{"type" => "module", "creator_id" => user.id, "source" => to_string(join), "sequence" => sequence},
       Map.put(params, "children", children)
     )
   end

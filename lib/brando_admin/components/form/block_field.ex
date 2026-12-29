@@ -2148,7 +2148,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         copied_parent = for {parent, uids} <- tree, uid <- uids, into: %{}, do: {uid, parent}
         release_leaving(socket.assigns.block_ops, copied_parent)
 
-        forms = for {uid, _form} = copied <- forms, drawn?(socket, uid), into: %{}, do: shown_copy(copied, socket)
+        drawn = Map.keys(socket.assigns.seed_forms)
+        forms = forms |> Map.new() |> Map.take(drawn) |> Map.new(&shown_copy(&1, socket))
 
         for {uid, form} <- forms do
           send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
