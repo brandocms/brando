@@ -23,6 +23,8 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
       form_target: 1,
       form_title: 1,
       rows: 1,
+      save: 1,
+      save: 2,
       saved_title: 1,
       shown: 1,
       transformer: 1,
@@ -78,15 +80,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
     |> Floki.parse_document!()
     |> Floki.find(".subform-listing strong")
     |> Enum.count(&(Floki.text(&1) == label))
-  end
-
-  # The first `save_form` collects the rows; the second, with the token
-  # from `b:submit`, writes
-  defp save(form, changes \\ []) do
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "stay" => true})
-    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "token" => token})
-    settle(form.view)
   end
 
   defp save_title(form, article, title) do

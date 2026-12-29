@@ -9,7 +9,7 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
   @moduletag :capture_log
 
   import Brando.TransformerForms,
-    only: [add_row: 2, await: 1, browser_form: 2, form_target: 1, open_tab: 4, transformer: 1, transformer_target: 1]
+    only: [add_row: 2, await: 1, open_tab: 4, save: 1, save: 2, transformer: 1, transformer_target: 1]
 
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleItem
@@ -71,13 +71,6 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
   defp send_delivery(pid, id, ref, asset, row_key \\ nil) do
     params = [id: id, event: "upload_complete", ref: ref, row_key: row_key, asset: asset]
     Phoenix.LiveView.send_update(pid, Transformer, params)
-  end
-
-  defp save(form, changes \\ []) do
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "stay" => true})
-    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "token" => token})
-    settle(form.view)
   end
 
   # Each card's label and what it shows, and each stored row's
