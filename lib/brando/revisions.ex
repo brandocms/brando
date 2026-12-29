@@ -24,6 +24,7 @@ defmodule Brando.Revisions do
   import Ecto.Query
 
   alias Brando.Activity
+  alias Brando.Authorization.Catalog
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
@@ -297,7 +298,7 @@ defmodule Brando.Revisions do
           r.revision == ^revision_number and r.active == false,
       update: [set: [scheduled: true]]
     )
-    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, :schedule)
+    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, schedule_action(entry_type))
     |> Repo.update_all([])
   end
 
@@ -312,9 +313,11 @@ defmodule Brando.Revisions do
           r.revision == ^revision_number,
       update: [set: [scheduled: ^scheduled]]
     )
-    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, :schedule)
+    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, schedule_action(entry_type))
     |> Repo.update_all([])
   end
+
+  defp schedule_action(entry_type), do: Catalog.action_for(:schedule, Catalog.schema(entry_type))
 
   @doc """
   Create an inactive revision by applying params to a historical snapshot. What
@@ -485,7 +488,7 @@ defmodule Brando.Revisions do
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
     Tracing.set_attributes(%{"brando.publish": Keyword.get(opts, :publish?, false)})
 
-    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+    Brando.Authorization.Boundary.run(user, Catalog.action_for(:restore, entry_schema), entry_schema, fn user ->
       do_set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts)
     end)
   end
@@ -532,7 +535,7 @@ defmodule Brando.Revisions do
   """
   @spec set_entry_to_snapshot(module(), integer(), struct(), user()) :: {:ok, struct()} | {:error, term()}
   def set_entry_to_snapshot(entry_schema, entry_id, snapshot, user) do
-    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+    Brando.Authorization.Boundary.run(user, Catalog.action_for(:restore, entry_schema), entry_schema, fn user ->
       restore_entry(entry_schema, entry_id, user, [], fn -> {snapshot, nil} end)
     end)
   end
@@ -983,7 +986,7 @@ defmodule Brando.Revisions do
   end
 
   defp drop_superuser_fields(params, entry, user) do
-    case Brando.Authorization.Catalog.superuser_only_fields(entry) do
+    case Catalog.superuser_only_fields(entry) do
       [] -> params
       fields -> if superuser?(user), do: params, else: Map.drop(params, fields)
     end

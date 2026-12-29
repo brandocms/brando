@@ -267,41 +267,32 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
         assert source_field(view, :title) == "Revised"
         assert {source_field(view, :subtitle), source_field(view, :year)} == {"Stored", 2020}
       end
-    end
-  end
 
-  # Activation in groups mode needs a schema with the trash (`:restore`), and the
-  # article has none: restore_params below is what both modes share.
-  describe "activating a revision" do
-    setup do
-      superuser = Users.insert_user(role: :superuser)
-      %{superuser: superuser, article: article(superuser)}
-    end
+      test "activating a revision that holds other values restores the rest",
+           %{article: article, superuser: superuser} do
+        number = revision_with_changed_values(article, superuser)
+        view = open(editor(unquote(mode)), article, "locked")
+        drawer = cid_of(view, "#article_form-revisions-drawer")
 
-    test "activating a revision that holds other values restores the rest",
-         %{article: article, superuser: superuser} do
-      number = revision_with_changed_values(article, superuser)
-      view = open(editor(:legacy), article, "locked")
-      drawer = cid_of(view, "#article_form-revisions-drawer")
+        view |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
 
-      view |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
+        saved = Repo.get!(Article, article.id)
+        assert saved.title == "Revised"
+        assert {saved.subtitle, saved.year} == {"Stored", 2020}
+      end
 
-      saved = Repo.get!(Article, article.id)
-      assert saved.title == "Revised"
-      assert {saved.subtitle, saved.year} == {"Stored", 2020}
-    end
+      test "a slug locked unless superuser holds for an editor who activates, and restores for a superuser",
+           %{article: article, superuser: superuser} do
+        number = revision_with_changed_values(article, superuser)
+        view = open(editor(unquote(mode)), article, "locked-slug")
+        drawer = cid_of(view, "#article_form-revisions-drawer")
 
-    test "a slug locked unless superuser holds for an editor, and restores for a superuser",
-         %{article: article, superuser: superuser} do
-      number = revision_with_changed_values(article, superuser)
-      view = open(editor(:legacy), article, "locked-slug")
-      drawer = cid_of(view, "#article_form-revisions-drawer")
+        view |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
+        assert Repo.get!(Article, article.id).slug == "stored-slug"
 
-      view |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
-      assert Repo.get!(Article, article.id).slug == "stored-slug"
-
-      assert {:ok, restored} = Revisions.set_entry_to_revision(Article, article.id, number, superuser)
-      assert {restored.slug, restored.subtitle} == {"crafted-slug", "Crafted"}
+        assert {:ok, restored} = Revisions.set_entry_to_revision(Article, article.id, number, superuser)
+        assert {restored.slug, restored.subtitle} == {"crafted-slug", "Crafted"}
+      end
     end
   end
 

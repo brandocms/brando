@@ -1,1 +1,3 @@
 - "Reset", "Reset all block refs" and "Fetch missing refs" on a block no longer make the entry fail to save with "uid has already been taken". The refs come back in the order the module has them.
+
+- With group authorization, a revision of a content type without a trash or a publishing date can be activated and scheduled, and a proposal applied to it undone. It takes the permissions a save of the same change does; before, it was refused for everyone, superusers included.

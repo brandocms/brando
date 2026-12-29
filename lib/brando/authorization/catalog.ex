@@ -162,6 +162,16 @@ defmodule Brando.Authorization.Catalog do
     end
   end
 
+  @doc """
+  The permission `action` takes on entries of `schema`: its own, or `update`
+  when the type has none. `restore`, `publish` and `schedule` come with a trash,
+  a status and a publishing date, but the revisions of a type without them can
+  be activated and scheduled too, and there that only changes the entry.
+  """
+  @spec action_for(atom(), module()) :: atom()
+  def action_for(action, schema),
+    do: if(Enum.any?(for_schema(schema), &(&1.action == action)), do: action, else: :update)
+
   @doc "Lists registered schemas, without turning submitted strings into atoms."
   def schemas do
     Enum.uniq(Brando.Blueprint.brando_blueprints() ++ Brando.Blueprint.app_blueprints(Brando.RuntimeConfig.get(:otp_app)))

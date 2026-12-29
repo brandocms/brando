@@ -32,6 +32,11 @@ old draft can therefore make a currently published entry a draft. Use scheduled
 revision publication when the intended operation is explicitly “restore this
 snapshot and publish it.”
 
+With group authorization, activating a revision takes the permissions a save of the same change does:
+`update`, and `publish` or `schedule` when it changes what is online. A content type with a trash has a
+`restore` permission, which activating takes too. Scheduling a revision takes `publish` and `schedule`,
+or `update` in place of the one the type doesn't have.
+
 An activated revision's blocks are synced to their modules as they are now, so none shows a module's
 old settings while counting as up to date. A block holding a ref or var its module has retired since
 keeps it, and shows as behind its module until it is resolved. A revision that would bring back a
