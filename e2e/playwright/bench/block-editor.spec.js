@@ -92,7 +92,11 @@ const measureEntry = async (page, label, entryId, expectedBlocks) => {
   await syncLV(page, 60000)
   row.editFirst = { ...since(m), ms: Date.now() - t0 }
 
-  // ---- same edit on the LAST text block
+  // ---- same edit on the LAST text block, which a long entry draws when the
+  // editor gets there
+  await page.locator('.entry-block').last().evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await expect(page.locator('.entry-block').last().locator('[data-block-placeholder]')).toHaveCount(0)
+  await syncLV(page, 60000)
   const textCount = await texts.count()
   if (textCount > 1) {
     const lastText = texts.nth(textCount - 1)
