@@ -5,8 +5,6 @@ defmodule Brando.Content.Proposals.Receipt do
   # without it and does not show it.
   use Ecto.Schema
 
-  @type t :: %__MODULE__{}
-
   @primary_key {:id, :binary_id, autogenerate: false}
   @schema_prefix "public"
   schema "content_proposal_receipts" do
