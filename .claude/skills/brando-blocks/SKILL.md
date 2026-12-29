@@ -863,15 +863,20 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   value than the one asked for is the context's own, and settles it. Places are told as values
   are. A context that gives the entry back without its blocks says nothing: what the write asked
   for stands in for them. What stays pending is made
-  again as the ops an editor sends: a saved block put under another parent is a new row there
-  (`Ops.moved_params/2`), so it goes whole, never as a bare `{:move_to_parent, ...}`. Work whose
-  block, or the parent it was put in, is gone from the rows is a conflict of the rebase, and
-  comes back as a kept copy (above). What goes in a copy of one account's is told leaf by leaf
-  (`BlockField.OwnWork.of/3`), never by the op or the block it is in: nothing else may decide
-  what of the unsaved work somebody gets to see. Tests:
-  `test/brando_admin/live/block_settlement_test.exs`, `unsaved_block_moves_test.exs` and
-  `working_copy_session_test.exs` there; `Brando.TwoArticleEditors` puts a test in the
-  article's context.
+  again as the ops an editor sends. A move is stored with new rows, so a moved block's changes are
+  looked for by the names its rows keep (`Ops.with_lasting_names/2`), not by the ids they had.
+  Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
+  (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). Work whose block, or the parent it was put
+  in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
+- **What goes in a copy of one account's is told leaf by leaf** (`BlockField.OwnWork`), never by
+  the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to
+  see. What is somebody else's comes along only where the account's own needs it: what says which
+  block or row it is in and of what kind, the kind of a ref's data, the new block it was put in,
+  and where a block went that was in one the account removed. New content in a block, or a new
+  change to it, goes in `own_work_sweep_test.exs`, which checks every kind against every change by
+  two accounts. Other tests: `test/brando_admin/live/block_settlement_test.exs`,
+  `unsaved_block_moves_test.exs` and `working_copy_session_test.exs` there;
+  `Brando.TwoArticleEditors` puts a test in the article's context.
 - **An event sends the fields it changed**: `Block.assign_block_form/2` compares the
   block's form before and after (`Ops.field_op/5`) and emits `{:set_field, uid, path,
   value, rev}` for one changed leaf, `{:set_fields, uid, [{path, value}], rev}` for

@@ -1,8 +1,7 @@
 defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   @moduledoc """
-  One account's part of the unsaved work in a block field, for a copy only that
-  account gets to see: of what a save left (`of/3`), and of one block or value
-  as it is (`of_block/3` and `of_value/4`).
+  One account's part of the unsaved work in a block field, such as what a save
+  left (`BlockField.Settlement`), for a copy only that account gets to see.
 
   Whose a part is, is told leaf by leaf (`BlockField.Authors`), not by the op it
   is in: a block one editor added has the text another typed in it.
@@ -43,8 +42,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
     "gallery_object_overrides" => ~w(object_id object_type placement)
   }
 
-  @typep mine :: ([Authors.operation()] -> boolean())
-
   @doc "What of `left` is the work of the account `user_id`, as ops on `rows`, the entry blocks as they are stored."
   @spec of(Settlement.left(), [struct()], term()) :: Settlement.left()
   def of(left, rows, user_id) do
@@ -62,39 +59,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
       end)
 
     own
-  end
-
-  @doc """
-  What of the new block `params` is an account's, nil when nothing is. `mine?`
-  says whether operations are the account's, and `marks` whose the parts of the
-  block are. The blocks in it are left out: each has marks of its own.
-  """
-  @spec of_block(Ops.params(), Authors.marks(), mine()) :: Ops.params() | nil
-  def of_block(params, marks, mine?) do
-    marks = Authors.from_block(marks)
-    # A saved block that comes along with a new one is there by who moved it
-    held? = own?(marks[:inserted] || marks[:place], false, mine?)
-    own = params |> Map.delete("children") |> params(marks, held?, mine?)
-    if held? or own != %{}, do: params |> Map.take(@block) |> Map.merge(own)
-  end
-
-  @doc """
-  The same of the `value` at `address` in a block: `{:ok, own}`, or `:none`.
-  A list whose rows have names goes in and comes out as `{:list, was, rows}`,
-  with the rows it had before anybody changed it.
-  """
-  @spec of_value(term(), [Authors.step()], Authors.marks(), mine()) :: {:ok, term()} | :none
-  def of_value(value, address, marks, mine?) do
-    marks = Authors.from_block(marks)
-    {last, above} = List.pop_at(address, -1)
-    came_with = Authors.operations(marks, above)
-    marks = under(marks, above)
-
-    case {last, value} do
-      {{key, _name}, row} -> with [] <- rows([row], key, marks, false, mine?), do: :none, else: ([row] -> {:ok, row})
-      {key, {:list, was, rows}} -> list(was, rows, key, marks, came_with, mine?)
-      {key, value} -> with :error <- value(value, key, marks, false, mine?), do: :none
-    end
   end
 
   # Everybody's, by block. A root's fields are named from the block here.
@@ -161,9 +125,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   defp ops({:set_field, uid, path, value, rev}, _authors, _now, account) do
     address = path |> Authors.address() |> without_entry_block()
 
-    case of_value(value, address, account.marks[uid], account.mine?) do
+    case own_value(value, address, account.marks[uid], account.mine?) do
       {:ok, own} -> [{:set_field, uid, path, own, rev}]
-      :none -> []
+      :error -> []
     end
   end
 
@@ -181,10 +145,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   # A new block, or a saved one that was moved into it, with the ones in it
   defp block(%{"uid" => uid} = params, account) do
     children = for child <- params["children"] || [], own = block(child, account), do: own
-    own = of_block(params, Map.get(account.marks, uid, %{}), account.mine?)
+    marks = Map.get(account.marks, uid, %{})
+    # A saved block that comes along with a new one is there by who moved it
+    held? = own?(marks[:inserted] || marks[:place], false, account.mine?)
+    own = params |> Map.delete("children") |> params(marks, held?, account.mine?)
 
-    if own || children != [] || uid in account.parents,
-      do: params |> Map.take(@block) |> Map.merge(own || %{}) |> Map.put("children", children)
+    if held? or own != %{} or children != [] or uid in account.parents,
+      do: params |> Map.take(@block) |> Map.merge(own) |> Map.put("children", children)
   end
 
   ## Values. `held?` says whether a part is the account's that nobody has
@@ -192,6 +159,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
 
   defp own?(nil, held?, _mine?), do: held?
   defp own?(operations, _held?, mine?), do: mine?.(operations)
+
+  # What of the value an op sets, at `address` in its block
+  defp own_value(value, address, marks, mine?) do
+    {key, above} = List.pop_at(address, -1)
+    came_with = Authors.operations(marks, above)
+    marks = under(marks, above)
+
+    case value do
+      {:list, was, rows} -> list(was, rows, key, marks, came_with, mine?)
+      value -> value(value, key, marks, false, mine?)
+    end
+  end
 
   # The rows a list had say which ones it has or, when that is somebody else's,
   # where an added one goes. An added row nobody has marked came with what the
@@ -207,7 +186,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
 
     cond do
       list? -> {:ok, {:list, was, rows}}
-      rows -- was == [] -> :none
+      rows -- was == [] -> :error
       true -> {:ok, {:list, was, Ops.merge_list([], was, rows, key)}}
     end
   end
