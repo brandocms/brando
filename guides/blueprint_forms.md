@@ -1514,6 +1514,12 @@ render them inside the row. A row you post without them, among rows that have
 them, is a new row in that place. Move and remove rows with the relation's sort
 and drop params.
 
+An input that your component or its script writes, such as the hidden one of a
+picker, needs an `input` event of its own:
+`input.dispatchEvent(new Event("input", { bubbles: true }))`. Take the form's
+value whenever it changes. An input that keeps an older one is read when the
+form is saved, and puts it back over a colleague's.
+
 A component that hands the form a changeset builds it on the one it was given,
 `@field.form.source`. That one says which rows the component had. From a
 changeset built on a copy of the entry, the form takes the rows it adds and the
