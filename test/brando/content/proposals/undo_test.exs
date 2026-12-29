@@ -972,6 +972,39 @@ defmodule Brando.Content.Proposals.UndoTest do
     assert assert_refused(proposal, c) =~ "Blocks"
   end
 
+  describe "the status and the dates" do
+    test "an expired page a proposal published again comes back expired", c do
+      expiry = DateTime.add(DateTime.utc_now(:second), -1, :day)
+      published = DateTime.add(expiry, -7, :day)
+      set!(c.page.id, status: :disabled, publish_at: published, unpublish_at: expiry)
+      proposal = apply!([%SetFields{target: c.target, fields: %{status: "published"}}], c.user)
+      assert %{status: :published, unpublish_at: nil} = Repo.get!(Page, c.page.id)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{status: :disabled, publish_at: ^published, unpublish_at: ^expiry} = Repo.get!(Page, c.page.id)
+    end
+
+    # It expired while it was a draft, and the job that would have ended it is gone
+    test "a page whose expiry has passed since is not online again", c do
+      expiry = DateTime.add(DateTime.utc_now(:second), -1, :minute)
+      set!(c.page.id, status: :draft, publish_at: DateTime.add(expiry, -7, :day), unpublish_at: expiry)
+
+      for status <- [:published, :pending] do
+        snapshot = Map.take(%{c.page | status: status}, [:__struct__, :__meta__, :id, :status])
+        assert {:ok, _} = Revisions.set_entry_to_snapshot(Page, c.page.id, snapshot, c.user)
+        assert %{status: :disabled, unpublish_at: ^expiry} = Repo.get!(Page, c.page.id)
+      end
+    end
+
+    test "a page published without a date gets none", c do
+      set!(c.page.id, status: :published, publish_at: nil)
+      proposal = apply!([%SetFields{target: c.target, fields: %{status: "draft"}}], c.user)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{status: :published, publish_at: nil} = Repo.get!(Page, c.page.id)
+    end
+  end
+
   # The release before undoes from the revision the receipt names, so it names
   # one only if that is how the entry was
   test "the receipt names the active revision only when it holds the entry, lists included", c do

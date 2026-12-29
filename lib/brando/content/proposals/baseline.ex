@@ -286,6 +286,16 @@ defmodule Brando.Content.Proposals.Baseline do
   def revision_of?(revision, entry), do: differing(complete(entry), in_order(revision)) == []
 
   @doc """
+  The fields and associations of `entry` that are neither as `snapshot` holds
+  them nor, where it holds none, as they were `before`.
+  """
+  @spec unexpected(struct(), struct(), struct()) :: [atom()]
+  def unexpected(%schema{} = entry, snapshot, before) do
+    names = [:__struct__ | schema.__schema__(:fields) ++ content(schema) ++ block_associations(schema)]
+    before |> complete() |> Map.take(names) |> Map.merge(snapshot) |> differing(complete(entry))
+  end
+
+  @doc """
   The fields and associations of `expected` that `entry` (`complete/1`) holds
   something else in. What `expected` does not hold is not compared. Rows are, by
   their place and what they hold: one put back is a new row, with new ids.

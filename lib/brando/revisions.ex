@@ -485,13 +485,17 @@ defmodule Brando.Revisions do
 
   It is put back exactly or not at all. When the entry would come out holding
   something else, `{:error, {:not_put_back, fields}}` names what: an address
-  another entry has taken since, a reference to a record that is gone.
+  another entry has taken since, a reference to a record that is gone. One
+  exception: an entry that comes back past its expiry is disabled, as the expiry
+  would have left it.
 
   As `set_entry_to_revision/5`, except that:
 
     * a field or an association the snapshot does not hold keeps what the entry
       has now, and so does a row or a field that is no different, however old its
       value: a colour that is not valid stays as it is stored;
+    * the dates of `Brando.Trait.ScheduledPublishing` come back too, and none is
+      set for publishing;
     * a block whose row is gone comes back as a new row, under its uid;
     * its blocks keep the module version they had, instead of being synced to
       their modules;
@@ -530,12 +534,8 @@ defmodule Brando.Revisions do
 
         {target_entry, revision} = fetch.()
 
-        target_entry =
-          if revision,
-            do: clear_invalid_colors(target_entry, entry_schema, entry_id),
-            else: unlink_gone_blocks(entry_schema, target_entry)
-
         current_entry = load_for_restore(entry_schema, entry_id, revision)
+        target_entry = prepare_target(target_entry, current_entry, revision)
 
         # An entry in the trash is not published (the scheduled revision's
         # job is cancelled). Read under the lock, so trashing can't slip in.
@@ -554,9 +554,11 @@ defmodule Brando.Revisions do
             do: prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
             else: prepare_snapshot_params(target_entry, current_entry)
 
+        cast_opts = [cast_blocks: true, restore_revision: true, keep_dates: is_nil(revision)]
+
         changeset =
           current_entry
-          |> entry_schema.changeset(restore_params, user, nil, cast_blocks: true, restore_revision: true)
+          |> entry_schema.changeset(restore_params, user, nil, cast_opts)
           |> keep_block_identity(entry_schema, current_entry, target_entry)
           |> Brando.Trait.run_trait_before_save_callbacks(entry_schema, user)
           |> Content.Blocks.clear_restored_fields()
@@ -565,7 +567,7 @@ defmodule Brando.Revisions do
              {:ok, updated_entry} <- Query.update(changeset),
              {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
-             :ok <- check_put_back(target_entry, revision),
+             :ok <- check_put_back(target_entry, current_entry, revision),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
@@ -641,17 +643,36 @@ defmodule Brando.Revisions do
 
   defp load_for_restore(entry_schema, entry_id, _revision), do: load_for_restore(entry_schema, entry_id)
 
-  # What a snapshot holds is there now, or nothing is restored. On the way it
-  # can become something else: an address that is taken gets a number, and a
-  # reference that is gone keeps the one the entry has.
-  defp check_put_back(%entry_schema{id: id} = snapshot, nil) do
-    case Baseline.differing(snapshot, Baseline.complete(Repo.get!(entry_schema, id))) do
+  # What a snapshot holds is there now, and the rest is as it was, or nothing is
+  # restored. On the way it can become something else: an address that is taken
+  # gets a number, and a reference that is gone keeps the one the entry has.
+  defp check_put_back(%entry_schema{id: id} = snapshot, current_entry, nil) do
+    case Baseline.unexpected(Repo.get!(entry_schema, id), snapshot, current_entry) do
       [] -> :ok
       fields -> {:error, {:not_put_back, fields}}
     end
   end
 
-  defp check_put_back(_target_entry, _revision), do: :ok
+  defp check_put_back(_target_entry, _current_entry, _revision), do: :ok
+
+  defp prepare_target(%entry_schema{} = snapshot, current_entry, nil),
+    do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry)
+
+  defp prepare_target(%entry_schema{} = target_entry, current_entry, _revision),
+    do: clear_invalid_colors(target_entry, entry_schema, current_entry.id)
+
+  # The job that ends an entry at its expiry leaves a draft alone. Published
+  # again after it, the entry would stay online.
+  defp expire(snapshot, current_entry) do
+    with true <- is_map_key(snapshot, :status) or is_map_key(snapshot, :unpublish_at),
+         %{status: status, unpublish_at: %DateTime{} = expiry} when status in [:published, :pending] <-
+           Map.merge(current_entry, snapshot),
+         false <- DateTime.after?(expiry, DateTime.utc_now()) do
+      Map.put(snapshot, :status, Brando.Publisher.unpublish_status())
+    else
+      _ -> snapshot
+    end
+  end
 
   # A block of a module in the trash that the entry does not hold now does
   # not come back (`Content.Blocks.guard_written_modules/2`). Checked
@@ -760,13 +781,15 @@ defmodule Brando.Revisions do
   def restore_params(revision_entry, current_entry, user, form \\ nil),
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
 
-  # As a revision's, except that the caller answers for who may restore a field.
-  # Only what differs is written: a save settles every value it is given (an
-  # empty text becomes none, a gallery override stored before it had a type is
-  # refused), and one the entry still has as it was is not to change.
+  # As a revision's, except that the caller answers for who may restore a field,
+  # and the entry's expiry comes back. Only what differs is written: a save
+  # settles every value it is given (an empty text becomes none, a gallery
+  # override stored before it had a type is refused), and one the entry still has
+  # as it was is not to change.
   defp prepare_snapshot_params(snapshot, current_entry) do
     snapshot
     |> prepare_restore_params(current_entry, false, :system, nil)
+    |> Map.merge(Map.take(snapshot, [:unpublish_at]))
     |> differing_params(Utils.map_from_struct(current_entry))
   end
 

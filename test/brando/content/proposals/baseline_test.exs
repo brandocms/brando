@@ -194,6 +194,17 @@ defmodule Brando.Content.Proposals.BaselineTest do
       [plain, escaped] = for text <- ["Sea & sun", "Sea &amp; sun"], do: %Entry{quotes: [%Quote{credit: text}]}
       assert Baseline.differing(plain, escaped) == [:quotes]
     end
+
+    # What came out differently is named whether undo was to put it back or not
+    test "covers what undo was not to change", %{user: user, work: work} do
+      before = Catalog.load!(Page, work.id, user)
+      Repo.update!(Ecto.Changeset.change(work, title: "Undone", publish_at: ~U[2026-01-01 00:00:00Z]))
+      undone = Repo.get!(Page, work.id)
+
+      snapshot = %{__struct__: Page, title: "Undone"}
+      assert Baseline.unexpected(undone, snapshot, before) == [:publish_at]
+      assert Enum.sort(Baseline.unexpected(undone, %{snapshot | title: "Work"}, before)) == [:publish_at, :title]
+    end
   end
 
   defmodule Relation do
