@@ -482,7 +482,8 @@ defmodule Brando.Content.Transfer.EntryCodec do
     [entry | children ++ blocks]
   end
 
-  defp snapshot(entry) do
+  @doc "`Brando.Drafts.Params.snapshot/1` of `entry` with the rows and records it owns, as `fingerprint/1` digests it."
+  def snapshot(entry) do
     Enum.reduce(owned(entry.__struct__), Params.snapshot(entry), fn {name, _, _}, acc ->
       value =
         case Map.get(entry, name) do

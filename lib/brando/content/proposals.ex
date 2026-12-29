@@ -4268,12 +4268,17 @@ defmodule Brando.Content.Proposals do
   end
 
   @doc """
-  Undo an applied proposal: each entry it changed goes back to the revision
-  it was at before, and each entry it created is deleted.
+  Undo an applied proposal: each entry it changed goes back to how it was
+  before, from what the receipt keeps (`Brando.Content.Proposals.Baseline`),
+  and each entry it created is deleted.
 
   Refused, with nothing changed, when an entry has been edited since the
-  proposal was applied — undo would overwrite that work — or when an entry
-  has no revision to go back to.
+  proposal was applied — undo would overwrite that work — or when a receipt
+  from an earlier version does not hold how an entry was. Refused too when an
+  entry would come back with something else than it had, such as another
+  address, its own being taken since. The entries are checked with their locks
+  held, taken in the order `apply/4` takes them. All entries are put back or
+  none, and editors hear of it once it is committed.
   """
   @spec undo(Ecto.UUID.t(), term()) :: {:ok, Receipt.t()} | {:error, String.t()}
   def undo(id, actor) do
@@ -4290,19 +4295,66 @@ defmodule Brando.Content.Proposals do
 
   defp do_undo(id, actor) do
     Error.protect(fn ->
-      record = record!(id, actor)
       user = user!(actor)
-      receipt = receipt(id, actor)
-
-      ensure_undoable!(record, receipt)
-      saved = saved_entries(receipt)
-      ensure_unchanged_since_apply!(saved, actor)
-      ensure_revisions!(saved, receipt)
-
-      {:ok, receipt} = Repo.transaction(fn -> undo_saved!(saved, record, receipt, user) end)
-
+      {:ok, receipt} = Repo.transaction(fn -> undo_locked!(id, actor, user) end)
       receipt
     end)
+  end
+
+  defp undo_locked!(id, actor, user) do
+    lock_proposals!()
+    receipt = receipt(id, actor)
+    saved = if receipt, do: saved_entries(receipt), else: []
+    lock_before_rows!(for {_key, schema, _id} <- saved, do: schema)
+    record = record!(id, actor, lock: true)
+    ensure_undoable!(record, receipt)
+
+    lock_saved!(saved, receipt, actor)
+    entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
+    undo = Baseline.undo(receipt)
+    ensure_unchanged_since_apply!(entries, receipt, undo)
+    ensure_created_recorded!(entries, undo)
+    sources = undo_sources!(entries, record, receipt, undo, user)
+
+    Enum.each(saved, &undo_entry!(&1, entries, sources, receipt, user))
+    delete_emptied_groups!(receipt)
+
+    record |> Changeset.change(status: "undone") |> Repo.update!()
+
+    receipt
+    |> Changeset.change(mappings: Map.put(receipt.mappings, "undone_at", DateTime.to_iso8601(DateTime.utc_now())))
+    |> Changeset.force_change(:undo, nil)
+    |> Repo.update!()
+  end
+
+  # In the order an apply takes its locks (`apply_lock_order/1`): the entries,
+  # with the sources of the translations it created, sorted, then what the
+  # entries hold, then the translation groups.
+  defp lock_saved!(saved, %{mappings: mappings}, actor) do
+    entries = for {_key, schema, id} <- saved, do: {schema, id}
+
+    sources =
+      for {"new:" <> ref, schema, _id} <- saved,
+          id = mappings["translations"][ref]["source_id"],
+          do: {schema, id}
+
+    locked =
+      for target <- sorted_locks(entries ++ sources),
+          entry = lock_target!(target, target in entries, actor),
+          do: entry
+
+    Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: Baseline.complete(&1)}), bindings: %{}})
+
+    groups = for {key, schema, id} <- saved, group = undone_group(key, schema, id, mappings), do: group
+    groups |> Enum.uniq() |> Enum.sort() |> Enum.each(&Translations.lock_group!/1)
+  end
+
+  # The group a created translation leaves, or whose work is opened again
+  defp undone_group("new:" <> ref, _schema, _id, mappings), do: mappings["translations"][ref]["group_id"]
+
+  defp undone_group(key, schema, id, mappings) do
+    if mappings["translated"][key] not in [nil, []],
+      do: with(%{group_id: group_id} <- Translations.get_member(schema, id), do: group_id)
   end
 
   defp ensure_undoable!(record, receipt) do
@@ -4329,18 +4381,15 @@ defmodule Brando.Content.Proposals do
   def replaced_images?(_receipt), do: false
 
   defp saved_entries(receipt) do
-    for {key, %{"schema" => name, "id" => entry_id, "fingerprint" => fingerprint}} <- receipt.after do
+    for {key, %{"schema" => name, "id" => entry_id}} <- receipt.after do
       {:ok, schema} = Codec.schema(name)
-      {key, schema, entry_id, fingerprint}
+      {key, schema, entry_id}
     end
   end
 
-  defp ensure_unchanged_since_apply!(saved, actor) do
+  defp ensure_unchanged_since_apply!(entries, receipt, undo) do
     changed =
-      for {_key, schema, entry_id, fingerprint} <- saved,
-          entry = load!({schema, entry_id}, actor),
-          not Transfer.entry_fingerprint?(entry, fingerprint),
-          do: Catalog.describe(entry).title
+      for {key, entry} <- entries, not Baseline.unchanged?(undo, receipt, key, entry), do: Catalog.describe(entry).title
 
     if changed != [],
       do:
@@ -4351,29 +4400,66 @@ defmodule Brando.Content.Proposals do
         )
   end
 
-  defp ensure_revisions!(saved, receipt) do
-    without_revision =
-      for {key, _schema, _id, _} <- saved,
-          !String.starts_with?(key, "new:"),
-          is_nil(receipt.before[key]["revision"]),
-          do: key
+  # Whether an entry the proposal created got rows in a list since, a receipt
+  # from an earlier version does not say.
+  defp ensure_created_recorded!(entries, undo) do
+    case for {key, entry} <- entries, Baseline.unrecorded_rows?(undo, key, entry), do: Catalog.describe(entry).title do
+      [] ->
+        :ok
 
-    if without_revision != [],
-      do: Error.fail!(dgettext("content_proposals", "An entry has no earlier revision to go back to."))
+      titles ->
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "%{entries}: the proposal is from before changes to lists were kept, so undo cannot tell whether content has been added to this entry since. Nothing was changed. Delete it by hand if it should go.",
+            entries: Enum.join(titles, ", ")
+          )
+        )
+    end
   end
 
-  defp undo_saved!(saved, record, receipt, user) do
-    Enum.each(saved, &undo_entry!(&1, receipt, user))
-    delete_emptied_groups!(receipt)
+  # What each entry the proposal changed held before, found for all of them
+  # before any is written. A locked field it wrote takes the role that wrote it;
+  # one it took from a translation's source does not.
+  defp undo_sources!(entries, record, receipt, undo, user) do
+    operations =
+      case Codec.decode_all(record.operations) do
+        {:ok, operations} -> operations
+        {:error, message} -> Error.fail!(message)
+      end
 
-    record |> Changeset.change(status: "undone") |> Repo.update!()
+    if Enum.any?(operations, &writes_locked?(&1, user)),
+      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
 
-    receipt
-    |> Changeset.change(mappings: Map.put(receipt.mappings, "undone_at", DateTime.to_iso8601(DateTime.utc_now())))
-    |> Repo.update!()
+    sources =
+      for {key, entry} <- entries, not String.starts_with?(key, "new:"), into: %{} do
+        {key, Baseline.source(undo, receipt, key, entry, operations)}
+      end
+
+    case for {key, :error} <- sources, do: Catalog.describe(entries[key]).title do
+      [] ->
+        Map.new(sources, fn {key, {:ok, source}} -> {key, source} end)
+
+      titles ->
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "%{entries}: what the proposal replaced is not stored in full, so undo cannot put it back exactly. Nothing was changed. Set it back by hand, or restore an earlier revision.",
+            entries: Enum.join(titles, ", ")
+          )
+        )
+    end
   end
 
-  defp undo_entry!({"new:" <> ref, schema, entry_id, _}, receipt, user) do
+  defp writes_locked?(%SetFields{target: {schema, _id}, fields: fields}, user),
+    do: locked_fields(fields, schema, user) != []
+
+  defp writes_locked?(%Translate{target: {schema, id}} = op, user) when is_integer(id),
+    do: Enum.any?(answered_keys(op), &locked_unit?(schema, &1, user))
+
+  defp writes_locked?(_op, _user), do: false
+
+  defp undo_entry!({"new:" <> ref, schema, entry_id}, _entries, _sources, receipt, user) do
     case receipt.mappings["translations"][ref] do
       nil -> delete_entry!(schema, entry_id, user)
       group -> delete_translation!(schema, entry_id, group, user)
@@ -4381,8 +4467,8 @@ defmodule Brando.Content.Proposals do
   end
 
   # A translation's answered work is opened again once its text is back.
-  defp undo_entry!({key, schema, entry_id, _}, receipt, user) do
-    restore!(schema, entry_id, receipt.before[key]["revision"], user)
+  defp undo_entry!({key, schema, entry_id}, entries, sources, receipt, user) do
+    restore!(Map.fetch!(entries, key), Map.fetch!(sources, key), user)
 
     case (receipt.mappings["translated"] || %{})[key] do
       [_ | _] = items -> {:ok, _} = Translations.reopen_work(schema, entry_id, items)
@@ -4434,23 +4520,66 @@ defmodule Brando.Content.Proposals do
     )
   end
 
-  defp restore!(schema, id, revision, user) do
-    case Brando.Revisions.set_entry_to_revision(schema, id, revision, user) do
+  defp restore!(%schema{id: id} = entry, source, user) do
+    # A refusal rolls back: nothing is read after it
+    title = Catalog.describe(entry).title
+
+    case set_to_snapshot(schema, id, source, user) do
       {:ok, _entry} -> :ok
+      {:error, {:not_put_back, fields}} -> Error.fail!(not_put_back(title, schema, fields))
       {:error, {:module_in_trash, refusal}} -> Error.fail!(Brando.Content.module_in_trash_message(refusal, :revision))
+      {:error, :forbidden} -> Error.fail!(undo_forbidden(title))
+      {:error, %Changeset{} = changeset} -> Error.fail!(refused_restore(title, schema, changeset))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
+  end
+
+  # An error in the data of a block's slot is in no message of the entry's
+  defp refused_restore(title, schema, changeset) do
+    invalid? = &match?(%Changeset{valid?: false}, &1)
+    refused = for {field, value} <- changeset.changes, value |> List.wrap() |> Enum.any?(invalid?), do: field
+
+    if Changeset.traverse_errors(changeset, & &1) == %{},
+      do: not_put_back(title, schema, refused),
+      else: translate_failed(changeset)
+  end
+
+  # What a row referred to is gone, and the row has no validation for it
+  defp set_to_snapshot(schema, id, source, user) do
+    Brando.Revisions.set_entry_to_snapshot(schema, id, source, user)
+  rescue
+    _ in Ecto.ConstraintError -> {:error, {:not_put_back, Map.keys(source) -- [:__struct__, :__meta__, :id]}}
+  end
+
+  defp not_put_back(title, schema, fields) do
+    dgettext(
+      "content_proposals",
+      "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, what it referred to may be deleted, or it may no longer be accepted. Nothing was changed.",
+      entry: title,
+      fields:
+        Enum.map_join(fields, ", ", &Transfer.Labels.field(schema, String.replace_prefix(to_string(&1), "entry_", "")))
+    )
   end
 
   defp delete_entry!(schema, id, user) do
     context = schema.__modules__().context
     singular = schema.__naming__().singular
+    title = Catalog.describe(Repo.get!(schema, id)).title
 
     case Kernel.apply(context, :"delete_#{singular}", [id, user]) do
       {:ok, _} -> :ok
       {:error, :group_has_synchronized_members} -> Error.fail!(has_synchronized_members(schema, id))
+      {:error, :forbidden} -> Error.fail!(undo_forbidden(title))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
+  end
+
+  defp undo_forbidden(title) do
+    dgettext(
+      "content_proposals",
+      "You do not have permission to undo the changes to %{entry}. Nothing was changed.",
+      entry: title
+    )
   end
 
   defp has_synchronized_members(schema, id) do
@@ -4840,9 +4969,7 @@ defmodule Brando.Content.Proposals do
   defp apply_new!(proposal, actor, opts) do
     {:ok, result} =
       Repo.transaction(fn ->
-        Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-          "brando-content-proposal:" <> Transfer.scope()
-        ])
+        lock_proposals!()
 
         case receipt(proposal.id, actor) do
           %Receipt{} = receipt -> {receipt, []}
@@ -4853,18 +4980,43 @@ defmodule Brando.Content.Proposals do
     result
   end
 
+  # One apply or undo at a time in a site's environment
+  defp lock_proposals! do
+    Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      "brando-content-proposal:" <> Transfer.scope()
+    ])
+  end
+
+  # What an apply or an undo of entries of `schemas` takes before any row, in the
+  # order a save does. After the page tree it queues behind a definition apply,
+  # before it locks the modules the entries' blocks use
+  # (`Blocks.lock_block_content_tables/0`).
+  defp lock_before_rows!(schemas) do
+    lock_page_tree(schemas)
+    Blocks.lock_block_content_tables()
+  end
+
+  # A page can get a parent or a translation, or be deleted. Waiting for the page
+  # tree's lock then, with pages locked, would deadlock with the delete of a page
+  # above.
+  defp lock_page_tree(schemas), do: if(Brando.Pages.Page in schemas, do: Brando.Pages.lock_page_tree())
+
   defp apply_locked!(proposal, actor, user, opts) do
+    proposal.targets |> Map.keys() |> Enum.map(&proposal_schema(proposal, &1)) |> lock_before_rows!()
     record = record!(proposal.id, actor, lock: true)
     publish = publish_targets!(proposal, actor, opts[:publish] || [])
     ensure_approved!(record, proposal, actor, opts)
     order = apply_lock_order(proposal)
-    locked = for target <- order, entry = lock_target!(target, proposal, actor), do: entry
+
+    locked =
+      for target <- order,
+          entry = lock_target!(target, Map.has_key?(proposal.fingerprints, target), actor),
+          do: entry
 
     Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: &1}), bindings: %{}})
     entries = current!(proposal, actor)
     check_translated_sources!(proposal, locked: order)
     check_follows_source!(proposal)
-    # The revision each entry is at now: undo restores it.
     revisions = Map.new(entries, fn {target, entry} -> {target, revision_before(target, entry, user)} end)
 
     # Before the entries are saved, so what they render shows the new file.
@@ -4876,6 +5028,7 @@ defmodule Brando.Content.Proposals do
     # published as the proposal is applied.
     unchanged = Enum.reject(sources(proposal.operations), &(Proposal.key(&1) in publish))
 
+    documents = undo_documents(entries, unchanged)
     translations = for %CreateTranslation{} = op <- proposal.operations, do: {{:new, op.ref}, op}
 
     # A translation `Translate` fills in is saved as its form saves it.
@@ -4889,6 +5042,9 @@ defmodule Brando.Content.Proposals do
 
     if opts[:auto], do: AutoApply.unpublished!(saved)
 
+    saved_now =
+      Map.new(saved, fn {target, entry, _cs} -> {Proposal.key(target), load!({entry.__struct__, entry.id}, actor)} end)
+
     receipt =
       Repo.insert!(%Receipt{
         id: proposal.id,
@@ -4896,7 +5052,8 @@ defmodule Brando.Content.Proposals do
         scope: proposal.scope,
         actor_id: user.id,
         before: Map.new(entries, &snapshot(&1, proposal, revisions)),
-        after: Map.new(saved, fn {target, entry, _cs} -> saved_fingerprint({target, entry}, actor) end),
+        after: Map.new(saved_now, fn {key, entry} -> {key, saved_fingerprint(entry)} end),
+        undo: Baseline.encode(documents, saved_now),
         mappings: %{
           "created" => for({{:new, ref}, entry, _cs} <- saved, into: %{}, do: {ref, entry.id}),
           "translations" => groups,
@@ -4913,7 +5070,16 @@ defmodule Brando.Content.Proposals do
     |> Repo.update!()
 
     Pending.changed([record])
-    {receipt, saved}
+    # As it is loaded, without what only undo reads
+    {%{receipt | undo: nil}, saved}
+  end
+
+  # What undo puts back of each entry the apply is about to save
+  defp undo_documents(entries, unchanged) do
+    for {target, entry} <- entries,
+        target not in unchanged,
+        into: %{},
+        do: {Proposal.key(target), Baseline.document(entry)}
   end
 
   defp ensure_approved!(record, proposal, actor, opts) do
@@ -4967,6 +5133,7 @@ defmodule Brando.Content.Proposals do
   # A preview locks the sources only: it changes no entry. Returns them.
   defp lock_sources!(proposal) do
     sources = proposal |> operation_sources() |> sorted_locks()
+    lock_page_tree(for {schema, _id} <- sources, do: schema)
     Enum.each(sources, &lock_row!/1)
     sources
   end
@@ -5002,8 +5169,8 @@ defmodule Brando.Content.Proposals do
 
   # An entry the proposal changes is loaded under its lock; a source it
   # only translates from is locked, and read again by the check.
-  defp lock_target!(target, proposal, actor) do
-    if Map.has_key?(proposal.fingerprints, target) do
+  defp lock_target!(target, changed?, actor) do
+    if changed? do
       load!(target, actor, lock: true)
     else
       lock_row!(target)
@@ -5270,29 +5437,26 @@ defmodule Brando.Content.Proposals do
   defp proposal_schema(_proposal, {schema, id}) when is_integer(id), do: schema
   defp proposal_schema(proposal, target), do: Map.get(proposal.targets, target)
 
-  # An entry never saved with a revision gets one of its state now, so undo
-  # has something to go back to.
-  defp revision_before(target, entry, user) do
-    case active_revision(target) do
-      nil ->
-        with true <- elem(target, 0).has_trait(Brando.Trait.Revisioned),
-             {:ok, revision} <- Brando.Revisions.create_revision(entry, user) do
-          revision.revision
-        else
-          _ -> nil
-        end
+  # An entry never saved with a revision gets one of its state now, so its
+  # history shows what the proposal changed. The number of the active one is
+  # kept only when that revision holds the entry as it is: a release from before
+  # `brando_260` undoes from it unseen, and refuses without one.
+  defp revision_before({schema, _id} = target, entry, user) do
+    if schema.has_trait(Brando.Trait.Revisioned) do
+      if is_nil(active_revision(target, entry)), do: Brando.Revisions.create_revision(entry, user)
 
-      number ->
-        number
+      case active_revision(target, entry) do
+        {number, true} -> number
+        _ -> nil
+      end
     end
   end
 
-  defp active_revision({schema, id}) do
-    if schema.has_trait(Brando.Trait.Revisioned) do
-      case Brando.Revisions.get_active_revision(schema, id) do
-        {:ok, {_revision, {number, _entry}}} -> number
-        _ -> nil
-      end
+  # Its number, and whether it holds the entry as it is
+  defp active_revision({schema, id}, entry) do
+    case Brando.Revisions.get_active_revision(schema, id) do
+      {:ok, {_revision, {number, revision}}} -> {number, Baseline.revision_of?(revision, entry)}
+      _ -> nil
     end
   rescue
     _ -> nil
@@ -5307,12 +5471,8 @@ defmodule Brando.Content.Proposals do
      }}
   end
 
-  defp saved_fingerprint({target, entry}, actor) do
-    entry = load!({entry.__struct__, entry.id}, actor)
-
-    {Proposal.key(target),
-     %{"schema" => to_string(entry.__struct__), "id" => entry.id, "fingerprint" => Transfer.entry_fingerprint(entry)}}
-  end
+  defp saved_fingerprint(entry),
+    do: %{"schema" => to_string(entry.__struct__), "id" => entry.id, "fingerprint" => Transfer.entry_fingerprint(entry)}
 
   defp first_mention(proposal, target) do
     Enum.find_index(proposal.operations, fn

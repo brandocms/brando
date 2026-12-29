@@ -11,6 +11,10 @@ defmodule Brando.Trait.ScheduledPublishing do
   that deactivates it then, the same status change as deactivating it by hand.
   It has to come after `publish_at`; clearing it cancels the job. Publishing
   the entry again after it expired clears the expiry that has passed.
+
+  With `keep_dates: true` among the changeset's options, the dates are what the
+  params make them: an entry put back as it was
+  (`Brando.Revisions.set_entry_to_snapshot/4`) gets no other.
   """
   use Brando.Trait
   use Gettext, backend: Brando.Gettext
@@ -23,11 +27,14 @@ defmodule Brando.Trait.ScheduledPublishing do
   def generate_code(module, config), do: Compiler.generate_code(module, config)
 
   @impl true
-  def changeset_mutator(_module, _config, changeset, _user, _opts) do
-    changeset
-    |> clear_passed_unpublish_at()
-    |> validate_unpublish_at()
-    |> prepare_changes(&stamp_publish_at/1)
+  def changeset_mutator(_module, _config, changeset, _user, opts) do
+    if opts[:keep_dates],
+      do: changeset,
+      else:
+        changeset
+        |> clear_passed_unpublish_at()
+        |> validate_unpublish_at()
+        |> prepare_changes(&stamp_publish_at/1)
   end
 
   # Publishing an entry again after it expired: the expiry that ended it is

@@ -185,21 +185,7 @@ defmodule Brando.Content.Proposals.SyncTranslationConcurrencyTest do
   defp start_apply(c, proposal, point),
     do: start_paused(fn -> Proposals.apply(proposal.id, proposal.version, c.user) end, point)
 
-  defp start_paused(fun, point) do
-    :ok = QueryPause.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &pause_point/1)
-    parent = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Process.put(@handler, {parent, point})
-          fun.()
-        end)
-      end)
-
-    assert_receive {:paused, ^point, pid}, 5_000
-    {task, pid}
-  end
+  defp start_paused(fun, point), do: QueryPause.start(Repo, @handler, &pause_point/1, point, fun)
 
   # The revision the translation is at, read after the recheck and before
   # the save
