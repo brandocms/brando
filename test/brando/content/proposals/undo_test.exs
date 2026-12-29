@@ -1031,6 +1031,36 @@ defmodule Brando.Content.Proposals.UndoTest do
       end
     end
 
+    # The job for its publishing date found it published, or a draft. As pending
+    # again nothing would publish it: the sweep takes the dates of a week.
+    test "a pending page whose publishing date has passed comes back published", c do
+      passed = DateTime.add(DateTime.utc_now(:second), -30, :day)
+
+      for {status, applied} <- [{"published", :published}, {"draft", :draft}] do
+        set!(c.page.id, title: "Coast", status: :pending, publish_at: passed)
+        proposal = apply!([%SetFields{target: c.target, fields: %{title: "Renamed", status: status}}], c.user)
+        assert %{status: ^applied} = Repo.get!(Page, c.page.id)
+
+        assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+        assert %{title: "Coast", status: :published, publish_at: ^passed} = Repo.get!(Page, c.page.id)
+      end
+
+      # Not one that has expired too
+      set!(c.page.id, status: :pending, unpublish_at: DateTime.add(passed, 1, :day))
+      proposal = apply!([%SetFields{target: c.target, fields: %{status: "draft"}}], c.user)
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{status: :disabled} = Repo.get!(Page, c.page.id)
+    end
+
+    test "a pending page whose publishing date is to come is pending again", c do
+      date = DateTime.add(DateTime.utc_now(:second), 1, :day)
+      set!(c.page.id, status: :pending, publish_at: date)
+      proposal = apply!([%SetFields{target: c.target, fields: %{status: "published"}}], c.user)
+      assert %{status: :published} = Repo.get!(Page, c.page.id)
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{status: :pending, publish_at: ^date} = Repo.get!(Page, c.page.id)
+    end
+
     test "a page published without a date gets none", c do
       set!(c.page.id, status: :published, publish_at: nil)
       proposal = apply!([%SetFields{target: c.target, fields: %{status: "draft"}}], c.user)

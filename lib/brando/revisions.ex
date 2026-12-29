@@ -499,8 +499,9 @@ defmodule Brando.Revisions do
   It is put back exactly or not at all. When the entry would come out holding
   something else, `{:error, {:not_put_back, fields}}` names what: an address
   another entry has taken since, a reference to a record that is gone. One
-  exception: an entry that comes back past its expiry is disabled, as the expiry
-  would have left it.
+  exception: a date that has passed leaves the entry as its job would have. One
+  that comes back past its expiry is disabled, and a pending one past its
+  publishing date is published.
 
   As `set_entry_to_revision/5`, except that:
 
@@ -681,7 +682,7 @@ defmodule Brando.Revisions do
   defp check_put_back(_target_entry, _before, _revision), do: :ok
 
   defp prepare_target(%entry_schema{} = snapshot, current_entry, nil),
-    do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry)
+    do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry) |> publish_due(current_entry)
 
   defp prepare_target(%entry_schema{} = target_entry, current_entry, _revision),
     do: clear_invalid_colors(target_entry, entry_schema, current_entry.id)
@@ -694,6 +695,18 @@ defmodule Brando.Revisions do
            Map.merge(current_entry, snapshot),
          false <- DateTime.after?(expiry, DateTime.utc_now()) do
       Map.put(snapshot, :status, Brando.Publisher.unpublish_status())
+    else
+      _ -> snapshot
+    end
+  end
+
+  # Nor does the job that publishes a pending entry at its date touch one that is
+  # not pending then. Pending again after it, the entry would stay offline.
+  defp publish_due(snapshot, current_entry) do
+    with true <- is_map_key(snapshot, :status) or is_map_key(snapshot, :publish_at),
+         %{status: :pending, publish_at: %DateTime{} = date} <- Map.merge(current_entry, snapshot),
+         false <- DateTime.after?(date, DateTime.utc_now()) do
+      Map.put(snapshot, :status, :published)
     else
       _ -> snapshot
     end

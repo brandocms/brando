@@ -6,7 +6,7 @@
 
 - Undoing a proposal is refused, and nothing changed, when an entry cannot come back as it was: another entry has taken its address, or an image or page it referred to is deleted. The message names the fields.
 
-- Undoing a proposal that published an expired entry again puts its expiry back, and an entry whose expiry has passed since comes back disabled.
+- Undoing a proposal that published an expired entry again puts its expiry back. An entry whose expiry has passed since comes back disabled, and a pending one whose publishing date has passed since comes back published.
 
 - Undoing a proposal that translated a field its form locks takes the role that may change that field.
 

@@ -621,10 +621,11 @@ than its content, after an import for instance, or whose revisions have been
 purged, comes back the same. What the proposal did not touch is left as it is
 stored. The entry gets a new revision of how it is after the undo.
 
-Three things can differ. An entry whose expiry date has passed comes back
-disabled, not published. Old rich text the proposal replaced comes back as a
-save writes it now: `&` as `&amp;`, for instance. An entry that had no creator
-keeps the one it got when the proposal was applied.
+Three things can differ. A date that has passed counts: an entry past its
+expiry date comes back disabled, and a pending one past its publishing date
+comes back published. Old rich text the proposal replaced comes back as a save
+writes it now: `&` as `&amp;`, for instance. An entry that had no creator keeps
+the one it got when the proposal was applied.
 
 Undo puts back every entry or none, and nothing is changed when it is refused:
 
