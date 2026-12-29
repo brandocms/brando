@@ -18,6 +18,7 @@ defmodule Brando.RowsTest.Brochure do
 
   attributes do
     attribute :title, :string, required: true
+    attribute :subtitle, :string
   end
 
   relations do
@@ -28,6 +29,7 @@ defmodule Brando.RowsTest.Brochure do
       drop_param: :drop_sections_ids
 
     relation :feature, :embeds_one, module: Brando.RowsTest.Feature, on_replace: :update
+    relation :terms, :embeds_one, module: Brando.RowsTest.Terms, on_replace: :delete
   end
 
   forms do
@@ -122,6 +124,62 @@ defmodule Brando.RowsTest.Brochure do
         end
       end
     end
+
+    form :locked_heading do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :sections do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text, readonly: true
+            input :pages, :number
+          end
+        end
+      end
+    end
+
+    # An input of the entry's own that the title can hide
+    form :conditional do
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :subtitle, :text, hidden: {:title, "Plain"}
+
+          inputs_for :sections do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text
+            input :pages, :number
+          end
+        end
+      end
+    end
+
+    form :terms do
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :terms do
+            cardinality :one
+
+            input :signed_by, :text
+            input :code, :text
+            input :accepted, :toggle
+          end
+        end
+      end
+    end
   end
 end
 
@@ -180,6 +238,27 @@ defmodule Brando.RowsTest.Feature do
 
   assets do
     asset :cover, :image, cfg: :default
+  end
+end
+
+defmodule Brando.RowsTest.Terms do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RowsTest",
+    schema: "Terms",
+    singular: "terms",
+    plural: "terms",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :signed_by, :string
+    attribute :code, :string, redact: true
+    attribute :accepted, :boolean, virtual: true, constraints: [acceptance: true]
   end
 end
 

@@ -9,8 +9,10 @@ defmodule BrandoIntegration.Repo.Migrations.AddRowstestBrochures do
   def change do
     create table(:rowstest_brochures) do
       add :title, :text
+      add :subtitle, :text
       add :sections, :jsonb
       add :feature, :jsonb
+      add :terms, :jsonb
     end
   end
 end

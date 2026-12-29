@@ -286,6 +286,24 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     ends_with(c, [a, b], ["Three", "Two", "One"])
   end
 
+  describe "shared typing in a row" do
+    @describetag shared: true
+
+    for form <- ["title_only", "locked_heading"] do
+      @tag form: form
+      test "doesn't reach the browser of an editor whose form is #{form}", c do
+        a = open(c.conns.a, c.entry)
+        without = open(c.conns.b, c.entry, c.form)
+        with_it = open(c.conns.third, c.entry)
+        type(a, heading(0), "One by A")
+        await(fn -> hd(headings(with_it)) == "One by A" end)
+        assert_push_event(with_it, "b:text", %{update: _})
+        settle(without)
+        refute_push_event(without, "b:text", %{}, 0)
+      end
+    end
+  end
+
   describe "an image for a row" do
     setup c do
       image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")

@@ -1303,11 +1303,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
      )}
   end
 
+  # The update holds the text. It goes to a browser that may have the input,
+  # as the value does (`visible/2`).
   defp deliver(socket, member, {:change, {:entry, key}, payload, origin}) when is_row_key(key) do
     receive_operations(member, %{key => payload.operation})
     local? = origin == self() or Entry.authored?(payload.operation, member.user.id)
     changes = EntryRows.changes(socket, [Registers.field(key)])
-    {send_update(socket, payload, origin), Enum.map(changes, &Map.put(&1, :local?, local?))}
+    socket = if Inputs.allowed?(member, key, payload.operation), do: send_update(socket, payload, origin), else: socket
+    {socket, Enum.map(changes, &Map.put(&1, :local?, local?))}
   end
 
   defp deliver(socket, member, {:change, {:entry, field}, payload, origin}) do

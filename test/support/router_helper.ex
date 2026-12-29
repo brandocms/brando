@@ -580,6 +580,9 @@ defmodule BrandoIntegrationWeb.Router do
     live "/brochures/update/:entry_id/custom", BrandoAdmin.RowsTest.BrochureFormLive, :custom
     live "/brochures/update/:entry_id/title_only", BrandoAdmin.RowsTest.BrochureFormLive, :title_only
     live "/brochures/update/:entry_id/locked_pages", BrandoAdmin.RowsTest.BrochureFormLive, :locked_pages
+    live "/brochures/update/:entry_id/locked_heading", BrandoAdmin.RowsTest.BrochureFormLive, :locked_heading
+    live "/brochures/update/:entry_id/conditional", BrandoAdmin.RowsTest.BrochureFormLive, :conditional
+    live "/brochures/update/:entry_id/terms", BrandoAdmin.RowsTest.BrochureFormLive, :terms
     live "/rich-notes/update/:entry_id", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :default
     live "/rich-notes/update/:entry_id/omitted", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :omitted
     live "/rich-notes/update/:entry_id/plain", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :plain
