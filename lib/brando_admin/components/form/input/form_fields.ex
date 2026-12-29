@@ -404,7 +404,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
           if @entry.required, do: gettext("Required — click to make optional"), else: gettext("Optional — click to require")
         }
         aria-pressed={to_string(@entry.required)}
-        phx-click={JS.push("toggle_required", value: %{uid: @entry.uid}, target: @target)}
+        phx-click={JS.push("set_required", value: %{uid: @entry.uid, required: !@entry.required}, target: @target)}
       >
         {gettext("req")}
       </button>
@@ -691,8 +691,8 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
      end)}
   end
 
-  def handle_event("toggle_required", %{"uid" => uid}, socket) do
-    {:noreply, update_field(socket, uid, &%{required: !(Changeset.get_field(&1, :required) == true)})}
+  def handle_event("set_required", %{"uid" => uid, "required" => required}, socket) do
+    {:noreply, update_field(socket, uid, fn _ -> %{required: required == true} end)}
   end
 
   def handle_event("set_width", %{"uid" => uid, "width" => width}, socket) do

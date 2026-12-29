@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   alias Brando.Exception.BlueprintError
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Content.Identifier, as: IdentifierRow
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.CreateEntry
   alias BrandoAdmin.Components.Form.Input.Options
@@ -789,7 +790,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   # One available option: a checkbox row. `option-selected` is toggled on
   # click for an immediate response (buildApplication.js) and reconciled by
-  # the next patch, so the row shows `selected` XOR `option-selected`.
+  # the next patch, so the row shows `selected` XOR `option-selected`. The
+  # same script sets `phx-value-pick`, what the click means, to what the row
+  # then shows.
   def option_row(assigns) do
     assigns = assign(assigns, :row, option_view(assigns.opt, assigns.id_prefix))
 
@@ -804,6 +807,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       data-label={Options.label_text(@row.label)}
       value={@row.value}
       phx-click={@click}
+      phx-value-pick={to_string(not @selected?)}
     >
       <span class="identifier-check" aria-hidden="true"><.icon name="check" /></span>
       <.option_copy row={@row} />
@@ -868,7 +872,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             aria-describedby={"#{row.id}-label"}
             value={row.value}
             phx-click={
-              JS.add_class("removing", to: {:closest, ".multiselect-chosen-row"}) |> JS.push("select_option", target: @target)
+              JS.add_class("removing", to: {:closest, ".multiselect-chosen-row"})
+              |> JS.push("select_option", value: %{pick: false}, target: @target)
             }
           >
             <.icon name="x" />
@@ -1181,7 +1186,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
         if lookup_option(socket.assigns.option_lookup, id) do
           CreateEntry.notify_created(socket, :selected)
-          handle_event("select_option", %{"value" => id}, socket)
+          handle_event("select_option", %{"value" => id, "pick" => true}, socket)
         else
           CreateEntry.notify_created(socket, :not_listed)
           {:noreply, socket}
@@ -1198,26 +1203,19 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def handle_event(
         "select_option",
-        %{"value" => value},
+        %{"value" => value} = params,
         %{assigns: %{relation_type: {:array, _}}} = socket
       ) do
-    current_selected_options = socket.assigns.selected_options
+    selected = socket.assigns.selected_options
 
     # The click sends a string; an `{:array, Ecto.Enum}` field holds atoms
-    exists_at_idx = Enum.find_index(current_selected_options, &(to_string(&1) == value))
+    index = Enum.find_index(selected, &(to_string(&1) == value))
 
-    updated_selected_options =
-      if exists_at_idx do
-        List.delete_at(current_selected_options, exists_at_idx)
-      else
-        current_selected_options ++ [value]
-      end
-
-    {:noreply,
-     socket
-     |> assign(:selected_options, updated_selected_options)
-     |> assign_label()
-     |> publish_array_selection()}
+    case {SubformHelpers.pick?(params, index != nil), index} do
+      {true, nil} -> {:noreply, put_array_selection(socket, selected ++ [value])}
+      {false, index} when index != nil -> {:noreply, put_array_selection(socket, List.delete_at(selected, index))}
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("add_preset", %{"preset" => key}, %{assigns: %{relation_type: {:array, _}}} = socket) do
@@ -1233,25 +1231,24 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
         values = Brando.Blueprint.Forms.RichText.add_preset(current, preset.key)
 
-        {:noreply,
-         socket
-         |> assign(:selected_options, values)
-         |> assign_label()
-         |> publish_array_selection()}
+        {:noreply, put_array_selection(socket, values)}
     end
   end
 
   def handle_event(
         "select_option",
-        %{"value" => value},
+        %{"value" => value} = params,
         %{assigns: %{relation_type: relation_type}} = socket
       )
       when relation_type in [:has_many, {:subform, :has_many}] do
     relation_fk = socket.assigns.relation_key
+    rows = Enum.filter(selected_rows(socket), &(to_string(Changeset.get_field(&1, relation_fk)) == value))
 
-    case Enum.filter(selected_rows(socket), &(to_string(Changeset.get_field(&1, relation_fk)) == value)) do
-      [] -> {:noreply, pick(socket, picked_row(socket, value))}
-      rows -> {:noreply, unpick(socket, rows)}
+    case {SubformHelpers.pick?(params, rows != []), rows} do
+      {true, []} -> {:noreply, pick(socket, picked_row(socket, value))}
+      {true, _} -> {:noreply, socket}
+      # Also one picked just now, which the form hasn't drawn yet
+      {false, rows} -> {:noreply, unpick(socket, rows, [EntryRows.pick_key(value)])}
     end
   end
 
@@ -1341,6 +1338,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp publish_array_selection(socket), do: socket
 
+  defp put_array_selection(socket, values),
+    do: socket |> assign(:selected_options, values) |> assign_label() |> publish_array_selection()
+
   defp remember_selection(socket, %{form: %{name: "transformer_item"}} = field) do
     {previous, pending} = socket.assigns[:selection_echoes] || {Enum.map(field.value || [], &to_string/1), []}
     values = Enum.map(socket.assigns.selected_options, &to_string/1)
@@ -1367,8 +1367,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp pick(socket, row), do: send_picks(socket, [{:pick, row}], &(&1 ++ [row]))
 
-  defp unpick(socket, rows) do
-    send_picks(socket, [{:unpick, Enum.map(rows, &SubformHelpers.row_key/1)}], fn selected ->
+  defp unpick(socket, rows, keys \\ []) do
+    send_picks(socket, [{:unpick, Enum.map(rows, &SubformHelpers.row_key/1) ++ keys}], fn selected ->
       Enum.flat_map(selected, fn row ->
         cond do
           row not in rows -> [row]

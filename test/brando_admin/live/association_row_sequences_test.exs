@@ -141,7 +141,9 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     html = view |> element(selector) |> render() |> Floki.parse_fragment!()
     [click] = Floki.attribute(html, "phx-click")
     push = click |> Jason.decode!() |> Enum.find_value(&(hd(&1) == "push" && List.last(&1)))
-    value = Map.merge(%{"value" => html |> Floki.attribute("value") |> List.first()}, push["value"] || %{})
+    [{_, attributes, _}] = html
+    named = for {"phx-value-" <> name, value} <- attributes, into: %{}, do: {name, value}
+    value = named |> Map.put("value", html |> Floki.attribute("value") |> List.first()) |> Map.merge(push["value"] || %{})
     & &1.(push["target"], "click", push["event"], value)
   end
 
@@ -357,6 +359,55 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       end
     end
 
+    # The click was made on what the browser showed. By the time it arrives the
+    # other editor's choice is in the form.
+    for field <- ["tour_modules", "stops_0_stop_modules"] do
+      @tag field: field
+      test "made or taken back by one editor just before the other does the same, in #{field}", c do
+        {a, b} = editors(c)
+        [walk, swim, _] = c.modules
+        path = if c.field == "tour_modules", do: ["tour_modules"], else: ["stops", "0", "stop_modules"]
+        for view <- [a, b], do: open_options(view, c.field)
+
+        click = push_click(b, option(c.field, walk))
+        a |> element(option(c.field, walk)) |> render_click()
+        await(fn -> picked(b, path) == [walk.id] end)
+        queue_events(b, fn push -> click.(push) end)
+        for view <- [a, b], do: assert(picked(view, path) == [walk.id])
+
+        # Both ways of taking one back: the option, and the list of those chosen
+        b |> element(option(c.field, swim)) |> render_click()
+        await(fn -> picked(a, path) == [walk.id, swim.id] end)
+        clicks = [push_click(b, option(c.field, walk)), push_click(b, chosen(c.field, swim))]
+        for module <- [walk, swim], do: a |> element(option(c.field, module)) |> render_click()
+        await(fn -> picked(b, path) == [] end)
+        queue_events(b, fn push -> for click <- clicks, do: click.(push) end)
+        for view <- [a, b], do: assert(picked(view, path) == [])
+
+        save(b)
+        assert Repo.all(if(c.field == "tour_modules", do: TourModule, else: TourStopModule)) == []
+      end
+    end
+
+    defp chosen(field, module), do: "#tour_#{field}-picker .multiselect-chosen-row button[value='#{module.id}']"
+
+    # Two clicks on an option, the second before the form has drawn the first:
+    # the browser shows the choice at once
+    test "taken back before the form has drawn them are not made", c do
+      {a, b} = editors(c)
+      [walk, _, _] = c.modules
+      open_options(a, "tour_modules")
+      click = push_click(a, option("tour_modules", walk))
+      again = fn push -> click.(&push.(&1, &2, &3, Map.put(&4, "pick", "false"))) end
+
+      queue_events(a, fn push ->
+        click.(push)
+        again.(push)
+      end)
+
+      for view <- [a, b], do: assert(picked(view) == [])
+    end
+
     for field <- ["tour_modules", "stops_0_stop_modules"] do
       @tag field: field
       test "taken out by one editor go from every form, and from the entry with a save, in #{field}", c do
@@ -461,6 +512,25 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       save(a)
       save(b)
       assert Enum.map(stored(c.entry).related_entries, & &1.identifier_id) == [pier.id, harbour.id]
+    end
+
+    test "picked or taken out by one editor just before the other does the same", c do
+      {a, b} = editors(c)
+      [pier, _] = c.identifiers
+      option = "#tour_related_entries-entries-options [data-id='#{pier.id}']"
+      open = &(&1 |> element("#tour_related_entries-field-wrapper button", "Select entries") |> render_click())
+      for view <- [a, b], do: open.(view)
+
+      for expected <- [[pier.id], []] do
+        click = push_click(b, option)
+        a |> element(option) |> render_click()
+        await(fn -> related(b) == expected end)
+        queue_events(b, fn push -> click.(push) end)
+        for view <- [a, b], do: assert(related(view) == expected)
+      end
+
+      save(b)
+      assert stored(c.entry).related_entries == []
     end
   end
 

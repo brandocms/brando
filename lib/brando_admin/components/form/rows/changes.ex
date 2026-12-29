@@ -591,9 +591,12 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
       value = to_string(value)
       stored = with rows when is_atom(rows) <- Registers.stored_rows(ctx.entry, list, ctx.names), do: []
       points? = fn {_, row} -> to_string(Registers.input(row, spec.pick)) == value end
-      with nil <- Enum.find_value(stored, &(points?.(&1) && elem(&1, 0))), do: "new-pick-#{value}"
+      with nil <- Enum.find_value(stored, &(points?.(&1) && elem(&1, 0))), do: pick_key(value)
     end
   end
+
+  @doc "The key of the row a pick of `value` adds."
+  def pick_key(value), do: "new-pick-#{value}"
 
   ## A component's own edits
 

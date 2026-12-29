@@ -268,6 +268,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp list_at(ctx, field), do: if(is_map_key(ctx.grants.lists, field), do: [field])
 
   defdelegate upload_key(ref), to: Changes
+  defdelegate pick_key(value), to: Changes
 
   @doc "One row's change, by the row's key (`Changes`)."
   def submit(socket, []), do: socket

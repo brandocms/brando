@@ -105,6 +105,25 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
     assert service.option_labels["option_1"] == "Website"
   end
 
+  # The click was made on what the browser showed
+  test "two editors who mark a field as required at once agree", %{conn: conn, form: form} do
+    {view, _html} = open(conn, form.id)
+    name = Enum.find(form.fields, &(&1.key == "name"))
+    button = ".var-chip[data-key='#{name.uid}'] .form-field-required-toggle"
+    other = Brando.Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    {colleague, _html} = open(log_in_user(Phoenix.ConnTest.build_conn(), other), form.id)
+
+    [push] = view |> element(button) |> render() |> Floki.parse_fragment!() |> Floki.attribute("phx-click")
+    ["push", push] = push |> Jason.decode!() |> hd()
+    colleague |> element(button) |> render_click()
+    Brando.EditSessionEditors.await(fn -> has_element?(view, button <> ".on") end)
+    queue_events(view, & &1.(push["target"], "click", push["event"], push["value"]))
+    assert has_element?(view, button <> ".on")
+
+    save(view)
+    assert Enum.find(load(form.id).fields, &(&1.key == "name")).required
+  end
+
   test "widths that do not fit the row are refused", %{conn: conn, form: form} do
     {view, _html} = open(conn, form.id)
     name = Enum.find(form.fields, &(&1.key == "name"))
