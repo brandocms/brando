@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.Rows.Changes
+  alias BrandoAdmin.Components.Form.Rows.Grants
 
   @doc "What `user_id` has done that isn't stored."
   def own(ctx, user_id) do
@@ -300,12 +301,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   @doc """
   The leaf registers of `user_id`'s unsaved text whose row is gone, unless they
-  removed it themselves. What the row started with is not theirs.
+  removed it themselves. What the row started with is not theirs. A value that
+  may not leave its input (a password, a redacted field) goes with the row.
   """
   def loose(ctx, user_id) do
     for {{:leaf, list, row, _} = key, held} <- ctx.registers,
         mine?(ctx, key, held, user_id),
         held.operation.source != :default,
+        Grants.access(ctx.grants, key) != :private,
         not shown?(ctx, list, row),
         not removed_by?(ctx, list, row, user_id),
         do: {key, held}

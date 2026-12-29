@@ -1013,6 +1013,17 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     for {key, %{pending?: true}} <- operations, do: key
   end
 
+  test "a value nobody else may read isn't shown again when its row has gone", c do
+    a = open(c.conns.a, c.entry, "terms")
+    b = open(c.conns.b, c.entry, "terms")
+    change(a, ["terms", "signed_by"], "Signed by A")
+    change(a, ["terms", "code"], "a-secret-code")
+    await(fn -> terms(b)["signed_by"] == "Signed by A" end)
+    hand_back(b, Ecto.Changeset.put_embed(form_source(b), :terms, nil))
+    await(fn -> has_element?(a, "[data-testid=loose-rows]", "Signed by A") end)
+    refute has_element?(a, "[data-testid=loose-rows]", "a-secret-code")
+  end
+
   test "two editors write two languages of one input", c do
     {a, b} = editors(c)
     [language, other | _] = posted(a) |> hd() |> Map.fetch!("note") |> Map.keys()
