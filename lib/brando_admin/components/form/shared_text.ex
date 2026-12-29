@@ -639,9 +639,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # Writes of a list take turns, from the collection they write until the
   # context has returned (`record_written/3`). What was collected without the
   # turn is let go: the writer before this one can store more than it holds.
+  # An entry not stored yet has no turns, and its save writes what it collected.
   def begin_write(socket) do
-    if member = membership(socket), do: EditSession.text(member.pid, :release_collection)
-    if ref = EntryRows.session(socket), do: EditSession.take_turn(ref), else: :none
+    case EntryRows.session(socket) do
+      nil ->
+        :none
+
+      ref ->
+        if member = membership(socket), do: EditSession.text(member.pid, :release_collection)
+        EditSession.take_turn(ref)
+    end
   end
 
   # Reserve the ids of the rows this write adds, and store the entry. A
