@@ -25,7 +25,9 @@ defmodule Brando.Tenant.Migration do
   @doc """
   Creates a site from this installation's `public` content: the data
   migrator copies (or moves) it into Production, the media migrator copies
-  the media into the site's root, and Staging is created as a copy.
+  the media into the site's root, and Staging is created as a copy. The
+  editors' unsaved work goes with it to Production
+  (`Brando.Drafts.change_scope/1`).
 
   A failure removes the new site, except once a migrator that relocates the
   content (`c:Brando.Tenant.PublicDataMigrator.relocates?/0`) has returned:
@@ -49,12 +51,20 @@ defmodule Brando.Tenant.Migration do
       with :ok <- migrator.migrate("public", prefix), do: {:ok, nil}
     end
 
-    migrate_opts = [after_copy: &media_migrator.migrate/1, relocates: relocates?(migrator)]
+    # Unsaved work belongs where its entries are: at once when they were moved,
+    # and otherwise last, as a failure before that removes the new site with
+    # everything that names it
+    opts =
+      if relocates?(migrator),
+        do: [relocates: true, after_copy: fn site -> with(:ok <- move_drafts(site), do: media_migrator.migrate(site)) end],
+        else: [after_copy: &media_migrator.migrate/1, at_last: &move_drafts/1]
 
-    with {:ok, site, _result} <- migrate(attrs, creator, copy, "Initial public-schema migration", migrate_opts) do
+    with {:ok, site, _result} <- migrate(attrs, creator, copy, "Initial public-schema migration", opts) do
       {:ok, site}
     end
   end
+
+  defp move_drafts(site), do: Brando.Drafts.change_scope(Tenant.prefix(site.key, @production.key))
 
   defp relocates?(migrator) do
     Code.ensure_loaded?(migrator) and function_exported?(migrator, :relocates?, 0) and migrator.relocates?()
@@ -161,9 +171,9 @@ defmodule Brando.Tenant.Migration do
   # (nor listed by a sweep of active sites) before it is given its status
   # last. A suspended site admits no one, so its environments are created as
   # the system, the creator having been authorized to create the site.
-  # `:after_copy` runs on the site once the copy has returned; with
-  # `relocates: true` the copy is the only one, and a failure after it keeps
-  # the site.
+  # `:after_copy` runs on the site once the copy has returned, and `:at_last`
+  # once everything else is done; with `relocates: true` the copy is the only
+  # one, and a failure after it keeps the site.
   defp migrate(attrs, creator, copy, note, opts) do
     setup_opts = [environments: [@production], seed: false]
     site_attrs = if opts[:hold], do: Map.put(attrs, :status, :suspended), else: attrs
@@ -215,7 +225,8 @@ defmodule Brando.Tenant.Migration do
            step(:staging_copy, fn ->
              Environments.copy_environment(production, staging, [keep_archives: 0, note: note] ++ actor)
            end),
-         {:ok, _site} <- step(:activation, fn -> release(site, attrs, hold?) end) do
+         {:ok, _site} <- step(:activation, fn -> release(site, attrs, hold?) end),
+         :ok <- step(:drafts, fn -> Keyword.get(opts, :at_last, fn _site -> :ok end).(site) end) do
       {:ok, Registry.get_site(site.id), result}
     else
       {:error, step, reason} ->

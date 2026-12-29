@@ -597,6 +597,7 @@ defmodule Brando.Query.Runtime do
 
   def delete(entry) do
     entry
+    |> Brando.Drafts.delete_with_drafts()
     |> Repo.delete()
     |> Cache.Query.evict()
   end

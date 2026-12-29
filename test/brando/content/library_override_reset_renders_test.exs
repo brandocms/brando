@@ -17,6 +17,7 @@ defmodule Brando.Content.LibraryOverrideResetRendersTest do
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.Tenant
+  alias Brando.Test.RecoveryDrafts
 
   @prefix "tenant_acme_production"
 
@@ -159,12 +160,17 @@ defmodule Brando.Content.LibraryOverrideResetRendersTest do
 
       # Warm: what a visitor's page read while the override was red
       assert palettes_css() =~ "#ff0000"
-      %{palette: library}
+      {:ok, content_id} = Tenant.Registry.content_id(@prefix)
+      draft = Tenant.with_prefix(@prefix, fn -> RecoveryDrafts.draft(override, c.user, content_id: content_id) end)
+      {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("name", "Unsaved", 1)])
+      %{palette: library, draft: draft}
     end
 
     test "reset leaves the site's palette CSS", c do
       :ok = SharedLibrary.reset(:palette, c.palette.id, c.site, @prefix, c.user)
       refute palettes_css() =~ "#ff0000"
+      # Unsaved work on the customization has nothing to come back to
+      assert RecoveryDrafts.header(c.draft) == nil
     end
 
     test "accepting the library's version puts its colours in the site's palette CSS", c do
@@ -172,6 +178,7 @@ defmodule Brando.Content.LibraryOverrideResetRendersTest do
       css = palettes_css()
       assert css =~ "#0000ff"
       refute css =~ "#ff0000"
+      assert RecoveryDrafts.header(c.draft) == nil
     end
   end
 

@@ -40,6 +40,7 @@ defmodule Brando.Users do
   @personal_tables [
     "ai_conversations",
     "entry_drafts",
+    "entry_recovery_drafts",
     "content_proposals",
     "content_proposal_receipts",
     "content_transfer_receipts",

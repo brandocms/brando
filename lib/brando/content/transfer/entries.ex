@@ -766,14 +766,7 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp reserve_id!(item) do
-    schema = item.entry.__struct__
-    prefix = schema.__schema__(:prefix) || Brando.Tenant.current_prefix() || "public"
-
-    table =
-      Enum.map_join([prefix, schema.__schema__(:source)], ".", &("\"" <> String.replace(&1, "\"", "\"\"") <> "\""))
-
-    %{rows: [[id]]} =
-      Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT nextval(pg_get_serial_sequence($1, 'id'))", [table])
+    id = Repo.next_id(item.entry.__struct__)
 
     unless is_integer(id),
       do: Error.fail!(dgettext("content_transfer", "This Blueprint needs a generated integer entry ID."))
@@ -902,6 +895,7 @@ defmodule Brando.Content.Transfer.Entries do
       cancel_status_jobs(entry)
       delete_owned!(entry)
       Brando.Translations.entries_deleted(entry.__struct__, [entry.id])
+      Brando.Drafts.entries_deleted(entry.__struct__, [entry.id])
       Activity.import_undone(entry, actor, :delete)
     end)
 
