@@ -12,7 +12,6 @@ defmodule Brando.StoredVersionsTest do
   alias Brando.Content.Transfer.Catalog
   alias Brando.Repo
   alias Brando.Revisions
-  alias Brando.Revisions.Revision
   alias Brando.StoredVersions, as: Stored
   alias Brando.SyncTest.Article
   alias Brando.Translations
@@ -22,17 +21,6 @@ defmodule Brando.StoredVersionsTest do
 
   setup do
     %{user: Stored.insert!(), digests: Stored.digests()}
-  end
-
-  defp revision!(name, number \\ 0) do
-    Repo.insert!(%Revision{
-      entry_type: to_string(Article),
-      entry_id: Stored.article_id(),
-      revision: number,
-      active: false,
-      encoded_entry: Stored.read(name),
-      metadata: %{}
-    })
   end
 
   defp pending!(digests) do
@@ -56,7 +44,7 @@ defmodule Brando.StoredVersionsTest do
   end
 
   test "a revision", c do
-    revision!("plain.etf")
+    Stored.insert_revision!(Article, Stored.article_id(), 0, Stored.read("plain.etf"))
     assert {:ok, {_, {0, article}}} = Revisions.get_revision(Article, Stored.article_id(), 0)
 
     # As the entry is loaded, the records it refers to included

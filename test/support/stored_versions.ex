@@ -31,11 +31,13 @@ defmodule Brando.StoredVersions do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.EntryDocument
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
   alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.Repo
+  alias Brando.Revisions.Revision
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleAuthor
   alias Brando.SyncTest.ArticleAuthorLink
@@ -211,6 +213,38 @@ defmodule Brando.StoredVersions do
       inserted_at: @at,
       updated_at: @at
     }
+  end
+
+  @doc """
+  Stores `entry` as an inactive revision, as the release that took it: `fun` gets
+  the entry as it is stored and drops what its schema had not got yet.
+  """
+  def revision!(%schema{id: id} = entry, number, fun \\ & &1) do
+    {:ok, _format, stored} = entry |> EntryDocument.store() |> EntryDocument.read()
+
+    insert_revision!(schema, id, number, fun.(stored))
+  end
+
+  @doc "Stores `stored`, a file's bytes or a term, as an inactive revision of the entry `id`."
+  def insert_revision!(schema, id, number, stored) do
+    Repo.insert!(%Revision{
+      entry_type: to_string(schema),
+      entry_id: id,
+      revision: number,
+      active: false,
+      metadata: %{},
+      encoded_entry: if(is_binary(stored), do: stored, else: as_stored(stored))
+    })
+  end
+
+  # In the format the site writes, without loading what `term` lacks
+  defp as_stored(term) do
+    if Brando.config(:store_entry_documents) do
+      bytes = Brando.Utils.term_to_binary(term)
+      "brando:entry" <> <<1>> <> :crypto.hash(:sha256, bytes) <> bytes
+    else
+      Brando.Utils.term_to_binary(term)
+    end
   end
 
   @doc "A block for the article to get after its translation was last synchronized."
