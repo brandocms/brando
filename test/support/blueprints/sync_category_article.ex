@@ -132,6 +132,7 @@ defmodule Brando.SyncCategoryTest do
     fn {:id, id}, query -> from t in query, where: t.id == ^id end
   end
 
+  mutation :update, Article
   mutation :duplicate, {Article, change_fields: [:title]}
   mutation :duplicate, {ControlledArticle, change_fields: [:title]}
 end

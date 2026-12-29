@@ -210,11 +210,15 @@ defmodule Brando.Publisher do
   end
 
   defp cancel_revision_job(schema, id, revision_number) do
-    schema = to_string(schema)
+    schema |> waiting_revision_jobs(id, revision_number) |> Oban.cancel_all_jobs()
+    :ok
+  end
 
+  # Whoever scheduled it
+  defp waiting_revision_jobs(schema, id, revision_number) do
     args =
       Map.merge(
-        %{"schema" => schema, "id" => id, "revision" => revision_number},
+        %{"schema" => to_string(schema), "id" => id, "revision" => revision_number},
         TenantJob.context_fragment()
       )
 
@@ -224,9 +228,6 @@ defmodule Brando.Publisher do
           j.state in ["available", "scheduled", "executing", "retryable"] and
           fragment("? @> ?", j.args, ^args)
     )
-    |> Oban.cancel_all_jobs()
-
-    :ok
   end
 
   defp lock_entry!(schema, id) do
@@ -381,9 +382,9 @@ defmodule Brando.Publisher do
       sweep_days: 7`), so older dates, from before the sweep existed, are
       left alone.
     * An entry it has handled no longer matches, so running it again does
-      nothing. With group authorization, one that changed after it was found
-      (its job refused the date, or an editor saved it) is left out. Pages and fragments index
-      both dates, and the window keeps each query to a few days of them.
+      nothing. One that changed after it was found (an editor saved it, or
+      its job refused the date) is left out. Pages and fragments index both
+      dates, and the window keeps each query to a few days of them.
     * A content type whose table cannot be read (an environment whose
       migrations lag) is logged and skipped. An entry whose save fails is
       logged and left alone for a day, or until it is saved again.
@@ -524,13 +525,11 @@ defmodule Brando.Publisher do
 
     save = fn -> apply(context, update, [entry.id, params, :system]) end
 
-    # With group authorization a job may refuse the date and take it back
-    # while the sweep runs: the entry is locked and checked again. The save
-    # evicts the entry's cached queries before the commit, so again after it.
-    result =
-      if Brando.Authorization.Engine.enabled?(),
-        do: Repo.transaction(fn -> save_if_due(schema, entry, action, save) end),
-        else: {:ok, save.()}
+    # The date may change while the sweep runs: an editor moves it, or a job
+    # refuses it and takes it back. The entry is locked and checked again. The
+    # save evicts the entry's cached queries before the commit, so again after
+    # it.
+    result = Repo.transaction(fn -> save_if_due(schema, entry, action, save) end)
 
     case result do
       {:ok, :changed} ->
@@ -556,8 +555,13 @@ defmodule Brando.Publisher do
       {:error, error}
   end
 
-  defp save_if_due(schema, entry, action, save),
-    do: if(still_due?(schema, entry, action), do: save.(), else: :changed)
+  defp save_if_due(schema, entry, action, save) do
+    if still_due?(schema, entry, action) do
+      with {:error, reason} <- save.(), do: Repo.rollback(reason)
+    else
+      :changed
+    end
+  end
 
   # The entry still has the status and date the sweep found, out of the
   # trash: a job that refused its date, or an editor, may have changed it
@@ -620,8 +624,9 @@ defmodule Brando.Publisher do
   `unpublish_at`, and a revision job makes the revision an ordinary one again.
   The entry is saved through its context as `user`, so it records Activity;
   a date that no longer matches the job (it was moved since) is left alone,
-  as is an entry in the trash. Needs the right to schedule the entry, and to
-  change the date the rights a save of it takes.
+  as are a revision scheduled again since, by another job, and an entry in
+  the trash. Needs the right to schedule the entry, and to change the date
+  the rights a save of it takes.
   """
   def delete_job(id, user \\ :system) do
     context = TenantJob.context_fragment()
@@ -629,16 +634,32 @@ defmodule Brando.Publisher do
     with {:ok, id} <- cast_entry_id(id),
          %Oban.Job{} = job <- Repo.get(Oban.Job, id),
          true <- map_size(context) == 0 or Map.take(job.args, Map.keys(context)) == context,
-         :ok <- job_for_actor?(job, user),
-         :ok <- clear_job_date(job, user),
-         :ok <- Oban.cancel_job(job) do
-      clear_revision_schedule(job)
-      Repo.delete_all(from j in Oban.Job, where: j.id == ^id)
+         :ok <- job_for_actor?(job, user) do
+      delete_with_plan(job, user)
     else
       nil -> {0, nil}
       false -> {0, nil}
       {:error, _reason} = error -> error
     end
+  end
+
+  # Under the entry's lock, which moving or cancelling a schedule takes too:
+  # only what is the job's own by then goes with it.
+  defp delete_with_plan(%Oban.Job{id: id, args: %{"schema" => name, "id" => entry_id}} = job, user) do
+    result =
+      Repo.transaction(fn ->
+        if schema = schema_module(name), do: Repo.one(from e in schema, where: e.id == ^entry_id, lock: "FOR UPDATE")
+
+        with :ok <- clear_job_date(job, user),
+             :ok <- Oban.cancel_job(job) do
+          clear_revision_schedule(job)
+          Repo.delete_all(from j in Oban.Job, where: j.id == ^id)
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    with {:ok, deleted} <- result, do: deleted
   end
 
   defp clear_job_date(%Oban.Job{args: %{"status" => status, "schema" => name, "id" => id}} = job, user) do
@@ -698,10 +719,15 @@ defmodule Brando.Publisher do
 
   defp job_for_actor?(_, _), do: {:error, :forbidden}
 
+  # Another job waiting for the revision is its schedule now
   defp clear_revision_schedule(%Oban.Job{
+         id: job_id,
          args: %{"schema" => schema, "id" => id, "revision" => revision_number}
        }) do
-    Revisions.mark_revision_scheduled(schema_module(schema), id, revision_number, false)
+    others = from j in waiting_revision_jobs(schema, id, revision_number), where: j.id != ^job_id, select: j.id
+
+    if Repo.all(others) == [],
+      do: Revisions.mark_revision_scheduled(schema_module(schema), id, revision_number, false)
   end
 
   defp clear_revision_schedule(_job), do: :ok
