@@ -10,8 +10,9 @@ a `def handle_event("name"` clause is a browser event.
 
 `mount/1`, the catch-all `update(assigns, socket)`, `finish_form_update`
 (`finish_form_fields` then `finish_form_blocks`), `open_entry` (read before
-the first render; `@light_block_limit` decides whether the blocks come with
-it), `run_load` (`start_async`, in-process on a sandboxed E2E server),
+the first render; `light_block_limit/0` decides whether the blocks come with
+it, and a page that joins again gets them whatever their number,
+`in_one_step?`), `block_windows` (how many blocks each block field opens with), `run_load` (`start_async`, in-process on a sandboxed E2E server),
 `handle_async` (`:blocks_load`, `:entry_load`), `put_loaded_blocks`,
 `entry_not_found`, `action: :render_blocks`. `blocks_ready?` false: fields
 read-only, Save and recovery copies wait. Fixed per mount:

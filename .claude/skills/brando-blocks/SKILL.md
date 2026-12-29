@@ -56,6 +56,8 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | `lib/brando_admin/components/form/block/events.ex` | Event handlers: validate_block, duplicate, delete, reposition, table_row, identifier events |
 | `lib/brando_admin/components/form/block/render.ex` | `Block.Render`: block markup, `block/1` with its `carried_config` |
 | `lib/brando_admin/components/form/block_field/ops.ex` | `BlockField.Ops`: the pure op reducer and materialization |
+| `lib/brando_admin/components/form/block_field/window.ex` | `BlockField.Window`: which blocks are on the page, pure |
+| `lib/brando_admin/components/form/block_field/placeholder.ex` | `BlockField.Placeholder`: what stands in for a block that isn't |
 | `lib/brando_admin/components/form/block_field/replica.ex` | `BlockField.Replica`: the field's replica of the edit session |
 | `lib/brando/edit_session.ex` | `Brando.EditSession`: one process per open entry, orders and broadcasts ops |
 | `lib/brando_admin/components/form/block_field/module_picker.ex` | Module picker modal |
@@ -106,6 +108,8 @@ ref type posts with its config closed and open; add new ref types there.
 |------|-------------|
 | `assets/src/hooks/BlockField/index.js` | Recovery: captures forms to sessionStorage on disconnect, restores missing blocks on reconnect; renumbers footnotes on update |
 | `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence; `brando:block-mounted` |
+| `assets/src/hooks/BlockWindow/` | Asks for the blocks the editor gets near, and keeps the page's place while they come |
+| `assets/src/hooks/BlockPlaceholder/index.js` | A placeholder: says what it stands for, brings its block when it gets the focus |
 | `assets/src/hooks/Form/visitBlock.js` | The one way to a block: opens what hides it, scrolls, moves the focus |
 | `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event |
 
@@ -116,6 +120,7 @@ ref type posts with its config closed and open; add new ref types there.
 | `test/brando/villain/villain_test.exs` | Villain rendering tests |
 | `test/brando/villain/blocks/ref_apply_test.exs` | Ref apply_ref tests |
 | `test/brando_admin/components/form/block_field/` | Ops reducer, field ops, preview root, reload after save |
+| `test/brando_admin/live/block_window_test.exs` | Entries with more blocks than the page has |
 | `test/brando_admin/live/moved_block_content_test.exs` | Every kind of content a block holds, moved, edited and saved: add a new kind there |
 | `e2e/playwright/tests/blocks/` | E2E tests (recovery, reorder, copy/paste, live preview, edit session, footnotes, media, …) |
 | `test/support/edit_session_rejoin.ex` | Edit-session crash and rejoin through two real block fields (late rejoiner, unconfirmed ops, rows fixture); a rejoin test goes through it, never `EditSession.join/4` with built state |
@@ -187,10 +192,41 @@ end
 
 ### BlockField
 1. `mount/1` — assigns defaults (`outline_items`, `undo_stack`, slot drawer state, `live_preview_active?: false`)
-2. `update(assigns, socket)` — catch-all: `initialize_blocks/2` (guarded by `blocks_initialized` so it runs once), then joins the edit session
-3. `initialize_blocks` — builds `@seed_forms` (a uid-keyed map of mount-time seeds) and
-   the op store via `assign_ops(Ops.from_entry_blocks(entry_blocks))`. `@root_order` is the
-   store's render projection and is assigned **only** through `assign_ops/2`.
+2. `update(assigns, socket)` — catch-all: `initialize_blocks/2` (guarded by `blocks_initialized` so it runs once), then joins the edit session, then `open_window/2`
+3. `initialize_blocks` — builds the op store via `assign_ops(Ops.from_entry_blocks(entry_blocks))`.
+   `@root_order` is the store's render projection and is assigned **only** through `assign_ops/2`.
+4. `open_window` — builds `@seed_forms` (a uid-keyed map of mount-time seeds) for the blocks the
+   page opens with, from what the session holds.
+
+### Which blocks are on the page
+An entry opens with 20 blocks (`Window.limit/0`), every level and block field counted; the others
+are there when the editor gets near them. **Nothing may depend on a block being mounted**: a block
+of a long entry may never have been.
+
+- The list that draws a block says whether it is mounted: it has a seed form for it
+  (`@seed_forms` for roots, `@children_forms` for a block's own), or it draws a placeholder
+  (`@placeholders`) in the same wrapper, so indexes in the list hold. `assign_ops/2` ends in
+  `place_roots/1`, which gives every root of the store one of the two.
+- A seed comes with the uids that may mount in it (`mounts`), read when the block first makes its
+  children. A footnote or region drawer is always drawn, and its blocks count like others.
+- A block that has mounted stays until the form's process ends. Its text undo, selection, open
+  settings and uploads are in it, and one more costs a keystroke next to nothing.
+- `"show_blocks"` (`uids`, nearest first) draws up to 20 with the blocks they are in: `draw_roots/3`
+  for roots, `show_children` to each parent on the way, whose forms are made from the store since
+  its own may be behind. `b:blocks_shown` answers when they are drawn. An unknown uid does nothing.
+- A change to a block that is not mounted goes to the store like any other. Call `redescribe/2`
+  with its uid, for the placeholder's name, description, count and state.
+- A form made for a block that mounts is `stored_form/3`: the saved row when nothing has changed,
+  else `materialized_form/4`. With `errors: true` its invalid fields show their errors, which is how
+  a refused save shows in a block that mounts because of it.
+- A page that joins again names up to 40 blocks (`brando_blocks`, `BlockWindow/inUse.js`), and those
+  are in the join's render with the rows read in the same step (`Window.connect/1`,
+  `Form.in_one_step?/1`): LiveView recovers forms from that render alone.
+- What scans the page for blocks (footnote numbers, link anchors, notes) reads the placeholders'
+  `data-blocks`, `data-notes` and `data-anchors` too. A new scan does the same, or listens for
+  `brando:block-mounted`.
+- In a test, `Brando.Test.show_blocks/3` asks for them; in a browser spec, scroll to the
+  placeholder and wait for the block, or open an entry with 20 blocks or fewer.
 
 ### Block
 1. `mount/1` — attaches `Events.attach_block_events/1`
@@ -617,11 +653,23 @@ Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending transl
   for it, never a timer or a scan. It comes in the middle of the patch, before the hooks inside
   the block have mounted
 
+### `Brando.BlockWindow` (`assets/src/hooks/BlockWindow/index.js`)
+- Watches the placeholders of its block field and asks for those within a screen of the view, one
+  request at a time, never during a drag. ⌘F or Ctrl+F brings the rest, for the browser's find
+- It pushes from an empty element: LiveView locks the element a hook pushes from until the answer,
+  and drops a block added inside two such locks
+- While a request is out, `place.js` holds the block in the middle of the screen where it is through
+  each patch. The browser's own scroll anchoring can't be relied on: Safari has none, and Chrome
+  may hold on to the sidebar
+- On a lost connection each root's height goes in a stylesheet rule for its placeholder, so the page
+  that joins again is as long as it was
+
 ### Going to a block (`assets/src/hooks/Form/visitBlock.js`)
 - `visitBlock(uid, then, options)` is the only code that scrolls to a block or waits for one. It
   opens the form tab, collapsed blocks and closed drawers around it; the caller's `then(block)`
   marks and says where to go (`to`, `align`, `instant`, `focus`). `then(null)` is a block that is
-  not on the page: the visit stands until it is drawn
+  not on the page: the visit asks its placeholder for it (`brando:show-block`), stands until it is
+  drawn, and then jumps, since the way there would draw everything it passed
 - A collapsed block it opens is open in this editor's own view (`data-visit-open`, sticky,
   `uiCommands.js`), never through the checkbox: that would be an edit, for every editor. The class
   `collapsed` says what is shown here, the checkbox what is stored
@@ -746,8 +794,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
 - **Rendering derives from the store, seed forms are maps.** BlockField's keyed `:for`
   iterates `@root_order` (the store's projection, assigned ONLY via `assign_ops/2`);
   parent blocks iterate their `@block_list`. `@seed_forms`/`@children_forms` are
-  uid-keyed maps read once at a component's first mount — put on insert, drop on
-  delete, never reordered, never reconciled. There is no parallel ordered form list —
+  uid-keyed maps read once at a component's first mount — put when a block is drawn
+  or inserted, dropped on delete, never reordered, never reconciled. A block without
+  one has a placeholder. There is no parallel ordered form list —
   do not reintroduce one.
 - **The ONLY sanctioned parent→child form handoff after mount is `replace_form`**
   (cascades down the tree): used post-save (re-seed with fresh db ids) and when other

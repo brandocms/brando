@@ -681,6 +681,11 @@ on Brando itself):
   outline, delete, collapse) goes to `BlockField` by uid. It reads the block
   and its place from the store, changes the store, and then tells the blocks on
   the page what to show.
+- An entry opens with its first 20 blocks, the ones inside other blocks
+  counted. The rest are placeholders with their name and description until the
+  editor scrolls near them, goes to one or presses ⌘F (Ctrl+F). The store has
+  every block from the start, so a save, the preview and other editors' changes
+  don't depend on which are on the page.
 - Save, live preview and share all **materialize** entry changesets from the
   diff store in one pass. Sequence always derives from list order; untouched
   blocks produce empty updates (no SQL).
@@ -698,5 +703,8 @@ Practical implications:
   op store path: the handler that changed the form must go through
   `Block.assign_block_form/2` (or `Block.commit_ref_data/2` for media
   commits). A form assigned directly never reaches the store.
+- JavaScript that sets up something in a block has to do it when the block is
+  drawn, which can be long after the page loads. Listen for
+  `brando:block-mounted` on `document`; its `detail.uid` is the block's uid.
 - `BlockField rejected block op` log errors mean the op state and the UI
   state disagree — report them; they are never expected in normal operation.
