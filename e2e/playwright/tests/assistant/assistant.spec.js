@@ -89,5 +89,27 @@ test('uploads media, prepares a proposal from a message and applies it', async (
   // The page settles in the frames after a resize, so poll the measurement
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
   await page.screenshot({ path: testInfo.outputPath('assistant-applied-mobile.png'), fullPage: true })
+
+  // The entry's form ends with the added block and the image in it, and is back
+  // as it was after Undo.
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const conversation = page.url()
+  const form = await review.locator('.assistant-card').getByRole('link', { name: 'Index' }).getAttribute('href')
+  const blocks = () =>
+    page.locator('[id^="base-block-"]').evaluateAll(els => [...new Set(els.map(el => el.dataset.blockUid).filter(Boolean))])
+  await page.goto(form)
+  await syncLV(page)
+  const applied = await blocks()
+  expect(applied.length).toBeGreaterThan(2)
+
+  await page.goto(conversation)
+  await syncLV(page)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'OK' }).click()
+  await expect(review.getByRole('heading', { name: 'Undone' })).toBeVisible()
+
+  await page.goto(form)
+  await syncLV(page)
+  await expect.poll(blocks).toEqual(applied.slice(0, -2))
   expect(errors).toEqual([])
 })

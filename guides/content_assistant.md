@@ -636,8 +636,9 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
 - **A block it removed is of a module in the trash.** Restore the module first.
 
 Only the person who applied a proposal can undo it, with the permissions to
-change and restore its entries. What is kept for undo is never shown, and goes
-once the proposal is undone or its site or environment is deleted.
+change and restore its entries. What is kept for undo is never shown. It is
+deleted when the proposal is undone, when an entry it changed is deleted for
+good, and with its site or environment.
 
 ## Limits
 

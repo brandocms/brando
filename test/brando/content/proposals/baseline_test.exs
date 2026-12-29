@@ -83,6 +83,23 @@ defmodule Brando.Content.Proposals.BaselineTest do
     assert Baseline.source(undo, receipt, "category", saved, [title, note]) == :error
   end
 
+  test "a snapshot gives back only what differs from the entry", c do
+    alias Brando.Content.Proposals.{Receipt, SetFields}
+
+    # The snapshot drops `updated_at` from the map
+    Repo.update!(Ecto.Changeset.change(c.work, breadcrumbs: [%{"title" => "Work", "updated_at" => "2026"}]))
+    entry = Catalog.load!(Page, c.work.id, c.user)
+    before = %{"entry" => Params.snapshot(entry), "fingerprint" => Transfer.entry_fingerprint(entry), "revision" => nil}
+    saved = %{entry | title: "Renamed"}
+
+    title = %SetFields{target: {Page, entry.id}, fields: %{"title" => "Renamed"}}
+    receipt = %Receipt{id: Ecto.UUID.generate(), before: %{"work" => before}, after: %{}}
+    assert {:ok, source} = Baseline.source(%{documents: %{}, saved: %{}}, receipt, "work", saved, [title])
+    assert source.title == "Work"
+    refute Map.has_key?(source, :breadcrumbs)
+    refute Map.has_key?(source, :entry_blocks)
+  end
+
   test "a receipt does not show what it keeps for undo", c do
     receipt = %Brando.Content.Proposals.Receipt{undo: "kept for undo", actor_id: c.user.id}
     refute inspect(receipt) =~ "kept for undo"

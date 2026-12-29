@@ -530,6 +530,22 @@ defmodule Brando.Content.Proposals.UndoTest do
   defp rename_document(%{documents: documents}, c),
     do: %{documents: Map.new(documents, fn {_key, document} -> {key(c), document} end), saved: %{}}
 
+  test "what the receipt keeps goes with an entry deleted for good", c do
+    kept? = fn proposal -> Repo.one!(from(r in Receipt, where: r.id == ^proposal.id, select: not is_nil(r.undo))) end
+    title = &%SetFields{target: {Page, &1.id}, fields: %{title: "Renamed"}}
+    [proposal, other] = for page <- [c.page, c.identity], do: apply!([title.(page)], c.user)
+    assert kept?.(proposal) and kept?.(other)
+
+    {:ok, _} = Brando.Repo.soft_delete(Repo.get!(Page, c.page.id))
+    assert kept?.(proposal)
+    {:ok, :ok} = Repo.transaction(fn -> Brando.SoftDelete.Query.purge_entries(Page, [c.page.id], c.user) end)
+
+    refute Repo.get(Page, c.page.id)
+    refute kept?.(proposal)
+    assert kept?.(other)
+    assert {:error, _} = Proposals.undo(proposal.id, c.user)
+  end
+
   describe "several entries" do
     # The entries are put back in the order of their keys, so the last one fails
     # after the first is written

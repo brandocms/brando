@@ -39,6 +39,7 @@ defmodule Brando.Content.Proposals.Baseline do
   alias Brando.Content.Proposals.{Receipt, SetFields, SyncTranslation, Translate}
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Drafts.Params
   alias Brando.Galleries.Gallery
   alias Brando.Repo
   alias Brando.Revisions
@@ -93,6 +94,24 @@ defmodule Brando.Content.Proposals.Baseline do
       nil -> %{documents: %{}, saved: %{}}
       undo -> Utils.binary_to_term(undo)
     end
+  end
+
+  @doc """
+  Clears what receipts keep for undo of the entry `id` of `schema`, deleted for
+  good, as its revisions are deleted: a proposal that changed it has no undo.
+  """
+  @spec forget(module() | String.t(), integer()) :: :ok
+  def forget(schema, id) do
+    key = "#{schema |> to_string() |> String.replace_prefix("Elixir.", "")}:#{id}"
+
+    Repo.update_all(
+      from(r in Receipt,
+        where: r.scope == ^Transfer.scope() and not is_nil(r.undo) and fragment("jsonb_exists(?, ?)", r.after, ^key)
+      ),
+      set: [undo: nil]
+    )
+
+    :ok
   end
 
   @doc "Whether `entry`, saved under `key`, is as the proposal of `receipt` left it, lists included."
@@ -165,9 +184,15 @@ defmodule Brando.Content.Proposals.Baseline do
 
   defp from_revision(_before, _unverified, _entry), do: :error
 
-  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, [], %schema{}) do
-    entry = snapshot |> to_struct(schema) |> only(snapshot)
-    if Transfer.entry_fingerprint?(entry, fingerprint), do: {:ok, entry}, else: :error
+  # What the entry still has is left out: a snapshot drops some keys of a map
+  # field, such as `updated_at`.
+  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, [], %schema{} = entry) do
+    before = snapshot |> to_struct(schema) |> only(snapshot)
+    current = Params.snapshot(entry)
+
+    if Transfer.entry_fingerprint?(before, fingerprint),
+      do: {:ok, only(before, Map.reject(snapshot, fn {key, value} -> current[key] == value end))},
+      else: :error
   rescue
     error ->
       Logger.warning(
