@@ -11,7 +11,8 @@ import { expect, expected } from './place'
 // them, with a screen to spare above and below, and asks for those that are
 // near ("show_blocks"). One set is asked for at a time, and the next is picked
 // from where the page is then, so a scrollbar pulled to the end brings what is
-// there, not all it passed. A block that has come stays.
+// there, not all it passed. A block that has come stays. One the server turns out
+// not to have is left alone.
 //
 // A visit to a block (`Form/visitBlock.js`) asks here too, at once. So does the
 // browser's own find: ⌘F, or Ctrl+F, brings the rest, a set at a time, for it to
@@ -50,6 +51,9 @@ export default () => ({
     this.request = null
     this.all = false
     this.asked = new Set()
+    // The placeholders asked for last, and those whose block does not come
+    this.wanted = []
+    this.missing = new WeakSet()
 
     this.observer = new IntersectionObserver(entries => {
       entries.forEach(({ target, isIntersecting }) => {
@@ -62,7 +66,7 @@ export default () => ({
     this.onPlaceholder = ({ target, detail }) => {
       if (target.matches(PLACEHOLDER)) this.observer.observe(target)
       if (detail.notes) this.renumber()
-      if (this.all) this.askSoon()
+      if (this.missing.delete(target) || this.all) this.askSoon()
     }
     this.onShow = ({ detail }) => this.push([detail.uid])
     this.onFind = event => {
@@ -88,6 +92,9 @@ export default () => ({
       this.answered(request)
       if (request !== this.request) return
       this.request = null
+      // The nearest one is always drawn, however many are in it.
+      const [nearest] = this.wanted
+      if (nearest.isConnected) this.missing.add(nearest)
       this.askSoon()
     })
     this.field.querySelectorAll(PLACEHOLDER).forEach(el => this.observer.observe(el))
@@ -108,6 +115,7 @@ export default () => ({
 
   reconnected() {
     expected(this)
+    this.missing = new WeakSet()
     this.askSoon()
   },
 
@@ -127,13 +135,14 @@ export default () => ({
   ask() {
     if (this.request || Sortable.dragged) return
     const waiting = this.all ? [...this.field.querySelectorAll(PLACEHOLDER)] : [...this.near].filter(el => el.isConnected)
-    const uids = waiting
-      .map(el => ({ uid: el.dataset.blockPlaceholder, away: distance(el) }))
+    this.wanted = waiting
+      .filter(el => !this.missing.has(el))
+      .map(el => ({ el, away: distance(el) }))
       .filter(({ away }) => away !== null)
       .sort((a, b) => a.away - b.away)
       .slice(0, MOST)
-      .map(({ uid }) => uid)
-    if (uids.length) this.request = this.push(uids)
+      .map(({ el }) => el)
+    if (this.wanted.length) this.request = this.push(this.wanted.map(el => el.dataset.blockPlaceholder))
     else this.all = false
   },
 

@@ -14,6 +14,7 @@ let frames
 let observer
 let dragged
 let waiting
+let unknown
 let field
 let hook
 let sent
@@ -43,9 +44,9 @@ const fire = (type, detail, target) => {
   if (target) Object.defineProperty(event, 'target', { value: target })
   field.dispatchEvent(event)
 }
-// The server's answer: the blocks are on the page.
+// The server's answer: the blocks it has are on the page.
 const answer = (request = sent.at(-1).request) => {
-  sent.find(one => one.request === request).uids.forEach(uid => {
+  sent.find(one => one.request === request).uids.filter(uid => !unknown.includes(uid)).forEach(uid => {
     const el = waiting.find(one => one.uid === uid)
     if (el) el.isConnected = false
   })
@@ -57,6 +58,7 @@ const asked = () => sent.splice(0).map(({ uids }) => uids.join(' '))
 beforeEach(async () => {
   frames = []
   waiting = []
+  unknown = []
   sent = []
   dragged = null
   globalThis.window = Object.assign(new EventTarget(), { innerHeight: 800 })
@@ -135,6 +137,31 @@ test('nothing is asked for while a block is dragged', () => {
   dragged = null
   frame()
   assert.deepEqual(asked(), ['a'])
+})
+
+test('a block the server does not have is not asked for over and over', () => {
+  unknown = ['gone']
+  const gone = placeholder('gone', 1000)
+  near(gone, placeholder('known', 900))
+  answer()
+  frame()
+  answer()
+  frame()
+  near(gone)
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'f', ctrlKey: true }))
+  frame()
+  assert.deepEqual(asked(), ['known gone', 'gone'], 'the nearest always comes, so that is all')
+
+  // Its placeholder has changed, so the server has it now. So may one that comes back.
+  fire('brando:block-placeholder', { blocks: ['gone'] }, gone)
+  frame()
+  answer()
+  frame()
+  assert.deepEqual(asked(), ['gone'])
+  hook.disconnected()
+  hook.reconnected()
+  frame()
+  assert.deepEqual(asked(), ['gone'])
 })
 
 test('a visit asks at once, and does not end the wait for what is near', () => {
