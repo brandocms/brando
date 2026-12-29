@@ -70,6 +70,22 @@ test('a colleague shows in a block drawn after the word of them, and drawn again
   assert.equal(presence.place(7), undefined)
 })
 
+test('a colleague is not drawn from before the connection was lost', () => {
+  const el = new EventTarget()
+  const presence = fieldPresence({ el, js: () => js })
+  mount(el, 'a')
+  presence.inBlock({ uid: 'a', user_id: 7, field: null, label: null, name: 'Ingrid Berg' })
+  assert.equal(blocks.a.attributes['data-block-presence-user'], '7')
+
+  presence.disconnected()
+  assert.deepEqual(blocks.a.attributes, {})
+  assert.deepEqual(mount(el, 'a').attributes, {}, 'the blocks are drawn anew when it is back')
+  assert.equal(presence.place(7).uid, 'a')
+
+  presence.inBlock({ uid: 'a', user_id: 7, field: null, label: null, name: 'Ingrid Berg' })
+  assert.equal(blocks.a.attributes['data-block-presence-user'], '7')
+})
+
 test('a collection says when it is drawn, as a block does', () => {
   const el = Object.assign(new EventTarget(), { parentElement: { dataset: { blockSlot: 'notes' } } })
   const heard = []

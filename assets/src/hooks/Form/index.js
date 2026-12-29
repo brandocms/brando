@@ -363,6 +363,7 @@ export default (app) => ({
 
   disconnected() {
     this.textSession(null)
+    this.presence.disconnected()
     this.draftRecovery?.disconnected()
     this.trackOfflineEdits(true)
   },

@@ -500,4 +500,23 @@ test.describe('Going to a block', () => {
     await expect(drawer.locator(`#base-block-${uid}`)).toBeInViewport()
     await expect(drawer.getByRole('heading', { name: 'Footnote', exact: true })).toBeVisible()
   })
+
+  test('a colleague who leaves while the connection is lost is not drawn again', async ({ page, secondUserPage }) => {
+    await routeLiveSocket(page)
+    await openEditor(page)
+    await secondUserPage.goto('/admin/pages/update/1')
+    await syncLV(secondUserPage)
+    await nameField(secondUserPage).click()
+    // The outermost block around the field carries it.
+    const theirs = page.locator('.block[data-block-presence-user]')
+    await expect(theirs).toHaveCount(1)
+
+    await dropConnection(page)
+    await expect(theirs).toHaveCount(0)
+    await secondUserPage.goto('/admin')
+    await syncLV(secondUserPage)
+    await restoreConnection(page)
+    await expect(nameField(page)).toBeVisible()
+    await expect(theirs).toHaveCount(0)
+  })
 })

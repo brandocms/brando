@@ -176,6 +176,15 @@ export default function fieldPresence(hook) {
       clearMarks(hook.js(), userId)
     },
 
+    // No word comes of who leaves while the connection is lost. Who is still in
+    // a block shows again as they move.
+    disconnected() {
+      places.forEach((place, userId) => {
+        place.here = false
+        clearMarks(hook.js(), userId)
+      })
+    },
+
     destroy: () => hook.el.removeEventListener('brando:block-mounted', onBlockMounted),
   }
 }
