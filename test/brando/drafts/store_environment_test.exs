@@ -153,6 +153,66 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
     assert header(live)
   end
 
+  describe "a save from a page opened" do
+    setup c do
+      page = Brando.Repo.get!(Page, c.page.id)
+      change = &Ecto.Changeset.change/2
+
+      # The sequence of the page table's IDs stays in `public`: with an ID, a first save has a receipt
+      new = %Page{language: :en, template: "default.html", status: :draft}
+      creation = draft(Page, c.owner, content_id: c.draft.content_id)
+
+      {:ok,
+       save: fn ->
+         page
+         |> change.(title: "Old content")
+         |> Drafts.collect([flush(c.draft, [settled("title", 1)])])
+         |> Brando.Repo.update()
+       end,
+       first_save: fn ->
+         new
+         |> change.(id: 9001, title: "New page", uri: "new")
+         |> Drafts.first_save(flush(creation, [settled("title", 1)]))
+         |> Brando.Repo.insert()
+       end}
+    end
+
+    defp titles, do: Brando.Repo.all(from(p in Page, order_by: p.id, select: p.title))
+
+    test "before a copy is refused, and leaves the new content as it is", c do
+      assert {:ok, _} = c.copy.()
+
+      for save <- [c.save, c.first_save] do
+        assert {:error, refused} = save.()
+        assert Drafts.content_replaced?(refused)
+        assert Drafts.saved_entry(refused) == nil
+      end
+
+      assert titles() == ["Page"]
+      assert Repo.aggregate(RecoveryDraft, :count) == 0
+    end
+
+    test "before a copy that has named the new content is refused", c do
+      save = pause(c.save, "FOR UPDATE")
+      copy = waiter(c.copy)
+      assert {:error, refused} = resume(save)
+      assert Drafts.content_replaced?(refused)
+      assert {:ok, _} = Task.await(copy, 60_000)
+      assert titles() == ["Page"]
+    end
+
+    test "on the present content is saved before the copy replaces it", c do
+      for save <- [c.save, c.first_save] do
+        saved = hold(save)
+        copy = waiter(fn -> Registry.put_content_id(c.prefix, c.draft.content_id) end)
+        assert {:ok, _} = commit(saved)
+        assert :ok = Task.await(copy)
+      end
+
+      assert titles() == ["Old content", "New page"]
+    end
+  end
+
   # An account's own record is in every environment, so dropping the schema
   # does not keep a write of its form waiting: the lock on its content does
   test "a write the environment's deletion waited for goes with it", c do

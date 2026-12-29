@@ -116,14 +116,13 @@ defmodule Brando.Drafts.Store do
   # What must still be there, and stay until the write has committed
   defp hold!(%{entry_id: nil} = draft) do
     schema = schema(draft)
-    # A table that is read cannot be dropped
-    Repo.one(from(e in schema, select: 1, limit: 1), [prefix: draft.scope] ++ @no_log)
+    hold_table(schema, draft.scope)
     hold_content!(draft)
     hold_owner!(draft)
     hold_creation(draft)
 
     # Its first save can have committed since the flush was collected
-    case created_entry(schema, draft, draft.content_id) do
+    case created_entry(schema, draft) do
       nil -> draft
       id -> %{draft | entry_id: id}
     end
@@ -156,10 +155,15 @@ defmodule Brando.Drafts.Store do
     Repo.one(query, [prefix: scope] ++ @no_log) == true
   end
 
+  # A new entry has no row yet. A table that is read cannot be dropped.
+  defp hold_table(schema, scope), do: Repo.one(from(e in schema, select: 1, limit: 1), [prefix: scope] ++ @no_log)
+
   defp hold_content!(draft) do
-    unless Registry.content_id(draft.scope, lock: true) == {:ok, draft.content_id},
-      do: Repo.rollback(:content_replaced)
+    unless hold_content(draft), do: Repo.rollback(:content_replaced)
   end
+
+  # Whether the content is still what the form was opened on
+  defp hold_content(draft), do: Registry.content_id(draft.scope, lock: true) == {:ok, draft.content_id}
 
   # Before any draft: purging the account deletes its drafts after its row
   defp hold_owner!(draft) do
@@ -178,7 +182,7 @@ defmodule Brando.Drafts.Store do
 
   # The entry the first save of a creation wrote. A receipt counts only for
   # the content it was written for, and while the entry is there.
-  defp created_entry(schema, %{creation_id: creation_id, scope: scope}, content_id) do
+  defp created_entry(schema, %{creation_id: creation_id, scope: scope, content_id: content_id}) do
     receipt =
       Repo.one(
         from(d in RecoveryDraft,
@@ -450,6 +454,10 @@ defmodule Brando.Drafts.Store do
   operations that were collected; a draft that has changed hands or holds
   another operation is left as it is. An update without changes writes
   nothing, and marks nothing.
+
+  On other content than the form was opened on (each draft's `content_id`)
+  the save is refused, with a changeset that `content_replaced?/1`. Name the
+  saving account's draft also when nothing of it was collected.
   """
   @spec collect(Changeset.t(), [flush()]) :: Changeset.t()
   def collect(changeset, []), do: changeset
@@ -459,9 +467,23 @@ defmodule Brando.Drafts.Store do
       # Before the drafts, as a flush does. The update that follows can need
       # this lock (a changed slug), and would wait for a flush waiting for us.
       hold_entry(schema, id, :update, Brando.Drafts.scope())
-      mark_collected(flushes)
-      changeset
+
+      if Enum.all?(flushes, &hold_content(&1.draft)) do
+        mark_collected(flushes)
+        changeset
+      else
+        refuse_replaced(changeset)
+      end
     end)
+  end
+
+  defp refuse_replaced(changeset),
+    do: Changeset.add_error(changeset, :id, "belongs to content that was replaced", validation: :content_replaced)
+
+  @doc "Whether a save was refused because an environment copy replaced the content its form was opened on."
+  @spec content_replaced?(Changeset.t()) :: boolean()
+  def content_replaced?(%Changeset{errors: errors}) do
+    match?({_message, [validation: :content_replaced]}, errors[:id])
   end
 
   defp mark_collected(flushes) do
@@ -489,7 +511,8 @@ defmodule Brando.Drafts.Store do
   the creation's draft as a receipt, or on a closed draft of its own when
   that one is not stored yet. A second first save, at the same time or after
   a callback failed, finds the receipt and is refused with a changeset whose
-  `saved_entry/1` is the entry. The collected edits are marked, as `collect/2` does.
+  `saved_entry/1` is the entry. The collected edits are marked, and other
+  content than the form was opened on refused, as `collect/2` does.
 
   A refused insert returns the changeset with the ID it had taken: pass it
   through `clear_reserved_id/1`. An entry whose ID no sequence gives is
@@ -498,29 +521,30 @@ defmodule Brando.Drafts.Store do
   @spec first_save(Changeset.t(), flush()) :: Changeset.t()
   def first_save(changeset, %{draft: %RecoveryDraft{} = draft} = flush) do
     Changeset.prepare_changes(changeset, fn %{data: %schema{}} = changeset ->
-      content_id =
-        case Registry.content_id(draft.scope, lock: true) do
-          {:ok, content_id} -> content_id
-          :error -> nil
-        end
-
-      hold_entry(User, draft.owner_id, :share, "public")
-      hold_creation(draft)
-
-      case created_entry(schema, draft, content_id) do
-        nil -> reserve(changeset, schema, flush, content_id)
-        id -> Changeset.add_error(changeset, :id, "has already been saved", validation: :first_save, entry_id: id)
+      if hold_content(draft) do
+        hold_entry(User, draft.owner_id, :share, "public")
+        hold_creation(draft)
+        create_once(changeset, schema, flush)
+      else
+        refuse_replaced(changeset)
       end
     end)
   end
 
-  defp reserve(changeset, schema, flush, content_id) do
+  defp create_once(changeset, schema, flush) do
+    case created_entry(schema, flush.draft) do
+      nil -> reserve(changeset, schema, flush)
+      id -> Changeset.add_error(changeset, :id, "has already been saved", validation: :first_save, entry_id: id)
+    end
+  end
+
+  defp reserve(changeset, schema, flush) do
     case changeset.changes[:id] || Repo.next_id(schema) do
       nil ->
         changeset
 
       id ->
-        write_receipt(%{flush.draft | entry_id: id, content_id: content_id})
+        write_receipt(%{flush.draft | entry_id: id})
         mark_collected([flush])
         Changeset.put_change(changeset, :id, id)
     end
