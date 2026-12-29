@@ -1957,12 +1957,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         copied_parent = for {parent, uids} <- tree, uid <- uids, into: %{}, do: {uid, parent}
         release_leaving(socket.assigns.block_ops, copied_parent)
 
-        # What a moved block's gallery holds is only shown: the store has it
-        # from the copy, by its id.
-        user_id = socket.assigns.current_user.id
-
-        forms =
-          for {uid, form} <- forms, do: {uid, to_form(show_galleries(form.source, user_id), as: form.name, id: form.id)}
+        forms = Enum.map(forms, &shown_copy(&1, socket.assigns.current_user.id))
 
         for {uid, form} <- forms, uid in socket.assigns.root_order do
           send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
@@ -1976,6 +1971,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> clear_undo()
     end
   end
+
+  # What a moved block's gallery holds is only shown: the store has it from the
+  # copy, by its id.
+  defp shown_copy({uid, form}, user_id),
+    do: {uid, form.source |> show_galleries(user_id) |> to_form(as: form.name, id: form.id)}
 
   # A tab that does not edit takes no op (`apply_block_op/3`), so its roots
   # stay as it shows them: one the copy left out keeps the form it had.
