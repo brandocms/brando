@@ -397,15 +397,30 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       {a, b} = editors(c)
       [walk, _, _] = c.modules
       open_options(a, "tour_modules")
-      click = push_click(a, option("tour_modules", walk))
-      again = fn push -> click.(&push.(&1, &2, &3, Map.put(&4, "pick", "false"))) end
-
-      queue_events(a, fn push ->
-        click.(push)
-        again.(push)
-      end)
-
+      twice(a, option("tour_modules", walk))
       for view <- [a, b], do: assert(picked(view) == [])
+    end
+
+    # The browser shows the choice at once, so the second click takes it back
+    defp twice(view, selector) do
+      click = push_click(view, selector)
+
+      queue_events(view, fn push ->
+        click.(push)
+        click.(&push.(&1, &2, &3, Map.put(&4, "pick", false)))
+      end)
+    end
+
+    @tag picks: [0, 1]
+    test "of a stored one that was taken out, made and taken back at once, leave it out", c do
+      {a, b} = editors(c)
+      [walk, swim, _] = c.modules
+      open_options(a, "tour_modules")
+      a |> element(option("tour_modules", walk)) |> render_click()
+      twice(a, option("tour_modules", walk))
+      for view <- [a, b], do: await(fn -> picked(view) == [swim.id] end)
+      save(a)
+      assert Enum.map(stored(c.entry).tour_modules, & &1.module_id) == [swim.id]
     end
 
     for field <- ["tour_modules", "stops_0_stop_modules"] do
@@ -530,6 +545,21 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       end
 
       save(b)
+      assert stored(c.entry).related_entries == []
+    end
+
+    test "stored, taken out, and then picked and taken back at once stay out", c do
+      [pier, _] = c.identifiers
+      %{related: join} = Tour.__schema__(:association, :related_entries)
+      Repo.insert!(struct!(join, parent_id: c.entry.id, identifier_id: pier.id, sequence: 0))
+      {a, b} = editors(c)
+      a |> element("#tour_related_entries-field-wrapper button", "Select entries") |> render_click()
+      option = "#tour_related_entries-entries-options [data-id='#{pier.id}']"
+      a |> element(option) |> render_click()
+      await(fn -> related(b) == [] end)
+      twice(a, option)
+      for view <- [a, b], do: assert(related(view) == [])
+      save(a)
       assert stored(c.entry).related_entries == []
     end
   end

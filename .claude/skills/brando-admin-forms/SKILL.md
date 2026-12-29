@@ -27,7 +27,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   its way to replace another (`replacing`). That is never saved, and a card
   removed while its file uploads leaves a removed row behind in the session
   (`EntryRows.upload_key/1`), so the file adds nothing when it lands, also in
-  a form that came back meanwhile. The form tells it that a save begins, for
+  a form that came back meanwhile. A file that would replace an asset is given
+  up when its editor picks another, and stays in the library when the card
+  shows another by the time it lands. The form tells it that a save begins, for
   the warning about uploads still running (`"saving"`), and when a restored
   copy ends them (`"drop_uploads"`).
   Changing an assign alone does not update the streamed DOM: a card is drawn

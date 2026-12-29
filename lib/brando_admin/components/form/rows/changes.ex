@@ -633,7 +633,12 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   def op(ctx, list, {:insert, row, :last}, opts), do: added(ctx, list, row, List.last(keys(ctx, list)), opts)
   def op(ctx, list, {:insert, row, anchor}, opts), do: added(ctx, list, row, name(ctx, list, anchor), opts)
   def op(ctx, list, {:pick, row}, opts), do: op(ctx, list, {:insert, row, :last}, opts)
-  def op(ctx, list, {:unpick, rows}, opts), do: Enum.flat_map(rows, &op(ctx, list, {:remove, &1}, opts))
+
+  def op(ctx, list, {:unpick, rows}, opts) do
+    rows = rows ++ for("new-pick-" <> value <- rows, do: brought_back(ctx, list, value))
+    rows |> Enum.uniq() |> Enum.flat_map(&op(ctx, list, {:remove, &1}, opts))
+  end
+
   def op(ctx, list, {:remove, row}, opts), do: for(row <- present(ctx, list, row), do: remove(ctx, list, row, opts))
 
   # What the upload `ref` puts in, once, whichever form it lands in
@@ -665,6 +670,12 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     do: if(dropped?(ctx, list, ref), do: [], else: op(ctx, list, {:put, row, values}, opts))
 
   def op(_, list, {:drop_upload, ref}, opts), do: [member(list, upload_key(ref), :absent, :present, opts)]
+
+  # The key of a pick made just now of what a stored row points to: that row's
+  defp brought_back(ctx, list, value) do
+    spec = Rows.spec(ctx, list)
+    picked(ctx, spec, list, spec.pick && [{spec.pick, value}])
+  end
 
   defp keys(ctx, list), do: for({key, _} <- Rows.rows(ctx, list), do: key)
   defp name(ctx, list, row), do: Registers.canonical_row(list, row, ctx.names)

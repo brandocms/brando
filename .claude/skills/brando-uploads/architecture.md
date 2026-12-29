@@ -146,7 +146,11 @@ The `video_upload_url_ready` payload carries an `upload_token` signed for the
 video, the user and the `request_ref` (`ProviderVideoUpload.ready_payload/4`);
 `video_upload_complete` sends it back instead of a video id, and
 `ProviderVideoUpload.complete/3` refuses any completion without a token this
-user was given for that request, for a video they created.
+user was given for that request, for a video they created. A completion that
+gets no answer, as the connection is down, is sent again when it is back
+(`reconnected()` in `shared/providerVideoUploader.js`), to a component that has
+mounted again. One can come twice, so what a receiver does with it must be
+harmless when repeated.
 Cloudflare provisions one-time direct-user tus uploads, tracks `:uploading` →
 `:processing`, verifies raw-body webhook HMACs and persists playback, thumbnail,
 dimensions and duration.
