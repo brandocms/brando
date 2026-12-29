@@ -114,8 +114,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> length(state(c.article).order) == 4 end)
     [_, _, _, uid] = state(c.article).order
     await(fn -> has_element?(c.a, "#entry_block_form-#{uid}") end)
-    message = [event: "insert_block", module_id: item.id, type: :module_entry, sequence: 0]
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form.Block, [{:id, "block-#{uid}"} | message])
+    blocks(c.a, event: "insert_block", parent_uid: uid, module_id: item.id, type: :module_entry, sequence: 0)
     await(fn -> match?([_], state(c.article).child_order[uid]) end)
     uid
   end

@@ -31,13 +31,8 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
   defp add_item(view, row, c) do
     known = Enum.map(shown_row(view, row), &elem(&1, 0))
 
-    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.Block,
-      id: "block-#{row}",
-      event: "insert_block",
-      module_id: c.item.id,
-      type: :module_entry,
-      sequence: length(known)
-    )
+    picked = [module_id: c.item.id, type: :module_entry, sequence: length(known)]
+    blocks(view, [event: "insert_block", parent_uid: row] ++ picked)
 
     await(fn -> length(shown_row(view, row)) > length(known) end)
     [uid] = Enum.map(shown_row(view, row), &elem(&1, 0)) -- known
