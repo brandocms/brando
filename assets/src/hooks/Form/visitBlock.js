@@ -40,6 +40,8 @@ const TEXT_FIELD = 'input, textarea, select, [contenteditable="true"]'
 let current = null
 // Counts the visits and this editor's own moves: what came last wins.
 let moves = 0
+// Counts the visits alone, for a dialog that hands the focus back (`Modal`).
+export let visits = 0
 
 // A drawer that opens on the way keeps the focus itself until then, off its
 // first button (the BlockSlot hook).
@@ -117,6 +119,7 @@ export function blockMounted(uid, signal) {
 function startVisit(run, givesFocus = false) {
   current?.abort()
   moves++
+  visits++
   const visit = Object.assign(new AbortController(), { givesFocus })
   const { signal } = visit
   const end = () => visit.abort()

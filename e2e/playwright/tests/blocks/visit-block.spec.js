@@ -501,6 +501,18 @@ test.describe('Going to a block', () => {
     await expect(drawer.getByRole('heading', { name: 'Footnote', exact: true })).toBeVisible()
   })
 
+  test('a dialog brings the page back to the control that opened it, unless a block has been gone to', async ({ page }) => {
+    await openEditor(page)
+    const plus = page.locator('.blocks-wrapper > .blocks-content > .block-plus-wrapper button.block-plus')
+    await plus.click()
+    await expect(page.getByRole('button', { name: '05 LIVE PREVIEW TEST' })).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect(plus).not.toBeInViewport()
+    await page.keyboard.press('Escape')
+    await expect(plus).toBeFocused()
+    await expect(plus).toBeInViewport()
+  })
+
   test('a colleague who leaves while the connection is lost is not drawn again', async ({ page, secondUserPage }) => {
     await routeLiveSocket(page)
     await openEditor(page)
