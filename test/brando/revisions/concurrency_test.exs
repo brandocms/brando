@@ -10,6 +10,10 @@ defmodule Brando.Revisions.ConcurrencyTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.Migration
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.CreateEntry
+  alias Brando.Content.Proposals.Record
+  alias Brando.Content.Proposals.SetFields
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -378,6 +382,47 @@ defmodule Brando.Revisions.ConcurrencyTest do
     end
   end
 
+  for mode <- [:legacy, :groups], work <- [:undo_move, :undo_create, :apply_move] do
+    # As the move above, for what a proposal and its undo write
+    @tag mode: mode
+    test "a proposal waits for the delete of a page it works under without holding a page (#{mode}, #{work})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+      move = &%SetFields{target: {Page, child.id}, fields: %{parent_id: &1.id}}
+      status = &Repo.get!(Record, &1.id).status
+
+      {proposal, deleted, write} =
+        case unquote(work) do
+          :undo_move ->
+            proposal = applied!([move.(other)], c.user)
+            {proposal, other, fn -> Proposals.undo(proposal.id, c.user) end}
+
+          :undo_create ->
+            fields = Map.take(page_params("New", c.page.id), [:title, :uri, :language, :template, :parent_id])
+            proposal = applied!([%CreateEntry{schema: Page, ref: "new", fields: fields}], c.user)
+            {proposal, c.page, fn -> Proposals.undo(proposal.id, c.user) end}
+
+          :apply_move ->
+            proposal = approved!([move.(other)], c.user)
+            {proposal, c.page, fn -> Proposals.apply(proposal.id, proposal.version, c.user) end}
+        end
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(deleted.id, c.user) end)
+      written = Task.async(write)
+      settle(written)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, _} = Task.await(written, 10_000)
+      assert Repo.get!(Page, deleted.id).deleted_at
+      assert status.(proposal) == if(unquote(work) == :apply_move, do: "applied", else: "undone")
+
+      # Where it was before the proposal, or where the proposal puts it
+      parent = if unquote(work) == :apply_move, do: other, else: c.page
+      assert Repo.get!(Page, child.id).parent_id == parent.id
+    end
+  end
+
   for mode <- [:legacy, :groups] do
     describe "the sweep, when a page changes after it found it due (#{mode})" do
       @describetag mode: mode
@@ -537,6 +582,18 @@ defmodule Brando.Revisions.ConcurrencyTest do
         assert [%{args: %{"status" => "published"}}] = waiting_jobs(c.page)
       end
     end
+  end
+
+  defp approved!(operations, user) do
+    {:ok, %{problems: []} = proposal} = Proposals.propose(operations, user)
+    {:ok, _} = Proposals.approve(proposal.id, proposal.version, user)
+    proposal
+  end
+
+  defp applied!(operations, user) do
+    proposal = approved!(operations, user)
+    {:ok, _} = Proposals.apply(proposal.id, proposal.version, user)
+    proposal
   end
 
   # What pauses a process waiting for `point`, once the query has run

@@ -4303,11 +4303,12 @@ defmodule Brando.Content.Proposals do
 
   defp undo_locked!(id, actor, user) do
     lock_proposals!()
-    record = record!(id, actor, lock: true)
     receipt = receipt(id, actor)
+    saved = if receipt, do: saved_entries(receipt), else: []
+    lock_before_rows!(for {_key, schema, _id} <- saved, do: schema)
+    record = record!(id, actor, lock: true)
     ensure_undoable!(record, receipt)
 
-    saved = saved_entries(receipt)
     lock_saved!(saved, receipt, actor)
     entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
     undo = Baseline.undo(receipt)
@@ -4968,18 +4969,29 @@ defmodule Brando.Content.Proposals do
     result
   end
 
-  # One apply or undo at a time in a site's environment. Then it queues behind a
-  # definition apply, before it locks the modules the entries' blocks use
-  # (`Blocks.lock_block_content_tables/0`).
+  # One apply or undo at a time in a site's environment
   defp lock_proposals! do
     Ecto.Adapters.SQL.query!(Repo.repo(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       "brando-content-proposal:" <> Transfer.scope()
     ])
+  end
 
+  # What an apply or an undo of entries of `schemas` takes before any row, in the
+  # order a save does. After the page tree it queues behind a definition apply,
+  # before it locks the modules the entries' blocks use
+  # (`Blocks.lock_block_content_tables/0`).
+  defp lock_before_rows!(schemas) do
+    lock_page_tree(schemas)
     Blocks.lock_block_content_tables()
   end
 
+  # A page can get a parent or a translation, or be deleted. Waiting for the page
+  # tree's lock then, with pages locked, would deadlock with the delete of a page
+  # above.
+  defp lock_page_tree(schemas), do: if(Brando.Pages.Page in schemas, do: Brando.Pages.lock_page_tree())
+
   defp apply_locked!(proposal, actor, user, opts) do
+    proposal.targets |> Map.keys() |> Enum.map(&proposal_schema(proposal, &1)) |> lock_before_rows!()
     record = record!(proposal.id, actor, lock: true)
     publish = publish_targets!(proposal, actor, opts[:publish] || [])
     ensure_approved!(record, proposal, actor, opts)
@@ -5110,6 +5122,7 @@ defmodule Brando.Content.Proposals do
   # A preview locks the sources only: it changes no entry. Returns them.
   defp lock_sources!(proposal) do
     sources = proposal |> operation_sources() |> sorted_locks()
+    lock_page_tree(for {schema, _id} <- sources, do: schema)
     Enum.each(sources, &lock_row!/1)
     sources
   end
