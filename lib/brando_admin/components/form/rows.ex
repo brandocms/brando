@@ -22,7 +22,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   `shown/2` keeps what the form last drew and, by revision (`:rev`, which the
   form renders), what each later change replaced: an event is compared with
-  what its browser had on screen, however far the form has moved on.
+  what its browser had on screen, however far the form has moved on. A
+  changeset carries what it showed itself (`base/1`).
   """
 
   use Phoenix.Component
