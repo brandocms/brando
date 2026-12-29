@@ -46,12 +46,13 @@ defmodule Brando.Content.Proposals.BaselineTest do
     assert %{identifier: %{title: "Identity"}} = Enum.find(loaded_alpha.vars, &(&1.key == "case"))
   end
 
-  test "without a snapshot, or with one that does not load, the saved entry is used", c do
+  # Never the saved entry instead: it is what the proposal left
+  test "a snapshot that is missing or does not load gives nothing", c do
     entry = Catalog.load!(Page, c.work.id, c.user)
-    assert Baseline.load(entry, nil) == entry
+    assert Baseline.load(entry, nil) == :error
 
     assert ExUnit.CaptureLog.capture_log(fn ->
-             assert Baseline.load(entry, %{"status" => %{"no" => "status"}}) == entry
+             assert Baseline.load(entry, %{"status" => %{"no" => "status"}}) == :error
            end) =~ "could not be loaded"
   end
 

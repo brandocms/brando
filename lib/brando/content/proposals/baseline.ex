@@ -21,6 +21,9 @@ defmodule Brando.Content.Proposals.Baseline do
       still is that entry.
     * a fingerprint of every entry the proposal saved, as it saved it
       (`unchanged?/4`), which also covers the lists.
+    * the content the environment had (`Brando.Tenant.Registry.content_id/2`).
+      The documents name records by their ids, and those are other records once
+      another environment's content is copied over it (`same_content?/1`).
 
   What counts as a difference, for that fingerprint, for what undo puts back and
   for whether it worked, is decided in one place, `Brando.EntryDocument.held/2`.
@@ -52,15 +55,20 @@ defmodule Brando.Content.Proposals.Baseline do
   alias Brando.Galleries.Gallery
   alias Brando.Repo
   alias Brando.Revisions
+  alias Brando.Tenant
   alias Brando.Utils
 
-  @typep undo :: %{documents: %{String.t() => map()}, saved: %{String.t() => String.t()}}
+  @typep undo :: %{
+           required(:documents) => %{String.t() => map()},
+           required(:saved) => %{String.t() => String.t()},
+           optional(:content_id) => Ecto.UUID.t() | nil
+         }
 
   @doc """
-  The entry as `snapshot` holds it. Without a snapshot, or if it no longer
-  loads into the schema, the saved `entry` is used.
+  The entry as `snapshot` holds it. `:error` without a snapshot, or if it no
+  longer loads into the schema of `entry`.
   """
-  @spec load(struct(), map() | nil) :: struct()
+  @spec load(struct(), map() | nil) :: struct() | :error
   def load(%schema{} = entry, %{} = snapshot) do
     snapshot |> to_struct(schema) |> with_identifiers()
   rescue
@@ -70,10 +78,10 @@ defmodule Brando.Content.Proposals.Baseline do
           Exception.message(error)
       )
 
-      entry
+      :error
   end
 
-  def load(entry, _snapshot), do: entry
+  def load(_entry, _snapshot), do: :error
 
   @doc """
   What undo needs of an entry a proposal changes. Take it from `entry` as it
@@ -88,20 +96,45 @@ defmodule Brando.Content.Proposals.Baseline do
 
   @doc """
   A receipt's `undo`: the `documents` of the entries the proposal changed, and
-  the fingerprints of the entries it `saved`, both by key.
+  the fingerprints of the entries it `saved`, both by key, with the content they
+  are in. Run it in the transaction that saves the receipt, which holds that
+  content until it ends.
   """
   @spec encode(%{String.t() => map()}, %{String.t() => struct()}) :: binary()
   def encode(documents, saved) do
     fingerprints = Map.new(saved, fn {key, entry} -> {key, fingerprint(entry)} end)
-    Utils.term_to_binary(%{documents: documents, saved: fingerprints})
+    Utils.term_to_binary(%{documents: documents, saved: fingerprints, content_id: content_id()})
   end
 
-  @doc "What the receipt keeps for undo: nothing in one from before it kept any, or one already undone."
+  @doc """
+  What the receipt keeps for undo: nothing in one from before it kept any, one
+  already undone, or one whose bytes are damaged.
+  """
   @spec undo(Receipt.t()) :: undo()
   def undo(%Receipt{id: id}) do
     case Repo.one(from(r in Receipt, where: r.id == ^id, select: r.undo)) do
       nil -> %{documents: %{}, saved: %{}}
       undo -> Utils.binary_to_term(undo)
+    end
+  rescue
+    ArgumentError -> %{documents: %{}, saved: %{}}
+  end
+
+  @doc """
+  Whether the environment still has the content the proposal was applied to. A
+  receipt that does not say is not checked.
+  """
+  @spec same_content?(undo()) :: boolean()
+  def same_content?(%{content_id: id}) when is_binary(id), do: content_id() == id
+  def same_content?(_undo), do: true
+
+  # Held until the transaction ends. Without environments it is never replaced.
+  defp content_id do
+    with prefix when is_binary(prefix) <- Tenant.current_prefix(),
+         {:ok, id} <- Tenant.Registry.content_id(prefix, lock: Repo.repo().in_transaction?()) do
+      id
+    else
+      _ -> nil
     end
   end
 
@@ -175,10 +208,12 @@ defmodule Brando.Content.Proposals.Baseline do
   @doc """
   What the entry held before the proposal of `receipt` that it no longer does,
   for `Brando.Revisions.set_entry_to_snapshot/4`, or `:error` when nothing
-  stored is certain to be how it was. `entry` is the entry as the proposal left
+  stored is certain to be how it was, `{:error, {:newer_format, _}}` when a newer
+  release stored it. `entry` is the entry as the proposal left
   it. What the proposal left alone is not put back, so it stays as it is stored.
   """
-  @spec source(undo(), Receipt.t(), String.t(), struct(), [struct()]) :: {:ok, struct()} | :error
+  @spec source(undo(), Receipt.t(), String.t(), struct(), [struct()]) ::
+          {:ok, struct()} | :error | {:error, EntryDocument.problem()}
   def source(undo, %Receipt{} = receipt, key, %schema{id: id} = entry, operations) do
     before = receipt.before[key] || %{}
     entry = EntryDocument.complete(entry)
@@ -195,6 +230,7 @@ defmodule Brando.Content.Proposals.Baseline do
 
     case source do
       {:ok, before} -> {:ok, Map.take(before, [:__struct__, :__meta__, :id | EntryDocument.differing(before, entry)])}
+      {:error, _} = error -> error
       _ -> :error
     end
   end
@@ -208,6 +244,7 @@ defmodule Brando.Content.Proposals.Baseline do
          true <- MapSet.subset?(withheld_rows(document), withheld_rows(entry)) do
       {:ok, document}
     else
+      {:error, {:newer_format, _}} = error -> error
       _ -> :error
     end
   end

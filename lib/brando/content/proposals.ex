@@ -4313,10 +4313,11 @@ defmodule Brando.Content.Proposals do
     lock_before_rows!(for {_key, schema, _id} <- saved, do: schema)
     record = record!(id, actor, lock: true)
     ensure_undoable!(record, receipt)
+    undo = Baseline.undo(receipt)
+    ensure_same_content!(undo)
 
     lock_saved!(saved, receipt, actor)
     entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
-    undo = Baseline.undo(receipt)
     ensure_unchanged_since_apply!(entries, receipt, undo)
     ensure_created_recorded!(entries, undo)
     sources = undo_sources!(entries, record, receipt, undo, user)
@@ -4380,6 +4381,18 @@ defmodule Brando.Content.Proposals do
     end
   end
 
+  # The receipt names what it changed by ids, which are other entries' now
+  defp ensure_same_content!(undo) do
+    unless Baseline.same_content?(undo),
+      do:
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "Another environment's content has been copied here since the proposal was applied, so there is nothing to undo. Nothing was changed."
+          )
+        )
+  end
+
   @doc "Whether the proposal of `receipt` replaced an image's file: such a proposal has no undo."
   @spec replaced_images?(Receipt.t() | nil) :: boolean()
   def replaced_images?(%Receipt{mappings: mappings}), do: (mappings || %{})["replaced_images"] not in [nil, []]
@@ -4440,6 +4453,15 @@ defmodule Brando.Content.Proposals do
       for {key, entry} <- entries, not String.starts_with?(key, "new:"), into: %{} do
         {key, Baseline.source(undo, receipt, key, entry, operations)}
       end
+
+    if Enum.any?(sources, &match?({_key, {:error, {:newer_format, _}}}, &1)),
+      do:
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "A newer release of Brando applied this proposal, and this one cannot read what it replaced. Undo it in the newer release. Nothing was changed."
+          )
+        )
 
     case for {key, :error} <- sources, do: Catalog.describe(entries[key]).title do
       [] ->
@@ -4861,7 +4883,7 @@ defmodule Brando.Content.Proposals do
           into: %{},
           do: {target, load!(target, actor, action: action)}
 
-    entries = baseline(record, entries)
+    {entries, unreadable} = baseline(record, entries)
 
     proposal = %Proposal{
       id: record.id,
@@ -4874,7 +4896,7 @@ defmodule Brando.Content.Proposals do
         Map.new(record.module_versions, fn %{"origin" => origin, "id" => id, "version" => version} ->
           {Content.SharedLibrary.reference("#{origin}:#{id}"), version}
         end),
-      problems: Enum.map(record.problems, &decode_problem/1)
+      problems: Enum.map(record.problems, &decode_problem/1) ++ unreadable
     }
 
     effects = decode_effects(record.effects, Map.keys(proposal.targets), sources(operations))
@@ -4885,20 +4907,34 @@ defmodule Brando.Content.Proposals do
   # were when it was applied, from its receipt. Against the entries as they
   # are now, each change would show again on top of its own result. The
   # entries are still loaded above: reading them is what authorizes the
-  # review.
+  # review. One whose snapshot does not load has a problem that says so, and
+  # the review shows no changes of it.
   defp baseline(%Record{status: status} = record, entries) when status in ~w(applied undone) do
     case Repo.one(from(r in Receipt, where: r.id == ^record.id and r.scope == ^record.scope)) do
       %Receipt{before: before} ->
-        Map.new(entries, fn {target, entry} ->
-          {target, Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"]))}
+        Enum.reduce(entries, {entries, []}, fn {target, entry}, {entries, problems} ->
+          case Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"])) do
+            :error -> {entries, [unreadable_baseline(target) | problems]}
+            earlier -> {Map.put(entries, target, earlier), problems}
+          end
         end)
 
       nil ->
-        entries
+        {entries, []}
     end
   end
 
-  defp baseline(_record, entries), do: entries
+  defp baseline(_record, entries), do: {entries, []}
+
+  defp unreadable_baseline(target) do
+    message =
+      dgettext(
+        "content_proposals",
+        "What this entry held before the proposal cannot be read, so its changes cannot be shown."
+      )
+
+    :unreadable_baseline |> problem(message) |> Map.put(:target, target)
+  end
 
   defp with_record(proposal, record) do
     %{

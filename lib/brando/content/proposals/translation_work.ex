@@ -80,9 +80,6 @@ defmodule Brando.Content.Proposals.TranslationWork do
       %{member: %{synchronized: false}} ->
         independent(schema, entry)
 
-      %{pending: {:error, _}} ->
-        Error.fail!(Translations.unreadable_message())
-
       %{source: %{id: _}} = state ->
         result = translation(schema, entry, state, args["language"], after_key, actor)
 
@@ -92,6 +89,9 @@ defmodule Brando.Content.Proposals.TranslationWork do
         Error.fail!(dgettext_unavailable())
     end
   end
+
+  defp translation(_schema, _entry, %{pending: {:error, _}}, _language, _after_key, _actor),
+    do: Error.fail!(Translations.unreadable_message())
 
   defp translation(schema, entry, state, language, after_key, actor) do
     source = readable_source!(schema, state.source.id, actor)

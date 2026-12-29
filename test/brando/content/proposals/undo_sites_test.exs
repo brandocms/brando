@@ -4,7 +4,10 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
   # two environments' schemas.
   use Brando.ConnCase, async: false
 
+  require Ecto.Query
+
   alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.Receipt
   alias Brando.Content.Proposals.SetFields
   alias Brando.Factory
   alias Brando.Repo
@@ -76,5 +79,55 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
 
     Tenant.with_prefix(c.production, fn -> assert {:ok, _} = Proposals.undo(in_production.id, c.user) end)
     assert title(c.production, c.article.id) == "Before"
+  end
+
+  # The copy's entries have the ids the receipt names, and here even the content
+  # the proposal left
+  test "undo is refused once another environment's content was copied over it", c do
+    [in_production, in_staging] =
+      for prefix <- [c.production, c.staging] do
+        Tenant.with_prefix(prefix, fn ->
+          operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
+          {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
+          {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+          {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
+          proposal
+        end)
+      end
+
+    # As `Brando.Environments` names what it copies
+    :ok = Tenant.Registry.put_content_id(c.staging, Ecto.UUID.generate())
+
+    Tenant.with_prefix(c.staging, fn ->
+      assert {:error, message} = Proposals.undo(in_staging.id, c.user)
+      assert message =~ "content has been copied here"
+    end)
+
+    assert title(c.staging, c.article.id) == "Applied"
+
+    # What was copied from has the content the proposal was applied to
+    Tenant.with_prefix(c.production, fn -> assert {:ok, _} = Proposals.undo(in_production.id, c.user) end)
+    assert title(c.production, c.article.id) == "Before"
+  end
+
+  test "a receipt that does not say which content it is for is not checked", c do
+    Tenant.with_prefix(c.staging, fn ->
+      operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
+      {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
+      {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+      {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
+
+      receipt = Ecto.Query.where(Receipt, id: ^proposal.id)
+
+      undo =
+        receipt |> Ecto.Query.select([r], r.undo) |> Repo.one!() |> :erlang.binary_to_term() |> Map.delete(:content_id)
+
+      Repo.update_all(receipt, set: [undo: :erlang.term_to_binary(undo)])
+      :ok = Tenant.Registry.put_content_id(c.staging, Ecto.UUID.generate())
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+    end)
+
+    assert title(c.staging, c.article.id) == "Before"
   end
 end

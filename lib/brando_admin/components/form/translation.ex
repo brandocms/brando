@@ -112,12 +112,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
   defp build(schema, entry, state, previous, user) do
     %{member: member, source: source, pending: current} = state
     entry_id = entry.id
-    {decided?, held, pending} = held(previous, current, schema, member)
-    unreadable? = is_tuple(pending) or is_tuple(current)
-    pending = if is_struct(pending), do: pending
+    %{pending: pending} = version = version_state(previous, current, schema, member)
     payload = pending && Translations.pending_content(pending, entry)
 
-    %{
+    Map.merge(version, %{
       schema: schema,
       entry_id: entry_id,
       role: member.role,
@@ -128,20 +126,13 @@ defmodule BrandoAdmin.Components.Form.Translation do
       missing_languages: missing_languages(schema, entry),
       languages_in_trash: languages_in_trash(schema, member.group_id),
       can_create?: can_create?(schema, user),
-      pending: pending,
       payload: payload,
       items: items(schema, pending, payload, member.language),
       structure_changed?: payload != nil and structure(payload, schema) != structure(entry, schema),
       changes?: payload != nil and changes?(schema, payload, pending),
-      # The version the form holds (`nil` for none), once it decided.
-      applied_version_id: held,
-      decided?: decided?,
       # what the form decides next follows its own save (`decide/2`), until
       # it decides: a parent update in between keeps it
       saved?: match?(%{saved?: true}, previous),
-      waiting?: decided? and not unreadable? and waiting?(current, pending),
-      # A newer release stored the version, and the form opens without it
-      unreadable?: unreadable?,
       behind?: match?(%{behind?: true}, previous),
       # it caught up with the session in place (`catch_up/2`), until it
       # decides again
@@ -150,6 +141,22 @@ defmodule BrandoAdmin.Components.Form.Translation do
       stale?: false,
       # Translate with AI (`Form.TranslationFill`), where AI is configured
       ai?: ai?(member)
+    })
+  end
+
+  defp version_state(previous, current, schema, member) do
+    {decided?, held, version} = held(previous, current, schema, member)
+    pending = if is_struct(version), do: version
+    unreadable? = is_tuple(version) or is_tuple(current)
+
+    %{
+      pending: pending,
+      # The version the form holds (`nil` for none), once it decided.
+      applied_version_id: held,
+      decided?: decided?,
+      waiting?: decided? and not unreadable? and waiting?(current, pending),
+      # A newer release stored it, and the form opens without it
+      unreadable?: unreadable?
     }
   end
 

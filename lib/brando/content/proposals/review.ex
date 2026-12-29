@@ -122,9 +122,16 @@ defmodule Brando.Content.Proposals.Review do
   end
 
   defp entry({schema, id} = target, entry, proposal) do
+    problems = problems(proposal, target) ++ unreadable_version(target, proposal)
+
+    # Not against the entry as it is now, where each change shows on top of its result
     changes =
-      field_changes(target, entry, proposal) ++
-        block_changes(target, entry, proposal) ++ translate_changes(target, proposal) ++ sync_changes(target, proposal)
+      if Enum.any?(problems, &(&1.code == :unreadable_baseline)),
+        do: [],
+        else:
+          field_changes(target, entry, proposal) ++
+            block_changes(target, entry, proposal) ++
+            translate_changes(target, proposal) ++ sync_changes(target, proposal)
 
     described = Catalog.describe(entry)
 
@@ -150,7 +157,7 @@ defmodule Brando.Content.Proposals.Review do
       preview?: Brando.LivePreview.has_live_preview_target(schema),
       preview_targets: preview_targets(schema),
       placeholders: placeholders(target, schema, proposal),
-      problems: problems(proposal, target) ++ unreadable_version(target, proposal)
+      problems: problems
     }
   end
 
