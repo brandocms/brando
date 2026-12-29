@@ -1,6 +1,7 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
 import { detachFallback } from '../shared/sortableFallback'
+import { sorted } from '../shared/sorted'
 
 export default app => ({
   mounted() {
@@ -14,6 +15,10 @@ export default app => ({
       swapThreshold: 0.5,
       forceFallback: true,
       onStart: (e) => detachFallback(e.item),
+      onEnd: (e) => {
+        if (e.oldIndex === e.newIndex) return
+        sorted(e.item, this.el)
+      },
     })
   },
 

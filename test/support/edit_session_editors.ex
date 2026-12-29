@@ -13,6 +13,28 @@ defmodule Brando.EditSessionEditors do
 
   @text ["entry_block", "block", "refs", "0", "data", "data", "text"]
 
+  @doc """
+  `calls` reach the edit session of `entry` in this order, though none has
+  been answered.
+  """
+  def in_order(entry, calls) do
+    pid = entry |> Brando.EditSession.ref_for() |> Brando.EditSession.whereis()
+    :sys.suspend(pid)
+
+    tasks =
+      for call <- calls do
+        waiting = queued(pid)
+        task = Task.async(call)
+        await(fn -> queued(pid) > waiting end)
+        task
+      end
+
+    :sys.resume(pid)
+    Task.await_many(tasks)
+  end
+
+  defp queued(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
+
   @doc "The text ref's path in a block form's params."
   def text_path, do: @text
 

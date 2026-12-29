@@ -1,13 +1,3 @@
-defmodule Brando.RowsTest.BeforeSave do
-  @moduledoc false
-  # A test can act when a save has collected its rows, and has yet to write them
-  use Brando.Trait
-
-  def before_save(changeset, _user) do
-    if act = Process.delete({Brando.RowsTest, :before_save}), do: act.(changeset), else: changeset
-  end
-end
-
 defmodule Brando.RowsTest.Brochure do
   @moduledoc false
   # Every shape of embedded rows an entry form can have
@@ -445,8 +435,10 @@ defmodule Brando.RowsTest do
   import Ecto.Query, only: [from: 1, from: 2, where: 3, limit: 2]
 
   alias Brando.RowsTest.Brochure
+  alias Brando.RowsTest.Tour
 
   query :single, Brochure, do: fn query -> from(q in query) end
+  query :single, Tour, do: fn query -> from(q in query) end
 
   matches Brochure do
     fn
@@ -454,16 +446,27 @@ defmodule Brando.RowsTest do
     end
   end
 
+  matches Tour do
+    fn
+      {:id, id}, query -> from q in query, where: q.id == ^id
+    end
+  end
+
   mutation :create, Brochure
   mutation :update, Brochure
+  mutation :create, Tour
+  mutation :update, Tour
 
   # A site's own code can change a write before it is stored
-  defoverridable update_brochure: 2
+  defoverridable update_brochure: 2, update_tour: 2
 
-  def update_brochure(changeset, user) do
-    case Process.delete({__MODULE__, :prepare_update}) do
-      nil -> super(changeset, user)
-      prepare -> changeset |> prepare.() |> super(user)
+  def update_brochure(changeset, user), do: super(prepared(changeset), user)
+  def update_tour(changeset, user), do: super(prepared(changeset), user)
+
+  defp prepared(changeset) do
+    case Process.delete({:rows_test, :prepare_update}) do
+      nil -> changeset
+      prepare -> prepare.(changeset)
     end
   end
 end

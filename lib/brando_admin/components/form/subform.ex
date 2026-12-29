@@ -21,18 +21,17 @@ defmodule BrandoAdmin.Components.Form.Subform do
   # prop read_generation, :integer — the form's (`Fieldset`): a change draws
   #   the rows again, so their inputs that keep read decisions decide anew
 
-  def update(%{action: :put_selection, field: field, entries: entries, remote: remote}, socket) do
-    key = SubformHelpers.row_key(field.form)
-    initial = if is_nil(key), do: field.form.source
-    op = {:put_selection, key, field.field, entries, initial}
-    {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: remote)
+  # A picker in a row changed the row's own list
+  def update(%{action: :edit_rows, field: field, ops: ops}, socket) do
+    %{field: %{form: form}, subform: %{name: name}} = socket.assigns
+    list = {name, SubformHelpers.path_row_key(field.form, [name]), field.field}
+    SubformHelpers.edit_rows(form.source.data.__struct__, list, ops)
     {:ok, socket}
   end
 
   # A custom row input can also send a complete row changeset.
-  def update(%{action: :update_changeset, key: key, updated_changeset: updated_changeset} = message, socket) do
-    op = {:replace, key, updated_changeset}
-    {:noreply, socket} = SubformHelpers.send_op(socket, op, remote: message[:remote] == true)
+  def update(%{action: :update_changeset, key: key, updated_changeset: updated_changeset}, socket) do
+    {:noreply, socket} = SubformHelpers.send_op(socket, {:replace, key, updated_changeset})
     {:ok, socket}
   end
 
@@ -147,23 +146,12 @@ defmodule BrandoAdmin.Components.Form.Subform do
                       @subform.style == :listing && "summary-entry"
                     ]}
                   >
-                    <input
-                      :for={{name, value} <- sub_form.hidden}
-                      type="hidden"
-                      name={Phoenix.HTML.Form.input_name(sub_form, name)}
-                      value={value}
-                    />
+                    <.row_inputs row={sub_form} />
                     <input
                       type="hidden"
                       name={"#{@field.form.name}[#{@sort_param}][]"}
                       value={sub_form.index}
                       data-sort-input
-                    />
-                    <input
-                      :if={SubformHelpers.new_row_key(sub_form)}
-                      type="hidden"
-                      name={sub_form[:_key].name}
-                      value={SubformHelpers.new_row_key(sub_form)}
                     />
                     <div class="subform-tools">
                       <.subentry_insert
@@ -260,6 +248,30 @@ defmodule BrandoAdmin.Components.Form.Subform do
       </Primitives.field_base>
     </fieldset>
     """
+  end
+
+  attr :row, Phoenix.HTML.Form, required: true
+
+  @doc """
+  What tells the form which row the inputs beside these are in: its id,
+  LiveView's number for it, and the key of one that has no id. For
+  `inputs_for` with `skip_hidden`.
+
+  A new row gets its id with its first save, someone else's perhaps, while an
+  editor types in it. The id then takes the key's place in one comprehension,
+  so the elements after these stay where they are and keep the focus.
+  """
+  def row_inputs(assigns) do
+    ~H"""
+    <input :for={{name, value} <- identity(@row)} type="hidden" name={Phoenix.HTML.Form.input_name(@row, name)} value={value} />
+    """
+  end
+
+  defp identity(row) do
+    case SubformHelpers.new_row_key(row) do
+      nil -> row.hidden
+      key -> row.hidden ++ [_key: key]
+    end
   end
 
   def subentry_add(assigns) do

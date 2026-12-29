@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.Components.Form.Rows do
   @moduledoc """
-  The rows of an entry's embedded lists as this form shows them: the stored
-  rows with the registers of the edit session over them
+  The rows of an entry's lists as this form shows them: the stored rows with
+  the registers of the edit session over them
   (`Brando.EditSession.Rows`). The form, the preview, a save, a recovery copy
   and the other editors all read this one projection (`project/3`), which
   goes through the Blueprint's changeset like a posted form would, with raw
@@ -28,6 +28,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   use Phoenix.Component
 
+  alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
@@ -57,10 +58,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @key "_key"
   @number "_persistent_id"
   @name "_row_name"
+  # What an object of a gallery points to
+  @media [:image_id, :video_id]
 
   defmodule Context do
     @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
-    defstruct [:entry, :registers, :names, :grants, :state, :read, leaves: %{}]
+    defstruct [:entry, :registers, :names, :grants, :state, :read, leaves: %{}, touched: MapSet.new()]
   end
 
   @doc """
@@ -93,8 +96,19 @@ defmodule BrandoAdmin.Components.Form.Rows do
         acc -> Map.update(acc, {list, row}, %{name => held}, &Map.put(&1, name, held))
       end
 
-    %{ctx | registers: registers, leaves: leaves}
+    touched =
+      for {{_, list, _, _}, held} <- registers,
+          not is_map_key(held, :withheld?),
+          around <- addresses(list),
+          into: MapSet.new(),
+          do: around
+
+    %{ctx | registers: registers, leaves: leaves, touched: touched}
   end
+
+  # A list, and those its row is in
+  defp addresses([field]), do: [[field]]
+  defp addresses(list), do: [list | list |> Enum.drop(-2) |> addresses()]
 
   @doc "The time by which a register was settled before or after a read of the entry."
   def now, do: System.unique_integer([:positive, :monotonic])
@@ -109,10 +123,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   def rows(%Context{} = ctx, list) do
     spec = spec(ctx, list)
 
-    # A list in an added row has no stored rows
-    stored = with rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: []
-    # Ecto cannot take a row out of a relation that raises on a replace
-    stored = Enum.filter(stored, fn {row, _} -> spec.on_replace == :raise or not removed?(ctx, list, row) end)
+    stored = Enum.filter(stored_rows(ctx, list), fn {row, _} -> fixed?(spec) or not removed?(ctx, list, row) end)
     keys = Enum.map(stored, &elem(&1, 0))
 
     added =
@@ -121,6 +132,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
       |> Enum.sort_by(fn {_, held} -> held.order end)
       |> Enum.map(fn {{_, _, row, _}, _} -> row end)
       |> Enum.reject(&(&1 in keys))
+      |> once_each(ctx, spec, list, stored)
 
     order =
       cond do
@@ -133,6 +145,32 @@ defmodule BrandoAdmin.Components.Form.Rows do
     Enum.map(order, &{&1, by_key[&1]})
   end
 
+  # A list in an added row has no stored rows
+  defp stored_rows(ctx, list), do: with(rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: [])
+
+  # Ecto cannot take a row out of a relation that raises on a replace, unless
+  # the row itself says that it goes (`marked/4`), nor a has_one out of one
+  # that updates its row in place
+  defp fixed?(%{on_replace: :raise} = spec), do: not marks?(spec)
+  defp fixed?(spec), do: spec.kind == :assoc and spec.cardinality == :one and spec.on_replace == :update
+
+  defp marks?(spec), do: spec.marks? and spec.kind == :assoc and spec.cardinality == :many
+
+  # Two picks never point to the same, whoever stored the first of them
+  defp once_each(added, _, %{pick: nil}, _, _), do: added
+
+  defp once_each(added, ctx, spec, list, stored) do
+    target = fn row ->
+      case ctx.leaves[{list, row}][spec.pick] do
+        %{value: value} when value not in [nil, ""] -> to_string(value)
+        _ -> row
+      end
+    end
+
+    held = MapSet.new(stored, fn {_, row} -> to_string(Rows.input(row, spec.pick)) end)
+    added |> Enum.reject(&MapSet.member?(held, target.(&1))) |> Enum.uniq_by(target)
+  end
+
   defp removed?(ctx, list, row) do
     held = ctx.registers[Rows.member(list, row)]
     match?(%{value: :absent}, held) and newer?(ctx, held)
@@ -142,6 +180,22 @@ defmodule BrandoAdmin.Components.Form.Rows do
   def leaves(%Context{} = ctx, list, {row, stored}) do
     held = Map.get(ctx.leaves, {list, row}, %{})
     if stored, do: Map.filter(held, fn {_, leaf} -> newer?(ctx, leaf) end), else: held
+  end
+
+  @doc """
+  Whether the entry was read without the rows of `list`, which this form then
+  can't edit. A row, or an entry, that isn't stored has none yet.
+  """
+  def unloaded?(%Context{} = ctx, list) do
+    Rows.stored_rows(ctx.entry, list, ctx.names) == :unloaded and
+      match?(%{id: id} when not is_nil(id), if(length(list) == 1, do: ctx.entry, else: stored_owner(ctx, list)))
+  end
+
+  defp stored_owner(ctx, list) do
+    {outer, [row, _]} = Enum.split(list, -2)
+
+    with rows when is_list(rows) <- Rows.stored_rows(ctx.entry, outer, ctx.names),
+         do: rows |> List.keyfind(row, 0) |> elem(1)
   end
 
   @doc "The keys of the rows of `list` the entry has stored, in its order."
@@ -216,10 +270,15 @@ defmodule BrandoAdmin.Components.Form.Rows do
         do: {field, list_params(ctx, spec, list, purpose)}
   end
 
-  defp project?(ctx, spec, list, :collect),
+  defp project?(ctx, spec, list, purpose), do: not unloaded?(ctx, list) and needed?(ctx, spec, list, purpose)
+
+  # The entries a many_to_many points to are read again to cast them
+  defp needed?(ctx, %{kind: :links}, list, _), do: touched?(ctx, list)
+
+  defp needed?(ctx, spec, list, :collect),
     do: touched?(ctx, list) or (field_offered?(ctx, spec) and by_id?(ctx, spec, list))
 
-  defp project?(ctx, spec, list, purpose) do
+  defp needed?(ctx, spec, list, purpose) do
     touched?(ctx, list) or (purpose == :cast and field_offered?(ctx, spec) and by_id?(ctx, spec, list)) or
       (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list)
   end
@@ -229,9 +288,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp field_offered?(ctx, spec), do: spec.field in ctx.grants.offered
 
-  @doc "Whether an editor changed anything in the entry's field `field`."
-  def touched?(%Context{registers: registers}, [field | _]),
-    do: Enum.any?(registers, fn {{_, [top | _], _, _}, held} -> top == field and not is_map_key(held, :withheld?) end)
+  @doc "Whether an editor changed anything in `list`, or in the lists of its rows."
+  def touched?(%Context{touched: touched}, list), do: MapSet.member?(touched, list)
 
   # Rows a cast finds by their id. It inserts any other again, which is a change.
   defp by_id?(ctx, spec, list) do
@@ -239,8 +297,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
     named?(ctx, spec, list) and (spec.cardinality == :many or rows != [])
   end
 
-  defp named?(ctx, %{cardinality: :many}, [field]),
-    do: ctx.entry |> Map.get(field) |> List.wrap() |> Enum.all?(&stored_id/1)
+  defp named?(ctx, %{cardinality: :many}, list) do
+    case Rows.stored_rows(ctx.entry, list, ctx.names) do
+      rows when is_list(rows) -> Enum.all?(rows, fn {_, row} -> stored_id(row) != nil end)
+      _ -> true
+    end
+  end
 
   defp named?(ctx, _, list), do: Enum.all?(rows(ctx, list), fn {_, row} -> row == nil or stored_id(row) != nil end)
 
@@ -261,22 +323,29 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp list_params(ctx, spec, list, purpose, new? \\ false)
 
-  defp list_params(ctx, %{cardinality: :one} = spec, list, purpose, new?) do
-    case rows(ctx, list) do
-      [] -> ""
-      [row] -> row_params(ctx, spec, list, row, purpose, new?)
+  defp list_params(ctx, %{kind: :links}, list, _, _), do: for({"id-" <> id, _} <- rows(ctx, list), do: id)
+
+  defp list_params(ctx, spec, list, purpose, new?) do
+    rows = rows(ctx, list)
+    params = Enum.map(rows, &row_params(ctx, spec, list, &1, purpose, new?)) ++ marked(ctx, spec, list, rows)
+
+    case {params, spec} do
+      {[], %{kind: :assoc, cardinality: :one}} -> nil
+      {[], _} -> ""
+      {[row | _], %{cardinality: :one}} -> row
+      _ -> params |> Enum.with_index() |> Map.new(fn {row, index} -> {Integer.to_string(index), row} end)
     end
   end
 
-  defp list_params(ctx, spec, list, purpose, new?) do
-    case rows(ctx, list) do
-      [] ->
-        ""
-
-      rows ->
-        rows
-        |> Enum.with_index()
-        |> Map.new(fn {row, index} -> {Integer.to_string(index), row_params(ctx, spec, list, row, purpose, new?)} end)
+  # The removed rows of a list that Ecto takes none out of by itself. Each is
+  # cast once more, to say that it goes.
+  defp marked(ctx, spec, list, rows) do
+    if marks?(spec) and not replaceable?(spec) do
+      for {row, stored} <- stored_rows(ctx, list),
+          not List.keymember?(rows, row, 0),
+          do: %{"id" => to_string(stored.id), "marked_as_deleted" => "true"}
+    else
+      []
     end
   end
 
@@ -327,10 +396,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp put_leaf(params, _, column, value), do: Map.put(params, to_string(column), value)
 
   defp put_nested(params, ctx, spec, list, row, purpose, new?) do
-    for field <- spec.schema.__schema__(:embeds),
+    for field <- Grants.nested(spec),
         nested = list ++ [row, field],
-        (new? and rows(ctx, nested) != []) or
-          Enum.any?(ctx.registers, fn {{_, address, _, _}, _} -> List.starts_with?(address, nested) end),
+        touched?(ctx, nested) or (new? and rows(ctx, nested) != []),
+        not unloaded?(ctx, nested),
         reduce: params do
       params -> Map.put(params, to_string(field), list_params(ctx, spec(ctx, nested), nested, purpose, new?))
     end
@@ -359,14 +428,15 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   @doc """
-  `entry` as the base of a cast of the projection. A one-to-one row that Ecto
-  updates in place (`on_replace: :update`) would keep the values of the stored
-  one it replaces. It is left out, so that the cast makes another row.
+  `entry` as the base of a cast of the projection. A one-to-one embed that
+  Ecto updates in place (`on_replace: :update`) would keep the values of the
+  stored one it replaces. It is left out, so that the cast makes another row.
+  An association's row has to stay in the base: Ecto takes it out of its table.
   """
   def base_entry(%Context{} = ctx, entry) do
     replaced =
       for {{:member, list, _, _}, %{value: :present}} <- ctx.registers,
-          %{cardinality: :one, on_replace: :update} <- [spec(ctx, list)],
+          %{kind: :embed, cardinality: :one, on_replace: :update} <- [spec(ctx, list)],
           match?([{_, nil}], rows(ctx, list)),
           uniq: true,
           do: list
@@ -414,7 +484,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
     spec = spec(ctx, list)
 
     for row <- shown,
-        field <- spec.schema.__schema__(:embeds),
+        field <- Grants.nested(spec),
         nested = list ++ [row, field],
         spec(ctx, nested).cardinality == :many,
         rows(ctx, nested) != [],
@@ -426,25 +496,45 @@ defmodule BrandoAdmin.Components.Form.Rows do
   ## The changeset
 
   @doc """
+  `changeset`, cast from a projection, with the lists that the Blueprint's own
+  changeset leaves alone: a relation a form draws without `cast: true`.
+  """
+  def cast_rest(%Changeset{data: %schema{}} = changeset, %Context{} = ctx, projected, user) do
+    for {field, _} <- projected, not ctx.grants.lists[field].casts?, reduce: changeset do
+      changeset ->
+        relation = Relations.__relation__(schema, field)
+        relation = %{relation | opts: relation.opts |> Map.new() |> Map.put(:cast, true)}
+        Relations.run_cast_relation(relation, %{changeset | params: params_of(changeset, projected)}, user)
+    end
+  end
+
+  defp params_of(changeset, projected),
+    do: Map.merge(changeset.params || %{}, Map.new(projected, fn {field, rows} -> {to_string(field), rows} end))
+
+  @doc """
   `changeset`, cast from a projection, as the form draws it: a list whose cast
   found nothing to change still carries its rows' names and numbers, and a row
-  shows the image, video or file its input names.
+  shows the image, video or file its input names. A row that says it goes
+  (`marked/4`) is for a save (`:collect`) alone.
   """
-  def dress(%Changeset{} = changeset, %Context{} = ctx, projected) do
+  def dress(%Changeset{} = changeset, %Context{} = ctx, projected, purpose \\ :show) do
     Enum.reduce(projected, changeset, fn
       {field, params}, changeset when is_map(params) or params == "" ->
-        changeset =
-          if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, field, params))
+        spec = spec(ctx, [field])
 
-        dress_list(changeset, ctx, field)
+        changeset =
+          if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, spec, params))
+
+        changeset = dress_list(changeset, ctx, spec)
+        if purpose == :collect, do: changeset, else: leave_out(changeset, spec)
 
       _, changeset ->
         changeset
     end)
   end
 
-  defp name_rows(changeset, ctx, field, params) do
-    with %{cardinality: :many} <- ctx.grants.lists[field],
+  defp name_rows(changeset, ctx, %{field: field} = spec, params) do
+    with %{cardinality: :many} <- spec,
          true <- is_map(params) and renumbered?(ctx, [field]) do
       rows =
         ctx
@@ -460,34 +550,57 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  defp dress_list(%Changeset{changes: changes} = changeset, ctx, field) do
+  defp dress_list(changeset, ctx, spec), do: update_rows(changeset, spec.field, &dress_row(&1, ctx, spec))
+
+  defp leave_out(changeset, spec) do
+    update_rows(changeset, spec.field, fn
+      %Changeset{action: :delete} = row -> %{row | action: :replace}
+      row -> Enum.reduce(Grants.nested(spec), row, &leave_out(&2, Grants.spec_in(spec, &1)))
+    end)
+  end
+
+  defp update_rows(%Changeset{changes: changes} = changeset, field, fun) do
     case changes do
-      %{^field => rows} when is_list(rows) ->
-        %{changeset | changes: %{changes | field => Enum.map(rows, &dress_row(&1, ctx))}}
-
-      %{^field => %Changeset{} = row} ->
-        %{changeset | changes: %{changes | field => dress_row(row, ctx)}}
-
-      _ ->
-        changeset
+      %{^field => rows} when is_list(rows) -> %{changeset | changes: %{changes | field => Enum.map(rows, fun)}}
+      %{^field => %Changeset{} = row} -> %{changeset | changes: %{changes | field => fun.(row)}}
+      _ -> changeset
     end
   end
 
-  defp dress_row(%Changeset{data: %schema{} = data} = row, ctx) do
+  defp dress_row(%Changeset{data: %schema{}} = row, ctx, spec) do
+    row = put_records(row, ctx, spec.columns)
+
+    row =
+      for {gallery, _} <- Rows.galleries(schema), reduce: row do
+        row ->
+          update_rows(row, gallery, fn held -> update_rows(held, :gallery_objects, &put_records(&1, ctx, @media)) end)
+      end
+
+    Enum.reduce(Grants.nested(spec), row, &dress_list(&2, ctx, Grants.spec_in(spec, &1)))
+  end
+
+  defp dress_row(row, _, _), do: row
+
+  defp put_records(%Changeset{data: %schema{} = data} = row, ctx, columns) do
     data =
       for name <- schema.__schema__(:associations),
+          not is_map_key(row.changes, name),
           %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)],
           reduce: data do
         data ->
-          Map.put(data, name, record(Map.get(data, name), related, Changeset.get_field(row, key), ctx.state.records))
+          held = if added?(data) and key in columns, do: nil, else: Map.get(data, name)
+          Map.put(data, name, record(held, related, Changeset.get_field(row, key), ctx.state.records))
       end
 
-    Enum.reduce(schema.__schema__(:embeds), %{row | data: data}, &dress_list(&2, ctx, &1))
+    %{row | data: data}
   end
 
-  defp dress_row(row, _), do: row
+  # No query has read this row, so what it points to was never loaded. The
+  # live preview shows it.
+  defp added?(%{__meta__: %{state: :built}}), do: true
+  defp added?(_), do: false
 
-  # An embedded row that names nothing has nothing to load
+  # A row that names nothing has nothing to load
   defp record(_, _, nil, _), do: nil
   defp record(%Ecto.Association.NotLoaded{} = none, related, id, records), do: records[{related, id}] || none
   defp record(%{id: id} = held, _, id, _), do: held
@@ -520,7 +633,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
   same text is a change.
   """
   def drop_unchanged(%Changeset{data: data} = changeset, %Context{} = ctx, fields) do
-    unchanged = Enum.filter(fields, &(stored_rows?(ctx, [&1]) and unchanged?(changeset.changes[&1], Map.get(data, &1))))
+    unchanged =
+      Enum.filter(fields, fn field ->
+        spec(ctx, [field]).kind == :embed and stored_rows?(ctx, [field]) and
+          unchanged?(changeset.changes[field], Map.get(data, field))
+      end)
+
     %{changeset | changes: Map.drop(changeset.changes, unchanged)}
   end
 
@@ -551,17 +669,15 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   @doc """
-  The media records the rows of `changeset` hold, which a cast from the entry
+  The records the rows of `changeset` point to, which a cast from the entry
   has not. The next one doesn't read them again.
   """
-  def keep_records(%__MODULE__{} = state, %Changeset{} = changeset, lists) do
-    records =
-      for field <- Map.keys(lists),
-          row <- changeset.changes |> Map.get(field) |> List.wrap(),
-          record <- row_records(row),
-          into: state.records,
-          do: record
+  def keep_records(%__MODULE__{} = state, %Changeset{} = changeset, lists),
+    do: keep_records(state, Enum.flat_map(Map.keys(lists), &List.wrap(changeset.changes[&1])))
 
+  @doc "The same for `rows`, changesets or structs."
+  def keep_records(%__MODULE__{} = state, rows) when is_list(rows) do
+    records = for row <- rows, record <- row |> Changeset.change() |> row_records(), into: state.records, do: record
     %{state | records: records}
   end
 
@@ -574,9 +690,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
           Map.get(record, :status) not in [:unprocessed, :uploading, :processing],
           do: {{related, id}, record}
 
-    nested =
-      for field <- schema.__schema__(:embeds), row <- List.wrap(changes[field]), record <- row_records(row), do: record
-
+    nested = for {_, rows} <- changes, %Changeset{} = row <- List.wrap(rows), record <- row_records(row), do: record
     own ++ nested
   end
 
@@ -594,9 +708,19 @@ defmodule BrandoAdmin.Components.Form.Rows do
     Enum.reduce(lists, %{}, fn {field, _}, shown -> snapshot_list(shown, changeset, field, [field], walk) end)
   end
 
-  defp snapshot_list(shown, owner, field, list, {lists, names, implicit} = walk) do
+  @doc "The same for one row of `list`, whose key is `key`."
+  def snapshot_row(row, list, key, lists, names), do: snapshot_rows(%{}, [{key, row}], list, {lists, names, nil})
+
+  defp snapshot_list(shown, owner, field, list, {_, names, _} = walk) do
+    case held_rows(owner, field, list, names) do
+      # Not a list this form has anything of
+      :unloaded -> shown
+      rows -> snapshot_rows(shown, Enum.reject(rows, &match?({nil, _}, &1)), list, walk)
+    end
+  end
+
+  defp snapshot_rows(shown, rows, list, {lists, _, implicit} = walk) do
     spec = Grants.spec(lists, list)
-    rows = owner |> held_rows(field, list, names) |> Enum.reject(&match?({nil, _}, &1))
     shown = Map.put(shown, Rows.order(list), Enum.map(rows, &elem(&1, 0)))
     unstarted? = implicit && rows == [] && spec.cardinality == :one
     shown = if unstarted?, do: Map.put(shown, Rows.implicit(list), implicit.(list)), else: shown
@@ -607,7 +731,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
           Map.put(shown, Rows.leaf(list, key, name), value)
         end)
 
-      Enum.reduce(spec.schema.__schema__(:embeds), shown, fn nested, shown ->
+      Enum.reduce(Grants.nested(spec), shown, fn nested, shown ->
         snapshot_list(shown, row, nested, list ++ [key, nested], walk)
       end)
     end)
@@ -630,7 +754,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp held_rows(data, field, list, names) do
     case Rows.named_rows(data, field, list, names) do
       rows when is_list(rows) -> rows
-      _ -> []
+      :unloaded -> if(Map.get(data, :id), do: :unloaded, else: [])
     end
   end
 
@@ -639,6 +763,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
     for column <- columns, leaf <- leaves(column, column_value(row, column)), do: leaf
   end
 
+  defp leaves(_, %Ecto.Association.NotLoaded{}), do: []
   defp leaves(column, {:languages, values}), do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
   defp leaves(column, value), do: [{column, value}]
 
@@ -653,10 +778,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp column_value(%schema{} = row, column), do: typed_value(schema, column, Map.get(row, column))
 
+  defp typed_value(_, _, %Ecto.Association.NotLoaded{} = none), do: none
+  defp typed_value(_, _, %Brando.Galleries.Gallery{} = gallery), do: Rows.gallery(gallery)
+
   defp typed_value(schema, column, value) do
-    type = Rows.type(schema, column)
-    value = Rows.to_input(type, value)
-    if type == Brando.Type.I18nString, do: {:languages, if(is_map(value), do: value, else: %{})}, else: value
+    case Rows.type(schema, column) do
+      Brando.Type.I18nString -> {:languages, Rows.languages(value)}
+      type -> Rows.to_input(type, value)
+    end
   end
 
   @doc """

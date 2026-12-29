@@ -216,9 +216,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   `changeset`, the one a save writes, with the locked inputs of its
   subforms' rows as the server gives them: what the form renders locked
   (`locked_input?/2`) in a row of a `has_many` or `has_one` subform, or of an
-  `embeds_many` or `embeds_one` one. A row reaches the save from the
-  browser's params, a transformer or the form itself, so the rows are locked
-  here, on what is written, and not in the params.
+  `embeds_many` or `embeds_one` one. A row's own changeset, or a component,
+  can change them too, so the rows are locked here, on what is written, and
+  not in the params alone.
 
   A saved row keeps its stored value, its `default:` while that is empty;
   the row is the one Ecto matched by its id, wherever it moved, and a
@@ -229,10 +229,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   in the row, as `derive_slugs/5` derives a top-level one. A locked
   relation or embed in a row is kept from changing.
 
-  The browser's rows are cast with these values already
+  The form's rows are cast with these values already
   (`lock_row_params/5`), so their own validations see them. A row put in
-  past the cast (a transformer's) is corrected here, and its errors on a
-  locked field go with the value they were about.
+  past the cast is corrected here, and its errors on a locked field go with
+  the value they were about.
 
   The rows of an `embeds_many` whose rows have no id are not locked: a
   removal or a reorder leaves nothing to match them by, and the form's
@@ -407,11 +407,6 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp row_id(%Changeset{data: data}, related), do: row_id(data, related)
   defp row_id(row, related), do: Enum.map(related.__schema__(:primary_key), &Map.get(row, &1))
 
-  # A saved row the cast matched by its id; a transformer's carries the row
-  # it read, which may not be the one the entry holds
-  defp lock_row(%Changeset{action: :update, data: data} = row, nil, locked, changeset),
-    do: lock_row(row, {:saved, data}, locked, changeset)
-
   defp lock_row(%Changeset{action: action} = row, {:saved, stored}, locked, _changeset)
        when action in [:insert, :update] do
     lock_inputs(row, locked, fn input, key ->
@@ -440,9 +435,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # trait generates), is the server's too, as a top-level field's is once
   # `lock/6` has dropped the param. A row the browser sent already holds
   # the server's values (`lock_row_params/5`) and is left as its changeset
-  # validated it; rows put in without params (a transformer's) have only
-  # the server's values, and a locked field's errors go with the value they
-  # were about. A locked relation or embed in a row is only kept from
+  # validated it; rows put in without params have only the server's values,
+  # and a locked field's errors go with the value they were about. A locked relation or embed in a row is only kept from
   # changing.
   defp keep_server(row, input, related, server_value) do
     key = row_key(related, input.name)
