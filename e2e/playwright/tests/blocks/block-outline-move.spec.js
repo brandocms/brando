@@ -3,8 +3,9 @@ import { syncLV, awaitBlockShip } from '../../utils'
 
 // Moving a saved block from one container to another in the block outline.
 // What the move saves (below, at the same index, into an earlier container)
-// is in `block_outline_move_test.exs`; this is where the drop lands, and that
-// the hook sends it.
+// is in `block_outline_move_test.exs`, and what each kind of content does in a
+// moved block in `moved_block_content_test.exs`; this is where the drop lands,
+// and that the hook sends it.
 test.describe('Block outline: moving a block between containers', () => {
   test.setTimeout(90000)
   test.use({ viewport: { width: 1280, height: 2000 } })
@@ -33,6 +34,42 @@ test.describe('Block outline: moving a block between containers', () => {
     await expect(page.locator('.alert.error')).not.toBeVisible({ timeout: 5000 })
     await page.getByRole('link', { name: title, exact: true }).click()
     await syncLV(page)
+  }
+
+  // Drag a block's outline row above the first one in the container
+  // `targetUid`, or to the end of its list
+  const dragInOutline = async (page, movedUid, targetUid, position) => {
+    // Open the outline from the block field's actions.
+    await page.getByRole('button', { name: 'Config', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Block outline' }).click()
+    await expect(page.locator(`#outline-${movedUid}`)).toBeVisible()
+
+    // Drag the block's outline row into the other container's list.
+    const source = page.locator(`#outline-${movedUid} > .outline-item-row`)
+    // Coordinate-based mouse actions do not wait for the drawer's slide to
+    // settle; use the same actionability check as a normal click first.
+    await source.click({ trial: true })
+    const targetList = page.locator(`#outline-children-${targetUid}`)
+    const targetRow = targetList.locator('.outline-item-row').first()
+    const sourceBox = await source.boundingBox()
+    const targetBox = await targetRow.boundingBox()
+    const targetY = position === 'above' ? targetBox.y + 4 : targetBox.y + targetBox.height - 4
+
+    await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
+    await page.mouse.down()
+    await page.waitForTimeout(100)
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetY, { steps: 20 })
+    await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
+    if (position === 'end') {
+      // on to the moved row itself, below the Heading, where the target
+      // list ends now that it has taken the row
+      const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
+      await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
+      await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
+    }
+    await page.mouse.up()
+    await syncLV(page)
+    await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()
   }
 
   // The Single Asset sits in container `from` (0 or 1) and moves to the
@@ -69,37 +106,7 @@ test.describe('Block outline: moving a block between containers', () => {
     const targetOrder = () =>
       children(containers(page).nth(to)).evaluateAll(blocks => blocks.map(block => block.dataset.uid))
 
-    // Open the outline from the block field's actions.
-    await page.getByRole('button', { name: 'Config', exact: true }).first().click()
-    await page.getByRole('button', { name: 'Block outline' }).click()
-    await expect(page.locator(`#outline-${movedUid}`)).toBeVisible()
-
-    // Drag the block's outline row into the other container's list.
-    const source = page.locator(`#outline-${movedUid} > .outline-item-row`)
-    // Coordinate-based mouse actions do not wait for the drawer's slide to
-    // settle; use the same actionability check as a normal click first.
-    await source.click({ trial: true })
-    const targetList = page.locator(`#outline-children-${targetUid}`)
-    const targetRow = targetList.locator('.outline-item-row').first()
-    const sourceBox = await source.boundingBox()
-    const targetBox = await targetRow.boundingBox()
-    const targetY = position === 'above' ? targetBox.y + 4 : targetBox.y + targetBox.height - 4
-
-    await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
-    await page.mouse.down()
-    await page.waitForTimeout(100)
-    await page.mouse.move(targetBox.x + targetBox.width / 2, targetY, { steps: 20 })
-    await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
-    if (position === 'end') {
-      // on to the moved row itself, below the Heading, where the target
-      // list ends now that it has taken the row
-      const movedBox = await targetList.locator(`#outline-${movedUid} > .outline-item-row`).boundingBox()
-      await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2, { steps: 5 })
-      await expect(targetList.locator(`#outline-${movedUid}`)).toHaveCount(1)
-    }
-    await page.mouse.up()
-    await syncLV(page)
-    await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()
+    await dragInOutline(page, movedUid, targetUid, position)
 
     const moved = containers(page).nth(to).locator(`.block-children > [data-uid="${movedUid}"]`)
     await expect(moved).toHaveCount(1)
@@ -125,5 +132,39 @@ test.describe('Block outline: moving a block between containers', () => {
   // container, and the release used to read as outside it.
   test('a block dropped at the end of an earlier container moves there', async ({ page }) => {
     await moveTest(page, 'Outline Move Up End', 'outline-move-up-end', 'end', 1)
+  })
+
+  // The block is new rows where it goes, and has its gallery to show and to
+  // post there: typing in it once emptied the gallery it had been saved with.
+  test('a moved block keeps its gallery while another field in it is typed in', async ({ page }) => {
+    await page.request.post('/e2e/setup_fixtures/gallery-in-container')
+    await page.goto('/admin/pages')
+    await syncLV(page)
+    await page.getByRole('link', { name: 'Contained gallery', exact: true }).click()
+    await syncLV(page)
+
+    const movedUid = await children(containers(page).first()).first().getAttribute('data-uid')
+    const targetUid = await containers(page).nth(1).getAttribute('data-block-uid')
+    const moved = containers(page).nth(1).locator(`.block-children > [data-uid="${movedUid}"]`)
+    const images = moved.locator('.gallery-object .gallery-tile-square img')
+    const title = moved.locator('.block-vars').getByLabel('Title', { exact: true })
+    const sources = await children(containers(page).first())
+      .locator('.gallery-object .gallery-tile-square img')
+      .evaluateAll(shown => shown.map(img => img.src))
+    expect(sources).toHaveLength(2)
+
+    await dragInOutline(page, movedUid, targetUid, 'above')
+    await expect(moved).toHaveCount(1)
+    await expect(images).toHaveCount(2)
+
+    await title.fill('Typed after the move')
+    await title.blur()
+    await syncLV(page)
+    await expect(images).toHaveCount(2)
+
+    await saveAndReopen(page, 'Contained gallery')
+    await expect(title).toHaveValue('Typed after the move')
+    await expect(images).toHaveCount(2)
+    expect(await images.evaluateAll(shown => shown.map(img => img.src))).toEqual(sources)
   })
 })

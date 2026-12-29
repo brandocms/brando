@@ -195,11 +195,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
 
   # The reorder gives the first copy the second placement; the removal leaves
   # it the only copy. Saved, its caption has the placement its copy has.
-  #
-  # Arriving after the removal, the reorder brings the removed copy back: it
-  # moved it, which the session's merge of the gallery's objects takes for a
-  # change. That copy's caption went with the removal.
-  for {order, expected} <- [reorder_first: [:first], remove_first: [:second, :first]] do
+  for order <- [:reorder_first, :remove_first] do
     test "a copy left alone while another editor reordered keeps its caption (#{order})", c do
       rows = rows(c.page)
       [row] = rows
@@ -211,8 +207,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
       state = Enum.reduce(ops, Ops.from_entry_blocks(rows), &apply!(&2, &1))
       BlockFixtures.save_from_ops!(c.page, rows, state, c.user)
 
-      titles = %{first: {c.first.id, "First"}, second: {c.second.id, nil}}
-      assert captions(c.page) == Enum.map(unquote(expected), &titles[&1])
+      assert captions(c.page) == [{c.first.id, "First"}]
     end
   end
 
