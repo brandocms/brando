@@ -68,6 +68,17 @@ defmodule Brando.EditSession.Rows do
     end)
   end
 
+  @doc """
+  By the name of the relation, the foreign key of each gallery in `schema`. A
+  gallery in a row is a single leaf with all of its pictures (`gallery/1`),
+  until its placements are rows too.
+  """
+  def galleries(schema) do
+    if function_exported?(schema, :__gallery_fields__, 0),
+      do: Map.new(schema.__gallery_fields__(), &{&1.name, schema.__schema__(:association, &1.name).owner_key}),
+      else: %{}
+  end
+
   @doc "The type of a row's column, a virtual one's too."
   def type(schema, column), do: schema.__schema__(:type, column) || schema.__schema__(:virtual_type, column)
 
@@ -286,16 +297,26 @@ defmodule Brando.EditSession.Rows do
   A row's column as the document holds it: a string, number, boolean, list
   or map with string keys, never a struct. Casting it gives the value back.
   """
-  def input(row, {column, language}) do
-    case I18nString.cast(Map.get(row, column)) do
-      {:ok, values} -> values[language]
-      :error -> nil
+  def input(row, {column, language}), do: languages(Map.get(row, column))[language]
+
+  def input(%schema{} = row, column) do
+    case Map.get(row, column) do
+      %Brando.Galleries.Gallery{} = gallery -> gallery(gallery)
+      value -> to_input(type(schema, column), value)
     end
   end
 
-  def input(%schema{} = row, column), do: to_input(type(schema, column), Map.get(row, column))
   def input(row, column), do: Map.get(row, column)
 
+  @doc "A localized value as language → text. A plain string is the default language's."
+  def languages(value) do
+    case I18nString.cast(value) do
+      {:ok, values} -> values
+      :error -> %{}
+    end
+  end
+
+  def to_input(_, %Ecto.Association.NotLoaded{}), do: nil
   def to_input(_, value) when is_nil(value) or is_boolean(value) or is_number(value) or is_binary(value), do: value
   def to_input(_, value) when is_atom(value), do: Atom.to_string(value)
 
@@ -307,6 +328,55 @@ defmodule Brando.EditSession.Rows do
   rescue
     _ -> Brando.Drafts.Params.snapshot(value)
   end
+
+  @doc """
+  A gallery as a leaf holds it: what it names, in the order it shows it. An
+  object that is stored keeps its id.
+  """
+  def gallery(%{gallery_objects: objects} = gallery) do
+    objects = if is_list(objects), do: Enum.map(objects, &placement/1), else: []
+    %{"id" => gallery.id, "config_target" => gallery.config_target, "gallery_objects" => objects}
+  end
+
+  defp placement(object) do
+    object
+    |> Brando.Galleries.slim_gallery_object()
+    |> Map.drop([:sequence, :gallery_id])
+    |> Map.reject(fn {_, value} -> is_nil(value) end)
+    |> json()
+  end
+
+  @doc """
+  The params a browser sent for a gallery, as its leaf holds it: the objects in
+  the order of the sort param, without those the drop param names.
+  """
+  def posted_gallery(%{} = params) do
+    objects = params["gallery_objects"]
+    objects = if is_list(objects), do: objects |> Enum.with_index(&{to_string(&2), &1}) |> Map.new(), else: objects || %{}
+    objects = if is_map(objects), do: Map.filter(objects, &is_map(elem(&1, 1))), else: %{}
+    listed = objects |> Map.keys() |> Enum.sort_by(&Integer.parse/1)
+    sorted = for index <- List.wrap(params["sort_gallery_object_ids"]), index in listed, do: index
+
+    kept = Enum.uniq(sorted ++ listed) -- List.wrap(params["drop_gallery_object_ids"])
+    objects = for index <- kept, do: posted_placement(objects[index])
+    %{"id" => number(params["id"]), "config_target" => params["config_target"], "gallery_objects" => objects}
+  end
+
+  def posted_gallery(_), do: nil
+
+  defp posted_placement(object) do
+    ids = for key <- ~w(id image_id video_id creator_id), id = number(object[key]), into: %{}, do: {key, id}
+    if is_map(object["config"]), do: Map.put(ids, "config", object["config"]), else: ids
+  end
+
+  defp number(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} -> number
+      _ -> if value != "", do: value
+    end
+  end
+
+  defp number(value), do: value
 
   ## Order
 

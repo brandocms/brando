@@ -416,6 +416,16 @@ defmodule BrandoAdmin.RowsTest.BrochureFormLive do
   def render(assigns), do: Brando.Test.LiveViews.form(assigns, "brochure_form", "Brochure", name: assigns.live_action)
 end
 
+defmodule BrandoAdmin.RowsTest.TourFormLive do
+  @moduledoc false
+  use BrandoAdmin.LiveView.Form, schema: Brando.RowsTest.Tour
+
+  def render(%{live_action: action} = assigns) when action in [:create, :update],
+    do: Brando.Test.LiveViews.form(assigns, "tour_form", "Tour")
+
+  def render(assigns), do: Brando.Test.LiveViews.form(assigns, "tour_form", "Tour", name: assigns.live_action)
+end
+
 # Any form of the note, by the live action (RichTextDefaultFormTest)
 defmodule BrandoAdmin.RichTextDefaultFormTest.NoteFormLive do
   @moduledoc false
@@ -574,6 +584,10 @@ defmodule BrandoIntegrationWeb.Router do
     live "/reels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ReelFormLive, :update
     live "/showreels/update/:entry_id", BrandoAdmin.TransformerSaveTest.ShowreelFormLive, :update
     live "/rich-rows/update/:entry_id", BrandoAdmin.RichTextRows.DisagreeingFormLive, :update
+    live "/tours/create", BrandoAdmin.RowsTest.TourFormLive, :create
+    live "/tours/update/:entry_id", BrandoAdmin.RowsTest.TourFormLive, :update
+    live "/tours/update/:entry_id/cards", BrandoAdmin.RowsTest.TourFormLive, :cards
+    live "/tours/update/:entry_id/title_only", BrandoAdmin.RowsTest.TourFormLive, :title_only
     live "/brochures/create", BrandoAdmin.RowsTest.BrochureFormLive, :default
     live "/brochures/create/starting", BrandoAdmin.RowsTest.BrochureFormLive, :starting
     live "/brochures/update/:entry_id", BrandoAdmin.RowsTest.BrochureFormLive, :default

@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Components.Form.UnsavedRows do
   @moduledoc """
-  This editor's own unsaved work in the entry's embedded rows
+  This editor's own unsaved work in the entry's rows
   (`Rows.Recovery`), where the form keeps it, takes it back and shows what
   has no row any more: recovery copies (`Form.Drafts`), a form LiveView
   recovered after a reconnect, and the notice `Form.LooseRows` draws.
@@ -145,6 +145,16 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
 
   def take_unsent(socket, _), do: socket
 
+  @doc "The media in what `take_unsent/2` takes from a copy with `payload` that are gone, for the editor to be told of."
+  def unsent_media(socket, %{"rows" => %{"own" => own}} = payload) do
+    fields = for %{"unsent" => true, "list" => [field | _]} <- own, uniq: true, do: field
+    lists = payload["main"] |> Map.merge(payload["transformers"] || %{}) |> Map.take(fields)
+    {_, unavailable} = Brando.Drafts.Media.filter(socket.assigns.entry, lists, socket.assigns.form_blueprint.transformers)
+    unavailable
+  end
+
+  def unsent_media(_, _), do: []
+
   @doc """
   A revision, or a copy from before copies held work: whole lists, which are
   compared with the stored ones. What the form opened with beside those is
@@ -239,7 +249,9 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
 
   defp row_schema(schema, fields) do
     Enum.reduce(fields, schema, fn field, schema ->
-      schema.__schema__(:embed, Enum.find(schema.__schema__(:embeds), &(Atom.to_string(&1) == field))).related
+      lists = schema.__schema__(:embeds) ++ schema.__schema__(:associations)
+      list = Enum.find(lists, &(Atom.to_string(&1) == field))
+      (schema.__schema__(:embed, list) || schema.__schema__(:association, list)).related
     end)
   end
 

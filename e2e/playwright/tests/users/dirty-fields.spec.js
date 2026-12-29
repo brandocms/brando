@@ -56,10 +56,10 @@ test.describe('Unsaved fields of other editors', () => {
     await expect(bTitleLabel).not.toHaveAttribute('data-dirty-by')
   })
 
-  test('an unsaved row stays marked through a patch and clears after save', async ({
+  test('a row reaches this form as it is typed, without a dirty marker, and stays through a save', async ({
     page,
     secondUserPage,
-  }, testInfo) => {
+  }) => {
     const response = await page.request.post('/e2e/synchronized-translation', {
       data: { source_only: 'true', source_language: 'en' },
     })
@@ -71,18 +71,15 @@ test.describe('Unsaved fields of other editors', () => {
     }
     const item = p => p.locator('input[name="article[items][0][label]"]')
     const label = fieldLabel(secondUserPage, 'article[items]')
-    await item(page).fill('Pending row')
-    await expect(label).toHaveAttribute('data-dirty-label', /^Unsaved changes by /)
-    await expect(label).toHaveAttribute('data-presence-color-index', /^[0-5]$/)
-    await expect(fieldLabel(page, 'article[items]')).not.toHaveAttribute('data-dirty-by')
     await expect(item(secondUserPage)).toHaveValue('Mer')
+    await item(page).fill('Pending row')
+    await expect(item(secondUserPage)).toHaveValue('Pending row')
+    await expect(label).not.toHaveAttribute('data-dirty-by')
 
+    // B's own edits re-render B's form. The live row survives the patch.
     await secondUserPage.locator('input[name="article[title]"]').fill('Another title')
     await expect(page.locator('input[name="article[title]"]')).toHaveValue('Another title')
-    await expect(label).toHaveAttribute('data-dirty-by')
-    await label.locator('xpath=ancestor::fieldset[1]').screenshot({
-      path: testInfo.outputPath('dirty-field-mark.png'),
-    })
+    await expect(item(secondUserPage)).toHaveValue('Pending row')
     await saveAndContinue(page)
     await expect(item(secondUserPage)).toHaveValue('Pending row')
     await expect(label).not.toHaveAttribute('data-dirty-by')

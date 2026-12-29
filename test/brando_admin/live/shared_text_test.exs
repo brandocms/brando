@@ -483,7 +483,7 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> value.(a) == "First Start" end)
     late = insert(text(b, %{bind: true}, path), "Late ")
     pid = EditSession.whereis(EditSession.ref_for(article))
-    key = {:entry, {:items, "id-#{item.id}", :label}}
+    key = {:entry, {:leaf, [:items], "id-#{item.id}", :label}}
     request = {:update, key, late.name, late.update, nil}
     accept_during_write(a, pid, request, item)
     save(a, "article", form_params(render(a), "#article_form_form"))
@@ -1941,7 +1941,7 @@ defmodule BrandoAdmin.SharedTextTest do
     {article, item, a, b} = article_forms(c)
     stale = if stage == :stale, do: Repo.preload(article, :items, force: true)
     path = ~w(article items 0 label)
-    key = {:items, "id-#{item.id}", :label}
+    key = {:leaf, [:items], "id-#{item.id}", :label}
     pid = EditSession.whereis(EditSession.ref_for(article))
     {name, %{items: [%{label: "First"}]}, task} = write_first(a, b, path)
     assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Item"), path)
@@ -1949,17 +1949,12 @@ defmodule BrandoAdmin.SharedTextTest do
     transfer = fn ->
       base = stale || Repo.get!(Brando.SyncTest.Article, article.id)
       result = base |> Ecto.Changeset.change(title: "Outside") |> Brando.Content.Transfer.update_entry!()
-      baseline = :sys.get_state(pid).text.fields[{:entry, key}].initial
 
-      if stale do
-        assert [%{label: "Item"}] = result.items
-        assert baseline == "First"
-      else
-        refute Ecto.assoc_loaded?(result.items)
-        assert baseline == "Item"
-      end
-
+      # What the transfer returned says nothing sure of the rows. The session
+      # has read them.
+      if stale, do: assert([%{label: "Item"}] = result.items), else: refute(Ecto.assoc_loaded?(result.items))
       assert Repo.reload!(item).label == "First"
+      assert held(pid, key).initial == "First"
       assert %{name: ^name, value: "Item"} = text(b, %{bind: true}, path)
     end
 
@@ -1984,10 +1979,10 @@ defmodule BrandoAdmin.SharedTextTest do
       assert get_in(article_params(view), ~w(article title)) == "Outside"
     end
 
-    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text)[key] == "Item"
+    assert %{value: "Item", pending?: true} = held(pid, key)
     save(b, "article", article_params(b))
     assert %{title: "Outside", items: [%{label: "Item"}]} = article |> Repo.reload!() |> Repo.preload(:items)
-    refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), key)
+    refute held(pid, key).pending?
   end
 
   test "a title transfer preserves an undo after collection on an existing quote", c do

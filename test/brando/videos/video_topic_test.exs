@@ -250,7 +250,9 @@ defmodule Brando.Videos.VideoTopicTest do
           %{conn: conn, article: article} = envs[prefix]
           {view, _html} = live_form(conn, "/admin/showreels/update/#{article.id}", "showreel_form")
           transformer = transformer(view)
-          video_id = view |> with_target(cid_of(view, "##{transformer.id}-uploader")) |> upload()
+          uploader = with_target(view, cid_of(view, "##{transformer.id}-uploader"))
+          {video_id, done} = start_upload(uploader)
+          render_hook(uploader, "video_upload_complete", done)
           {prefix, %{view: view, video_id: video_id}}
         end
 
@@ -264,7 +266,8 @@ defmodule Brando.Videos.VideoTopicTest do
         Tenant.with_prefix(other, fn -> ProviderUpdate.update_video(foreign, %{status: :ready}) end)
         render(view)
         render(view)
-        assert shown_clip(view, video_id) == nil
+        assert %{title: title, status: :uploading} = shown_clip(view, video_id)
+        assert title == own.title
 
         Tenant.with_prefix(prefix, fn -> ProviderUpdate.update_video(own, %{status: :processing}) end)
         await(fn -> match?(%Video{status: :processing}, shown_clip(view, video_id)) end)
@@ -275,16 +278,21 @@ defmodule Brando.Videos.VideoTopicTest do
 
   # Starts a provider upload from `view` (or a component in it, `with_target/2`)
   # and returns the id of the video it created
-  defp upload(view) do
+  defp upload(view), do: view |> start_upload() |> elem(0)
+
+  # The same, with what the browser sends once the file is there
+  defp start_upload(view) do
+    ref = "ref-#{System.unique_integer([:positive])}"
+
     render_hook(view, "get_video_upload_url", %{
-      "request_ref" => "ref-#{System.unique_integer([:positive])}",
+      "request_ref" => ref,
       "filename" => "clip.mp4",
       "size" => 1_000,
       "mime_type" => "video/mp4"
     })
 
-    assert_push_event(view, "video_upload_url_ready", %{video_id: video_id})
-    video_id
+    assert_push_event(view, "video_upload_url_ready", %{video_id: video_id, upload_token: token})
+    {video_id, %{"request_ref" => ref, "upload_token" => token}}
   end
 
   defp transformer(view) do
@@ -297,7 +305,7 @@ defmodule Brando.Videos.VideoTopicTest do
     view
     |> transformer()
     |> Map.fetch!(:items)
-    |> Enum.find(&(Map.get(&1.source, :clip_id) == video_id))
+    |> Enum.find(&(&1.entry.clip_id == video_id))
     |> Map.fetch!(:assets)
     |> Map.get(:clip)
   end

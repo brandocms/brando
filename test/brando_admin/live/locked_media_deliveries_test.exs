@@ -739,11 +739,12 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       form_cid = cid_of(view, "#article_form-el")
       entry = form_assigns(view).entry
 
-      # An older copy, or a forged one
+      # An older copy, or a forged one, with something to keep besides
       main =
         view
         |> render()
         |> form_params(@form)
+        |> put_in(["article", "title"], "Typed")
         |> put_in(["article", "cover_id"], to_string(forged.id))
         |> Plug.Conn.Query.encode()
 

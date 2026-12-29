@@ -16,9 +16,7 @@ defmodule BrandoAdmin.Components.Form.TransformerPickedVideoTest do
     {:ok, socket} =
       Transformer.update(%{event: "video_created_from_url", video_data: %{id: video.id}, video_changeset: nil}, socket)
 
-    [item] = socket.assigns.items
-    assert item.changes.clip_id == video.id
-    assert item.assets.clip.id == video.id
+    assert_put("id-1", video)
     assert socket.assigns.picking_dom_id == nil
     refute Map.has_key?(socket.assigns, :video_data)
   end
@@ -35,9 +33,8 @@ defmodule BrandoAdmin.Components.Form.TransformerPickedVideoTest do
         socket
       )
 
-    [first, second] = socket.assigns.items
-    assert first.changes.clip_id == video.id
-    refute Map.get(second.changes, :clip_id)
+    assert_put("id-1", video)
+    refute_receive {:phoenix, :send_update, _}
     # Still picking for the second
     assert socket.assigns.picking_dom_id == "item-2"
   end
@@ -46,22 +43,32 @@ defmodule BrandoAdmin.Components.Form.TransformerPickedVideoTest do
     video = Factory.insert(:video)
     picked = Factory.insert(:video)
     socket = socket(["item-1"], nil)
-    socket = Component.assign(socket, :items, [Transformer.new_item("item-1", %{title: "Row", clip_id: picked.id})])
+    socket = Component.assign(socket, :items, [item("item-1", picked.id)])
 
-    {:ok, socket} =
+    {:ok, _socket} =
       Transformer.update(
         %{event: "select_video", id: video.id, expected_asset_id: "none", pick_context: "item-1"},
         socket
       )
 
-    [item] = socket.assigns.items
-    refute Map.get(item.changes, :clip_id) == video.id
+    refute_receive {:phoenix, :send_update, _}
   end
+
+  # What the transformer asks of the form that has the rows
+  defp assert_put(key, %{id: id}) do
+    assert_receive {:phoenix, :send_update,
+                    {{BrandoAdmin.Components.Form, "article_form"},
+                     %{action: :edit_rows, field: :items, ops: [{:put, ^key, %{"clip_id" => ^id}}]}}}
+  end
+
+  defp item("item-" <> id = dom_id, clip_id),
+    do: Transformer.new_item(dom_id, %{title: "Row", clip_id: clip_id}, key: "id-#{id}")
 
   defp socket(dom_ids, picking_dom_id) do
     %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
-    |> Component.assign(:items, Enum.map(dom_ids, &Transformer.new_item(&1, %{title: "Row", clip_id: nil})))
-    |> Component.assign(:form_id, nil)
+    |> Component.assign(:items, Enum.map(dom_ids, &item(&1, nil)))
+    |> Component.assign(:media, %{})
+    |> Component.assign(:form_id, "article_form")
     |> Component.assign(:relation_key, :items)
     |> Component.assign(:video_field, :clip)
     |> Component.assign(:subform, %Brando.Blueprint.Forms.Subform{})

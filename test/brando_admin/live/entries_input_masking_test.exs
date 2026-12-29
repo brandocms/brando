@@ -206,12 +206,13 @@ defmodule BrandoAdmin.EntriesInputMaskingTest do
     test "the editor may move it", %{conn: conn} = c do
       view = conn |> article_editor() |> open(c.article)
 
-      params =
-        params(view)
-        |> put_in(["article", "sort_related_entries_ids"], ["1", "0"])
-        |> put_in(["article", "title"], "Moved")
+      view
+      |> params()
+      |> put_in(["article", "sort_related_entries_ids"], ["1", "0"])
+      |> Map.put("_target", ["article", "sort_related_entries_ids"])
+      |> then(&(view |> element(@form) |> render_change(&1)))
 
-      change(view, params)
+      change(view, put_in(params(view), ["article", "title"], "Moved"))
 
       refute render(view) =~ @secret
       save(view)

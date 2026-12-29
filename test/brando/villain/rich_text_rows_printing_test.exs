@@ -181,28 +181,24 @@ defmodule Brando.Villain.RichTextRowsPrintingTest do
   end
 
   test "a save checks rows by the form in use and the default form, as before" do
-    unsafe = ~s{<p onclick="alert(1)">text</p>}
-
-    changeset =
-      %Disagreeing{}
-      |> Changeset.change()
-      |> Changeset.put_embed(:quotes, [%{text: unsafe}])
-      |> Changeset.put_embed(:notes, [%{text: unsafe}])
+    unsafe = %{text: ~s{<p onclick="alert(1)">text</p>}}
+    with_rows = fn relation, rows -> %Disagreeing{} |> Changeset.change() |> Changeset.put_embed(relation, rows) end
 
     # The default form draws neither a quote's nor a note's text as rich text
-    assert Brando.RichText.validate_subform_rows(changeset, Disagreeing, [:quotes, :notes]).valid?
+    for relation <- [:quotes, :notes],
+        do: assert(Brando.RichText.validate_blueprint(with_rows.(relation, [unsafe]), Disagreeing).valid?)
 
     for {form, relation} <- [plain: :quotes, plain: :notes, aside: :notes] do
-      refused = Brando.RichText.validate_subform_rows(changeset, Disagreeing.__form__(form), [relation])
+      refused = Brando.RichText.validate_form(with_rows.(relation, [unsafe]), Disagreeing.__form__(form))
       refute refused.valid?, "#{form} #{relation}"
       assert [%{errors: [text: _]}] = Changeset.get_change(refused, relation)
     end
 
     # The default form draws a feature's text as rich text, the `:plain`
     # form as plain text
-    changeset = %Disagreeing{} |> Changeset.change() |> Changeset.put_embed(:feature, %{text: unsafe})
-    refute Brando.RichText.validate_subform_rows(changeset, Disagreeing, [:feature]).valid?
-    assert Brando.RichText.validate_subform_rows(changeset, Disagreeing.__form__(:plain), [:feature]).valid?
+    feature = with_rows.(:feature, unsafe)
+    refute Brando.RichText.validate_blueprint(feature, Disagreeing).valid?
+    assert Brando.RichText.validate_form(feature, Disagreeing.__form__(:plain)).valid?
   end
 
   describe "a has_many row whose own form draws the field as rich text" do

@@ -2,9 +2,9 @@ import { test, expect } from '../../test-support/setupAuth'
 import { serverLatency } from '../../test-support/latency'
 import { syncLV, setEntryStatus } from '../../utils'
 
-// Rows are numbered by position, and the server rebuilds the entry from each
-// change's params. A change or Save sent before an add or a removal reached
-// the browser must not undo it (#3157, `PendingRows`). A client's inline
+// An input's name has its row's position. A change or Save sent before an add
+// or a removal reached the browser must not undo it (#3157), and goes to the
+// row the browser drew there. A client's inline
 // rows have date and media fields, whose inputs LiveView does not rename
 // (inside phx-update="ignore", or held by a component): after a removal they
 // must still name the row's new position, or they are sent as an extra row.

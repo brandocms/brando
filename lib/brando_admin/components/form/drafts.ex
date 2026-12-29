@@ -16,8 +16,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.LockedFields
-  alias BrandoAdmin.Components.Form.PendingRows
-  alias BrandoAdmin.Components.Form.RelationRows
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.UnsavedRows
@@ -38,26 +36,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
         end)
 
-      transformers =
-        Map.new(blueprint.transformers, fn {name, _, _} ->
-          {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-        end)
-
       # The baseline is the saved entry. A heavy entry starts recovery once
       # its blocks have loaded, and by then the form may hold edits already
       # (recovered after a reconnect, sent by other editors): those are
       # changes to keep a copy of, not part of the baseline.
-      payload = %{
-        "main" => main_params(socket, saved_changeset(socket)),
-        "blocks" => blocks,
-        "transformers" => transformers,
-        "modules" => Modules.manifest(blocks)
-      }
-
+      payload = payload(blueprint, main_params(socket, saved_changeset(socket)), blocks)
       baseline = Content.checksum(payload)
       {_, own, _} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
       rows = UnsavedRows.work(socket)
-      current = Content.checksum(with_rows(%{payload | "main" => put_rows(socket, own, rows)}, rows))
+      current = blueprint |> payload(put_rows(socket, own, rows), blocks) |> with_rows(rows) |> Content.checksum()
 
       state = %{
         initialized?: true,
@@ -181,10 +168,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def capture(%{assigns: %{processing: true}} = socket, _), do: socket
   def capture(%{assigns: %{blocks_ready?: false}} = socket, _), do: socket
 
-  # The redirect prompt holds back the rows saved elsewhere, so the form's
-  # transformers still hold this tab's saved rows as new. The answer marks the
-  # draft dirty again.
-  def capture(%{assigns: %{pending_permalink_redirect: %{}}} = socket, _), do: socket
   def capture(%{assigns: %{draft: %{capture: capture}}} = socket, _) when not is_nil(capture), do: socket
 
   # A tab that edits no more captures twice: once as it hands over (the copy
@@ -216,16 +199,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     id = Ecto.UUID.generate()
     blueprint = socket.assigns.form_blueprint
 
-    expected =
-      Enum.map(blueprint.blocks, &{:block, to_string(&1.name)}) ++
-        Enum.map(blueprint.transformers, fn {name, _, _} -> {:transformer, to_string(name)} end)
-
+    expected = Enum.map(blueprint.blocks, &{:block, to_string(&1.name)})
     main = Plug.Conn.Query.decode(params["main"] || "")
     offline = String.split(main["__offline_edits"] || "", " ", trim: true)
     rows = captured_rows(socket, main, offline, kind)
-    # Relations another editor's save replaced after the browser drew this
-    # form: the copy has them as the form does (`Form.stale_relations/2`).
-    stale = RelationRows.stale(socket.assigns[:taken_relations] || %{}, main)
 
     raw =
       main[socket.assigns.singular]
@@ -236,7 +213,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         socket.assigns[:locked_values] || {%{}, %{}},
         socket.assigns.entry
       )
-      |> PendingRows.drop(socket.assigns.schema, stale ++ EntryRows.fields(socket))
+      |> then(&EntryRows.drop_params(socket, &1))
 
     forms = block_forms(params)
 
@@ -246,8 +223,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         else: socket.assigns.form.source
 
     cs = Brando.RichText.validate_form(cs, blueprint)
-    held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
-    {private, comparison, actions} = SharedText.private_params(socket, put_rows(socket, held, rows), offline)
+    captured = put_rows(socket, main_params(socket, cs), rows)
+    {private, comparison, actions} = SharedText.private_params(socket, captured, offline)
 
     capture = %{
       id: id,
@@ -275,22 +252,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       )
     end
 
-    for {name, _, _} <- blueprint.transformers do
-      send_update(BrandoAdmin.Components.Form.Transformer,
-        id: "#{socket.assigns.form.id}-transformer-#{name}",
-        event: "capture_draft",
-        capture_id: id,
-        reply_to: socket.assigns.myself
-      )
-    end
-
     send_update_after(socket.assigns.myself, [event: "draft_timeout", capture_id: id], 10_000)
     finish(socket)
   rescue
     _ -> fail_capture(socket)
   end
 
-  # This editor's own work in the embedded rows. What the browser posts for
+  # This editor's own work in the entry's rows. What the browser posts for
   # them is everyone's. A form that came back from offline as a tab that
   # edits no more has its own on the page alone.
   defp captured_rows(socket, main, offline, :offline) do
@@ -318,13 +286,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp with_rows(payload, nil), do: payload
   defp with_rows(payload, rows), do: Map.put(payload, "rows", rows)
 
-  defp held_relations(main, held, stale) do
-    Enum.reduce(stale, main, fn field, main ->
-      key = to_string(field)
-      if Map.has_key?(held, key), do: Map.put(main, key, held[key]), else: Map.delete(main, key)
-    end)
-  end
-
   def part(%{assigns: %{draft: %{capture: %{id: id} = capture} = draft}} = socket, id, kind, field, data) do
     capture = %{capture | parts: Map.put(capture.parts, {kind, to_string(field)}, data)}
     socket |> put_draft(%{draft | capture: capture}) |> finish()
@@ -348,20 +309,23 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     manifest = Modules.manifest(blocks)
     modules = Map.merge(manifest, Map.take(draft.modules, Map.keys(manifest)))
 
-    payload = %{
-      "main" => capture.main,
-      "blocks" => blocks,
-      "transformers" => parts(capture.parts, :transformer),
-      "modules" => modules
-    }
+    blueprint = socket.assigns.form_blueprint
 
-    payload = payload |> with_actions(capture[:actions]) |> with_rows(capture[:rows]) |> with_working_copy(socket)
+    payload_of = fn main ->
+      blueprint
+      |> payload(main, blocks)
+      |> Map.put("modules", modules)
+      |> with_actions(capture[:actions])
+      |> with_rows(capture[:rows])
+      |> with_working_copy(socket)
+    end
+
+    payload = payload_of.(capture.main)
 
     checksum =
-      if capture.main != capture.comparison and
-           Content.checksum(%{payload | "main" => capture.comparison}) == draft.baseline,
-         do: draft.baseline,
-         else: Content.restore_checksum(payload, draft.baseline)
+      if capture.main != capture.comparison and Content.checksum(payload_of.(capture.comparison)) == draft.baseline,
+        do: draft.baseline,
+        else: Content.restore_checksum(payload, draft.baseline)
 
     generation = max(capture.generation, draft.persisted + if(checksum != draft.checksum, do: 1, else: 0))
 
@@ -670,18 +634,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
       end)
 
-    transformers =
-      Map.new(socket.assigns.form_blueprint.transformers, fn {name, _, _} ->
-        {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-      end)
-
-    payload = %{
-      "main" => main,
-      "blocks" => blocks,
-      "transformers" => transformers,
-      "modules" => Modules.manifest(blocks)
-    }
-
+    payload = payload(socket.assigns.form_blueprint, main, blocks)
     checksum = Content.checksum(payload)
 
     id = if remaining, do: draft.id, else: Ecto.UUID.generate()
@@ -761,8 +714,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # this author's pending fields immediately, on the newly saved row.
   defp keep_remaining(socket, draft, payload, {remaining, actions}, {rows, entry, left}) do
     main = put_rows(socket, remaining, rows, entry)
-    blocks = Map.merge(payload["blocks"], left)
-    payload = %{payload | "main" => main, "blocks" => blocks, "modules" => Modules.manifest(blocks)}
+    payload = payload(socket.assigns.form_blueprint, main, Map.merge(payload["blocks"], left))
     payload = payload |> with_actions(actions) |> with_rows(rows) |> with_working_copy(socket)
     generation = max(draft.generation, draft.persisted) + 1
     {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
@@ -793,8 +745,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     %{schema: schema, form_blueprint: blueprint, current_user: user} = socket.assigns
     saved = schema.changeset(entry, %{}, user)
     payload = saved_payload(blueprint, entry, saved)
-    modules = Modules.manifest(payload["blocks"])
-    baseline = payload |> Map.put("modules", modules) |> Content.checksum()
+    modules = payload["modules"]
+    baseline = Content.checksum(payload)
 
     # A capture can already have resolved an intentional undo against
     # the old baseline. Check that the new row still covers this author's
@@ -978,7 +930,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def main_params(schema, blueprint, changeset) do
     allowed = Enum.map(schema.__schema__(:fields), &to_string/1) ++ input_names(blueprint)
-    parts = Enum.map(blueprint.blocks, &:"entry_#{&1.name}") ++ Enum.map(blueprint.transformers, &elem(&1, 0))
+    parts = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
 
     changeset
     |> without_part_rows(parts)
@@ -987,8 +939,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     |> Map.drop(Enum.map([:id, :creator_id, :deleted_at | parts], &to_string/1))
   end
 
-  # Blocks and transformers supply their own snapshots. Skip both the loaded
-  # rows and their edits, then still drop any raw input restored for errors.
+  # Blocks supply their own snapshots. Skip both the loaded rows and their
+  # edits, then still drop any raw input restored for errors.
   defp without_part_rows(%Ecto.Changeset{data: %_{} = data} = cs, parts) do
     fields = Enum.filter(parts, &match?({_, %{cardinality: :many}}, cs.types[&1]))
     # Keep the iteration order of changes: a picked asset and its FK can write the same key.
@@ -1007,16 +959,27 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     do: saved_payload(blueprint, entry, schema.changeset(entry, %{}, user))
 
   defp saved_payload(blueprint, %schema{} = entry, saved) do
+    blocks =
+      Map.new(blueprint.blocks, fn field ->
+        {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
+      end)
+
+    payload(blueprint, main_params(schema, blueprint, saved), blocks)
+  end
+
+  @doc """
+  The payload of a copy with the fields `main` (`main_params/2`) and `blocks`.
+  A list that `blueprint` draws with a transformer has a heading of its own in
+  the comparison, so it is kept beside the others.
+  """
+  def payload(blueprint, main, blocks) do
+    transformers = Enum.map(blueprint.transformers, fn {name, _, _} -> to_string(name) end)
+
     %{
-      "main" => main_params(schema, blueprint, saved),
-      "blocks" =>
-        Map.new(blueprint.blocks, fn field ->
-          {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
-        end),
-      "transformers" =>
-        Map.new(blueprint.transformers, fn {name, _, _} ->
-          {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-        end)
+      "main" => Map.drop(main, transformers),
+      "blocks" => blocks,
+      "transformers" => Map.take(main, transformers),
+      "modules" => Modules.manifest(blocks)
     }
   end
 

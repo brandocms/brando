@@ -1,7 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
   use ExUnit.Case, async: true
 
-  alias Brando.Content.ModuleSet
   alias Brando.Content.Var
   alias BrandoAdmin.Components.Form.Input.MultiSelect
   alias Ecto.Changeset
@@ -96,6 +95,23 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     assert html(socket) =~ "Bold, Italic"
   end
 
+  # Another editor can have made the same choice since the browser drew the row
+  test "a click on an option does what the browser showed it would, once" do
+    options = for value <- ~w(red green), do: %{label: value, value: value}
+    field = %Var{link_identifier_schemas: ~w(red)} |> Changeset.change() |> Component.to_form(as: "entry")
+    props = %{id: "tags", field: field[:link_identifier_schemas], opts: [options: options]}
+    {:ok, socket} = MultiSelect.update(props, mount())
+
+    click = fn value, pick ->
+      elem(MultiSelect.handle_event("select_option", %{"value" => value, "pick" => pick}, socket), 1)
+    end
+
+    assert click.("red", "true").assigns.selected_options == ~w(red)
+    assert click.("green", "true").assigns.selected_options == ~w(red green)
+    assert click.("red", false).assigns.selected_options == []
+    assert click.("green", false).assigns.selected_options == ~w(red)
+  end
+
   test "transformer selections survive intermediate echoes and take later external changes" do
     options = for value <- ~w(red green blue), do: %{label: value, value: value}
 
@@ -116,23 +132,5 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     {:ok, socket} = MultiSelect.update(props.(~w(green blue)), socket)
     {:ok, socket} = MultiSelect.update(props.(~w(red green)), socket)
     assert socket.assigns.selected_options == ~w(red green)
-  end
-
-  test "remote selection before opening passes the whole module to live preview" do
-    entry = %Brando.Content.Module{id: 42, name: %{"en" => "Hero"}, namespace: %{"en" => "General"}, code: "template"}
-    set = %ModuleSet{module_set_modules: []}
-    field = Component.to_form(Changeset.change(set), as: "module_set")[:module_set_modules]
-
-    props = %{
-      id: "modules",
-      field: field,
-      opts: [options: [entry], relation_key: :module_id, relation: :module],
-      on_change: &send(self(), &1)
-    }
-
-    {:ok, socket} = MultiSelect.update(props, mount())
-    {:ok, socket} = MultiSelect.update(%{event: "apply_remote_selections", selected_ids: ["42"]}, socket)
-    assert_received %{event: "update_entry_relation", updated_relation: [%{module: ^entry}]}
-    assert html(socket) =~ "Hero"
   end
 end

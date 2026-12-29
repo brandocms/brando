@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   alias Brando.Blueprint.Identifier
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Content.Identifier, as: IdentifierRow
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
@@ -50,11 +51,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     end
 
     # Count active (non-dropped) entries from the changeset
-    active_count =
-      field.form.source
-      |> Ecto.Changeset.get_assoc(field.field)
-      |> Enum.reject(&(&1.action == :replace))
-      |> length()
+    active_count = length(selected_rows(field))
 
     {:ok,
      socket
@@ -98,7 +95,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   # changed again. The picker's entries come through `Boundary.identifiers/1`
   # and are readable.
   defp assign_selected_identifiers(socket, field) do
-    associations = Changeset.get_assoc(field.form.source, field.field) |> Enum.reject(&(&1.action == :replace))
+    associations = selected_rows(field)
     ids = Enum.map(associations, &Changeset.get_field(&1, :identifier_id)) |> Enum.reject(&is_nil/1)
     key = read_key()
     decisions = known_decisions(socket, ids, key)
@@ -239,16 +236,8 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     end
   end
 
-  defp restore_replaced_identifier(assoc_identifiers, replaced_changeset, identifier_id) do
-    Enum.map(assoc_identifiers, fn assoc_identifier ->
-      if Changeset.get_field(assoc_identifier, :identifier_id) == identifier_id do
-        action = (Changeset.get_field(assoc_identifier, :id) == nil && :insert) || nil
-        Map.put(replaced_changeset, :action, action)
-      else
-        assoc_identifier
-      end
-    end)
-  end
+  # The rows the form shows, without those a save takes out
+  defp selected_rows(field), do: SubformHelpers.current_entries(field.form.source, field.field)
 
   def render(assigns) do
     ~H"""
@@ -291,17 +280,23 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
                 data-sortable-handle=".identifier"
                 data-sortable-selector=".identifier"
                 data-sortable-dispatch-event="true"
-                data-sortable-dispatch-event-target-id={@field.id}
                 data-sortable-filter=".remove button"
               >
                 <input type="hidden" name={@field.name} id={@field.id} />
                 <.inputs_for :let={identifier_form} field={@field}>
+                  <input
+                    :if={SubformHelpers.new_row_key(identifier_form)}
+                    type="hidden"
+                    name={identifier_form[:_key].name}
+                    value={SubformHelpers.new_row_key(identifier_form)}
+                  />
                   <.assoc_identifier assoc_identifier={identifier_form} available_identifiers={@selected_identifiers}>
                     <:delete>
                       <input
                         type="hidden"
                         name={"#{@field.form.name}[sort_#{@field.field}_ids][]"}
                         value={identifier_form.index}
+                        data-sort-input
                       />
                       <button
                         type="button"
@@ -402,7 +397,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
           data-id={identifier.id}
           data-label={Brando.Content.Identifier.title_text(identifier)}
           class={["identifier", "selectable", selected && "selected"]}
-          phx-click={JS.push("select_identifier", value: %{id: identifier.id}, target: @target)}
+          phx-click={JS.push("select_identifier", value: %{id: identifier.id, pick: not selected}, target: @target)}
           phx-value-param={identifier.id}
         >
           <IdentifierRow.content identifier={identifier} selectable selected={selected}>
@@ -420,7 +415,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   defp picker_options(identifiers, field) do
     rows = if field not in [nil, []], do: Changeset.get_assoc(field.form.source, field.field)
 
-    # Like the toggle handler, use the first match even when it was removed.
+    # Like a block's toggle, use the first match even when it was removed.
     selected =
       Enum.reduce(rows || [], %{}, fn row, acc ->
         Map.put_new(acc, Changeset.get_field(row, :identifier_id), row.action != :replace)
@@ -430,15 +425,14 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   end
 
   def handle_event("clear_all", _, socket) do
-    put_selection(socket, [])
-    {:noreply, socket}
+    {:noreply, unpick(socket, selected_rows(socket.assigns.field))}
   end
 
   # In a subform row, the picker is for the row it opened on (`picker_row`)
   def handle_event("open_picker", _, socket) do
     {:noreply,
      socket
-     |> assign(picker_open?: true, picker_row: row_key(socket))
+     |> assign(picker_open?: true, picker_row: row_name(socket))
      |> refresh_filters(Keyword.get(socket.assigns.opts, :sources))}
   end
 
@@ -447,17 +441,14 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   # Only an entry the picker lists: it may have reloaded since it showed one,
   # and lists again here if what the editor may read can have changed since
   # (`read_key/0`). In a subform row, only while the input still serves the
-  # row the picker opened on: it is named by its position, so once a row
-  # above it is removed or the rows are reordered, it serves another row. A
-  # save changes a new row's key too, and can't be told from a move: the
-  # editor opens the picker again.
-  def handle_event("select_identifier", %{"id" => identifier_id}, socket) do
+  # row the picker opened on: another editor can replace a one-to-one row.
+  def handle_event("select_identifier", %{"id" => identifier_id} = params, socket) do
     socket = refresh_filters(socket, Keyword.get(socket.assigns.opts, :sources))
 
     cond do
-      socket.assigns[:picker_row] != row_key(socket) ->
+      socket.assigns[:picker_row] != row_name(socket) ->
         alert = %{
-          title: gettext("The row was saved or moved"),
+          title: gettext("The row was replaced"),
           message: gettext("Close this list and open \"Select entries\" again to pick for this row."),
           type: "info"
         }
@@ -465,7 +456,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
         {:noreply, push_event(socket, "b:alert", alert)}
 
       Enum.any?(socket.assigns.available_identifiers, &(to_string(&1.id) == to_string(identifier_id))) ->
-        select_identifier(socket, identifier_id)
+        select_identifier(socket, identifier_id, params)
 
       true ->
         {:noreply, socket}
@@ -489,100 +480,48 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     end
   end
 
-  defp select_identifier(socket, identifier_id) do
-    identifiers_field = socket.assigns.field
-    field_name = identifiers_field.field
-    form = identifiers_field.form
-    changeset = form.source
-    assoc_schema = socket.assigns.join_schema
-    available_identifiers = socket.assigns.available_identifiers
-    selected_identifiers = socket.assigns.selected_identifiers
-    max_length = socket.assigns.max_length
+  defp select_identifier(socket, identifier_id, params) do
+    %{field: field, join_schema: join_schema, max_length: max_length} = socket.assigns
+    rows = selected_rows(field)
+    picked = Enum.filter(rows, &(to_string(Changeset.get_field(&1, :identifier_id)) == to_string(identifier_id)))
 
-    selected_identifier =
-      Enum.find(available_identifiers, &(to_string(&1.id) == to_string(identifier_id)))
+    pick? = SubformHelpers.pick?(params, picked != [])
 
-    assoc_identifiers = Changeset.get_assoc(changeset, field_name)
+    cond do
+      # Also one picked just now, which the form hasn't drawn yet
+      not pick? ->
+        {:noreply, unpick(socket, picked, [EntryRows.pick_key(identifier_id)])}
 
-    updated_assoc_identifiers =
-      assoc_identifiers
-      |> Enum.find(&(Changeset.get_field(&1, :identifier_id) == identifier_id))
-      |> case do
-        nil ->
-          insert_identifier(assoc_identifiers, identifier_id, assoc_schema)
+      picked != [] ->
+        {:noreply, socket}
 
-        %{action: :replace} = replaced_changeset ->
-          restore_replaced_identifier(assoc_identifiers, replaced_changeset, identifier_id)
+      length(rows) >= max_length ->
+        alert = %{
+          title: gettext("Too many selections"),
+          message: gettext("You can only select %{max_length} entries", max_length: max_length),
+          type: "info"
+        }
 
-        _ ->
-          remove_identifier(assoc_identifiers, identifier_id)
-      end
-      |> Enum.filter(&(&1.action != :replace))
+        {:noreply, push_event(socket, "b:alert", alert)}
 
-    if Enum.count(updated_assoc_identifiers) > max_length do
-      alert = %{
-        title: gettext("Too many selections"),
-        message: gettext("You can only select %{max_length} entries", max_length: max_length),
-        type: "info"
-      }
-
-      socket
-      |> push_event("b:alert", alert)
-      |> then(&{:noreply, &1})
-    else
-      put_selection(socket, updated_assoc_identifiers)
-
-      updated_identifiers = [selected_identifier | selected_identifiers]
-
-      # flattened_assoc_identifiers =
-      #   Enum.map(updated_assoc_identifiers, fn assoc_identifier ->
-      #     applied_assoc_identifier = Changeset.apply_changes(assoc_identifier)
-
-      #     if applied_assoc_identifier.identifier_id == identifier_id do
-      #       Map.put(applied_assoc_identifier, :identifier, selected_identifier)
-      #     else
-      #       applied_assoc_identifier
-      #     end
-      #   end)
-
-      # send_update(BrandoAdmin.Components.Form,
-      #   id: form_id,
-      #   event: "update_entry_relation",
-      #   path: [field_name],
-      #   updated_relation: flattened_assoc_identifiers
-      # )
-
-      {:noreply, assign(socket, :selected_identifiers, updated_identifiers)}
+      true ->
+        identifier = Enum.find(socket.assigns.available_identifiers, &(to_string(&1.id) == to_string(identifier_id)))
+        [row] = insert_identifier([], identifier.id, join_schema)
+        SubformHelpers.edit_list(socket, [{:pick, put_in(row.data.identifier, identifier)}])
+        {:noreply, update(socket, :selected_identifiers, &[identifier | &1])}
     end
   end
 
+  defp unpick(socket, rows, keys \\ []) do
+    SubformHelpers.edit_list(socket, [{:unpick, Enum.map(rows, fn row -> SubformHelpers.row_key(row) end) ++ keys}])
+    socket
+  end
+
   # The subform row the input serves now, nil outside a subform
-  defp row_key(%{assigns: %{subform_id: subform_id, field: field}}) when not is_nil(subform_id),
-    do: SubformHelpers.row_key(field.form)
+  defp row_name(%{assigns: %{subform_id: subform_id, field: field}}) when not is_nil(subform_id),
+    do: SubformHelpers.row_name(field.form)
 
-  defp row_key(_socket), do: nil
-
-  # A pending validation may already have changed the rest of the row
-  # or entry. Send only this input's selected identifiers.
-  defp put_selection(%{assigns: %{subform_id: subform_id}} = socket, entries) when not is_nil(subform_id) do
-    send_update(BrandoAdmin.Components.Form.Subform,
-      id: subform_id,
-      action: :put_selection,
-      field: socket.assigns.field,
-      entries: entries,
-      remote: false
-    )
-  end
-
-  defp put_selection(%{assigns: %{field: field}}, entries) do
-    module = field.form.source.data.__struct__
-
-    send_update(BrandoAdmin.Components.Form,
-      id: "#{module.__naming__().singular}_form",
-      action: :update_changeset,
-      selection: {field.field, entries}
-    )
-  end
+  defp row_name(_socket), do: nil
 
   attr :block_identifier, :any
   attr :draggable, :boolean, default: true
@@ -713,6 +652,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
 
     ~H"""
     <article
+      id={"#{@assoc_identifier.id}-entry"}
       data-id={@identifier && @identifier.id}
       data-label={if @identifier, do: Brando.Content.Identifier.title_text(@identifier), else: IdentifierRow.masked_label()}
       class={[

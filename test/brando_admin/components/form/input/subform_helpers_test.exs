@@ -16,42 +16,9 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpersTest do
 
   alias Brando.Content.Var
   alias Brando.Factory
-  alias Brando.SyncTest.Article
-  alias BrandoAdmin.Components.Form
-  alias BrandoAdmin.Components.Form.Input.Entries
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
-  alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
   alias Phoenix.Component
-  alias Phoenix.LiveView.Socket
-
-  test "the first selection in an implicit one-to-one row keeps its changeset defaults" do
-    changeset =
-      %Article{}
-      |> Changeset.cast(%{}, [])
-      |> Changeset.cast_assoc(:author,
-        with: fn author, _ -> Changeset.change(author, name: Brando.Utils.generate_uid()) end
-      )
-
-    form = Component.to_form(changeset, as: :article)
-    [row] = Phoenix.HTML.FormData.to_form(changeset, form, :author, [])
-    generated = row[:name].value
-    assert is_binary(generated)
-
-    picker = %Socket{assigns: %{subform_id: "author", field: row[:related_entries]}}
-    {:noreply, _} = Entries.handle_event("clear_all", %{}, picker)
-    assert_received {:phoenix, :send_update, {{Subform, "author"}, apply_selection}}
-
-    subform = %Socket{assigns: %{subform: %{name: :author}, field: form[:author]}}
-    {:ok, _} = Subform.update(apply_selection, subform)
-    assert_received {:phoenix, :send_update, {{Form, _}, %{op: op}}}
-    selected = SubformHelpers.apply_relation_op(changeset, :author, op)
-    assert Changeset.get_field(selected, :name) == generated
-
-    edited = Changeset.put_assoc(changeset, :author, Changeset.change(row.source, name: "Newer"))
-    selected = SubformHelpers.apply_relation_op(edited, :author, op)
-    assert Changeset.get_field(selected, :name) == "Newer"
-  end
 
   setup do
     user = Factory.insert(:random_user)

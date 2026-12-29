@@ -362,7 +362,7 @@ defmodule Brando.EditSessionTextTest do
     :ok = EditSession.text(pid, {:update, @key, name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
     send(pid, {:expire_write, token})
     assert :sys.replace_state(pid, &%{&1 | grace_ms: 0}).interrupted_writes == %{}
-    outside = %{title: "Outside"}
+    outside = %Brando.Pages.Page{title: "Outside"}
     assert {:verify, read} = EditSession.text(pid, {:saved, outside, :outside})
     assert :ok = EditSession.text(pid, {:saved, outside, :outside, %{}, {:verified, read}})
     assert {:ok, %{value: "Outside"}} = EditSession.text(pid, bind)
@@ -384,21 +384,20 @@ defmodule Brando.EditSessionTextTest do
     assert Text.dirty(still_pending) == %{title: newer.value}
   end
 
-  test "a retried outside read adds only a newly bound association the writer loaded" do
+  test "a retried outside read adds only the association an editor has bound a row of since" do
     ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]), :en)
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     {:ok, title} = EditSession.text(pid, {:bind, @key, :plain, "Title"})
     stored = %Brando.SyncTest.Article{title: "Title"}
-    written = %{stored | items: [], author: nil}
     verify = fn entry, request -> EditSession.text(pid, {:saved, entry, :outside, %{}, {:verified, request}}) end
-    {:verify, first} = EditSession.text(pid, {:saved, written, :outside})
+    {:verify, first} = EditSession.text(pid, {:saved, stored, :outside})
     assert first.associations == []
     {:verify, other} = EditSession.text(pid, {:saved, stored, :outside})
     assert :ok = verify.(stored, other)
     assert {:verify, retry} = verify.(stored, first)
     assert retry.associations == []
 
-    bind = {:bind, {:entry, {:items, "id-1", :label}}, :plain, "Old"}
+    bind = {:bind, {:entry, {:leaf, [:items], "id-1", :label}}, :plain, "Old"}
     {:ok, _} = EditSession.text(pid, bind)
     assert {:verify, covered} = verify.(stored, retry)
     assert covered.associations == [:items]
@@ -482,12 +481,12 @@ defmodule Brando.EditSessionTextTest do
     {:check, checked} = EditSession.text(pid, :collect_for_save)
     {saved, versions, _} = EditSession.text(pid, {:collect_for_save, checked, [:title]})
 
-    before = %{title: "Outside"}
+    before = %Brando.Pages.Page{title: "Outside"}
     assert {:verify, read} = EditSession.text(pid, {:saved, before, :outside})
     :ok = EditSession.text(pid, {:committed, %{}, %{}, Text.written(saved, versions, %{})})
     assert {:verify, retry} = EditSession.text(pid, {:saved, before, :outside, %{}, {:verified, read}})
     refute retry == read
-    assert :ok = EditSession.text(pid, {:saved, saved, :outside, %{}, {:verified, retry}})
+    assert :ok = EditSession.text(pid, {:saved, struct(before, saved), :outside, %{}, {:verified, retry}})
     assert {:ok, %{name: ^name, value: "New Title"}} = EditSession.text(pid, bind)
     assert Text.dirty(:sys.get_state(pid).text) == %{}
   end
@@ -519,16 +518,5 @@ defmodule Brando.EditSessionTextTest do
     assert :ok = EditSession.text(pid, {:saved, entry, mode, %{}, {:verified, read}})
     assert {:ok, %{name: ^name, value: "New Quote"}} = EditSession.text(pid, {:bind, key, :plain, "Quote"})
     refute Enum.any?(EditSession.text(pid, :operations), fn {_, held} -> held.pending? end)
-  end
-
-  test "a removed row drops its binding even if an edit arrived after collection" do
-    key = {:entry, {:items, "id-1", :label}}
-    {:ok, field, text} = Text.bind(Text.new(), key, :plain, "Before")
-    versions = Text.versions(text)
-    {:ok, _, text} = Text.update(text, key, field.name, edit(field, 0, "Late "))
-    {[name], saved, []} = Text.saved(text, %{items: [%{id: 2, label: "Other"}]}, {:save, versions, %{}})
-    assert name == field.name
-    assert Text.values(saved) == %{}
-    assert :error = Text.update(saved, key, field.name, edit(field, 0, "Again "))
   end
 end

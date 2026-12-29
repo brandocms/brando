@@ -25,20 +25,15 @@ defmodule BrandoAdmin.Components.Form.DraftMainParamsTest do
     assert %{"year" => "unfinished", "cover_id" => 4, "items" => [%{"label" => "Edited", "sequence" => "half typed"}]} =
              main
 
-    # The same relation belongs to a transformer in this form, even when casting failed.
-    invalid = %{cs | params: Map.put(cs.params, "items", "invalid")} |> Changeset.add_error(:items, "invalid")
-    assert Drafts.main_params(Article, Article.__form__(:mixed_items), invalid) === Map.delete(main, "items")
+    # The same relation is a transformer's in this form
+    assert Drafts.main_params(Article, Article.__form__(:mixed_items), cs) === main
   end
 
-  test "collecting main fields skips loaded rows and edits owned by blocks and transformers" do
-    for {field, row, form} <- [
-          {:entry_blocks, %Article.Blocks{block: %Block{uid: "a"}}, Article.__form__()},
-          {:items, %ArticleItem{label: "Saved"}, Article.__form__(:mixed_items)}
-        ] do
-      {main, small} = snapshot_cost(form, field, row, 1)
-      assert {^main, large} = snapshot_cost(form, field, row, 100)
-      assert large < small * 5
-    end
+  test "collecting main fields skips loaded rows and edits owned by blocks" do
+    row = %Article.Blocks{block: %Block{uid: "a"}}
+    {main, small} = snapshot_cost(Article.__form__(), :entry_blocks, row, 1)
+    assert {^main, large} = snapshot_cost(Article.__form__(), :entry_blocks, row, 100)
+    assert large < small * 5
   end
 
   test "schemaless changesets keep their raw input" do

@@ -267,16 +267,8 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
     # second in the relation.
     for {event, socket_event} <- [{"clear_entry_field_asset", :update}, {"reset_image_field", :handle_event}] do
       test "#{event} after a removed row clears the row shown", %{page: page, user: user, saved_image: image} do
-        removed = %Brando.Content.Var{id: 2, key: "old", type: :text, label: "Old"}
-        page = in_row(page, :image, image)
-        [shown] = page.vars
-        page = %{page | vars: [removed, shown]}
-        changeset = page |> Changeset.change() |> Changeset.put_assoc(:vars, [shown])
-
-        socket =
-          page
-          |> drawer_socket(user, :image, [:vars, 0], :image, image)
-          |> Component.assign(:form, to_form(changeset))
+        {socket, removed, shown} =
+          with_removed_row(page, image, &drawer_socket(&1, user, :image, [:vars, 0], :image, image))
 
         form =
           case unquote(socket_event) do
@@ -322,24 +314,34 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
       removed = %Brando.Content.Var{id: 2, key: "old", type: :text, label: "Old"}
       page = in_row(page, :image, image)
       [shown] = page.vars
-      page = %{page | vars: [removed, shown]}
-      changeset = page |> Changeset.change() |> Changeset.put_assoc(:vars, [shown])
-      socket = page |> socket_fun.() |> Component.assign(:form, to_form(changeset))
-      {socket, removed, shown}
+      drawer = socket_fun.(%{page | vars: [removed, shown]})
+      {:ok, socket} = Form.update(%{action: :edit_rows, field: :vars, ops: [{:remove, "id-#{removed.id}"}]}, drawer)
+      # The drawer was opened on the rows as they are now
+      {Component.assign(socket, :edit_image, drawer.assigns.edit_image), removed, shown}
     end
 
     defp row(form, id), do: Enum.find(form.assigns.form.source.changes.vars, &(&1.data.id == id))
 
-    test "a gallery put in a row after a removed row goes on the row shown", %{page: page, user: user, saved_image: image} do
-      {socket, removed, shown} =
-        with_removed_row(page, image, &drawer_socket(&1, user, :image, [:vars, 0], :image, image))
+    test "a gallery put in a row after a removed row goes on the row shown", %{page: page, user: user} do
+      [removed, shown] = links = for id <- [2, 1], do: %Brando.SyncTest.ArticleAuthorLink{id: id, label: "Link #{id}"}
+      article = %Brando.SyncTest.Article{id: 1, author: %Brando.SyncTest.ArticleAuthor{id: 1, links: links}}
 
+      socket =
+        page
+        |> drawer_socket(user, :image, [], :cover, nil)
+        |> Component.assign(schema: Brando.SyncTest.Article, entry: article, singular: "article")
+        |> Component.assign(:form, to_form(Changeset.change(article)))
+
+      ops = [{:remove, "id-#{removed.id}"}]
+      {:ok, socket} = Form.update(%{action: :edit_rows, field: {:author, "id-1", :links}, ops: ops}, socket)
       gallery = %Brando.Galleries.Gallery{config_target: "default", gallery_objects: []}
 
-      {:ok, form} = Form.update(%{action: :put_gallery, path: [:vars, 0], key: :gallery, gallery: gallery}, socket)
+      {:ok, form} =
+        Form.update(%{action: :put_gallery, path: [:author, :links, 0], key: :gallery, gallery: gallery}, socket)
 
-      assert %Changeset{action: :replace} = row(form, removed.id)
-      assert %Changeset{} = row(form, shown.id).changes.gallery
+      rows = form.assigns.form.source.changes.author.changes.links
+      assert %Changeset{action: :replace} = Enum.find(rows, &(&1.data.id == removed.id))
+      assert %Changeset{} = Enum.find(rows, &(&1.data.id == shown.id)).changes.gallery
     end
 
     # A path older than the rows (one removed since) names no row the form shows.
