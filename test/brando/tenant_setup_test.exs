@@ -397,6 +397,7 @@ defmodule Brando.Tenant.SetupTest do
     alias Brando.Content.Definition.References
     alias Brando.Forms.Submission
     alias Brando.Tenant.ScopedRows
+    alias Brando.Test.RecoveryDrafts
     alias Brando.Worker.OrphanedRowsPurge
 
     # No form has id 0.
@@ -434,8 +435,19 @@ defmodule Brando.Tenant.SetupTest do
       )
     end
 
+    # Unsaved work on a record every environment shares, which no schema holds back
+    defp recovery_draft(prefix, owner) do
+      {:ok, content_id} = Registry.content_id(prefix)
+      draft = RecoveryDrafts.draft(owner, owner, scope: prefix, content_id: content_id)
+      {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("name", "Unsaved", 1)])
+      draft
+    end
+
     test "deleting a site deletes them, and a site with the same keys starts empty", %{creator: creator} do
       assert {:ok, site} = Setup.create_site(site_attrs("reused-site"), creator)
+      drafts = for key <- ["production", "staging"], do: recovery_draft("tenant_reused-site_#{key}", creator)
+      {:ok, _other} = Setup.create_site(site_attrs("other-site"), creator)
+      kept_draft = recovery_draft("tenant_other-site_production", creator)
       row("tenant_reused-site_production")
       row("tenant_reused-site_staging")
       kept = row("tenant_other-site_production")
@@ -456,8 +468,13 @@ defmodule Brando.Tenant.SetupTest do
       assert Brando.Repo.get(Submission, public.id)
       assert Enum.all?(reloaded(gone_digest_rows), &is_nil/1)
       refute Enum.any?(reloaded(kept_digest_rows), &is_nil/1)
+      assert reloaded(drafts) == [nil, nil]
+      assert RecoveryDrafts.values(kept_draft) == %{"name" => "Unsaved"}
+      assert {:error, :content_replaced} = RecoveryDrafts.store(hd(drafts), [RecoveryDrafts.edit("name", "Late", 2)])
 
       assert {:ok, _} = Setup.create_site(site_attrs("reused-site"), creator)
+      # The same keys, and not the same content
+      assert {:error, :content_replaced} = RecoveryDrafts.store(hd(drafts), [RecoveryDrafts.edit("name", "Late", 2)])
       assert rows("tenant_reused-site_production") == 0
     end
 
@@ -466,8 +483,14 @@ defmodule Brando.Tenant.SetupTest do
       staging = Enum.find(Registry.list_environments(site), &(&1.key == "staging"))
       row("tenant_env-rows_staging")
       live = row("tenant_env-rows_production")
-      staging_rows = digest_rows("tenant_env-rows_staging", creator)
-      live_rows = digest_rows("tenant_env-rows_production", creator)
+
+      staging_rows = [
+        recovery_draft("tenant_env-rows_staging", creator) | digest_rows("tenant_env-rows_staging", creator)
+      ]
+
+      live_rows = [
+        recovery_draft("tenant_env-rows_production", creator) | digest_rows("tenant_env-rows_production", creator)
+      ]
 
       assert {:ok, _} = Brando.Environments.delete_environment(staging)
 
@@ -502,6 +525,7 @@ defmodule Brando.Tenant.SetupTest do
       public = row("public")
       orphan = row("tenant_gone-site_production")
       draft("tenant_gone-site_production", creator)
+      Brando.Repo.insert!(RecoveryDrafts.draft(creator, creator, scope: "tenant_gone-site_production"))
       not_a_prefix = row("not a prefix")
 
       # A registry row lost, its schema still there: not orphaned
@@ -515,6 +539,7 @@ defmodule Brando.Tenant.SetupTest do
                "tenant_gone-site_production" => %{
                  "forms_submissions" => 1,
                  "entry_drafts" => 1,
+                 "entry_recovery_drafts" => 1,
                  "ai_guidance_versions" => 1,
                  "ai_conversations" => 1,
                  "ai_runs" => 1

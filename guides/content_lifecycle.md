@@ -115,7 +115,8 @@ and verify dependent block/static output. Deleted rows should not leak into cust
 
 The default soft-delete purger runs at **03:00 UTC** and permanently removes rows
 whose deletion timestamp is older than **30 days**, across active sites'
-environments. Revisioned entries lose their revision history on permanent purge.
+environments. Revisioned entries lose their revision history on permanent purge,
+and every entry its editors' [recovery copies](revisions.md#draft-recovery).
 Restore before that window closes; soft deletion is not a substitute for backups.
 
 What still refers to a purged page is kept: in the purge's transaction, its

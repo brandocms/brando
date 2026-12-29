@@ -6,6 +6,7 @@ defmodule Brando.Content.TransferTest do
   alias Brando.Content.Transfer.{Catalog, Receipt}
   alias Brando.{Factory, Repo}
   alias Brando.Pages.Page
+  alias Brando.Test.RecoveryDrafts
   alias Brando.Utils
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Ecto.Changeset
@@ -195,8 +196,11 @@ defmodule Brando.Content.TransferTest do
     # takes the group with it
     %{group_id: group_id} = Brando.Translations.get_member(Page, created)
     {:ok, _} = Brando.Translations.make_independent(Page, target.id, c.user)
+    draft = RecoveryDrafts.draft(%Page{id: created}, c.user)
+    {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("title", "Unsaved", 1)])
     assert {:ok, _} = Transfer.restore(receipt.id, c.user)
     refute Repo.get(Page, created)
+    assert RecoveryDrafts.header(draft) == nil
     assert Brando.Translations.get_member(Page, created) == nil
     assert Repo.get(Brando.Translations.Group, group_id) == nil
   end

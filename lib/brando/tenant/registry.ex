@@ -342,6 +342,10 @@ defmodule Brando.Tenant.Registry do
     |> Repo.all(@public_opts)
   end
 
+  @doc "Whether the database has any environment, whatever this node's tenancy mode is."
+  @spec environments?() :: boolean()
+  def environments?, do: Repo.one(from(Environment, limit: 1, select: true), @public_opts) == true
+
   @spec get_environment(pos_integer()) :: Environment.t() | nil
   def get_environment(id), do: Repo.get(Environment, id, @public_opts)
 
@@ -353,6 +357,87 @@ defmodule Brando.Tenant.Registry do
       where: environment.site_id == ^site_id and environment.key == ^key
     )
     |> Repo.one(@public_opts)
+  end
+
+  @doc """
+  Names the content in the schema `prefix`: `{:ok, content_id}`, or `:error`
+  when no environment has the prefix. `public` is no environment's, and its
+  content is never replaced: `{:ok, nil}`.
+
+  An environment copy replaces the content under the same schema name, so the
+  prefix and an entry's ID do not say which content they were read from.
+  With `lock: true` the content stays until the caller's transaction ends
+  (`lock_content/1`).
+  """
+  @spec content_id(String.t(), keyword()) :: {:ok, Ecto.UUID.t() | nil} | :error
+  def content_id(prefix, opts \\ []) do
+    # The column is not in `Environment`: the sites are read at boot, before a
+    # release may have migrated
+    read_by_prefix(prefix, opts, fn query ->
+      from([environment, _site] in query, select: type(environment.content_id, Ecto.UUID))
+    end)
+  end
+
+  @doc """
+  The environment with the prefix, as `content_id/2`. One made again with the
+  keys of a deleted one has its prefix and another ID.
+  """
+  @spec environment_id(String.t(), keyword()) :: {:ok, pos_integer() | nil} | :error
+  def environment_id(prefix, opts \\ []),
+    do: read_by_prefix(prefix, opts, &from([environment, _site] in &1, select: environment.id))
+
+  defp read_by_prefix("public", _opts, _select), do: {:ok, nil}
+
+  defp read_by_prefix(prefix, opts, select) do
+    # Read in a statement of its own, which sees what the lock waited for
+    if opts[:lock], do: advisory_lock("pg_advisory_xact_lock_shared", prefix)
+
+    case [prefix] |> by_prefix() |> select.() |> Repo.one(@public_opts) do
+      nil -> :error
+      id -> {:ok, id}
+    end
+  end
+
+  @doc """
+  Names the content in the schema `prefix` anew, before it is replaced, or as
+  it was when the content came back (`content_id/2`).
+  """
+  @spec put_content_id(String.t(), Ecto.UUID.t()) :: :ok
+  def put_content_id(prefix, content_id) do
+    query = from(environment in by_prefix([prefix]), update: [set: [content_id: type(^content_id, Ecto.UUID)]])
+
+    {:ok, {1, _}} =
+      Repo.transaction(fn ->
+        lock_content([prefix])
+        Repo.update_all(query, [], @public_opts)
+      end)
+
+    :ok
+  end
+
+  @doc """
+  Waits for the transactions that hold the content of these environments
+  (`content_id/2` or `environment_id/2` with `lock: true`), and keeps others
+  from it until the caller's ends: before the content is replaced or deleted.
+
+  Not a lock on the environments' rows, which a live switch writes: moving a
+  host changes a unique column, and that waits for every other lock on the row.
+  """
+  @spec lock_content([String.t()]) :: :ok
+  def lock_content(prefixes),
+    do: prefixes |> Enum.sort() |> Enum.each(&advisory_lock("pg_advisory_xact_lock", &1))
+
+  defp advisory_lock(function, prefix) do
+    sql = "SELECT #{function}(hashtextextended($1, 0))"
+    Ecto.Adapters.SQL.query!(Repo.repo(), sql, ["brando:environment-content:" <> prefix], log: false)
+  end
+
+  defp by_prefix(prefixes) do
+    from(environment in "environments",
+      join: site in "sites",
+      on: site.id == environment.site_id,
+      where: fragment("'tenant_' || ? || '_' || ?", site.key, environment.key) in ^prefixes
+    )
   end
 
   @spec create_environment(Site.t() | pos_integer(), map(), keyword()) ::

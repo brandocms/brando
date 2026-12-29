@@ -16,7 +16,7 @@ defmodule Brando.Drafts.EntryDraft do
     field :base_fingerprint, :string
     field :format_version, :integer, default: 1
     field :schema_version, :integer
-    field :payload, :map
+    field :payload, :map, redact: true
     field :checksum, :string
     field :dismissed_at, :utc_datetime_usec
     field :attempted_at, :utc_datetime_usec
