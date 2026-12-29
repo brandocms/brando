@@ -999,6 +999,10 @@ defmodule Brando.Content.Transfer do
     if receipt.restored_at,
       do: Error.fail!(dgettext("content_transfer", "This import has already been restored."))
 
+    # The page tree before any page, as a save that moves one takes them
+    schemas = for {_key, %{"schema" => schema}} <- receipt.after, do: schema
+    if to_string(Brando.Pages.Page) in schemas, do: Brando.Pages.lock_page_tree()
+
     # Queues behind a definition apply before it locks the modules the
     # restored blocks use (`Blocks.lock_block_content_tables/0`)
     Blocks.lock_block_content_tables()
