@@ -3293,11 +3293,12 @@ defmodule BrandoAdmin.Components.Form.Block do
   # The rows of a gallery that is not saved, or shown as one (a moved block's,
   # `BlockField.show_galleries/2`), have no ids to match the new ones by, and a
   # ref that is not saved has nothing but its `gallery_id` to let go of one by.
+  # The nil is forced: the form would show the id it was last posted otherwise.
   defp put_ref_gallery(%{data: %{gallery: %{id: nil}}} = ref_changeset, gallery),
     do: put_ref_gallery(%{ref_changeset | data: %{ref_changeset.data | gallery: nil}}, gallery)
 
   defp put_ref_gallery(%{data: %{id: nil}} = ref_changeset, nil),
-    do: ref_changeset |> Changeset.put_assoc(:gallery, nil) |> Changeset.put_change(:gallery_id, nil)
+    do: ref_changeset |> Changeset.put_assoc(:gallery, nil) |> Changeset.force_change(:gallery_id, nil)
 
   defp put_ref_gallery(ref_changeset, gallery), do: Changeset.put_assoc(ref_changeset, :gallery, gallery)
 

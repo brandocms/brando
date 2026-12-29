@@ -26,7 +26,7 @@
 
 - A gallery in a copied or moved block keeps the settings of its images when an image is added, removed or moved.
 
-- Saving a restored recovery copy with a moved gallery block no longer fails when the block has been removed from the entry since.
+- Saving a restored recovery copy with a moved gallery block, or one whose gallery was emptied, no longer fails when the block has been removed from the entry since.
 
 - With groups, a block copied by an editor whose groups may not read galleries gets a gallery variable of its own: the copy shared the original's gallery.
 

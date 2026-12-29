@@ -636,5 +636,9 @@ defmodule Brando.Content.Block do
   defp own_gallery(%{changes: %{gallery: %{data: %{id: nil}}, gallery_id: _}} = changeset),
     do: Ecto.Changeset.delete_change(changeset, :gallery_id)
 
+  # Its gallery was emptied: the id it still has is that of the one it had
+  defp own_gallery(%{data: %{id: nil}, params: %{"gallery" => nil}} = changeset),
+    do: Ecto.Changeset.delete_change(changeset, :gallery_id)
+
   defp own_gallery(changeset), do: changeset
 end
