@@ -39,7 +39,7 @@ defmodule Brando.AuthorizationTestResources.Page do
 
   authorization(
     key: "authorization.policy_pages",
-    actions: [:read, :update, :export],
+    actions: [:read, :create, :update, :export],
     policy: Brando.AuthorizationTestPolicy
   )
 

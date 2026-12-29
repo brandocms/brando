@@ -204,6 +204,24 @@ defmodule BrandoAdmin.TranslationFormTest do
     assert saved.status == :draft or saved.status == :published
   end
 
+  # Set past the form while the resync it queues has not run
+  test "a block's anchor and a text's style set since the version was computed stay", %{conn: conn} = c do
+    version = change_source(c)
+    [%{block: %{refs: [ref]} = block}] = load(c.target.id).entry_blocks
+    Repo.update!(Ecto.Changeset.change(block, anchor: "intro", description: "Our intro"))
+    Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: %{ref.data.data | type: :lede}}))
+
+    view = open(conn, c.target.id)
+    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+    save(view)
+
+    saved = load(c.target.id)
+    assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+
+    assert [%{block: %{anchor: "intro", description: "Our intro", refs: [%{data: %{data: %{type: :lede}}}]}}, _] =
+             saved.entry_blocks
+  end
+
   # A card links to an article translated after the translation was made:
   # the pending version points the card at the English article.
   test "saving a relinked card renders the link the version holds", %{conn: conn, current_user: user} do
@@ -2280,6 +2298,18 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       saved = assert_follows_source(c, first)
       assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+    end
+
+    # The session refuses the change alone: the version stays on the page
+    test "a read-only form keeps the version it shows when a change to a block is refused", c do
+      viewer = open_version(read_only_conn(), c.target.id, change_source(c))
+      await(fn -> block_count(viewer) == 2 end)
+      [_, uid] = Regex.run(~r/<form[^>]*id="entry_block_form-([^"]+)"/, render(viewer))
+      text = Brando.EditSessionEditors.shown_text(viewer, uid)
+
+      Brando.EditSessionEditors.type(viewer, uid, "<p>Refused</p>")
+      await(fn -> Brando.EditSessionEditors.shown_text(viewer, uid) == text end)
+      assert block_count(viewer) == 2
     end
 
     test "a read-only form that opens after the editor keeps the session's version", %{conn: conn} = c do

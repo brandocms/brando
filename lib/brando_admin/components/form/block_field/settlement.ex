@@ -45,7 +45,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     * `:before` — the entry blocks the save was made on;
     * `:changesets` — the ones that went to the context;
     * `:returned` — the ones it returned. A context can return the entry
-      without them: then the rows say what it wrote;
+      without them, which says nothing of what it did. What the write asked for
+      stands in for them then: another value that is stored leaves the change
+      pending;
     * `:unguarded` — the changesets as they are for an account no guard holds
       back, when the one that saved is not one.
   """
@@ -55,24 +57,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   def after_save(%Ops{} = collected, save, rows) do
     saved = if loaded?(save.before), do: save.before, else: []
     written = Enum.reject(save.changesets, &(&1.action in [:replace, :delete]))
+    returned = if whole?(save.returned), do: in_sequence(save.returned)
     uids = MapSet.new(Map.keys(collected.authors))
-    stored = blocks(rows, uids)
+    asked = blocks(written, uids)
 
     trees = %{
       before: blocks(saved, uids),
-      asked: blocks(written, uids),
+      asked: asked,
       meant: save[:unguarded] && blocks(save.unguarded, uids),
-      returned: if(loaded?(save.returned), do: blocks(save.returned, uids), else: stored),
-      stored: stored
+      returned: if(returned, do: blocks(returned, uids), else: asked),
+      stored: blocks(rows, uids)
     }
 
     before = Ops.from_entry_blocks(saved)
     now = Ops.from_entry_blocks(rows)
+    places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
-    left(collected, before, now, trees, fn
+    left(collected, before, rows, trees, fn
       uid, :inserted, _operations -> Ops.known?(now, uid)
       uid, :removed, _operations -> not Ops.known?(now, uid)
-      uid, :place, _operations -> place_stored?(collected, before, now, uid)
+      uid, :place, _operations -> place_stored?(places, uid)
       uid, address, _operations -> stored?(trees, uid, address)
     end)
   end
@@ -89,46 +93,67 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     replaced = MapSet.new(replaced)
     trees = %{stored: blocks(rows, MapSet.new(Map.keys(state.authors)))}
 
-    left(state, base, Ops.from_entry_blocks(rows), trees, fn _uid, _part, [operation | _] ->
-      operation.id in replaced
-    end)
+    left(state, base, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
   end
 
   defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
 
-  defp left(state, before, stored, trees, settled?) do
+  # With everything a block holds
+  defp whole?(entry_blocks), do: loaded?(entry_blocks) and Enum.all?(entry_blocks, &whole_block?(&1.block))
+
+  defp whole_block?(%{children: children} = block) do
+    Enum.all?([block.refs, block.vars, block.table_rows, children], &is_list/1) and Enum.all?(children, &whole_block?/1)
+  end
+
+  # A context gives the blocks back in the order they were written in, whatever
+  # places it gave them
+  defp in_sequence(entry_blocks) do
+    for entry_block <- by_sequence(entry_blocks), do: %{entry_block | block: children_in_sequence(entry_block.block)}
+  end
+
+  defp children_in_sequence(block),
+    do: %{block | children: block.children |> by_sequence() |> Enum.map(&children_in_sequence/1)}
+
+  defp by_sequence(rows), do: Enum.sort_by(rows, &Map.get(&1, :sequence))
+
+  # Each op is made on what the ones before it leave: new blocks and moved ones
+  # come first, so that one moved out of a removed block does not go with it.
+  defp left(state, before, rows, trees, settled?) do
+    stored = Ops.from_entry_blocks(rows)
+
     pending? = fn uid, part ->
       operations = Ops.marks(state, uid)[part]
       operations != nil and not settled?.(uid, part, operations)
     end
 
-    removed = for uid <- state.deleted, Ops.known?(stored, uid), pending?.(uid, :removed), do: removal(state, stored, uid)
-    inserted = for uid <- Ops.inserted_tops(state), not Ops.known?(stored, uid), pending?.(uid, :inserted), do: uid
-    along = MapSet.new(Enum.flat_map(inserted, &[&1 | Ops.descendants(state, &1)]))
-    placed = for {uid, _} <- state.authors, Ops.known?(state, uid), uid not in along, pending?.(uid, :place), do: uid
+    tree = Enum.flat_map(state.order, &[&1 | Ops.descendants(state, &1)])
+    gone = for uid <- state.deleted, Ops.known?(stored, uid), pending?.(uid, :removed), do: uid
+    new = for uid <- tree, not Ops.known?(stored, uid), pending?.(uid, :inserted), do: uid
+    {inserted, along} = insertions(state, stored, new)
+    here = Enum.reject(tree, &(&1 in along))
+    fields = for uid <- here, is_map_key(state.authors, uid), do: {uid, pending_fields(state, uid, trees, settled?)}
 
-    moved =
-      for uid <- Enum.sort(placed),
-          Ops.known?(stored, uid) and state.parents[uid] not in [nil, stored.parents[uid]],
-          do: {{:move_to_parent, uid, state.parents[uid], :end}, place(state, [uid])}
+    # A block the rows have in a removed one, where it was not when that was
+    # removed, stays: that is the removal's doing
+    placed =
+      Enum.flat_map(here, fn uid ->
+        cond do
+          pending?.(uid, :place) -> [{uid, marked(state, uid, :place)}]
+          stored.parents[uid] in gone -> [{uid, marked(state, stored.parents[uid], :removed)}]
+          true -> []
+        end
+      end)
 
-    fields =
-      for uid <- state.authors |> Map.keys() |> Enum.sort(),
-          Ops.known?(state, uid) and uid not in along,
-          change <- fields(state, before, uid, trees, settled?),
-          do: change
+    moved = moves(state, before, stored, placed, rows, Map.new(fields))
+    structure = inserted ++ moved ++ removals(state, stored, gone)
+    added = for uid <- new, uid in along, do: {uid, marked(state, uid, :inserted)}
 
-    structure = Enum.reject(removed, &is_nil/1) ++ Enum.map(inserted, &insertion(state, &1)) ++ moved
-    structure ++ fields ++ orders(state, stored, structure, placed)
+    structure ++
+      Enum.flat_map(fields, fn {uid, left} -> field_ops(state, before, uid, trees, left) end) ++
+      orders(state, stored, structure, added, placed)
   end
 
-  @doc "`left` without the work of others than `user_id`."
-  @spec own(left(), term()) :: left()
-  def own(left, user_id) do
-    Enum.filter(left, fn {_op, authors} ->
-      Enum.any?(authors, fn {_uid, marks} -> user_id in Authors.accounts(marks) end)
-    end)
-  end
+  defp marked(state, uid, part), do: %{uid => Map.take(Ops.marks(state, uid), [part])}
 
   @doc "`rows`, saved entry blocks, with what is left unsaved made again on them."
   @spec state([struct()], left()) :: Ops.t()
@@ -139,6 +164,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         {:error, _} -> state
       end
     end)
+  end
+
+  @doc "`state` with `op`, or as it is when `op` has no place in it."
+  @spec put(Ops.op(), Ops.t()) :: Ops.t()
+  def put(op, state) do
+    case Ops.apply_op(state, op) do
+      {:ok, state} -> state
+      {:error, _} -> state
+    end
   end
 
   @doc "The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on `rows`, as `user_id` may write them."
@@ -163,10 +197,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   ## Structure
 
   # A removed block takes the ones under it along
-  defp removal(state, stored, uid) do
-    unless stored.parents[uid] in state.deleted,
-      do:
-        {{:delete, uid}, Map.new([uid | Ops.descendants(stored, uid)], &{&1, Map.take(Ops.marks(state, &1), [:removed])})}
+  defp removals(state, stored, gone) do
+    for uid <- gone, stored.parents[uid] not in gone do
+      {{:delete, uid}, whose([uid | Ops.descendants(stored, uid)], &marked(state, &1, :removed))}
+    end
+  end
+
+  # A new block comes with the new ones under it. A saved one somebody put in it
+  # moves there by itself. When the block it was put in is gone, adding it is
+  # refused, and it is brought back as any work is that another write removed the
+  # block of (`Brando.EditSession`).
+  defp insertions(state, stored, new) do
+    children = Map.new(state.child_order, fn {uid, uids} -> {uid, Enum.reject(uids, &Ops.known?(stored, &1))} end)
+    state = %{state | child_order: children}
+
+    {ops, along} =
+      Enum.reduce(new, {[], MapSet.new()}, fn uid, {ops, along} ->
+        if uid in along,
+          do: {ops, along},
+          else: {[insertion(state, uid) | ops], MapSet.union(along, MapSet.new([uid | Ops.descendants(state, uid)]))}
+      end)
+
+    {Enum.reverse(ops), along}
   end
 
   defp insertion(state, uid) do
@@ -184,26 +236,79 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  defp place(state, uids), do: Map.new(uids, &{&1, Map.take(Ops.marks(state, &1), [:place])})
+  # A block under another parent than the one it is saved under is a new row
+  # there (`Ops.moved_params/2`): it goes with everything it holds as it is
+  # stored. What somebody has changed in it follows as fields. One that is gone
+  # is brought back, as above. One the rows have around the parent it was given
+  # cannot go there, and stays.
+  defp moves(state, before, stored, placed, rows, fields) do
+    blocks = BlockIdentity.index(rows)
+
+    for {uid, whose} <- placed,
+        parent = state.parents[uid],
+        parent != Map.get(stored.parents, uid, before.parents[uid]) do
+      if block = blocks[uid],
+        do: {{:insert_child, parent, uid, :end, moved(block, fields)}, whose},
+        else: {{:set_fields, uid, [], nil}, whose}
+    end
+  end
+
+  defp moved(block, fields), do: block |> whole() |> moved_params(fields)
+
+  defp whole(%{children: children} = block),
+    do:
+      block
+      |> Ops.block_params()
+      |> Map.put("children", if(is_list(children), do: Enum.map(children, &whole/1), else: []))
+
+  # A gallery somebody has changed the pictures of goes whole, for the change to
+  # be made in it
+  defp moved_params(%{"uid" => uid} = params, fields) do
+    changed = for {[{"refs", name}, "gallery" | _], _operations} <- Map.get(fields, uid, %{}), do: name
+
+    refs =
+      for {ref, moved} <- Enum.zip(params["refs"] || [], Ops.moved_params(params)["refs"] || []) do
+        if ref["gallery"] && Enum.any?(changed, &Ops.same_item?(ref, &1)),
+          do: moved |> Map.delete("gallery_id") |> Map.put("gallery", ref["gallery"]),
+          else: moved
+      end
+
+    params
+    |> Ops.moved_params()
+    |> Map.put("refs", refs)
+    |> Map.put("children", Enum.map(params["children"], &moved_params(&1, fields)))
+  end
+
+  defp whose(uids, whose), do: Enum.reduce(uids, %{}, &Map.merge(&2, whose.(&1)))
 
   # Each block somebody placed goes back after the one it was put after, among
   # those that are there now
-  defp orders(state, stored, structure, placed) do
-    now =
-      Enum.reduce(structure, stored, fn {op, _authors}, now ->
-        case Ops.apply_op(now, op) do
-          {:ok, next} -> next
-          {:error, _} -> now
-        end
-      end)
+  defp orders(state, stored, structure, added, placed) do
+    now = Enum.reduce(structure, stored, fn {op, _authors}, now -> put(op, now) end)
+    [added, placed] = for blocks <- [added, placed], do: Enum.group_by(blocks, fn {uid, _whose} -> state.parents[uid] end)
 
-    for {parent, uids} <- Enum.group_by(placed, &state.parents[&1]),
-        order = beside(siblings(now, parent), siblings(state, parent), uids),
-        order != siblings(now, parent),
-        do: {if(parent, do: {:reorder_children, parent, order}, else: {:reorder, order}), place(state, uids)}
+    for parent <- Enum.uniq(Map.keys(added) ++ Map.keys(placed)),
+        {before, asked} = {siblings(now, parent), siblings(state, parent)},
+        {order, whose} = order(before, asked, Map.new(added[parent] || []), Map.new(placed[parent] || [])),
+        order != before do
+      {if(parent, do: {:reorder_children, parent, order}, else: {:reorder, order}), whose(Map.keys(whose), &whose[&1])}
+    end
   end
 
-  defp beside(now, asked, uids) do
+  # A new block has a key (`Ops.keyed/2`). Rows that were read again have keys of
+  # their own, by which it can be on the wrong side of one that was moved.
+  defp order(now, asked, added, placed) do
+    order = beside(now, asked, Map.keys(placed))
+    all = Map.merge(added, placed)
+
+    if Enum.filter(order, &(&1 in asked)) == Enum.filter(asked, &(&1 in order)),
+      do: {order, placed},
+      else: {beside(now, asked, Map.keys(all)), all}
+  end
+
+  @doc "The order `now`, with the blocks `uids` after the ones they come after in `asked`."
+  @spec beside([Ops.uid()], [Ops.uid()], [Ops.uid()]) :: [Ops.uid()]
+  def beside(now, asked, uids) do
     here = Enum.filter(asked, &(&1 in uids and &1 in now))
 
     Enum.reduce(here, now -- here, fn uid, order ->
@@ -213,23 +318,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end)
   end
 
-  # Where a block is, is where it was put, or where the context put it: its
-  # order wins when it is neither the one written nor the one from before. The
-  # blocks under one parent are compared together, those that all have.
-  defp place_stored?(asked, before, stored, uid) do
-    parent = asked.parents[uid]
+  # The place of a block is proven as a value is (`stored?/3`)
+  defp place_stored?({before, asked, returned, stored}, uid) do
+    (same_place?(asked, before, uid) or not same_place?(returned, before, uid)) and same_place?(stored, returned, uid)
+  end
 
-    cond do
-      not Ops.known?(stored, uid) -> true
-      stored.parents[uid] != parent -> stored.parents[uid] != before.parents[uid]
-      true -> order_stored?(siblings(asked, parent), siblings(before, parent), siblings(stored, parent))
+  # Under one parent, in one order with the blocks both have there
+  defp same_place?(one, other, uid) do
+    case {Ops.known?(one, uid), Ops.known?(other, uid)} do
+      {true, true} -> one.parents[uid] == other.parents[uid] and same_order?(one, other, one.parents[uid])
+      {one?, other?} -> one? == other?
     end
   end
 
-  defp order_stored?(asked, before, stored) do
-    common = asked |> MapSet.new() |> MapSet.intersection(MapSet.new(stored))
-    [asked, was, stored] = for uids <- [asked, before, stored], do: Enum.filter(uids, &(&1 in common))
-    stored == asked or stored != was
+  defp same_order?(one, other, parent) do
+    [one, other] = for state <- [one, other], do: siblings(state, parent)
+    Enum.filter(one, &(&1 in other)) == Enum.filter(other, &(&1 in one))
   end
 
   defp siblings(state, nil), do: state.order
@@ -237,26 +341,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   ## Fields
 
+  # A field that is set again comes with everything in it, whoever changed that
+  defp pending_fields(state, uid, trees, settled?) do
+    marks = state |> Ops.marks(uid) |> Authors.from_block()
+    pending = for {part, operations} <- marks, is_list(part), not settled?.(uid, part, operations), do: part
+    pending? = fn part -> part in pending or Enum.any?(pending, &Authors.under?(part, &1)) end
+    marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(dropped(state, uid, marks, trees))
+  end
+
   # A block that is gone has no field to put anything in. Naming it without a
   # change is refused, and its work is brought back as any is that another
   # write removed the block of.
-  defp fields(state, before, uid, trees, settled?) do
+  defp field_ops(_state, _before, _uid, _trees, left) when left == %{}, do: []
+
+  defp field_ops(state, before, uid, trees, left) do
     root? = uid in state.order
     diff = Map.get(state.diffs, uid, %{})
-    diff = if root?, do: diff["block"] || %{}, else: diff
-    marks = state |> Ops.marks(uid) |> Authors.from_block()
-    pending = Map.filter(marks, fn {part, operations} -> is_list(part) and not settled?.(uid, part, operations) end)
-    left = Map.merge(pending, dropped(state, uid, marks, trees))
 
-    cond do
-      left == %{} ->
-        []
-
-      stored = trees.stored[uid] ->
-        left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
-
-      true ->
-        [{{:set_fields, uid, [], nil}, %{uid => left}}]
+    if stored = trees.stored[uid] do
+      diff = if root?, do: diff["block"] || %{}, else: diff
+      left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
+    else
+      [{{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}]
     end
   end
 
@@ -269,13 +375,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # The rows a list had when somebody changed it: what it lacks of them, they
-  # took out
+  # took out. The session knows only the block's own lists of rows as they were:
+  # one in a row, a gallery's pictures, is theirs as it is, as in `Ops.carry/4`.
   defp known_rows(before, trees, uid) do
     fn list ->
       case {trees[:before], list} do
         {%{^uid => block}, _} -> rows_at(block, list)
         {_, [key]} -> before.row_order |> Map.get(uid, %{}) |> Map.get(key, []) |> Enum.map(&%{"id" => &1})
-        _ -> []
+        _ -> rows_at(trees.stored[uid], list)
       end
     end
   end
@@ -408,6 +515,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp path([], _stored, path, _level), do: {:ok, Enum.reverse(path)}
 
+  # A selection's metas are set by leaf, or whole
+  defp path(["identifier_metas" = key], _stored, path, :block), do: {:ok, Enum.reverse([key | path])}
+
   defp path(["identifier_metas" = key | rest], _stored, path, :block),
     do: {:ok, Enum.reverse(path) ++ [{:merge, key} | rest]}
 
@@ -467,16 +577,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp part(nil, _address), do: nil
 
   defp part(block, address) do
-    address = picked_gallery(address)
+    address = address |> picked_gallery() |> remapped_region()
     last = List.last(address)
 
     case Ops.fetch_part(block, address) do
       :error -> nil
       {:ok, _row} when is_tuple(last) -> :there
-      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> names_or(rows)
+      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> in_order(last) |> names_or(rows)
       {:ok, value} -> comparable(value)
     end
   end
+
+  # A block's refs are read in the order of its module, whatever order they were
+  # written in
+  defp in_order(names, "refs"), do: Enum.sort(names)
+  defp in_order(names, _key), do: names
+
+  # What lets a region take another name is never stored. The name is.
+  defp remapped_region(["slot_remap"]), do: ["slot_name"]
+  defp remapped_region(address), do: address
 
   # A variable's gallery is one from the library, and only which one is saved.
   # What the form shows of it is not.

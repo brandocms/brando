@@ -26,13 +26,14 @@ defmodule Brando.TwoArticleEditors do
   @endpoint Brando.endpoint()
   @blocks "article_form-blocks-blocks"
   @description ["entry_block", "block", "description"]
+  @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
   @doc "The setup: `ann` and `bob`, their views `a` and `b`, and the `article`."
   def two_editors(%{current_user: ann, conn: conn}) do
     c = ProposalFixtures.context()
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     article = Repo.insert!(%Article{title: "Blocks", slug: "blocks", language: :en, status: :draft, creator_id: ann.id})
-    for {uid, n} <- Enum.with_index(~w(one two three)), do: insert_block!(c, article, uid, n)
+    for {uid, n} <- Enum.with_index(~w(one two three)), do: insert_root!(c, article, n, block(uid, c.text_module, "body"))
     bob_conn = log_in_user(Phoenix.ConnTest.build_conn(), bob)
 
     Map.merge(c, %{
@@ -45,21 +46,55 @@ defmodule Brando.TwoArticleEditors do
     })
   end
 
-  defp insert_block!(c, article, uid, sequence) do
-    params = %{
-      "uid" => uid,
-      "type" => "module",
-      "module_id" => c.text_module.id,
-      "creator_id" => c.user.id,
-      "source" => to_string(Article.Blocks),
-      "refs" => [%{"uid" => uid <> "-ref", "name" => "body", "data" => text("<p>#{uid}</p>")}]
-    }
-
+  defp insert_root!(c, article, sequence, params) do
     block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
     Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: sequence})
   end
 
+  # A block with one text, in the ref `ref` of its module
+  defp block(uid, module, ref, extra \\ %{}) do
+    Map.merge(
+      %{
+        "uid" => uid,
+        "type" => "module",
+        "module_id" => module.id,
+        "source" => to_string(Article.Blocks),
+        "refs" => [%{"uid" => uid <> "-ref", "name" => ref, "data" => text("<p>#{uid}</p>")}]
+      },
+      extra
+    )
+  end
+
   defp text(text), do: %{"type" => "text", "data" => %{"text" => text}}
+
+  @doc "Adds the root `params` to the article, seen in both views."
+  def add_root!(c, params) do
+    insert_root!(c, c.article, 3, Map.put(params, "source", to_string(Article.Blocks)))
+    EditSession.sync_saved(c.article)
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{params["uid"]}") end)
+  end
+
+  @doc """
+  Adds two rows to the article, `left` with the blocks `x` and `y` and `right`
+  with `z`, that take each other's blocks. Gives their modules too.
+  """
+  def two_rows(%{article: article} = c) do
+    row = ProposalFixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
+    refs = [ProposalFixtures.ref("body", %{type: "text", data: %{text: ""}})]
+    item = ProposalFixtures.module!(c.user, "Item", "{% ref refs.body %}", parent_id: row.id, refs: refs)
+
+    for {{uid, children}, n} <- Enum.with_index([{"left", ~w(x y)}, {"right", ~w(z)}], 3) do
+      children = for {child, n} <- Enum.with_index(children), do: item(child, item, n)
+      insert_root!(c, article, n, block(uid, row, "body", %{"multi" => true, "refs" => [], "children" => children}))
+    end
+
+    EditSession.sync_saved(article)
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#child_block_form-z") end)
+    Map.merge(c, %{row: row, item: item})
+  end
+
+  defp item(uid, module, sequence),
+    do: block(uid, module, "body", %{"type" => "module_entry", "sequence" => sequence})
 
   def open(conn, article) do
     {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}", "article_form")
@@ -70,7 +105,47 @@ defmodule Brando.TwoArticleEditors do
   @doc "The saved blocks: uid, description and text."
   def stored(article) do
     for %{block: block} <- EditSession.saved_rows(Article, article.id).blocks,
-        do: {block.uid, block.description, Map.get(hd(block.refs).data.data, :text)}
+        do: {block.uid, block.description, block.refs |> List.first() |> then(&(&1 && Map.get(&1.data.data, :text)))}
+  end
+
+  @doc "The saved blocks of the rows: each row's, with their texts."
+  def stored_rows(article) do
+    for %{block: %{multi: true} = block} <- EditSession.saved_rows(Article, article.id).blocks,
+        do: {block.uid, for(%{uid: uid, refs: refs} <- block.children, do: {uid, texts(refs)})}
+  end
+
+  defp texts(refs), do: Enum.map_join(refs, & &1.data.data.text)
+
+  @doc "The blocks a view shows in a row, with their texts."
+  def shown_row(view, row) do
+    html = render(view)
+
+    ~r/<div[^>]+id="child-([^"]+)"[^>]+data-parent_uid="#{row}"/
+    |> Regex.scan(html, capture: :all_but_first)
+    |> List.flatten()
+    |> Enum.map(&{&1, html |> form_params("#child_block_form-#{&1}") |> get_in(@item_text)})
+  end
+
+  def type_item(view, uid, text) do
+    form = "#child_block_form-#{uid}"
+    params = view |> render() |> form_params(form) |> put_in(@item_text, text) |> Map.put("_target", @item_text)
+    view |> element(form) |> render_change(params)
+  end
+
+  @doc "A block dragged from place `old` in one row to place `new` in another, as the browser sends it."
+  def drag(view, uid, {from, old}, {to, new}) do
+    view
+    |> with_target(cid_of(view, ~s(.block-children[data-parent-uid="#{from}"])))
+    |> render_hook("reposition", %{
+      "uid" => uid,
+      "parent_uid" => from,
+      "old" => old,
+      "new" => new,
+      "from" => %{"parentUid" => from},
+      "to" => %{"parentUid" => to}
+    })
+
+    render(view)
   end
 
   @doc "The blocks' state in the entry's edit session."
@@ -118,6 +193,14 @@ defmodule Brando.TwoArticleEditors do
   def in_update(view, fun) do
     :sys.replace_state(view.pid, fn state ->
       Process.put({Brando.SyncTest, :prepare_update}, fun)
+      state
+    end)
+  end
+
+  @doc "What the article's context gives back of the article after the view's next save."
+  def giving_back(view, fun) do
+    :sys.replace_state(view.pid, fn state ->
+      Process.put({Brando.SyncTest, :give_back}, fun)
       state
     end)
   end

@@ -417,7 +417,7 @@ defmodule Mix.Tasks.Brando.MigrateToTenant do
     cdn_images: "images on a CDN: their files stay in the source's bucket and were not copied",
     cdn_files: "files on a CDN: their files stay in the source's bucket and were not copied",
     undecoded_snapshots:
-      "revisions or pending translations whose user ids could not be remapped (they cannot be decoded here)",
+      "revisions or pending translations that cannot be decoded here: such a revision stays in the list and can't be opened, compared or restored, and such a translation is computed again from its source",
     tables_not_in_source: "tables the source does not have, left empty",
     derived_tables_not_in_source:
       "tables Brando derives from content, which the source does not have: rebuild each with the Configuration → Utilities action named, in Production and in Staging"

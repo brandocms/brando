@@ -10,6 +10,7 @@ defmodule Brando.Translations.PendingPayloadTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Block
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.Receipt
   alias Brando.Content.Proposals.Review
@@ -18,6 +19,7 @@ defmodule Brando.Translations.PendingPayloadTest do
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
+  alias Brando.ProposalFixtures
   alias Brando.SyncCategoryTest
   alias Brando.SyncCategoryTest.Article, as: CategoryArticle
   alias Brando.SyncCategoryTest.Category
@@ -155,6 +157,16 @@ defmodule Brando.Translations.PendingPayloadTest do
         assert open_work(version) == open_work(old)
         assert %Page{title: "Om oss", css_classes: "wide"} = Translations.pending_content(version, saved(c))
       end
+    end
+
+    # It is whole, and names the users of the installation it comes from
+    test "is computed again when an import could not remap it", c do
+      %{payload: payload} = Translations.get_pending_version(Page, c.target.id)
+      old = corrupt(c, Brando.EntryDocument.seal(payload))
+      assert %{pending: %PendingVersion{id: id}} = Translations.editor_state(Page, c.target.id)
+
+      assert id != old.id
+      assert Repo.get!(PendingVersion, old.id).status == :superseded
     end
 
     test "is computed again for a translation in the trash", c do
@@ -308,6 +320,48 @@ defmodule Brando.Translations.PendingPayloadTest do
                Translations.check_target_save(Article, article.id, emptied, c.version.id)
     end
 
+    # A relation that wasn't loaded says no more than a missing one
+    defp unload(%schema{} = record, relation), do: Map.put(record, relation, Map.get(struct(schema), relation))
+
+    for {name, relation} <- [{"its blocks", :entry_blocks}, {"its subform rows", :items}] do
+      test "#{name}, which weren't loaded, is computed again, and keeps them", c do
+        store(c.version, &unload(&1, unquote(relation)))
+        assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+        assert id != c.version.id
+        assert %{entry_blocks: [_, _], items: [%{label: "Punkt"}]} = save_article(c)
+      end
+    end
+
+    for relation <- [:refs, :vars, :table_rows, :children, :block_identifiers] do
+      test "the #{relation} of its blocks, which weren't loaded, is computed again", c do
+        store(c.version, &in_blocks(&1, fn block -> unload(block, unquote(relation)) end))
+        assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+        assert id != c.version.id
+      end
+    end
+
+    test "a ref's gallery, which wasn't loaded, is computed again, unless the ref has none", c do
+      in_refs = fn fun -> &in_blocks(&1, fn block -> %{block | refs: Enum.map(block.refs, fun)} end) end
+
+      store(c.version, in_refs.(&unload(&1, :gallery)))
+      assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+      assert id == c.version.id
+
+      store(c.version, in_refs.(&unload(%{&1 | gallery_id: 1}, :gallery)))
+      assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+      assert id != c.version.id
+    end
+
+    # Read as an empty list, they were what the source is taken to have now
+    test "its blocks, which weren't loaded, lets no form empty them", c do
+      store(c.version, &unload(&1, :entry_blocks))
+      {:ok, article} = Translations.load_entry(Article, c.article.id)
+      emptied = article |> Article.changeset(%{year: 2026}, c.user) |> Ecto.Changeset.put_assoc(:entry_blocks, [])
+
+      assert {:error, {:source_controlled, ["entry_blocks" <> _ | _]}} =
+               Translations.check_target_save(Article, article.id, emptied, c.version.id)
+    end
+
     # Added to the schema since: the translation has its value
     test "a field is as it was stored, and leaves the field as it is saved", c do
       {:ok, _} = manual(fn -> SyncTest.update_article(c.article.id, %{featured: true}, c.user) end)
@@ -319,6 +373,145 @@ defmodule Brando.Translations.PendingPayloadTest do
       assert %{featured: true, subtitle: nil, year: 2026} = Translations.pending_content(version, article)
 
       assert %{title: "Title", featured: true, year: 2026, entry_blocks: [_, _]} = save_article(c)
+    end
+  end
+
+  # What each language sets on its blocks is compared with nothing, so setting
+  # it leaves the pending version as it is
+  describe "a block's own settings, set on the translation since the version was computed," do
+    @texts %{
+      "body" => %{"type" => "text", "data" => %{"text" => "<p>Tekst</p>"}},
+      "photo" => %{"type" => "picture", "data" => %{"title" => "Bildet"}},
+      "film" => %{"type" => "video", "data" => %{"title" => "Filmen"}},
+      "photos" => %{"type" => "gallery", "data" => %{}}
+    }
+
+    setup c do
+      refs = for {name, %{"type" => type}} <- @texts, do: ProposalFixtures.ref(name, %{type: type, data: %{}})
+      module = ProposalFixtures.module!(c.user, "Media", "{% ref refs.body %}", refs: refs)
+      slug = "tittel-#{System.unique_integer([:positive])}"
+      {:ok, source} = SyncTest.create_article(%{title: "Tittel", slug: slug, language: "no", status: "published"}, c.user)
+
+      params = %{
+        "uid" => Brando.Utils.generate_uid(),
+        "type" => "module",
+        "module_id" => module.id,
+        "creator_id" => c.user.id,
+        "source" => to_string(Article.Blocks),
+        "anchor" => "kilde",
+        "refs" => for({name, data} <- @texts, do: %{"uid" => Brando.Utils.generate_uid(), "name" => name, "data" => data})
+      }
+
+      block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
+      Repo.insert!(struct(Article.Blocks, entry_id: source.id, block_id: block.id, sequence: 0))
+      {:ok, target} = Translations.create_target(Article, source.id, :en, c.user)
+
+      # The version holds the source's new year, and each text as it was then
+      {:ok, _} = SyncTest.update_article(source.id, %{year: 2026}, c.user)
+      version = Translations.get_pending_version(Article, target.id)
+
+      {:ok, %{entry_blocks: [%{block: block}]}} = Translations.load_entry(Article, target.id)
+      Repo.update!(Ecto.Changeset.change(block, anchor: "own", description: "Our intro"))
+
+      own = %{
+        "body" => %{type: :lede},
+        "photo" => %{lazyload: true, picture_class: "wide"},
+        "film" => %{autoplay: true},
+        "photos" => %{type: :slider, lightbox: true}
+      }
+
+      for ref <- block.refs do
+        data = struct!(ref.data.data, own[ref.name])
+        Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: data}))
+      end
+
+      %{target: target, version: version, own: own}
+    end
+
+    for {name, save} <- [{"saving answered work", :save_article_work}, {"a translate proposal", :translate_article}] do
+      test "are kept (#{name})", c do
+        {:ok, %{digest: digest}} = Translations.pending_takes(Article, c.target.id)
+        unquote(save)(c)
+
+        assert Repo.get!(PendingVersion, c.version.id).status == :applied
+        {:ok, %{title: "Title", year: 2026} = article} = Translations.load_entry(Article, c.target.id)
+        assert [%{block: %{anchor: "own", description: "Our intro", refs: refs}}] = article.entry_blocks
+        for ref <- refs, {key, value} <- c.own[ref.name], do: assert({key, Map.get(ref.data.data, key)} == {key, value})
+
+        texts =
+          for %{name: name, data: %{data: data}} <- refs,
+              into: %{},
+              do: {name, Map.get(data, :text) || Map.get(data, :title)}
+
+        assert %{"body" => "<p>Tekst</p>", "photo" => "Bildet", "film" => "Filmen"} = texts
+
+        # They are no part of what a save takes from the source
+        assert {:ok, %{digest: ^digest}} = Translations.pending_takes(Article, c.target.id)
+      end
+    end
+
+    defp save_article_work(c) do
+      answer = %{texts: %{"title" => "Title"}}
+      assert {:ok, _} = manual(fn -> Translations.save_work(Article, c.target.id, answer, c.user) end)
+    end
+
+    defp translate_article(c) do
+      {:ok, %{units: units}} = Work.translation_units(Article, c.target.id)
+      units = Enum.filter(units, &(&1.answerable and &1.key == "title"))
+      digest = Work.token(%{type: to_string(Article), id: c.target.id, language: "en"}, units)
+      op = %Translate{target: {Article, c.target.id}, source_digest: digest, texts: %{"title" => "Title"}}
+      {:ok, %{problems: []} = proposal} = Proposals.propose([op], c.user)
+      {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+      assert {:ok, _} = manual(fn -> Proposals.apply(proposal.id, proposal.version, c.user) end)
+    end
+  end
+
+  # A node that runs a newer release beside this one, or this one after a rollback
+  describe "a pending version a newer release stored" do
+    setup c do
+      {:ok, %{problems: []} = proposal} = Proposals.propose([%SyncTranslation{target: {Page, c.target.id}}], c.user)
+      <<"brando:entry", 1, rest::binary>> = Brando.EntryDocument.encode(saved(c))
+      version = corrupt(c, <<"brando:entry", 2, rest::binary>>)
+      %{version: version, proposal: proposal}
+    end
+
+    test "is refused, saying why, and stays as it is", c do
+      newer = {:error, {:newer_format, 2}}
+      member = Translations.get_member(Page, c.target.id)
+      message = Translations.unreadable_message()
+
+      assert Translations.get_pending_version(Page, c.target.id) == newer
+      assert %{pending: ^newer} = Translations.editor_state(Page, c.target.id)
+      assert Translations.held_version(Page, member, c.version.id) == newer
+      assert Translations.pending_takes(Page, c.target.id) == newer
+      assert Work.translation_units(Page, c.target.id) == newer
+      assert Translations.save_work(Page, c.target.id, %{texts: %{"title" => "About us"}}, c.user) == newer
+
+      text = Page.changeset(saved(c), %{title: "About us"}, c.user)
+      assert {:error, refused} = Translations.check_target_save(Page, c.target.id, text, c.version.id)
+      assert [base: {^message, _}] = refused.errors
+
+      assert [%{problems: [%{message: ^message}]}] = Review.entries(c.proposal)
+      assert {:error, _} = Proposals.approve(c.proposal.id, c.proposal.version, c.user)
+
+      assert {:ok, %{problems: [%{message: ^message}]}} =
+               Proposals.propose([%SyncTranslation{target: {Page, c.target.id}}], c.user)
+
+      assert [%{id: id, status: :pending}] =
+               Repo.all(from v in PendingVersion, where: v.member_id == ^member.id and v.status == :pending)
+
+      assert id == c.version.id
+    end
+
+    test "is refused when a form holds it and it was superseded since", c do
+      {:ok, _} = Pages.update_page(c.source.id, %{css_classes: "narrow"}, c.user)
+      assert %PendingVersion{id: id} = Translations.get_pending_version(Page, c.target.id)
+      assert id != c.version.id
+
+      text = Page.changeset(saved(c), %{title: "About us"}, c.user)
+      assert {:error, %{errors: [base: _]}} = Translations.check_target_save(Page, c.target.id, text, c.version.id)
+      # The one after it is this release's own
+      assert {:ok, _} = Translations.check_target_save(Page, c.target.id, text, id)
     end
   end
 

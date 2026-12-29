@@ -150,9 +150,12 @@ their permissions again on restore.
 A block's fields, its place and its removal are saved when your context
 wrote them and the entry still has them after its callbacks. A change that
 your context leaves out, or that the saving editor may not make, stays unsaved
-in every open form, as the work of whoever made it, until a save stores it. If
-your context stores another value than the one it was given, the forms show the
-stored one.
+in every open form, as the work of whoever made it, until a save stores it. That
+includes a change your context turns back into the value there was, such as a
+trailing space it trims. If your context stores another value than the one it was
+given, the forms show the stored one. Return the entry with its blocks, as the
+generated functions do: without them, any other value that is stored counts as
+one that replaced the editor's, whose change then stays unsaved.
 
 Edits made while a save is being written or after another editor opened
 a revision as a working copy stay in the editor for the next save. This

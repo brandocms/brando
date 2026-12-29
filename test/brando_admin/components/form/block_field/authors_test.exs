@@ -223,6 +223,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
              }
     end
 
+    test "moved again is placed by whoever moved it last, and the blocks under it by whoever did" do
+      state =
+        apply_all(rows(), [
+          {{:insert_child, "a1", "in-a1", :end, %{}}, by(:ann)},
+          {{:insert_child, "b", "a1", :end, %{"uid" => "a1"}}, by(:bob)},
+          {{:insert_child, "a1", "other", 0, %{}}, by(:ann, 2)},
+          {{:reorder_children, "a1", ["in-a1", "other"]}, by(:ann, 3)}
+        ])
+
+      params = %{"uid" => "a1", "children" => [%{"uid" => "in-a1"}, %{"uid" => "other"}]}
+      authors = Ops.moved_authors(state, "a1", params, fn _uid -> nil end)
+      moved = apply_all(state, [{{:insert_child, "a2", "a1", :end, params, authors}, by(:cat)}])
+
+      assert who(moved, "a1", :place) == [:cat]
+      for uid <- ["in-a1", "other"], do: assert(Ops.marks(moved, uid) == Ops.marks(state, uid))
+    end
+
     test "that comes back as a copy is the work of those who worked in it" do
       state = apply_all(rows(), [{set("a1", ["anchor"], "ann"), by(:ann)}, {set("a2", ["anchor"], "bob"), by(:bob)}])
       params = %{"uid" => "a", "children" => [%{"uid" => "a1", "anchor" => "ann"}, %{"uid" => "a2", "anchor" => "bob"}]}

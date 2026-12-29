@@ -239,6 +239,21 @@ defmodule Brando.Content.SharedLibrary do
   end
 
   @doc """
+  The shared entries `ids` as `get_for_current_tenant/3` gives each in the current
+  environment, by id: its override there, else the library's. The rows alone,
+  without what they are preloaded with, in two queries however many ids.
+  """
+  @spec shared_for_current_tenant(atom(), [integer()]) :: %{optional(integer()) => struct()}
+  def shared_for_current_tenant(kind, ids) when kind in @kinds do
+    %{schema: schema, source_field: source} = definition(kind)
+    overrides = from(entry in active_query(schema), where: field(entry, ^source) in ^ids)
+    overrides = Map.new(Repo.all(overrides, prefix: Tenant.current_prefix()), &{Map.fetch!(&1, source), &1})
+    shared = Map.new(Repo.all(from(entry in schema, where: entry.id in ^ids), @public_opts), &{&1.id, &1})
+
+    for id <- ids, entry = effective(overrides[id], shared[id]), into: %{}, do: {id, entry}
+  end
+
+  @doc """
   Copies a shared entry into the tenant schema as an override. The site's
   override in the trash comes back instead, with its edits, restored as the
   trash restores it: `user` needs what a restore needs too.
@@ -620,14 +635,14 @@ defmodule Brando.Content.SharedLibrary do
     if Keyword.get(opts, :require_enabled, false) and not enabled?(site, kind, id) do
       nil
     else
-      case {get_override(kind, id, prefix), get_public(kind, id)} do
-        {nil, nil} -> nil
-        {nil, shared} -> mark_entry(shared, :shared, false)
-        {override, nil} -> mark_entry(override, :shared, false)
-        {override, shared} -> effective_override(override, shared)
-      end
+      effective(get_override(kind, id, prefix), get_public(kind, id))
     end
   end
+
+  defp effective(nil, nil), do: nil
+  defp effective(nil, shared), do: mark_entry(shared, :shared, false)
+  defp effective(override, nil), do: mark_entry(override, :shared, false)
+  defp effective(override, shared), do: effective_override(override, shared)
 
   # `lock: true` holds the row until the transaction ends. `trashed: true`
   # finds one in the trash too: the index on the source field holds one row

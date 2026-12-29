@@ -125,6 +125,29 @@ defmodule BrandoAdmin.TranslationPayloadTest do
     assert %{"title" => "About us", "template" => "wide.html"} = params(reopened)["page"]
   end
 
+  describe "a version a newer release stored" do
+    setup c do
+      <<"brando:entry", 1, rest::binary>> = Brando.EntryDocument.encode(c.target)
+      newer = <<"brando:entry", 2, rest::binary>>
+      {1, _} = Repo.update_all(from(v in PendingVersion, where: v.id == ^c.version.id), set: [payload: newer])
+      :ok
+    end
+
+    test "leaves the form without it, which says why and saves what the editor writes", c do
+      {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.target.id}")
+      await_selector(view, "[data-translation-unreadable]")
+      refute has_element?(view, "input[name='translation_review[version_id]']")
+      refute has_element?(view, ".translation-done")
+      assert Repo.get!(PendingVersion, c.version.id).status == :pending
+
+      save(view, %{"title" => "About us"})
+      assert %{title: "About us", css_classes: nil} = saved(c)
+      # What the source changed waits, computed for the text as it is now
+      assert %PendingVersion{} = version = Translations.get_pending_version(Page, c.target.id)
+      assert %{css_classes: "wide", title: "About us"} = Translations.pending_content(version, saved(c))
+    end
+  end
+
   describe "a version whose payload cannot be read" do
     test "opens as the one computed again, and saves", c do
       corrupt(c.version)

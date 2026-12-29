@@ -108,6 +108,7 @@ defmodule Brando.Content.Proposals do
   alias Brando.Content.Transfer.Error
   alias Brando.Content.Var
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.Translations
   alias Brando.Translations.Sync
@@ -1180,6 +1181,8 @@ defmodule Brando.Content.Proposals do
           "This translation is independent: it no longer follows its source and has no translation work. Change its text with set_fields and set_block_text."
         )
       )
+
+  defp not_a_translation({:newer_format, _version}), do: problem(:unreadable_version, Translations.unreadable_message())
 
   defp not_a_translation(_reason),
     do:
@@ -3018,6 +3021,8 @@ defmodule Brando.Content.Proposals do
         "The translation's pending version could not be opened. Open the translation in the admin, then read translation_work again."
       )
 
+  defp translate_failed({:newer_format, _version}), do: Translations.unreadable_message()
+
   defp translate_failed(_reason),
     do:
       dgettext(
@@ -4308,10 +4313,11 @@ defmodule Brando.Content.Proposals do
     lock_before_rows!(for {_key, schema, _id} <- saved, do: schema)
     record = record!(id, actor, lock: true)
     ensure_undoable!(record, receipt)
+    undo = Baseline.undo(receipt)
+    ensure_same_content!(undo)
 
     lock_saved!(saved, receipt, actor)
     entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
-    undo = Baseline.undo(receipt)
     ensure_unchanged_since_apply!(entries, receipt, undo)
     ensure_created_recorded!(entries, undo)
     sources = undo_sources!(entries, record, receipt, undo, user)
@@ -4343,7 +4349,7 @@ defmodule Brando.Content.Proposals do
           entry = lock_target!(target, target in entries, actor),
           do: entry
 
-    Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: Baseline.complete(&1)}), bindings: %{}})
+    Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: EntryDocument.complete(&1)}), bindings: %{}})
 
     groups = for {key, schema, id} <- saved, group = undone_group(key, schema, id, mappings), do: group
     groups |> Enum.uniq() |> Enum.sort() |> Enum.each(&Translations.lock_group!/1)
@@ -4373,6 +4379,18 @@ defmodule Brando.Content.Proposals do
       true ->
         :ok
     end
+  end
+
+  # The receipt names what it changed by ids, which are other entries' now
+  defp ensure_same_content!(undo) do
+    unless Baseline.same_content?(undo),
+      do:
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "Another environment's content has been copied here since the proposal was applied, so there is nothing to undo. Nothing was changed."
+          )
+        )
   end
 
   @doc "Whether the proposal of `receipt` replaced an image's file: such a proposal has no undo."
@@ -4435,6 +4453,15 @@ defmodule Brando.Content.Proposals do
       for {key, entry} <- entries, not String.starts_with?(key, "new:"), into: %{} do
         {key, Baseline.source(undo, receipt, key, entry, operations)}
       end
+
+    if Enum.any?(sources, &match?({_key, {:error, {:newer_format, _}}}, &1)),
+      do:
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "A newer release of Brando applied this proposal, and this one cannot read what it replaced. Undo it in the newer release. Nothing was changed."
+          )
+        )
 
     case for {key, :error} <- sources, do: Catalog.describe(entries[key]).title do
       [] ->
@@ -4856,7 +4883,7 @@ defmodule Brando.Content.Proposals do
           into: %{},
           do: {target, load!(target, actor, action: action)}
 
-    entries = baseline(record, entries)
+    {entries, unreadable} = baseline(record, entries)
 
     proposal = %Proposal{
       id: record.id,
@@ -4869,7 +4896,7 @@ defmodule Brando.Content.Proposals do
         Map.new(record.module_versions, fn %{"origin" => origin, "id" => id, "version" => version} ->
           {Content.SharedLibrary.reference("#{origin}:#{id}"), version}
         end),
-      problems: Enum.map(record.problems, &decode_problem/1)
+      problems: Enum.map(record.problems, &decode_problem/1) ++ unreadable
     }
 
     effects = decode_effects(record.effects, Map.keys(proposal.targets), sources(operations))
@@ -4880,20 +4907,35 @@ defmodule Brando.Content.Proposals do
   # were when it was applied, from its receipt. Against the entries as they
   # are now, each change would show again on top of its own result. The
   # entries are still loaded above: reading them is what authorizes the
-  # review.
+  # review. One whose snapshot does not load has a problem that says so, and
+  # the review shows no changes of it.
   defp baseline(%Record{status: status} = record, entries) when status in ~w(applied undone) do
     case Repo.one(from(r in Receipt, where: r.id == ^record.id and r.scope == ^record.scope)) do
       %Receipt{before: before} ->
-        Map.new(entries, fn {target, entry} ->
-          {target, Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"]))}
-        end)
+        earlier =
+          Map.new(entries, fn {target, entry} ->
+            {target, Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"]))}
+          end)
+
+        {unreadable, loaded} = Map.split_with(earlier, fn {_target, entry} -> entry == :error end)
+        {Map.merge(entries, loaded), unreadable |> Map.keys() |> Enum.map(&unreadable_baseline/1)}
 
       nil ->
-        entries
+        {entries, []}
     end
   end
 
-  defp baseline(_record, entries), do: entries
+  defp baseline(_record, entries), do: {entries, []}
+
+  defp unreadable_baseline(target) do
+    message =
+      dgettext(
+        "content_proposals",
+        "What this entry held before the proposal cannot be read, so its changes cannot be shown."
+      )
+
+    :unreadable_baseline |> problem(message) |> Map.put(:target, target)
+  end
 
   defp with_record(proposal, record) do
     %{
@@ -5454,8 +5496,8 @@ defmodule Brando.Content.Proposals do
 
   # Its number, and whether it holds the entry as it is
   defp active_revision({schema, id}, entry) do
-    case Brando.Revisions.get_active_revision(schema, id) do
-      {:ok, {_revision, {number, revision}}} -> {number, Baseline.revision_of?(revision, entry)}
+    case Brando.Revisions.get_document(schema, id, :active) do
+      {:ok, {%{revision: number}, document}} -> {number, Baseline.revision_of?(document, entry)}
       _ -> nil
     end
   rescue

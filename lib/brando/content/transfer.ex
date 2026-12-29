@@ -1075,17 +1075,20 @@ defmodule Brando.Content.Transfer do
 
   @doc """
   Whether `entry` still has `fingerprint`, which `entry_fingerprint/1` may have
-  taken before it left a page's `breadcrumbs` out, or before brando_234 made
-  var instructions a language map.
+  taken before it left a page's `breadcrumbs` out, before brando_234 made var
+  instructions a language map, or before brando_225 named `html` vars
+  `rich_text`.
   """
-  def entry_fingerprint?(entry, fingerprint) do
+  def entry_fingerprint?(entry, fingerprint),
+    do: entry_fingerprint(entry) == fingerprint or fingerprint in earlier_fingerprints(entry)
+
+  defp earlier_fingerprints(entry) do
     snapshot = Params.snapshot(entry)
 
-    fingerprint in for(
-      snapshot <- [EntryCodec.without_derived(snapshot, entry), snapshot],
-      snapshot <- [snapshot, Contracts.with_plain_instructions(snapshot)],
-      do: Value.digest(snapshot)
-    )
+    for snapshot <- [EntryCodec.without_derived(snapshot, entry), snapshot],
+        snapshot <- [snapshot, Contracts.with_plain_instructions(snapshot)],
+        snapshot <- [snapshot, Contracts.with_html_vars(snapshot)],
+        do: Value.digest(snapshot)
   end
 
   defp recovery_bindings!(blocks, contracts, actor) do

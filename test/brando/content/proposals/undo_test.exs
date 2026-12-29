@@ -5,7 +5,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   use Brando.ConnCase, async: true, group: :shared_locks
 
   import Brando.Test.Support, only: [put_test_env: 2]
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, select: 3]
 
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.Baseline
@@ -16,6 +16,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Content.Proposals.Proposal
   alias Brando.Content.Proposals.Receipt
   alias Brando.Content.Proposals.Record
+  alias Brando.Content.Proposals.Review
   alias Brando.Content.Proposals.SetBlockActive
   alias Brando.Content.Proposals.SetBlockDetails
   alias Brando.Content.Proposals.SetBlockMedia
@@ -32,6 +33,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Content.Var
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
   alias Brando.Repo
@@ -557,7 +559,7 @@ defmodule Brando.Content.Proposals.UndoTest do
     test "is put back with them", c do
       before = owned(c.article.id)
       %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
-      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+      {:ok, document} = EntryDocument.decode(document, Article, c.article.id)
 
       {:ok, naming} = Brando.Content.get_identifier(Page, c.naming)
       [related] = Repo.preload(c.link, :related_entries).related_entries
@@ -578,7 +580,7 @@ defmodule Brando.Content.Proposals.UndoTest do
       %{id: block_id} = Repo.get_by!(Brando.Content.Block, uid: c.first)
       Repo.insert!(%ArticleAuthorLink.Blocks{entry_id: c.link.id, block_id: block_id, sequence: 0})
       %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
-      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+      {:ok, document} = EntryDocument.decode(document, Article, c.article.id)
 
       Repo.delete!(Repo.get!(ArticleAuthorLink, c.link.id))
       without = owned(c.article.id)
@@ -1126,6 +1128,64 @@ defmodule Brando.Content.Proposals.UndoTest do
 
   defp rename_document(%{documents: documents}, c),
     do: %{documents: Map.new(documents, fn {_key, document} -> {key(c), document} end), saved: %{}}
+
+  describe "a receipt that cannot be read" do
+    setup c do
+      proposal = apply!([%SetFields{target: c.target, fields: %{title: "Coast in May"}}], c.user)
+      # Nor is there an older one to go by
+      Repo.delete_all(revisions(c.page.id))
+      %{proposal: proposal, receipt: from(r in Receipt, where: r.id == ^proposal.id)}
+    end
+
+    defp put_undo!(c, fun) do
+      undo = c.receipt |> select([r], r.undo) |> Repo.one!() |> :erlang.binary_to_term()
+      Repo.update_all(c.receipt, set: [undo: :erlang.term_to_binary(fun.(undo))])
+    end
+
+    test "being a newer release's, is refused, saying so", c do
+      put_undo!(c, fn undo ->
+        update_in(undo.documents[Proposal.key(c.target)], fn document ->
+          {:ok, entry} = EntryDocument.decode(document.document)
+          <<"brando:entry", 1, rest::binary>> = EntryDocument.encode(entry, withhold: true)
+          newer = <<"brando:entry", 2, rest::binary>>
+          %{document | document: newer, digest: :sha256 |> :crypto.hash(newer) |> Base.encode16(case: :lower)}
+        end)
+      end)
+
+      assert assert_refused(c.proposal, c) =~ "newer release"
+    end
+
+    # The snapshot the review reads still says how the title was
+    test "being damaged, goes by the snapshot when that says it all, and is refused when not", c do
+      list = apply!([%DeleteBlock{target: c.target, block_uid: c.first}], c.user)
+      Repo.update_all(from(r in Receipt, where: r.id == ^list.id), set: [undo: <<131, 104, 3>>])
+      assert {:ok, _} = Proposals.undo(list.id, c.user)
+      assert ["<p>One</p>", "<p>Two</p>"] = page_texts(c)
+
+      Repo.update_all(c.receipt, set: [undo: <<131, 104, 3>>, before: %{}])
+      assert assert_refused(c.proposal, c) =~ "is not stored in full"
+    end
+
+    test "for its review shows no changes, and says why", c do
+      key = Proposal.key(c.target)
+      assert {:ok, applied} = Proposals.get(c.proposal.id, c.user)
+      assert [%{problems: [], changes: [_]}] = Review.entries(applied)
+
+      before = c.receipt |> select([r], r.before) |> Repo.one!() |> put_in([key, "entry", "status"], %{"no" => "status"})
+      Repo.update_all(c.receipt, set: [before: before])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, applied} = Proposals.get(c.proposal.id, c.user)
+        assert [%{problems: [%{message: message}], changes: [], title: "Coast in May"}] = Review.entries(applied)
+        assert message =~ "cannot be read"
+      end)
+    end
+
+    defp page_texts(c) do
+      page = Catalog.load!(Page, c.page.id, c.user)
+      for %{block: %{refs: [ref]}} <- page.entry_blocks, do: ref.data.data.text
+    end
+  end
 
   test "what the receipt keeps goes with an entry deleted for good", c do
     kept? = fn proposal -> Repo.one!(from(r in Receipt, where: r.id == ^proposal.id, select: not is_nil(r.undo))) end

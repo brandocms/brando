@@ -26,6 +26,8 @@ Revision operations run in the entry's environment and obey the entry's
    Other editors keep working in the entry and do not see what you change in the
    working copy until you save it. Saving or activating it discards the unsaved
    changes there were when you opened it, and keeps what others have changed since.
+   If the server restarts while the working copy is open, the unsaved block changes
+   that other editors' open pages send again are kept as well.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.
@@ -38,7 +40,8 @@ snapshot and publish it.”
 An activated revision's blocks are synced to their modules as they are now, so none shows a module's
 old settings while counting as up to date. A block holding a ref or var its module has retired since
 keeps it, and shows as behind its module until it is resolved. A revision that would bring back a
-block of a module in the trash is not activated: the message names the module and the block.
+block of a module in the trash is not activated: the message names the module and the block. Neither
+is one holding a block that is gone, or that belongs to another entry by now.
 
 For anyone but a superuser, a field the form locks keeps its value when a revision is activated or
 loaded as a working copy, whatever the snapshot holds; the rest of the revision restores.
@@ -54,6 +57,12 @@ entry and that revision open side by side in the
 and **After** to compare any two revisions, your unsaved changes, or the
 saved entry. Scheduled revisions carry a **Scheduled** label. Changing the
 selection leaves the form, the active revision and the schedule intact.
+
+A field, a list or a block field the schema got after a revision was stored is
+left out: the revision doesn't say what it held. A value its field no longer
+accepts, such as a removed option, is shown as it was stored. An image, video or
+related entry that is gone, or that you may not read, is listed as unavailable
+with its ID.
 
 Brando renders the stored revision with today's preview template, styles
 and associated assets. The comparison cannot recreate a past frontend
@@ -84,6 +93,19 @@ if selected do
 end
 ```
 
+The snapshot is the entry's struct as it was stored. A field or an association
+the schema has got since is no key in it, so read those with `Map.get/2`. The
+records it refers to (images, other entries, a block's module) are loaded as
+they are now: one that is gone, or that the current user may not read, is `nil`
+beside its ID.
+
+`get_revision/3` returns `:error` for a number that doesn't exist, and
+`{:error, {:revision, reason}}` for a snapshot it can't read. The reason is
+`:invalid_snapshot` for damaged data or another entry's, `:foreign` for a
+revision that came with a [site moved from another installation](tenancy_and_environments.md#move-a-standalone-site-onto-a-multi-site-installation)
+and couldn't be read then, and `{:newer_format, version}` for one a newer Brando
+release stored, which is intact and opens in that release.
+
 The metadata page is newest first, defaults to 50 rows, and caps its limit at
 200. An entry with no inactive history makes `selected` nil; show an empty state
 instead of assuming that a previous version exists.
@@ -113,10 +135,20 @@ active marker together. Afterwards it invalidates query caches, schedules
 content rendering/cascades, and notifies open editors.
 
 The drawer labels snapshots from a different schema version and asks the editor
-to review compatibility. A version mismatch is not a promise that restoration
-will succeed: removed fields, changed validation, missing assets, or corrupt
-snapshot data may prevent it. Handle `{:error, reason}` and retain the current
-entry on failure. A snapshot belonging to another entry is rejected. Inspect
+to review compatibility. What the schema has gained or lost since decides what
+is restored:
+
+| The snapshot holds | The restore |
+| --- | --- |
+| Nothing about a field, list or block field added since | Leaves it as the entry has it |
+| An empty value or list | Clears it |
+| A field or list that has been removed | Ignores it |
+| A value its field no longer accepts, such as a removed option | Is refused, naming the field |
+
+A version mismatch is not a promise that restoration will succeed: changed
+validation, missing assets, or corrupt snapshot data may prevent it too. Handle
+`{:error, reason}` and retain the current entry on failure. A snapshot belonging
+to another entry is rejected. Inspect
 older snapshots in a non-live environment after a schema migration before
 relying on them for a release.
 

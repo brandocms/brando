@@ -57,6 +57,8 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | `lib/brando_admin/components/form/block/render.ex` | `Block.Render`: block markup, `block/1` with its `carried_config` |
 | `lib/brando_admin/components/form/block_field/ops.ex` | `BlockField.Ops`: the pure op reducer and materialization |
 | `lib/brando_admin/components/form/block_field/replica.ex` | `BlockField.Replica`: the field's replica of the edit session |
+| `lib/brando_admin/components/form/block_field/settlement.ex` | `BlockField.Settlement`: what a save left unsaved, made again |
+| `lib/brando_admin/components/form/block_field/own_work.ex` | `BlockField.OwnWork`: one account's part of that |
 | `lib/brando/edit_session.ex` | `Brando.EditSession`: one process per open entry, orders and broadcasts ops |
 | `lib/brando_admin/components/form/block_field/module_picker.ex` | Module picker modal |
 
@@ -528,8 +530,8 @@ Use **maps** (not nil-ID changesets/structs) for multiple new records. Ecto crea
 ### Drop Association Keys When Converting Structs to Maps
 When building maps for `put_assoc`, drop association keys (`:block`, `:module`, `:parent`) that might contain `NotLoaded` values.
 
-### Blocks Decoded From Old Revisions
-A decoded revision holds blocks, vars and table rows as they were stored: fields added since (`module_version`, `sync_uid`) are missing keys, and `block.sync_uid` raises `KeyError`. Read them with `Map.get/2`; see the `Brando.Revisions` moduledoc, "Old snapshots".
+### Blocks From Stored Versions
+Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending translation, what a receipt keeps for undo). It holds blocks, vars and table rows as they were stored: fields added since (`module_version`, `sync_uid`) are missing keys, and `block.sync_uid` raises `KeyError`. Read them with `Map.get/2`, and ask `held?/2` before you take a missing or unloaded relation for an empty one. A module, image or identifier is in it by id alone (`with_references/1`). What each kind of key means to a restore and a comparison is in its moduledoc.
 
 ---
 
@@ -737,8 +739,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
   `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in a recovery copy), never with
-  a process or a revision number of the session: a reload, a restart or another tab taking
-  over has the same boundary. When the copy is saved, or its revision activated,
+  a process or a revision number of the session: a reload or another tab taking over has the
+  same boundary. A server restart does not for the blocks: a colleague's page sends its
+  changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
   sessions from the one write: what it left goes in a recovery copy of its own. A synchronized translation's pending
@@ -794,9 +797,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   ancestors in between come back as `-kept` shells holding only the path to it, and with no
   surviving ancestor the top shell is a root — a child is never brought back as a root on
   its own. Applying a recovery copy is a `{:carry, carried, base}` op (two `Ops` states) over the
-  session state, not a state replacement. Editors without `:update` on the entry join
-  read-only (the session refuses their ops). Ops must stay pure: the session and every
-  replica must reach the same state from the same ops.
+  session state, not a state replacement. Editors without `:update` on the entry (`:create`
+  on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
+  their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
+  session and every replica must reach the same state from the same ops.
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).
@@ -810,9 +814,18 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   context returned it, and the rows still have it once the callbacks have run. What a guard
   put back for this account, a context dropped or a callback replaced stays pending, with its
   authors, in the session and in the saver's own recovery copy when the form closes. Another
-  value than the one asked for is the context's own, and settles it. Tests:
-  `test/brando_admin/live/block_settlement_test.exs` and `working_copy_session_test.exs`
-  there; `Brando.TwoArticleEditors` puts a test in the article's context.
+  value than the one asked for is the context's own, and settles it. Places are told as values
+  are. A context that gives the entry back without its blocks says nothing: what the write asked
+  for stands in for them. What stays pending is made
+  again as the ops an editor sends: a saved block put under another parent is a new row there
+  (`Ops.moved_params/2`), so it goes whole, never as a bare `{:move_to_parent, ...}`. Work whose
+  block, or the parent it was put in, is gone from the rows is a conflict of the rebase, and
+  comes back as a kept copy (above). What goes in a copy of one account's is told leaf by leaf
+  (`BlockField.OwnWork.of/3`), never by the op or the block it is in: nothing else may decide
+  what of the unsaved work somebody gets to see. Tests:
+  `test/brando_admin/live/block_settlement_test.exs`, `unsaved_block_moves_test.exs` and
+  `working_copy_session_test.exs` there; `Brando.TwoArticleEditors` puts a test in the
+  article's context.
 - **An event sends the fields it changed**: `Block.assign_block_form/2` compares the
   block's form before and after (`Ops.field_op/5`) and emits `{:set_field, uid, path,
   value, rev}` for one changed leaf, `{:set_fields, uid, [{path, value}], rev}` for

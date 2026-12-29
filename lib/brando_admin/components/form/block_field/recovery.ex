@@ -31,6 +31,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   alias Brando.EditSession.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
 
   @type saved :: %{optional(Ops.uid()) => %{module: map(), parts: %{optional([Authors.step()]) => map()}}}
@@ -199,8 +200,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # Without what somebody else has changed in it since
   defp whole(diff, marks, account) do
     diff
-    |> without_theirs(Authors.from_block(marks), account)
-    |> Map.drop(["children", "rendered_html", "rendered_at"])
+    |> OwnWork.of_block(marks, &by?(&1, account))
+    |> Map.drop(["rendered_html", "rendered_at"])
     |> Map.replace_lazy("identifier_metas", &plain_metas/1)
     |> Params.snapshot()
   end
@@ -208,78 +209,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp plain_metas({:merge, _changes} = metas), do: IdentifierMetas.merge(nil, metas)
   defp plain_metas(metas), do: metas
 
-  defp without_theirs(params, marks, account) do
-    for {[_ | _] = address, operations} <- marks, not by?(operations, account), reduce: params do
-      params -> if list_part?(params, address), do: params, else: cut(params, address)
-    end
-  end
-
-  # A list whose rows have names: whose order it is, not what is in it
-  defp list_part?(params, address) do
-    case Ops.fetch_part(params, address) do
-      {:ok, value} -> row_names(value, address) != nil
-      :error -> false
-    end
-  end
-
-  defp cut(params, [{key, name}]) when is_list(:erlang.map_get(key, params)),
-    do: Map.update!(params, key, fn rows -> Enum.reject(rows, &Ops.same_item?(&1, name)) end)
-
-  defp cut(params, [{key, name} | below]) when is_list(:erlang.map_get(key, params)) do
-    Map.update!(params, key, fn rows ->
-      Enum.map(rows, &if(Ops.same_item?(&1, name), do: cut(&1, below), else: &1))
-    end)
-  end
-
-  defp cut(params, [key]) when is_map_key(params, key), do: Map.delete(params, key)
-
-  defp cut(params, [key | below])
-       when is_map(:erlang.map_get(key, params)) and not is_struct(:erlang.map_get(key, params)),
-       do: Map.update!(params, key, &cut(&1, below))
-
-  defp cut(params, _address), do: params
-
   defp fields(diff, marks, mine, account, saved) do
-    marks = Authors.from_block(marks)
     mine = for {[_ | _] = address, _} <- Authors.from_block(mine), do: address
     added = Enum.filter(mine, &is_tuple(List.last(&1)))
 
     for address <- Enum.sort(mine),
         not Enum.any?(added, &Authors.under?(address, &1)),
-        {:ok, value} <- [Ops.fetch_part(diff, address)] do
-      part = Map.get(saved, address, %{base: nil, was: nil})
-      field = %{"at" => dump_address(address), "value" => dump(address, value, marks, account), "base" => part.base}
+        {:ok, value} <- [Ops.fetch_part(diff, address)],
+        part = Map.get(saved, address, %{base: nil, was: nil}),
+        {:ok, own} <- [own(address, value, part.was, marks, account)] do
+      field = %{"at" => dump_address(address), "value" => dump(address, own), "base" => part.base}
       if part.was, do: Map.put(field, "was", part.was), else: field
     end
   end
 
-  defp dump([_ | _] = address, value, marks, account) do
-    cond do
-      is_tuple(List.last(address)) ->
-        below =
-          for {part, operations} <- marks,
-              Authors.under?(part, address),
-              do: {Enum.drop(part, length(address)), operations}
-
-        value |> without_theirs(below, account) |> Params.snapshot()
-
-      row_names(value, address) != nil ->
-        for row <- value, not theirs?(marks, address, row, account), do: Ops.identity_only(row, List.last(address))
-
-      hd(address) == "identifier_metas" ->
-        dump_metas(value)
-
-      true ->
-        Params.snapshot(value)
-    end
+  # A list is told by its rows. One that will be there only if its author's work
+  # is applied too is left out.
+  defp own(address, value, was, marks, account) do
+    listed? = row_names(value, address) != nil
+    value = if listed?, do: {:list, was || [], value}, else: value
+    OwnWork.of_value(value, address, marks, &by?(&1, account))
   end
 
-  # A row that will be there only if its author's work is applied too
-  defp theirs?(marks, address, row, account) do
-    {key, above} = List.pop_at(address, -1)
-    operations = marks[above ++ [{key, Ops.row_key(row, key)}]]
-    operations != nil and not by?(operations, account)
-  end
+  defp dump(address, {:list, _was, rows}), do: Enum.map(rows, &Ops.identity_only(&1, List.last(address)))
+  defp dump(["identifier_metas" | _], value), do: dump_metas(value)
+  defp dump(_address, value), do: Params.snapshot(value)
 
   # What an editor took out of a selection's metas is no value of theirs
   defp dump_metas({kind, fields}) when kind in [:merge, :replace], do: %{to_string(kind) => dump_metas(fields)}
