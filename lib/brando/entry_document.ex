@@ -60,6 +60,10 @@ defmodule Brando.EntryDocument do
   @prefix "brando:entry"
   @format 1
 
+  # In front of a version from another installation that could not be rewritten.
+  # No release has read it: it is no term, and has no format.
+  @foreign "brando:foreign"
+
   # What a term may grow to when it is decoded with names this release lacks
   @max_term_bytes 64 * 1024 * 1024
 
@@ -185,6 +189,9 @@ defmodule Brando.EntryDocument do
   @doc """
   `binary`, from another installation, with what `fun` returns for the term it
   holds, in the format it was written in. The same bytes if that is no other term.
+
+  One it cannot read is not one of this installation's either: store `seal/1` of
+  it, or it is read as such later.
   """
   @spec rewrite(binary(), (term() -> term())) :: {:ok, binary()} | {:error, problem()}
   def rewrite(binary, fun) do
@@ -195,6 +202,14 @@ defmodule Brando.EntryDocument do
       end
     end
   end
+
+  @doc """
+  `binary`, from another installation, as every reader refuses it for good
+  (`:invalid_snapshot`), also one that would trust what is stored here, and one of
+  a later release. The bytes follow the mark, unread.
+  """
+  @spec seal(binary()) :: binary()
+  def seal(binary), do: @foreign <> binary
 
   defp pack(term, 0), do: Utils.term_to_binary(term)
 

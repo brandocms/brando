@@ -159,6 +159,16 @@ defmodule Brando.Translations.PendingPayloadTest do
       end
     end
 
+    # It is whole, and names the users of the installation it comes from
+    test "is computed again when an import could not remap it", c do
+      %{payload: payload} = Translations.get_pending_version(Page, c.target.id)
+      old = corrupt(c, Brando.EntryDocument.seal(payload))
+      assert %{pending: %PendingVersion{id: id}} = Translations.editor_state(Page, c.target.id)
+
+      assert id != old.id
+      assert Repo.get!(PendingVersion, old.id).status == :superseded
+    end
+
     test "is computed again for a translation in the trash", c do
       {:ok, trashed} = Pages.delete_page(c.target.id, c.user)
       old = corrupt(c)
