@@ -9,11 +9,21 @@ defmodule Brando.EntryDocument.References do
   alias Brando.Authorization.Catalog
   alias Brando.Blueprint
   alias Brando.Content.Identifier
+  alias Brando.Content.SharedLibrary
   alias Brando.EntryDocument
   alias Brando.Repo
+  alias Brando.Tenant
   alias Ecto.Association.BelongsTo
   alias Ecto.Association.ManyToMany
   alias Ecto.Association.NotLoaded
+
+  # A block says beside each of these whether the id is the shared library's or the
+  # site's own: both can have one with the same
+  @library %{
+    module_id: {:module, :module_origin},
+    container_id: {:container, :container_origin},
+    palette_id: {:palette, :palette_origin}
+  }
 
   def load(%schema{} = record) do
     preloads = if Blueprint.blueprint?(schema), do: Blueprint.preloads_for(schema), else: []
@@ -84,9 +94,20 @@ defmodule Brando.EntryDocument.References do
   defp named?(record, %BelongsTo{field: name, owner_key: key, related_key: related_key}) do
     case Map.get(record, name) do
       %NotLoaded{} -> false
-      loaded -> Map.get(loaded || %{}, related_key) == Map.get(record, key)
+      nil -> is_nil(Map.get(record, key))
+      loaded -> Map.get(loaded, related_key) == Map.get(record, key) and shared?(record, key) == shared?(loaded)
     end
   end
+
+  # Without a site there is no shared library: its id is the site's own then
+  defp shared?(record, key) do
+    case @library do
+      %{^key => {_kind, origin}} -> Map.get(record, origin) == :shared and is_binary(Tenant.current_prefix())
+      _ -> false
+    end
+  end
+
+  defp shared?(loaded), do: Map.get(loaded, :library_origin) == :shared
 
   # One that is gone keeps its id
   defp refer_rows(records, %ManyToMany{field: name, related: related} = assoc, name, preload) do
@@ -116,8 +137,14 @@ defmodule Brando.EntryDocument.References do
 
   defp put_records(records, %BelongsTo{field: name, owner_key: key, related_key: related_key} = assoc, preload) do
     missing? = &(is_map_key(&1, key) and not named?(&1, assoc))
-    found = for(record <- records, missing?.(record), do: Map.get(record, key)) |> fetch(assoc, related_key, preload)
-    Enum.map(records, &if(missing?.(&1), do: Map.put(&1, name, found[Map.get(&1, key)]), else: &1))
+    ids = records |> Enum.filter(missing?) |> Enum.group_by(&shared?(&1, key), &Map.get(&1, key))
+    found = fetch(ids[false] || [], assoc, related_key, preload)
+    shared = if ids[true], do: fetch_shared(ids[true], assoc), else: %{}
+
+    Enum.map(records, fn record ->
+      from = if shared?(record, key), do: shared, else: found
+      if missing?.(record), do: Map.put(record, name, from[Map.get(record, key)]), else: record
+    end)
   end
 
   # A list of other entries, such as a page's fragments: they name the entry, so
@@ -149,6 +176,18 @@ defmodule Brando.EntryDocument.References do
 
         records |> without(unreadable(records)) |> Map.new(&{Map.get(&1, key), &1})
     end
+  end
+
+  # The shared library's rows are in no site to read them in: whoever may read the
+  # site's own of the kind reads them
+  defp fetch_shared(ids, %{owner_key: key, related: schema}) do
+    {kind, _origin} = @library[key]
+    scope = Authorization.enabled?() && Boundary.current_scope()
+    ids = ids |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    if ids == [] or (scope && Boundary.authorize(scope, :read, schema) != :ok),
+      do: %{},
+      else: SharedLibrary.shared_for_current_tenant(kind, ids)
   end
 
   # The records the viewer may not read among `records`, which were just loaded,

@@ -104,4 +104,96 @@ defmodule Brando.Revisions.RevisionSitesTest do
     assert updated_by.(reader, c.user.id) == nil
     assert updated_by.(reader, reader.id) == reader.id
   end
+
+  # The shared library and a site each number their own
+  test "a block's module, container and palette are the shared library's or the site's own, as the block says", c do
+    alias Brando.Content.Block
+    alias Brando.Content.Container
+    alias Brando.Content.Module
+    alias Brando.Content.Palette
+    alias Brando.Content.SharedLibrary
+
+    entries = fn name, prefix, fields ->
+      text = %{"en" => name}
+
+      for entry <- [
+            %Module{name: text, namespace: text, help_text: text, class: name, code: ""},
+            %Container{name: name, namespace: "general", help_text: name, code: ""},
+            %Palette{name: name, key: name, namespace: "general"}
+          ],
+          do:
+            entry
+            |> struct!([uid: "#{name}-#{System.unique_integer([:positive])}"] ++ fields)
+            |> Repo.insert!(prefix: prefix)
+    end
+
+    # The third shared one is in the site too, changed there
+    for id <- 71..73, do: entries.("shared#{id}", "public", id: id)
+    for id <- 71..72, do: entries.("local#{id}", c.production, id: id)
+    [module, container, palette] = entries.("changed", c.production, id: 173)
+
+    for {entry, field} <- [{module, :source_module_id}, {container, :source_container_id}, {palette, :source_palette_id}],
+        do: entry |> Ecto.Changeset.change([{field, 73}]) |> Repo.update!(prefix: c.production)
+
+    block = fn id, origin ->
+      own = for name <- [:module, :container, :palette], do: {:"#{name}_id", id}
+      origins = for name <- [:module, :container, :palette], do: {:"#{name}_origin", origin}
+      %Page.Blocks{block: struct!(%Block{uid: "#{origin}-#{id}", type: :module}, own ++ origins)}
+    end
+
+    blocks = [block.(71, :local), block.(71, :shared), block.(72, :shared), block.(73, :shared), block.(74, :shared)]
+
+    names = fn document ->
+      for %{block: block} <- document.entry_blocks,
+          do:
+            Enum.uniq([
+              block.module && block.module.name["en"],
+              block.container && block.container.name,
+              block.palette && block.palette.name
+            ])
+    end
+
+    Tenant.with_prefix(c.production, fn ->
+      document = EntryDocument.own(%{Repo.get!(Page, c.page.id) | entry_blocks: blocks})
+      loaded = EntryDocument.with_references(document)
+      assert names.(loaded) == [["local71"], ["shared71"], ["shared72"], ["changed"], [nil]]
+
+      # As the library gives each, by the id the block has
+      %{block: changed} = Enum.at(loaded.entry_blocks, 3)
+      assert %{id: 73, override_id: 173, library_origin: :shared} = changed.module
+      assert changed.module.id == SharedLibrary.get_for_current_tenant(:module, 73, :shared).id
+
+      # One loaded by its id alone is not the record the block names
+      [first, shared | _] = document.entry_blocks
+
+      wrong = %{
+        document
+        | entry_blocks: [first, put_in(shared.block, Map.put(shared.block, :module, Repo.get!(Module, 71)))]
+      }
+
+      assert names.(EntryDocument.with_references(wrong)) == [["local71"], ["shared71"]]
+
+      put_test_env(:authorization_mode, :groups)
+      {:ok, _} = Brando.Authorization.Migration.run()
+      reader = Factory.insert(:random_user, role: :user)
+      owner = Scope.site(c.user, c.site, c.environment)
+
+      {:ok, group} =
+        Groups.create(owner, %{name: "Pages"}, [
+          "brando.admin.access",
+          "brando.pages.read",
+          Brando.Authorization.Catalog.get(:read, Palette).key
+        ])
+
+      {:ok, :ok} = Groups.add_member(owner, group.id, reader.id)
+
+      Boundary.with_scope(Scope.site(reader, c.site, c.environment), fn ->
+        assert Enum.take(names.(EntryDocument.with_references(document)), 2) == [[nil, "local71"], [nil, "shared71"]]
+      end)
+
+      Boundary.with_scope(owner, fn ->
+        assert Enum.take(names.(EntryDocument.with_references(document)), 2) == [["local71"], ["shared71"]]
+      end)
+    end)
+  end
 end
