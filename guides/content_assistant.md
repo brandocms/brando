@@ -644,6 +644,8 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
   list, which may be added since.
 - **The proposal set a field the Blueprint redacts.** Its earlier value is not
   kept with the proposal.
+- **Another environment's content has been copied over** the environment the
+  proposal was applied in. Its entries are other entries now.
 - **It replaced an image's file**, which has no undo.
 - **A block it removed is of a module in the trash.** Restore the module first.
 

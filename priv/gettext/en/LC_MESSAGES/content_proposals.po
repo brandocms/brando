@@ -255,6 +255,11 @@ msgstr ""
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "A newer release of Brando applied this proposal, and this one cannot read what it replaced. Undo it in the newer release. Nothing was changed."
+msgstr ""
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "A newer version of this proposal exists. Review it instead."
 msgstr ""
 
@@ -346,6 +351,11 @@ msgstr ""
 #: lib/brando/content/proposals/image_replacement.ex
 #, elixir-autogen, elixir-format
 msgid "An image cannot be replaced with itself."
+msgstr ""
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "Another environment's content has been copied here since the proposal was applied, so there is nothing to undo. Nothing was changed."
 msgstr ""
 
 #: lib/brando/content/proposals.ex
@@ -1068,6 +1078,11 @@ msgstr ""
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
 msgid "Unknown proposal origin."
+msgstr ""
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "What this entry held before the proposal cannot be read, so its changes cannot be shown."
 msgstr ""
 
 #: lib/brando/content/proposals.ex

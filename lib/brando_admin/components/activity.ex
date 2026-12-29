@@ -955,7 +955,7 @@ defmodule BrandoAdmin.Components.Activity do
   defp import_line(_), do: gettext("Updated by the import")
 
   attr :id, :string, required: true
-  attr :comparison, :any, required: true, doc: "`{:ok, %{from:, to:, sections:}}` or `:error`"
+  attr :comparison, :any, required: true, doc: "`{:ok, %{from:, to:, sections:}}`, `:error` or `{:error, reason}`"
 
   @doc "Two revisions side by side: every field and block field that differs."
   def comparison(%{comparison: :error} = assigns) do
@@ -964,6 +964,11 @@ defmodule BrandoAdmin.Components.Activity do
       {gettext("One of these revisions is no longer kept, so they can't be compared.")}
     </p>
     """
+  end
+
+  def comparison(%{comparison: {:error, reason}} = assigns) do
+    assigns = assign(assigns, :message, Brando.Revisions.unreadable_message(reason))
+    ~H|<p class="activity-compare-empty">{@message}</p>|
   end
 
   def comparison(%{comparison: {:ok, result}} = assigns) do

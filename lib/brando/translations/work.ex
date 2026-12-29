@@ -83,7 +83,8 @@ defmodule Brando.Translations.Work do
   (`batch/5`), or `{:error, reason}`:
   `:not_synchronized` for a type that is not, `:unlinked` for an entry
   outside a group, `:source` for a group's source, `:independent` for a
-  translation that no longer follows it, `:source_not_found`.
+  translation that no longer follows it, `:source_not_found`,
+  `{:newer_format, _}` when a newer release stored its pending version.
   """
   def translation_units(schema, entry_id) do
     case Translations.synchronized?(schema) && Translations.editor_state(schema, entry_id) do
@@ -98,6 +99,9 @@ defmodule Brando.Translations.Work do
 
       %{member: %Member{synchronized: false}} ->
         {:error, :independent}
+
+      %{pending: {:error, _} = error} ->
+        error
 
       %{source: %{id: _}} = state ->
         read_translation(schema, entry_id, state)

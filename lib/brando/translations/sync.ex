@@ -615,18 +615,18 @@ defmodule Brando.Translations.Sync do
   does. A version stored before it did holds the source's gallery there,
   which the translation's save would refuse.
   """
-  def own_new_ref_galleries(%schema{} = payload) do
-    fields =
-      if Code.ensure_loaded?(schema) and function_exported?(schema, :__blocks_fields__, 0),
-        do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}"),
-        else: []
+  def own_new_ref_galleries(payload), do: update_blocks(payload, &own_block_galleries/1)
 
-    Enum.reduce(fields, payload, fn field, acc ->
-      case Map.get(acc, field) do
-        joins when is_list(joins) -> Map.put(acc, field, Enum.map(joins, &%{&1 | block: own_block_galleries(&1.block)}))
-        _ -> acc
-      end
+  defp update_blocks(%schema{} = payload, fun) do
+    Enum.reduce(blocks_fields(schema), payload, fn field, payload ->
+      update_loaded(payload, field, &%{&1 | block: fun.(&1.block)})
     end)
+  end
+
+  defp blocks_fields(schema) do
+    if Code.ensure_loaded?(schema) and function_exported?(schema, :__blocks_fields__, 0),
+      do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}"),
+      else: []
   end
 
   defp own_block_galleries(%{refs: refs, children: children} = block) do
@@ -645,6 +645,74 @@ defmodule Brando.Translations.Sync do
   end
 
   defp own_block_galleries(block), do: block
+
+  # What each language sets on a block of its own, and no version compares: a
+  # change to one makes no pending version stale
+  @own_block_fields [:anchor, :description, :collapsed]
+
+  @doc """
+  `payload`, a pending version's content, with the settings its blocks have in
+  `entry`, the translation as it is saved now: the anchor and description of a
+  block with the same uid, whether it is collapsed, and the settings, not the
+  texts, of its text, picture, video and gallery refs. They are the
+  translation's own, and the version holds them as they were when it was
+  computed.
+  """
+  def keep_block_settings(payload, %schema{} = entry) do
+    saved =
+      for field <- blocks_fields(schema),
+          join <- loaded(Map.get(entry, field)),
+          block <- block_tree(join.block),
+          into: %{},
+          do: {block.uid, block}
+
+    if saved == %{}, do: payload, else: update_blocks(payload, &keep_settings(&1, saved))
+  end
+
+  defp block_tree(block), do: [block | Enum.flat_map(loaded(block.children), &block_tree/1)]
+
+  defp keep_settings(block, saved) do
+    block = update_loaded(block, :children, &keep_settings(&1, saved))
+
+    case saved[block.uid] do
+      nil ->
+        block
+
+      own ->
+        refs = Map.new(loaded(own.refs), &{{&1.name, ref_type(&1)}, &1})
+
+        block
+        |> Map.merge(Map.take(own, own_fields(block, own)))
+        |> update_loaded(:refs, &keep_ref_settings(&1, refs[{&1.name, ref_type(&1)}]))
+    end
+  end
+
+  # The version names its module by its id. The saved block has it loaded.
+  defp own_fields(%{module_id: id, module_origin: origin}, %{module_id: id, module_origin: origin}),
+    do: [:module | @own_block_fields]
+
+  defp own_fields(_block, _own), do: @own_block_fields
+
+  defp keep_ref_settings(%{data: %wrapper{data: %{} = data} = block} = ref, %{data: %wrapper{data: %{} = own}}) do
+    case ref_texts(wrapper) do
+      nil -> ref
+      texts -> %{ref | data: %{block | data: Map.merge(own, Map.take(data, texts))}}
+    end
+  end
+
+  defp keep_ref_settings(ref, _own), do: ref
+
+  # The rest of the data is settings. A ref of another type is compared whole.
+  defp ref_texts(wrapper) do
+    cond do
+      wrapper in Translation.text_ref_wrapper_types() -> [:text]
+      wrapper == PictureBlock -> [:title, :credits, :alt]
+      wrapper == VideoBlock -> [:title]
+      # They follow their place in the gallery, which follows the source's
+      wrapper == GalleryBlock -> [:gallery_object_overrides]
+      true -> nil
+    end
+  end
 
   # --- Reseed ---------------------------------------------------------------
 

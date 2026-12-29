@@ -1968,6 +1968,16 @@ msgstr "Et nytt passord ble satt for %{email}. Brukeren velger sitt eget neste g
 msgid "A new secret replaces this one at once; update the receiver straight after."
 msgstr "En ny hemmelighet erstatter denne med én gang; oppdater mottakeren rett etterpå."
 
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "A newer release of Brando stored this revision, and this one cannot read it. It has not been changed."
+msgstr "En nyere utgave av Brando lagret denne revisjonen, og denne kan ikke lese den. Den er ikke endret."
+
+#: lib/brando/translations.ex
+#, elixir-autogen, elixir-format
+msgid "A newer release of Brando stored this translation's changes from its source, and this one cannot read them. Nothing has been lost: open the translation in the newer release, or save the source again."
+msgstr "En nyere utgave av Brando lagret endringene denne oversettelsen skal ta fra kilden, og denne kan ikke lese dem. Ingenting er tapt: åpne oversettelsen i den nyere utgaven, eller lagre kilden på nytt."
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "A newer version of this proposal arrived. This one can no longer be applied."
@@ -23291,6 +23301,11 @@ msgstr "Versjonen kunne ikke aktiveres."
 msgid "The revision could not be activated. %{reasons}. Load it, correct this and save it."
 msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Last den inn, rett dette og lagre den."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
+msgstr "Revisjonen kunne ikke aktiveres: en blokk den inneholder, er borte eller tilhører en annen oppføring nå. Ingenting ble endret."
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The revision was not saved. Please try again."
@@ -23552,6 +23567,11 @@ msgstr "Kilden lenker til sider på %{source} som også finnes på %{language}. 
 #, elixir-autogen, elixir-format
 msgid "The spam check failed. Reload the page and try again."
 msgstr "Spamsjekken feilet. Last inn siden på nytt og prøv igjen."
+
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "The stored content of this revision is damaged and cannot be read."
+msgstr "Det lagrede innholdet i denne revisjonen er skadet og kan ikke leses."
 
 #: lib/brando_admin/components/form/meta_drawer.ex
 #, elixir-autogen, elixir-format
@@ -24512,11 +24532,6 @@ msgstr "Denne lenken har utløpt, eller forslaget finnes ikke lenger."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "This revision could not be loaded."
-msgstr "Denne versjonen kunne ikke lastes."
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
 msgid "This revision has a colour that is not a valid colour. It was left empty: pick the colour again."
 msgid_plural "This revision has %{count} colours that are not valid colours. They were left empty: pick the colours again."
 msgstr[0] "Denne revisjonen har en farge som ikke er en gyldig farge. Den ble satt tom: velg fargen på nytt."
@@ -24526,6 +24541,11 @@ msgstr[1] "Denne revisjonen har %{count} farger som ikke er gyldige farger. De b
 #, elixir-autogen, elixir-format
 msgid "This revision no longer exists."
 msgstr "Denne versjonen finnes ikke lenger."
+
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "This revision was imported from another installation and names something this one lacks. It cannot be read."
+msgstr "Denne revisjonen er importert fra en annen installasjon og viser til noe som ikke finnes her. Den kan ikke leses."
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format

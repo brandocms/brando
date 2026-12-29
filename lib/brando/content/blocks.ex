@@ -12,6 +12,7 @@ defmodule Brando.Content.Blocks do
 
   alias Brando.Content
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.BlockPreloads
   alias Brando.Content.Module, as: ContentModule
   alias Brando.Content.Ref
@@ -760,15 +761,18 @@ defmodule Brando.Content.Blocks do
   their modules as they are now, in the restore's transaction: a block
   whose refs and vars all have a definition behind them is at its module's
   version, and one holding a ref or var its module has retired keeps it
-  for review and stays behind (`sync_module/2`). `restored` indexes the
-  revision's blocks (`Brando.Content.BlockIdentity.index/1`): a block the
-  revision holds no module version for is behind until the sync says
-  otherwise, since its content may be from before any version. Blocks of a
-  module in the trash are left as they are. Returns the ids of the blocks
-  it synced or unstamped.
+  for review and stays behind (`sync_module/2`). `revision` is the document
+  restored (`Brando.EntryDocument`): only the block fields it holds were
+  written, and the others' blocks stay as they are. A block it holds no
+  module version for is behind until the sync says otherwise, since its
+  content may be from before any version. Blocks of a module in the trash
+  are left as they are. Returns the ids of the blocks it synced or
+  unstamped.
   """
-  def sync_restored_blocks(entry, restored) do
-    blocks = for {block, _place} <- loaded_module_blocks(entry), do: block
+  def sync_restored_blocks(%schema{} = entry, revision) do
+    fields = for field <- block_fields(schema), Brando.EntryDocument.held?(revision, field), do: field
+    restored = fields |> Enum.flat_map(&Map.get(revision, &1)) |> BlockIdentity.index()
+    blocks = for {block, _place} <- blocks_in_fields(entry, fields), do: block
 
     unstamped =
       for %{id: id, uid: uid} <- blocks, is_nil(restored |> Map.get(uid) |> revision_version()), do: id
@@ -801,14 +805,8 @@ defmodule Brando.Content.Blocks do
   # the editor finds each (`added_blocks/2`)
   defp loaded_module_blocks(%schema{} = entry) do
     if Brando.Blueprint.blueprint?(schema) do
-      fields = if schema.has_trait(Trait.Blocks), do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}"), else: []
-
-      in_fields =
-        for field <- fields,
-            {entry_block, position} <- entry |> Map.get(field) |> loaded() |> Enum.with_index(1),
-            %Block{} = block <- [entry_block.block],
-            found <- loaded_tree(block, {:root, position}),
-            do: found
+      fields = block_fields(schema)
+      in_fields = blocks_in_fields(entry, fields)
 
       in_rows =
         for name <- schema.__schema__(:associations) -- fields,
@@ -825,9 +823,21 @@ defmodule Brando.Content.Blocks do
 
   defp loaded_module_blocks(_row), do: []
 
+  defp block_fields(schema),
+    do: if(schema.has_trait(Trait.Blocks), do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}"), else: [])
+
+  defp blocks_in_fields(entry, fields) do
+    for field <- fields,
+        {entry_block, position} <- entry |> Map.get(field) |> loaded() |> Enum.with_index(1),
+        %Block{} = block <- [entry_block.block],
+        found <- loaded_tree(block, {:root, position}),
+        do: found
+  end
+
+  # A stored version's block can be from before a field
   defp loaded_tree(%Block{} = block, place) do
-    place = with_description(place, block.description)
-    children = block.children |> loaded() |> Enum.flat_map(&loaded_tree(&1, inside(place)))
+    place = with_description(place, Map.get(block, :description))
+    children = block |> Map.get(:children) |> loaded() |> Enum.flat_map(&loaded_tree(&1, inside(place)))
     if is_nil(block.module_id), do: children, else: [{block, place} | children]
   end
 
