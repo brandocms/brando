@@ -289,21 +289,26 @@ defmodule Brando.EntryDocument do
   end
 
   @doc """
-  `document` as params for a changeset of its schema: maps with atom keys and
-  the values as they are, without what it does not say (`held?/2`).
+  `document` as params for a changeset of `entry`: maps with atom keys and the
+  values as they are. Without what it does not say (`held?/2`), and without the
+  lists `entry` does not have loaded, which nothing can be cast onto.
   """
-  @spec to_params(struct()) :: map()
-  def to_params(document), do: document |> own() |> without_unloaded() |> Utils.map_from_struct()
+  @spec to_params(struct(), struct()) :: map()
+  def to_params(document, entry), do: document |> own() |> castable(entry) |> Utils.map_from_struct()
 
-  defp without_unloaded(record) do
-    record
-    |> Map.reject(fn {_key, value} -> is_struct(value, NotLoaded) end)
-    |> map_values(fn
-      [%_{} | _] = rows -> Enum.map(rows, &without_unloaded/1)
-      %_{} = row -> if schema?(row.__struct__), do: without_unloaded(row), else: row
-      value -> value
-    end)
+  defp castable(%_{} = record, entry) do
+    for {key, value} <- Map.from_struct(record),
+        held?(record, key) and not match?(%{^key => %NotLoaded{}}, entry),
+        into: %{},
+        do: {key, castable_rows(value, entry && Map.get(entry, key))}
   end
+
+  defp castable_rows([%_{} | _] = rows, saved), do: Enum.map(rows, &castable_rows(&1, saved))
+
+  defp castable_rows(%schema{} = row, saved),
+    do: if(schema?(schema), do: castable(row, saved_row(row, List.wrap(saved))), else: row)
+
+  defp castable_rows(value, _saved), do: value
 
   @doc """
   `record` with the records it only has the id of, and the lists of other

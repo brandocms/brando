@@ -18,6 +18,7 @@ defmodule Brando.Revisions do
   """
 
   use Brando.Query
+  use Gettext, backend: Brando.Gettext
   use Brando.Tracing.Decorator
 
   import Ecto.Query
@@ -820,6 +821,16 @@ defmodule Brando.Revisions do
     |> fetch_and_decode()
   end
 
+  @doc """
+  Why a stored revision cannot be read, for its editor: the `reason` of
+  `{:error, {:revision, reason}}`.
+  """
+  @spec unreadable_message(EntryDocument.problem()) :: String.t()
+  def unreadable_message({:newer_format, _version}),
+    do: gettext("A newer release of Brando stored this revision, and this one cannot read it. It has not been changed.")
+
+  def unreadable_message(_reason), do: gettext("The stored content of this revision is damaged and cannot be read.")
+
   defp referred({:ok, {revision, document}}),
     do: {:ok, {revision, {revision.revision, EntryDocument.with_references(document)}}}
 
@@ -912,7 +923,7 @@ defmodule Brando.Revisions do
   defp prepare_restore_params(target_entry, current_entry, publish?, user, form) do
     params =
       target_entry
-      |> EntryDocument.to_params()
+      |> EntryDocument.to_params(current_entry)
       |> Map.reject(fn {key, _value} -> rendered?(key) end)
       |> Map.drop([:unpublish_at, :deleted_at])
       |> drop_obfuscated_if_trashed(target_entry)
