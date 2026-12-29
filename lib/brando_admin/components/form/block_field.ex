@@ -858,7 +858,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       %Replica{session: session} = replica ->
         read_only = read_only?(socket)
         EditSession.set_read_only(session, read_only)
-        {:ok, assign(socket, :edit_session, %{replica | read_only: read_only})}
+        # what it only looked at was never sent (`submit_to_session/3`)
+        pending = if replica.read_only and not read_only, do: [], else: replica.pending
+        {:ok, assign(socket, :edit_session, %{replica | read_only: read_only, pending: pending})}
 
       _ ->
         {:ok, socket}
@@ -1085,12 +1087,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     assign(socket, edit_session: replica, reverts: %{})
   end
 
-  # Following the others, sending nothing: someone who may not change the
+  # Following the others, changing nothing: someone who may not change the
   # entry, or a tab that does not edit it (another of the editor's tabs does).
-  defp read_only?(socket), do: socket.assigns[:tab_editing?] == false or not may_update?(socket)
+  defp read_only?(socket), do: socket.assigns[:tab_editing?] == false or not may_edit?(socket)
 
-  defp may_update?(%{assigns: %{entry: entry, current_user: user}}),
-    do: Brando.Authorization.Boundary.may_update?(user, entry)
+  defp may_edit?(%{assigns: %{entry: entry, current_user: user}}),
+    do: Brando.Authorization.Boundary.may_edit?(user, entry)
 
   # One subscription per LiveView process, however many block fields join.
   defp subscribe_session(ref), do: EditSession.subscribe(ref)
@@ -1134,27 +1136,36 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp own_operation(%{assigns: %{current_user: user} = assigns}),
     do: Authors.operation(user.id, assigns[:named_form], Ecto.UUID.generate())
 
-  # Someone who may not change the entry follows the others but sends nothing.
-  defp submit_to_session(%{assigns: %{edit_session: %Replica{read_only: true}}} = socket, _op), do: socket
+  # A change by someone who may not change the entry goes to the session all the
+  # same. It refuses it, and the blocks go back to what the others have
+  # (`rejected/4`). What is only this editor's view of the entry, a version or a
+  # copy they look at and the blocks they collapse, stays with them.
+  defp submit_to_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, op, mode) do
+    replica = %{replica | read_only: replica.read_only or demoted?(socket)}
+    {replica, seq} = Replica.local(replica, op)
+
+    unless replica.read_only and (mode == :replay or view_only?(op)),
+      do: EditSession.submit(session, socket.assigns.block_field, op, seq)
+
+    assign(socket, :edit_session, replica)
+  end
+
+  defp submit_to_session(socket, _op, _mode), do: socket
 
   # Asked per op: an account demoted with the form open would otherwise keep
   # writing through the flag it joined with, into the next editor's save. Only
   # the stored role, which raises rather than answers when it can't be read: a
   # form recovers from that on reconnect, but would not notice a session that
-  # stopped sending. With groups this asks nothing. The account is told, and a
-  # new role takes effect when the form is opened again.
-  defp submit_to_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, op) do
-    if Brando.Authorization.Boundary.read_only_account?(socket.assigns.current_user) do
-      EditSession.set_read_only(session, true)
-      socket |> assign(:edit_session, %{replica | read_only: true}) |> BrandoAdmin.Authorization.Events.refuse()
-    else
-      {replica, seq} = Replica.local(replica, op)
-      EditSession.submit(session, socket.assigns.block_field, op, seq)
-      assign(socket, :edit_session, replica)
-    end
+  # stopped sending. With groups this asks nothing. A new role takes effect when
+  # the form is opened again.
+  defp demoted?(%{assigns: %{edit_session: %Replica{session: session, read_only: read_only}, current_user: user}}) do
+    demoted? = not read_only and Brando.Authorization.Boundary.read_only_account?(user)
+    if demoted?, do: EditSession.set_read_only(session, true)
+    demoted?
   end
 
-  defp submit_to_session(socket, _op), do: socket
+  defp view_only?({:set_field, _uid, path, _value, _rev}), do: List.last(path) == "collapsed" and length(path) < 3
+  defp view_only?(_op), do: false
 
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
     case Replica.receive_op(replica, message) do
@@ -1623,6 +1634,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # once: it goes back in the bin, as when it fails here (`keep_in_bin/3`).
   # Nothing older depended on it, so the history stays.
   defp rejected(socket, _direction, {:restore, snapshot}, reason), do: keep_in_bin(socket, snapshot, reason)
+
+  # A tab that lost the editing to another of the editor's tabs says so itself
+  defp rejected(%{assigns: %{tab_editing?: false}} = socket, _direction, _op, :read_only), do: drop_history(socket)
+
   defp rejected(socket, _direction, op, reason), do: socket |> drop_history() |> report_rejection(op, reason)
 
   # An op turned away because another editor removed its block.
@@ -1630,6 +1645,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
        when elem(op, 0) in [:update, :set_field, :set_fields, :insert_child, :reorder_children] do
     send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
     socket
+  end
+
+  # Typing in a block is refused as often as it is sent, and told of once
+  defp report_rejection(socket, op, :read_only) do
+    uids = if op, do: Ops.op_uids(op), else: []
+
+    if uids == [] or uids != socket.assigns[:refused],
+      do:
+        BrandoAdmin.Toast.send_to(socket.assigns.current_user, gettext("You do not have permission for this action."), %{
+          level: :error,
+          type: :notification
+        })
+
+    assign(socket, :refused, uids)
   end
 
   defp report_rejection(socket, _op, _reason), do: socket
@@ -2201,7 +2230,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> show_state(restored, :all)
     |> refresh_roots(restored.order -- (restored.order -- socket.assigns.root_order))
-    |> submit_to_session(op)
+    |> submit_to_session(op, :replay)
     |> clear_undo()
     |> blocks_changed(true)
     |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
@@ -2774,7 +2803,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> assign_ops(ops_state)
         |> blocks_changed(true)
         |> forget_undo(op, mode)
-        |> submit_to_session(op)
+        |> submit_to_session(op, mode)
         |> recheck_after_race(op, shown)
 
       {:error, reason} ->

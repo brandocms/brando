@@ -794,9 +794,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   ancestors in between come back as `-kept` shells holding only the path to it, and with no
   surviving ancestor the top shell is a root — a child is never brought back as a root on
   its own. Applying a recovery copy is a `{:carry, carried, base}` op (two `Ops` states) over the
-  session state, not a state replacement. Editors without `:update` on the entry join
-  read-only (the session refuses their ops). Ops must stay pure: the session and every
-  replica must reach the same state from the same ops.
+  session state, not a state replacement. Editors without `:update` on the entry (`:create`
+  on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
+  their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
+  session and every replica must reach the same state from the same ops.
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).

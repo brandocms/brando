@@ -2282,6 +2282,18 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
     end
 
+    # The session refuses the change alone: the version stays on the page
+    test "a read-only form keeps the version it shows when a change to a block is refused", c do
+      viewer = open_version(read_only_conn(), c.target.id, change_source(c))
+      await(fn -> block_count(viewer) == 2 end)
+      [_, uid] = Regex.run(~r/<form[^>]*id="entry_block_form-([^"]+)"/, render(viewer))
+      text = Brando.EditSessionEditors.shown_text(viewer, uid)
+
+      Brando.EditSessionEditors.type(viewer, uid, "<p>Refused</p>")
+      await(fn -> Brando.EditSessionEditors.shown_text(viewer, uid) == text end)
+      assert block_count(viewer) == 2
+    end
+
     test "a read-only form that opens after the editor keeps the session's version", %{conn: conn} = c do
       first = change_source(c)
       view = open_version(conn, c.target.id, first)

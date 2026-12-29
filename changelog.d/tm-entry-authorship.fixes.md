@@ -5,3 +5,5 @@
 - A page for a new entry gets its blocks back from the server after a lost connection, with their place, nesting and picked media, and with what was typed while it was offline.
 
 - Undo of a block that was removed while a save was running brings the saved block back, instead of adding a second one.
+
+- A change to a block by someone who may not edit the entry goes back on their page with a message, instead of showing as if it had been taken.
