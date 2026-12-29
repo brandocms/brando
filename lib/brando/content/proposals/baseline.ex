@@ -224,7 +224,8 @@ defmodule Brando.Content.Proposals.Baseline do
   # older than the entry was. It is left out.
   defp from_revision(%{"revision" => number, "fingerprint" => fingerprint}, %schema{id: id}) when is_integer(number) do
     with {:ok, {_revision, {_number, revision}}} <- Revisions.get_revision(schema, id, number),
-         verified = Map.drop(revision, schema.__schema__(:associations) -- block_associations(schema)),
+         verified =
+           Map.drop(revision, schema.__schema__(:associations) -- (block_associations(schema) ++ galleries(schema))),
          true <- Transfer.entry_fingerprint?(verified, fingerprint) do
       {:ok, restorable(verified)}
     else
@@ -326,7 +327,7 @@ defmodule Brando.Content.Proposals.Baseline do
   # field is left out for its name alone, and nothing in a map is: the `id` of a
   # heading and a value called `password` are content.
   defp held(%schema{} = record, holder) do
-    rows = Enum.filter(schema.__schema__(:associations), &restored?(schema, &1, Map.get(record, &1)))
+    rows = Enum.filter(schema.__schema__(:associations), &restored?(schema, &1, Map.get(record, &1, :missing)))
 
     keys =
       for name <- rows,
@@ -433,9 +434,10 @@ defmodule Brando.Content.Proposals.Baseline do
   defp content(schema) do
     owned = for {name, _related, _key} <- EntryCodec.owned(schema), do: name
     collections = for {name, _related, _key, :many} <- EntryCodec.references(schema), do: name
-    galleries = Enum.filter(schema.__schema__(:associations), &(related(schema, &1) == Gallery))
-    Enum.uniq(owned ++ collections ++ galleries)
+    Enum.uniq(owned ++ collections ++ galleries(schema))
   end
+
+  defp galleries(schema), do: Enum.filter(schema.__schema__(:associations), &(related(schema, &1) == Gallery))
 
   defp related(schema, name), do: Map.get(schema.__schema__(:association, name), :related)
 
@@ -457,7 +459,9 @@ defmodule Brando.Content.Proposals.Baseline do
   defp restorable(list) when is_list(list), do: Enum.map(list, &restorable/1)
   defp restorable(value), do: value
 
+  # Not loaded, or not in what a receipt holds
   defp restored?(_schema, _name, %Ecto.Association.NotLoaded{}), do: false
+  defp restored?(_schema, _name, :missing), do: false
 
   defp restored?(schema, name, _value) do
     case schema.__schema__(:association, name) do
@@ -479,6 +483,7 @@ defmodule Brando.Content.Proposals.Baseline do
     named =
       loaded
       |> Map.filter(fn {key, _} -> key in [:__struct__, :__meta__] or is_map_key(params, to_string(key)) end)
+      |> Map.merge(no_galleries(schema, params))
 
     Enum.reduce(schema.__schema__(:associations) ++ schema.__schema__(:embeds), named, fn name, named ->
       if is_map_key(named, name), do: Map.update!(named, name, &only(&1, params[to_string(name)])), else: named
@@ -487,6 +492,15 @@ defmodule Brando.Content.Proposals.Baseline do
 
   defp only(rows, params) when is_list(rows) and is_list(params), do: Enum.zip_with(rows, params, &only/2)
   defp only(value, _params), do: value
+
+  # A snapshot names a gallery that is none by its empty key alone
+  defp no_galleries(schema, params) do
+    for name <- schema.__schema__(:associations),
+        %{related: Gallery, owner_key: key} <- [schema.__schema__(:association, name)],
+        Map.fetch(params, to_string(key)) == {:ok, nil},
+        into: %{},
+        do: {name, nil}
+  end
 
   # Fields and embeds load as from JSON; the associations the snapshot holds,
   # one level at a time.

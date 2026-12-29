@@ -827,6 +827,18 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert assert_refused(text, c) =~ "not stored in full"
       assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Monday"}
     end
+
+    # The snapshot names the gallery it had by no more than an empty key
+    test "a gallery a proposal added, with a receipt from before it kept the entries", c do
+      before = stored(Page, c.page.id, c.user)
+      gallery = {:gallery, [{:image, c.image.id}]}
+      proposal = apply!([%SetBlockMedia{target: c.target, block_uid: c.uid, ref: "gallery", asset: gallery}], c.user)
+      refute stored(Page, c.page.id, c.user) == before
+      snapshot_only!(proposal, c)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+    end
   end
 
   # The release before undoes from the revision the receipt names, so it names
