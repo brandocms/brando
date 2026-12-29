@@ -88,6 +88,10 @@ defmodule BrandoAdmin.Components.VideoPicker do
     {:ok, ProviderVideoUpload.initiate(socket, socket.assigns[:current_user], config_target, params)}
   end
 
+  # The input it was opened from holds other videos by now. Meanwhile another
+  # can have opened it.
+  def update(%{opened_by: target}, %{assigns: assigns} = socket) when target != assigns.event_target, do: {:ok, socket}
+
   def update(%{selected_videos: selected_videos}, socket) do
     {:ok,
      socket

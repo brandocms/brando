@@ -28,10 +28,13 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   use Phoenix.Component
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
+  alias Brando.Videos.Video
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias Ecto.Changeset
@@ -58,8 +61,6 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @key "_key"
   @number "_persistent_id"
   @name "_row_name"
-  # What an object of a gallery points to
-  @media [:image_id, :video_id]
 
   defmodule Context do
     @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
@@ -180,6 +181,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
   def leaves(%Context{} = ctx, list, {row, stored}) do
     held = Map.get(ctx.leaves, {list, row}, %{})
     if stored, do: Map.filter(held, fn {_, leaf} -> newer?(ctx, leaf) end), else: held
+  end
+
+  @doc "What the row has in `column`, as the document holds it: typed, stored, or neither yet."
+  def value(%Context{} = ctx, list, {row, _} = held, column) do
+    case leaves(ctx, list, held) do
+      %{^column => %{value: value}} -> value
+      _ -> with :unloaded <- Rows.stored(ctx.read, Rows.leaf(list, row, column)), do: nil
+    end
   end
 
   @doc """
@@ -387,10 +396,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  defp put_leaf(params, stored, {column, language}, value) do
+  # A key without a value isn't in the map
+  defp put_leaf(params, stored, {column, key}, value) do
     name = to_string(column)
     held = params[name] || (stored && Rows.input(stored, column)) || %{}
-    Map.put(params, name, Map.put(if(is_map(held), do: held, else: %{}), language, value))
+    held = if is_map(held), do: held, else: %{}
+    Map.put(params, name, if(is_nil(value), do: Map.delete(held, key), else: Map.put(held, key, value)))
   end
 
   defp put_leaf(params, _, column, value), do: Map.put(params, to_string(column), value)
@@ -518,6 +529,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
   (`marked/4`) is for a save (`:collect`) alone.
   """
   def dress(%Changeset{} = changeset, %Context{} = ctx, projected, purpose \\ :show) do
+    ctx = read_records(ctx, changeset, Map.keys(projected))
+
     Enum.reduce(projected, changeset, fn
       {field, params}, changeset when is_map(params) or params == "" ->
         spec = spec(ctx, [field])
@@ -526,7 +539,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
           if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, spec, params))
 
         changeset = dress_list(changeset, ctx, spec)
-        if purpose == :collect, do: changeset, else: leave_out(changeset, spec)
+        if purpose == :collect, do: keep_creators(changeset, spec), else: leave_out(changeset, spec)
 
       _, changeset ->
         changeset
@@ -567,32 +580,44 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  defp dress_row(%Changeset{data: %schema{}} = row, ctx, spec) do
-    row = put_records(row, ctx, spec.columns)
+  # The cast makes whoever saves a new row its creator. Whoever put a picture
+  # in a gallery is in the row.
+  defp keep_creators(changeset, spec) do
+    update_rows(changeset, spec.field, fn row ->
+      row = if :creator_id in spec.columns, do: keep_creator(row), else: row
+      Enum.reduce(Grants.nested(spec), row, &keep_creators(&2, Grants.spec_in(spec, &1)))
+    end)
+  end
 
-    row =
-      for {gallery, _} <- Rows.galleries(schema), reduce: row do
-        row ->
-          update_rows(row, gallery, fn held -> update_rows(held, :gallery_objects, &put_records(&1, ctx, @media)) end)
-      end
+  defp keep_creator(%Changeset{action: :insert, params: %{"creator_id" => id}} = row) when id not in [nil, ""],
+    do: Changeset.cast(row, %{"creator_id" => id}, [:creator_id])
 
+  defp keep_creator(row), do: row
+
+  defp dress_row(%Changeset{} = row, ctx, spec) do
+    row = put_records(row, ctx, shown_columns(spec))
     Enum.reduce(Grants.nested(spec), row, &dress_list(&2, ctx, Grants.spec_in(spec, &1)))
   end
 
   defp dress_row(row, _, _), do: row
 
-  defp put_records(%Changeset{data: %schema{} = data} = row, ctx, columns) do
+  defp put_records(row, ctx, columns) do
     data =
-      for name <- schema.__schema__(:associations),
-          not is_map_key(row.changes, name),
-          %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)],
-          reduce: data do
-        data ->
-          held = if added?(data) and key in columns, do: nil, else: Map.get(data, name)
-          Map.put(data, name, record(held, related, Changeset.get_field(row, key), ctx.state.records))
+      for {name, related, held, id} <- held_records(row, columns), reduce: row.data do
+        data -> Map.put(data, name, record(held, related, id, ctx.state.records))
       end
 
     %{row | data: data}
+  end
+
+  # What a row points to: `{relation, schema, the record it holds, id}`
+  defp held_records(%Changeset{data: %schema{} = data} = row, columns) do
+    for name <- schema.__schema__(:associations),
+        not is_map_key(row.changes, name),
+        %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)] do
+      held = if added?(data) and key in columns, do: nil, else: Map.get(data, name)
+      {name, related, held, Changeset.get_field(row, key)}
+    end
   end
 
   # No query has read this row, so what it points to was never loaded. The
@@ -604,7 +629,43 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp record(_, _, nil, _), do: nil
   defp record(%Ecto.Association.NotLoaded{} = none, related, id, records), do: records[{related, id}] || none
   defp record(%{id: id} = held, _, id, _), do: held
-  defp record(_, related, id, records), do: records[{related, id}] || Brando.Repo.get(related, id)
+  defp record(_, related, id, records), do: records[{related, id}]
+
+  # The records the rows in `fields` point to and nobody has read yet: a query
+  # a schema, however many pictures a colleague has put in.
+  defp read_records(ctx, changeset, fields) do
+    missing =
+      for field <- fields,
+          {related, held, id} <- pointed_to(changeset, spec(ctx, [field])),
+          id != nil and not match?(%{id: ^id}, held) and not match?(%Ecto.Association.NotLoaded{}, held),
+          not is_map_key(ctx.state.records, {related, id}),
+          uniq: true,
+          do: {related, id}
+
+    read =
+      for {related, ids} <- Enum.group_by(missing, &elem(&1, 0), &elem(&1, 1)),
+          [key] = related.__schema__(:primary_key),
+          record <- Brando.Repo.all(from record in related, where: field(record, ^key) in ^ids),
+          into: ctx.state.records,
+          do: {{related, Map.fetch!(record, key)}, with_preview(record)}
+
+    put_in(ctx.state.records, read)
+  end
+
+  defp pointed_to(changeset, spec) do
+    for %Changeset{} = row <- changeset.changes |> Map.get(spec.field) |> List.wrap(),
+        found <-
+          for({_, related, held, id} <- held_records(row, shown_columns(spec)), do: {related, held, id}) ++
+            Enum.flat_map(Grants.nested(spec), &pointed_to(row, Grants.spec_in(spec, &1))),
+        do: found
+  end
+
+  # Nobody sees who put a picture in
+  defp shown_columns(spec), do: spec.columns -- [:creator_id]
+
+  # A video is shown by its thumbnail
+  defp with_preview(%Video{} = video), do: Brando.Repo.preload(video, :thumbnail)
+  defp with_preview(record), do: record
 
   @doc """
   `changeset`, a save's, with the ids of the stored rows it holds inside one
@@ -758,13 +819,13 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  @doc "What `row` has in `columns`, by leaf name: a localized column has one value per language."
+  @doc "What `row` has in `columns`, by leaf name: a column with inputs by key (`Rows.keyed?/2`) has one value for each."
   def values(row, columns) do
     for column <- columns, leaf <- leaves(column, column_value(row, column)), do: leaf
   end
 
   defp leaves(_, %Ecto.Association.NotLoaded{}), do: []
-  defp leaves(column, {:languages, values}), do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
+  defp leaves(column, {:parts, values}), do: Enum.map(values, fn {key, value} -> {{column, key}, value} end)
   defp leaves(column, value), do: [{column, value}]
 
   defp column_value(%Changeset{data: %schema{}} = row, column) do
@@ -779,13 +840,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp column_value(%schema{} = row, column), do: typed_value(schema, column, Map.get(row, column))
 
   defp typed_value(_, _, %Ecto.Association.NotLoaded{} = none), do: none
-  defp typed_value(_, _, %Brando.Galleries.Gallery{} = gallery), do: Rows.gallery(gallery)
 
   defp typed_value(schema, column, value) do
-    case Rows.type(schema, column) do
-      Brando.Type.I18nString -> {:languages, Rows.languages(value)}
-      type -> Rows.to_input(type, value)
-    end
+    if Rows.keyed?(schema, column),
+      do: {:parts, Rows.parts(schema, column, value)},
+      else: Rows.to_input(Rows.type(schema, column), value)
   end
 
   @doc """

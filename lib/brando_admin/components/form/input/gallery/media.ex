@@ -1,119 +1,75 @@
 defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
   @moduledoc """
-  Shared media bookkeeping for the two gallery editors.
-
-  `Input.Gallery` (a gallery field on some other schema) and
-  `Input.GalleryObjects` (the Gallery blueprint's own form) are different
-  components with genuinely different write targets — the first has to reach an
-  entry form that owns it at a path, the second edits the entry changeset
-  directly. Everything *around* that write is the same, and as two copies a
-  fix landing in one would say nothing about the other.
-
-  So the write stays with each component and everything else lives here.
+  The pictures of a gallery, images and videos, as the two gallery inputs draw
+  them: `Input.Gallery` (a gallery field) and `Input.GalleryObjects` (the
+  gallery's own form).
   """
   import Phoenix.LiveView, only: [send_update: 2]
 
   alias Brando.Galleries.GalleryObject
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.ImagePicker
   alias BrandoAdmin.Components.VideoPicker
-
-  @doc "Renumber `sequence` to match list position."
-  def sequence(gallery_objects) do
-    gallery_objects
-    |> Enum.with_index()
-    |> Enum.map(fn {object, index} -> Map.put(object, :sequence, index) end)
-  end
-
-  @doc "Load uncached gallery previews after recovery, without changing the gallery's media IDs."
-  def load_missing(gallery_objects) do
-    gallery_objects
-    |> Enum.map(fn object -> Enum.reduce([:image, :video], object, &reset_stale_media/2) end)
-    |> Brando.Repo.preload([:image, video: :thumbnail])
-  end
-
-  defp reset_stale_media(field, object) do
-    media_id = Map.get(object, id_field(field))
-
-    case Map.get(object, field) do
-      %{id: ^media_id} -> object
-      _ -> Ecto.reset_fields(object, [field])
-    end
-  end
+  alias Ecto.Changeset
 
   @doc """
-  Append a picked image or video, returning the new object list and selection.
+  The pictures `gallery`, a changeset of one, shows, in order:
 
-  The appended object keeps its loaded `:image` / `:video` — that association is
-  what renders the thumbnail, and it does not survive the trip through
-  `slim_gallery_object/1` and back (see `Brando.Galleries.merge_loaded_media/2`).
+    * `:key`: what an edit names it by;
+    * `:name`: the same from the picture is put in until it goes, also through
+      its first save, which its element in the page goes by;
+    * `:object`: the `Brando.Galleries.GalleryObject`, with its image or video.
   """
-  def add(gallery_objects, media_type, media_id, current_user) do
-    {:ok, media} = fetch(media_type, media_id)
+  def placements(%Changeset{} = gallery) do
+    rows = gallery |> SubformHelpers.current_entries(:gallery_objects) |> List.wrap()
 
-    object =
-      %GalleryObject{creator_id: current_user.id}
-      |> Map.put(id_field(media_type), media.id)
-      |> Map.put(assoc_field(media_type), media)
-
-    updated = gallery_objects ++ [object]
-
-    {updated, selected_ids(updated, id_field(media_type))}
+    rows
+    |> Enum.map(&Changeset.apply_changes/1)
+    |> load_missing()
+    |> Enum.zip_with(rows, &%{key: SubformHelpers.row_key(&2), name: SubformHelpers.row_name(&2), object: &1})
   end
 
-  @doc "Drop a picked image or video, returning the new object list and selection."
-  def remove(gallery_objects, media_type, media_id) do
-    field = id_field(media_type)
-    id = parse_id(media_id)
+  def placements(_), do: []
 
-    updated = Enum.reject(gallery_objects, &(Map.get(&1, field) == id))
+  # An entry read by a query of the site's own can come without them
+  defp load_missing(objects), do: Brando.Repo.preload(objects, [:image, video: :thumbnail])
 
-    {updated, selected_ids(updated, field)}
+  @doc "A picture to put in: the image or video `id`, as `user`'s."
+  def row(type, id, user) do
+    with {:ok, media} <- fetch(type, id), do: {:ok, media |> picture(user) |> SubformHelpers.new_row()}
   end
 
-  @doc "The `put_assoc`-ready params for a list of gallery objects."
-  def slim(gallery_objects) do
-    gallery_objects
-    |> Enum.map(&Brando.Galleries.slim_gallery_object/1)
-    |> sequence()
-  end
+  @doc "`media`, an image or a video, as a picture of `user`'s."
+  def picture(%Brando.Images.Image{id: id} = image, user),
+    do: %GalleryObject{image_id: id, image: image, creator_id: user.id}
+
+  def picture(%Brando.Videos.Video{id: id} = video, user),
+    do: %GalleryObject{video_id: id, video: video, creator_id: user.id}
+
+  defp fetch(:image, id), do: Brando.Images.get_image(id)
+  defp fetch(:video, id), do: Brando.Videos.get_video(%{matches: %{id: id}, preload: [:thumbnail]})
+
+  @doc "The images (`:image_id`) or videos (`:video_id`) in use. One used twice is in it once."
+  def selected_ids(placements, field), do: for(%{object: %{^field => id}} <- placements, id, uniq: true, do: id)
+
+  @doc "The image's id, or the video's."
+  def media_id(object), do: object.image_id || object.video_id
 
   @doc """
-  Tell the picker what the editor currently holds.
-
-  "Selection means current editing state" (see the uploads skill) — the picker
-  marks the unsaved list, not the persisted one.
+  A picker opened from this input shows what the gallery holds now, a
+  colleague's changes too, not what is saved. `placements` are the new ones.
   """
-  def notify_picker(:image, selected_ids),
-    do: send_update(ImagePicker, id: "image-picker", selected_images: selected_ids)
+  def tell_pickers(%{assigns: %{placements: before, myself: myself}} = socket, placements) do
+    for {picker, id, selection, field} <- [
+          {ImagePicker, "image-picker", :selected_images, :image_id},
+          {VideoPicker, "video-picker", :selected_videos, :video_id}
+        ],
+        selected = selected_ids(placements, field),
+        selected != selected_ids(before, field),
+        do: send_update(picker, [{:id, id}, {:opened_by, myself}, {selection, selected}])
 
-  def notify_picker(:video, selected_ids),
-    do: send_update(VideoPicker, id: "video-picker", selected_videos: selected_ids)
-
-  def fetch(:image, id), do: Brando.Images.get_image(id)
-  def fetch(:video, id), do: Brando.Videos.get_video(%{matches: %{id: id}, preload: [:thumbnail]})
-
-  def id_field(:image), do: :image_id
-  def id_field(:video), do: :video_id
-
-  def assoc_field(:image), do: :image
-  def assoc_field(:video), do: :video
-
-  def selection_key(:image), do: :selected_images
-  def selection_key(:video), do: :selected_videos
-
-  def selected_ids(gallery_objects, id_field) do
-    gallery_objects
-    |> Enum.map(&Map.get(&1, id_field))
-    |> Enum.reject(&is_nil/1)
+    socket
   end
 
-  def parse_id(id) when is_binary(id), do: String.to_integer(id)
-  def parse_id(id), do: id
-
-  @doc """
-  Is this picker click selecting or deselecting?
-
-  Both components dispatch on the same question.
-  """
-  def selected?(selection, id), do: parse_id(id) in selection
+  def tell_pickers(socket, _), do: socket
 end

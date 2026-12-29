@@ -982,7 +982,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           Map.put(acc, field, value)
       end)
 
-    for {field, value} <- values, do: %{field: field, value: value, assoc?: false, ordered?: true}
+    for {field, value} <- values, do: %{field: field, value: value}
   end
 
   defp permitted(socket, member, values, versions \\ nil) do

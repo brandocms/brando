@@ -794,15 +794,9 @@ defmodule BrandoAdmin.UploadManager do
   # `.claude/skills/brando-uploads/architecture.md`.
   defp deliver(%{superseded: true}, _asset), do: :ok
 
-  # A conversation matches the asset to the alias it reserved for this file.
-  defp deliver(%{ref: ref, target: %{"kind" => "ai_conversation", "deliver_topic" => topic} = target}, asset)
-       when is_binary(topic) do
-    Phoenix.PubSub.broadcast(Brando.pubsub(), topic, {:asset_ready, Map.put(target, "upload_ref", ref), asset})
-  end
-
-  defp deliver(%{target: %{"deliver_topic" => topic} = target}, asset) when is_binary(topic) do
+  defp deliver(%{target: %{"deliver_topic" => topic} = target, ref: ref}, asset) when is_binary(topic) do
     Logger.info("==> UploadManager: delivering asset ##{asset.id} to #{topic_ref(topic)}")
-    Phoenix.PubSub.broadcast(Brando.pubsub(), topic, {:asset_ready, target, asset})
+    Phoenix.PubSub.broadcast(Brando.pubsub(), topic, {:asset_ready, named(target, ref), asset})
   end
 
   defp deliver(item, asset) do
@@ -810,6 +804,13 @@ defmodule BrandoAdmin.UploadManager do
 
     :ok
   end
+
+  # A conversation matches the asset to the alias it reserved for this file,
+  # and a gallery takes an upload once
+  defp named(%{"kind" => kind} = target, ref) when kind in ["ai_conversation", "entry_field_gallery", "resource_gallery"],
+    do: Map.put(target, "upload_ref", ref)
+
+  defp named(target, _ref), do: target
 
   def handle_info({:upload_closed, ref}, socket) do
     case socket.assigns.items[ref] do

@@ -11,6 +11,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   with them.
   """
 
+  alias Brando.Assets.ConfigTarget
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
@@ -75,7 +76,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp row_input(ctx, list, spec, {row, params}, [name | rest] = path, opts) do
     cond do
       column = column(spec, name) ->
-        leaf(ctx, list, row, language(spec, column, rest), params[name], opts) ++
+        leaf(ctx, list, row, part(spec, column, rest), params[name], opts) ++
           slugs(ctx, list, spec, {row, params}, column, opts)
 
       is_map_key(unknown(spec, params), name) ->
@@ -149,14 +150,13 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp column(spec, name), do: Enum.find(spec.columns, &(Atom.to_string(&1) == name))
 
-  defp language(spec, column, [language | _]) when is_binary(language) do
-    if Registers.type(spec.schema, column) == I18nString, do: {column, language}, else: column
-  end
+  defp part(spec, column, [key | _]) when is_binary(key),
+    do: if(Registers.keyed?(spec.schema, column), do: {column, key}, else: column)
 
-  defp language(_, column, _), do: column
+  defp part(_, column, _), do: column
 
-  defp leaf(ctx, list, row, {column, language} = name, values, opts) when is_map(values),
-    do: if(is_map_key(values, language), do: typed(ctx, list, row, name, column, values[language], opts), else: [])
+  defp leaf(ctx, list, row, {column, key} = name, values, opts) when is_map(values),
+    do: if(is_map_key(values, key), do: typed(ctx, list, row, name, column, values[key], opts), else: [])
 
   defp leaf(_, _, _, {_, _}, _, _), do: []
   defp leaf(ctx, list, row, column, value, opts), do: typed(ctx, list, row, column, column, value, opts)
@@ -175,11 +175,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
          {:ok, clean} <- Brando.RichText.sanitize_html(value) do
       clean
     else
-      _ -> if gallery?(spec, column), do: Registers.posted_gallery(value), else: value
+      _ -> value
     end
   end
-
-  defp gallery?(%{schema: schema}, column), do: is_map_key(Registers.galleries(schema), column)
 
   @doc """
   The row a one-to-one field shows before there is one starts with the first
@@ -192,7 +190,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp started(_, _, nil, _), do: []
 
   defp started(ctx, list, row, opts) do
-    if Rows.spec(ctx, list).cardinality == :one, do: [member(list, row, :present, :absent, opts)], else: []
+    case Rows.spec(ctx, list) do
+      %{kind: :gallery} -> [member(list, row, :present, :absent, opts), config_target(ctx, list, row, opts)]
+      %{cardinality: :one} -> [member(list, row, :present, :absent, opts)]
+      _ -> []
+    end
+  end
+
+  # A gallery's media are cropped and stored as its field says
+  defp config_target(ctx, list, row, opts) do
+    field = List.last(list)
+    owner = Registers.schema(ctx.entry.__struct__, Enum.drop(Registers.shape(list), -1))
+    leaf_edit(ctx, list, row, :config_target, ConfigTarget.serialize({"gallery", owner, field}), starting(opts))
   end
 
   defp known?(ctx, list, row),
@@ -297,14 +306,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp deleted?(params), do: Ecto.Type.cast(:boolean, params[@deleted]) == {:ok, true}
 
-  defp nested_value({_, language}, value), do: %{language => value}
+  defp nested_value({_, key}, value), do: %{key => value}
   defp nested_value(_, value), do: value
 
   defp posted_leaves(spec, params) do
     own =
       for {name, value} <- params,
           column = column(spec, name),
-          leaf <- column_leaves(Registers.type(spec.schema, column), column, value),
+          leaf <- column_leaves(spec.schema, column, value),
           do: leaf
 
     own ++ derived_leaves(spec, params)
@@ -337,10 +346,11 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp unknown(_, _), do: %{}
 
-  defp column_leaves(I18nString, column, value),
-    do: Enum.map(Registers.languages(value), fn {language, value} -> {{column, language}, value} end)
-
-  defp column_leaves(_, column, value), do: [{column, value}]
+  defp column_leaves(schema, column, value) do
+    if Registers.keyed?(schema, column),
+      do: Enum.map(Registers.parts(schema, column, value), fn {key, value} -> {{column, key}, value} end),
+      else: [{column, value}]
+  end
 
   @doc "Every input value of the posted lists, by register key."
   def posted(ctx, params) when is_map(params) do
@@ -366,18 +376,6 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   @doc "Whether an input that shows `shown` sends `posted` back."
   def same?(spec, name, posted, shown) do
-    if gallery?(spec, name), do: placed(posted) == placed(shown), else: same_value?(spec, name, posted, shown)
-  end
-
-  # A gallery's own settings and ids are no edit of its pictures
-  defp placed(%{"gallery_objects" => objects} = gallery) do
-    objects = if is_list(objects), do: objects, else: Registers.posted_gallery(gallery)["gallery_objects"]
-    for object <- objects, do: {object["image_id"], object["video_id"], object["config"] || %{}}
-  end
-
-  defp placed(_), do: []
-
-  defp same_value?(spec, name, posted, shown) do
     text(posted) == text(shown) or cast_same?(Registers.type(spec.schema, Registers.column(name)), posted, shown)
   end
 
@@ -469,12 +467,23 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     moved = for {row, anchor} <- Registers.moves(before, rows), do: move(ctx, list, row, anchor, opts)
 
     leaves =
-      for {{:leaf, ^list, row, name} = key, value} <- now,
+      for {{:leaf, ^list, row, name} = key, value} <- Map.merge(unset(ctx, list, rows, shown), now),
           value != starting_value(ctx, list, row, name, key, before, shown),
           do: leaf_edit(ctx, list, row, name, value, if(row in before, do: opts, else: starting(opts)))
 
     # A new row is put after one that has to be in its place by then
     removed ++ moved ++ inserted ++ leaves
+  end
+
+  # A picture's setting is gone once its row no longer has it
+  defp unset(ctx, list, rows, shown) do
+    schema = Rows.spec(ctx, list).schema
+
+    for {{:leaf, ^list, row, {column, _}} = key, _} <- shown,
+        row in rows,
+        Registers.settings?(schema, column),
+        into: %{},
+        do: {key, nil}
   end
 
   # What an added row holds from the start is the server's, nobody typed it
@@ -604,6 +613,24 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   def op(ctx, list, {:pick, row}, opts), do: op(ctx, list, {:insert, row, :last}, opts)
   def op(ctx, list, {:unpick, rows}, opts), do: Enum.flat_map(rows, &op(ctx, list, {:remove, &1}, opts))
   def op(ctx, list, {:remove, row}, opts), do: for(row <- present(ctx, list, row), do: remove(ctx, list, row, opts))
+
+  # What the upload `ref` puts in, once, whichever form it lands in
+  def op(ctx, list, {:upload, ref, %_{} = entry}, opts) do
+    row = SubformHelpers.new_row(entry)
+    row = if ref, do: %{row | params: Map.put(row.params, "_key", upload_key(ref))}, else: row
+    op(ctx, list, {:insert, row, :last}, opts)
+  end
+
+  # A click on an image or a video in the picker, which shows it as chosen or
+  # not. Letting go of one takes out every use of it.
+  def op(ctx, list, {:toggle, row}, opts) do
+    [{column, id}] = for {column, id} <- Rows.values(row, [:image_id, :video_id]), id, do: {column, to_string(id)}
+
+    case for {key, _} = held <- Rows.rows(ctx, list), to_string(Rows.value(ctx, list, held, column)) == id, do: key do
+      [] -> op(ctx, list, {:insert, row, :last}, opts)
+      keys -> op(ctx, list, {:unpick, keys}, opts)
+    end
+  end
 
   def op(ctx, list, {:reorder, rows}, opts),
     do: reordered(ctx, list, keys(ctx, list), rows |> Enum.map(&name(ctx, list, &1)) |> Enum.uniq(), opts)

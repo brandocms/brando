@@ -76,6 +76,10 @@ defmodule BrandoAdmin.Components.ImagePicker do
      |> push_selection_state()}
   end
 
+  # The input it was opened from holds other images by now. Meanwhile another
+  # can have opened it.
+  def update(%{opened_by: target}, %{assigns: assigns} = socket) when target != assigns.event_target, do: {:ok, socket}
+
   def update(%{selected_images: selected_images}, socket) do
     {:ok,
      socket

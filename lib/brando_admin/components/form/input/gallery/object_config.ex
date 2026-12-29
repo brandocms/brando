@@ -200,8 +200,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig do
     send_update(Gallery,
       id: socket.assigns.gallery_id,
       event: "update_object_config",
-      gallery_object_index: object.index,
-      config: config(object.type, params["config"] || %{})
+      key: object.key,
+      config: changed(object, config(object.type, params["config"] || %{}))
     )
 
     {:noreply, socket}
@@ -230,6 +230,18 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig do
 
   defp change_form(socket, changes) do
     {:noreply, put_form(socket, Map.merge(socket.assigns.form.source, changes))}
+  end
+
+  # Each setting that is another than when the form opened, nil for one that is
+  # the library's again. The others can be a colleague's by now.
+  defp changed(%{type: type, config: opened}, config) do
+    opened =
+      config(
+        type,
+        Map.new(opened, fn {name, value} -> {name, if(is_boolean(value), do: to_string(value), else: value)} end)
+      )
+
+    for name <- config_fields(type), opened[name] != config[name], into: %{}, do: {name, config[name]}
   end
 
   defp config(:image, params) do
