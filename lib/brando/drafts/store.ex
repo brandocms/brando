@@ -521,6 +521,8 @@ defmodule Brando.Drafts.Store do
   @spec first_save(Changeset.t(), flush()) :: Changeset.t()
   def first_save(changeset, %{draft: %RecoveryDraft{} = draft} = flush) do
     Changeset.prepare_changes(changeset, fn %{data: %schema{}} = changeset ->
+      hold_table(schema, draft.scope)
+
       if hold_content(draft) do
         hold_entry(User, draft.owner_id, :share, "public")
         hold_creation(draft)

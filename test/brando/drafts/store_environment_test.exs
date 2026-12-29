@@ -17,6 +17,7 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
   alias Brando.Pages.Page
   alias Brando.Tenant
   alias Brando.Tenant.Registry
+  alias Brando.Tenant.Setup
   alias Brando.Test.Committed
   alias Brando.Test.Committed.Repo
   alias Brando.Users.User
@@ -210,6 +211,16 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
       end
 
       assert titles() == ["Old content", "New page"]
+    end
+
+    # The site's deletion takes the tables before the content
+    test "in a site being deleted does not lock it up", c do
+      {:ok, archived} = Setup.archive_site(c.site, actor: :system)
+      save = pause(c.first_save, ~s("content_id"))
+      delete = waiter(fn -> Setup.delete_site(archived, force: true, actor: :system) end)
+      assert {:ok, _} = resume(save)
+      assert {:ok, _} = Task.await(delete, 60_000)
+      assert Repo.aggregate(from(d in RecoveryDraft, where: d.scope == ^c.prefix), :count) == 0
     end
   end
 
