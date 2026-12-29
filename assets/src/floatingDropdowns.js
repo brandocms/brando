@@ -11,11 +11,12 @@ const menus = [
   '.gallery-object-action-dropdown',
 ].join(', ')
 
-export function positionDropdown(trigger, menu, { placement = 'bottom-end', onHidden } = {}) {
+// `overlap` lets a tall panel cover its trigger where it fits on neither side
+export function positionDropdown(trigger, menu, { placement = 'bottom-end', onHidden, overlap = false } = {}) {
   const update = async () => {
     const { x, y, middlewareData } = await computePosition(trigger, menu, {
       strategy: 'fixed', placement,
-      middleware: [offset(5), flip(), shift({ padding: 8 }), hide()],
+      middleware: [offset(5), flip(), shift({ padding: 8, crossAxis: overlap }), hide()],
     })
     if (!menu.matches(':popover-open')) return
     if (middlewareData.hide?.referenceHidden) return onHidden?.()
