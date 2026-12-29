@@ -116,6 +116,17 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       end
     end
 
+    for first <- [:mine, :theirs] do
+      @tag first: first
+      test "one use is taken out while a colleague adds a picture (first: #{first})", %{copy: copy} = c do
+        changes = [fn -> change(c.a, copy, {:drop, 0}) end, fn -> change(c.b, copy, {:add, :c}) end]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [c.a, c.b], do: await(fn -> Enum.sort(shown(view, copy)) == [a: "2", b: "1", c: ""] end)
+        assert shown(c.a, copy) == shown(c.b, copy)
+        ends_with(copy, c.a, shown(c.a, copy))
+      end
+    end
+
     test "an open popover stays with its use of the image", %{copy: copy} = c do
       id = to_string(image(c, "a").id)
       hook(c.a, copy, "open_text_editor", %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption"})

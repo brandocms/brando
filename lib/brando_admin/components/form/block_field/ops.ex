@@ -2078,29 +2078,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # Overrides stored before they had uids. The form gives them theirs, the same
   # in each editor's browser, and the whole list goes with the first change.
-  defp key_changes("gallery_object_overrides" = key, [_ | _] = old, [_ | _] = new, raw, acc, level) do
+  defp key_changes("gallery_object_overrides" = key, [_ | _] = old, [_ | _] = new, raw, acc, _level) do
     if Enum.any?(old, &(GalleryObjectOverride.uid(&1) in [nil, ""])),
       do: [{raw ++ [key], Enum.reverse([key | acc]), {:list, GalleryObjectOverride.named_as(old, new), new}}],
-      else: list_changes(key, old, new, raw, acc, level)
+      else: list_changes(key, old, new, raw, acc)
   end
 
-  defp key_changes(key, old, new, raw, acc, level) when is_list(old) and is_list(new),
-    do: list_changes(key, old, new, raw, acc, level)
+  defp key_changes(key, old, new, raw, acc, _level) when is_list(old) and is_list(new),
+    do: list_changes(key, old, new, raw, acc)
 
   defp key_changes(key, _old, new, raw, acc, _level), do: [{raw ++ [key], Enum.reverse([key | acc]), new}]
 
-  defp list_changes(key, old, new, raw, acc, _level) do
+  defp list_changes(key, old, new, raw, acc) do
     identities = Enum.map(new, &identity(&1, key))
     old_identities = Enum.map(old, &identity(&1, key))
 
+    alike? = repeated?(identities) or repeated?(old_identities)
+
     cond do
-      # items without identities, or two named alike (an image twice in a
-      # gallery): the list, as this editor has it
-      :none in identities or :none in old_identities or repeated?(identities) or repeated?(old_identities) ->
+      # items without identities, or two named alike: the list, as this editor
+      # has it
+      :none in identities or :none in old_identities or (alike? and key != "gallery_objects") ->
         [{raw ++ [key], Enum.reverse([key | acc]), new}]
 
-      # items added, removed or moved: what changed, to merge with others'
-      identities != old_identities ->
+      # items added, removed or moved: what changed, to merge with others'. So
+      # does a gallery with an image twice that isn't saved: either is the same.
+      alike? or identities != old_identities ->
         [{raw ++ [key], Enum.reverse([key | acc]), {:list, old, new}}]
 
       true ->
@@ -2580,11 +2583,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
     {before, after_list} = name_as_held(before, after_list, current, key)
-    after_list = in_current_order(after_list, before, current, key)
+    alike? = Enum.any?([before, after_list, current], &repeated_keys?(&1, key))
+    merge_named(before, after_list, current, key, alike?)
+  end
 
-    if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
-      do: merge_list_alike(before, after_list, current, key),
-      else: merge_list_keyed(before, after_list, current, key)
+  # An image used twice in a gallery that isn't saved: each use by its number
+  defp merge_named(before, after_list, current, "gallery_objects" = key, true) do
+    [before, after_list, current] = for list <- [before, after_list, current], do: number_uses(list)
+    before |> merge_named(after_list, current, key, false) |> Enum.map(&Map.delete(&1, "uid"))
+  end
+
+  defp merge_named(before, after_list, current, key, true), do: merge_list_alike(before, after_list, current, key)
+
+  defp merge_named(before, after_list, current, key, false),
+    do: after_list |> in_current_order(before, current, key) |> then(&merge_list_keyed(before, &1, current, key))
+
+  defp number_uses(objects) do
+    for {object, {media, use}} <- with_uses(objects), do: Map.put(object, "uid", "#{inspect(media)}-#{use || 0}")
   end
 
   # The form of a moved block has the objects of a saved gallery without their
@@ -2617,7 +2632,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     common = MapSet.intersection(MapSet.new(had), MapSet.intersection(MapSet.new(has), MapSet.new(now)))
     [had, has, now] = for list <- keys, do: Enum.filter(list, &(&1 in common))
 
-    if had == has and has != now and Enum.uniq(now) == now do
+    if had == has and has != now do
       by_key = first_by_key(after_list, key)
 
       {after_list, []} =

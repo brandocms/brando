@@ -392,7 +392,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
              ]
     end
 
-    test "a list naming two new items alike is set whole" do
+    test "two that aren't saved go as a change, which others can add to and take one out of" do
       before = Changeset.change(%Brando.Galleries.Gallery{id: 9, gallery_objects: []})
 
       now =
@@ -401,7 +401,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
           %Brando.Galleries.GalleryObject{image_id: 5, sequence: 1}
         ])
 
-      assert {:ok, {:set_field, "g", ["gallery_objects"], [_, _], nil}} = Ops.field_op(before, now, "g")
+      assert {:ok, {:set_field, "g", ["gallery_objects"], {:list, [], [_, _] = twice}, nil}} =
+               Ops.field_op(before, now, "g")
+
+      theirs = twice ++ [%{"image_id" => 7}]
+      images = fn list -> list |> Enum.map(& &1["image_id"]) |> Enum.sort() end
+      assert images.(Ops.merge_list(twice, tl(twice), theirs, "gallery_objects")) == [5, 7]
+      assert images.(Ops.merge_list(twice, theirs, tl(twice), "gallery_objects")) == [5, 7]
+      refute Enum.any?(Ops.merge_list(twice, theirs, twice, "gallery_objects"), &is_map_key(&1, "uid"))
     end
   end
 
