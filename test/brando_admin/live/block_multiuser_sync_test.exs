@@ -232,6 +232,41 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert {"row-#{saved.sync_uid}", hd(saved.vars).value} == {key, "Beta"}
   end
 
+  test "a child block's form that comes back after a restart keeps its removed and moved rows", c do
+    section = Fixtures.module!(c.user, "Team Section", "<section>{{ content }}</section>", multi: true)
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Restart")
+    row = insert_row!(c, page, section, nil)
+    child = insert_row!(c, page, table(c.user, parent_id: section.id), row)
+    a = open(c.conn, page)
+
+    for {name, n} <- Enum.with_index(~w(Alba Beta Cora)) do
+      add_row(a, child.uid)
+      set_child(a, child.uid, ~w(child_block table_rows #{n} vars 0 value), name)
+    end
+
+    a |> with_target(cid_of(a, "#page_form-el")) |> render_hook("save_redirect_target", %{})
+    a |> form("#page_form_form") |> render_submit()
+    assert_push_event(a, "b:submit", %{}, 5_000)
+    a |> form("#page_form_form") |> render_submit()
+
+    set_child(a, child.uid, ~w(child_block drop_table_row_ids), ["0"])
+    set_child(a, child.uid, ~w(child_block sort_table_row_ids), ["1", "0"])
+    set_child(a, child.uid, ~w(child_block table_rows 1 vars 0 value), "Bella")
+    params = a |> render() |> recovery_params("#child_block_form-#{child.uid}")
+
+    kill_live(a)
+    a = open(c.conn, page)
+    assert child_names(a, child.uid) == ~w(Alba Beta Cora)
+    # as the browser has it: `render_change/2` would add the form's own inputs
+    form = cid_of(a, "#child_block_form-#{child.uid}")
+    queue_events(a, & &1.(form, "form", "validate_block", Plug.Conn.Query.encode(params)))
+    await(fn -> child_names(a, child.uid) == ~w(Cora Bella) end)
+
+    save(a)
+    assert [%{block: %{children: [%{table_rows: saved}]}}] = rows(page)
+    assert saved |> Enum.sort_by(& &1.sequence) |> Enum.map(&hd(&1.vars).value) == ~w(Cora Bella)
+  end
+
   test "the first row a colleague puts in a table is in the preview when the other types in it", c do
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Preview Table")
     %{uid: uid} = insert_row!(c, page, table(c.user), nil)

@@ -548,8 +548,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event("validate_block", %{"_target" => params_target, "child_block" => params} = event, socket) do
-    params = SharedText.overlay_block(params, socket)
+  def handle_block_event("validate_block", %{"_target" => target, "child_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -562,8 +562,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     # instead of changeset.data which reverts to original database values
     applied_block = Changeset.apply_changes(changeset)
 
-    # Keep only persisted table_rows (with IDs) - cast_assoc needs them to match against params
-    # Remove unsaved rows (nil IDs) to avoid duplicate primary key warnings
+    # Keep the persisted table_rows, a removed one included - cast_assoc needs them to match against
+    # params, and the form names them (`TableRows.known/1`). Unsaved rows (nil IDs) come from the
+    # params: here they would give duplicate primary key warnings
     # For block_identifiers, use the ORIGINAL data from socket assigns so cast_assoc can match records
     # Clear vars/refs only for new blocks
     # See: https://github.com/elixir-ecto/ecto/issues/3514
@@ -571,7 +572,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
     block_for_changeset =
       applied_block
-      |> Map.update!(:table_rows, fn rows -> Enum.filter(rows, & &1.id) end)
+      |> Map.put(:table_rows, TableRows.saved(changeset.data))
       |> Map.put(:block_identifiers, original_block_identifiers)
       |> then(fn block ->
         if is_nil(block.id) do
@@ -581,7 +582,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end)
 
-    params = params |> settle_rows(socket) |> restore_media(applied_block, socket, media_target(event))
+    params = restore_media(params, applied_block, socket, media_target(%{event | "_target" => params_target}))
 
     updated_changeset =
       block_for_changeset
@@ -614,8 +615,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> then(&{:halt, &1})
   end
 
-  def handle_block_event("validate_block", %{"_target" => params_target, "entry_block" => params} = event, socket) do
-    params = SharedText.overlay_block(params, socket)
+  def handle_block_event("validate_block", %{"_target" => target, "entry_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -682,7 +683,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end
 
-    params = params |> settle_rows(socket) |> restore_media(applied_block, socket, media_target(event))
+    params = restore_media(params, applied_block, socket, media_target(%{event | "_target" => params_target}))
 
     updated_changeset =
       block_for_changeset
@@ -928,10 +929,13 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # Root params nest the block one level down, as in `restore_media/4`.
-  defp settle_rows(%{"block" => nested} = params, socket) when is_map(nested),
-    do: Map.put(params, "block", settle_rows(nested, socket))
+  defp settle_rows(%{"block" => nested} = params, target, socket) when is_map(nested) do
+    {nested, target} = settle_rows(nested, target, socket)
+    {Map.put(params, "block", nested), target}
+  end
 
-  defp settle_rows(params, socket), do: TableRows.settle(params, current_rows(socket))
+  defp settle_rows(params, target, socket),
+    do: TableRows.settle(params, target, current_rows(socket), TableRows.session(socket.assigns.form_id))
 
   defp current_rows(%{assigns: assigns}),
     do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()

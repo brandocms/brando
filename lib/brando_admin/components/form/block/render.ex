@@ -3081,7 +3081,9 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         valid?: valid?,
         columns: if(valid?, do: table_columns(table_rows_value), else: []),
         row_keys: row_keys,
-        row_count: length(row_keys)
+        row_count: length(row_keys),
+        known: TableRows.known(assigns.block_data.source),
+        session: TableRows.session(assigns.form_id)
       )
 
     ~H"""
@@ -3097,6 +3099,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         </div>
       </div>
       <div class="table-block">
+        <%!-- What a removal, a move and a colleague's new row are told apart
+              by when the form comes back (`TableRows.settle/4`) --%>
+        <input type="hidden" name={"#{@block_data.name}[known_table_rows]"} value={@known} />
+        <input type="hidden" name={"#{@block_data.name}[table_rows_session]"} value={@session} />
         <%= if !@valid? do %>
           <div class="block-instructions">
             <p>

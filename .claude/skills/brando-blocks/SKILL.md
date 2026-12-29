@@ -258,10 +258,18 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,
   and in the id of the `RenderVar` in each cell. None of it changes when a save
   gives the row an id.
-- `TableRows.settle/2` runs on `validate_block` params before the cast: the browser
-  lists every row it shows, so a row it leaves out was added since it was
-  rendered, and is put back. Removing a row posts it, with its index in
-  `drop_table_row_ids`.
+- `TableRows.settle/4` runs on `validate_block` params before the cast. The browser
+  posts every row it shows, so what differs from the form's rows happened since it
+  was rendered: a row it leaves out is put back, a saved row that is gone is
+  dropped, the rows keep the order they have now. An editor's own change has a
+  mark: the drop param for a removal, indexes out of order for a drag. The rows
+  and the event's `_target` get new indexes.
+- A form LiveView recovers after a restart, or after the session's grace, shows
+  another session than the one there is (`table_rows_session`). That session never
+  heard of its unsaved removals and moves, so the form also posts the rows it knew
+  (`known_table_rows`, `TableRows.known/1`), the removed saved ones included: one
+  it knew and does not post is removed. This needs the saved rows as the block's
+  data, in a child block too.
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
   every name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and
@@ -275,7 +283,7 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 
 **Child block** (`"child_block"` params):
 1. `apply_changes(changeset)` to get struct with in-memory modifications
-2. Filter table_rows to persisted only (with IDs); new rows come from the params, by `sync_uid`
+2. Take table_rows as they are saved, removed ones included; new rows come from the params, by `sync_uid`
 3. Restore `original_block_identifiers` from socket assigns
 4. Clear vars/refs for new blocks (nil ID) to avoid duplicate PK warnings
 5. `Block.block_changeset(block_for_changeset, params, user_id)`

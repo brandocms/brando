@@ -487,7 +487,162 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
+  for yjs? <- [false, true] do
+    test "typing in a row that crosses a colleague moving it keeps the new order (shared text #{yjs?})", c do
+      {a, b} = two_editors(c, unquote(yjs?))
+      typed = posted(b, c, name_path(0), "Alicia")
+      move_rows(a, c, ~w(1 0))
+      shows(b, c, ~w(Bob Alice))
+
+      send_posted(b, c, typed)
+      for view <- [a, b], do: shows(view, c, ~w(Bob Alicia))
+      save_and_stay(b)
+      assert saved_portraits(c) == [{"Bob", nil}, {"Alicia", nil}]
+    end
+  end
+
+  test "clearing a cell in a row that crosses a colleague moving it clears that row's", c do
+    {a, b} = two_editors(c)
+    pick(a, c, portrait(a, 0))
+    await(fn -> shown_rows(b, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}] end)
+
+    cleared = posted(b, c, ~w(entry_block block table_rows 0 vars 1 image_id), "")
+    move_rows(a, c, ~w(1 0))
+    shows(b, c, ~w(Bob Alice))
+    send_posted(b, c, cleared)
+    for view <- [a, b], do: await(fn -> shown_rows(view, c) == [{"Bob", ""}, {"Alice", ""}] end)
+  end
+
+  # LiveView sends a reconnected form as the browser still has it, to a form
+  # that shows what the entry's session has, or the saved entry when that is gone
+  describe "a form recovered" do
+    defp leave(view, c) do
+      params = view |> render() |> recovery_params(block_form(c))
+      kill_live(view)
+      params
+    end
+
+    defp come_back(c, params) do
+      view = open(c)
+      send_posted(view, c, params)
+      view
+    end
+
+    # With no editor left the session may have stopped by itself
+    defp restart(c, views) do
+      Enum.each(views, &kill_live/1)
+
+      if pid = EditSession.whereis(EditSession.ref_for(c.page)) do
+        ref = Process.monitor(pid)
+        Process.exit(pid, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^pid, _}
+      end
+    end
+
+    test "after a restart keeps a removal and a move that were not saved", c do
+      view = open(c)
+      add_row(view, c, 2, "Carol")
+      save_and_stay(view)
+      remove_row(view, c, 0)
+      move_rows(view, c, ~w(1 0))
+      shows(view, c, ~w(Carol Bob))
+
+      params = leave(view, c)
+      restart(c, [])
+      view = come_back(c, params)
+      shows(view, c, ~w(Carol Bob))
+      save_and_stay(view)
+      assert saved_portraits(c) == [{"Carol", nil}, {"Bob", nil}]
+    end
+
+    test "after a restart keeps what a colleague saved meanwhile", c do
+      {a, b} = two_editors(c)
+      set(a, c.uid, name_path(0), "Alicia")
+      shows(b, c, ~w(Alicia Bob))
+      params = leave(a, c)
+
+      add_row(b, c, 2, "Carol")
+      move_rows(b, c, ~w(1 0 2))
+      save_and_stay(b)
+      restart(c, [b])
+
+      a = come_back(c, params)
+      shows(a, c, ~w(Bob Alicia Carol))
+      save_and_stay(a)
+      assert saved_portraits(c) == [{"Bob", nil}, {"Alicia", nil}, {"Carol", nil}]
+    end
+
+    for restart? <- [false, true] do
+      test "with its table emptied keeps the row a colleague saved meanwhile (restart #{restart?})", c do
+        {a, b} = two_editors(c)
+        remove_row(a, c, 1)
+        remove_row(a, c, 0)
+        shows(b, c, [])
+        params = leave(a, c)
+
+        add_row(b, c, 0, "Carol")
+        save_and_stay(b)
+
+        if unquote(restart?), do: restart(c, [b])
+
+        a = come_back(c, params)
+        shows(a, c, ~w(Carol))
+        save_and_stay(a)
+        assert saved_portraits(c) == [{"Carol", nil}]
+      end
+
+      test "with a row a colleague deleted and saved leaves it out (restart #{restart?})", c do
+        {a, b} = two_editors(c)
+        params = a |> leave(c) |> put_in(name_path(0), "Alicia")
+        remove_row(b, c, 1)
+        remove_row(b, c, 0)
+        save_and_stay(b)
+        assert saved_portraits(c) == []
+
+        if unquote(restart?), do: restart(c, [b])
+
+        a = come_back(c, params)
+        shows(a, c, [])
+        save_and_stay(a)
+        assert saved_portraits(c) == []
+      end
+    end
+
+    test "leaves a row a colleague brought back where it is", c do
+      {a, b} = two_editors(c)
+      {:ok, _} = Brando.Revisions.create_revision(entry(c), c.current_user)
+      remove_row(a, c, 1)
+      shows(b, c, ~w(Alice))
+      params = leave(a, c)
+
+      save_and_stay(b)
+      {:ok, _} = Brando.Revisions.set_entry_to_revision(Page, c.page.id, 0, c.current_user)
+      shows(b, c, ~w(Alice Bob))
+
+      a = come_back(c, params)
+      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      save_and_stay(a)
+      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
+    end
+  end
+
   defp entry(c), do: Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+
+  test "a deleted row comes back with the revision that has it, and can be edited", c do
+    {:ok, _} = Brando.Revisions.create_revision(entry(c), c.current_user)
+    view = open(c)
+    remove_row(view, c, 1)
+    save_and_stay(view)
+    assert saved_portraits(c) == [{"Alice", nil}]
+
+    drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
+    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    shows(view, c, ~w(Alice Bob))
+    set(view, c.uid, name_path(1), "Bobby")
+    shows(view, c, ~w(Alice Bobby))
+    save_and_stay(view)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bobby", nil}]
+  end
 
   # Bob comes back as a new database row with the name the removed one had
   test "a row a revision brought back survives the next change to the rows", c do
@@ -505,6 +660,21 @@ defmodule BrandoAdmin.TableRowUploadTest do
     for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Carol))
     save_and_stay(b)
     assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
+  end
+
+  test "typing in a row that crosses a revision bringing it back leaves the row whole", c do
+    {a, b} = two_editors(c)
+    {:ok, _} = Brando.Revisions.create_revision(entry(c), c.current_user)
+    typed = posted(b, c, name_path(1), "Bobby")
+    remove_row(a, c, 1)
+    save_and_stay(a)
+    {:ok, _} = Brando.Revisions.set_entry_to_revision(Page, c.page.id, 0, c.current_user)
+    for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+
+    send_posted(b, c, typed)
+    for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
   end
 
   for first <- [:typist, :picker], row <- [:new, :saved] do

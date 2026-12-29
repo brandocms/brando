@@ -74,8 +74,9 @@ before the manager hook mounts is buffered and flushed on mount. `enqueue` adds 
    target becomes an `:error` item per file.
 3. Single-asset kinds (`entry_field`, `entry_var`, `block_var`, `block_ref_picture`,
    `block_ref_file`, `block_ref_video`, and `file_replace`) reject more than one file.
-   A new upload to the same destination marks earlier items `superseded`; a
-   superseded item still stores its asset but is not delivered.
+   A new upload to the same destination, in a row the same row (`row_key`), marks
+   earlier items `superseded`; a superseded item still stores its asset but is not
+   delivered.
 4. Each file runs `initiate/4` (or `Brando.Files.Replacement.initiate/3` for
    `file_replace`) inside `Brando.Authorization.Media.with_intent/3`.
 5. The reply holds one decision per file: `{index, ref, transport: "server"}`,

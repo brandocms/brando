@@ -148,7 +148,7 @@ defmodule Brando.EditSession do
   `state` what the caller holds now: the same on a fresh open, more when a
   replica re-seeds after the session died.
 
-  Returns `{:ok, info}` with `:session`, `:epoch`, `:rev`, `:state`,
+  Returns `{:ok, info}` with `:session`, its `:id`, `:epoch`, `:rev`, `:state`,
   `:seq` (the last of the caller's ops the session handled) and `:seeded?`.
   Work the caller holds beyond its rows is carried onto the session's state
   (a replica coming back after a crash). When the caller's rows are not the
@@ -449,6 +449,8 @@ defmodule Brando.EditSession do
 
     {:ok,
      %{
+       # names this process to a form that outlives it, over a restart too
+       id: Brando.Utils.generate_uid(),
        key: key,
        topic: topic,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
@@ -983,6 +985,7 @@ defmodule Brando.EditSession do
   defp info(session, field, pid, seeded?) do
     %{
       session: self(),
+      id: session.id,
       epoch: session.data.epoch,
       rev: Data.rev(session.data, field),
       state: Data.state(session.data, field),

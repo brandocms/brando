@@ -1068,6 +1068,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
+    Block.TableRows.put_session(socket.assigns.form_id, info.id)
 
     # What this editor held, its unconfirmed ops included, went to the
     # session with the join: nothing is cast again.
@@ -1884,11 +1885,23 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
-  defp without_params(%Changeset{} = changeset),
-    do: %{changeset | params: nil, changes: Map.new(changeset.changes, fn {k, v} -> {k, without_params(v)} end)}
+  defp without_params(changeset), do: map_changesets(changeset, &%{&1 | params: nil})
 
-  defp without_params(list) when is_list(list), do: Enum.map(list, &without_params/1)
-  defp without_params(other), do: other
+  # A row a copy holds and the entry no longer has is cast as a new one. Its
+  # params still say the id it had, and a form with it posts a saved row's
+  # inputs: the next event would leave a variable with its value alone.
+  defp without_gone_ids(changeset) do
+    map_changesets(changeset, fn
+      %{data: %{id: nil}, params: %{"id" => _}} = new -> %{new | params: Map.delete(new.params, "id")}
+      changeset -> changeset
+    end)
+  end
+
+  defp map_changesets(%Changeset{} = changeset, fun),
+    do: fun.(%{changeset | changes: Map.new(changeset.changes, fn {k, v} -> {k, map_changesets(v, fun)} end)})
+
+  defp map_changesets(list, fun) when is_list(list), do: Enum.map(list, &map_changesets(&1, fun))
+  defp map_changesets(other, _fun), do: other
 
   defp subtree_dirty?(%Ops{} = ops, uid) do
     Ops.known?(ops, uid) and
@@ -1938,7 +1951,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     forms =
       Enum.map(changesets, fn cs ->
         uid = cs |> Changeset.get_assoc(:block) |> Changeset.get_field(:uid)
-        {uid, to_form(cs, as: "entry_block", id: "entry_block_form-#{uid}")}
+        {uid, cs |> without_gone_ids() |> to_form(as: "entry_block", id: "entry_block_form-#{uid}")}
       end)
 
     wanted = Enum.map(forms, &elem(&1, 0))
