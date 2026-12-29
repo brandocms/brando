@@ -57,6 +57,12 @@ defmodule Brando.Drafts do
     }
   end
 
+  @doc """
+  The environment a form is opened in, for `write/7`: a site deleted and made
+  again with the same keys has the same scope.
+  """
+  def environment(identity), do: Registry.environment_id(identity.scope)
+
   def list(identity) do
     Repo.all(
       from d in Access.owned(EntryDraft, identity),
@@ -116,18 +122,21 @@ defmodule Brando.Drafts do
 
   # Serialize writes with resolve/discard so late captures cannot resurrect a
   # saved or dismissed recovery copy. Generation also rejects out-of-order replies.
-  # The entry's lock comes first, as its deletion takes it before the copies': a
-  # capture that waited for one must not leave a copy nobody can open.
-  def write(identity, id, generation, payload, base_fingerprint, schema_version) do
+  # The locks on the entry and its environment (`environment/1`) come first, as
+  # their deletion takes them before the copies': a capture that waited for one
+  # must not leave a copy nobody can open, or in a site made since.
+  def write(identity, id, generation, payload, base_fingerprint, schema_version, opts \\ []) do
     checksum = checksum(payload)
 
     Store.transaction("Storing a recovery copy", fn ->
       unless Access.authorized?(identity), do: Repo.rollback(:forbidden)
       entry? = entry?(identity)
+      environment? = environment?(identity, opts[:environment])
       lock(id)
       existing = Repo.one(from d in EntryDraft, where: d.id == ^id, lock: "FOR UPDATE")
       ensure_writable!(existing, identity)
       unless entry?, do: Repo.rollback(:entry_deleted)
+      unless environment?, do: Repo.rollback(:environment_deleted)
 
       if existing && existing.generation >= generation do
         existing
@@ -152,6 +161,11 @@ defmodule Brando.Drafts do
 
   defp entry?(%{entry_id: id} = identity),
     do: Store.hold_entry(String.to_existing_atom(identity.entry_type), id, :share, identity.scope)
+
+  defp environment?(identity, opened_in) do
+    now = Registry.environment_id(identity.scope, lock: true)
+    now != :error and opened_in in [nil, now]
+  end
 
   defp ensure_writable!(existing, identity) do
     cond do

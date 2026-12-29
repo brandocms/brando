@@ -366,19 +366,31 @@ defmodule Brando.Tenant.Registry do
   (`lock_content/1`).
   """
   @spec content_id(String.t(), keyword()) :: {:ok, Ecto.UUID.t() | nil} | :error
-  def content_id(prefix, opts \\ [])
-  def content_id("public", _opts), do: {:ok, nil}
+  def content_id(prefix, opts \\ []) do
+    # The column is not in `Environment`: the sites are read at boot, before a
+    # release may have migrated
+    read_by_prefix(prefix, opts, fn query ->
+      from([environment, _site] in query, select: type(environment.content_id, Ecto.UUID))
+    end)
+  end
 
-  # The column is not in `Environment`: the sites are read at boot, before a
-  # release may have migrated
-  def content_id(prefix, opts) do
+  @doc """
+  The environment with the prefix, as `content_id/2`. One made again with the
+  keys of a deleted one has its prefix and another ID.
+  """
+  @spec environment_id(String.t(), keyword()) :: {:ok, pos_integer() | nil} | :error
+  def environment_id(prefix, opts \\ []),
+    do: read_by_prefix(prefix, opts, &from([environment, _site] in &1, select: environment.id))
+
+  defp read_by_prefix("public", _opts, _select), do: {:ok, nil}
+
+  defp read_by_prefix(prefix, opts, select) do
     # Read in a statement of its own, which sees what the lock waited for
     if opts[:lock], do: advisory_lock("pg_advisory_xact_lock_shared", prefix)
-    query = from([environment, _site] in by_prefix([prefix]), select: type(environment.content_id, Ecto.UUID))
 
-    case Repo.one(query, @public_opts) do
+    case [prefix] |> by_prefix() |> select.() |> Repo.one(@public_opts) do
       nil -> :error
-      content_id -> {:ok, content_id}
+      id -> {:ok, id}
     end
   end
 
@@ -401,8 +413,8 @@ defmodule Brando.Tenant.Registry do
 
   @doc """
   Waits for the transactions that hold the content of these environments
-  (`content_id/2` with `lock: true`), and keeps others from it until the
-  caller's ends: before the content is replaced or deleted.
+  (`content_id/2` or `environment_id/2` with `lock: true`), and keeps others
+  from it until the caller's ends: before the content is replaced or deleted.
 
   Not a lock on the environments' rows, which a live switch writes: moving a
   host changes a unique column, and that waits for every other lock on the row.

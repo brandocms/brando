@@ -224,6 +224,39 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
     end
   end
 
+  describe "a recovery copy of a new entry" do
+    setup c do
+      identity = Drafts.identity(Page, nil, c.owner.id)
+      opened_in = Drafts.environment(identity)
+      payload = %{"main" => %{"title" => "Typed"}}
+      write = fn -> Drafts.write(identity, Ecto.UUID.generate(), 1, payload, "base", 0, environment: opened_in) end
+      delete = fn -> Environments.delete_environment(c.staging, actor: :system) end
+      {:ok, identity: identity, write: write, delete: delete}
+    end
+
+    test "goes with the environment whose deletion waited for it", c do
+      write = hold(c.write)
+      delete = waiter(c.delete)
+      assert {:ok, _} = commit(write)
+      assert {:ok, _} = Task.await(delete, 60_000)
+      assert Repo.aggregate(Drafts.EntryDraft, :count) == 0
+    end
+
+    test "that arrives while the environment is deleted, or later, finds it gone", c do
+      delete = hold(c.delete)
+      write = waiter(c.write)
+      assert {:ok, _} = commit(delete)
+      assert {:error, :environment_deleted} = Task.await(write)
+      assert {:error, :environment_deleted} = c.write.()
+
+      # The same keys, and so the same scope, but not where it was typed
+      {:ok, again} = Registry.create_environment(c.site, %{name: "staging", key: "staging", live: false})
+      assert Tenant.prefix(c.site, again) == c.prefix
+      assert {:error, :environment_deleted} = c.write.()
+      assert Drafts.list(c.identity) == []
+    end
+  end
+
   # An account's own record is in every environment, so dropping the schema
   # does not keep a write of its form waiting: the lock on its content does
   test "a write the environment's deletion waited for goes with it", c do
