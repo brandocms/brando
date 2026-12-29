@@ -76,10 +76,9 @@ test.describe('Multi blocks: dropping media', () => {
   // The row's own block element, which takes a drop anywhere on it
   const rowBlock = row => row.locator('.block').first()
 
-  // A second row of `module` below the first. The editor scrolls to a block
-  // 250 ms after adding it (`b:scroll_to`), to where it is by then: a test
-  // that drags in this page needs a window that holds the whole page, or the
-  // scroll can come in the middle of the drag.
+  // A second row of `module` below the first. The editor goes to it as it is
+  // drawn: a test that drags in this page needs a window that holds the whole
+  // page (`moveTo`).
   const addRow = async (page, module) => {
     await page.getByRole('button', { name: 'Add block' }).last().click()
     await page.getByRole('button', { name: group }).click()

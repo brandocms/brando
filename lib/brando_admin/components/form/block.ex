@@ -184,13 +184,12 @@ defmodule BrandoAdmin.Components.Form.Block do
   # insert_pasted_block — BlockField sends pasted block changeset to be inserted as child
   def update(%{event: "insert_pasted_block", block_cs: block_cs, sequence: sequence}, socket) do
     uid = Changeset.get_field(block_cs, :uid)
-    selector = "[data-block-uid=\"#{uid}\"]"
 
     socket
     |> put_child(block_cs, sequence)
     |> emit_block_op({:insert_child, socket.assigns.uid, uid, sequence, Ops.block_diff_params(block_cs)})
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+    |> push_event("b:visit_block", %{uid: uid})
     |> then(&{:ok, &1})
   end
 
@@ -250,7 +249,6 @@ defmodule BrandoAdmin.Components.Form.Block do
       )
 
     updated_changesets = insert_child_changeset(changesets, new_uid, new_sequence)
-    selector = "[data-block-uid=\"#{new_uid}\"]"
 
     socket
     |> put_child_seed_form(new_uid, block_form)
@@ -259,7 +257,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:changesets, updated_changesets)
     |> emit_block_op({:insert_child, socket.assigns.uid, new_uid, new_sequence, Ops.block_diff_params(updated_block_cs)})
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+    |> push_event("b:visit_block", %{uid: new_uid})
     |> reset_changesets(uid)
     |> then(&{:ok, &1})
   end
@@ -303,7 +301,6 @@ defmodule BrandoAdmin.Components.Form.Block do
         )
 
       updated_changesets = insert_child_changeset(changesets, new_uid, sequence)
-      selector = "[data-block-uid=\"#{new_uid}\"]"
 
       socket
       |> put_child_seed_form(new_uid, block_form)
@@ -312,7 +309,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       |> assign(:changesets, updated_changesets)
       |> emit_block_op({:insert_child, socket.assigns.uid, new_uid, sequence, Ops.block_diff_params(updated_block_cs)})
       |> refresh_live_preview()
-      |> push_event("b:scroll_to", %{selector: selector})
+      |> push_event("b:visit_block", %{uid: new_uid})
       |> then(&{:ok, &1})
     end
   end
@@ -1089,7 +1086,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> put_new_child(empty_block_cs, sequence)
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})
+    |> push_event("b:visit_block", %{uid: uid})
     |> then(&{:ok, &1})
   end
 
