@@ -221,8 +221,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp project?(ctx, spec, list, purpose) do
     touched?(ctx, list) or (purpose == :cast and field_offered?(ctx, spec) and by_id?(ctx, spec, list)) or
-      not named?(ctx, spec, list) or renumbered?(ctx, list)
+      (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list)
   end
+
+  # Whether a cast may start a row without an id over at all
+  defp replaceable?(spec), do: spec.on_replace not in [:raise, :mark_as_invalid]
 
   defp field_offered?(ctx, spec), do: spec.field in ctx.grants.offered
 
@@ -256,14 +259,16 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp renamed?(_, nil), do: false
   defp renamed?(row, stored), do: (id = stored_id(stored)) != nil and row != "id-#{id}"
 
-  defp list_params(ctx, %{cardinality: :one} = spec, list, purpose) do
+  defp list_params(ctx, spec, list, purpose, new? \\ false)
+
+  defp list_params(ctx, %{cardinality: :one} = spec, list, purpose, new?) do
     case rows(ctx, list) do
       [] -> ""
-      [row] -> row_params(ctx, spec, list, row, purpose)
+      [row] -> row_params(ctx, spec, list, row, purpose, new?)
     end
   end
 
-  defp list_params(ctx, spec, list, purpose) do
+  defp list_params(ctx, spec, list, purpose, new?) do
     case rows(ctx, list) do
       [] ->
         ""
@@ -271,31 +276,34 @@ defmodule BrandoAdmin.Components.Form.Rows do
       rows ->
         rows
         |> Enum.with_index()
-        |> Map.new(fn {row, index} -> {Integer.to_string(index), row_params(ctx, spec, list, row, purpose)} end)
+        |> Map.new(fn {row, index} -> {Integer.to_string(index), row_params(ctx, spec, list, row, purpose, new?)} end)
     end
   end
 
-  defp row_params(ctx, spec, list, {row, stored}, purpose) do
+  # `new?`: the row is in one that the cast starts over
+  defp row_params(ctx, spec, list, {row, stored}, purpose, new?) do
     id = stored && stored_id(stored)
-
-    params =
-      cond do
-        id -> %{"id" => to_string(id)}
-        stored && spec.cardinality == :many -> Map.put(columns(stored, spec), @key, row)
-        true -> %{@key => row}
-      end
-
+    new? = new? or starts_over?(spec, stored, id)
+    params = if id, do: %{"id" => to_string(id)}, else: %{}
+    params = if id == nil or new?, do: Map.put(params, @key, row), else: params
+    params = if stored && new?, do: Map.merge(columns(stored, spec), params), else: params
     params = if purpose == :collect, do: params, else: number(params, ctx, list, row)
     params = if purpose != :collect and renamed?(row, stored), do: Map.put(params, @name, row), else: params
 
     ctx
     |> leaves(list, {row, stored})
     |> Enum.reduce(params, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
-    |> put_nested(ctx, spec, list, row, purpose)
+    |> put_nested(ctx, spec, list, row, purpose, new?)
     |> put_used(ctx, spec, list, {row, stored}, purpose)
   end
 
-  # The row's columns whole: without an id the cast starts it over
+  # The cast makes a new row of a stored one it can't find by an id, unless
+  # the relation updates its one row in place. What that row held has to be in
+  # the params, whole.
+  defp starts_over?(_, nil, _), do: false
+  defp starts_over?(%{cardinality: :one, on_replace: :update}, _, _), do: false
+  defp starts_over?(_, _, id), do: is_nil(id)
+
   defp columns(stored, spec), do: Map.new(spec.stored, &{to_string(&1), Rows.input(stored, &1)})
 
   defp number(params, ctx, list, row) do
@@ -313,12 +321,13 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp put_leaf(params, _, column, value), do: Map.put(params, to_string(column), value)
 
-  defp put_nested(params, ctx, spec, list, row, purpose) do
+  defp put_nested(params, ctx, spec, list, row, purpose, new?) do
     for field <- spec.schema.__schema__(:embeds),
         nested = list ++ [row, field],
-        Enum.any?(ctx.registers, fn {{_, address, _, _}, _} -> List.starts_with?(address, nested) end),
+        (new? and rows(ctx, nested) != []) or
+          Enum.any?(ctx.registers, fn {{_, address, _, _}, _} -> List.starts_with?(address, nested) end),
         reduce: params do
-      params -> Map.put(params, to_string(field), list_params(ctx, spec(ctx, nested), nested, purpose))
+      params -> Map.put(params, to_string(field), list_params(ctx, spec(ctx, nested), nested, purpose, new?))
     end
   end
 

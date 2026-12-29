@@ -31,7 +31,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
   defp value(e, field), do: params(e)[e.root][field]
 
   defp type(e, field, value) do
-    path = [e.root, field]
+    path = [e.root | List.wrap(field)]
     e.view |> element(e.form) |> render_change(e |> params() |> put_in(path, value) |> Map.put("_target", path))
   end
 
@@ -76,6 +76,31 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
     await(fn -> value(b, "base_url") == "https://example.com" end)
     assert value(b, "robots") == "Pending from B"
+  end
+
+  # The settings for the type are one row without an id, which Ecto starts over
+  # whenever it changes
+  test "a change to one of the identity's settings for its type leaves the others as they are" do
+    hours = %{"monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}}
+    config = %Identity.TypeConfig{vat_id: "NO 999", area_served: ["Norway"], opening_hours_specification: hours}
+    english = Repo.get_by!(Identity, language: "en")
+    english |> Ecto.Changeset.change(type: "local_business", type_config: config) |> Repo.update!()
+
+    user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "en"})
+    {a, b} = {open("identity", "identity", user), open("identity", "identity")}
+    for e <- [a, b], do: assert(%{"vat_id" => "NO 999"} = value(e, "type_config"))
+
+    type(a, ["type_config", "legal_name"], "MyApp AS")
+    await(fn -> value(b, "type_config")["legal_name"] == "MyApp AS" end)
+    type(b, ["type_config", "price_range"], "$$")
+    await(fn -> value(a, "type_config")["price_range"] == "$$" end)
+    save(a)
+
+    assert %{legal_name: "MyApp AS", price_range: "$$", vat_id: "NO 999", area_served: ["Norway"]} =
+             stored = Repo.reload!(english).type_config
+
+    assert stored.opening_hours_specification["monday"] == hours["monday"]
+    for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] == "NO 999" end)
   end
 
   test "another content language joins that identity's own session" do
