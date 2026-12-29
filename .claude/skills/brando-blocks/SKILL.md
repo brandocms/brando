@@ -386,23 +386,30 @@ reads the same clipboard.
 ### Insert / Delete / Reorder
 All are **ops applied to the store** (`Ops.apply_op/2`), not list surgery:
 `{:insert, uid, at, diff}`, `{:insert_child, parent, uid, at, diff}`, `{:move, uid, to}`,
-`{:reorder, uids}`, `{:reorder_children, parent, uids}`, `{:move_to_parent, uid, parent, at}`,
+`{:reorder, uids}`, `{:reorder_children, parent, uids}`, `{:move_to_parent, uid, parent, at, names}`,
 `{:remap_slot, uid, destination, params}`, `{:delete, uid}`. BlockField applies them itself,
 at any level. A mounted block changes its own list first, and sends the op through
 `Block.emit_block_op/2`, only for a drag or "Move up"/"Move down" of the blocks in it
 (`reposition`), files dropped on it (`insert_media_drop_children/2`) and a region or footnote
-it opens for the first time (`add_collection/6`). Blocks read their position from the
-`list_index` prop supplied by the keyed `:for` — never from a form's `sequence` field, which
-is stale by design.
+it opens for the first time (`add_collection/6`). A block put in meanwhile is not in the
+order such a block sends, so the field answers with the store's when the two differ. Blocks
+read their position from the `list_index` prop supplied by the keyed `:for` — never from a
+form's `sequence` field, which is stale by design. A place that is used later, as the module
+picker's, names the block it is above, or `:end` (`find_place/3`): its number can be another
+block's by then.
 
-A moved child mounts again under its new parent, from the store, as new rows
-(`Ops.moved_params/2`). Its old component can still send an edit after the move
-(an upload delivered to it); that edit names the rows by their saved ids, and
-`Ops.name_moved_rows/3` renames them before the store takes it. Another editor's
-move is shown the same way round: the coalesced refresh has the parent it was
-shown under let go first (`release_moved_away/1`), since a child shown in two
-places in one render arrives in the new one as LiveView skip markers (empty boxes). Text typed into the old element and not yet
-sent is carried to the new one by `Presence/pendingInputs.js` (`went`/`came`): only the
+A move to another parent carries the place and **nothing in the block**: what a colleague
+changed in it stays, whichever op the session gets first. Its diff stays one against its saved
+row, and `BlockField.fill_moved/3` makes it whole when a root's params are cast
+(`root_params/3`; `Ops.materialize_root/2` alone has only its changes), since under the new
+parent it is a new row (`moved_child_changeset/2`). So the moved block mounts as new rows,
+whose edits name them by uid, key or sync uid, while an edit from before the move names them by
+id. The op brings the names (`Ops.saved_names/1`), so both land on one row, also after a save
+gave the rows new ids. An edit its old component sends after the move (an upload delivered to
+it) is shown by a refresh. Another editor's move is shown with the parent it was shown under
+letting go first (`release_moved_away/1`), since a child shown in two places in one render
+arrives in the new one as LiveView skip markers (empty boxes). Text typed into the old element
+and not yet sent is carried to the new one by `Presence/pendingInputs.js` (`went`/`came`): only the
 block's own inputs, since its children's inputs inside its element have the same names.
 
 ---
@@ -694,8 +701,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   artifacts are stripped. There is NO gather protocol, NO propagate flag, NO position-ack
   handshake — do not reintroduce them.
 - **Blocks receive their position as the `list_index` prop** from the keyed `:for`
-  (`:key` on uid). Read `socket.assigns.list_index` for insert-at/paste-at positions —
-  never a form's `sequence` field (stale by design).
+  (`:key` on uid) — never a form's `sequence` field (stale by design). An action names the
+  block it goes by, and the field finds the position in the store.
 - **Rendering derives from the store, seed forms are maps.** BlockField's keyed `:for`
   iterates `@root_order` (the store's projection, assigned ONLY via `assign_ops/2`);
   parent blocks iterate their `@block_list`. `@seed_forms`/`@children_forms` are

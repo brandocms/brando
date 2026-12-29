@@ -670,6 +670,137 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  describe "a block moved to another parent" do
+    test "keeps what a colleague typed in it before the move", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      field = field_cid(view)
+
+      queue_events(view, fn push ->
+        set(colleague, c.uids.text, @body, noted_text(c.uids.note, "Theirs"))
+        set(colleague, c.uids.note_text, @body, "<p>Their note</p>")
+        in_session(colleague, c)
+        push.(field, "hook", "outline_reposition", move(c.uids.text, c.uids.box, c.uids.other))
+      end)
+
+      save(view)
+      assert_moved_text(c)
+    end
+
+    test "keeps what a colleague typed in it before they heard of the move", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      set(view, c.uids.text, ~w(child_block description), "Mine")
+      session = in_session(view, c)
+      await(fn -> get_in(shown(colleague, c.uids.text), ~w(child_block description)) == "Mine" end)
+
+      # Both leave for the session before either hears of the other
+      :sys.suspend(session)
+      render_hook(with_target(view, field_cid(view)), "outline_reposition", move(c.uids.text, c.uids.box, c.uids.other))
+      settle(view)
+      set(colleague, c.uids.text, @body, noted_text(c.uids.note, "Theirs"))
+      set(colleague, c.uids.note_text, @body, "<p>Their note</p>")
+      settle(colleague)
+      :sys.resume(session)
+
+      await(fn -> get_in(shown(view, c.uids.text), @body) =~ "Theirs" end)
+      await(fn -> get_in(shown(view, c.uids.note_text), @body) == "<p>Their note</p>" end)
+      # Typed in where it is now
+      set(view, c.uids.text, ~w(child_block anchor), "mine")
+      save(view)
+      assert %{description: "Mine", anchor: "mine"} = assert_moved_text(c)
+    end
+
+    test "keeps the cells changed in it before and after the move", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      field = field_cid(view)
+
+      queue_events(view, fn push ->
+        set(colleague, c.uids.table, @cell, "Alba theirs")
+        in_session(colleague, c)
+        push.(field, "hook", "outline_reposition", move(c.uids.table, c.uids.box, c.uids.other))
+      end)
+
+      await(fn -> get_in(shown(view, c.uids.table), @cell) == "Alba theirs" end)
+      set(view, c.uids.table, ~w(child_block table_rows 1 vars 0 value), "Beta mine")
+      save(view)
+
+      assert [_box, %{children: [table, _last]}] = saved(c.page)
+      assert Enum.map(table.table_rows, &hd(&1.vars).value) == ["Alba theirs", "Beta mine"]
+    end
+
+    test "keeps the image a colleague put in its gallery", c do
+      {box, album, [first, second]} = album!(c, "ref")
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      field = field_cid(view)
+
+      queue_events(view, fn push ->
+        add_image(colleague, album, second)
+        in_session(colleague, c)
+        push.(field, "hook", "outline_reposition", move(album, box, c.uids.other))
+      end)
+
+      save(view)
+      assert [_box, %{children: [album, _last]}, %{children: []}] = saved(c.page)
+      assert in_gallery(album) == [first.id, second.id]
+    end
+
+    test "keeps what is typed in it while a save writes the move", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      outline(view, c.uids.text, 0, 0, c.uids.box, c.uids.other)
+      await(fn -> hd(shown_children(colleague, c.uids.other)) == c.uids.text end)
+
+      # The save has read the blocks, and writes this one as a new row
+      view |> element("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:submit", %{}, 5_000)
+      set(colleague, c.uids.text, @body, noted_text(c.uids.note, "Theirs"))
+      set(colleague, c.uids.note_text, @body, "<p>Their note</p>")
+      in_session(colleague, c)
+      view |> element("#page_form_form") |> render_submit()
+      assert_redirect(view)
+
+      in_session(colleague, c)
+      save(colleague)
+      assert_moved_text(c)
+    end
+
+    test "is the row it was when it is moved back, with what was typed on the way", c do
+      view = open(c)
+      set(view, c.uids.text, ~w(child_block description), "Before")
+      outline(view, c.uids.text, 0, 0, c.uids.box, c.uids.other)
+      settle(view)
+      set(view, c.uids.text, @body, noted_text(c.uids.note, "There"))
+      outline(view, c.uids.text, 0, 0, c.uids.other, c.uids.box)
+      settle(view)
+      set(view, c.uids.text, ~w(child_block anchor), "back")
+      id = Repo.get_by!(Block, uid: c.uids.text).id
+      save(view)
+
+      assert [%{children: [text, _team, _table]}, _other] = saved(c.page)
+      assert %{id: ^id, description: "Before", anchor: "back", children: [%{children: [_note]}]} = text
+      assert text(text) == noted_text(c.uids.note, "There")
+    end
+
+    @tag :shared
+    test "keeps the shared text typed in it before and after the move", c do
+      row = insert_root!(c.current_user, c.page, 2, team_params(c, [{"Cid", uid()}]))
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      type_shared(colleague, c.uids.ann, @name, "Theirs ")
+      in_session(colleague, c)
+      outline(view, c.uids.ann, 0, 0, c.uids.team, row.uid)
+      await(fn -> hd(shown_children(view, row.uid)) == c.uids.ann end)
+      type_shared(view, c.uids.ann, @name, "Mine ")
+      save(view)
+
+      assert [_box, _other, %{children: [ann, _cid]}] = saved(c.page)
+      assert name(ann) == "Mine Theirs Ann"
+    end
+  end
+
   test "a copied block keeps the gallery of its variable, as one of its own", c do
     {box, _album, [first, _]} = album!(c, "var")
     view = open(c)
@@ -920,6 +1051,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   end
 
   defp block_cid(view, uid), do: cid_of(view, ~s(form[id$="_block_form-#{uid}"]))
+  defp field_cid(view), do: cid_of(view, "#block-field-blocks")
   defp choice(module), do: ~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])
 
   defp pick(view, module) do
@@ -929,6 +1061,9 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   defp drag(uid, parent, old, new), do: %{"id" => nil, "uid" => uid, "old" => old, "new" => new, "parent_uid" => parent}
 
+  defp move(uid, from, to),
+    do: %{"uid" => uid, "old" => 0, "new" => 0, "from" => %{"parentUid" => from}, "to" => %{"parentUid" => to}}
+
   defp assert_shown_as_saved(c, view, names) do
     settle(view)
     shown = shown_children(view, c.uids.team)
@@ -936,6 +1071,15 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert [%{children: [_text, team, _table]}, _other] = saved(c.page)
     assert Enum.map(team.children, & &1.uid) == shown
     assert Enum.map(team.children, &name/1) == names
+  end
+
+  defp assert_moved_text(c) do
+    assert [%{children: [_team, _table]}, %{children: [text, _last]}] = saved(c.page)
+    assert text.uid == c.uids.text
+    assert text(text) == noted_text(c.uids.note, "Theirs")
+    assert [%{uid: note, type: :slot, children: [note_text]}] = text.children
+    assert {note, text(note_text)} == {c.uids.note, "<p>Their note</p>"}
+    text
   end
 
   # The notes and regions open in the page: their kind and uid

@@ -616,7 +616,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # the LiveView process per capture at 115 roots; usually one has changed.
     {roots, cache} =
       Enum.map_reduce(ops.order, %{}, fn uid, acc ->
-        {:ok, params} = Ops.materialize_root(ops, uid)
+        params = root_params(socket, ops, uid)
         base = materialize_base_struct(socket, uid)
         key = {base, params, Map.take(forms, [uid | Ops.descendants(ops, uid)]), restored == %{}}
 
@@ -1528,7 +1528,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # An op turned away because another editor removed its block.
   defp report_rejection(socket, op, {:unknown_uid, _uid})
-       when elem(op, 0) in [:update, :set_field, :set_fields, :insert_child, :reorder_children] do
+       when elem(op, 0) in [:update, :set_field, :set_fields, :insert_child, :move_to_parent, :reorder_children] do
     send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
     socket
   end
@@ -1679,14 +1679,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # The uids an op names, to narrow `Ops.changed_roots/3`. Ops that move or
-  # remove blocks compare every root. A child inserted under another parent
+  # remove blocks compare every root. A child moved to another parent
   # (`move_child`) changes the root it left too, which `shown` still has it
   # under.
-  defp hint_uids({:insert_child, parent_uid, uid, _at, _params}, %Ops{} = shown),
+  defp hint_uids({:move_to_parent, uid, parent_uid, _at, _names}, %Ops{} = shown),
     do: Enum.uniq([parent_uid | List.wrap(shown.parents[uid])])
 
   defp hint_uids(op, _shown), do: hint_uids(op)
 
+  defp hint_uids({:insert_child, parent_uid, _uid, _at, _params}), do: [parent_uid]
   defp hint_uids({:update, uid, _params}), do: [uid]
   defp hint_uids({:set_field, uid, _path, _value, _rev}), do: [uid]
   defp hint_uids({:set_fields, uid, _changes, _rev}), do: [uid]
@@ -2156,7 +2157,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # shown: the parent the child leaves lets go of it and the one it joins
   # takes it, so a move the store refuses (the parent is gone, it does not
   # take the child, or the translation follows its source) leaves the child
-  # where it was. The child goes as the store holds it, not as its old
+  # where it was. The store hears of the new place and of nothing in the child
+  # (`Ops.apply_op/2`). It is shown as the store holds it, not as its old
   # parent's seed form. `dragged_from` is the parent the editor dragged it
   # out of, which lets go of it too: a view of another editor's move that
   # is not shown yet still has the child there.
@@ -2164,31 +2166,34 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     shown = socket.assigns.block_ops
     from_uid = shown.parents[uid]
 
-    case build_child_changeset(socket, uid) do
-      {:ok, cs} when from_uid not in [nil, parent_uid] ->
-        if takes_child?(socket, from_uid, parent_uid),
-          do: put_moved_child(socket, cs, uid, {from_uid, dragged_from}, parent_uid, at),
-          else: refuse_move(socket, uid, parent_uid)
-
-      {:ok, _cs} ->
+    cond do
+      from_uid == nil ->
+        Logger.error("BlockField (#{socket.assigns.block_field}) did not move #{inspect(uid)}: it is in no block")
         socket
 
-      {:error, reason} ->
-        Logger.error("BlockField (#{socket.assigns.block_field}) did not move #{inspect(uid)}: #{inspect(reason)}")
+      from_uid == parent_uid ->
         socket
+
+      takes_child?(socket, from_uid, parent_uid) ->
+        put_moved_child(socket, uid, {from_uid, dragged_from}, parent_uid, at)
+
+      true ->
+        refuse_move(socket, uid, parent_uid)
     end
   end
 
-  defp put_moved_child(socket, cs, uid, {from_uid, dragged_from}, parent_uid, at) do
+  defp put_moved_child(socket, uid, {from_uid, dragged_from}, parent_uid, at) do
     shown = socket.assigns.block_ops
-    moved = moved_child_changeset(cs, socket.assigns.current_user.id)
-    moved_socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(moved)})
+    names = Ops.saved_names(child_base_struct(socket, uid))
+    moved_socket = apply_block_op(socket, {:move_to_parent, uid, parent_uid, at, names})
 
     if moved_socket.assigns.block_ops.parents[uid] == parent_uid do
       for parent <- Enum.uniq([from_uid, dragged_from]), parent && parent != parent_uid && Ops.known?(shown, parent) do
         send_update(Block, id: component_id(shown, parent), event: "release_children", uids: [uid])
       end
 
+      {:ok, child} = build_child_changeset(moved_socket, uid)
+      moved = moved_child_changeset(child, socket.assigns.current_user.id)
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
@@ -2310,30 +2315,79 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Rebuild a child's changeset from the op store — the only holder of its
   # current content once its own component has been destroyed by a move.
   defp build_child_changeset(socket, uid) do
-    with {:ok, params} <- Ops.materialize_child(socket.assigns.block_ops, uid) do
-      base = child_base_struct(socket, uid)
+    %{entry_blocks: entry_blocks, current_user: %{id: user_id}} = socket.assigns
 
-      {:ok,
-       base
-       |> Brando.Content.Block.recursive_block_changeset(params, socket.assigns.current_user.id)
-       |> BlockIdentity.keep(BlockIdentity.index([base]))}
+    with {:ok, params} <- Ops.materialize_child(socket.assigns.block_ops, uid) do
+      row = child_base_struct(socket, uid)
+      {:ok, params |> fill_children(row, saved_blocks(entry_blocks), user_id) |> child_changeset(row, user_id)}
     end
   end
 
+  defp child_changeset(params, row, user_id) do
+    row
+    |> Brando.Content.Block.recursive_block_changeset(params, user_id)
+    |> BlockIdentity.keep(BlockIdentity.index([row]))
+  end
+
+  # A root's params from the store, to cast over its saved row
+  defp root_params(socket, %Ops{} = ops, uid) do
+    {:ok, params} = Ops.materialize_root(ops, uid)
+    fill_moved(params, socket.assigns.entry_blocks, socket.assigns.current_user.id)
+  end
+
+  @doc """
+  A root's params from the store (`Ops.materialize_root/2`) with each block in
+  it that was moved there from another parent whole. The store has only what
+  changed in such a block, against its saved row, which is under the parent it
+  left (`entry_blocks`). Under the new one it is a new row
+  (`moved_child_changeset/2`): the cast finds no saved one there.
+  """
+  def fill_moved(%{"block" => %{"uid" => uid} = block} = params, entry_blocks, user_id) do
+    rows = saved_blocks(entry_blocks)
+    %{params | "block" => fill_children(block, Enum.find(rows, &(&1.uid == uid)), rows, user_id)}
+  end
+
+  defp saved_blocks(entry_blocks), do: entry_blocks |> List.wrap() |> Enum.map(& &1.block)
+
+  # `row` is the saved row `params` are cast over, or nil for a new block
+  defp fill_children(%{"children" => children} = params, row, rows, user_id) do
+    in_row = for %{uid: uid} = child <- saved_children(row), into: %{}, do: {uid, child}
+    %{params | "children" => Enum.map(children, &fill_child(&1, in_row[&1["uid"]], rows, user_id))}
+  end
+
+  defp fill_child(%{"id" => id, "uid" => uid} = child, nil, rows, user_id) when id not in [nil, ""] do
+    case find_block_by_uid(rows, uid) do
+      nil ->
+        fill_children(child, nil, rows, user_id)
+
+      row ->
+        child
+        |> fill_children(row, rows, user_id)
+        |> child_changeset(row, user_id)
+        |> moved_child_changeset(user_id)
+        |> Ops.block_diff_params()
+        |> Map.merge(Map.take(child, ["uid", "sequence"]))
+    end
+  end
+
+  defp fill_child(child, row, rows, user_id), do: fill_children(child, row, rows, user_id)
+
+  defp saved_children(%{children: children}) when is_list(children), do: children
+  defp saved_children(_row), do: []
+
   @doc """
   The changeset a child moved to another parent goes there as: a new block
-  holding everything the child holds (`Ops.moved_params/1`). Its diff is
-  then all of it, not only what changed: under the new parent it is a new
-  row, and a diff of changes would save it without its module, type, refs
-  and vars. A value its definition would refuse goes empty, as in any copy
-  (`Brando.Content.VarGuard.clear_copied_value/2`).
+  holding everything the child holds (`Ops.moved_params/1`), as it is a new
+  row under the new parent. A saved value its definition would refuse goes
+  empty, as in any copy (`Brando.Content.VarGuard.clear_copied_value/2`). With
+  one typed since that is refused, none does: the editor hears of it.
   """
   def moved_child_changeset(%Changeset{} = changeset, user_id) do
     params = changeset |> Ops.snapshot_params() |> Ops.moved_params(changed_galleries(changeset))
     base = %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
 
     base
-    |> Brando.Content.Block.recursive_block_changeset(params, user_id, copy: true)
+    |> Brando.Content.Block.recursive_block_changeset(params, user_id, copy: changeset.valid?)
     # its diff is its applied state: it carries them to the save
     |> BlockIdentity.keep(BlockIdentity.index([changeset.data]))
   end
@@ -2356,8 +2410,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # tree, hence the walk; an unsaved child has no row and gets a fresh base.
   defp child_base_struct(socket, uid) do
     socket.assigns.entry_blocks
-    |> List.wrap()
-    |> Enum.map(& &1.block)
+    |> saved_blocks()
     |> find_block_by_uid(uid)
     |> case do
       nil -> %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
@@ -2377,11 +2430,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # worse than any crash. recursive?: true is load-bearing — the default block
   # cast drops "children" params entirely.
   defp root_changeset(socket, ops, uid, identities) do
-    {:ok, params} = Ops.materialize_root(ops, uid)
-
     socket
     |> materialize_base_struct(uid)
-    |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
+    |> socket.assigns.block_module.changeset(root_params(socket, ops, uid), socket.assigns.current_user.id, true)
     |> BlockIdentity.keep_entry_block(identities, socket.assigns[:restored_blocks] || %{})
   end
 
@@ -2430,14 +2481,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp root_changeset(socket, ops, root) do
-    case Ops.materialize_root(ops, root) do
-      {:ok, params} ->
-        socket
-        |> materialize_base_struct(root)
-        |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-
-      _ ->
-        nil
+    if root in ops.order do
+      socket
+      |> materialize_base_struct(root)
+      |> socket.assigns.block_module.changeset(root_params(socket, ops, root), socket.assigns.current_user.id, true)
     end
   end
 
@@ -2661,14 +2708,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end)
   end
 
-  defp stored_root(socket, root_uid) do
-    {:ok, params} = Ops.materialize_root(socket.assigns.block_ops, root_uid)
-
-    socket
-    |> materialize_base_struct(root_uid)
-    |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-    |> Changeset.get_assoc(:block, :struct)
-  end
+  defp stored_root(socket, root_uid),
+    do: socket |> root_changeset(socket.assigns.block_ops, root_uid) |> Changeset.get_assoc(:block, :struct)
 
   # The mounted root takes its new form through `replace_form`. Its seed
   # is only read when it mounts again, and writing `@seed_forms` would
@@ -2743,7 +2784,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
        do: refuse_structure(socket, elem(op, 0))
 
   defp apply_block_op(socket, op, mode) do
-    {op, socket} = name_moved_rows(socket, op, mode)
+    socket = refresh_moved(socket, op, mode)
     op = keyed(socket, op)
     shown = socket.assigns.block_ops
 
@@ -2771,19 +2812,30 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # An edit from a block's component as it was before the block moved to
-  # another parent, which can arrive after the move: an upload delivered to
-  # it, for one (`Ops.name_moved_rows/3`). The moved block, mounted from the
-  # store before the edit landed there, is shown from the store again.
-  defp name_moved_rows(socket, op, mode) when mode in [:local, :recorded] do
+  # another parent can arrive after the move: an upload delivered to it, for
+  # one. It names the rows by their saved ids, which the moved block's form
+  # does not have. That one, mounted from the store before the edit landed
+  # there, is shown from the store again.
+  defp refresh_moved(socket, op, mode) when mode in [:local, :recorded] do
     ops = socket.assigns.block_ops
-    named = Ops.name_moved_rows(ops, op, fn -> child_base_struct(socket, elem(op, 1)) end)
 
-    if named == op,
-      do: {op, socket},
-      else: {named, queue_refresh(socket, [Ops.root_of(ops, elem(op, 1))])}
+    if Ops.names_saved_row?(op) and moved?(socket, elem(op, 1)),
+      do: queue_refresh(socket, [Ops.root_of(ops, elem(op, 1))]),
+      else: socket
   end
 
-  defp name_moved_rows(socket, op, _mode), do: {op, socket}
+  defp refresh_moved(socket, _op, _mode), do: socket
+
+  # Whether the block, or one it is in, is saved under another parent
+  defp moved?(socket, uid) do
+    case socket.assigns.block_ops.parents[uid] do
+      nil -> false
+      parent -> not saved_in?(socket, parent, uid) or moved?(socket, parent)
+    end
+  end
+
+  defp saved_in?(socket, parent, uid),
+    do: socket |> child_base_struct(parent) |> saved_children() |> Enum.any?(&(&1.uid == uid))
 
   defp refuse_structure(socket, what) do
     Logger.warning("BlockField (#{socket.assigns.block_field}) refused #{inspect(what)} in a synchronized translation")
@@ -2880,14 +2932,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp field_note_slots(socket) do
-    Enum.map(socket.assigns.block_ops.order, fn uid ->
-      {:ok, params} = Ops.materialize_root(socket.assigns.block_ops, uid)
-
-      socket
-      |> materialize_base_struct(uid)
-      |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-      |> Changeset.get_assoc(:block, :struct)
-    end)
+    Enum.map(socket.assigns.block_ops.order, &stored_root(socket, &1))
   end
 
   defp notify_note_observers(socket) do
@@ -3015,7 +3060,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          false <- Enum.any?([uid | Ops.descendants(ops, uid)], &Map.has_key?(ops.diffs, &1)),
          saved = Params.snapshot(form.source),
          true <- Params.snapshot(seed) == saved,
-         {:ok, params} <- Ops.materialize_root(ops, uid) do
+         true <- uid in ops.order do
+      params = root_params(socket, ops, uid)
       held = socket.assigns.block_module.changeset(seeded_row, params, socket.assigns.current_user.id, true)
       Params.snapshot(held) == saved
     else
@@ -4408,16 +4454,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # live structure AND live content (descriptions, active flags).
   defp rebuild_outline_items(socket) do
     ops = socket.assigns.block_ops
-    block_module = socket.assigns.block_module
-    user_id = socket.assigns.current_user.id
 
     items =
       Enum.map(ops.order, fn uid ->
-        {:ok, params} = Ops.materialize_root(ops, uid)
-
         socket
-        |> materialize_base_struct(uid)
-        |> block_module.changeset(params, user_id, true)
+        |> root_changeset(ops, uid)
         |> Changeset.apply_changes()
         |> Map.fetch!(:block)
         |> Outline.build_outline_item_from_struct()
