@@ -606,7 +606,8 @@ defmodule Brando.Drafts.Store do
   the creation's draft as a receipt, or on a closed draft of its own when
   that one is not stored yet. A second first save, at the same time or after
   a callback failed, finds the receipt and is refused with a changeset whose
-  `saved_entry/1` is the entry. The collected edits are marked, and other
+  `saved_entry/1` is the entry. Every open draft of the new entry is one of
+  the entry's from then on. The collected edits are marked, and other
   content than the form was opened on refused, as `collect/2` does.
 
   A refused insert returns the changeset with the ID it had taken: pass it
@@ -651,20 +652,24 @@ defmodule Brando.Drafts.Store do
 
   defp write_receipt(draft) do
     %{writer: writer, content_id: content_id} = draft
-
-    own? =
-      match?(%{status: :open, writer: ^writer, content_id: ^content_id}, lock_headers([draft.id])[draft.id])
+    creation = from(d in RecoveryDraft, where: d.creation_id == ^draft.creation_id)
+    open = from(d in creation, where: is_nil(d.entry_id) and d.status == :open)
+    headers = lock_headers([draft.id | Repo.all(from(d in open, select: d.id), @no_log)])
 
     # An earlier receipt that did not count makes room for this one
-    earlier = from(d in RecoveryDraft, where: d.creation_id == ^draft.creation_id and not is_nil(d.entry_id))
-    Repo.update_all(earlier, [set: [creation_id: nil]], @no_log)
+    Repo.update_all(from(d in creation, where: not is_nil(d.entry_id)), [set: [creation_id: nil]], @no_log)
 
-    if own? do
-      update_header(draft.id, entry_id: draft.entry_id, creation_id: draft.creation_id)
-      draft.id
-    else
-      insert_closed!(draft)
-    end
+    receipt_id =
+      if match?(%{status: :open, writer: ^writer, content_id: ^content_id}, headers[draft.id]) do
+        update_header(draft.id, entry_id: draft.entry_id, creation_id: draft.creation_id)
+        draft.id
+      else
+        insert_closed!(draft)
+      end
+
+    # What other sessions had for the new entry goes on with it
+    Repo.update_all(open, [set: [entry_id: draft.entry_id, creation_id: nil]], @no_log)
+    receipt_id
   end
 
   # What a save says of a draft that is not stored, for its first write to find

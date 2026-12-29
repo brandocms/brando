@@ -424,6 +424,30 @@ defmodule Brando.Drafts.StoreTest do
       assert Drafts.saved_entry(refused) == article.id
     end
 
+    for stored? <- [true, false] do
+      test "takes every open draft of the new entry with it (its own #{if stored?, do: "stored", else: "not stored"})",
+           c do
+        theirs = %{draft(Article, c.other) | creation_id: c.new.creation_id}
+        elsewhere = draft(Article, c.other)
+        if unquote(stored?), do: store(c.new, [edit("title", "New", 1)])
+        for draft <- [theirs, elsewhere], do: store(draft, [edit("title", "Theirs", 1)])
+
+        assert {:ok, article} = c.changeset |> Drafts.first_save(flush(c.new, [])) |> Repo.insert()
+
+        assert %{entry_id: id, creation_id: nil, status: :open} = header(theirs)
+        assert id == article.id
+        assert [%{edits: [_]}] = Drafts.Store.offers(%{identity(theirs) | entry_id: article.id})
+        assert [%{id: id}] = Drafts.Store.offers(identity(theirs))
+        assert id == elsewhere.id
+
+        # Its session goes on with it, and it is deleted with the entry
+        assert {:ok, :open} = store(theirs, [edit("title", "Theirs too", 2)])
+        assert values(theirs) == %{"title" => "Theirs too"}
+        assert {:ok, _} = Brando.SyncTest.delete_article(article.id)
+        assert header(theirs) == nil
+      end
+    end
+
     test "takes the draft from another tab's offer of a new entry", c do
       store(c.new, [edit("title", "New", 1)])
       [offer] = Drafts.Store.offers(identity(c.new))
