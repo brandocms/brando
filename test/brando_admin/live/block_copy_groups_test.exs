@@ -57,8 +57,19 @@ defmodule BrandoAdmin.BlockCopyGroupsTest do
       Repo.delete_all(from(g in Grant, where: g.group_id == ^c.group.id))
       Process.flag(:trap_exit, true)
       catch_exit(click(c.view, c.uid, c.event))
-      assert_receive {:EXIT, _view, {:shutdown, {:redirect, %{to: "/admin/access-denied"}}}}
+      assert sent_to() == "/admin/access-denied"
       assert Repo.aggregate(Gallery, :count) == 1
+    end
+  end
+
+  # The view sends the redirect and stops with it. The test's client reports
+  # whichever it hears of first: the redirect, or the exit.
+  defp sent_to do
+    receive do
+      {_ref, {:redirect, _topic, %{to: to}}} -> to
+      {:EXIT, _view, {:shutdown, {:redirect, %{to: to}}}} -> to
+    after
+      ExUnit.configuration()[:assert_receive_timeout] -> flunk("the view went nowhere")
     end
   end
 
