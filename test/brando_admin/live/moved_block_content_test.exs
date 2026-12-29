@@ -283,6 +283,29 @@ defmodule BrandoAdmin.MovedBlockContentTest do
         assert c |> open() |> album_shown(c) == []
       end
     end
+
+    @tag gallery: :once
+    test "is shown and kept in a revision's working copy, restored from the recovery copy", c do
+      gallery = gallery_id(c)
+      entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+      {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
+      view = open(c)
+      drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
+      view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
+      settle(view)
+      move(view, c)
+      assert album_shown(view, c) == [a: "First", b: ""]
+      capture(view, c)
+      kill_live(view)
+
+      view = restore(c, "draft_restore")
+      assert c.uid in shown_children(view, c.to)
+      assert album_shown(view, c) == [a: "First", b: ""]
+      describe_block(view, c.uid)
+      save(view)
+      assert c |> open() |> album_shown(c) == [a: "First", b: ""]
+      assert gallery_id(c) == gallery
+    end
   end
 
   ## Kinds of content: a block that holds it, and two changes to it

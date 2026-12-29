@@ -1957,6 +1957,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         copied_parent = for {parent, uids} <- tree, uid <- uids, into: %{}, do: {uid, parent}
         release_leaving(socket.assigns.block_ops, copied_parent)
 
+        # What a moved block's gallery holds is only shown: the store has it
+        # from the copy, by its id.
+        user_id = socket.assigns.current_user.id
+
+        forms =
+          for {uid, form} <- forms, do: {uid, to_form(show_galleries(form.source, user_id), as: form.name, id: form.id)}
+
         for {uid, form} <- forms, uid in socket.assigns.root_order do
           send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
         end
