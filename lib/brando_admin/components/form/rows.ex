@@ -43,6 +43,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
             records: %{},
             shown: %{},
             rev: 0,
+            read_at: 0,
             history: [],
             gone: %{},
             dismissed: MapSet.new()
@@ -62,6 +63,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @doc """
   A reading of the rows of `entry` with `registers`, those of the edit
   session, between the form's own layers.
+
+  A register that a save settled says nothing the stored rows don't, once the
+  entry has been read again: a row that read lacks is removed, and a value it
+  has instead was written since. Until then (`:read_at`) the register is
+  newer than the entry.
   """
   def context(entry, registers, grants, %__MODULE__{} = state) do
     registers = state.layer |> Map.merge(registers) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
@@ -87,6 +93,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
     %{ctx | registers: registers, leaves: leaves}
   end
 
+  @doc "The time by which a register was settled before or after a read of the entry."
+  def now, do: System.unique_integer([:positive, :monotonic])
+
+  defp newer?(ctx, held), do: held.pending? or (held[:observed] || 0) > ctx.state.read_at
+
   def spec(%Context{grants: grants}, list), do: Grants.spec(grants.lists, list)
 
   ## Reading
@@ -103,7 +114,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
     added =
       ctx.registers
-      |> Enum.filter(&match?({{:member, ^list, _, _}, %{value: :present}}, &1))
+      |> Enum.filter(&(match?({{:member, ^list, _, _}, %{value: :present}}, &1) and newer?(ctx, elem(&1, 1))))
       |> Enum.sort_by(fn {_, held} -> held.order end)
       |> Enum.map(fn {{_, _, row, _}, _} -> row end)
       |> Enum.reject(&(&1 in keys))
@@ -119,7 +130,16 @@ defmodule BrandoAdmin.Components.Form.Rows do
     Enum.map(order, &{&1, by_key[&1]})
   end
 
-  defp removed?(ctx, list, row), do: match?(%{value: :absent}, ctx.registers[Rows.member(list, row)])
+  defp removed?(ctx, list, row) do
+    held = ctx.registers[Rows.member(list, row)]
+    match?(%{value: :absent}, held) and newer?(ctx, held)
+  end
+
+  @doc "The registers of the inputs of `{key, stored row or nil}`, by name: of a stored row, those the entry is behind."
+  def leaves(%Context{} = ctx, list, {row, stored}) do
+    held = Map.get(ctx.leaves, {list, row}, %{})
+    if stored, do: Map.filter(held, fn {_, leaf} -> newer?(ctx, leaf) end), else: held
+  end
 
   @doc "The keys of the rows of `list` the entry has stored, in its order."
   def stored_keys(%Context{} = ctx, list) do
@@ -157,8 +177,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
     {_, stored} = List.keyfind(rows(ctx, list), row, 0)
 
     params =
-      ctx.leaves
-      |> Map.get({list, row}, %{})
+      ctx
+      |> leaves(list, {row, stored})
       |> Enum.reduce(%{}, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
 
     (stored || struct(schema)) |> Changeset.cast(params, columns) |> Phoenix.Component.to_form(as: "row")
@@ -249,8 +269,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
     params = if purpose == :collect, do: params, else: number(params, ctx, list, row)
 
-    ctx.leaves
-    |> Map.get({list, row}, %{})
+    ctx
+    |> leaves(list, {row, stored})
     |> Enum.reduce(params, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
     |> put_nested(ctx, spec, list, row, purpose)
     |> put_used(ctx, spec, list, {row, stored}, purpose)

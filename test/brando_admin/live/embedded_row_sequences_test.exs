@@ -129,6 +129,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     render(view)
   end
 
+  # Something outside the admin writes the row, and no form hears of it
+  defp write_outside(entry, fields), do: Repo.update_all(where(Brochure, id: ^entry.id), set: fields)
+
   defp upload(view, index) do
     %{
       "kind" => "entry_field",
@@ -458,6 +461,22 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(a, ["feature", "title"], "By A, again")
       save(a)
       assert %{id: ^id, title: "By A, again"} = Repo.reload!(c.entry).feature
+    end
+
+    test "a row and a text saved before stay as something else has written them since", c do
+      {a, b} = editors(c)
+      add(a)
+      change(a, heading(3), "Four")
+      change(a, heading(0), "One by A")
+      save(a)
+      [one, two, three, _] = stored(c.entry)
+      write_outside(c.entry, sections: [%{one | heading: "One from elsewhere"}, two, three])
+      change(a, heading(1), "Two by A")
+      save(a)
+      assert stored_headings(c.entry) == ["One from elsewhere", "Two by A", "Three"]
+      for view <- [a, b], do: await(fn -> headings(view) == ["One from elsewhere", "Two by A", "Three"] end)
+      save(b)
+      assert stored_headings(c.entry) == ["One from elsewhere", "Two by A", "Three"]
     end
 
     test "a save that can't get its turn stores nothing, and keeps what was typed", c do

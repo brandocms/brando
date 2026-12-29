@@ -879,6 +879,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def prepare_restore(socket, id, opts) do
     draft = socket.assigns.draft
+    socket = EntryRows.read_at(socket)
 
     with {:ok, original} <- Drafts.begin_restore(draft.identity, id),
          {:ok, entry} <- fresh_entry(socket) do

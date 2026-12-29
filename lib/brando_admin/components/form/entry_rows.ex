@@ -38,6 +38,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def state(socket), do: socket.assigns[:rows] || %Rows{}
   def put_state(socket, %Rows{} = state), do: assign(socket, :rows, state)
 
+  @doc """
+  The entry is about to be read. What a save had settled by then is in the
+  entry, or something else has been written over it (`Rows.context/4`).
+  """
+  def read_at(socket),
+    do: if(lists(socket) == %{}, do: socket, else: put_state(socket, %{state(socket) | read_at: Rows.now()}))
+
   @doc "The rows as the form has them now. `registers` narrows the session's (a save's)."
   def context(socket, opts \\ []) do
     member = SharedText.member(socket)
@@ -619,16 +626,14 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     ctx = %{context(socket) | grants: member.rows}
 
     with {field, _} <- Enum.find(lists(socket), fn {field, _} -> Atom.to_string(field) == name end),
-         {list, row, column} <- resolve_leaf(ctx, [field], path, List.wrap(rows)),
+         {list, {row, _} = held, column} <- resolve_leaf(ctx, [field], path, List.wrap(rows)),
          key = Registers.leaf(list, row, column),
          :write <- Grants.access(ctx.grants, key),
          %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug, :rich_text] <-
            Rows.spec(ctx, list).inputs[column],
          :string <- Rows.spec(ctx, list).schema.__schema__(:type, column) do
       value =
-        with nil <- get_in(ctx.leaves, [{list, row}, column, :value]),
-             :unloaded <- Registers.stored(ctx.read, key),
-             do: nil
+        with nil <- Rows.leaves(ctx, list, held)[column][:value], :unloaded <- Registers.stored(ctx.read, key), do: nil
 
       {:ok, {:entry, key}, if(type == :rich_text, do: :rich, else: :plain), value, nil}
     else
@@ -647,23 +652,21 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         else: {List.first(path), Enum.drop(path, 1), List.first(rows), Enum.drop(rows, 1)}
 
     with [name | rest] <- path,
-         row when not is_nil(row) <- resolve_row(ctx, list, index, named),
+         {row, _} = held <- resolve_row(ctx, list, index, named),
          field when field != nil <- Enum.find(spec.schema.__schema__(:fields), &(Atom.to_string(&1) == name)) do
-      if field in spec.columns, do: {list, row, field}, else: resolve_leaf(ctx, list ++ [row, field], rest, rows)
+      if field in spec.columns, do: {list, held, field}, else: resolve_leaf(ctx, list ++ [row, field], rest, rows)
     else
       _ -> :error
     end
   end
 
   defp resolve_row(ctx, list, _, named) when is_binary(named) do
-    row = Registers.canonical_row(list, named, ctx.names)
-    if List.keymember?(Rows.rows(ctx, list), row, 0), do: row
+    List.keyfind(Rows.rows(ctx, list), Registers.canonical_row(list, named, ctx.names), 0)
   end
 
   defp resolve_row(ctx, list, index, _) do
     with {index, ""} <- Integer.parse(to_string(index)),
-         {row, _} <- Enum.at(Rows.rows(ctx, list), index),
-         do: row,
+         do: Enum.at(Rows.rows(ctx, list), index),
          else: (_ -> nil)
   end
 

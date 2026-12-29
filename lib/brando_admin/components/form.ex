@@ -1393,6 +1393,7 @@ defmodule BrandoAdmin.Components.Form do
       |> add_preloads(schema, form_blueprint)
       |> Map.put(:with_deleted, true)
 
+    socket = EntryRows.read_at(socket)
     updated_entry = apply(context, :"get_#{singular}!", [query_params])
 
     # A settings screen can have moved on to another language's entry, which
@@ -1949,6 +1950,7 @@ defmodule BrandoAdmin.Components.Form do
             )
   defp open_entry(socket) do
     %{schema: schema, form_blueprint: form_blueprint} = socket.assigns
+    socket = EntryRows.read_at(socket)
 
     cond do
       not schema.has_trait(Brando.Trait.Blocks) -> open_in_one_step(socket)
@@ -3123,6 +3125,7 @@ defmodule BrandoAdmin.Components.Form do
       |> add_preloads(schema, form_blueprint)
       |> Map.put(:with_deleted, true)
 
+    socket = EntryRows.read_at(socket)
     entry = apply(context, :"get_#{singular}!", [query_params])
 
     socket
@@ -5133,6 +5136,8 @@ defmodule BrandoAdmin.Components.Form do
   defp take_saved_entry(%{assigns: %{working_copy: revision}} = socket, _notice) when not is_nil(revision), do: socket
 
   defp take_saved_entry(%{assigns: %{entry: %{id: id}}} = socket, notice) when not is_nil(id) do
+    socket = EntryRows.read_at(socket)
+
     case read_saved_entry(socket, notice) do
       {:ok, entry} ->
         socket
@@ -5255,6 +5260,8 @@ defmodule BrandoAdmin.Components.Form do
   # to them are dropped. Those it shipped are shipped again as saved, so
   # the other editors drop them too.
   defp discard_entry_edits(%{assigns: %{entry: %{id: id}}} = socket) when not is_nil(id) do
+    socket = EntryRows.read_at(socket)
+
     case fetch_entry(entry_source(socket), skip_blocks: true) do
       {:ok, entry} ->
         received = received_fields(socket)
@@ -8174,6 +8181,8 @@ defmodule BrandoAdmin.Components.Form do
   # The rows alone: the browser's other values are the ones it was drawn
   # with, and a newer base would make edits of them.
   defp read_rows_again(%{assigns: %{entry: entry}} = socket) do
+    socket = EntryRows.read_at(socket)
+
     case fetch_entry(entry_source(socket), skip_blocks: true) do
       {:ok, stored} -> assign(socket, :entry, Map.merge(entry, Map.take(stored, EntryRows.fields(socket))))
       :not_found -> socket
