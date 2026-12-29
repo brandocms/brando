@@ -115,6 +115,42 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     assert for({key, %{pending?: true}} <- operations, do: key) == []
   end
 
+  # It says nothing of what the form showed, and a color has no id to tell it by
+  for {how, change} <- [
+        changeset: quote(do: &Ecto.Changeset.change(&1, name: "Paper by A")),
+        struct: quote(do: &%{&1 | name: "Paper by A"})
+      ] do
+    test "a color a component of the site's own changed on its copy of the palette is that color, as a #{how}", c do
+      rename(c.b, 0, "Ink by B")
+      c.b |> element("#palette_colors-table .add-entry-button") |> render_click()
+
+      for {name, value} <- [name: "New by B", key: "new-b", hex_value: "#112233"],
+          do: event(c.b, ["colors", "3", to_string(name)], value)
+
+      both(c, ["Ink by B", "Paper", "Sea", "New by B"])
+
+      colors = List.update_at(c.palette.colors, 1, unquote(change))
+      hand_back(c.a, c.palette |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:colors, colors))
+      both(c, ["Ink by B", "Paper by A", "Sea", "New by B"])
+
+      # One of its own, and none of the others again
+      new = %Palette.Color{name: "New by A", key: "new", hex_value: "#112233"}
+      hand_back(c.a, c.palette |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:colors, colors ++ [new]))
+      await(fn -> length(names(c.b)) == 5 end)
+      assert Enum.sort(names(c.b)) == ["Ink by B", "New by A", "New by B", "Paper by A", "Sea"]
+      save(c.b)
+      assert Enum.sort(stored(c.palette)) == ["Ink by B", "New by A", "New by B", "Paper by A", "Sea"]
+    end
+  end
+
+  defp hand_back(view, changeset) do
+    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
+      id: "palette_form",
+      action: :update_changeset,
+      changeset: changeset
+    )
+  end
+
   # Nothing tells which of the colors written elsewhere is which of these
   test "colors written outside the forms are other colors", c do
     rename(c.b, 1, "Paper by B")

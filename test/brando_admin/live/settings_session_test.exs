@@ -177,12 +177,44 @@ defmodule BrandoAdmin.SettingsSessionTest do
     refute has_element?(a.view, "[data-testid=loose-rows]")
   end
 
+  # It holds the identity from before anyone started the settings, and starts
+  # them too
+  test "a component's own copy of the identity takes nothing out of settings started since" do
+    {english, a, b} = identity_with(nil)
+    own = form_assigns(a).entry
+    type(b, ["type_config", "vat_id"], "NO 111")
+    await(fn -> value(a, "type_config")["vat_id"] == "NO 111" end)
+    config = %Identity.TypeConfig{legal_name: "MyApp AS"}
+    hand_back(a, own |> Ecto.Changeset.change(name: "MyApp by A") |> Ecto.Changeset.put_embed(:type_config, config))
+    for e <- [a, b], do: await(fn -> value(e, "name") == "MyApp by A" end)
+    for e <- [a, b], do: assert(%{"vat_id" => "NO 111", "legal_name" => ""} = value(e, "type_config"))
+    save(a)
+    assert %{name: "MyApp by A", type_config: %{vat_id: "NO 111", legal_name: nil}} = Repo.reload!(english)
+    assert unsaved(english) == []
+
+    # What it changes in the settings it has is taken, and the rest of them is left
+    own = form_assigns(a).entry
+    type(b, ["type_config", "price_range"], "$$")
+    await(fn -> value(a, "type_config")["price_range"] == "$$" end)
+
+    hand_back(
+      a,
+      own |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:type_config, %{own.type_config | vat_id: "NO 222"})
+    )
+
+    for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] == "NO 222" end)
+    save(b)
+    assert %{type_config: %{vat_id: "NO 222", price_range: "$$"}} = Repo.reload!(english)
+  end
+
   # As a component of the site's own would
-  defp clear_settings(e) do
+  defp clear_settings(e), do: hand_back(e, Ecto.Changeset.put_embed(form_assigns(e).form.source, :type_config, nil))
+
+  defp hand_back(e, changeset) do
     Phoenix.LiveView.send_update(e.view.pid, BrandoAdmin.Components.Form,
       id: "identity_form",
       action: :update_changeset,
-      changeset: Ecto.Changeset.put_embed(form_assigns(e).form.source, :type_config, nil)
+      changeset: changeset
     )
   end
 

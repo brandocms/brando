@@ -341,7 +341,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         _, _, own -> own
       end)
 
-    edits = changeset(ctx, changeset, known, opts)
+    edits = changeset(ctx, changeset, known, Keyword.put(opts, :own, own))
 
     # Another row in a one-to-one field takes out the one there is
     replacing =
@@ -349,7 +349,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
           Rows.spec(ctx, list).cardinality == :one and List.wrap(shown[Registers.order(list)]) != [],
           do: list ++ [row]
 
-    Enum.filter(edits, &(told?(&1, shown) and not Enum.any?(replacing, fn row -> in_row?(&1.key, row) end)))
+    # Without an id it would be written over one started since, under its name
+    started =
+      for {{:order, list, _, _} = key, [row]} <- shown,
+          Rows.spec(ctx, list).cardinality == :one and own[key] in [nil, []],
+          do: list ++ [row]
+
+    left = replacing ++ started
+    Enum.filter(edits, &(told?(&1, shown) and not Enum.any?(left, fn row -> in_row?(&1.key, row) end)))
   end
 
   defp told?(%{key: {:member, _, _, _}, value: value}, _), do: value == :present
@@ -405,30 +412,43 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp name_list(rows, ctx, list, shown, opts) do
     spec = Rows.spec(ctx, list)
     key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), ctx.names)
-    taken = for row <- rows, not gone?(row), key = key.(row), into: MapSet.new(), do: key
+    rows = Enum.with_index(rows)
+    present = Enum.reject(rows, fn {row, _} -> gone?(row) end)
+    taken = for {row, _} <- present, key = key.(row), into: MapSet.new(), do: key
 
-    {rows, _} =
-      rows
-      |> Enum.with_index()
-      |> Enum.map_reduce(taken, fn {row, index}, taken ->
-        name = key.(row)
-
-        cond do
-          gone?(row) ->
-            {row, taken}
-
-          name ->
-            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), taken}
-
-          true ->
-            name = same_row(row, spec, list, shown, taken) || new_key(ctx, spec, list, index, opts)
-            row = %{row | params: Map.put(row.params || %{}, "_key", name)}
-            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), MapSet.put(taken, name)}
-        end
+    {names, taken} =
+      Enum.map_reduce(present, taken, fn {row, index}, taken ->
+        name = key.(row) || same_row(row, spec, list, shown, taken)
+        {{index, name}, if(name, do: MapSet.put(taken, name), else: taken)}
       end)
 
-    rows
+    names = names |> changed_rows(spec, list, taken, opts[:own]) |> Map.new()
+
+    for {row, index} <- rows do
+      if gone?(row) do
+        row
+      else
+        name = names[index] || new_key(ctx, spec, list, index, opts)
+        row = if key.(row), do: row, else: %{row | params: Map.put(row.params || %{}, "_key", name)}
+        name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts)
+      end
+    end
   end
+
+  # Nothing tells which row without an id a component changed on an entry of
+  # its own (`unbased/3`), and the one it was isn't taken out. With as many
+  # rows as there were, those that hold what none of them did are the ones
+  # that are missing, in their order.
+  defp changed_rows(names, %{schema: schema}, list, taken, %{} = own) do
+    before = own[Registers.order(list)] || []
+    unnamed = for {index, nil} <- names, do: index
+
+    if schema.__schema__(:primary_key) == [] and length(names) >= length(before),
+      do: names ++ Enum.zip(unnamed, Enum.reject(before, &MapSet.member?(taken, &1))),
+      else: names
+  end
+
+  defp changed_rows(names, _, _, _, _), do: names
 
   defp gone?(row), do: row.action in [:replace, :delete] or Map.get(row.changes, :marked_as_deleted) == true
 
