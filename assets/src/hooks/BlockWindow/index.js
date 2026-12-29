@@ -1,6 +1,7 @@
 import Sortable from 'sortablejs'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { isMacPlatform } from '../../shortcuts/registry'
+import { expect, expected } from './place'
 
 // Brings the blocks of a long entry to the page as the editor gets near them.
 //
@@ -48,7 +49,7 @@ export default () => ({
     this.near = new Set()
     this.request = null
     this.all = false
-    this.keepsPlace = !CSS.supports('overflow-anchor', 'auto')
+    this.asked = new Set()
 
     this.observer = new IntersectionObserver(entries => {
       entries.forEach(({ target, isIntersecting }) => {
@@ -64,7 +65,6 @@ export default () => ({
       if (this.all) this.askSoon()
     }
     this.onShow = ({ detail }) => this.push([detail.uid])
-    this.onDrawn = () => this.keepPlace()
     this.onFind = event => {
       if (!isFind(event)) return
       this.all = true
@@ -80,12 +80,12 @@ export default () => ({
 
     this.field.addEventListener('brando:block-placeholder', this.onPlaceholder)
     this.field.addEventListener('brando:show-block', this.onShow)
-    this.field.addEventListener('brando:block-mounted', this.onDrawn)
     // Sortable's own, when a drag is over
     this.field.addEventListener('end', this.askSoon)
     window.addEventListener('keydown', this.onFind, true)
 
     this.handleEvent('b:blocks_shown', ({ request }) => {
+      this.answered(request)
       if (request !== this.request) return
       this.request = null
       this.askSoon()
@@ -98,6 +98,8 @@ export default () => ({
   // the room its block had, for the page to keep its place.
   disconnected() {
     this.request = null
+    this.asked.forEach(request => this.answered(request))
+    expect(this)
     const rooms = Array.from(this.field.querySelectorAll('[data-uid]'), ({ dataset, offsetHeight }) =>
       offsetHeight ? `#${CSS.escape(`placeholder-${dataset.uid}`)} { height: ${offsetHeight}px }` : '')
     this.rooms ??= document.head.appendChild(document.createElement('style'))
@@ -105,16 +107,18 @@ export default () => ({
   },
 
   reconnected() {
+    expected(this)
     this.askSoon()
   },
 
   destroyed() {
     cancelAnimationFrame(this.frame)
     this.rooms?.remove()
+    this.asked.forEach(request => this.answered(request))
+    expected(this)
     this.observer.disconnect()
     this.field.removeEventListener('brando:block-placeholder', this.onPlaceholder)
     this.field.removeEventListener('brando:show-block', this.onShow)
-    this.field.removeEventListener('brando:block-mounted', this.onDrawn)
     this.field.removeEventListener('end', this.askSoon)
     window.removeEventListener('keydown', this.onFind, true)
   },
@@ -135,24 +139,16 @@ export default () => ({
 
   push(uids) {
     if (!this.liveSocket.isConnected()) return null
-    if (this.keepsPlace) this.place = placeInView()
     const request = ++requests
+    this.asked.add(request)
+    expect(request)
     this.pushEventTo(this.el, 'show_blocks', { uids, request })
     return request
   },
 
-  // Blocks drawn above the screen push down what is on it. Chrome and Firefox
-  // keep it where it was, and Safari is scrolled by the difference, before it
-  // paints: the hook is called in the middle of the patch.
-  keepPlace() {
-    if (!this.place || this.keeping) return
-    this.keeping = Promise.resolve().then(() => {
-      this.keeping = null
-      const { el, top } = this.place
-      const moved = el.isConnected ? el.getBoundingClientRect().top + window.scrollY - top : 0
-      if (moved) window.scrollBy({ top: moved, behavior: 'instant' })
-      this.place = placeInView()
-    })
+  answered(request) {
+    this.asked.delete(request)
+    expected(request)
   },
 
   renumber() {
@@ -162,13 +158,3 @@ export default () => ({
     })
   },
 })
-
-// The block at the middle of the screen, or the nearest to it, and where it is
-// on the page. The element around a block stays when its placeholder goes.
-function placeInView() {
-  for (const at of [0.5, 0.7, 0.3, 0.9, 0.15]) {
-    const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight * at)?.closest('.blocks-wrapper [data-uid]')
-    if (el) return { el, top: el.getBoundingClientRect().top + window.scrollY }
-  }
-  return null
-}

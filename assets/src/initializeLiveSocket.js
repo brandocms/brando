@@ -1,6 +1,7 @@
 import { LiveSocket } from 'phoenix_live_view'
 import AdminSocket from './adminSocket'
 import blocksInUse from './hooks/BlockWindow/inUse'
+import { patchStarts, patchEnds } from './hooks/BlockWindow/place'
 import pending from './Presence/pending'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
@@ -178,6 +179,8 @@ export default (hooks) => {
     }),
     timeout: 70000,
     dom: {
+      onPatchStart: patchStarts,
+      onPatchEnd: patchEnds,
       onBeforeElUpdated(from, to) {
         for (const className of SORTABLE_RUNTIME_CLASSES) {
           if (from.classList.contains(className)) to.classList.add(className)
