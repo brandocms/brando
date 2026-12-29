@@ -60,7 +60,7 @@ beforeEach(async () => {
   sent = []
   dragged = null
   globalThis.window = Object.assign(new EventTarget(), { innerHeight: 800 })
-  globalThis.document = { head: { appendChild: el => el }, createElement: () => ({ remove() {} }) }
+  globalThis.document = Object.assign(new EventTarget(), { head: { appendChild: el => el }, createElement: () => ({ remove() {} }) })
   globalThis.CSS = { escape: value => value }
   Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux' }, configurable: true })
   globalThis.requestAnimationFrame = run => frames.push(run)
@@ -129,8 +129,9 @@ test('nothing is asked for while a block is dragged', () => {
   dragged = {}
   near(placeholder('a', 300))
   assert.deepEqual(asked(), [])
+  // In any block field: what is under way in one holds the others back too.
   // Sortable lets go after it has said so.
-  field.dispatchEvent(new Event('end'))
+  document.dispatchEvent(new Event('end'))
   dragged = null
   frame()
   assert.deepEqual(asked(), ['a'])

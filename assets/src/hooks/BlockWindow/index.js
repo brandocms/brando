@@ -80,8 +80,8 @@ export default () => ({
 
     this.field.addEventListener('brando:block-placeholder', this.onPlaceholder)
     this.field.addEventListener('brando:show-block', this.onShow)
-    // Sortable's own, when a drag is over
-    this.field.addEventListener('end', this.askSoon)
+    // Sortable's own, when a drag is over: one in any field holds this one back
+    document.addEventListener('end', this.askSoon)
     window.addEventListener('keydown', this.onFind, true)
 
     this.handleEvent('b:blocks_shown', ({ request }) => {
@@ -119,7 +119,7 @@ export default () => ({
     this.observer.disconnect()
     this.field.removeEventListener('brando:block-placeholder', this.onPlaceholder)
     this.field.removeEventListener('brando:show-block', this.onShow)
-    this.field.removeEventListener('end', this.askSoon)
+    document.removeEventListener('end', this.askSoon)
     window.removeEventListener('keydown', this.onFind, true)
   },
 
