@@ -619,6 +619,42 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     end)
   end
 
+  # The session that saw the save has the names of the block's rows. One that
+  # an editor without unsaved work started after it does not.
+  test "a late rejoiner keeps the row saved while it was away in a session started since", c do
+    %{page: page, uid: uid} = rows_page!(c.me)
+    a = open(c.conn, page)
+    b = open(c.other_conn, page)
+
+    hold_session(page)
+    set(b, uid, ["entry_block", "block", "table_rows", "0", "vars", "0", "value"], "B's cell")
+    hold(b)
+    kill_session(page)
+    await_joined(a, page)
+
+    a |> element("#block-#{uid} [data-testid=add-table-row]") |> render_click()
+    stay(a)
+    save_read(a)
+    save_write(a)
+    idle(a)
+    assert [first, second, added] = saved = shown_rows(a, uid, "table_rows")
+    refute added == ""
+    kill_session(page)
+    await_joined(a, page)
+
+    release(b)
+    await_joined(b, page)
+    await(fn -> shown_rows(b, uid, "table_rows") == saved end)
+
+    stay(b)
+    save_read(b)
+    save_write(b)
+    [%{block: %{table_rows: rows}}] = rows(page)
+
+    assert for(row <- Enum.sort_by(rows, & &1.sequence), do: {to_string(row.id), hd(row.vars).value}) ==
+             [{first, "B's cell"}, {second, "Second"}, {added, nil}]
+  end
+
   # Two editors held the same new block when the session died. The one who
   # came back second had changed it (its op never reached the session):
   # the session keeps the first's version, and the second's comes back as

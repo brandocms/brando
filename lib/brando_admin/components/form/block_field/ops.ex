@@ -1327,7 +1327,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         end
 
       # the block keeps the names it was merged by: a save's replay of the
-      # merge (`rejoin_log/3`) and its materialization name its rows so
+      # merge (`rejoin_log/3`) and its materialization name its rows so.
+      # `changes` are made on its saved rows, which live state has only for
+      # a block with unsaved work (`keep_rel_ids/3`)
+      acc = take_rel_ids(acc, rows, [uid])
       acc = if ids == %{}, do: acc, else: %{acc | rel_ids: Map.put(acc.rel_ids, uid, ids)}
       acc = carry_apply(acc, {:update, uid, diff})
       {if(changes == [], do: acc, else: carry_apply(acc, {:set_fields, uid, changes, nil})), conflicts}

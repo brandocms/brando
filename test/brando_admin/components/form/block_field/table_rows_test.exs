@@ -326,6 +326,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
       refute Map.has_key?(name, "value")
     end
 
+    # A save wrote a row the second had not seen when it made its change, or
+    # not even loaded. The first came back with the saved rows and no work of
+    # its own, so the session has no change here.
+    test "keep the row a save wrote meanwhile, over a change made to the rows before it", c do
+      [alice, bob] = c.saved
+      typed = cell_op({"id", 1}, [%{"id" => 1}, %{"id" => 2}], "Alicia")
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}, {3, "r3", 13}])
+
+      for mine <- [c.base, base],
+          {op, expected} <- [
+            {typed, [1, 2, 3]},
+            # it stays after the row it follows
+            {rows_op(c.saved, [bob, alice]), [2, 3, 1]},
+            {rows_op(c.saved, [bob]), [2, 3]},
+            {rows_op(c.saved, c.rows), [1, 2, 3, "new"]}
+          ] do
+        held = apply!(mine, op)
+        {{:merged, []}, data} = Data.join(session(base), @field, base, held, mine, unconfirmed: {mine, [op]})
+        assert names(data) == expected
+      end
+    end
+
     test "bring what they had confirmed to one a fresh editor started", c do
       {:seeded, data} = Data.join(Data.new(1), @field, c.base, c.base)
       data = join!(data, c.base, c.confirmed, carols("portrait", "image_id", 5))
