@@ -2831,6 +2831,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     changeset |> Changeset.get_assoc(:block, :changeset) |> find_child_changeset(uid)
   end
 
+  # A block moved to another parent is also still among the changes of the one it
+  # left, with what it was saved with, as a row the save lets go.
+  defp find_child_changeset(%Changeset{action: action}, _uid) when action in [:replace, :delete], do: nil
+
   defp find_child_changeset(%Changeset{} = changeset, uid) do
     if Changeset.get_field(changeset, :uid) == uid do
       changeset

@@ -9,11 +9,13 @@ defmodule BrandoAdmin.BlockWindowTest do
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
+  import Phoenix.LiveView, only: [send_update: 3]
 
   alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
+  alias BrandoAdmin.Components.Form.BlockField
 
   @root_text ~w(entry_block block refs 0 data data text)
   @text ~w(child_block refs 0 data data text)
@@ -205,6 +207,49 @@ defmodule BrandoAdmin.BlockWindowTest do
       await(fn -> said(view, last) == "Module | Text Renamed" end)
       show(view, [last])
       assert typed(view, last, @text) == "<p>Theirs</p>"
+    end
+
+    test "of a colleague in a block they moved to another parent in the same container", c do
+      [box, from, to, moved, stays, one, two] = uids(7)
+
+      roots!(c, [
+        container(
+          box,
+          [team(c, from, [{moved, "Saved"}, {stays, "Stays"}])] ++
+            for(_ <- 1..20, do: text(c, uid(), "In")) ++ [team(c, to, [{one, "One"}, {two, "Two"}])]
+        )
+      ])
+
+      view = open(c)
+      show(view, [one])
+      assert two in waiting(view)
+
+      colleague = c |> colleague() |> open()
+      set(colleague, moved, @name, "Changed")
+      move(colleague, moved, {from, 0}, {to, 2})
+
+      await(fn -> moved in waiting(view) end)
+      show(view, [moved])
+      assert typed(view, moved, @name) == "Changed"
+      save(view)
+      assert [%{children: children}] = saved(c.page)
+      assert %{uid: ^to, children: [_, _, %{uid: ^moved, vars: [%{value: "Changed"}]}]} = List.last(children)
+    end
+
+    # The reply of "Translate with AI" (`TranslationFill`), to a block in a container
+    # where it has another parent than when it was saved
+    test "a text is filled in a block that was moved in its container", c do
+      [box, from, to, moved, stays, one] = uids(6)
+      roots!(c, [container(box, [team(c, from, [{moved, "Saved"}, {stays, "Stays"}]), team(c, to, [{one, "One"}])])])
+      view = open(c)
+      move(view, moved, {from, 0}, {to, 1})
+
+      path = ["vars", "name", "value"]
+      field = &send_update(view.pid, BlockField, [id: "page_form-blocks-blocks", run: 1] ++ &1)
+      field.(event: "translation_fill_start", field: :blocks, targets: [{"name", moved, path}])
+      field.(event: "translation_fill", generation: 0, texts: [{"name", moved, path, "Filled"}])
+      settle(view)
+      assert typed(view, moved, @name) == "Filled"
     end
 
     test "a new block of a colleague's waits like the others, and is drawn where all are", c do
@@ -507,9 +552,7 @@ defmodule BrandoAdmin.BlockWindowTest do
       menu(view, "expand_root_blocks")
       assert waiting(view, ".is-collapsed") == []
 
-      params = %{"uid" => moved, "old" => 0, "new" => 1, "from" => %{"parentUid" => from}, "to" => %{"parentUid" => to}}
-      view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", params)
-      settle(view)
+      move(view, moved, {from, 0}, {to, 1})
       assert {said(view, from), said(view, to)} == {"Container | 1 block", "Container | 2 blocks"}
 
       show(view, [moved])
@@ -623,6 +666,13 @@ defmodule BrandoAdmin.BlockWindowTest do
 
   defp menu(view, event) do
     view |> element("#block-field-blocks-actions-dropdown button[phx-click=#{event}]") |> render_click()
+    settle(view)
+  end
+
+  # From one parent to another, in the outline
+  defp move(view, uid, {from, old}, {to, new}) do
+    params = Map.merge(drag(uid, old, new), %{"from" => %{"parentUid" => from}, "to" => %{"parentUid" => to}})
+    view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", params)
     settle(view)
   end
 
