@@ -150,13 +150,18 @@ function findBlock(uid) {
   return block?.matches('.deleted') ? null : block
 }
 
-// A drawer sits beside its owner, not in it. An entry field's note has no
-// block for an owner.
+// A drawer sits beside its owner, not in it. An entry field's note is that
+// field's.
 function around(el) {
-  return el.matches(SLOT)
-    ? findBlock(el.parentElement.dataset.parent_uid)
-    : el.parentElement.closest(`.base-block, ${SLOT}`)
+  if (!el.matches(SLOT)) return el.parentElement.closest(`.base-block, ${SLOT}`)
+  const parent = el.parentElement.dataset.parent_uid
+  return parent ? findBlock(parent) : fieldText(el)?.closest('.field-wrapper') ?? null
 }
+
+const slotName = slot => slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value || ''
+
+const fieldText = slot =>
+  slot.closest('.brando-form')?.querySelector(`[data-footnote-field="${CSS.escape(slotName(slot))}"]`)
 
 function showTab(el) {
   const panel = el.closest('[data-form-tab-panel]')
@@ -192,6 +197,9 @@ async function open(block, within, drawers, signal) {
     slots = []
   }
 
+  // The field a drawer belongs to can be on another tab than the drawer.
+  if (shown && shown !== block) showTab(shown)
+
   // From the inside out, so that a frame grows to its full height at once.
   // Open in this editor's own view (`uiCommands.js`): looking is no edit.
   const growing = blocks.flatMap(el => {
@@ -218,7 +226,7 @@ const drawnNow = slot => slot.isConnected ? slot : findBlock(slot.dataset.blockS
 function slotControls(slot) {
   const { blockSlot: uid, slotKind } = slot.dataset
   const drawer = slot.querySelector(':scope > .block-slot-drawer')
-  const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value || ''
+  const name = slotName(slot)
   // Without a block it belongs to an entry field, and the block field around it
   // only stores it: the form opens it, and the drawer closes itself.
   const parent = slot.parentElement.dataset.parent_uid
@@ -231,7 +239,7 @@ function slotControls(slot) {
     // A marker pasted into another text can share the note's uid, but only the
     // original one can open it. The text may not be drawn yet: its input has
     // the marker too.
-    const text = owner?.querySelector(`[${parent ? 'data-footnote-ref' : 'data-footnote-field'}="${CSS.escape(name)}"]`)
+    const text = parent ? owner?.querySelector(`[data-footnote-ref="${CSS.escape(name)}"]`) : fieldText(slot)
     if (text?.querySelector('.tiptap-text').value.includes(`data-footnote-uid="${uid}"`)) control = text
     const number = text?.querySelector(`.tiptap-footnote[data-footnote-uid="${CSS.escape(uid)}"]`)?.dataset.number
     opening = {

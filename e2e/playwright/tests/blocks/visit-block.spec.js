@@ -321,6 +321,18 @@ test.describe('Going to a block', () => {
     await expect(member(page)).toBeVisible()
     await togglerOf(holder).click()
     await expect(member(page)).toBeHidden()
+
+    // It is theirs again: open for everyone, closed for everyone, and so it
+    // stays when it is drawn once more.
+    await togglerOf(holder).click()
+    await expect(member(page)).toBeVisible()
+    await togglerOf(holder).click()
+    await syncLV(page)
+    await save(page)
+    await dropConnection(page)
+    await restoreConnection(page)
+    await expect(togglerOf(holder).getByRole('checkbox')).toBeChecked()
+    await expect(member(page)).toBeHidden()
   })
 
   // Undo answers with the block it put back.
@@ -532,5 +544,50 @@ test.describe('Going to a block', () => {
     await restoreConnection(page)
     await expect(nameField(page)).toBeVisible()
     await expect(theirs).toHaveCount(0)
+  })
+
+  test('a colleague who stays is seen again when a lost connection is back, without moving', async ({ page, secondUserPage }) => {
+    await routeLiveSocket(page)
+    await routeLiveSocket(secondUserPage)
+    await openEditor(page)
+    await secondUserPage.goto('/admin/pages/update/1')
+    await syncLV(secondUserPage)
+    await nameField(secondUserPage).click()
+    const theirs = page.locator('.block[data-block-presence-user]')
+    await expect(theirs).toHaveCount(1)
+
+    await dropConnection(page)
+    await expect(theirs).toHaveCount(0)
+    await restoreConnection(page)
+    await expect(theirs).toHaveCount(1)
+
+    // Their own connection lost and back is a new process on the server.
+    await dropConnection(secondUserPage)
+    await expect(theirs).toHaveCount(0)
+    await restoreConnection(secondUserPage)
+    await expect(theirs).toHaveCount(1)
+  })
+
+  test('an entry field is free again when who was in it left while the connection was lost', async ({ page, secondUserPage }) => {
+    await routeLiveSocket(page)
+    await openEditor(page)
+    await secondUserPage.goto('/admin/pages/update/1')
+    await syncLV(secondUserPage)
+    const title = at => at.locator('input[name="page[title]"]')
+    const field = page.locator('.field-wrapper').filter({ has: title(page) })
+    await title(secondUserPage).click()
+    await expect(field).toHaveClass(/field-locked/)
+
+    // Still in it: locked all along, and after
+    await dropConnection(page)
+    await expect(field).toHaveClass(/field-locked/)
+    await restoreConnection(page)
+    await expect(field).toHaveClass(/field-locked/)
+
+    await dropConnection(page)
+    await secondUserPage.goto('/admin')
+    await syncLV(secondUserPage)
+    await restoreConnection(page)
+    await expect(field).not.toHaveClass(/field-locked/)
   })
 })

@@ -399,6 +399,23 @@ test("an entry field's note is opened by the form, once its field refers to it",
   assert.deepEqual(log[2], [drawer, 'close_block_slot', {}])
 })
 
+test("an entry field's note that cannot be opened is visited at its field", async () => {
+  const { slot, frame } = collection()
+  const form = new Element('form', null, 'brando-form')
+  const wrapper = new Element('field wrapper', form, 'field-wrapper')
+  const field = new Element('field', wrapper)
+  field.parts['.tiptap-text'] = { value: '<p>A text<sup data-footnote-uid="slot">•</sup></p>' }
+  form.parts['data-footnote-field="sidebar"'] = field
+  slot.dataset.slotKind = 'footnote'
+  slot.parentElement = new Element('row', form)
+  // The other tab edits: this one's form takes no input.
+  form.closest = selector => selector === '[inert]' ? form : form.matches(selector) ? form : null
+  frame.closest = form.closest
+  visitBlock('inside', at => { log.push(at?.name) })
+  await settle()
+  assert.deepEqual(log, ['field wrapper', 'scroll field wrapper start'])
+})
+
 test('nothing is opened in a block field the form hides', async () => {
   const { owner } = collection()
   owner.parentElement.parentElement = Object.assign(new Element('field', null, 'blocks-wrapper'), { hidden: true })
