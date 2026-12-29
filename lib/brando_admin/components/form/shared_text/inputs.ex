@@ -175,6 +175,14 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
       permitted?(key, member.access)
   end
 
+  @doc "Whether the editor may set the field `name`, which this form has no input for, through a control beside it."
+  def settable?(member, name, value) do
+    case Enum.find(member.fields.scalar, &(to_string(&1) == name)) do
+      nil -> false
+      key -> action?(member, key) and shareable?(member, key, value)
+    end
+  end
+
   def omitted(member) do
     fields = if member.frontend, do: member.fields.scalar, else: member.fields.declared
     fields -- member.offered

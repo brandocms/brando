@@ -205,10 +205,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def member(socket), do: membership(socket)
   def may_edit?(member), do: can_edit?(member)
 
-  # The same with the account's rights as they are now. :forbidden when it
-  # may not open the entry any more.
-  def current_member(socket) do
+  # The same with the account's rights as they are now, over the inputs `form`
+  # shows. :forbidden when it may not open the entry any more.
+  def current_member(socket, form \\ nil) do
     with %{} = member <- membership(socket) do
+      socket = if form, do: assign(socket, :form, form), else: socket
+
       case authorized(socket, member) do
         {:ok, member} -> member
         _ -> :forbidden
