@@ -1,10 +1,14 @@
 import Modal from '../Modal'
+import { hasFocusToGive } from '../Form/visitBlock'
 
 export default app => {
   const modal = Modal(app)
   return {
     ...modal,
+    // None while a visit is on its way to a text in here: the drawer itself has
+    // the focus then, where typing presses no button.
     focusable() {
+      if (hasFocusToGive()) return []
       return Array.from(this.el.querySelectorAll(
         'button:not([disabled]):not([tabindex="-1"]), a[href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
       )).filter(el => el.getClientRects().length > 0)
@@ -13,7 +17,7 @@ export default app => {
       modal.onOpened.call(this)
       clearTimeout(this.focusTimer)
       this.focusTimer = setTimeout(() => {
-        if (!this.isOpen() || document.activeElement !== this.el) return
+        if (!this.isOpen() || document.activeElement !== this.el || hasFocusToGive()) return
         const editor = this.el.querySelector('[contenteditable="true"]')
         const preview = this.el.querySelector('.tiptap-activate:not(:disabled)')
         if (editor) editor.focus()

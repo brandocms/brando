@@ -580,6 +580,7 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
   `uiCommands.js`), never through the checkbox: that would be an edit, for every editor. The class
   `collapsed` says what is shown here, the checkbox what is stored
 - One visit at a time: the next one, or the editor's own wheel, touch, pointer or key, ends it.
+  With `focus: true` typing does not, except in a text field: it has nowhere else to go yet
   Anything asynchronous on the way (a drawer, a reply, a text that binds) checks its signal
 - The server sends `b:visit_block` (`{uid}`) for a block it added, moved or put back; markup
   dispatches `brando:visit-block`. `b:scroll_to` is for entry fields

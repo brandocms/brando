@@ -129,7 +129,7 @@ export default app => ({
       const field = base && this.firstField(base)
       const text = field?.matches('.tiptap-activate') && field.closest('[data-name="TipTap"]')
       return field && { to: field, focus: text || field, align: 'center', instant: true }
-    }, { inside: true })
+    }, { inside: true, focus: true })
   },
 
   // A container may have no field of its own. Its toolbar then, rather than

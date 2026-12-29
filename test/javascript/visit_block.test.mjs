@@ -232,6 +232,34 @@ test('a text that binds first keeps its visit until it has the focus', async () 
   assert.equal(signals[1].aborted, true)
 })
 
+test('typing does not end a visit that has a focus to give, unless it is in a text field', async () => {
+  const text = new Element('text', add('a'))
+  const answered = {}
+  const waiting = () => new Promise(resolve => { answered.now = () => resolve({ focus: text }) })
+  const key = props => input('keydown', { key: 'a', ...props })
+  for (const [name, move, goesOn] of [
+    ['a letter', () => key(), true],
+    ['Shift', () => key({ key: 'Shift' }), true],
+    ['Space on a button', () => key({ key: ' ' }), true],
+    ['Tab', () => key({ key: 'Tab' }), false],
+    ['Escape', () => key({ key: 'Escape' }), false],
+    ['a letter in another text field', () => {
+      window.closest = selector => selector.startsWith('input') ? {} : null
+      key()
+      delete window.closest
+    }, false],
+    ['a pointer', () => input('pointerdown'), false],
+  ]) {
+    log = []
+    visitBlock('a', waiting, { focus: true })
+    await settle()
+    move()
+    answered.now()
+    await settle()
+    assert.deepEqual(log, goesOn ? ['scroll a start', 'focus text'] : [], name)
+  }
+})
+
 // A module in a collapsed container, with a region (or a footnote) whose
 // closed drawer holds the block.
 const collection = () => {

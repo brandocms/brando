@@ -80,7 +80,7 @@ export default app => ({
 
       const block = firstError.closest('.base-block')
       if (block) {
-        visitBlock(block.dataset.blockUid, at => at && { to: firstError, focus: control }, { inside: true })
+        visitBlock(block.dataset.blockUid, at => at && { to: firstError, focus: control }, { inside: true, focus: !!control })
         return
       }
 

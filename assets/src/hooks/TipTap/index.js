@@ -63,11 +63,12 @@ export default app => ({
   // `signal` belongs to the visit that asks (`Form/visitBlock.js`): given up
   // before the editor is there, it no longer wants the focus.
   activate(event, action, signal) {
-    if (this._destroyed || this.locked()) return
+    if (this._destroyed || this.locked()) { this.activated(); return }
     if (this._editor) {
       if (signal) this.focusNow()
       else this._editor.commands.focus()
       action?.()
+      this.activated()
       return
     }
     this._activateSignal = signal
@@ -78,6 +79,11 @@ export default app => ({
     this._preview.destroy()
     this._preview = null
     this.mount()
+  },
+
+  // The text has the focus, or will not get it: a visit waits no longer.
+  activated() {
+    this.el.dispatchEvent(new Event('brando:tiptap:activated'))
   },
 
   // For a visit, which has scrolled. The editor's own focus command scrolls
@@ -206,6 +212,7 @@ export default app => ({
               }
               this._activateAction = null
               this._activatePoint = null
+              this.activated()
             }
           })
         },
@@ -433,7 +440,7 @@ export default app => ({
       visitBlock(uid, note => note && committed.then(() => {
         const text = note.querySelector('[data-name="TipTap"]')
         return { to: text || note.querySelector('.block-slot-drawer'), focus: text }
-      }))
+      }), { focus: true })
     }
     this._handlers.push(this.handleEvent(`b:tiptap:ai:${this.el.id}`, payload => this._instance?.receiveAi?.(payload)))
     this._handlers.push(this.handleEvent(`b:tiptap:note:${this.el.id}`, ({ token, note_id }) => {
@@ -524,6 +531,7 @@ export default app => ({
 
   destroyed() {
     this._destroyed = true
+    this.activated()
     this._sessionRoot?.removeEventListener('brando:text-session', this._sessionChanged)
     this._session?.release(this._input)
     clearTimeout(this._holdTimer)

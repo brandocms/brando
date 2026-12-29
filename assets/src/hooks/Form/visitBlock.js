@@ -24,23 +24,34 @@
 //
 //   inside   open the block itself too, for something in it
 //   drawers  false leaves a closed drawer closed, and goes to its owner
+//   focus    true when `then` gives a control the focus
 //
 // There is one visit at a time. The next one ends it, whatever it was waiting
 // for. So does this editor's own wheel, touch, pointer or key, and the function
-// a visit returns.
+// a visit returns. While a visit has a focus to give, typing has nowhere to go
+// yet: it is lost, and only Escape, Tab or a key in a text field ends the visit.
 import { prefersReducedMotion } from '../../motion'
 
 const OWN_INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'compositionstart']
 const SLOT = '[data-block-slot]'
+const TEXT_FIELD = 'input, textarea, select, [contenteditable="true"]'
 
 let current = null
 // Counts the visits and this editor's own moves: what came last wins.
 let moves = 0
 
+// A drawer that opens on the way keeps the focus itself until then, off its
+// first button (the BlockSlot hook).
+export const hasFocusToGive = () => !!current?.givesFocus && !current.signal.aborted
+
+const endsWait = ({ type, key, target }) =>
+  type !== 'keydown' || key === 'Escape' || key === 'Tab' || !!target.closest?.(TEXT_FIELD)
+
 // A key held since before the visit is no new move. Nor is the answer to the
 // alert a refused save opens over the form.
-OWN_INPUT.forEach(type => window.addEventListener(type, ({ repeat, target }) => {
-  if (repeat || target.closest?.('dialog[open]')) return
+OWN_INPUT.forEach(type => window.addEventListener(type, event => {
+  if (event.repeat || event.target.closest?.('dialog[open]')) return
+  if (hasFocusToGive() && !endsWait(event)) return
   moves++
   current?.abort()
 }, { capture: true, passive: true }))
@@ -51,7 +62,7 @@ let composing = null
 document.addEventListener('compositionstart', ({ target }) => { composing = target }, true)
 document.addEventListener('compositionend', () => { composing = null }, true)
 
-export default function visitBlock(uid, then, { inside = false, drawers = true } = {}) {
+export default function visitBlock(uid, then, { inside = false, drawers = true, focus = false } = {}) {
   return startVisit(async signal => {
     let block = findBlock(uid)
     if (!block) {
@@ -71,7 +82,7 @@ export default function visitBlock(uid, then, { inside = false, drawers = true }
     if (shown && !shown.isConnected) shown = findBlock(uid)
     if (shown) await arrive(shown, then?.(shown), signal)
     else then?.(null)
-  })
+  }, focus)
 }
 
 // An entry field is always there, though maybe on another form tab.
@@ -101,10 +112,10 @@ export function blockMounted(uid, signal) {
   return next(document, 'brando:block-mounted', signal, ({ detail }) => detail.uid === uid)
 }
 
-function startVisit(run) {
+function startVisit(run, givesFocus = false) {
   current?.abort()
   moves++
-  const visit = new AbortController()
+  const visit = Object.assign(new AbortController(), { givesFocus })
   const { signal } = visit
   const end = () => visit.abort()
   current = visit
@@ -299,7 +310,7 @@ async function arrive(block, place, signal) {
     return
   }
   // The editor has to bind to the shared text before it can take the focus.
-  const focused = next(focus, 'focusin', signal)
+  const activated = next(focus, 'brando:tiptap:activated', signal)
   focus.dispatchEvent(new CustomEvent('brando:tiptap:activate', { detail: { signal } }))
-  await focused
+  await activated
 }

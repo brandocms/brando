@@ -10,7 +10,7 @@ const load = async (path, stubs = '') => {
 }
 const fieldPresence = await load('Presence/fieldPresence.js')
 const translationWork = await load('hooks/TranslationWork/index.js')
-const blockSlot = await load('hooks/BlockSlot/index.js', 'const Modal = () => ({ mounted() {} });')
+const blockSlot = await load('hooks/BlockSlot/index.js', 'const Modal = () => ({ mounted() {} }); const hasFocusToGive = () => false;')
 
 let blocks
 
