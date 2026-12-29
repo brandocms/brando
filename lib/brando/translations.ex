@@ -1299,7 +1299,7 @@ defmodule Brando.Translations do
   since. `nil` when `member` has none by that id.
 
   One whose payload cannot be read is replaced by the pending version
-  computed again, when that comes from the same save of the source; `nil`
+  computed again, when the source is as it was for the one held; `nil`
   otherwise.
   """
   def held_version(_schema, _member, nil), do: nil
@@ -1309,17 +1309,20 @@ defmodule Brando.Translations do
       %PendingVersion{member_id: ^member_id} = version ->
         if readable?(version, schema),
           do: Repo.preload(version, :work_items),
-          else: computed_again(schema, member, version.source_generation)
+          else: computed_again(schema, member, version)
 
       _ ->
         nil
     end
   end
 
-  # The member's pending version, when it comes from the source save `generation`
-  defp computed_again(schema, member, generation) do
+  # The member's pending version, when it comes from the same source as the
+  # one held. Their generation is not enough: only a sync moves it on, and a
+  # version computed before the sync of a source save has the new content
+  # under the old number.
+  defp computed_again(schema, member, %{source_generation: generation, source_fingerprint: fingerprint}) do
     case readable_pending(schema, member) do
-      %PendingVersion{source_generation: ^generation} = version -> version
+      %PendingVersion{source_generation: ^generation, source_fingerprint: ^fingerprint} = version -> version
       _ -> nil
     end
   end

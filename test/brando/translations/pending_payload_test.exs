@@ -20,6 +20,7 @@ defmodule Brando.Translations.PendingPayloadTest do
   alias Brando.Pages.Page
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
+  alias Brando.Translations.Sync
   alias Brando.Translations.Work
 
   setup do
@@ -202,6 +203,33 @@ defmodule Brando.Translations.PendingPayloadTest do
 
       review = %{version_id: version.id, acknowledged: ["title"]}
       assert {:ok, %{open: ^open}} = Translations.target_saved(Page, target.id, review)
+    end
+
+    # Until the source's sync has run, the version computed again has the
+    # number of the source save the form's version came from, but not its text
+    test "resolves nothing against a source changed since, whose sync is still queued", c do
+      version = corrupt(c)
+      {:ok, _} = manual(fn -> Pages.update_page(c.source.id, %{title: "Om selskapet"}, c.user) end)
+
+      {:ok, target} = Translations.load_entry(Page, c.target.id)
+      text = Page.changeset(target, %{title: "About us"}, c.user)
+      assert {:ok, text} = Translations.check_target_save(Page, target.id, text, version.id)
+      {:ok, _} = manual(fn -> Pages.update_page(text, c.user, editor_review: true) end)
+      review = %{version_id: version.id, acknowledged: ["title"]}
+      assert {:ok, _} = Translations.target_saved(Page, target.id, review)
+
+      # The editor saw "Om oss" alone, before and after the sync
+      new_text = Sync.digest("Om selskapet")
+      assert [%{source_digest: ^new_text}] = open_title(c)
+      %{group_id: group_id} = Translations.get_member(Page, c.target.id)
+      {:ok, _} = Translations.sync_group(group_id)
+      assert [%{source_digest: ^new_text}] = open_title(c)
+      assert saved(c).title == "About us"
+    end
+
+    defp open_title(c) do
+      for %{path: "title", resolved_at: nil} = item <- Translations.get_pending_version(Page, c.target.id).work_items,
+          do: item
     end
   end
 end
