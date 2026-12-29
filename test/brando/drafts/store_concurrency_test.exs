@@ -274,23 +274,65 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert row(c.draft, "title").collected == 2
     end
 
-    test "the write waits for the save, and says itself what the save collected", c do
+    # What was stored when the save took the operations: an earlier edit of the
+    # address, another address, or nothing
+    for {stored, title} <- [
+          {"an earlier edit", ["title"]},
+          {"another edit", ["subtitle"]},
+          {"nothing", []}
+        ] do
+      test "the write waits for the save, and keeps what the save collected (#{stored} stored)", c do
+        for name <- unquote(title), do: store(c.draft, [edit(name, "First", 1)])
+        save = hold(fn -> update(c, [flush(c.draft, [settled("title", 2)])]) end)
+        write = waiter(fn -> store(c.draft, [edit("title", "Collected", 2), edit("uri", "Typed since", 3)]) end)
+        assert {:ok, _} = commit(save)
+        assert {:ok, :open} = Task.await(write)
+
+        # The session is gone before it could verify the save
+        assert possibly_saved(c.draft) == Map.new(unquote(title) ++ ["uri"], &{&1, false}) |> Map.put("title", true)
+
+        # Edited again: that was not in the save
+        store(c.draft, [edit("title", "Typed since", 4)])
+        assert possibly_saved(c.draft)["title"] == false
+      end
+    end
+
+    test "the earlier edit is possibly saved when the write of the later is lost", c do
       store(c.draft, [edit("title", "First", 1)])
+      assert {:ok, _} = update(c, [flush(c.draft, [settled("title", 2)])])
+      assert possibly_saved(c.draft) == %{"title" => true}
+    end
 
-      save =
-        hold(fn ->
-          c.page
-          |> Ecto.Changeset.change(title: "Collected", uri: "moved-#{c.unique}")
-          |> Drafts.collect([flush(c.draft, [settled("title", 2)])])
-          |> Repo.update()
-        end)
+    test "a second save is kept through the settling of the first", c do
+      store(c.draft, [edit("title", "First", 1)])
+      assert {:ok, _} = update(c, [flush(c.draft, [settled("title", 2)])])
 
-      write = waiter(fn -> store(c.draft, [edit("title", "Collected", 2, collected: 2)]) end)
-      assert {:ok, _} = commit(save)
-      assert {:ok, :open} = Task.await(write)
+      # Sent before the second edit. It leaves nothing unsaved, so the session
+      # goes on in a draft of its own.
+      assert {:ok, :settled} = Drafts.settle(c.draft, [settled("title", 1)])
+      next = %{c.draft | id: Ecto.UUID.generate()}
+      assert {:ok, :open} = store(next, [edit("title", "Second", 2)], continues: c.draft.id)
+      assert possibly_saved(next) == %{"title" => true}
+    end
 
-      # The session is gone before it could verify the save
-      assert [%{edits: [%{possibly_saved: true}]}] = Drafts.Store.offers(identity(c.draft))
+    test "what a save took of an account that is purged does not stop it", c do
+      gone = draft(c.page, %{id: 0})
+      assert {:ok, _} = update(c, [flush(gone, [settled("uri", 1)]), flush(c.draft, [settled("title", 1)])])
+      store(c.draft, [edit("title", "Collected", 1)])
+      assert possibly_saved(c.draft) == %{"title" => true}
+    end
+
+    defp update(c, flushes) do
+      # A changed URI needs the lock a deletion takes
+      c.page
+      |> Ecto.Changeset.change(title: "Collected", uri: "moved-#{c.unique}")
+      |> Drafts.collect(flushes)
+      |> Repo.update()
+    end
+
+    defp possibly_saved(draft) do
+      [offer] = Drafts.Store.offers(identity(draft))
+      Map.new(offer.edits, fn %{address: [name], possibly_saved: saved?} -> {name, saved?} end)
     end
   end
 
@@ -337,6 +379,7 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert {:ok, article} = commit(save)
       assert {:ok, :open} = Task.await(write)
       assert header(c.new).entry_id == article.id
+      assert possibly_saved(%{c.new | entry_id: article.id}) == %{"title" => true, "subtitle" => false}
     end
 
     test "a write sent before the save finds the entry it created deleted", c do

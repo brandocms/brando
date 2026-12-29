@@ -13,7 +13,8 @@ defmodule Brando.Drafts.RecoveryDraft do
     * `writer`: the token of the session that may write to it.
     * `status`: `:open` while it holds a value. A closed one keeps its header
       and its rows without values, which refuse late writes.
-    * `next_id`: the draft that goes on where this one closed.
+    * `next_id`: the draft that goes on where this one closed, or that a save
+      took edits of before its first write.
     * `payload`: the definitions its blocks used and the working copy it is
       of. `nil` when it has not been read, or is not to be changed.
     * `review_only`: set on an offer whose content has been replaced.

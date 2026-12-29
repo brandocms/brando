@@ -8,11 +8,11 @@ defmodule Brando.Drafts.RecoveryEdit do
     * `base`: a checksum of the stored value the edit was made over.
     * `label`: the stored name of the row it is in.
     * `operation`: which edit the row holds, a number the edit session counts
-      up. Only numbers from the same writer can be compared.
+      up from 1. Only numbers from the same writer can be compared.
     * `streams`: the highest input number taken from each page.
-    * `collected`: the operation a save took in its transaction. With the
-      writer gone before it could verify the save, an edit whose `collected`
-      is its `operation` is `possibly_saved` on offer.
+    * `collected`: the operation a save took in its transaction, also before
+      that edit is stored. With the writer gone before it could verify the
+      save, an edit no later than `collected` is `possibly_saved` on offer.
     * `saved_since`: set on an offer when the stored value is no longer the
       one the edit was made over.
   """

@@ -96,6 +96,7 @@ defmodule Brando.Drafts.Store do
   defp write(nil, draft, flush, headers) do
     insert!(draft)
     continue(flush.continues, draft)
+    take_marks(draft)
     write_flush(draft, flush, headers)
   end
 
@@ -324,8 +325,11 @@ defmodule Brando.Drafts.Store do
   defp replacement(edit, stored) do
     edit = %{edit | streams: Map.merge(stored.streams, edit.streams, fn _stream, a, b -> max(a, b) end)}
 
+    # A save can have taken a later edit of the address, which is on its way
+    later = if stored.collected && stored.collected > edit.operation, do: stored.collected
+
     if empty?(edit),
-      do: %{edit | base: nil, label: nil, collected: nil},
+      do: %{edit | base: nil, label: nil, collected: later},
       else: %{edit | collected: edit.collected || stored.collected}
   end
 
@@ -399,10 +403,14 @@ defmodule Brando.Drafts.Store do
         order_by: [e.operation, e.address]
       )
       |> Repo.all(@no_log)
-      |> Enum.group_by(& &1.draft_id, &%{&1 | possibly_saved: &1.collected == &1.operation})
+      |> Enum.group_by(& &1.draft_id, &%{&1 | possibly_saved: possibly_saved?(&1)})
 
     Enum.map(drafts, &%{&1 | edits: Map.get(edits, &1.id, [])})
   end
+
+  # Also when the save took a later edit of the address, which never arrived
+  defp possibly_saved?(%{collected: collected, operation: operation}),
+    do: is_integer(collected) and collected >= operation
 
   @doc """
   Takes an offered draft for the session with the token `writer`, which then
@@ -466,9 +474,10 @@ defmodule Brando.Drafts.Store do
   Marks, in the transaction that writes `changeset`, the edits the save
   collected. If the session is gone before it has verified the save, they
   are offered as possibly saved. `flushes` name each draft and the
-  operations that were collected; a draft that has changed hands or holds
-  another operation is left as it is. An update without changes writes
-  nothing, and marks nothing.
+  operations that were collected, whether or not they are stored yet: the
+  write that brings one keeps its mark. A draft that is closed or has changed
+  hands, and an address holding a later operation, are left as they are. An
+  update without changes writes nothing, and marks nothing.
 
   On other content than the form was opened on (each draft's `content_id`)
   the save is refused, with a changeset that `content_replaced?/1`. Name the
@@ -484,7 +493,7 @@ defmodule Brando.Drafts.Store do
       hold_entry(schema, id, :update, Brando.Drafts.scope())
 
       if Enum.all?(flushes, &hold_content(&1.draft)) do
-        mark_collected(flushes)
+        mark_collected(id, flushes)
         changeset
       else
         refuse_replaced(changeset)
@@ -501,21 +510,55 @@ defmodule Brando.Drafts.Store do
     match?({_message, [validation: :content_replaced]}, errors[:id])
   end
 
-  defp mark_collected(flushes) do
+  defp mark_collected(entry_id, flushes) do
+    flushes = Enum.reject(flushes, &((&1[:edits] || []) == []))
+    # A new header needs its owner's row, which comes before any draft
+    owners = flushes |> Enum.map(& &1.draft.owner_id) |> Enum.uniq() |> Enum.sort()
+    owners = Enum.filter(owners, &hold_entry(User, &1, :share, "public"))
     headers = flushes |> Enum.map(& &1.draft.id) |> lock_headers()
 
-    for %{draft: %{writer: writer} = draft} = flush <- flushes,
-        match?(%{status: :open, writer: ^writer}, headers[draft.id]) do
-      collected = Map.new(flush[:edits] || [], &{&1.address, &1.operation})
-      stored = stored_edits(draft.id, Map.keys(collected))
-      addresses = for {address, %{operation: op, empty?: false}} <- stored, collected[address] == op, do: address
+    for %{draft: draft, edits: edits} <- flushes,
+        id = marked_header(headers[draft.id], %{draft | entry_id: entry_id, creation_id: nil}, owners),
+        do: put_marks(id, edits)
+  end
 
+  defp marked_header(%{status: :open, writer: writer}, %{writer: writer, id: id}, _owners), do: id
+  defp marked_header(nil, draft, owners), do: if(draft.owner_id in owners, do: insert_closed!(draft))
+  defp marked_header(_closed_or_taken, _draft, _owners), do: nil
+
+  # An edit that has not arrived has a row of its own, below every operation
+  @not_arrived 0
+
+  defp put_marks(draft_id, edits) do
+    now = DateTime.utc_now()
+
+    rows =
+      for {address, operation} <- Map.new(edits, &{&1.address, &1.operation}),
+          do: %{draft_id: draft_id, address: address, operation: @not_arrived, collected: operation, updated_at: now}
+
+    taken =
       from(e in RecoveryEdit,
-        where: e.draft_id == ^draft.id and e.address in ^addresses,
-        update: [set: [collected: e.operation]]
+        where: e.operation <= fragment("EXCLUDED.collected"),
+        update: [set: [collected: fragment("greatest(?, EXCLUDED.collected)", e.collected)]]
       )
-      |> Repo.update_all([], @no_log)
-    end
+
+    Repo.insert_all(RecoveryEdit, rows, [on_conflict: taken, conflict_target: [:draft_id, :address]] ++ @no_log)
+    :ok
+  end
+
+  # What a save took of a draft before its first write, and of the draft this
+  # one continues before that one closed
+  defp take_marks(draft) do
+    marks =
+      from(e in RecoveryEdit,
+        join: d in assoc(e, :draft),
+        where: d.owner_id == ^draft.owner_id and d.entry_type == ^draft.entry_type and d.status == :settled,
+        where: d.next_id == ^draft.id and d.writer == ^draft.writer and not is_nil(e.collected),
+        group_by: e.address,
+        select: %{address: e.address, operation: max(e.collected)}
+      )
+
+    put_marks(draft.id, Repo.all(marks, @no_log))
   end
 
   @doc """
@@ -564,8 +607,7 @@ defmodule Brando.Drafts.Store do
         changeset
 
       id ->
-        write_receipt(%{flush.draft | entry_id: id})
-        mark_collected([flush])
+        %{flush.draft | entry_id: id} |> write_receipt() |> put_marks(flush[:edits] || [])
         Changeset.put_change(changeset, :id, id)
     end
   end
@@ -582,11 +624,17 @@ defmodule Brando.Drafts.Store do
 
     if own? do
       update_header(draft.id, entry_id: draft.entry_id, creation_id: draft.creation_id)
+      draft.id
     else
-      receipt = Map.take(draft, @belongs ++ [:entry_id, :creation_id, :writer])
-      closed = %{id: Ecto.UUID.generate(), status: :settled, closed_at: DateTime.utc_now()}
-      Repo.insert!(struct!(RecoveryDraft, Map.merge(receipt, closed)), @no_log)
+      insert_closed!(draft)
     end
+  end
+
+  # What a save says of a draft that is not stored, for its first write to find
+  defp insert_closed!(draft) do
+    header = Map.take(draft, @belongs ++ [:entry_id, :creation_id, :writer])
+    closed = %{id: Ecto.UUID.generate(), next_id: draft.id, status: :settled, closed_at: DateTime.utc_now()}
+    Repo.insert!(struct!(RecoveryDraft, Map.merge(header, closed)), @no_log).id
   end
 
   @doc "The entry a first save was refused for, since it is saved already (`first_save/2`)."
