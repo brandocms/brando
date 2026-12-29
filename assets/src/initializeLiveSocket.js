@@ -180,6 +180,8 @@ export default (hooks) => {
         for (const className of SORTABLE_RUNTIME_CLASSES) {
           if (from.classList.contains(className)) to.classList.add(className)
         }
+        // Collapsed, but opened in this editor's own view (`uiCommands.js`)
+        if (to.hasAttribute('data-visit-open')) to.classList.remove('collapsed')
         if (from.brandoText && from.brandoText.reconcile(to) && from.name === to.name) {
           to.value = from.value
           if (from.tagName === 'TEXTAREA') to.textContent = from.value

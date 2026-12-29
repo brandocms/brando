@@ -342,6 +342,31 @@ defmodule E2EFixtureController do
     user
   end
 
+  # The linked preview's page with its container last on it, after more blocks
+  # than the form loads before it opens
+  defp build_scenario("long-linked-preview") do
+    user = build_scenario("linked-preview")
+
+    for sequence <- 2..22 do
+      container =
+        Repo.insert!(%Brando.Content.Block{
+          type: :container,
+          uid: Utils.generate_uid(),
+          source: Pages.Page.Blocks,
+          creator_id: user.id
+        })
+
+      Repo.insert!(%Pages.Page.Blocks{entry_id: 1, block_id: container.id, sequence: sequence})
+    end
+
+    Pages.Page.Blocks
+    |> Repo.get_by!(entry_id: 1, sequence: 1)
+    |> Ecto.Changeset.change(sequence: 23)
+    |> Repo.update!()
+
+    user
+  end
+
   defp build_scenario("frontend-edit-planted") do
     plant_frontend_edit_lookalikes()
   end

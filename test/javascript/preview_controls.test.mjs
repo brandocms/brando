@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 const source = (await readFile(new URL('../../assets/src/hooks/LivePreview/index.js', import.meta.url), 'utf8'))
   .replace("import { Dom, Events } from '@brandocms/jupiter'", 'const Dom = {}; const Events = {};')
   .replace("import { prefersReducedMotion } from '../../motion'", 'const prefersReducedMotion = () => false')
+  .replace("import visitBlock from '../Form/visitBlock'", '')
 const { default: preview } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 test('keyboard resizing does not reopen a pane collapsing for standalone preview', t => {

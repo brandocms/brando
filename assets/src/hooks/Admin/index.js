@@ -2,8 +2,10 @@ import tippy from 'tippy.js'
 import { Dom } from '@brandocms/jupiter'
 import { alertError, alertWarning, alertInfo } from '../../alerts'
 import { prefersReducedMotion } from '../../motion'
+import visitBlock from '../Form/visitBlock'
 
-// Smoothly scrolls the window so `node` sits `offsetY` below where it would
+// For an entry field, which is always there. `Form/visitBlock.js` goes to a
+// block. Smoothly scrolls the window so `node` sits `offsetY` below where it would
 // (a negative offset leaves room above it). The browser's own smooth scroll,
 // not Jupiter's `app.scrollTo`: Jupiter animates with a requestAnimationFrame
 // loop nothing can stop, so a scroll started just before a LiveView navigation
@@ -63,30 +65,35 @@ export default app => ({
       const firstError = Array.from(Dom.all('.field-error')).find(($error) => !$error.closest('[hidden]'))
       if (!firstError) return
 
-      // A negative offset stops short of the field and leaves it clear of
-      // the top edge.
-      scrollToNode(firstError, -50)
-
       // Scrolling alone leaves a keyboard or screen-reader user wherever they
       // were — usually the submit button — with no indication of which field
       // is wrong. Put the caret in the offending control instead; its
       // `aria-describedby` points back at this message, so it is read out on
-      // arrival. The wait lets the scroll settle first, otherwise focus()
-      // fights it with its own jump.
+      // arrival.
       const wrapper = firstError.closest('.field-wrapper')
       const invalid = wrapper && wrapper.querySelector('[aria-invalid="true"]')
-      if (!invalid) return
-
       // A radio group carries the error for its radios and takes no focus
       // itself.
       const control =
-        (invalid.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) ||
+        (invalid?.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) ||
         invalid
+
+      const block = firstError.closest('.base-block')
+      if (block) {
+        visitBlock(block.dataset.blockUid, at => at && { to: firstError, focus: control }, { inside: true, focus: !!control })
+        return
+      }
+
+      // A negative offset stops short of the field and leaves it clear of
+      // the top edge.
+      scrollToNode(firstError, -50)
+      if (!control) return
 
       // The save error arrives as a modal alert (b:alert, pushed just before
       // this). While it is open the form is inert and focus() does nothing, and
       // closing it hands focus back to the submit button — so land in the field
-      // when it closes instead.
+      // when it closes instead. Otherwise the wait lets the scroll settle
+      // first.
       const alert = document.querySelector('dialog.admin-dialog[open]')
       if (alert) {
         alert.addEventListener('close', () => control.focus({ preventScroll: true }), { once: true })

@@ -14,7 +14,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
   attr :id, :string, required: true
   attr :outline_items, :list, required: true
   attr :block_field, :atom, required: true
-  attr :target, :any, required: true
 
   def outline_drawer(assigns) do
     ~H"""
@@ -33,7 +32,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
           <.outline_root_list
             outline_items={@outline_items}
             block_field={@block_field}
-            target={@target}
           />
         <% end %>
       </div>
@@ -43,7 +41,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
 
   attr :outline_items, :list, required: true
   attr :block_field, :atom, required: true
-  attr :target, :any, required: true
 
   defp outline_root_list(assigns) do
     ~H"""
@@ -59,14 +56,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
         :for={item <- @outline_items}
         :key={item.uid}
         item={item}
-        target={@target}
       />
     </div>
     """
   end
 
   attr :item, :map, required: true
-  attr :target, :any, required: true
 
   defp outline_item(assigns) do
     ~H"""
@@ -77,7 +72,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
     >
       <div
         class="outline-item-row"
-        phx-click={Phoenix.LiveView.JS.push("outline_scroll_to", target: @target, value: %{uid: @item.uid})}
+        phx-click={Phoenix.LiveView.JS.dispatch("brando:visit-block", detail: %{uid: @item.uid})}
       >
         <span class={["color-dot", "color-#{@item.module_color}"]}></span>
         <div class="outline-item-label">
@@ -91,14 +86,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
         </div>
       </div>
       <%= if @item.children != [] do %>
-        <.outline_children item={@item} target={@target} />
+        <.outline_children item={@item} />
       <% end %>
     </div>
     """
   end
 
   attr :item, :map, required: true
-  attr :target, :any, required: true
 
   defp outline_children(assigns) do
     group_name = children_group_name(assigns.item)
@@ -120,7 +114,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Outline do
         :for={child <- @item.children}
         :key={child.uid}
         item={child}
-        target={@target}
       />
     </div>
     """
