@@ -150,7 +150,9 @@ defmodule BrandoAdmin.MovedBlockContentTest do
           {[{:drop, 0}], {:add, :c}, [b: "", c: ""]},
           {[{:add, :c}], {:drop, 0}, [b: "", c: ""]},
           {[{:title, 0, "Mine"}], {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
-          {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]}
+          {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]},
+          {[{:drop, 0}], {:drop, 1}, []},
+          {[{:drag, 1, 0}], {:drop, 1}, [a: "First"]}
         ],
         first <- [:mine, :theirs] do
       @tag gallery: :once, mine: mine, theirs: theirs, shown: shown, first: first
@@ -258,6 +260,51 @@ defmodule BrandoAdmin.MovedBlockContentTest do
         assert c |> open() |> album_shown(c) == c.shown
         assert %{"config" => %{"alt" => "Its alt"}} = List.last(objects(c))
       end
+    end
+
+    # The copy has a gallery nobody changed by its id alone. In one emptied
+    # before, the block's form still had that id, or the ref's row did.
+    for {emptied, moved?} <- [{"after", true}, {"before", true}, {"before", false}] do
+      @tag gallery: :once, emptied: emptied, moved?: moved?
+      test "stays empty, emptied #{emptied} its block is restored as a new one (moved: #{moved?})", c do
+        empty = fn view -> for letter <- [:a, :b], do: change_album(view, c, {:pick, letter}) end
+        view = open(c)
+        if c.moved?, do: move(view, c)
+        describe_block(view, c.uid)
+        if c.emptied == "before", do: empty.(view)
+        capture(view, c)
+        kill_live(view)
+        Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
+
+        view = restore(c, "draft_restore_compatible")
+        if c.emptied == "after", do: empty.(view)
+        assert album_shown(view, c) == []
+        save(view)
+        assert c |> open() |> album_shown(c) == []
+      end
+    end
+
+    @tag gallery: :once
+    test "is shown and kept in a revision's working copy, restored from the recovery copy", c do
+      gallery = gallery_id(c)
+      entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+      {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
+      view = open(c)
+      drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
+      view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
+      settle(view)
+      move(view, c)
+      assert album_shown(view, c) == [a: "First", b: ""]
+      capture(view, c)
+      kill_live(view)
+
+      view = restore(c, "draft_restore")
+      assert c.uid in shown_children(view, c.to)
+      assert album_shown(view, c) == [a: "First", b: ""]
+      describe_block(view, c.uid)
+      save(view)
+      assert c |> open() |> album_shown(c) == [a: "First", b: ""]
+      assert gallery_id(c) == gallery
     end
   end
 
@@ -781,6 +828,15 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     |> render_hook("draft_capture", Map.merge(params, %{"generation" => 1, "request_id" => 1}))
 
     assert_push_event(view, "b:draft-saved", %{generation: 1}, 10_000)
+  end
+
+  # The entry opened again, with the recovery copy put back
+  defp restore(c, event) do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    [%{id: id}] = Repo.all(Brando.Drafts.EntryDraft)
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook(event, %{"id" => id})
+    settle(view)
+    view
   end
 
   # In the first block inside, so many levels down

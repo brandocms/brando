@@ -305,8 +305,11 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 **A row without an id** (in a block that is new, a copy or moved) is made from the posted
 params alone, where a saved one keeps what was not posted. So what the page has no field
 for has to come from somewhere else: a hidden variable posts all it holds (`carried_var/1`),
-and the server puts back a ref's from the block's form (`restore_unposted_refs/3`: a ref in
-an `{% if %}`, a gallery object's `config`).
+and the server puts back a ref's from the block's form (`restore_unposted_refs/2`: a ref in
+an `{% if %}`, a gallery object's `config`). So it does when the page sent the block before
+it heard of the save that gave the refs their ids: they are found by name and get them. The
+form says which refs there are. One posted by an id the form does not have was reset, here or
+by another editor, and stays away.
 
 **Critical difference**: entry_block uses `changeset.data` as base; child_block uses `apply_changes`. This is because `cast_assoc` for entry_blocks compares params against `data` — using `apply_changes` would bake in previous edits and `cast_assoc` wouldn't detect them.
 

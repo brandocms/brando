@@ -22,12 +22,16 @@
 
 - A gallery changed both before and after its block is moved is saved as it is shown: images came back, or were saved twice.
 
-- A new, copied or moved block keeps the refs its module shows only in an `{% if %}` when something in it is changed before it is saved: they were gone after the first change.
+- A new, copied or moved block keeps the refs its module shows only in an `{% if %}` when something in it is changed before it is saved, or during that save: they were gone after the first change.
+
+- Typing in a block at the moment its refs are reset, by the same editor or by another, no longer brings back what was reset, or stops the save.
 
 - A gallery in a copied or moved block keeps the settings of its images when an image is added, removed or moved.
 
-- Saving a restored recovery copy with a moved gallery block no longer fails when the block has been removed from the entry since.
+- Saving a restored recovery copy with a moved gallery block, or one whose gallery was emptied, no longer fails when the block has been removed from the entry since.
 
 - With groups, a block copied by an editor whose groups may not read galleries gets a gallery variable of its own: the copy shared the original's gallery.
 
 - An entry saved for the first time and edited on in the same form shares the text of the blocks it was made with, and a copy of one holds the last of it.
+
+- An image one editor removes from a block's gallery stays removed when another editor drags or removes one of the others at the same time.

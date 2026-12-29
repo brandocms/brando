@@ -906,6 +906,74 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  # One change sent before the page heard of the save that gave the refs ids: it
+  # has no field for `more`, for the region being off or for the image's settings
+  for made <- [:copied_root, :copied_child, :moved] do
+    @tag made: made
+    test "a #{made} typed in during its first save keeps what the page has no fields for", c do
+      %{uid: uid, box: box} = sometimes!(c, c.made != :copied_root)
+      view = open(c)
+
+      uid =
+        case c.made do
+          :copied_root ->
+            click(view, uid, "duplicate_block")
+            List.last(roots(view))
+
+          :copied_child ->
+            click(view, uid, "duplicate_block")
+            List.last(shown_children(view, box))
+
+          :moved ->
+            outline(view, uid, 0, 0, box, c.uids.other)
+            uid
+        end
+
+      form = if c.made == :copied_root, do: ~w(entry_block block), else: ~w(child_block)
+      set(view, uid, form ++ ["description"], "Typed")
+      during = posted(view, uid, form ++ ~w(refs 0 data data text), "<p>During</p>")
+      save_and_stay(view)
+      first = refs_of(uid)
+      assert %{"body" => %{text: "<p>Body</p>"}, "more" => %{text: "<p>More</p>"}, "aside" => %{active: false}} = first
+      assert %{"album" => %{gallery: {_id, [{_object, _image, %{"alt" => "Its alt"}}]}}} = first
+
+      cid = block_cid(view, uid)
+      queue_events(view, fn push -> push.(cid, "form", "validate_block", during) end)
+      set(view, uid, form ++ ["anchor"], "after")
+      save(view)
+
+      # The same rows, with what was typed
+      assert refs_of(uid) == put_in(first["body"].text, "<p>During</p>")
+    end
+  end
+
+  # The page sends the block with the refs it had, once before it hears that one
+  # is gone and once after
+  for level <- [:root, :child], by <- [:editor, :colleague, :colleague_who_saved] do
+    @tag level: level, by: by, shared: true
+    test "a ref its module dropped stays away from a #{level} once it is reset by the #{by}", c do
+      %{uid: uid, module: module} = sometimes!(c, c.level == :child)
+      view = open(c)
+      other = if c.by == :editor, do: view, else: c |> colleague() |> open()
+      form = if c.level == :root, do: ~w(entry_block block), else: ~w(child_block)
+      late = posted(view, uid, form ++ ~w(refs 0 data data text), "<p>Late</p>")
+
+      module.refs |> Enum.find(&(&1.name == "more")) |> Repo.delete!()
+      Brando.Cache.Query.evict({:ok, module})
+      other |> with_target(block_cid(other, uid)) |> render_click("reset_refs", %{})
+      in_session(other, c)
+      if c.by == :colleague_who_saved, do: save_and_stay(other)
+      settle(view)
+      cid = block_cid(view, uid)
+      queue_events(view, fn push -> push.(cid, "form", "validate_block", late) end)
+      set(view, uid, form ++ ["description"], "Typed")
+      save(view)
+
+      assert %{"body" => %{text: "Default"}, "album" => %{gallery: nil}} = refs = refs_of(uid)
+      assert Map.keys(refs) == ~w(album aside body)
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")
@@ -1316,6 +1384,63 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   end
 
   defp images(%{refs: [ref], vars: [var]}), do: [ref.image_id, var.image_id]
+
+  # A block with a text, a region that is off, a gallery whose image has a setting
+  # of its own, and a text its module shows only sometimes
+  defp sometimes!(c, in_container?) do
+    image = Factory.insert(:image, creator_id: c.current_user.id)
+    code = "{% ref refs.body %}{% ref refs.aside %}{% ref refs.album %}{% if more %}{% ref refs.more %}{% endif %}"
+
+    refs = [
+      body_ref(),
+      Fixtures.ref("aside", %{type: "blocks", data: %{module_set: "all"}}),
+      Fixtures.ref("album", %{type: "gallery", data: %{}}),
+      Fixtures.ref("more", %{type: "text", data: %{text: "Default"}})
+    ]
+
+    module = Fixtures.module!(c.current_user, "Sometimes", code, refs: refs)
+    objects = [%{"image_id" => image.id, "config" => %{"alt" => "Its alt"}}]
+    data = &%{"type" => &1, "data" => &2}
+
+    rows = [
+      text_params("<p>Body</p>"),
+      %{"uid" => uid(), "name" => "aside", "active" => false, "data" => data.("blocks", %{"module_set" => "all"})},
+      %{
+        "uid" => uid(),
+        "name" => "album",
+        "data" => data.("gallery", %{}),
+        "gallery" => %{"config_target" => "default", "gallery_objects" => objects}
+      },
+      %{text_params("<p>More</p>") | "name" => "more"}
+    ]
+
+    params = %{"module_id" => module.id, "refs" => Enum.with_index(rows, &Map.put(&1, "sequence", &2))}
+
+    if in_container? do
+      {box, uid} = in_container!(c, params)
+      %{uid: uid, box: box, module: module}
+    else
+      row = insert_root!(c.current_user, c.page, 2, Map.put(params, "uid", uid()))
+      %{uid: row.uid, box: nil, module: module}
+    end
+  end
+
+  # The saved refs of the block by name, with their rows
+  defp refs_of(uid) do
+    block = Repo.preload(Repo.get_by!(Block, uid: uid), refs: [gallery: :gallery_objects])
+
+    Map.new(block.refs, fn ref ->
+      objects = if ref.gallery, do: Enum.map(ref.gallery.gallery_objects, &{&1.id, &1.image_id, &1.config})
+
+      {ref.name,
+       %{
+         id: ref.id,
+         active: ref.active,
+         text: Map.get(ref.data.data, :text),
+         gallery: ref.gallery && {ref.gallery.id, objects}
+       }}
+    end)
+  end
 
   # A container with a block that has a gallery of one image, in a ref or in a
   # variable, and an image the gallery does not hold

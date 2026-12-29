@@ -2545,7 +2545,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   `"options"` (a select var's) an item without those is named by its
   `value`, and under `"gallery_objects"` by its `image_id` or `video_id`. A
   gallery object with an id in one of the lists and without one in another is
-  the same object when both are the nth use of an image or video.
+  the same object when both are the nth use of an image or video. Its
+  `"sequence"` is its place, so an object that only moved is not changed.
 
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
@@ -2653,6 +2654,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp kept_version(item, nil, _now, _key), do: [item]
   defp kept_version(_item, _was, nil, "table_rows"), do: []
   defp kept_version(item, was, now, "table_rows"), do: [changed_row(now, was, item)]
+
+  defp kept_version(item, was, now, "gallery_objects"),
+    do: if(Map.delete(item, "sequence") == Map.delete(was, "sequence"), do: List.wrap(now), else: [item])
+
   defp kept_version(item, was, _now, _key) when was != item, do: [item]
   defp kept_version(_item, _was, nil, _key), do: []
   defp kept_version(_item, _was, now, _key), do: [now]
