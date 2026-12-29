@@ -424,6 +424,37 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  test "a region under its new name is settled, though what allowed it is never stored" do
+    slot = &block("s", 50, type: :slot, slot_kind: :region, slot_name: &1, slot_remap: &2)
+    before = [entry_block("a", 1, children: [slot.("old", nil)])]
+    asked = [entry_block("a", 1, children: [slot.("new", "token")])]
+    stored = [entry_block("a", 1, children: [slot.("new", nil)])]
+    ops = [{{:remap_slot, "s", nil, %{"slot_name" => "new", "slot_remap" => "token"}}, by(:ann)}]
+    assert {[], _state} = after_save(ops, before, asked, asked, stored)
+
+    # left out by the context, it needs it again
+    {_left, state} = after_save(ops, before, asked, before, before)
+    assert state.diffs["s"] == %{"slot_name" => "new", "slot_remap" => "token"}
+  end
+
+  test "a block's refs are the same in any order" do
+    refs = &[entry_block("a", 1, refs: for({id, uid} <- &1, do: %Ref{id: id, uid: uid, name: uid}))]
+    new = [%{"uid" => "s2", "name" => "s2"}, %{"uid" => "s1", "name" => "s1"}]
+    reset = {:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r1"}], new}, nil}
+    asked = refs.([{nil, "s2"}, {nil, "s1"}])
+    stored = refs.([{2, "s1"}, {3, "s2"}])
+    assert {[], _state} = after_save([{reset, by(:ann)}], refs.([{1, "r1"}]), asked, asked, stored)
+  end
+
+  test "a selection's metas set whole are set whole again" do
+    metas = &[entry_block("a", 1, identifier_metas: &1)]
+    asked = %{"1" => %{"label" => "By Ann"}}
+    ops = [{{:update, "a", %{"block" => %{"identifier_metas" => asked}}}, by(:ann)}]
+    {left, state} = after_save(ops, metas.(nil), metas.(asked), metas.(nil), metas.(nil))
+    assert [{{:set_field, "a", ["block", "identifier_metas"], ^asked, nil}, _}] = left
+    assert {state.diffs["a"]["block"]["identifier_metas"], who(state, "a")} == {asked, [:ann]}
+  end
+
   describe "a block that is gone" do
     @change {:set_field, "a", ["block", "description"], "By Ann", nil}
 

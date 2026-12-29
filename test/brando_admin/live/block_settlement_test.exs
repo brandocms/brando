@@ -11,13 +11,17 @@ defmodule BrandoAdmin.BlockSettlementTest do
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
+  alias Brando.Content.Ref
   alias Brando.EditSession
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
-  setup :two_editors
+  setup c do
+    put_test_env(:collaborative_text, c[:shared] || false)
+    two_editors(c)
+  end
 
   test "a save that stores everything leaves nothing pending", c do
     type(c.a, "one", "<p>One by Ann</p>")
@@ -280,6 +284,55 @@ defmodule BrandoAdmin.BlockSettlementTest do
       save(c.a)
       assert unsaved(c.article, "one") == [c.ann.id]
       for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Ann" end)
+    end
+  end
+
+  describe "is all stored, and leaves nothing pending," do
+    test "a region given another name", c do
+      region = Fixtures.ref("old", %{type: "blocks", data: %{module_set: "all"}})
+      module = Fixtures.module!(c.user, "Aside", "{% ref refs.new %}", refs: [region])
+
+      slot = %{
+        "uid" => "slot",
+        "type" => "slot",
+        "slot_kind" => "region",
+        "slot_name" => "old",
+        "slot_module_set" => "all"
+      }
+
+      add_root!(c, %{"uid" => "aside", "type" => "module", "module_id" => module.id, "children" => [slot]})
+      # the module's region has another name since
+      Ref |> Repo.get_by!(module_id: module.id) |> Changeset.change(name: "new") |> Repo.update!()
+      Brando.Cache.Query.evict_schema(Brando.Content.Module)
+
+      reply_to = %Phoenix.LiveComponent.CID{cid: cid_of(c.a, "#entry_block_form-aside")}
+      blocks(c.a, event: "remap_region", owner_uid: "aside", uid: "slot", name: "new", reply_to: reply_to)
+      await(fn -> unsaved(c.article, "slot") == [c.ann.id] end)
+      save(c.a)
+      assert Repo.get_by!(Block, uid: "slot").slot_name == "new"
+      assert state(c.article).authors == %{}
+      assert copies(c.article, c.ann) == []
+    end
+
+    # The module's refs in a list of their own order, which is not the stored one
+    @tag :shared
+    test "refs reset, or fetched, from the module", c do
+      ref = &Fixtures.ref(&1, %{type: "text", data: %{text: &1}})
+      module = Fixtures.module!(c.user, "Two", "{% ref refs.a %}{% ref refs.b %}", refs: [ref.("a"), ref.("b")])
+      add_root!(c, %{"uid" => "both", "type" => "module", "module_id" => module.id, "refs" => []})
+      config = &(c.a |> with_target(cid_of(c.a, "#entry_block_form-both")) |> render_hook(&1, %{}))
+
+      refs = fn ->
+        Repo.get_by!(Block, uid: "both") |> Repo.preload(:refs) |> Map.get(:refs) |> Enum.map(& &1.name) |> Enum.sort()
+      end
+
+      for event <- ~w(fetch_missing_refs reset_refs) do
+        config.(event)
+        await(fn -> unsaved(c.article, "both") == [c.ann.id] end)
+        save(c.a)
+        assert refs.() == ~w(a b)
+        assert state(c.article).authors == %{}
+      end
     end
   end
 end

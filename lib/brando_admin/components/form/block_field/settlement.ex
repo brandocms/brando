@@ -513,6 +513,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp path([], _stored, path, _level), do: {:ok, Enum.reverse(path)}
 
+  # A selection's metas are set by leaf, or whole
+  defp path(["identifier_metas" = key], _stored, path, :block), do: {:ok, Enum.reverse([key | path])}
+
   defp path(["identifier_metas" = key | rest], _stored, path, :block),
     do: {:ok, Enum.reverse(path) ++ [{:merge, key} | rest]}
 
@@ -572,16 +575,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp part(nil, _address), do: nil
 
   defp part(block, address) do
-    address = picked_gallery(address)
+    address = address |> picked_gallery() |> remapped_region()
     last = List.last(address)
 
     case Ops.fetch_part(block, address) do
       :error -> nil
       {:ok, _row} when is_tuple(last) -> :there
-      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> names_or(rows)
+      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> in_order(last) |> names_or(rows)
       {:ok, value} -> comparable(value)
     end
   end
+
+  # A block's refs are read in the order of its module, whatever order they were
+  # written in
+  defp in_order(names, "refs"), do: Enum.sort(names)
+  defp in_order(names, _key), do: names
+
+  # What lets a region take another name is never stored. The name is.
+  defp remapped_region(["slot_remap"]), do: ["slot_name"]
+  defp remapped_region(address), do: address
 
   # A variable's gallery is one from the library, and only which one is saved.
   # What the form shows of it is not.
