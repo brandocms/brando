@@ -635,7 +635,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
                 base
                 |> module.changeset(params, user_id, true)
                 |> BlockIdentity.keep_entry_block(identities, restored)
-                |> show_galleries(user_id)
                 |> Params.snapshot()
 
               full = Map.update!(full, "block", &Params.overlay_block(&1, forms))

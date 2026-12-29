@@ -630,9 +630,9 @@ defmodule Brando.Content.Block do
     |> own_gallery()
   end
 
-  # An unsaved ref's form posts what its gallery holds beside the id it keeps
-  # it by (a moved block's, `BlockField.show_galleries/1`). As params to save, a
-  # recovery copy's, they are a gallery of the ref's own: Ecto refuses both.
+  # The form of a ref in a moved block still posts the id of its saved gallery
+  # once the gallery was changed, which makes it one of the ref's own. A recovery
+  # copy has both, and Ecto refuses to write them together.
   defp own_gallery(%{changes: %{gallery: %{data: %{id: nil}}, gallery_id: _}} = changeset),
     do: Ecto.Changeset.delete_change(changeset, :gallery_id)
 

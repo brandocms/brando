@@ -177,11 +177,25 @@ defmodule Brando.Drafts.Params do
 
   def overlay_block(block, forms) do
     raw = forms[block["uid"]] || %{}
-    raw = raw["block"] || raw
+    raw = (raw["block"] || raw) |> without_held_galleries(block["refs"])
     children = Enum.map(block["children"] || [], &overlay_block(&1, forms))
 
     block
     |> merge(Map.drop(raw, ["children", "sequence", "id", "source", "module_version"]))
     |> Map.put("children", children)
   end
+
+  # A ref in a block moved to another parent has a gallery nobody changed by its
+  # id alone, while its form posts what is in it, for the editor to see.
+  defp without_held_galleries(%{"refs" => %{} = posted} = raw, [_ | _] = refs) do
+    held =
+      for {%{"gallery_id" => id} = ref, index} when not is_nil(id) <- Enum.with_index(refs),
+          is_nil(ref["gallery"]),
+          do: to_string(index)
+
+    refs = Map.new(posted, fn {i, ref} -> {i, if(i in held, do: Map.delete(ref, "gallery"), else: ref)} end)
+    %{raw | "refs" => refs}
+  end
+
+  defp without_held_galleries(raw, _refs), do: raw
 end

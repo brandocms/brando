@@ -237,12 +237,13 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     end
 
     # Restored where the block is by then, or as a new block when it is gone
-    for removed? <- [false, true] do
-      @tag gallery: :once, removed?: removed?
-      test "is in the editor's recovery copy (the block removed since: #{removed?})", c do
+    for removed? <- [false, true], {later, shown} <- [{[], [a: "First", b: ""]}, {[{:drop, 0}], [b: ""]}] do
+      @tag gallery: :once, removed?: removed?, later: later, shown: shown
+      test "is in the editor's recovery copy, #{inspect(later)} after (the block removed since: #{removed?})", c do
         view = open(c)
         move(view, c)
         describe_block(view, c.uid)
+        for change <- c.later, do: change_album(view, c, change)
         capture(view, c)
         kill_live(view)
         if c.removed?, do: Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
@@ -252,10 +253,10 @@ defmodule BrandoAdmin.MovedBlockContentTest do
         restore = if c.removed?, do: "draft_restore_compatible", else: "draft_restore"
         view |> with_target(cid_of(view, "#page_form-el")) |> render_hook(restore, %{"id" => id})
         settle(view)
-        assert album_shown(view, c) == [a: "First", b: ""]
+        assert album_shown(view, c) == c.shown
         save(view)
-        assert c |> open() |> album_shown(c) == [a: "First", b: ""]
-        assert [_, %{"config" => %{"alt" => "Its alt"}}] = objects(c)
+        assert c |> open() |> album_shown(c) == c.shown
+        assert %{"config" => %{"alt" => "Its alt"}} = List.last(objects(c))
       end
     end
   end
