@@ -7,7 +7,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   # behind the form.
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
   import Brando.EditSessionRejoin, only: [hold: 1, release: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [where: 2]
@@ -186,23 +186,6 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp ids_differ?(rows), do: rows |> Enum.map(& &1.id) |> then(&(Enum.uniq(&1) == &1 and nil not in &1))
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
-
-  # `calls` reach the session in this order, though none has been answered
-  defp in_order(entry, calls) do
-    pid = session(entry)
-    :sys.suspend(pid)
-
-    tasks =
-      for call <- calls do
-        {:message_queue_len, waiting} = Process.info(pid, :message_queue_len)
-        task = Task.async(call)
-        await(fn -> match?({:message_queue_len, n} when n > waiting, Process.info(pid, :message_queue_len)) end)
-        task
-      end
-
-    :sys.resume(pid)
-    Task.await_many(tasks)
-  end
 
   for variant <- @variants do
     describe "shared typing #{variant[:shared]}, #{variant[:mode]}:" do
@@ -541,7 +524,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       test = self()
 
       :sys.replace_state(view.pid, fn state ->
-        Process.put({RowsTest, at}, fn changeset ->
+        Process.put({:rows_test, at}, fn changeset ->
           send(test, {:writing, view.pid})
 
           receive do
@@ -717,7 +700,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     defp prepare(view, fun) do
       :sys.replace_state(view.pid, fn state ->
-        Process.put({RowsTest, :prepare_update}, fun)
+        Process.put({:rows_test, :prepare_update}, fun)
         state
       end)
     end
@@ -1232,8 +1215,20 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(log_in_user(Phoenix.ConnTest.build_conn(), reader), c.entry)
       change(b, heading(0), "One by B")
       await(fn -> hd(headings(a)) == "One by B" end)
-      Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: reader.id))
-      change(b, heading(1), "Two by B")
+
+      # B's view sends B away with the first message it gets from then on
+      path = ["brochure" | heading(1)]
+      typed = b |> params() |> put_in(path, "Two by B") |> Map.put("_target", path) |> with_operation(b)
+      form = cid_of(b, "#brochure_form-el")
+      Process.flag(:trap_exit, true)
+      gone = Process.monitor(b.pid)
+
+      queue_last_events(b, fn push ->
+        Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: reader.id))
+        push.(form, "hook", "validate", typed)
+      end)
+
+      assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}
       settle(a)
       assert headings(a) == ["One by B", "Two", "Three"]
     end

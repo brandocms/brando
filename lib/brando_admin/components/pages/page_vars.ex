@@ -34,7 +34,8 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
      # A synchronized translation's (`Fieldset.Field`): media in its
      # variables follows the source (`RenderVar`)
      |> assign_new(:source_locked, fn -> false end)
-     |> assign(:row_keys, SubformHelpers.row_keys(assigns.field.form.source, assigns.subform.name))}
+     |> assign(:row_keys, SubformHelpers.row_keys(assigns.field.form.source, assigns.subform.name))
+     |> assign(:row_names, SubformHelpers.row_names(assigns.field.form.source, assigns.subform.name))}
   end
 
   def render(assigns) do
@@ -64,7 +65,11 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
               <div class="subform-empty">&rarr; {gettext("No associated entries")}</div>
             <% end %>
             <Primitives.inputs_for_poly :let={var} field={@field}>
-              <div class="subform-entry flex-row" data-id={Enum.at(@row_keys, var.index)}>
+              <div
+                id={"#{@field.id}-entry-#{Enum.at(@row_names, var.index)}"}
+                class="subform-entry flex-row"
+                data-id={Enum.at(@row_keys, var.index)}
+              >
                 <input
                   :if={SubformHelpers.new_key?(Enum.at(@row_keys, var.index))}
                   type="hidden"
@@ -87,10 +92,11 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
 
                 <.live_component
                   module={RenderVar}
-                  id={"#{@field.id}-render-var-#{var.index}"}
+                  id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                   var={var}
                   render={:all}
                   source_locked={@source_locked}
+                  publish
                   edit
                 />
               </div>
@@ -110,10 +116,11 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
             <Primitives.inputs_for_poly :let={var} field={@field}>
               <.live_component
                 module={RenderVar}
-                id={"#{@field.id}-render-var-#{var.index}"}
+                id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                 var={var}
                 render={:all}
                 source_locked={@source_locked}
+                publish
               />
             </Primitives.inputs_for_poly>
           <% end %>

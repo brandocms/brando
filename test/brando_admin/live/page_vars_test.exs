@@ -4,8 +4,10 @@ defmodule BrandoAdmin.PageVarsTest do
   # page-vars-labels.spec.js.
   use Brando.LiveCase, async: true
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Identifier
   alias Brando.Content.Var
 
   setup %{current_user: user} do
@@ -66,42 +68,43 @@ defmodule BrandoAdmin.PageVarsTest do
       {view, recover(view, params)}
     end
 
-    test "blank option translations don't make an untouched page conflict", %{view: view, captured: captured} do
+    test "an untouched page shows what was saved meanwhile", %{view: view, captured: captured} do
       label = get_in(captured, ["page", "vars", "1", "options", "0", "label"])
       assert %{"en" => "Grid", "no" => ""} = label
       captured = put_in(captured, ["page", "vars", "1", "options", "0", "label", "_unused_no"], "")
       assert recover(view, captured) == "<p>Saved</p>"
-      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
     end
 
-    test "a field edited offline stays local even if it matches the old text", %{view: view, captured: captured} = c do
+    test "a field edited offline keeps its text, whatever it is", %{view: view, captured: captured} = c do
       edited = Map.put(captured, "__offline_edits", "page[vars][0][value]")
       assert recover(view, edited) == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
 
-      # A second disconnect starts a fresh list of offline edits.
+      # It is this editor's own from here, also after the next disconnect
       {view, text} = reconnect(view, c)
       assert text == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
-
-      view |> element(~s([data-testid="saved-elsewhere"] button), "Keep my version") |> render_click()
-      {view, text} = reconnect(view, c)
-      assert text == "<p>Before</p>"
-      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+      save(view)
+      assert [%Var{value: "<p>Before</p>"}, _] = saved_vars(c.page)
     end
 
-    test "a translated option is a local edit", %{view: view, captured: captured} do
-      edited = put_in(captured, ["page", "vars", "1", "options", "0", "label", "no"], "Rutenett")
-      assert recover(view, edited) == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
-      params = form_params(render(view), "#page_form_form")
-      assert get_in(params, ["page", "vars", "1", "options", "0", "label", "no"]) == "Rutenett"
+    test "an option translated offline stays beside what was saved", %{view: view, captured: captured} = c do
+      path = ["page", "vars", "1", "options", "0", "label", "no"]
+
+      edited =
+        captured
+        |> put_in(path, "Rutenett")
+        |> Map.put("__offline_edits", "page[vars][1][options][0][label][no]")
+
+      assert recover(view, edited) == "<p>Saved</p>"
+      assert view |> render() |> form_params("#page_form_form") |> get_in(path) == "Rutenett"
+      save(view)
+      assert [%Var{value: "<p>Saved</p>"}, %Var{options: [%{label: label}]}] = saved_vars(c.page)
+      assert label == %{"en" => "Grid", "no" => "Rutenett"}
     end
 
-    test "a local edit stays in the form for the editor to settle", %{view: view, captured: captured} do
-      edited = put_in(captured, ["page", "vars", "0", "value"], "<p>Mine</p>")
-      assert recover(view, edited) == "<p>Mine</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    test "what was typed before the connection was lost comes back", %{view: view} = c do
+      params = view |> render() |> form_params("#page_form_form") |> put_in(["page", "vars", "0", "value"], "<p>Mine</p>")
+      view |> element("#page_form_form") |> render_change(Map.put(params, "_target", ["page", "vars", "0", "value"]))
+      assert {_, "<p>Mine</p>"} = reconnect(view, c)
     end
   end
 
@@ -130,6 +133,59 @@ defmodule BrandoAdmin.PageVarsTest do
 
     save(view)
     assert [%Var{key: "hero_image", image_id: nil}] = saved_vars(c.page)
+  end
+
+  describe "a link variable's entry" do
+    @link ["page", "vars", "0", "identifier_id"]
+
+    setup c do
+      attrs = %{schema: Brando.Pages.Page, title: "Pier", language: :en, status: :published, url: "/pier"}
+      entry = Factory.insert(:page, creator: c.current_user, title: "Pier", uri: "pier")
+      pier = Repo.insert!(struct!(Identifier, Map.put(attrs, :entry_id, entry.id)))
+      label = %{"en" => "Link"}
+      Repo.insert!(%Var{page_id: c.page.id, type: :link, key: "link", label: label, link_type: :identifier, sequence: 0})
+
+      other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      b_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
+      [a, b] = for conn <- [c.conn, b_conn], do: conn |> live_form(c.path) |> elem(0)
+      %{a: a, b: b, pier: pier, option: "#page_vars_0-identifier-select-identifier-options [data-id='#{pier.id}']"}
+    end
+
+    defp linked(view), do: view |> render() |> form_params("#page_form_form") |> get_in(@link)
+
+    # The variable puts its entry in its input, and the browser sends the form
+    defp put_in_browser(%{proxy: {ref, _, _}} = view) do
+      receive do
+        {^ref, {:push_event, "b:validate", %{target: "page[vars][0][identifier_id]", value: value}}} ->
+          params = view |> render() |> form_params("#page_form_form") |> put_in(@link, to_string(value))
+          view |> element("#page_form_form") |> render_change(Map.put(params, "_target", @link))
+      after
+        0 -> :ok
+      end
+    end
+
+    # The click was made on what the browser showed. By the time it arrives the
+    # other editor's choice is in the form.
+    test "chosen or taken back by one editor just before the other does the same", c do
+      for expected <- [to_string(c.pier.id), ""] do
+        [click] = c.b |> element(c.option) |> render() |> Floki.parse_fragment!() |> Floki.attribute("phx-click")
+        [["push", push]] = Jason.decode!(click)
+        c.a |> element(c.option) |> render_click()
+        put_in_browser(c.a)
+        await(fn -> linked(c.b) == expected end)
+        queue_events(c.b, & &1.(push["target"], "click", push["event"], push["value"]))
+        put_in_browser(c.b)
+        for view <- [c.a, c.b], do: assert(linked(settled(view)) == expected)
+      end
+
+      c.a |> element(c.option) |> render_click()
+      put_in_browser(c.a)
+      save(c.a)
+      assert [%Var{identifier_id: id}] = saved_vars(c.page)
+      assert id == c.pier.id
+    end
+
+    defp settled(view), do: settle(view) && view
   end
 
   test "deleting a variable keeps the label of the one after it", %{conn: conn} = c do

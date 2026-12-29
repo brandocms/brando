@@ -89,7 +89,7 @@ defmodule Brando.EditSession.Entry do
     do: op.author_id == user_id or Enum.any?(held[:moved] || %{}, fn {_, id} -> id == user_id end)
 
   # No order or authorship is assigned for a redelivered Yjs update.
-  def bound(text, {:entry, key} = id, client, epoch, identity) when not is_tuple(key) or tuple_size(key) != 3 do
+  def bound(text, {:entry, key} = id, client, epoch, identity) do
     op = operation(client, key, identity, :text)
     field = text.fields[id]
 

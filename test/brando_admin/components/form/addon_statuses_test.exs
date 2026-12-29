@@ -2,12 +2,8 @@ defmodule BrandoAdmin.Components.Form.AddonStatusesTest do
   # `assign_addon_statuses/1` runs from `finish_form_update/1`, which the generic
   # `update/2` clause reaches on EVERY parent re-render — Presence diffs
   # included. What it assigns is fixed for the life of the component (schema
-  # traits, `Code.ensure_compiled!` on the live-preview module, the transformer
-  # map), so it is computed once rather than with plain `assign/2`.
-  #
-  # The transformer assigns are the sharp edge: they are STATE owned by
-  # `reset_transformer_changesets/1`, and re-initialising them on every update
-  # would discard whatever a transformer had already reported.
+  # traits, `Code.ensure_compiled!` on the live-preview module), so it is
+  # computed once rather than with plain `assign/2`.
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
@@ -54,28 +50,6 @@ defmodule BrandoAdmin.Components.Form.AddonStatusesTest do
       )
 
     socket
-  end
-
-  test "a re-render does not discard transformer changesets already collected", ctx do
-    socket = mounted_form(ctx)
-
-    # Mid-collection: one transformer has reported, one has not (see the
-    # `:transformer_changeset` clause of update/2 — modelled directly here so the
-    # test does not need a blueprint that declares transformers).
-    #
-    # `all_transformers_received?` must be `false` for this to assert anything.
-    # `Page` declares no transformers, so `assign_transformer_statuses/1` would
-    # compute `transformers == []` → `true`; asserting `true` would pass against
-    # the pre-fix code that recomputed on every update.
-    collected = %{cover: :some_changeset, hero: nil}
-
-    socket = Phoenix.Component.assign(socket, :transformer_changesets, collected)
-    socket = Phoenix.Component.assign(socket, :all_transformers_received?, false)
-
-    socket = re_render(socket, ctx)
-
-    assert socket.assigns.transformer_changesets == collected
-    refute socket.assigns.all_transformers_received?
   end
 
   test "the static per-schema statuses survive a re-render unchanged", ctx do

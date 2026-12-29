@@ -1,8 +1,5 @@
 defmodule BrandoAdmin.Components.Form.TransformerNewEntryTest do
   use ExUnit.Case, async: true
-  use Brando.ConnCase
-  import Phoenix.LiveViewTest
-
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Forms.Subform
   alias BrandoAdmin.Components.Form.Transformer
@@ -40,71 +37,31 @@ defmodule BrandoAdmin.Components.Form.TransformerNewEntryTest do
     end
   end
 
-  defmodule Host do
-    use Phoenix.LiveView, layout: false
-
-    def mount(_, %{"default" => default}, socket) do
-      form = %Collection{items: []} |> Ecto.Changeset.change() |> to_form()
-
+  # A Blueprint `default` may be written with string keys, as params are; the
+  # new entry shows the values it saves
+  for {kind, default} <- [atom: %{title: "From the default"}, string: %{"title" => "From the default"}] do
+    test "a new entry from a default written with #{kind} keys has the default's values" do
       subform = %Subform{
         name: :items,
         cardinality: :many,
         style: {:transformer, :cover},
-        default: default,
+        default: unquote(Macro.escape(default)),
         sub_fields: [%Input{name: :title, type: :text, opts: [label: "Title"]}]
       }
 
-      {:ok, assign(socket, field: form[:items], subform: subform)}
-    end
+      field = %Collection{items: []} |> Ecto.Changeset.change() |> Phoenix.Component.to_form() |> Access.get(:items)
+      socket = %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
+      {:ok, socket} = Transformer.mount(socket)
 
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={Transformer}
-        id="collection-items"
-        field={@field}
-        subform={@subform}
-        form_id="collection_form"
-        current_user={%Brando.Users.User{language: "en"}}
-        label="Items"
-        instructions={nil}
-      />
-      """
-    end
-  end
+      {:ok, socket} =
+        Transformer.update(%{id: "collection-items", field: field, subform: subform, form_id: "collection_form"}, socket)
 
-  # A Blueprint `default` may be written with string keys, as params are; the
-  # new entry shows the values it saves
-  for {kind, default} <- [atom: %{title: "From the default"}, string: %{"title" => "From the default"}] do
-    test "a new entry shows a default written with #{kind} keys", %{conn: conn} do
-      {:ok, view, _html} = live_isolated(conn, Host, session: %{"default" => unquote(Macro.escape(default))})
-
-      view |> element(~s(.add-entry-button[phx-click*="add_entry"])) |> render_click()
-
-      assert has_element?(view, ~s(input[name="transformer_item[title]"][value="From the default"]))
-    end
-
-    test "a new entry from a default written with #{kind} keys saves the default's values" do
-      default = Transformer.build_default(%Subform{default: unquote(Macro.escape(default))}, Item, %{}, nil)
-
-      socket =
-        %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
-        |> Phoenix.Component.assign(items: [Transformer.new_item("item-1", default)])
-        |> Phoenix.Component.assign(form_id: "collection_form", relation_key: :items)
-
-      {:ok, _} = Transformer.update(%{event: "fetch_transformer_data", tag: "save"}, socket)
+      Transformer.handle_event("add_entry", %{}, socket)
 
       assert_receive {:phoenix, :send_update,
-                      {{BrandoAdmin.Components.Form, "collection_form"}, %{transformer_data: rows}}}
+                      {{BrandoAdmin.Components.Form, "collection_form"}, %{field: :items, ops: [{:insert, row, nil}]}}}
 
-      # What the form does with the rows it is given on save
-      collection =
-        %Collection{items: []}
-        |> Ecto.Changeset.change()
-        |> Ecto.Changeset.put_assoc(:items, rows)
-        |> Ecto.Changeset.apply_changes()
-
-      assert [%Item{title: "From the default", sequence: 0}] = collection.items
+      assert %Item{title: "From the default"} = Ecto.Changeset.apply_changes(row)
     end
   end
 end

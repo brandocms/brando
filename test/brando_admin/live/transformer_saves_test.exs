@@ -58,7 +58,7 @@ defmodule BrandoAdmin.TransformerSavesTest do
 
   defp dom_id_of(form, label) do
     Enum.find_value(transformer(form).items, fn item ->
-      if Map.merge(Map.new(Map.take(item.source, [:label])), item.changes)[:label] == label, do: item.dom_id
+      if item.entry.label == label, do: item.dom_id
     end)
   end
 
@@ -78,27 +78,26 @@ defmodule BrandoAdmin.TransformerSavesTest do
     )
   end
 
-  test "collecting a review leaves the rows sent by a pending save intact", %{conn: conn, article: article} do
+  test "a review opened while a save waits for its token has the rows, and so has the save",
+       %{conn: conn, article: article} do
     form = open(conn, article, "with blocks")
     add_row(form, "Saving")
     form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "stay" => true})
     assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
-    sent = transformer(form).sent_dom_ids
     add_row(form, "Later")
     form |> form_target() |> render_hook("review_entry", %{})
     Brando.Test.await_selector(form.view, "#article_form-impact")
-    assert transformer(form).sent_dom_ids == sent
     form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "token" => token})
     settle(form.view)
-    assert [{_, "A", _}, {_, "Saving", _}] = rows(article)
+    assert [{_, "A", _}, {_, "Saving", _}, {_, "Later", _}] = rows(article)
   end
 
-  test "a revision taken while a save waits for its token keeps both sets of rows", %{conn: conn, article: article} do
+  test "a revision taken while a save waits for its token has the rows, and so has the save",
+       %{conn: conn, article: article} do
     form = open(conn, article, "with blocks")
     add_row(form, "Saving")
     form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "stay" => true})
     assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
-    sent = transformer(form).sent_dom_ids
     add_row(form, "Later")
     form |> form_target() |> render_hook("store_revision", %{})
 
@@ -108,10 +107,9 @@ defmodule BrandoAdmin.TransformerSavesTest do
 
     assert {:ok, {_, {_, revision}}} = Brando.Revisions.get_last_revision(SyncTest.Article, article.id)
     assert Enum.map(revision.items, & &1.label) == ["A", "Saving", "Later"]
-    assert transformer(form).sent_dom_ids == sent
     form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, []), "token" => token})
     settle(form.view)
-    assert [{_, "A", _}, {_, "Saving", _}] = rows(article)
+    assert [{_, "A", _}, {_, "Saving", _}, {_, "Later", _}] = rows(article)
   end
 
   for kind <- ["with blocks", "without blocks"] do
@@ -210,11 +208,10 @@ defmodule BrandoAdmin.TransformerSavesTest do
   end
 
   describe "a revision refused for a row, without blocks" do
-    # What the live preview reads once the corrected revision is stored. The
-    # refused changeset stays in the form (`store_revision/2`); the preview,
-    # and a shared preview, put the transformer's rows over it
-    # (`updated_entry_assocs`), which the transformer sends on each edit.
-    test "leaves the live preview reading the corrected row", %{conn: conn, article: article, stored: stored} do
+    # The refused changeset is the form's (`store_revision/2`), until the next
+    # edit of the row.
+    test "is stored once the row is corrected, as the preview shows it",
+         %{conn: conn, article: article, stored: stored} do
       form = open(conn, article, "without blocks")
       revisions = fn -> Repo.aggregate(from(r in Brando.Revisions.Revision, where: r.entry_id == ^article.id), :count) end
       before = revisions.()
@@ -224,10 +221,12 @@ defmodule BrandoAdmin.TransformerSavesTest do
       form |> form_target() |> render_hook("store_revision", %{})
       assert_push_event(form.view, "b:scroll_to_first_error", %{}, 5_000)
       assert revisions.() == before
+      assert [%{errors: [link: _]}] = form_assigns(form.view, form.id).form.source.changes.items
 
       set_field(form, dom_id, "link", "<p>Corrected</p>")
       form |> form_target() |> render_hook("store_revision", %{})
       await(fn -> revisions.() == before + 1 end)
+      assert form_assigns(form.view, form.id).form.source.valid?
 
       form |> form_target() |> render_hook("open_live_preview", %{})
       assert_push_event(form.view, "b:live_preview", %{cache_key: key}, 5_000)

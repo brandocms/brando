@@ -48,7 +48,10 @@ defmodule BrandoAdmin.MenuReviewTest do
       {view, _} = live_form(conn, "/admin/config/navigation/menus/update/#{menu.id}", "menu_form")
       params = view |> render() |> form_params("#menu_form_form") |> put_in(["menu", "sort_items_ids"], ["1", "0"])
       params = put_in(params, ["menu", "items", "0", "key"], key)
-      view |> element("#menu_form_form") |> render_change(Map.put(params, "_target", ["menu", "sort_items_ids"]))
+      # The browser names each input as it changes
+      for input <- [["items", "0", "key"], ["sort_items_ids"]],
+          do: view |> element("#menu_form_form") |> render_change(Map.put(params, "_target", ["menu" | input]))
+
       view |> element("button[phx-click*='review_entry']") |> render_click()
       render_async(view)
       assert has_element?(view, "#menu_form-impact-content .draft-order-item", key)
