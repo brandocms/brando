@@ -31,3 +31,5 @@
 - With groups, a block copied by an editor whose groups may not read galleries gets a gallery variable of its own: the copy shared the original's gallery.
 
 - An entry saved for the first time and edited on in the same form shares the text of the blocks it was made with, and a copy of one holds the last of it.
+
+- An image one editor removes from a block's gallery stays removed when another editor drags or removes one of the others at the same time.

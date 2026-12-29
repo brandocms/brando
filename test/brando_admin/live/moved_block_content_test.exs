@@ -150,7 +150,9 @@ defmodule BrandoAdmin.MovedBlockContentTest do
           {[{:drop, 0}], {:add, :c}, [b: "", c: ""]},
           {[{:add, :c}], {:drop, 0}, [b: "", c: ""]},
           {[{:title, 0, "Mine"}], {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
-          {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]}
+          {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]},
+          {[{:drop, 0}], {:drop, 1}, []},
+          {[{:drag, 1, 0}], {:drop, 1}, [a: "First"]}
         ],
         first <- [:mine, :theirs] do
       @tag gallery: :once, mine: mine, theirs: theirs, shown: shown, first: first

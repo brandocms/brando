@@ -759,6 +759,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
+    # The cast numbers a gallery's objects by their place
+    for {name, now, current, merged} <- [
+          {"the editor removes one before it", [2, 3], [1, 2], [2]},
+          {"the editor drags one before it", [3, 1, 2], [1, 3], [3, 1]},
+          {"the editor drags it", [3, 1, 2], [1, 2], [1, 2]}
+        ] do
+      @tag lists: [[1, 2, 3], now, current, merged]
+      test "merge_list leaves out an image another editor removed when #{name}", %{lists: lists} do
+        [before, now, current, merged] =
+          for list <- lists, do: Enum.with_index(list, &%{"id" => &1, "image_id" => &1 + 100, "sequence" => &2})
+
+        ids = fn list -> Enum.map(list, & &1["id"]) end
+        assert ids.(Ops.merge_list(before, now, current, "gallery_objects")) == ids.(merged)
+      end
+    end
+
     test "merge_list keeps items named alike in the list as it is, in order" do
       x1 = %{"value" => "x", "label" => "1"}
       x2 = %{"value" => "x", "label" => "2"}
