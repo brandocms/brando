@@ -356,55 +356,49 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   # page has, and the gallery stays as it is.
   defp name_pictures(params, ctx, lists, above) when is_map(params) do
     for {field, spec} <- lists, name = Atom.to_string(field), %{} = rows <- [params[name]], reduce: params do
-      params ->
-        list = above ++ [field]
-
-        rows =
-          cond do
-            spec.schema == GalleryObject ->
-              name_pictures(rows, ctx, list)
-
-            spec.cardinality == :one ->
-              name_pictures_in(rows, ctx, spec, list, only_row(ctx, list, rows))
-
-            true ->
-              Map.new(rows, fn {n, row} -> {n, name_pictures_in(row, ctx, spec, list, param_key(ctx, list, row))} end)
-          end
-
-        Map.put(params, name, rows)
+      params -> Map.put(params, name, name_rows(rows, ctx, spec, above ++ [field]))
     end
   end
 
   defp name_pictures(params, _, _, _), do: params
 
-  defp name_pictures_in(row, ctx, spec, list, key),
-    do: name_pictures(row, ctx, Enum.map(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), list ++ [key || ""])
-
-  defp name_pictures(rows, ctx, list) do
+  defp name_rows(rows, ctx, %{schema: GalleryObject}, list) do
     held =
       for {key, _} = held <- Rows.rows(ctx, list),
           media = media(&Rows.value(ctx, list, held, :"#{&1}_id")),
           do: {key, media}
 
     posted = for {_, row} <- rows, key = param_key(ctx, list, row), do: key
+    others = Enum.reject(held, fn {key, _} -> key in posted end)
 
     {rows, _} =
       rows
       |> Enum.sort_by(fn {index, _} -> Integer.parse(index) end)
       |> Enum.map_reduce(%{}, fn {index, row}, uses ->
         media = is_map(row) && is_nil(param_key(ctx, list, row)) && media(&row["#{&1}_id"])
-
-        if media do
-          key = "new-page-#{media}-#{uses[media] || 0}"
-          other? = Enum.any?(held, fn {at, used} -> used == media and at not in [key | posted] end)
-          {{index, Map.put(row, if(other?, do: "id", else: "_key"), key)}, Map.update(uses, media, 1, &(&1 + 1))}
-        else
-          {{index, row}, uses}
-        end
+        if media, do: {{index, name_picture(row, media, uses, others)}, count(uses, media)}, else: {{index, row}, uses}
       end)
 
     Map.new(rows)
   end
+
+  defp name_rows(row, ctx, %{cardinality: :one} = spec, list),
+    do: name_pictures_in(row, ctx, spec, list, only_row(ctx, list, row))
+
+  defp name_rows(rows, ctx, spec, list),
+    do: Map.new(rows, fn {n, row} -> {n, name_pictures_in(row, ctx, spec, list, param_key(ctx, list, row))} end)
+
+  defp name_pictures_in(row, ctx, spec, list, key),
+    do: name_pictures(row, ctx, Enum.map(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), list ++ [key || ""])
+
+  # An `id` that storage lacks is a row that is gone (`part_nameless/2`)
+  defp name_picture(row, media, uses, others) do
+    key = "new-page-#{media}-#{uses[media] || 0}"
+    other? = Enum.any?(others, fn {at, used} -> used == media and at != key end)
+    Map.put(row, if(other?, do: "id", else: "_key"), key)
+  end
+
+  defp count(uses, media), do: Map.update(uses, media, 1, &(&1 + 1))
 
   defp media(value) do
     Enum.find_value(~w(image video), fn type ->
@@ -467,18 +461,21 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   end
 
   defp from_page(ctx, operation, posted) do
-    with key when key != nil <- key(ctx, operation),
-         false <- in_session?(ctx, key) do
-      case {operation["op"], posted} do
-        {"type", %{^key => value}} -> typed_over(ctx, key, Map.put(operation, "value", value))
-        {"type", _} -> if(unset?(ctx, key, posted), do: [Map.put(operation, "value", nil)], else: [])
-        {"add", _} -> if(shows?(ctx, key, posted), do: [operation], else: [])
-        _ -> [operation]
-      end
-    else
-      _ -> []
+    key = key(ctx, operation)
+    if key == nil or in_session?(ctx, key), do: [], else: from_page(ctx, operation, key, posted)
+  end
+
+  defp from_page(ctx, %{"op" => "type"} = operation, key, posted) do
+    case posted do
+      %{^key => value} -> typed_over(ctx, key, Map.put(operation, "value", value))
+      _ -> if unset?(ctx, key, posted), do: [Map.put(operation, "value", nil)], else: []
     end
   end
+
+  defp from_page(ctx, %{"op" => "add"} = operation, key, posted),
+    do: if(shows?(ctx, key, posted), do: [operation], else: [])
+
+  defp from_page(_, operation, _, _), do: [operation]
 
   # A picture on the page has an image or a video. One in a transformer's card
   # isn't among the inputs, and nothing says which it was.

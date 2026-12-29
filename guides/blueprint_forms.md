@@ -187,8 +187,9 @@ around it.
   typed. Restoring it applies that to the rows there are by then.
 * What you pick in a multi-select over a join table, or as a related entry, is
   a row too. If two editors pick the same thing, it is picked once.
-* A gallery in a row travels as one value. If two editors change the same
-  gallery, the last change wins.
+* The pictures of a gallery are rows too, and so are those of a gallery on the
+  entry itself. An image used twice is two pictures, each with its own place,
+  caption and alt text.
 * A relation that the form's `query` leaves out is left alone, on the screen and
   by a save.
 

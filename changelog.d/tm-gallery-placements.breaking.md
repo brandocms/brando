@@ -1,0 +1,3 @@
+- An entry form takes edits to a gallery one picture at a time, and no longer a whole gallery.
+  In a component of your own, replace `send_update(BrandoAdmin.Components.Form, id: form_id, action: :put_gallery, …)` with `action: :edit_rows, field: :gallery, ops: ops`, where `ops` has `{:insert, Ecto.Changeset.change(%Brando.Galleries.GalleryObject{image_id: id}), :last}`, `{:put, key, %{config: %{"alt" => "…"}}}`, `{:reorder, keys}` or `{:remove, key}`. `BrandoAdmin.Components.Form.Input.SubformHelpers.row_key/1` gives a picture's key.
+  `Brando.Galleries.merge_loaded_media/2` and `append_unique_media/2` are gone.

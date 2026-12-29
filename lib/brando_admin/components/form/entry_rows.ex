@@ -311,11 +311,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp field_at(ctx, {[field], nil, nested}) do
     list = [field]
 
-    with %{cardinality: :one} <- Grants.spec(ctx.grants.lists, list) do
-      key = Enum.find_value(Rows.rows(ctx, list), &elem(&1, 0)) || Rows.implicit_key(ctx, list)
-      field_at(ctx, {list, key, nested})
-    else
-      _ -> nil
+    case Grants.spec(ctx.grants.lists, list) do
+      %{cardinality: :one} ->
+        key = Enum.find_value(Rows.rows(ctx, list), &elem(&1, 0)) || Rows.implicit_key(ctx, list)
+        field_at(ctx, {list, key, nested})
+
+      _ ->
+        nil
     end
   end
 
