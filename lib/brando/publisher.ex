@@ -382,9 +382,9 @@ defmodule Brando.Publisher do
       sweep_days: 7`), so older dates, from before the sweep existed, are
       left alone.
     * An entry it has handled no longer matches, so running it again does
-      nothing. With group authorization, one that changed after it was found
-      (its job refused the date, or an editor saved it) is left out. Pages and fragments index
-      both dates, and the window keeps each query to a few days of them.
+      nothing. One that changed after it was found (an editor saved it, or
+      its job refused the date) is left out. Pages and fragments index both
+      dates, and the window keeps each query to a few days of them.
     * A content type whose table cannot be read (an environment whose
       migrations lag) is logged and skipped. An entry whose save fails is
       logged and left alone for a day, or until it is saved again.
@@ -525,13 +525,11 @@ defmodule Brando.Publisher do
 
     save = fn -> apply(context, update, [entry.id, params, :system]) end
 
-    # With group authorization a job may refuse the date and take it back
-    # while the sweep runs: the entry is locked and checked again. The save
-    # evicts the entry's cached queries before the commit, so again after it.
-    result =
-      if Brando.Authorization.Engine.enabled?(),
-        do: Repo.transaction(fn -> save_if_due(schema, entry, action, save) end),
-        else: {:ok, save.()}
+    # The date may change while the sweep runs: an editor moves it, or a job
+    # refuses it and takes it back. The entry is locked and checked again. The
+    # save evicts the entry's cached queries before the commit, so again after
+    # it.
+    result = Repo.transaction(fn -> save_if_due(schema, entry, action, save) end)
 
     case result do
       {:ok, :changed} ->
@@ -557,8 +555,13 @@ defmodule Brando.Publisher do
       {:error, error}
   end
 
-  defp save_if_due(schema, entry, action, save),
-    do: if(still_due?(schema, entry, action), do: save.(), else: :changed)
+  defp save_if_due(schema, entry, action, save) do
+    if still_due?(schema, entry, action) do
+      with {:error, reason} <- save.(), do: Repo.rollback(reason)
+    else
+      :changed
+    end
+  end
 
   # The entry still has the status and date the sweep found, out of the
   # trash: a job that refused its date, or an editor, may have changed it
