@@ -1,6 +1,8 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { holdUploads, replies } from '../../test-support/latency'
-import { dropConnection, restoreConnection, routeLiveSocket, syncLV } from '../../utils'
+import {
+  clickPreviewContent, dropConnection, getPreviewFrame, restoreConnection, routeLiveSocket, syncLV, waitForPreviewReady,
+} from '../../utils'
 
 // A long entry has its first blocks on the page when it opens, and the others as
 // the editor gets near them (`BlockField.Window`, the BlockWindow hook). What
@@ -202,6 +204,27 @@ test.describe('A long entry', () => {
     socket.release()
     await expect(heading(page, 31)).toHaveValue('Heading 31')
     expect(Math.abs(await page.evaluate(() => window.scrollY) - still)).toBeLessThan(200)
+  })
+
+  test('the last block clicked in the preview wins, though the first comes later', async ({ page }) => {
+    const socket = await replies(page)
+    await open(page)
+    await page.locator('.live-preview-toggle').click()
+    await page.locator('.preview-choice').first().click()
+    await waitForPreviewReady(page)
+    await page.getByRole('button', { name: '375px' }).click()
+    await expect(page.locator('.live-preview')).toHaveCSS('width', '375px')
+    const inPreview = n => getPreviewFrame(page).getByRole('heading', { name: `Heading ${n}`, exact: true })
+    await expect(inPreview(37)).toBeAttached()
+    socket.hold()
+    await clickPreviewContent(inPreview(27))
+    await clickPreviewContent(inPreview(37))
+    socket.release()
+    // The first field of the block
+    const focused = block(page, 37).locator('.block-content :focus')
+    await expect(focused).toBeInViewport()
+    await expect(heading(page, 27)).toHaveValue('Heading 27')
+    await expect(focused).toBeInViewport()
   })
 
   test('a link to a footnote opens its drawer in a collapsed container that was not there', async ({ page }) => {

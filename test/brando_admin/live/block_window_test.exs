@@ -288,6 +288,57 @@ defmodule BrandoAdmin.BlockWindowTest do
       end
     end
 
+    test "is shared whole, with a colleague's changes to a block that was never drawn", c do
+      uids = texts!(c, 24)
+      changed = Enum.at(uids, 22)
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      show(colleague, [changed])
+      type(colleague, changed, @root_text, "<p>Theirs</p>")
+      await(fn -> session(c).diffs[changed] not in [nil, %{}] end)
+
+      form = with_target(view, cid_of(view, "#page_form-el"))
+      render_hook(form, "select_preview_target", %{"name" => "blocks"})
+      render_hook(form, "share_link", %{})
+      assert_push_event(view, "b:alert", %{type: "info"}, 5_000)
+      html = Brando.Utils.binary_to_term(Repo.one!(Brando.Sites.Preview).html)
+      texts = Regex.scan(~r/<p>(\d+|Theirs)<\/p>/, html, capture: :all_but_first) |> List.flatten()
+      assert texts == Enum.map(0..21, &to_string/1) ++ ["Theirs", "23"]
+      assert changed in waiting(view)
+    end
+
+    test "comes back from a recovery copy", c do
+      uids = texts!(c, 24)
+      {:ok, entry} = Brando.Blueprint.EntryQuery.get(Page, c.page.id)
+
+      blocks = %{
+        "blocks" =>
+          entry.entry_blocks
+          |> Brando.Drafts.Params.snapshot()
+          |> List.update_at(22, &put_in(&1, ["block", "refs", Access.at(0), "data", "data", "text"], "<p>Copy</p>"))
+          |> List.update_at(23, &put_in(&1, ["block", "description"], "From the copy"))
+      }
+
+      payload = %{
+        "main" => %{"title" => "Long"},
+        "blocks" => blocks,
+        "transformers" => %{},
+        "modules" => Brando.Drafts.Modules.manifest(blocks)
+      }
+
+      id = Ecto.UUID.generate()
+      identity = Brando.Drafts.identity(Page, c.page.id, c.current_user.id, :default)
+      version = Brando.Blueprint.Snapshot.get_current_version(Page)
+      {:ok, _} = Brando.Drafts.write(identity, id, 1, payload, Brando.Drafts.fingerprint(entry), version)
+
+      view = open(c)
+      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => id})
+      await(fn -> said(view, List.last(uids)) == "Module | Text From the copy" end)
+      assert drawn(view) == Enum.take(uids, 20)
+      save(view)
+      assert c.page |> saved() |> Enum.map(&body/1) |> Enum.take(-3) == ["<p>21</p>", "<p>Copy</p>", "<p>23</p>"]
+    end
+
     test "a save leaves on the page what was there", c do
       uids = texts!(c, 25)
       view = open(c)
