@@ -1301,6 +1301,46 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   end
 
   # As in the entry's own inputs: what the form doesn't show isn't saved
+  # The browser writes it into its own input, and sends it with the heading
+  describe "a slug that follows the heading of its row" do
+    @describetag sections: [%{heading: "One"}, %{heading: "Two", slug: "two"}]
+
+    defp slugs(view), do: Enum.map(posted(view), & &1["slug"])
+
+    defp type_heading(view, index, heading, slug) do
+      row = ["brochure", "sections", to_string(index)]
+      event = view |> params() |> put_in(row ++ ["heading"], heading) |> put_in(row ++ ["slug"], slug)
+      view |> target() |> render_hook("validate", event |> Map.put("_target", row ++ ["heading"]) |> with_operation(view))
+    end
+
+    test "is saved with it, and follows until someone writes one", c do
+      {a, b} = editors(c, "slugs")
+      type_heading(a, 0, "One by", "one-by")
+      for view <- [a, b], do: await(fn -> slugs(view) == ["one-by", "two"] end)
+      type_heading(a, 0, "One by A", "one-by-a")
+      for view <- [a, b], do: await(fn -> slugs(view) == ["one-by-a", "two"] end)
+
+      change(b, ["sections", "0", "slug"], "by-hand")
+      type_heading(a, 0, "One by A again", "one-by-a-again")
+      for view <- [a, b], do: await(fn -> headings(view) == ["One by A again", "Two"] end)
+      for view <- [a, b], do: await(fn -> slugs(view) == ["by-hand", "two"] end)
+      save(a)
+      assert [%{heading: "One by A again", slug: "by-hand"}, %{slug: "two"}] = stored(c.entry)
+      assert unsaved(c.entry) == []
+    end
+
+    test "leaves one that was stored, and starts with a new row", c do
+      {a, b} = editors(c, "slugs")
+      type_heading(a, 1, "Two by A", "two-by-a")
+      add(b)
+      type_heading(b, 2, "Three by B", "three-by-b")
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Two by A", "Three by B"] end)
+      for view <- [a, b], do: await(fn -> slugs(view) == ["", "two", "three-by-b"] end)
+      save(a)
+      assert [%{slug: nil}, %{slug: "two"}, %{slug: "three-by-b"}] = stored(c.entry)
+    end
+  end
+
   test "what was typed in an input the row then hides waits until it is shown again", c do
     {a, b} = editors(c)
     change(a, ["sections", "0", "kind"], "link")

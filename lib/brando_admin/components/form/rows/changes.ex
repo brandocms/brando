@@ -26,7 +26,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   custom control, a save). Such an event is compared with what its browser
   had drawn, and only what differs is a change.
 
-    * an input: that input alone. Every other posted value is an echo;
+    * an input: that input alone, and a slug the browser wrote for it. Every
+      other posted value is an echo;
     * a list's drop or sort param: the rows it takes out or moves, told by the
       keys posted at those positions. A row it doesn't list was added since;
     * a drop param sent along with something else: a row on its way out.
@@ -70,11 +71,40 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp row_input(ctx, list, spec, {row, params}, [name | rest] = path, opts) do
     if column = column(spec, name),
-      do: leaf(ctx, list, row, language(spec, column, rest), params[name], opts),
+      do:
+        leaf(ctx, list, row, language(spec, column, rest), params[name], opts) ++
+          slugs(ctx, list, spec, {row, params}, column, opts),
       else: inside(ctx, list ++ [row], spec, params, path, opts)
   end
 
   defp row_input(_, _, _, _, _, _), do: []
+
+  # A slug has no event of its own while it follows its source. As with the
+  # entry's own (`SharedText.Inputs`), one that is stored, that someone wrote
+  # or that is a colleague's stays.
+  defp slugs(ctx, list, spec, {row, params}, source, opts) do
+    for {slug, %{type: :slug} = input} <- spec.inputs,
+        source in List.wrap(input.opts[:source]),
+        {:ok, value} <- [Map.fetch(params, Atom.to_string(slug))],
+        key = Registers.leaf(list, row, slug),
+        {current, order} <- [followed(ctx, key, opts[:user_id])],
+        not same?(spec, slug, value, current),
+        do: ctx |> leaf_edit(list, row, slug, value, Keyword.put(opts, :source, :derived)) |> Map.put(:order, order)
+  end
+
+  defp followed(ctx, key, user_id) do
+    case ctx.registers[key] do
+      nil ->
+        if Registers.stored(ctx.read, key) in [nil, "", :unloaded], do: {nil, nil}
+
+      %{pending?: true, value: value, order: order, operation: %{author_id: ^user_id, source: source}}
+      when value in [nil, ""] or source == :derived ->
+        {value, order}
+
+      _ ->
+        nil
+    end
+  end
 
   defp inside(ctx, row, spec, params, path, opts) do
     nested = for field <- spec.schema.__schema__(:embeds), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}

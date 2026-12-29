@@ -83,7 +83,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket)
       state = ctx.state
       rev = Rows.event_rev(params) || state.rev
-      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev)]
+      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev), user_id: user_id(socket)]
 
       edits =
         if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
@@ -221,7 +221,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
       # A component can write a list or an input this form doesn't have. Only
       # this form saves that.
-      _ when source == :input ->
+      _ when source in [:input, :derived] ->
         :refused
 
       :locked when source == :default ->
