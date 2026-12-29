@@ -509,7 +509,8 @@ defmodule Brando.Revisions do
       has now, and so does a row or a field that is no different, however old its
       value: a colour that is not valid stays as it is stored;
     * the dates of `Brando.Trait.ScheduledPublishing` come back too, and none is
-      set for publishing;
+      set for publishing. Only a publishing date to come takes the permission to
+      schedule;
     * a block whose row is gone comes back as a new row, under its uid;
     * its blocks keep the module version they had, instead of being synced to
       their modules;
