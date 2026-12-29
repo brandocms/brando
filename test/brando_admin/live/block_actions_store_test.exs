@@ -6,6 +6,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   import Brando.EditSessionEditors, only: [await: 1, rows: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockFixtures
   alias Brando.Content.Block
@@ -668,6 +669,17 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  test "a copied block keeps the gallery of its variable, as one of its own", c do
+    {box, _album, [first, _]} = album!(c, "var")
+    view = open(c)
+    click(view, box, "duplicate_block")
+    save(view)
+
+    assert [_box, _other, %{children: [album]}, %{children: [copy]}] = saved(c.page)
+    assert {in_gallery(album), in_gallery(copy)} == {[first.id], [first.id]}
+    assert hd(album.vars).gallery_id != hd(copy.vars).gallery_id
+  end
+
   describe "a module picked for a place" do
     test "above a root block goes above it, wherever it is by then", c do
       view = open(c)
@@ -1001,6 +1013,33 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   end
 
   defp images(%{refs: [ref], vars: [var]}), do: [ref.image_id, var.image_id]
+
+  # A container with a block that has a gallery of one image, in a ref or in a
+  # variable, and an image the gallery does not hold
+  defp album!(c, place) do
+    images = [first, _second] = for _ <- 1..2, do: Factory.insert(:image, creator_id: c.current_user.id)
+    gallery = %{"config_target" => "default", "gallery_objects" => [%{"image_id" => first.id}]}
+    ref = %{"uid" => uid(), "name" => "album", "data" => %{"type" => "gallery", "data" => %{}}, "gallery" => gallery}
+    var = %{type: "gallery", key: "album", label: "Album"}
+
+    {opts, params} =
+      if place == "ref" do
+        {[refs: [Fixtures.ref("album", %{type: "gallery", data: %{}})]], %{"refs" => [ref]}}
+      else
+        {:ok, %{id: id}} = Brando.Galleries.create_gallery(gallery, c.current_user)
+        {[vars: [var]], %{"vars" => [Map.new(var, fn {k, v} -> {to_string(k), v} end) |> Map.put("gallery_id", id)]}}
+      end
+
+    module = Fixtures.module!(c.current_user, "Album", "{% ref refs.album %}", opts)
+    {box, album} = in_container!(c, Map.put(params, "module_id", module.id))
+    {box, album, images}
+  end
+
+  defp in_gallery(%{refs: refs, vars: vars}) do
+    [%{gallery_id: id}] = refs ++ vars
+    objects = from(o in Brando.Galleries.GalleryObject, where: o.gallery_id == ^id, order_by: [o.sequence, o.id])
+    Repo.all(from(o in objects, select: o.image_id))
+  end
 
   defp in_container!(c, params) do
     [box, child] = [uid(), uid()]

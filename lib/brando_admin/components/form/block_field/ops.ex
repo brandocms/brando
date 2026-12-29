@@ -965,19 +965,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     |> update_rows("children", &moved_params(&1, changed_galleries))
   end
 
-  # A var's gallery is one picked from the library: it goes by its id.
-  defp moved_var(var) do
-    var =
-      case var do
-        %{"gallery" => %{"id" => id}} when id not in [nil, ""] ->
-          var |> Map.delete("gallery") |> Map.put("gallery_id", id)
-
-        _ ->
-          var
-      end
-
-    Map.drop(var, ["id", "block_id", "table_row_id"])
-  end
+  defp moved_var(var), do: Map.drop(var, ["id", "block_id", "table_row_id"])
 
   defp update_rows(params, key, fun) do
     case params do
@@ -1018,6 +1006,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A persisted block was unaffected: `changes_to_params/1` ships changes, and
   # `:gallery` is one. `:gallery_objects` rides along for the same reason —
   # without it the gallery would save as an empty one.
+  #
+  # A variable's gallery is written when it is picked, and the variable's cast
+  # takes its id alone (`Brando.Content.Block.var_changeset/4`).
   @snapshot_assocs [
     :block,
     :children,
@@ -1041,7 +1032,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         else: field_params
 
     mod.__schema__(:associations)
-    |> Enum.filter(&(&1 in @snapshot_assocs))
+    |> Enum.filter(&(&1 in @snapshot_assocs and not (mod == Brando.Content.Var and &1 == :gallery)))
     |> Enum.reduce(field_params, fn assoc, acc ->
       case Map.get(struct, assoc) do
         %Ecto.Association.NotLoaded{} ->
@@ -1065,8 +1056,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       else: params |> drop_owner_key(mod, assoc) |> Map.put(to_string(assoc), change_value(value))
   end
 
-  # A belongs_to still loaded from the row while its FK was changed (a
-  # gallery picked or cleared on a saved var): the FK says what it is now.
+  # A belongs_to still loaded from the row while its FK was changed (another
+  # gallery picked for a saved ref): the FK says what it is now.
   defp stale_owner?(struct, mod, assoc, %{id: id}) when not is_nil(id) do
     case mod.__schema__(:association, assoc) do
       %Ecto.Association.BelongsTo{owner_key: owner_key} -> Map.get(struct, owner_key) != id
