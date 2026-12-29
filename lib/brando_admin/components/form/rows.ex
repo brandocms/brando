@@ -247,6 +247,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
       |> leaves(list, {row, stored})
       |> Enum.reduce(%{}, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
 
+    # A gallery is a column here, and an association to Ecto
+    columns = columns -- Map.keys(Rows.galleries(schema))
     (stored || struct(schema)) |> Changeset.cast(params, columns) |> Phoenix.Component.to_form(as: "row")
   end
 

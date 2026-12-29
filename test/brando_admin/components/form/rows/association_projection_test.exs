@@ -287,6 +287,18 @@ defmodule BrandoAdmin.Components.Form.Rows.AssociationProjectionTest do
     end
   end
 
+  # Whether an input is hidden is asked of the row alone, when a save collects it
+  test "a row with a gallery can be read by the conditions of its inputs" do
+    row = Ecto.put_meta(%Brando.RowsTest.TourStop{id: 1, label: "One"}, state: :loaded)
+    tour = Ecto.put_meta(%Brando.RowsTest.Tour{id: 1, stops: [row]}, state: :loaded)
+    registers = &EntryRows.apply_edits(%{}, &1, %{user_id: 1, form: nil}, 1)
+    grants = Grants.new(Grants.lists(Brando.RowsTest.Tour, form(Brando.RowsTest.Tour)), [:stops], true)
+    ctx = Rows.context(tour, %{}, grants, %Rows{})
+    edits = [Changes.leaf_edit(ctx, [:stops], "id-1", :label, "Changed", source: :input)]
+    ctx = Rows.context(tour, registers.(edits), grants, %Rows{})
+    assert Rows.row_form(ctx, [:stops], "id-1")[:label].value == "Changed"
+  end
+
   # The entry was read without its rows: nothing says there are none
   test "rows that were not read are left out of the cast, whatever is pending in them" do
     page = %{
