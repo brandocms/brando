@@ -292,6 +292,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  @doc "`state` with the row ids (`rel_ids`) and the row order `rows` has for `uids`."
+  @spec take_rel_ids(t(), t(), [uid()]) :: t()
+  def take_rel_ids(%__MODULE__{} = state, %__MODULE__{} = rows, uids) do
+    %{
+      state
+      | rel_ids: Map.merge(state.rel_ids, Map.take(rows.rel_ids, uids)),
+        row_order: Map.merge(state.row_order, Map.take(rows.row_order, uids))
+    }
+  end
+
   @doc "The blocks of `state` with unsaved work: inserted, or with a diff."
   @spec edited(t()) :: [uid()]
   def edited(%__MODULE__{} = state) do

@@ -969,8 +969,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     ref = EditSession.ref_for(entry)
     subscribe_session(ref)
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
-    held = held_on_join(socket.assigns[:pending_create], base, opts)
-    join_opts = [user_id: user.id, read_only: read_only?(socket), changed: Keyword.get(opts, :changed, [])]
+    created = socket.assigns[:pending_create]
+    held = held_on_join(created, base, opts)
+
+    join_opts = [
+      user_id: user.id,
+      read_only: read_only?(socket),
+      changed: Keyword.get(opts, :changed, []),
+      wrote: if(created, do: Ops.edited(created.confirmed), else: [])
+    ]
+
     # the rows `held` was built on, for the copies of removed blocks
     loaded = socket.assigns.entry_blocks
 

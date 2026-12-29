@@ -169,6 +169,8 @@ defmodule Brando.EditSession do
       block the caller holds in another version than the session's comes
       back to it as a copy (`rescues` with `copy?: true`) only if it is
       among them.
+    * `:wrote` — the blocks the caller's first save wrote: what it does next
+      can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
   @spec join(ref(), term(), {Ops.t(), Ops.t()}, keyword()) :: {:ok, map()} | {:error, term()}
   def join(ref, field, {%Ops{} = base, %Ops{} = state}, opts \\ []) do
@@ -693,8 +695,8 @@ defmodule Brando.EditSession do
 
   # A replica rejoining onto a session that moved on to other rows: what it
   # holds is carried onto the session's state.
-  defp merge_held(session, field, held, held_base, pid) do
-    case Data.merge_held(session.data, field, held, held_base) do
+  defp merge_held(session, field, held, held_base, pid, opts) do
+    case Data.merge_held(session.data, field, held, held_base, opts) do
       {:joined, _data} ->
         {session, []}
 
@@ -1486,7 +1488,7 @@ defmodule Brando.EditSession do
     # the rows were written: every replica reads them again
     session = do_rebase(session, field, base, {:client, {:detached, pid}}, pid, :saved, pid)
     before = Data.state(session.data, field)
-    {session, conflicts} = merge_held(session, field, held, opts[:held_base] || base, pid)
+    {session, conflicts} = merge_held(session, field, held, opts[:held_base] || base, pid, opts)
 
     {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
     {{:ok, info}, session}
@@ -1500,7 +1502,7 @@ defmodule Brando.EditSession do
 
     before = Data.state(session.data, field)
 
-    case Data.join(session.data, field, base, held, held_base) do
+    case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
         session = %{session | data: data}
         {{:ok, info(session, field, pid, result == :seeded)}, session}
@@ -1516,7 +1518,7 @@ defmodule Brando.EditSession do
         # session was built on: every editor reads them (`:rows_read`)
         session = do_rebase(%{session | data: data}, field, base, :carry, pid, :rows_read, pid)
         before = Data.state(session.data, field)
-        {session, conflicts} = merge_held(session, field, held, held_base, pid)
+        {session, conflicts} = merge_held(session, field, held, held_base, pid, opts)
 
         {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
         {{:ok, info}, session}

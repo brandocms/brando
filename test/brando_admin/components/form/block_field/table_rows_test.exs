@@ -232,6 +232,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
       assert [%{"id" => 6}, %{"id" => 5, "vars" => [%{"id" => 51, "value" => "Ada"}]}] = rows(data)
     end
 
+    # The page was new, so no session ran: its author joins with what the save
+    # wrote, or a colleague has opened the page already
+    test "and its cells keep their ids when an edit made before the page's first save arrives after it" do
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+      late = cell_op({"sync_uid", "r1"}, [%{"sync_uid" => "r1"}, %{"sync_uid" => "r2"}], "Alicia")
+
+      for data <- [Data.new(1), session(base)] do
+        {_how, data} = Data.join(data, @field, base, base, nil, wrote: ["a"])
+        data = submit!(data, late)
+        assert [%{"id" => 1, "vars" => [%{"id" => 11, "value" => "Alicia"}]}, %{"id" => 2}] = rows(data)
+      end
+    end
+
     test "added by a save stays when an edit made before it arrives" do
       base = loaded([{1, "r1", 11}])
 

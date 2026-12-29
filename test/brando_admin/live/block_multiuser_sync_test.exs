@@ -143,6 +143,50 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert {saved_alba.id, saved_alba.sync_uid} == {alba.id, alba.sync_uid}
   end
 
+  # The browser sent the typing before it heard that the entry was saved: the
+  # form has the saved rows by then, and the inputs still name them as new
+  test "typing sent while the first save writes is saved in the rows it wrote", c do
+    a = create(c.conn)
+    text = insert(a, header(c.user))
+    type(a, text, "Alpha")
+    uid = insert(a, table(c.user))
+
+    for {name, n} <- Enum.with_index(~w(Alba Beta)) do
+      add_row(a, uid)
+      set(a, uid, name_path(n), name)
+    end
+
+    token = collect(a)
+    html = render(a)
+    save = html |> form_params("#page_form_form") |> put_in(["page", "status"], "draft") |> Plug.Conn.Query.encode()
+
+    typed =
+      for {uid, path, value} <- [{uid, name_path(0), "Albany"}, {text, text_path(), "Alphabet"}] do
+        params = html |> form_params("#entry_block_form-#{uid}") |> put_in(path, value) |> Map.put("_target", path)
+        {cid_of(a, "#entry_block_form-#{uid}"), Plug.Conn.Query.encode(params)}
+      end
+
+    form = cid_of(a, "#page_form-el")
+
+    queue_events(a, fn push ->
+      push.(form, "hook", "save_form", %{"token" => token, "form" => save})
+      for {cid, params} <- typed, do: push.(cid, "form", "validate_block", params)
+    end)
+
+    "/admin/pages/update/" <> id = assert_patch(a)
+    page = Repo.get!(Brando.Pages.Page, id)
+
+    written = fn ->
+      for %{block: block} <- rows(page), do: {Enum.map(block.table_rows, &{&1.id, names(&1)}), block.refs}
+    end
+
+    assert [{[], [ref]}, {[{alba, {"Alba", alba_cell}}, beta], []}] = written.()
+
+    save(a)
+    assert [{[], [saved_ref]}, {[{^alba, {"Albany", ^alba_cell}}, ^beta], []}] = written.()
+    assert {saved_ref.id, saved_ref.data.data.text} == {ref.id, "Alphabet"}
+  end
+
   test "new table rows keep their identity through a refused first save and the retry", c do
     a = create(c.conn)
     uid = insert(a, table(c.user))
