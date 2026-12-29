@@ -80,6 +80,9 @@ defmodule Brando.Content.Proposals.TranslationWork do
       %{member: %{synchronized: false}} ->
         independent(schema, entry)
 
+      %{pending: {:error, _}} ->
+        Error.fail!(Translations.unreadable_message())
+
       %{source: %{id: _}} = state ->
         result = translation(schema, entry, state, args["language"], after_key, actor)
 

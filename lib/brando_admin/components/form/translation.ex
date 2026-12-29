@@ -97,6 +97,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       decided?: false,
       saved?: false,
       waiting?: false,
+      unreadable?: false,
       behind?: false,
       caught_up?: false,
       acknowledged: [],
@@ -112,6 +113,8 @@ defmodule BrandoAdmin.Components.Form.Translation do
     %{member: member, source: source, pending: current} = state
     entry_id = entry.id
     {decided?, held, pending} = held(previous, current, schema, member)
+    unreadable? = is_tuple(pending) or is_tuple(current)
+    pending = if is_struct(pending), do: pending
     payload = pending && Translations.pending_content(pending, entry)
 
     %{
@@ -136,7 +139,9 @@ defmodule BrandoAdmin.Components.Form.Translation do
       # what the form decides next follows its own save (`decide/2`), until
       # it decides: a parent update in between keeps it
       saved?: match?(%{saved?: true}, previous),
-      waiting?: decided? and waiting?(current, pending),
+      waiting?: decided? and not unreadable? and waiting?(current, pending),
+      # A newer release stored the version, and the form opens without it
+      unreadable?: unreadable?,
       behind?: match?(%{behind?: true}, previous),
       # it caught up with the session in place (`catch_up/2`), until it
       # decides again
@@ -156,8 +161,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
     do: {true, held, current}
 
   defp held(%{decided?: true, applied_version_id: held}, _current, schema, member) do
-    version = Translations.held_version(schema, member, held)
-    {true, if(version, do: version.id, else: held), version}
+    case Translations.held_version(schema, member, held) do
+      %PendingVersion{id: id} = version -> {true, id, version}
+      none -> {true, held, none}
+    end
   end
 
   defp held(_previous, current, _schema, _member), do: {false, nil, current}
@@ -779,11 +786,15 @@ defmodule BrandoAdmin.Components.Form.Translation do
         {gettext("The source changed again. Its changes are loaded when you save the translation.")}
       </p>
 
+      <p :if={@state.unreadable?} class="translation-notice" role="alert" data-translation-unreadable>
+        {Translations.unreadable_message()}
+      </p>
+
       <p :if={@state.structure_changed?} class="translation-structure">
         {gettext("Blocks or rows were added, removed or moved in the source. The form has the new structure.")}
       </p>
 
-      <p :if={@count == 0 and not @state.structure_changed?} class="translation-done">
+      <p :if={@count == 0 and not @state.structure_changed? and not @state.unreadable?} class="translation-done">
         {gettext("Nothing needs translating or reviewing.")}
       </p>
 

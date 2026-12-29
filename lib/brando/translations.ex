@@ -20,6 +20,7 @@ defmodule Brando.Translations do
   """
 
   use Brando.Tracing.Decorator
+  use Gettext, backend: Brando.Gettext
 
   import Ecto.Query
 
@@ -966,7 +967,8 @@ defmodule Brando.Translations do
   @doc """
   What the editor needs to open a synchronized target: its membership, the
   source entry's id and language, and the current pending version with its
-  work items (or nil). Returns nil for entries outside a group.
+  work items, nil or an error (`get_pending_version/2`). Returns nil for entries
+  outside a group.
   """
   def editor_state(schema, entry_id) do
     with true <- synchronized?(schema),
@@ -1034,8 +1036,9 @@ defmodule Brando.Translations do
   # the pending version against the saved translation.
   defp save_target(schema, member, review) do
     group = Repo.one!(from g in Group, where: g.id == ^member.group_id, lock: "FOR UPDATE")
-    # First: reading it may compute the current version again
-    reviewed = held_version(schema, member, review[:version_id])
+    # First: reading it may compute the current version again. One this release
+    # cannot read resolves nothing (`check_target_save/4` refuses its save)
+    reviewed = with {:error, _} <- held_version(schema, member, review[:version_id]), do: nil
     current = current_pending(member.id)
 
     previous =
@@ -1068,7 +1071,9 @@ defmodule Brando.Translations do
   saved content whole: a form without a block field, or without an input for
   a shared value, can't hold the pending version's, and what the save leaves
   stays pending. Any other difference refuses the save with the paths that
-  differ: `{:error, {:source_controlled, paths}}`.
+  differ: `{:error, {:source_controlled, paths}}`. When the version the editor
+  worked from cannot be read, being stored by a newer release, there is nothing
+  to compare with: the save is refused with an error on the changeset.
 
   New blocks and table rows keep the sync identity the pending version gave
   them, which the form does not carry.
@@ -1079,34 +1084,43 @@ defmodule Brando.Translations do
   def check_target_save(schema, entry_id, %Changeset{} = changeset, version_id \\ nil) do
     with true <- synchronized?(schema),
          %Member{role: :target, synchronized: true} = member <- get_member(schema, entry_id) do
-      # A translation in the trash opens and saves in the form like any other
-      {:ok, saved} = load_entry(schema, entry_id, with_deleted: true)
-
-      reference =
-        case held_version(schema, member, version_id) do
-          nil -> saved
-          version -> pending_content(version, saved)
-        end
-
-      changeset = restore_sync_identities(changeset, schema, reference)
-      submitted = Changeset.apply_changes(changeset)
-      module_uids = module_uids([reference, saved, submitted], schema)
-      [expected, kept, actual] = Enum.map([reference, saved, submitted], &owned_by_field(&1, schema, module_uids))
-
-      differing =
-        for field <- Enum.uniq(Map.keys(expected) ++ Map.keys(actual)),
-            [rows, wanted] = [Map.get(actual, field, []), Map.get(expected, field, [])],
-            rows not in [wanted, Map.get(kept, field, [])],
-            row <- (wanted -- rows) ++ (rows -- wanted),
-            do: row
-
-      case differing do
-        [] -> {:ok, changeset}
-        rows -> {:error, {:source_controlled, paths(rows)}}
+      case held_version(schema, member, version_id) do
+        {:error, _} -> {:error, Changeset.add_error(changeset, :base, unreadable_message())}
+        version -> check_against(version, schema, entry_id, changeset)
       end
     else
       _ -> {:ok, changeset}
     end
+  end
+
+  defp check_against(version, schema, entry_id, changeset) do
+    # A translation in the trash opens and saves in the form like any other
+    {:ok, saved} = load_entry(schema, entry_id, with_deleted: true)
+    reference = if version, do: pending_content(version, saved), else: saved
+
+    changeset = restore_sync_identities(changeset, schema, reference)
+    submitted = Changeset.apply_changes(changeset)
+    module_uids = module_uids([reference, saved, submitted], schema)
+    [expected, kept, actual] = Enum.map([reference, saved, submitted], &owned_by_field(&1, schema, module_uids))
+
+    differing =
+      for field <- Enum.uniq(Map.keys(expected) ++ Map.keys(actual)),
+          [rows, wanted] = [Map.get(actual, field, []), Map.get(expected, field, [])],
+          rows not in [wanted, Map.get(kept, field, [])],
+          row <- (wanted -- rows) ++ (rows -- wanted),
+          do: row
+
+    case differing do
+      [] -> {:ok, changeset}
+      rows -> {:error, {:source_controlled, paths(rows)}}
+    end
+  end
+
+  @doc "Why a pending version cannot be used, for the editor: a newer release stored it (`{:newer_format, _}`)."
+  def unreadable_message do
+    gettext(
+      "A newer release of Brando stored this translation's changes from its source, and this one cannot read them. Nothing has been lost: open the translation in the newer release, or save the source again."
+    )
   end
 
   @doc """
@@ -1142,25 +1156,25 @@ defmodule Brando.Translations do
   `changed?` says whether that differs from the saved translation,
   `left_out` holds the block fields the save keeps as saved (as the first
   segment of a path, `"entry_notes"`), and `shared` the pending version's
-  shared values by path. `{:error, :not_found}` for a missing entry.
+  shared values by path. `{:error, :not_found}` for a missing entry, and
+  `{:error, {:newer_format, _}}` for a version this release cannot read.
   """
   def pending_takes(schema, entry_id) do
-    case load_entry(schema, entry_id, with_deleted: true) do
-      {:ok, saved} ->
-        version = get_pending_version(schema, entry_id)
-        payload = if version, do: pending_content(version, saved), else: saved
-        uids = module_uids([saved, payload], schema)
-        left_out = left_out_block_fields(schema)
-        [kept, taken] = Enum.map([saved, payload], &Map.drop(owned_by_field(&1, schema, uids), left_out))
+    with {:ok, saved} <- load_entry(schema, entry_id, with_deleted: true),
+         version when is_nil(version) or is_struct(version) <- get_pending_version(schema, entry_id) do
+      payload = if version, do: pending_content(version, saved), else: saved
+      uids = module_uids([saved, payload], schema)
+      left_out = left_out_block_fields(schema)
+      [kept, taken] = Enum.map([saved, payload], &Map.drop(owned_by_field(&1, schema, uids), left_out))
 
-        shared =
-          for {path, :shared, value} <- Sync.owned_rows(payload, schema, nil, uids), into: %{}, do: {path, value}
+      shared =
+        for {path, :shared, value} <- Sync.owned_rows(payload, schema, nil, uids), into: %{}, do: {path, value}
 
-        digest = :sha256 |> :crypto.hash(:erlang.term_to_binary(Enum.sort(taken), [:deterministic])) |> Base.encode16()
-        {:ok, %{digest: digest, changed?: taken != kept, left_out: left_out, shared: shared}}
-
-      _ ->
-        {:error, :not_found}
+      digest = :sha256 |> :crypto.hash(:erlang.term_to_binary(Enum.sort(taken), [:deterministic])) |> Base.encode16()
+      {:ok, %{digest: digest, changed?: taken != kept, left_out: left_out, shared: shared}}
+    else
+      {:error, {:newer_format, _}} = error -> error
+      _ -> {:error, :not_found}
     end
   end
 
@@ -1272,18 +1286,20 @@ defmodule Brando.Translations do
   as a form that works from it holds it: the current one, or one superseded
   since. `nil` when `member` has none by that id.
 
-  One whose payload cannot be read is replaced by the pending version
+  One whose payload is damaged is replaced by the pending version
   computed again, when the source is as it was for the one held; `nil`
-  otherwise.
+  otherwise. One a newer release stored is not: `{:error, {:newer_format, _}}`.
   """
   def held_version(_schema, _member, nil), do: nil
 
   def held_version(schema, %Member{id: member_id} = member, id) do
     case Repo.get(PendingVersion, id) do
       %PendingVersion{member_id: ^member_id} = version ->
-        if readable?(version, schema),
-          do: Repo.preload(version, :work_items),
-          else: computed_again(schema, member, version)
+        case read_payload(version, schema, member) do
+          :ok -> Repo.preload(version, :work_items)
+          {:error, {:newer_format, _}} = error -> error
+          _damaged -> computed_again(schema, member, version)
+        end
 
       _ ->
         nil
@@ -1978,7 +1994,8 @@ defmodule Brando.Translations do
 
   @doc """
   Returns the pending version of an entry with its work items, or nil. One
-  whose payload cannot be read is computed again first.
+  whose payload is damaged is computed again first. One a newer release stored
+  is not, and cannot be used here: `{:error, {:newer_format, _}}`.
   """
   def get_pending_version(schema, entry_id) do
     case get_member(schema, entry_id) do
@@ -2009,10 +2026,11 @@ defmodule Brando.Translations do
   version taken before the trash holds the names it freed, which another
   entry may have taken since, and one taken in the trash holds their trash
   form. A new gallery ref gets a copy of its gallery
-  (`Sync.own_new_ref_galleries/1`).
+  (`Sync.own_new_ref_galleries/1`), and a block keeps its own anchor,
+  description and slot settings (`Sync.keep_block_settings/2`).
   """
   def pending_content(%PendingVersion{} = version, entry) do
-    payload = version |> decode_payload() |> Sync.own_new_ref_galleries()
+    payload = version |> decode_payload() |> Sync.own_new_ref_galleries() |> Sync.keep_block_settings(entry)
 
     obfuscated =
       case obfuscated_fields(entry) do
@@ -2458,33 +2476,37 @@ defmodule Brando.Translations do
           pending
         end
 
-      nil ->
-        nil
+      none ->
+        none
     end
   end
 
-  # A version whose payload cannot be read says nothing about the
-  # translation. It is computed again from the source, as a stale one is, for
-  # a translation in the trash too. With no source to compute it from (that is
-  # in the trash), there is no version to work from.
+  # A version whose payload is damaged says nothing about the translation. It
+  # is computed again from the source, as a stale one is, for a translation in
+  # the trash too. With no source to compute it from (that is in the trash),
+  # there is no version to work from. One a newer release stored is whole, and
+  # stays for it.
   defp readable_pending(schema, member) do
     version = current_pending(member.id)
 
-    if is_nil(version) or readable?(version, schema) do
-      version
-    else
-      Logger.warning("Pending version #{version.id} of #{inspect(schema)} #{member.entry_id} cannot be read")
-      resync_target(member.group_id, member.id, with_deleted: true)
-      recomputed = current_pending(member.id)
-      if recomputed && recomputed.id != version.id, do: recomputed
+    case version && read_payload(version, schema, member) do
+      ok when ok in [nil, :ok] ->
+        version
+
+      {:error, {:newer_format, _}} = error ->
+        error
+
+      _damaged ->
+        Logger.warning("Pending version #{version.id} of #{inspect(schema)} #{member.entry_id} cannot be read")
+        resync_target(member.group_id, member.id, with_deleted: true)
+        recomputed = current_pending(member.id)
+        if recomputed && recomputed.id != version.id, do: recomputed
     end
   end
 
-  defp readable?(version, schema) do
-    payload = decode_payload(version)
-    is_struct(payload, schema) and complete?(payload)
-  rescue
-    ArgumentError -> false
+  defp read_payload(version, schema, member) do
+    with {:ok, payload} <- EntryDocument.decode(version.payload, schema, member.entry_id),
+         do: if(complete?(payload), do: :ok, else: {:error, :invalid_snapshot})
   end
 
   # Whether every record in a payload has every relation of its own
@@ -2941,11 +2963,12 @@ defmodule Brando.Translations do
   the texts are written into the saved translation), or `{:error, reason}`:
   `:not_translation` for an entry that is not a synchronized translation,
   `:not_found`, `:unbuildable` when the version cannot be put into a
-  changeset whole (a block whose module no longer matches it).
+  changeset whole (a block whose module no longer matches it),
+  `{:newer_format, _}` when a newer release stored it.
   """
   def work_changeset(schema, entry_id, texts, user) do
-    with %{member: %Member{role: :target, synchronized: true} = member, pending: pending} <-
-           editor_state(schema, entry_id),
+    with %{member: %Member{role: :target, synchronized: true} = member, pending: pending}
+         when not is_tuple(pending) <- editor_state(schema, entry_id),
          {:ok, saved} <- load_entry(schema, entry_id, with_deleted: true) do
       payload = if pending, do: pending_content(pending, saved), else: saved
       texts = repoint_text_links(texts, member.language)
@@ -2956,6 +2979,7 @@ defmodule Brando.Translations do
         :error -> {:error, :unbuildable}
       end
     else
+      %{pending: {:error, _} = error} -> error
       nil -> {:error, :not_translation}
       %{} -> {:error, :not_translation}
       _ -> {:error, :not_found}

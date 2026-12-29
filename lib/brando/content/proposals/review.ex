@@ -150,9 +150,22 @@ defmodule Brando.Content.Proposals.Review do
       preview?: Brando.LivePreview.has_live_preview_target(schema),
       preview_targets: preview_targets(schema),
       placeholders: placeholders(target, schema, proposal),
-      problems: problems(proposal, target)
+      problems: problems(proposal, target) ++ unreadable_version(target, proposal)
     }
   end
+
+  # What a translate or a sync would save cannot be shown, nor saved
+  defp unreadable_version({schema, id} = target, %{status: status} = proposal) when status in ~w(pending approved) do
+    with true <-
+           Enum.any?(proposal.operations, &match?(%type{target: ^target} when type in [Translate, SyncTranslation], &1)),
+         {:error, _} <- Translations.get_pending_version(schema, id) do
+      [%{code: :unreadable_version, message: Translations.unreadable_message(), operation: nil, target: target, key: nil}]
+    else
+      _ -> []
+    end
+  end
+
+  defp unreadable_version(_target, _proposal), do: []
 
   # The copy is made as the proposal is applied, and stays unpublished: its
   # texts are still to translate. Its page is previewed as a copy made and
@@ -328,7 +341,8 @@ defmodule Brando.Content.Proposals.Review do
          %{entry_id: source_id} <- Enum.find(Translations.list_members(group_id), &(&1.role == :source)),
          {:ok, saved} <- Translations.load_entry(schema, id, with_deleted: true) do
       source = readable_source(schema, source_id)
-      version = Translations.get_pending_version(schema, id)
+      # One this release cannot read is refused (`unreadable_version/2`)
+      version = with {:error, _} <- Translations.get_pending_version(schema, id), do: nil
       entry = if version, do: Translations.pending_content(version, saved), else: saved
 
       {open, previous} = open_work(version)

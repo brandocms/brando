@@ -1182,6 +1182,8 @@ defmodule Brando.Content.Proposals do
         )
       )
 
+  defp not_a_translation({:newer_format, _version}), do: problem(:unreadable_version, Translations.unreadable_message())
+
   defp not_a_translation(_reason),
     do:
       problem(
@@ -3018,6 +3020,8 @@ defmodule Brando.Content.Proposals do
         "content_proposals",
         "The translation's pending version could not be opened. Open the translation in the admin, then read translation_work again."
       )
+
+  defp translate_failed({:newer_format, _version}), do: Translations.unreadable_message()
 
   defp translate_failed(_reason),
     do:
