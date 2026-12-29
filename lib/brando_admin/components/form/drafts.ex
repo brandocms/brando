@@ -57,6 +57,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         initialized?: true,
         id: Ecto.UUID.generate(),
         identity: identity,
+        environment: Drafts.environment(identity),
         generation: 0,
         persisted: 0,
         baseline: baseline,
@@ -538,13 +539,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   defp write_capture(socket, draft, generation, payload) do
     version = Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema)
+    opts = [environment: draft[:environment]]
 
-    case Drafts.write(draft.identity, draft.id, generation, payload, draft.base_fingerprint, version) do
+    case Drafts.write(draft.identity, draft.id, generation, payload, draft.base_fingerprint, version, opts) do
       {:error, :closed} ->
         # Another tab can discard/resolve an equivalent copy. Keep that original
         # closed, but store this tab's subsequent edit under a fresh session ID.
         next = %{draft | id: Ecto.UUID.generate()}
-        {next, Drafts.write(next.identity, next.id, generation, payload, next.base_fingerprint, version)}
+        {next, Drafts.write(next.identity, next.id, generation, payload, next.base_fingerprint, version, opts)}
 
       result ->
         {draft, result}

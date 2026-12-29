@@ -682,7 +682,7 @@ defmodule Brando.Content.Proposals.ImageReplacement do
 
     discarded = discard_jobs(new_id)
     Images.Source.hand_over(new, replaced)
-    Repo.delete!(new)
+    Repo.delete!(Brando.Drafts.delete_with_drafts(new))
 
     prefix = Tenant.current_prefix()
 

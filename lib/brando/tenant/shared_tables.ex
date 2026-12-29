@@ -31,6 +31,8 @@ defmodule Brando.Tenant.SharedTables do
     content_transfer_receipts
     crypto_marker
     entry_drafts
+    entry_recovery_drafts
+    entry_recovery_edits
     environments
     markdown_webhook_deliveries
     environment_operation_logs

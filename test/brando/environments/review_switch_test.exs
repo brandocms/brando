@@ -2,6 +2,8 @@ defmodule Brando.Environments.ReviewSwitchTest do
   # Not async: swaps the repo and tenant settings to exercise real transactions.
   use ExUnit.Case, async: false
 
+  import Brando.Test.Contention, only: [commit: 1, hold: 1, waiter: 1]
+  import Brando.Test.RecoveryDrafts, only: [draft: 3, edit: 3, store: 2]
   import Brando.Test.Support, only: [put_test_env: 2]
   alias Brando.Assets.SiteAssets
   alias Brando.Authorization.{Groups, Migration, Scope}
@@ -9,6 +11,7 @@ defmodule Brando.Environments.ReviewSwitchTest do
   alias Brando.Environments.Schema
   alias Brando.Impact.Environments, as: Impact
   alias Brando.Notifications.Route
+  alias Brando.Pages.Page
   alias Brando.Tenant
   alias Brando.Tenant.Registry
   alias Brando.Test.Committed
@@ -634,6 +637,47 @@ defmodule Brando.Environments.ReviewSwitchTest do
       end)
 
     assert {:ok, %{active: true}} = SiteAssets.activate_set(set.id)
+  end
+
+  describe "unsaved work" do
+    # A page in each environment, and a write of an edit to it. The live
+    # site's host moves with the switch, so both rows are written.
+    setup %{live: live, prefix: prefix, site: site, user: user} do
+      writes =
+        for prefix <- [Tenant.prefix(site, live), prefix] do
+          page = %Page{title: "Page", uri: "page", language: :en, template: "default.html", status: :draft}
+          page = Repo.insert!(page, prefix: prefix)
+          {:ok, content_id} = Registry.content_id(prefix)
+          draft = Tenant.with_prefix(prefix, fn -> draft(page, user, content_id: content_id) end)
+          fn -> store(draft, [edit("title", "Typed", 1)]) end
+        end
+
+      %{writes: writes}
+    end
+
+    test "being stored does not hold up the switch", %{staging: staging, job: job, writes: writes} do
+      held = Enum.map(writes, &hold/1)
+      assert :ok = Task.await(Task.async(fn -> EnvironmentSetLive.perform(job) end), 10_000)
+      assert Registry.get_environment(staging.id).live
+      for write <- held, do: assert({:ok, :open} = commit(write))
+    end
+
+    test "is stored while the switch has the environments", %{job: job, writes: writes} do
+      during_switch(job, fn ->
+        for write <- writes, do: assert({:ok, :open} = Task.await(Task.async(write), 5_000))
+      end)
+    end
+
+    # An account's own form: its table is not the environment's
+    test "is stored before the content is named anew, or finds it so", %{prefix: prefix, user: user} do
+      {:ok, content_id} = Registry.content_id(prefix)
+      draft = Tenant.with_prefix(prefix, fn -> draft(user, user, content_id: content_id) end)
+      write = hold(fn -> store(draft, [edit("name", "Typed", 1)]) end)
+      rename = waiter(fn -> Registry.put_content_id(prefix, Ecto.UUID.generate()) end)
+      assert {:ok, :open} = commit(write)
+      assert :ok = Task.await(rename)
+      assert {:error, :content_replaced} = store(draft, [edit("name", "Late", 2)])
+    end
   end
 
   defp during_switch(job, check) do

@@ -4,10 +4,12 @@ defmodule Brando.TenantMigrationTest do
   use ExUnit.Case, async: false
   use Brando.ConnCase
 
+  alias Brando.Drafts
   alias Brando.Environments.Schema
   alias Brando.Sites.Lockdown
   alias Brando.Tenant.Migration
   alias Brando.Tenant.Registry
+  alias Brando.Test.RecoveryDrafts
 
   defmodule Migrator do
     @behaviour Brando.Environments.Migrator
@@ -165,6 +167,40 @@ defmodule Brando.TenantMigrationTest do
     assert File.read!(legacy_file) == "legacy media"
   end
 
+  # Unsaved work on a record that is not in the copied schema: these stubs copy no tables
+  defp unsaved!(creator) do
+    {:ok, _} =
+      Drafts.write(Drafts.identity(Brando.Users.User, creator.id, creator.id), Ecto.UUID.generate(), 1, %{}, "base", 0)
+
+    draft = RecoveryDrafts.draft(creator, creator, scope: "public")
+    {:ok, :open} = RecoveryDrafts.store(draft, [RecoveryDrafts.edit("name", "Unsaved", 1)])
+    draft
+  end
+
+  defp unsaved_in(scope, creator) do
+    identity = %{Drafts.identity(Brando.Users.User, creator.id, creator.id) | scope: scope}
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity)
+    {length(copies), Enum.map(drafts, & &1.review_only)}
+  end
+
+  test "gives the editors' unsaved work to the site once it is whole", %{creator: creator} do
+    draft = unsaved!(creator)
+
+    assert {:error, {:public_migration_failed, :media_copy_failed, :ok}} =
+             Migration.migrate_public(site_attrs("unsaved"), creator,
+               public_data_migrator: PublicMigrator,
+               public_media_migrator: FailingMediaMigrator
+             )
+
+    assert unsaved_in("public", creator) == {1, [false]}
+
+    assert {:ok, _} = Migration.migrate_public(site_attrs("unsaved"), creator, public_data_migrator: PublicMigrator)
+    assert unsaved_in("public", creator) == {0, []}
+    # Not for review only: it was made on this content
+    assert unsaved_in("tenant_unsaved_production", creator) == {1, [false]}
+    assert RecoveryDrafts.values(draft) == %{"name" => "Unsaved"}
+  end
+
   test "removes the partial site when public data copying fails", %{creator: creator} do
     assert {:error, {:public_migration_failed, :public_copy_failed, :ok}} =
              Migration.migrate_public(site_attrs("failed-legacy-migration"), creator,
@@ -231,6 +267,8 @@ defmodule Brando.TenantMigrationTest do
 
   describe "after a migrator that relocates the content" do
     test "keeps the site and its Production schema when a later step fails", %{creator: creator} do
+      unsaved!(creator)
+
       assert {:error, {:migration_incomplete, :media, :media_copy_failed}} =
                Migration.migrate_public(site_attrs("relocated-media"), creator,
                  public_data_migrator: RelocatingPublicMigrator,
@@ -240,6 +278,8 @@ defmodule Brando.TenantMigrationTest do
       assert_received {:public_data_migrated, "public", "tenant_relocated-media_production"}
       assert %{} = Registry.get_site_by_key("relocated-media")
       assert Schema.exists?("tenant_relocated-media_production")
+      # With the entries, which are nowhere else
+      assert unsaved_in("tenant_relocated-media_production", creator) == {1, [false]}
     end
 
     test "the task says where the content is and how to finish, and its commands do", %{creator: creator} do

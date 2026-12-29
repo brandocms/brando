@@ -193,8 +193,7 @@ defmodule Brando.SoftDelete.Query do
       )
     end
 
-    {count, nil} = Repo.delete_all(from t in query, where: t.id in ^Enum.map(others, & &1.id))
-    {count + purged, nil}
+    {delete_videos(query, Enum.map(others, & &1.id)) + purged, nil}
   end
 
   defp clean_up_schema(schema) do
@@ -222,9 +221,10 @@ defmodule Brando.SoftDelete.Query do
   Deletes the entries `ids` of `schema` that are in the trash for good, now,
   in the caller's transaction: what the scheduled purge does for an expired
   row (revisions, notes, translation membership through
-  `Brando.Translations.entries_deleted/2`, the context's `before_purge/2`), and
-  the activity log records `actor` deleting each one, with `details` saying
-  why. Rows not in the trash are left.
+  `Brando.Translations.entries_deleted/2`, every account's unsaved work on it
+  through `Brando.Drafts.entries_deleted/2`, the context's `before_purge/2`),
+  and the activity log records `actor` deleting each one, with `details`
+  saying why. Rows not in the trash are left.
 
   Returns `:ok`, or `{:error, {:referenced, constraint}}` when something still
   refers to one of them: the purge is rolled back to a savepoint, nothing is
@@ -380,6 +380,7 @@ defmodule Brando.SoftDelete.Query do
     Brando.Content.Proposals.Baseline.forget(schema, ids)
     Brando.Notes.entries_purged(schema, ids)
     Brando.Translations.entries_deleted(schema, ids)
+    Brando.Drafts.entries_deleted(schema, ids)
     before_purge(schema, ids)
     Repo.delete_all(from t in schema, where: t.id in ^ids)
   end
@@ -478,8 +479,19 @@ defmodule Brando.SoftDelete.Query do
     do: :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:slow_failure_ms, @slow_failure_ms)
 
   defp purge_video(query, video) do
-    Brando.Videos.Uploader.delete_remote(video, fn ->
-      match?({1, _}, Repo.delete_all(from t in query, where: t.id == ^video.id))
-    end)
+    Brando.Videos.Uploader.delete_remote(video, fn -> delete_videos(query, [video.id]) == 1 end)
+  end
+
+  # Unlike `purge_rows/2`'s, these rows are not locked before the delete,
+  # which leaves those restored meanwhile: only the deleted lose their drafts
+  defp delete_videos(query, ids) do
+    {:ok, count} =
+      Repo.transaction(fn ->
+        {count, deleted} = Repo.delete_all(from t in query, where: t.id in ^ids, select: t.id)
+        Brando.Drafts.entries_deleted(Brando.Videos.Video, deleted)
+        count
+      end)
+
+    count
   end
 end
