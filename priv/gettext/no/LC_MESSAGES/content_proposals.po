@@ -255,6 +255,11 @@ msgstr "En modul er endret etter at forslaget ble laget. Se gjennom det på nytt
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "A newer release of Brando applied this proposal, and this one cannot read what it replaced. Undo it in the newer release. Nothing was changed."
+msgstr "En nyere utgave av Brando tok i bruk dette forslaget, og denne kan ikke lese det som ble erstattet. Angre det i den nyere utgaven. Ingenting ble endret."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "A newer version of this proposal exists. Review it instead."
 msgstr "Det finnes en nyere versjon av forslaget. Se gjennom den i stedet."
 
@@ -347,6 +352,11 @@ msgstr "En oppføring i dette forslaget har blitt en synkronisert oversettelse s
 #, elixir-autogen, elixir-format
 msgid "An image cannot be replaced with itself."
 msgstr "Et bilde kan ikke erstattes med seg selv."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "Another environment's content has been copied here since the proposal was applied, so there is nothing to undo. Nothing was changed."
+msgstr "Innholdet fra et annet miljø er kopiert hit siden forslaget ble tatt i bruk, så det er ingenting å angre. Ingenting ble endret."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
@@ -1069,6 +1079,11 @@ msgstr "Ukjent forhåndsvisning %{name}. Denne innholdstypen har: %{names}."
 #, elixir-autogen, elixir-format
 msgid "Unknown proposal origin."
 msgstr "Ukjent opphav for forslaget."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "What this entry held before the proposal cannot be read, so its changes cannot be shown."
+msgstr "Det oppføringen inneholdt før forslaget, kan ikke leses, så endringene kan ikke vises."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format

@@ -1695,6 +1695,10 @@ scheduled, the webhooks that were paused because it was a copy resume.
 Webhooks paused by hand or after failing deliveries stay paused, and the
 previous live environment keeps its webhooks as they were.
 
+[Proposals](content_assistant.md#undoing-a-proposal) applied in the target
+before the copy can't be undone: what they changed is replaced. Those applied
+in the source can still be undone there.
+
 Copying requires `pg_dump` and `psql` compatible with the target PostgreSQL
 server. Brando finds them on `PATH`; explicit locations can be configured when
 needed:
@@ -3907,6 +3911,10 @@ site `acme`.
      here: schedule it again. An entry's `publish_at` and `unpublish_at` are
      carried out by `Brando.Worker.ScheduledPublishingSweep`, in Production
      and in Staging.
+   * A revision naming a field or an option that no code here has, a damaged
+     one, and one a newer Brando release stored stay in the history, but can't
+     be opened, compared or restored here: they hold the source's user ids.
+     A pending translation like that is computed again from its source entry.
    * Forms that email their recipients on a submission start sending from
      here once visitors reach the site. Check the addresses.
    * Images and files stored on a CDN stay in the source's bucket and were

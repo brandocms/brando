@@ -96,6 +96,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       decided?: false,
       saved?: false,
       waiting?: false,
+      unreadable?: false,
       behind?: false,
       caught_up?: false,
       acknowledged: [],
@@ -110,10 +111,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
   defp build(schema, entry, state, previous, user) do
     %{member: member, source: source, pending: current} = state
     entry_id = entry.id
-    {decided?, held, pending} = held(previous, current, schema, member)
+    %{pending: pending} = version = version_state(previous, current, schema, member)
     payload = pending && Translations.pending_content(pending, entry)
 
-    %{
+    Map.merge(version, %{
       schema: schema,
       entry_id: entry_id,
       role: member.role,
@@ -124,18 +125,13 @@ defmodule BrandoAdmin.Components.Form.Translation do
       missing_languages: missing_languages(schema, entry),
       languages_in_trash: languages_in_trash(schema, member.group_id),
       can_create?: can_create?(schema, user),
-      pending: pending,
       payload: payload,
       items: items(schema, pending, payload, member.language),
       structure_changed?: payload != nil and structure(payload, schema) != structure(entry, schema),
       changes?: payload != nil and changes?(schema, payload, pending),
-      # The version the form holds (`nil` for none), once it decided.
-      applied_version_id: held,
-      decided?: decided?,
       # what the form decides next follows its own save (`decide/2`), until
       # it decides: a parent update in between keeps it
       saved?: match?(%{saved?: true}, previous),
-      waiting?: decided? and waiting?(current, pending),
       behind?: match?(%{behind?: true}, previous),
       # it caught up with the session in place (`catch_up/2`), until it
       # decides again
@@ -144,6 +140,22 @@ defmodule BrandoAdmin.Components.Form.Translation do
       stale?: false,
       # Translate with AI (`Form.TranslationFill`), where AI is configured
       ai?: ai?(member)
+    })
+  end
+
+  defp version_state(previous, current, schema, member) do
+    {decided?, held, version} = held(previous, current, schema, member)
+    pending = if is_struct(version), do: version
+    unreadable? = is_tuple(version) or is_tuple(current)
+
+    %{
+      pending: pending,
+      # The version the form holds (`nil` for none), once it decided.
+      applied_version_id: held,
+      decided?: decided?,
+      waiting?: decided? and not unreadable? and waiting?(current, pending),
+      # A newer release stored it, and the form opens without it
+      unreadable?: unreadable?
     }
   end
 
@@ -155,8 +167,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
     do: {true, held, current}
 
   defp held(%{decided?: true, applied_version_id: held}, _current, schema, member) do
-    version = Translations.held_version(schema, member, held)
-    {true, if(version, do: version.id, else: held), version}
+    case Translations.held_version(schema, member, held) do
+      %PendingVersion{id: id} = version -> {true, id, version}
+      none -> {true, held, none}
+    end
   end
 
   defp held(_previous, current, _schema, _member), do: {false, nil, current}
@@ -768,11 +782,15 @@ defmodule BrandoAdmin.Components.Form.Translation do
         {gettext("The source changed again. Its changes are loaded when you save the translation.")}
       </p>
 
+      <p :if={@state.unreadable?} class="translation-notice" role="alert" data-translation-unreadable>
+        {Translations.unreadable_message()}
+      </p>
+
       <p :if={@state.structure_changed?} class="translation-structure">
         {gettext("Blocks or rows were added, removed or moved in the source. The form has the new structure.")}
       </p>
 
-      <p :if={@count == 0 and not @state.structure_changed?} class="translation-done">
+      <p :if={@count == 0 and not @state.structure_changed? and not @state.unreadable?} class="translation-done">
         {gettext("Nothing needs translating or reviewing.")}
       </p>
 

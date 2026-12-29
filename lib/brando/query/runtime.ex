@@ -472,6 +472,9 @@ defmodule Brando.Query.Runtime do
 
       {:ok, {_, {_, revisioned_entry}}} ->
         {:ok, revisioned_entry}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -787,6 +790,10 @@ defmodule Brando.Query.Runtime do
 
       {:error, {:revision, :not_found}} ->
         {:error, {schema_atom, :not_found}}
+
+      # One that cannot be read (`Brando.Revisions.get_revision/3`)
+      {:error, {:revision, _reason}} = error ->
+        error
 
       query ->
         query
