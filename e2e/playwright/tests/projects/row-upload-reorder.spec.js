@@ -1,39 +1,15 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
 import { drag } from '../../test-support/richTextRows'
-import { replies } from '../../test-support/latency'
+import { holdUploads, replies } from '../../test-support/latency'
 import { seededMedia } from '../../test-support/seededMedia'
 
 // An upload into a row names the row by its key as well as its index, so it
 // lands in the row it was started in when the rows are reordered while it
 // uploads (#3899): the key is the one the browser takes when the file is
-// picked. The upload's frames are held on the socket until the rows have
-// changed. A removed row and a new row saved meanwhile are in
-// subform_relation_test.exs and table_row_upload_test.exs.
-
-async function holdUploads(page) {
-  const held = []
-  let hold = true
-  await page.routeWebSocket(/\/live\/websocket/, ws => {
-    const server = ws.connectToServer()
-    ws.onMessage(message => {
-      const upload = typeof message === 'string' ? message.includes('"lvu:') : message.includes('lvu:')
-      if (hold && upload) held.push(message)
-      else server.send(message)
-    })
-    held.server = server
-  })
-  return {
-    held,
-    hold() {
-      hold = true
-    },
-    release() {
-      hold = false
-      for (const message of held.splice(0)) held.server.send(message)
-    },
-  }
-}
+// picked. The upload is held until the rows have changed. A removed row and a
+// new row saved meanwhile are in subform_relation_test.exs and
+// table_row_upload_test.exs.
 
 async function fixture(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })

@@ -98,3 +98,29 @@ export const replies = async page => {
     },
   }
 }
+
+// Holds the frames of a file's upload on their way to the server, from the
+// start or from `hold()`, until `release()`. `held` has those waiting.
+export async function holdUploads(page) {
+  const held = []
+  let hold = true
+  await page.routeWebSocket(/\/live\/websocket/, ws => {
+    const server = ws.connectToServer()
+    ws.onMessage(message => {
+      const upload = typeof message === 'string' ? message.includes('"lvu:') : message.includes('lvu:')
+      if (hold && upload) held.push(message)
+      else server.send(message)
+    })
+    held.server = server
+  })
+  return {
+    held,
+    hold() {
+      hold = true
+    },
+    release() {
+      hold = false
+      for (const message of held.splice(0)) held.server.send(message)
+    },
+  }
+}

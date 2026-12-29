@@ -369,9 +369,9 @@ defmodule E2EFixtureController do
   end
 
   # Page 1 with 40 more blocks than it has, numbered in their descriptions: a
-  # heading ("Heading 1"), then a text ("Text 2") and so on. The 25th and the
-  # 38th are texts with a footnote and an anchor, and the 39th is a container
-  # with a team of two in it.
+  # heading ("Heading 1"), then a text ("Text 2") and so on. The 4th is an image
+  # without one, the 25th and the 38th are texts with a footnote and an anchor,
+  # and the 39th is a container with a team of two in it.
   defp build_scenario("long-entry") do
     user = get_admin_user()
     for n <- 1..40, do: add_numbered_root(n, numbered_block(user, n))
@@ -683,6 +683,7 @@ defmodule E2EFixtureController do
     container_block(user, [Ecto.Changeset.put_assoc(team, :children, members)])
   end
 
+  defp numbered_block(user, 4), do: module_block(user, "Single Image with Caption", [])
   defp numbered_block(user, n) when rem(n, 2) == 1, do: heading_block(user, n)
   defp numbered_block(user, n), do: module_block(user, "Rich Text Article", refs: %{"content" => "<p>Text #{n}</p>"})
   defp heading_block(user, n), do: module_block(user, "Styled Header", refs: %{"h1" => "Heading #{n}"})

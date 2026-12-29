@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { replies } from '../../test-support/latency'
+import { holdUploads, replies } from '../../test-support/latency'
 import { dropConnection, restoreConnection, routeLiveSocket, syncLV } from '../../utils'
 
 // A long entry has its first blocks on the page when it opens, and the others as
@@ -131,6 +131,27 @@ test.describe('A long entry', () => {
     await expect(field).toHaveValue('Headnew and old ing 19')
     await expect(field).toBeFocused()
     expect(Math.abs(await top(field) - before)).toBeLessThanOrEqual(1)
+  })
+
+  test('an upload goes on while the rest of the entry is drawn, and lands in its block', async ({ page }) => {
+    const uploads = await holdUploads(page)
+    await open(page)
+    const field = block(page, 4).locator('.picture-block .media-field--block')
+    await field.locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
+    await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
+
+    for (let n = 10; n <= 40; n += 5) {
+      await scrollTo(block(page, n))
+      await settled(page)
+    }
+    uploads.release()
+    await expect(field).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
+    const image = await field.getAttribute('data-asset-id')
+    await scrollTo(block(page, 4))
+    await expect(field.locator('.media-field-preview img')).toBeVisible()
+    await save(page)
+    await visit(page)
+    await expect(field).toHaveAttribute('data-asset-id', image)
   })
 
   test('a block is dragged past others that are not there yet', async ({ page }) => {
