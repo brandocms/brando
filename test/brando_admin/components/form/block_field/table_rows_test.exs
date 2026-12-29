@@ -356,6 +356,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
     end
   end
 
+  # An editor comes back with the rows from before a save, while another save
+  # runs. What they typed before they read the rows again names the old ones.
+  test "typing that names the rows from before a save keeps a new one through the next save too" do
+    stale = loaded([{1, "r1", 11}, {2, "r2", 12}])
+    all = [{1, "r1", 11}, {2, "r2", 12}, {3, "r3", 13}]
+    data = all |> loaded() |> session() |> Data.mark_save(@field, :a, 0)
+
+    {{:merged, []}, data} = Data.join(data, @field, loaded(all), stale, stale)
+    late = cell_op({"id", 1}, [%{"id" => 1}, %{"id" => 2}], "Alicia")
+    assert data |> saved(all) |> submit!(late) |> names() == [1, 2, 3]
+  end
+
   test "rows two editors add at once are both there, each once" do
     base = loaded([{1, "r1", 11}])
     before = [row(@alice, "Alice")]

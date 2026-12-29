@@ -332,9 +332,11 @@ defmodule Brando.EditSession.Data do
       entry ->
         {state, conflicts, marks} = rebased_state(entry, new_base, mode, now)
         # the rows' ids stay for blocks that had unsaved work when the save
-        # read them: ops made then name new rows by uid, and for blocks whose
-        # rows it changed: ops made before name the rows there were
-        state = Ops.keep_rel_ids(state, Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base))
+        # read them: ops made then name new rows by uid, for blocks whose rows
+        # it changed: ops made before name the rows there were, and for the
+        # ones that had them for an editor who is behind (`merge_held/5`)
+        kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
+        state = Ops.keep_rel_ids(state, kept)
         new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: entry.rev + 1})
         {:ok, put_field(data, field, entry), conflicts}
