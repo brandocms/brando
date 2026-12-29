@@ -229,7 +229,9 @@ defmodule Brando.EditSession.RowsTest do
     end
 
     test "keeps the place of a colleague's unsaved row", %{stored: stored} do
-      text = nil |> edit(insert("new-b", "id-1", @seen), @bob) |> edit(move("id-3", nil, ["id-1", "new-b", "id-2", "id-3"]))
+      text =
+        nil |> edit(insert("new-b", "id-1", @seen), @bob) |> edit(move("id-3", nil, ["id-1", "new-b", "id-2", "id-3"]))
+
       text = discard(text, text, @alice, stored)
       assert shown(text, stored) == [{"id-1", "One"}, {"new-b", nil}, {"id-2", "Two"}, {"id-3", "Three"}]
     end

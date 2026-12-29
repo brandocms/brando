@@ -157,8 +157,10 @@ defmodule Brando.EditSession.Entry do
 
   # Only the rows this editor moved go back. The order also has the places of
   # rows not stored yet, and what others have moved.
-  defp placed(%{key: {:order, _, _, _}, source: :discard, value: stored} = edit, %{value: value} = previous, client),
-    do: %{edit | value: Rows.put_back(value, stored, for({row, id} <- previous[:moved] || %{}, id == client.user_id, do: row))}
+  defp placed(%{key: {:order, _, _, _}, source: :discard, value: stored} = edit, %{value: value} = previous, client) do
+    mine = for {row, id} <- previous[:moved] || %{}, id == client.user_id, do: row
+    %{edit | value: Rows.put_back(value, stored, mine)}
+  end
 
   defp placed(edit, _, _), do: edit
 
