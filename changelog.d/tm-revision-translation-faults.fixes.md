@@ -6,7 +6,7 @@
 
 - Restoring a revision while the purge runs no longer leaves the entry without an active revision.
 
-- A scheduled revision that is moved or cancelled just as its job starts is not published.
+- An entry or a revision whose schedule is moved or cancelled just as its job starts is not published, and an entry whose expiry is moved then stays published.
 
 - Deleting an old job on the Scheduled Publishing screen no longer clears the schedule of a revision that was scheduled again since.
 

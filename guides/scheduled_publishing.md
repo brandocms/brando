@@ -119,9 +119,9 @@ queues a new one. For example, set `status: :draft, publish_at: nil` to keep it
 private. Clearing the date on a pending entry changes its status to published
 unless you explicitly choose another status.
 
-A job that was already running when the date changed checks the entry when it
-runs and does nothing unless the entry is still pending and its `publish_at`
-has come. Cancelling a job that has already executed cannot undo its
+A job that was already running when the date changed checks the entry as it
+publishes it, once a save still being written is done, and does nothing unless
+the entry is still pending and its `publish_at` has come. Cancelling a job that has already executed cannot undo its
 publication.
 
 ## Let an entry expire

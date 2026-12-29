@@ -247,18 +247,25 @@ defmodule Brando.PublisherRefusedTest do
       set_dates(published, publish_at: at(-600))
       tomorrow = at(86_400)
 
-      # Between the job reading the entry and refusing it: when it looks up
-      # the user who scheduled it
+      # Between the job reading the entry and saving it: when it looks up
+      # the user who scheduled it. It has nothing left to do.
       meanwhile(fn -> set_dates(moved, publish_at: tomorrow) end)
-      assert {:cancel, :forbidden} = run_job(moved, "published", c.editor.id)
+      assert :ok = run_job(moved, "published", c.editor.id)
       assert %{status: :pending, publish_at: ^tomorrow} = Repo.get!(Page, moved.id)
 
       meanwhile(fn -> set_dates(published, status: :published) end)
-      assert {:cancel, :forbidden} = run_job(published, "published", c.editor.id)
+      assert :ok = run_job(published, "published", c.editor.id)
       assert %{status: :published} = Repo.get!(Page, published.id)
 
       assert refused_events(moved) == []
       assert refused_events(published) == []
+
+      # Before the job takes the date back, for a user who is gone
+      set_dates(moved, publish_at: at(-600))
+      meanwhile(fn -> set_dates(moved, publish_at: tomorrow) end)
+      assert {:cancel, :scheduler_missing} = run_job(moved, "published", -1)
+      assert %{status: :pending, publish_at: ^tomorrow} = Repo.get!(Page, moved.id)
+      assert refused_events(moved) == []
     end
 
     test "a user who still may publishes as before", c do

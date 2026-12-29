@@ -360,6 +360,74 @@ defmodule Brando.Revisions.ConcurrencyTest do
     do: Mutations.update_with_changeset(UntimedPage, changeset, :system, nil, &{:ok, &1}, [])
 
   for mode <- [:legacy, :groups] do
+    describe "a scheduled publish or expiry whose page changes after its job read it (#{mode})" do
+      @describetag mode: mode
+
+      test "a publish moved to later waits for its new date", c do
+        job = due_date_job(c, %{status: :pending, publish_at: at(3600)}, publish_at: at(-1))
+        publish = start_paused(:page_read, fn -> EntryPublisher.perform(job) end)
+        later = at(7 * 86_400)
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, %{publish_at: later}, c.user) end)
+        resume(publish, :page_read)
+
+        assert :ok = Task.await(publish, 10_000)
+        assert %{status: :pending, publish_at: ^later} = Repo.get!(Page, c.page.id)
+        assert [%{args: %{"status" => "published"}, scheduled_at: at}] = waiting_jobs(c.page)
+        assert DateTime.truncate(at, :second) == later
+      end
+
+      test "a publish whose page is a draft again does nothing", c do
+        job = due_date_job(c, %{status: :pending, publish_at: at(3600)}, publish_at: at(-1))
+        publish = start_paused(:page_read, fn -> EntryPublisher.perform(job) end)
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, %{status: :draft, publish_at: nil}, c.user) end)
+        resume(publish, :page_read)
+
+        assert :ok = Task.await(publish, 10_000)
+        assert %{status: :draft, publish_at: nil} = Repo.get!(Page, c.page.id)
+      end
+
+      # The other way round: the job waits for a save that has the page
+      test "a publish that waits for the save that moves it does nothing", c do
+        job = due_date_job(c, %{status: :pending, publish_at: at(3600)}, publish_at: at(-1))
+        later = at(7 * 86_400)
+
+        manual(fn ->
+          move = start_paused(:page_written, fn -> Pages.update_page(c.page.id, %{publish_at: later}, c.user) end)
+          publish = start(fn -> EntryPublisher.perform(job) end)
+          settle(publish)
+          resume(move, :page_written)
+
+          assert {:ok, _} = Task.await(move, 10_000)
+          assert :ok = Task.await(publish, 10_000)
+        end)
+
+        assert %{status: :pending, publish_at: ^later} = Repo.get!(Page, c.page.id)
+        assert [%{args: %{"status" => "published"}}] = waiting_jobs(c.page)
+      end
+
+      test "an expiry moved to later leaves the page published", c do
+        job = due_date_job(c, %{status: :published, unpublish_at: at(3600)}, unpublish_at: at(-1))
+        expiry = start_paused(:page_read, fn -> EntryPublisher.perform(job) end)
+        later = at(7 * 86_400)
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, %{unpublish_at: later}, c.user) end)
+        resume(expiry, :page_read)
+
+        assert :ok = Task.await(expiry, 10_000)
+        assert %{status: :published, unpublish_at: ^later} = Repo.get!(Page, c.page.id)
+        assert [%{args: %{"status" => "disabled"}}] = waiting_jobs(c.page)
+      end
+
+      test "a publish whose date stands is carried out", c do
+        job = due_date_job(c, %{status: :pending, publish_at: at(3600)}, publish_at: at(-1))
+        publish = start_paused(:page_read, fn -> EntryPublisher.perform(job) end)
+        resume(publish, :page_read)
+
+        assert :ok = Task.await(publish, 10_000)
+        assert %{status: :published} = Repo.get!(Page, c.page.id)
+        assert %{status: :published} = active_entry(c.page)
+      end
+    end
+
     describe "deleting a scheduled job whose schedule changes meanwhile (#{mode})" do
       @describetag mode: mode
 
@@ -455,6 +523,14 @@ defmodule Brando.Revisions.ConcurrencyTest do
     due = [args: Map.merge(job.args, args), scheduled_at: at(-1)]
     {1, _} = Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: due], prefix: "public")
     Brando.Repo.get!(Oban.Job, job.id)
+  end
+
+  # The page with `params` saved, and the job they queued once `due` has come
+  defp due_date_job(c, params, due) do
+    {:ok, _} = manual(fn -> Pages.update_page(c.page.id, params, c.user) end)
+    {1, _} = Repo.update_all(from(p in Page, where: p.id == ^c.page.id), set: due)
+    [job] = waiting_jobs(c.page)
+    job
   end
 
   defp waiting_jobs(page) do
