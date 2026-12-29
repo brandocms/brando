@@ -49,7 +49,7 @@ defmodule BrandoAdmin.Components.Form.Input.File do
     relation_field_atom = String.to_existing_atom("#{assigns.field.field}_id")
     relation_field = assigns.field.form[relation_field_atom]
     changeset = assigns.field.form.source
-    file_from_changeset = get_field(changeset, assigns.field.field)
+    file_from_changeset = SubformHelpers.held_record(changeset, assigns.field.field)
 
     file_id =
       case {fetch_change(changeset, relation_field_atom), fetch_change(changeset, assigns.field.field)} do

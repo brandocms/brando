@@ -109,10 +109,7 @@ test('a colour picked just before saving is saved', async ({ page }) => {
   await addRow(page)
 
   await rows(page).first().locator('.circle-and-hex').click()
-  const area = page.locator('.picker_sl').last()
-  await expect(area).toBeVisible()
-  const box = await area.boundingBox()
-  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3)
+  await rows(page).first().locator('.picker_editor input').fill('#5d6b2f')
   // saved at once, inside the picker's moment
   await page.keyboard.press('ControlOrMeta+s')
 
@@ -121,7 +118,7 @@ test('a colour picked just before saving is saved', async ({ page }) => {
   await page.reload()
   await syncLV(page)
   await openInlineFields(page)
-  await expect(rows(page).first().locator('input[type="hidden"][name$="[color]"]')).toHaveValue(/^#[0-9a-f]{6}$/i)
+  await expect(rows(page).first().locator('input[type="hidden"][name$="[color]"]')).toHaveValue('#5d6b2f')
 })
 
 // Two quick clicks on Add entry. LiveView's client drops a click on a button

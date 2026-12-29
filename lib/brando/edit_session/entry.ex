@@ -5,19 +5,38 @@ defmodule Brando.EditSession.Entry do
   of that version. Its identity travels with retries, across a rebind and
   through a replica rejoining a new session.
 
+  A list's rows are registers too: which rows it has, their order, and each
+  row's inputs (`Brando.EditSession.Rows`). Every rule here holds for them.
+  Only an order's new value is worked out here rather than sent: an editor
+  says which row goes after which, and the session puts it into the order it
+  has by then.
+
   The live order is assigned only here, on the node hosting the entry.
   A returning replica offers its last observation, including saved versions,
   with the original order. Replaying observations in either order therefore
   gives the same result, even if an editor with no edits joined first.
   """
 
+  import Brando.EditSession.RowKey
+
+  alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
 
+  def path({kind, list, row, name}), do: Enum.map([kind | list] ++ List.wrap(row) ++ path_leaf(name), &to_string/1)
   def path({field, locale}), do: [to_string(field), locale]
   def path(field), do: [to_string(field)]
 
+  defp path_leaf(nil), do: []
+  defp path_leaf(name) when is_tuple(name), do: Tuple.to_list(name)
+  defp path_leaf(name), do: [name]
+
+  def parent(key) when is_row_key(key), do: Rows.field(key)
   def parent({field, _}), do: field
   def parent(field), do: field
+
+  # What a row register knows beside its value: the id reserved for an added
+  # row, the keys of a list without ids, and who moved which row.
+  @rows [:row_id, :named, :moved]
 
   def project(text, keys \\ :all)
   def project(nil, _), do: %{}
@@ -41,20 +60,36 @@ defmodule Brando.EditSession.Entry do
 
   defp replica(field) do
     field
-    |> Map.take([:operation, :order, :sequences, :contributors, :settled, :observed, :value, :initial, :displaced])
+    |> Map.take([
+      :operation,
+      :order,
+      :sequences,
+      :contributors,
+      :settled,
+      :observed,
+      :value,
+      :initial,
+      :displaced | @rows
+    ])
     |> Map.put(:pending?, Text.pending?(field))
     |> Map.put(:version, {field.name, field.rev})
   end
 
   # The last operation identifies a write. Every contributor to a
-  # shared text since the last save can recover its merged value.
-  def authored?(%{pending?: true, operation: op} = held, user_id),
-    do: op.author_id == user_id or is_map_key(held[:contributors] || %{}, user_id)
+  # shared text since the last save can recover its merged value, and
+  # everyone who has moved a row of a list their move.
+  def authored?(%{pending?: true, operation: _} = held, user_id),
+    do: takes_back?(held, user_id) or is_map_key(held[:contributors] || %{}, user_id)
 
   def authored?(_, _), do: false
 
+  # Whether going back to what is stored takes something of this editor's out
+  # of the register: the last edit, or in an order a move, whoever moved last.
+  def takes_back?(%{operation: op} = held, user_id),
+    do: op.author_id == user_id or Enum.any?(held[:moved] || %{}, fn {_, id} -> id == user_id end)
+
   # No order or authorship is assigned for a redelivered Yjs update.
-  def bound(text, {:entry, key} = id, client, epoch, identity) when not is_tuple(key) or tuple_size(key) == 2 do
+  def bound(text, {:entry, key} = id, client, epoch, identity) when not is_tuple(key) or tuple_size(key) != 3 do
     op = operation(client, key, identity, :text)
     field = text.fields[id]
 
@@ -75,17 +110,24 @@ defmodule Brando.EditSession.Entry do
 
   def bound(text, _, _, _, _), do: {nil, text}
 
-  def edit(text, edits, client, epoch) do
-    Enum.reduce(edits, {%{}, [], text}, fn edit, {changes, resets, text} = acc ->
+  # The edits of one event have one identity between them, also when several
+  # are to one register (the moves of a drag). Whether it was delivered before
+  # is told from what the registers held when it came.
+  def edit(before, edits, client, epoch) do
+    names = if before && Enum.any?(edits, &is_row_key(&1.key)), do: before.fields |> Rows.registers() |> Rows.names()
+
+    Enum.reduce(edits, {%{}, [], before}, fn edit, {changes, resets, text} = acc ->
+      edit = named(edit, names)
       id = {:entry, edit.key}
       previous = text && text.fields[id]
       retired = text && text.retired[edit.key]
       op = operation(client, edit.key, edit.identity, edit.source)
+      edit = placed(edit, previous, client)
 
       with true <- current?(previous, edit, client),
-           true <- fresh?(retired || previous, op),
+           true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
-        field = next.fields[id] |> accept(op, epoch, retired) |> mark_discarded(edit.source)
+        field = next.fields[id] |> moved(edit, previous, op) |> accept(op, epoch, retired) |> mark_discarded(edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
         _ -> acc
@@ -93,13 +135,111 @@ defmodule Brando.EditSession.Entry do
     end)
   end
 
-  defp mark_discarded(field, :discard), do: Map.put(%{field | initial: field.value}, :saved_rev, field.rev)
-  defp mark_discarded(field, _), do: field
+  # An editor can still know a row by another name than the session does.
+  defp named(%{key: key} = edit, %{aliases: aliases} = names) when is_row_key(key) and aliases != %{} do
+    {_, list, _, _} = key = Rows.canonical(key, names)
+    edit = %{edit | key: key}
+
+    case edit do
+      %{place: {row, anchor}} ->
+        name = &Rows.canonical_row(list, &1, names)
+
+        %{
+          edit
+          | place: {name.(row), name.(anchor)},
+            base: Enum.map(edit.base, name),
+            initial: Enum.map(edit.initial, name)
+        }
+
+      _ ->
+        edit
+    end
+  end
+
+  defp named(edit, _), do: edit
+
+  defp placed(%{place: place, base: base} = edit, previous, _),
+    do: Map.put(edit, :value, Rows.place(previous[:value], base, place))
+
+  # Only the rows this editor moved go back. The order also has the places of
+  # rows not stored yet, and what others have moved.
+  defp placed(%{key: {:order, _, _, _}, source: :discard, value: stored} = edit, %{value: value} = previous, client) do
+    mine = for {row, id} <- previous[:moved] || %{}, id == client.user_id, do: row
+    %{edit | value: Rows.put_back(value, stored, mine)}
+  end
+
+  defp placed(edit, _, _), do: edit
+
+  defp moved(field, %{place: {row, _}, move?: true}, previous, op) do
+    earlier = if previous && Text.pending?(previous), do: previous[:moved]
+    Map.put(field, :moved, Map.put(earlier || %{}, row, op.author_id))
+  end
+
+  defp moved(field, %{place: _}, previous, _),
+    do: if(previous && Text.pending?(previous), do: field, else: Map.delete(field, :moved))
+
+  defp moved(field, _, _, _), do: field
+
+  # The ids the added rows of a write are to be stored under. Each is
+  # reserved once: a row that has one keeps it, whoever writes it next.
+  def reserve(text, ids, client, epoch) do
+    names = if text, do: text.fields |> Rows.registers() |> Rows.names(), else: Rows.names(%{})
+
+    Enum.reduce(ids, {%{}, text}, fn {{list, row}, row_id}, {changes, text} ->
+      list = Rows.canonical_list(list, names)
+      key = Rows.member(list, Rows.canonical_row(list, row, names))
+      id = {:entry, key}
+
+      case text && text.fields[id] do
+        %{row_id: row_id} = field when not is_nil(row_id) ->
+          {Map.put(changes, key, replica(field)), text}
+
+        nil ->
+          # A row every form with this entry shows (a new entry's default
+          # row, a pending translation's) that nobody has touched.
+          {:ok, [], next} = Text.input(text, id, :present, :absent, true)
+          op = operation(client, key, nil, :default)
+          field = next.fields[id] |> accept(op, epoch, nil) |> Map.put(:row_id, row_id)
+          {Map.put(changes, key, replica(field)), put_field(next, id, field)}
+
+        field ->
+          field = Map.put(field, :row_id, row_id)
+          {Map.put(changes, key, replica(field)), put_field(text, id, field)}
+      end
+    end)
+  end
+
+  defp mark_discarded(field, %{source: :discard}, client) do
+    case Map.reject(field[:moved] || %{}, fn {_, id} -> id == client.user_id end) do
+      theirs when theirs == %{} ->
+        field |> Map.delete(:moved) |> Map.merge(%{initial: field.value, saved_rev: field.rev})
+
+      # What is left of the order is the work of those who moved the others
+      theirs ->
+        Map.merge(field, %{moved: theirs, operation: %{field.operation | author_id: theirs |> Map.values() |> hd()}})
+    end
+  end
+
+  defp mark_discarded(field, _, _), do: field
 
   # Loading a synchronized translation discards just the editor's own
-  # pending typing, and only if it has not been superseded in the meantime.
+  # pending edits, and only if they have not been superseded in the meantime.
   defp current?(field, %{source: :discard, order: expected}, client),
-    do: not is_nil(field) and field[:order] == expected and field.operation.author_id == client.user_id
+    do: not is_nil(field) and field[:order] == expected and takes_back?(field, client.user_id)
+
+  # A row is added once and stays removed until someone undoes that. Asking
+  # for what a register holds already changes nothing.
+  defp current?(field, %{key: {:member, _, _, _}, value: value} = edit, _) do
+    case field do
+      nil -> value != edit.initial
+      %{value: ^value} -> false
+      %{value: :absent} -> edit[:undo?] == true
+      _ -> true
+    end
+  end
+
+  defp current?(field, %{key: {:order, _, _, _}, value: value, initial: initial}, _),
+    do: value != if(field, do: field.value, else: initial)
 
   # Restore a hidden action only into an empty session field. A live
   # operation the recovering form cannot see must survive the restore.
@@ -165,6 +305,20 @@ defmodule Brando.EditSession.Entry do
     |> advance_baseline(baseline)
     |> Map.put(:sequences, maxima(current.sequences, incoming.sequences))
     |> settle(maxima(current[:settled], incoming[:settled]))
+    |> keep_rows(other)
+  end
+
+  # An id or a name learned on either side holds, whichever edit is newer.
+  # So does the place of a row only the older order knows.
+  defp keep_rows(edit, %{row_id: id}) when not is_nil(id), do: Map.update(edit, :row_id, id, &min(&1 || id, id))
+  defp keep_rows(%{operation: %{path: ["order" | _]}} = edit, other), do: keep_order(edit, other)
+  defp keep_rows(edit, _), do: edit
+
+  defp keep_order(edit, other) do
+    named = Rows.keep_named(edit[:named], other[:named])
+    edit = if named == [], do: edit, else: Map.put(edit, :named, named)
+    known? = is_list(edit[:value]) and is_list(other[:value])
+    if known?, do: %{edit | value: Rows.merge(edit.value, other.value)}, else: edit
   end
 
   defp newer?(%{order: order, operation: op} = a, %{order: order, operation: op} = b),
@@ -230,7 +384,9 @@ defmodule Brando.EditSession.Entry do
   end
 
   def restore(text, held) do
-    Enum.reduce(held, {%{}, [], text}, fn {key, replica}, {changes, resets, text} = acc ->
+    {names, text, held} = unify(text, held)
+
+    Enum.reduce(held, {%{}, names, text}, fn {key, replica}, {changes, resets, text} = acc ->
       id = {:entry, key}
       field = text && text.fields[id]
       previous = text && (text.retired[key] || current(field))
@@ -247,6 +403,33 @@ defmodule Brando.EditSession.Entry do
 
   defp current(%{operation: _} = field), do: replica(field)
   defp current(_), do: nil
+
+  # A returning editor can be the one who knows that two names are one row.
+  # What the session holds under the other name joins what was brought back.
+  defp unify(text, held) do
+    registers = project(text) |> Rows.registers()
+    names = held |> Rows.registers() |> Map.merge(registers, fn _, a, b -> reconcile(a, b) end) |> Rows.names()
+
+    if names.aliases == %{} do
+      {[], text, held}
+    else
+      renamed = Map.filter(registers, fn {key, _} -> renamed?(key, registers[key], names) end)
+      drop = MapSet.new(renamed, fn {key, _} -> {:entry, key} end)
+      {resets, text} = Text.drop(text, fn id, _ -> id in drop end)
+
+      held =
+        Enum.reduce(
+          [renamed, held],
+          %{},
+          &Map.merge(&2, Rows.rename(&1, names, fn a, b -> reconcile(a, b) end), fn _, a, b -> reconcile(a, b) end)
+        )
+
+      {resets, text, held}
+    end
+  end
+
+  defp renamed?(key, register, names),
+    do: Rows.rename(%{key => register}, names, fn a, _ -> a end) != %{key => register}
 
   defp restore_field(text, {:entry, key} = id, %{retired?: true} = marker) do
     {names, text} = Text.drop(text || %Text{}, fn current, _ -> current == id end)
@@ -322,6 +505,28 @@ defmodule Brando.EditSession.Entry do
 
   def identity(field), do: Map.drop(field, [:value, :initial, :displaced])
 
+  # The keys a save gave to the positions of a list whose rows have no ids.
+  def name_rows(text, named, client, epoch) do
+    Enum.reduce(named, {[], text}, fn {list, {_, rows} = positions}, {keys, text} ->
+      key = Rows.order(list)
+      id = {:entry, key}
+
+      text =
+        case text && text.fields[id] do
+          nil ->
+            {:ok, [], next} = Text.input(text, id, rows, rows, true)
+            field = next.fields[id]
+            field = field |> accept(operation(client, key, nil, :default), epoch, nil) |> Map.put(:saved_rev, field.rev)
+            put_field(next, id, field)
+
+          _ ->
+            text
+        end
+
+      {[key | keys], update_in(text.fields[id], &Map.put(&1, :named, Rows.keep_named([positions], &1[:named])))}
+    end)
+  end
+
   # The context can normalize an edit. Fingerprint the verified column,
   # never the submitted input. Verification proves the value, but a
   # callback returning late does not move the write ahead of another.
@@ -335,7 +540,7 @@ defmodule Brando.EditSession.Entry do
           versions[key] in [version, {:private, op}],
           into: %{} do
         authors = Map.put(field[:contributors] || %{}, op.author_id, field.order)
-        marker = Map.take(field, [:operation, :order, :sequences, :version])
+        marker = Map.take(field, [:operation, :order, :sequences, :version | @rows])
         marker = Map.merge(marker, %{pending?: false, observed: at, settled: maxima(field[:settled], authors)})
 
         if versions[key] == version,
@@ -354,6 +559,15 @@ defmodule Brando.EditSession.Entry do
 
   def confirmation(_, _, _, _), do: {%{}, %{}}
 
+  # A row gets its id, and a list its keys, after the write was collected.
+  # An editor who knows the row by its key alone learns the id from the notice.
+  def name_notice(notice, registers) do
+    Map.new(notice, fn {key, marker} ->
+      names = if is_row_key(key), do: Map.take(registers[key] || %{}, [:row_id, :named]), else: %{}
+      {key, Map.merge(marker, names)}
+    end)
+  end
+
   # Two notices can reach a reader after both writes. Only the write
   # whose result is still readable can supply a value for its operation.
   # A private replacement instead retires the public input without a value.
@@ -366,6 +580,10 @@ defmodule Brando.EditSession.Entry do
         else: {key, confirmed_field(marker, stored)}
     end)
   end
+
+  # The row was saved, and is gone again
+  defp confirmed_field(marker, :unloaded),
+    do: marker |> Map.delete(:fingerprint) |> Map.merge(%{initial: nil, value: nil})
 
   defp confirmed_field(marker, stored) do
     value = Text.field_value(marker.operation.source, stored)

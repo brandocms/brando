@@ -4,13 +4,11 @@ import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
 
 export default app => ({
   mounted() {
-    // are we creating an entry? if so, set defaults if we have
     this.picker = null
     const observer = new MutationObserver(mutations => {
       mutations.forEach(mutation => {
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-color') {
-          const currentColor = this.el.dataset.color || this.el.dataset.default
-          this.setColor(currentColor)
+          this.setColor(this.el.dataset.color)
         }
 
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-opacity') {
@@ -50,15 +48,13 @@ export default app => ({
       this.picker = null
     }
 
-    const initialColor = this.el.dataset.color || this.el.dataset.default
+    const initialColor = this.el.dataset.color
     const opacity = this.el.hasAttribute('data-opacity')
     const inputTarget = Dom.find(this.el.dataset.input)
     const isGlobal = inputTarget.form?.id.startsWith('global-set-form-')
     const paletteColors = this.el.hasAttribute('data-palette')
       ? this.el.dataset.palette.split(',')
       : []
-
-    this.lastColor = initialColor
 
     this.circle = this.el.querySelector('.circle')
     this.colorHex = this.el.querySelector('.color-hex')
@@ -83,16 +79,14 @@ export default app => ({
         processedColor = processedColor.slice(0, -2)
       }
 
-      // Ignore the constructor's echo and repeats of the current pick.
-      if (isGlobal && (!this.picker || inputTarget.value.toLowerCase() === processedColor)) return
+      // Ignore repeats of the current pick
+      if (inputTarget.value.toLowerCase() === processedColor) return
 
       this.setColor(processedColor)
       inputTarget.value = processedColor
 
       if (isGlobal) this.change()
-      else if (this.lastColor && this.lastColor.toLowerCase() !== processedColor) notify()
-
-      this.lastColor = processedColor
+      else notify()
     }
 
     // On Globals, expose the pick against data-color immediately so a
@@ -102,7 +96,6 @@ export default app => ({
     this.picker = new Picker({
       parent: parent,
       popup: 'bottom',
-      color: initialColor,
       alpha: opacity,
       onChange: isGlobal ? pick : this.change,
 
@@ -153,6 +146,9 @@ export default app => ({
       </div>
       `
     })
+    // Given a colour, or opened without one, the picker reports it as a pick.
+    // It is nobody's, and would be saved as this editor's.
+    this.picker.setColor(initialColor || '#0cf', true)
   },
 
   setColor(color) {

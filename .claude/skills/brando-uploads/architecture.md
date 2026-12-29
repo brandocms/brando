@@ -201,7 +201,7 @@ A string-keyed map that rides the trigger dataset, the intake event, the item, t
 | `expected_asset_id` | selection the upload replaces; a stale completion leaves a newer selection alone |
 | `ref` | client correlation token echoed to transformers and conversations |
 | `file_id` | file being replaced (`file_replace`) |
-| `row_key` | key of the subform row (`SubformHelpers.row_key/1`) or block table row (`Block.TableRows.keys/1`) the target is in; `path` names the row by index, and the delivery finds it by this key after a reorder |
+| `row_key` | key of the subform row (`SubformHelpers.row_key/1`) or block table row (`Block.TableRows.keys/1`) the target is in; `path` names the row by index, and the delivery finds it by this key after a reorder. A one-to-one embed has no index, and the key tells its row from another that has replaced it (`SubformHelpers.path_row_key/2`) |
 | `scope_token` | signed authorization scope (added by the bridge) |
 
 `config_target` resolves strictly through `Brando.Assets.ConfigTarget` (Blueprint

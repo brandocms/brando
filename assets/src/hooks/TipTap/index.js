@@ -306,8 +306,10 @@ export default app => ({
   // calls `reconnected()` after both: following the first would replace a
   // text the second gives back (resetting its undo history and moving the
   // cursor). LiveView applies the recovered form right after the saved
-  // entry, so a patch after the first is the recovery's: its answer is put
-  // in once, whether it changed this input (another editor's change while
+  // entry, so a patch after the first is the recovery's. It draws no input
+  // it leaves as the first had it, so the server also says that it has
+  // recovered the form (`b:form_recovered`). The recovery's answer is put in
+  // once, whether it changed this input (another editor's change while
   // this one was away, a removed row above) or left the saved entry's text
   // (another editor's change saved while this one was away), and replaces
   // the document if it differs from what the editor shows; the editor's
@@ -447,6 +449,9 @@ export default app => ({
         return { to: text || note.querySelector('.block-slot-drawer'), focus: text }
       }), { focus: true })
     }
+    this._handlers.push(this.handleEvent('b:form_recovered', ({ form }) => {
+      if (this._held && this._heldPatches && this._input.form?.id === form) this._heldPatches++
+    }))
     this._handlers.push(this.handleEvent(`b:tiptap:ai:${this.el.id}`, payload => this._instance?.receiveAi?.(payload)))
     this._handlers.push(this.handleEvent(`b:tiptap:note:${this.el.id}`, ({ token, note_id }) => {
       const range = this._noteRanges.get(token)

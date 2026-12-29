@@ -32,7 +32,9 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   alias BrandoAdmin.Components.Form.FileDrawer
   alias BrandoAdmin.Components.Form.ImageDrawer
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
+  alias BrandoAdmin.Components.Form.LooseRows
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.Translation
   alias BrandoAdmin.Components.Form.VideoDrawer
@@ -209,6 +211,8 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             video_context={@video_context}
           />
 
+          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} target={@myself} />
+
           <%!-- The entry's own fields are edited in the full editor. The form
                 is still submitted, as saving runs through it, but with no
                 fields in it the save changes only the blocks. --%>
@@ -228,6 +232,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             <div style="display:none">
               <.live_file_input upload={@uploads[:image_editor_upload]} />
             </div>
+            <Rows.page_inputs id={@id} form={@form} />
             <%!-- Field mode: the one input, as the admin form renders it. --%>
             <Fieldset.render
               :if={@frontend_edit[:input]}

@@ -64,6 +64,17 @@ Another tab's save: `announce_save`, `event: "take_saved_entry"`,
 reconnect after a save elsewhere: `relation_bases` (`_relation_bases`,
 `RelationRows.base`), `conflict_bases`, `drop_conflicts`, `settle_edit`.
 
+## Embedded rows
+
+`take_row_event` (a browser event), `take_rows` in `put_local_form` (a
+changeset the server made), `recover_rows` (after a reconnect), `put_rows` in
+`cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
+`follow_changed_rows` (blocks and preview), `follow_focused_row` and
+`follow_rows` (the focus, drawers and uploads), `cast_save` and
+`read_rows_again` (before a write), `record_written_rows` (after it),
+`"dismiss_loose_row"`. The rest is in `Form.EntryRows`, `Form.UnsavedRows` and
+`Form.Rows`.
+
 ## Messages from children (`update/2` clauses)
 
 - Relations and whole-changeset writes: `action: :update_entry_relation`,

@@ -668,7 +668,9 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
       replaced_values: %{},
       held_remote: %{},
       field_clocks: %{},
-      live_preview_active?: false
+      live_preview_active?: false,
+      # Stand in for the collections the transport carries
+      collection_fields: [:meta_image_id, :parent_id, :page_uri]
     ]
   end
 

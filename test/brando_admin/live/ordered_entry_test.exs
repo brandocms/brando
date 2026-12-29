@@ -10,11 +10,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
   alias Brando.Authorization.Membership
   alias Brando.Authorization.Migration
   alias Brando.EditSession
+  alias Brando.EditSession.Rows
   alias Brando.SelectCreateTest.Category
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias Ecto.Changeset
   alias Yex.Text
 
@@ -788,6 +790,24 @@ defmodule BrandoAdmin.OrderedEntryTest do
     save(a)
     assert Repo.reload!(entry).subtitle == "Pending approval"
     assert assigns(a).saved_operations == %{subtitle: subtitle}
+  end
+
+  # Nobody can wait for a turn to write an entry that isn't stored yet
+  test "the first save of a new entry says what it stored, its rows too", c do
+    a = open_form(c.current_user, "/admin/articles/create", "article")
+    type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
+    update = &Phoenix.LiveView.send_update(a.view.pid, Form, Keyword.put(&1, :id, "article_form"))
+    update.(action: :update_changeset, changeset: Changeset.put_change(assigns(a).form.source, :status, :draft))
+    update.(event: "append_embed", field: :quotes, attrs: %{text: "First"})
+    settle(a.view)
+    [row] = SubformHelpers.row_keys(assigns(a).form.source, :quotes)
+    save(a)
+    assert [%{text: "First"}] = Repo.reload!(assigns(a).entry).quotes
+
+    saved = assigns(a).saved_operations
+    assert Map.has_key?(saved, :title)
+    assert Map.has_key?(saved, Rows.member([:quotes], row))
+    assert Map.has_key?(saved, Rows.leaf([:quotes], row, :text))
   end
 
   defp category(user, entry), do: open_form(user, "/admin/categories/update/#{entry.id}", "category")
