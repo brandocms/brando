@@ -737,6 +737,98 @@ defmodule Brando.Content.Proposals.UndoTest do
     end
   end
 
+  # A block with a slot of each kind and two variables, which old versions of
+  # Brando, imports and migrations have stored values in that a save now writes
+  # another way, or refuses
+  defp slots!(c) do
+    module =
+      ProposalFixtures.module!(c.user, "Slots", "<h2>{{ heading }}</h2>{% ref refs.body %}",
+        refs: [
+          ProposalFixtures.ref("body", %{type: "text", data: %{text: "Default"}}),
+          ProposalFixtures.ref("title", %{type: "header", data: %{text: "Default"}}),
+          ProposalFixtures.ref("picture", %{type: "picture", data: %{}}),
+          ProposalFixtures.ref("gallery", %{type: "gallery", data: %{}}),
+          ProposalFixtures.ref("embed", %{
+            type: "html",
+            data: %{text: "<b>{{ updated_at }}</b>", params: [%{key: "updated_at", type: "text"}]}
+          })
+        ],
+        vars: [
+          %{type: "string", key: "heading", label: %{"en" => "Heading"}, value: "Harbour"},
+          %{type: "link", key: "link", label: %{"en" => "Link"}}
+        ]
+      )
+
+    uid = Brando.Utils.generate_uid()
+    apply!([%InsertBlock{target: c.target, module: module.id, uid: uid}], c.user)
+    uid
+  end
+
+  # The stored data of a slot, with every key
+  defp slot(uid, name) do
+    %{id: id} = Repo.get_by!(Brando.Content.Block, uid: uid)
+    Repo.one!(from(r in "content_refs", where: r.block_id == ^id and r.name == ^name, select: r.data))["data"]
+  end
+
+  defp put_slot!(uid, name, values) do
+    %{id: id} = Repo.get_by!(Brando.Content.Block, uid: uid)
+    [data] = Repo.all(from(r in "content_refs", where: r.block_id == ^id and r.name == ^name, select: r.data))
+    data = Map.update!(data, "data", &Map.merge(&1, values))
+    {1, _} = Repo.update_all(from(r in "content_refs", where: r.block_id == ^id and r.name == ^name), set: [data: data])
+  end
+
+  defp values(day), do: %{values: %{"updated_at" => day}}
+
+  # A receipt from before it kept the entries, of an entry without a revision
+  defp snapshot_only!(proposal, c) do
+    legacy!(proposal)
+    update_before!(proposal, c, Map.put(Repo.get!(Receipt, proposal.id).before[key(c)], "revision", nil))
+  end
+
+  describe "what a slot holds is put back whatever its name" do
+    setup c, do: %{uid: slots!(c)}
+
+    test "the id of a heading", c do
+      config = &%SetRefConfig{target: c.target, block_uid: c.uid, ref: "title", config: %{id: &1}}
+      apply!([config.("coast")], c.user)
+      proposal = apply!([config.("beach")], c.user)
+      assert slot(c.uid, "title")["id"] == "beach"
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert slot(c.uid, "title")["id"] == "coast"
+    end
+
+    test "a value named as a column, and an edit of it since is kept", c do
+      config = &%SetRefConfig{target: c.target, block_uid: c.uid, ref: "embed", config: values(&1)}
+      apply!([config.("Monday")], c.user)
+      proposal = apply!([config.("Friday")], c.user)
+
+      put_slot!(c.uid, "embed", %{"values" => %{"updated_at" => "Sunday"}})
+      assert assert_refused(proposal, c) =~ "changed"
+      assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Sunday"}
+
+      put_slot!(c.uid, "embed", %{"values" => %{"updated_at" => "Friday"}})
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Monday"}
+    end
+
+    # The snapshot of such a receipt leaves that value out
+    test "a value named as a column is not guessed at in a receipt from before", c do
+      apply!([%SetRefConfig{target: c.target, block_uid: c.uid, ref: "embed", config: values("Monday")}], c.user)
+      before = stored(Page, c.page.id, c.user)
+
+      title = apply!([%SetFields{target: c.target, fields: %{title: "Renamed"}}], c.user)
+      snapshot_only!(title, c)
+      assert {:ok, _} = Proposals.undo(title.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+
+      text = apply!([%SetBlockText{target: c.target, block_uid: c.uid, ref: "body", text: "<p>New</p>"}], c.user)
+      snapshot_only!(text, c)
+      assert assert_refused(text, c) =~ "not stored in full"
+      assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Monday"}
+    end
+  end
+
   # The release before undoes from the revision the receipt names, so it names
   # one only if that is how the entry was
   test "the receipt names the active revision only when it holds the entry, lists included", c do

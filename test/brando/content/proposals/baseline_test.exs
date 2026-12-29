@@ -83,6 +83,190 @@ defmodule Brando.Content.Proposals.BaselineTest do
     assert Baseline.source(undo, receipt, "category", saved, [title, note]) == :error
   end
 
+  defmodule Heading do
+    @moduledoc false
+    use Ecto.Schema
+
+    @primary_key false
+    embedded_schema do
+      field :id, :string
+    end
+  end
+
+  defmodule Row do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "rows" do
+      field :sequence, :integer
+      field :creator_id, :integer
+      field :edited_at, :utc_datetime
+      field :content_modified_at, :utc_datetime
+      field :uid, :string
+      field :sync_uid, :string
+      field :rendered_note, :string
+      field :settings, :map
+      field :holder_id, :integer
+      field :related_holder_id, :integer
+      embeds_one :heading, Heading
+      timestamps()
+    end
+  end
+
+  defmodule Holder do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "holders" do
+      has_many :rows, Row, preload_order: [asc: :sequence]
+      has_many :named, Row, preload_order: [asc: :uid]
+      has_one :one, Row
+    end
+  end
+
+  describe "the comparison undo goes by" do
+    setup do
+      row = %Row{id: 1, holder_id: 1, sequence: 0, settings: %{}, heading: %Heading{id: "coast"}}
+
+      differing = fn name, changes ->
+        [expected, held] = for row <- [struct(row, changes), row], do: if(name == :one, do: row, else: [row])
+        Baseline.differing(struct(Holder, [{name, expected}]), struct(Holder, [{name, held}]))
+      end
+
+      %{differing: differing}
+    end
+
+    # Each has a name that is left out where it is no content
+    test "misses nothing a row holds for its name", c do
+      now = DateTime.utc_now(:second)
+
+      for changes <- [
+            [related_holder_id: 2],
+            [heading: %Heading{id: "beach"}],
+            [settings: %{"id" => 1}],
+            [settings: %{"password" => "sesame"}],
+            [settings: %{"updated_at" => "2026"}],
+            [settings: %{"rendered_note" => "Sunny"}],
+            [creator_id: 2],
+            [edited_at: now],
+            [content_modified_at: now],
+            [uid: "a"],
+            [sync_uid: "a"],
+            [rendered_note: "Sunny"]
+          ] do
+        assert {changes, c.differing.(:rows, changes)} == {changes, [:rows]}
+      end
+
+      # A row's number says nothing in a list that is in its order
+      assert c.differing.(:named, sequence: 1) == [:named]
+      assert c.differing.(:one, sequence: 1) == [:one]
+    end
+
+    test "takes a row put back as a new one for the same", c do
+      for changes <- [
+            [id: 2],
+            [holder_id: 2],
+            [sequence: 7],
+            [inserted_at: ~N[2026-01-01 00:00:00]],
+            [updated_at: ~N[2026-01-01 00:00:00]]
+          ] do
+        assert {changes, c.differing.(:rows, changes)} == {changes, []}
+      end
+    end
+  end
+
+  defmodule Relation do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "BaselineTest",
+      schema: "Relation",
+      singular: "relation",
+      plural: "relations",
+      gettext_module: Brando.Gettext
+
+    table "undo_relations"
+    identifier false
+    persist_identifier false
+
+    attributes do
+      attribute :sequence, :integer
+    end
+
+    relations do
+      relation :project, :belongs_to, module: Brando.Content.Proposals.BaselineTest.Project
+      relation :related_project, :belongs_to, module: Brando.Content.Proposals.BaselineTest.Project
+    end
+  end
+
+  defmodule Project do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "BaselineTest",
+      schema: "Project",
+      singular: "project",
+      plural: "projects",
+      gettext_module: Brando.Gettext
+
+    table "undo_projects"
+    identifier false
+    persist_identifier false
+
+    attributes do
+      attribute :title, :string
+    end
+
+    relations do
+      relation :related_projects, :has_many,
+        module: Relation,
+        foreign_key: :project_id,
+        on_replace: :delete,
+        preload_order: [asc: :sequence],
+        cast: true
+    end
+  end
+
+  test "a list of entries of its own type is put back, changed or in another order", c do
+    alias Brando.Content.Proposals.Receipt
+
+    Repo.query!("CREATE TABLE undo_projects (id bigserial PRIMARY KEY, title text)")
+
+    Repo.query!("""
+    CREATE TABLE undo_relations (id bigserial PRIMARY KEY, sequence integer,
+      project_id bigint REFERENCES undo_projects, related_project_id bigint REFERENCES undo_projects)
+    """)
+
+    [project, a, b, d, e] = for title <- ~w(Own A B C D), do: Repo.insert!(%Project{title: title})
+    load = fn -> Repo.preload(Repo.get!(Project, project.id), :related_projects) end
+    related = fn -> Enum.map(load.().related_projects, & &1.related_project_id) end
+
+    relate = fn projects ->
+      Repo.delete_all(Relation)
+
+      for {to, n} <- Enum.with_index(projects),
+          do: Repo.insert!(%Relation{project_id: project.id, related_project_id: to.id, sequence: n})
+    end
+
+    for changed <- [[d, e], [b, a], [a], []] do
+      relate.([a, b])
+      documents = %{"project" => Baseline.document(load.())}
+      relate.(changed)
+
+      undo = documents |> Baseline.encode(%{"project" => load.()}) |> :erlang.binary_to_term()
+      receipt = %Receipt{before: %{}, after: %{"project" => %{"fingerprint" => Transfer.entry_fingerprint(load.())}}}
+      assert Baseline.unchanged?(undo, receipt, "project", load.())
+      assert {:ok, source} = Baseline.source(undo, receipt, "project", load.(), [])
+
+      # The projects have no context to render them
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Project, project.id, source, c.user)
+      end)
+
+      assert related.() == [a.id, b.id]
+    end
+  end
+
   defmodule Tag do
     @moduledoc false
     use Ecto.Schema
@@ -137,6 +321,13 @@ defmodule Brando.Content.Proposals.BaselineTest do
     assert MapSet.new(Repo.preload(load.(), :tags).tags, & &1.name) == MapSet.new(["Kysten", "Havna"])
     # As the proposal left it, it had one of them
     refute Baseline.unchanged?(undo, receipt, "photo", load.())
+
+    # A receipt from before it kept the entries holds the records themselves
+    photo = Repo.preload(load.(), :tags)
+    before = %{"entry" => Params.snapshot(photo), "fingerprint" => Transfer.entry_fingerprint(photo)}
+    receipt = %Receipt{before: %{"photo" => before}, after: %{}}
+    assert {:ok, source} = Baseline.source(%{documents: %{}, saved: %{}}, receipt, "photo", photo, [])
+    refute Map.has_key?(source, :tags)
   end
 
   test "a snapshot gives back only what differs from the entry", c do
