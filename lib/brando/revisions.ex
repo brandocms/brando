@@ -22,6 +22,7 @@ defmodule Brando.Revisions do
 
   import Ecto.Query
 
+  alias Brando.Activity
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
@@ -375,7 +376,7 @@ defmodule Brando.Revisions do
   """
   def drop_schedule_in_trash(entry_schema, entry_id, revision_number, user, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_in_trash(entry, user, revision_number)
+      Activity.scheduled_revision_in_trash(entry, user, revision_number)
     end)
   end
 
@@ -387,7 +388,7 @@ defmodule Brando.Revisions do
   """
   def drop_invalid_schedule(entry_schema, entry_id, revision_number, user, fields, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_invalid(entry, user, revision_number, fields)
+      Activity.scheduled_revision_invalid(entry, user, revision_number, fields)
     end)
   end
 
@@ -400,7 +401,7 @@ defmodule Brando.Revisions do
   """
   def drop_schedule_with_trashed_module(entry_schema, entry_id, revision_number, user, refusal, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_module_in_trash(entry, user, revision_number, refusal)
+      Activity.scheduled_revision_module_in_trash(entry, user, revision_number, refusal)
     end)
   end
 
@@ -555,12 +556,7 @@ defmodule Brando.Revisions do
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
-          replaced = active_revision_number(to_string(entry_schema), entry_id)
-          restored = activate_restored!(entry_schema, updated_entry, revision, user)
-
-          if restored,
-            do: Brando.Activity.revision_restored(updated_entry, user, restored, replaced, publish?: publish?),
-            else: Brando.Activity.saved(changeset, updated_entry, user)
+          activate_restored!(updated_entry, revision, changeset, user, publish?)
 
           %{
             changeset: changeset,
@@ -603,19 +599,22 @@ defmodule Brando.Revisions do
     )
   end
 
-  # The number of the revision that is active once the entry is restored
-  defp activate_restored!(entry_schema, _entry, %Revision{} = revision, _user) do
-    deactivate_all_revisions(to_string(entry_schema), revision.entry_id)
-    activate_revision(revision)
-    revision.revision
-  end
+  # Makes the restored revision the active one, or a new one of a snapshot
+  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, publish?) do
+    replaced = active_revision_number(to_string(entry_schema), entry.id)
 
-  defp activate_restored!(entry_schema, entry, nil, user) do
-    if entry_schema.has_trait(Brando.Trait.Revisioned) do
-      case create_revision(entry, user) do
-        {:ok, revision} -> revision.revision
-        {:error, reason} -> Repo.rollback(reason)
-      end
+    cond do
+      revision ->
+        deactivate_all_revisions(to_string(entry_schema), entry.id)
+        activate_revision(revision)
+        Activity.revision_restored(entry, user, revision.revision, replaced, publish?: publish?)
+
+      entry_schema.has_trait(Brando.Trait.Revisioned) ->
+        {:ok, created} = create_revision(entry, user)
+        Activity.revision_restored(entry, user, created.revision, replaced)
+
+      true ->
+        Activity.saved(changeset, entry, user)
     end
   end
 
@@ -855,17 +854,17 @@ defmodule Brando.Revisions do
   # names neither. A row with its id and another uid is another block, in an
   # environment put back from an archive.
   defp unlink_gone_blocks(entry_schema, snapshot) do
-    if function_exported?(entry_schema, :__blocks_fields__, 0) do
-      Enum.reduce(entry_schema.__blocks_fields__(), snapshot, fn field, snapshot ->
-        links = snapshot |> Map.get(:"entry_#{field.name}") |> List.wrap()
-        ids = Enum.map(links, & &1.block_id)
-        uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^ids, select: {b.id, b.uid})))
-        links = Enum.map(links, &if(uids[&1.block_id] == &1.block.uid, do: &1, else: Map.drop(&1, [:id, :block_id])))
-        Map.replace(snapshot, :"entry_#{field.name}", links)
-      end)
-    else
-      snapshot
-    end
+    fields = if function_exported?(entry_schema, :__blocks_fields__, 0), do: entry_schema.__blocks_fields__(), else: []
+
+    Enum.reduce(fields, snapshot, fn field, snapshot ->
+      Map.replace_lazy(snapshot, :"entry_#{field.name}", &unlink_gone/1)
+    end)
+  end
+
+  defp unlink_gone(links) do
+    ids = Enum.map(links, & &1.block_id)
+    uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^ids, select: {b.id, b.uid})))
+    Enum.map(links, &if(uids[&1.block_id] == &1.block.uid, do: &1, else: Map.drop(&1, [:id, :block_id])))
   end
 
   # Removing a root block deletes its entry-specific join row while the shared

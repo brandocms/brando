@@ -4943,12 +4943,7 @@ defmodule Brando.Content.Proposals do
     # published as the proposal is applied.
     unchanged = Enum.reject(sources(proposal.operations), &(Proposal.key(&1) in publish))
 
-    documents =
-      for {target, entry} <- entries,
-          target not in unchanged,
-          into: %{},
-          do: {Proposal.key(target), Baseline.document(entry)}
-
+    documents = undo_documents(entries, unchanged)
     translations = for %CreateTranslation{} = op <- proposal.operations, do: {{:new, op.ref}, op}
 
     # A translation `Translate` fills in is saved as its form saves it.
@@ -4992,6 +4987,14 @@ defmodule Brando.Content.Proposals do
     Pending.changed([record])
     # As it is loaded, without what only undo reads
     {%{receipt | undo: nil}, saved}
+  end
+
+  # What undo puts back of each entry the apply is about to save
+  defp undo_documents(entries, unchanged) do
+    for {target, entry} <- entries,
+        target not in unchanged,
+        into: %{},
+        do: {Proposal.key(target), Baseline.document(entry)}
   end
 
   defp ensure_approved!(record, proposal, actor, opts) do

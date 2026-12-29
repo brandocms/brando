@@ -176,21 +176,7 @@ defmodule Brando.Content.Proposals.UndoConcurrencyTest do
   end
 
   # `fun` in a task of its own that stops at `point`
-  defp start_paused(fun, point) do
-    :ok = QueryPause.attach(@handler, Repo.config()[:telemetry_prefix] ++ [:query], &pause_point/1)
-    parent = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Process.put(@handler, {parent, point})
-          fun.()
-        end)
-      end)
-
-    assert_receive {:paused, ^point, pid}, 5_000
-    {task, pid}
-  end
+  defp start_paused(fun, point), do: QueryPause.start(Repo, @handler, &pause_point/1, point, fun)
 
   defp pause_point(%{query: "begin"}), do: :begin
   # Every entry is put back and every lock held, before the commit
