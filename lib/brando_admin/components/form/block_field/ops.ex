@@ -2642,14 +2642,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   sync uid. `params` is the block as it goes there and `saved` gives one as it
   is saved. A change to a row that has no name there counts for the list the
   row is in. A field is named from the block, not from a root's entry block.
+  Whoever put the block where it was has no part in where it goes.
   """
   @spec moved_authors(t(), uid(), params(), (uid() -> map() | nil)) :: authors()
-  def moved_authors(%__MODULE__{} = state, uid, params, saved) do
+  def moved_authors(%__MODULE__{} = state, uid, params, saved),
+    do: state |> held_authors(uid, params, saved) |> Map.update!(uid, &Map.delete(&1, :place))
+
+  defp held_authors(state, uid, params, saved) do
     marks = state |> marks(uid) |> Authors.from_block() |> name_without_ids(saved.(uid)) |> nearest_held(params)
 
     for %{"uid" => child} = child_params <- List.wrap(params["children"]),
         reduce: %{uid => marks} do
-      authors -> Map.merge(authors, moved_authors(state, child, child_params, saved))
+      authors -> Map.merge(authors, held_authors(state, child, child_params, saved))
     end
   end
 
