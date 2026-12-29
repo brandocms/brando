@@ -75,6 +75,7 @@ defmodule BrandoAdmin.Components.Form.Block.RecoverBlocksSecurityTest do
     |> Component.assign(:entry, page)
     |> Component.assign(:entry_blocks, [])
     |> Component.assign(:seed_forms, Keyword.get(opts, :seed_forms, %{}))
+    |> Component.assign(mounts: %{}, placeholders: %{}, note_collection?: false)
     |> Component.assign(:block_ops, Ops.new(Keyword.get(opts, :order, [])))
     |> Component.assign(:block_field, "blocks")
     |> Component.assign(:form_id, "page_form")

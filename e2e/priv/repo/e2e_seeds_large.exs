@@ -7,8 +7,9 @@
 #
 # Creates two pages, both idempotent (dropped and rebuilt on re-run):
 #
-#   /bench-flat-5, /bench-flat-40, /bench-flat-115   flat entries, mixed module
-#                  types. 115 is the regime that produced the worst numbers in
+#   /bench-flat-5, /bench-flat-20, /bench-flat-40, /bench-flat-115
+#                  flat entries, mixed module types. 20 is the most that open
+#                  with every block on the page (`Form.light_block_limit/0`). 115 is the regime that produced the worst numbers in
 #                  this repo's history (see the assessment doc).
 #   /bench-nested  40 root containers x 1 multi block x 2 entries = 160 blocks
 #                  across 3 nesting levels
@@ -196,7 +197,7 @@ end
 
 # The size curve. 115 is the regime that produced the worst numbers in this
 # repo's history (the 4 MB upload / 106 s render storm).
-flat_sizes = [5, 40, 115]
+flat_sizes = [5, 20, 40, 115]
 flat_pages = Map.new(flat_sizes, build_flat_page)
 
 # --------------------------------------------------------------- bench-nested

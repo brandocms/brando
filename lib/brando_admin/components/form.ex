@@ -54,6 +54,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Window
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.EntryHeader
@@ -1902,11 +1903,12 @@ defmodule BrandoAdmin.Components.Form do
   # then (a listing marks the row they clicked: `openingRow.js`). Its blocks
   # decide the rest:
   #
-  #   * at most `@light_block_limit` (every level counted) load and render in
+  #   * at most `light_block_limit/0` (every level counted) load and render in
   #     the same step, so a light entry goes straight to the complete form;
   #   * more, and the form renders without them: read-only, block outlines
   #     where they go, "Loading N blocks" in the toolbar. The blocks follow
-  #     (`run_load/3`); Save and recovery copies wait for them.
+  #     (`run_load/3`); Save and recovery copies wait for them. All of them
+  #     are loaded, and the first are drawn (`BlockField.Window`).
   #
   # A blueprint with its own form query loads in one piece, so a heavy one
   # shows the full skeleton (`EntrySkeleton.form/1`) until it has.
@@ -1928,7 +1930,8 @@ defmodule BrandoAdmin.Components.Form do
   # ~0.1 s before it: a flash of outlines rather than a step. Past that the
   # wait on the listing grows by ~30 ms a block (4x CPU) while showing the
   # fields first stays at ~0.2 s, and gets to the whole form sooner.
-  @light_block_limit 20
+  #
+  # The limit is also how many blocks a longer entry draws at a time.
 
   # Events that wait for a heavy entry's blocks (`handle_event/3`)
   @wait_for_blocks ~w(save save_form
@@ -1942,7 +1945,7 @@ defmodule BrandoAdmin.Components.Form do
                        toggle_revisions_drawer_status)
 
   @doc "The most blocks an entry opens with in one step, see `open_entry/1`."
-  def light_block_limit, do: @light_block_limit
+  def light_block_limit, do: Window.limit()
 
   @decorate span("brando.form.open_entry",
               schema: [:socket, :assigns, :schema],
@@ -2022,7 +2025,7 @@ defmodule BrandoAdmin.Components.Form do
     |> start_async(:entry_load, fn -> :not_found end)
   end
 
-  defp light_entry?(counts), do: block_total(counts) <= @light_block_limit
+  defp light_entry?(counts), do: block_total(counts) <= light_block_limit()
 
   defp block_total(counts), do: counts |> Map.values() |> Enum.sum()
 
@@ -3335,6 +3338,7 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign_new(:block_map, fn -> build_block_map(socket) end)
+    |> assign_new(:block_windows, &block_windows/1)
     |> assign_new(:block_changesets, fn -> Map.new(blocks, &{&1.name, nil}) end)
     |> assign_new(:starting_templates, fn -> starting_templates(socket) end)
   end
@@ -3358,7 +3362,19 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign(:block_map, build_block_map(socket))
+    |> then(&assign(&1, :block_windows, block_windows(&1.assigns)))
     |> assign(:block_changesets, Map.new(blocks, &{&1.name, nil}))
+  end
+
+  # How many of the first blocks each block field opens with, by field name
+  # (`BlockField.Window`)
+  defp block_windows(%{block_map: block_map, hidden_block_fields: hidden}) do
+    block_map
+    |> Enum.map(fn {name, _schema, entry_blocks, opts} ->
+      kind = if name in hidden, do: :hidden, else: if(opts[:footnote_fields], do: :notes, else: :shown)
+      {name, entry_blocks |> List.wrap() |> Enum.map(& &1.block) |> Window.count(), kind}
+    end)
+    |> Window.shares()
   end
 
   # Every change to the form goes through here, so the block fields a
@@ -6319,6 +6335,7 @@ defmodule BrandoAdmin.Components.Form do
             id={"#{@id}-blocks-#{block_field}"}
             entry={@entry_for_blocks}
             entry_blocks={entry_blocks}
+            window={Map.get(@block_windows, block_field)}
             templates={Map.get(@starting_templates, block_field, [])}
             current_user={@current_user}
             form_id={@id}

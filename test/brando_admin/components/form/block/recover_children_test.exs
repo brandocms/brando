@@ -63,6 +63,7 @@ defmodule BrandoAdmin.Components.Form.Block.RecoverChildrenTest do
     |> Component.assign(:entry, page)
     |> Component.assign(:entry_blocks, [])
     |> Component.assign(:seed_forms, %{})
+    |> Component.assign(mounts: %{}, placeholders: %{}, note_collection?: false)
     |> Component.assign(:block_ops, Ops.new([]))
     |> Component.assign(:block_field, "blocks")
     |> Component.assign(:form_id, "page_form")

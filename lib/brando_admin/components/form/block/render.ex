@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Block.TableRows
+  alias BrandoAdmin.Components.Form.BlockField.Placeholder
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks
   alias BrandoAdmin.Components.Form.Input.Blocks.HtmlParams
@@ -115,25 +116,29 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         >
           <div
             :for={
-              {child_uid, child_block_form, list_index} <-
-                Block.child_shells(@block_list, @children_forms) |> Block.focus_shells(@focus, @focus_role)
+              {child_uid, child_block_form, mounts, placeholder, list_index} <-
+                Block.child_shells(@block_list, @children_forms, @placeholders, @child_mounts, @mounts)
+                |> Block.focus_shells(@focus, @focus_role)
             }
             :key={child_uid}
-            id={"child-#{child_block_form[:uid].value}"}
-            data-id={child_block_form.data.id}
-            data-uid={child_block_form[:uid].value}
-            data-parent_id={child_block_form[:parent_id].value}
+            id={"child-#{child_uid}"}
+            data-id={child_block_form && child_block_form.data.id}
+            data-uid={child_uid}
+            data-parent_id={child_block_form && child_block_form[:parent_id].value}
             data-parent_uid={@uid}
           >
+            <Placeholder.placeholder :if={placeholder} uid={child_uid} block={placeholder} />
             <.live_component
+              :if={child_block_form}
               module={Block}
-              id={"#{@id}-child-#{child_block_form[:uid].value}"}
+              id={"#{@id}-child-#{child_uid}"}
               list_index={list_index}
               list_count={@list_count}
               multi={child_block_form[:multi].value}
               block_module={@block_module}
               block_field={@block_field}
               children={child_block_form[:children].value}
+              mounts={mounts}
               live_preview_active?={@live_preview_active?}
               live_preview_cache_key={@live_preview_cache_key}
               parent_ref={{Block, @id}}
@@ -301,24 +306,28 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         >
           <div
             :for={
-              {child_uid, child_block_form, list_index} <-
-                Block.child_shells(@block_list, @children_forms) |> Block.focus_shells(@focus, @focus_role)
+              {child_uid, child_block_form, mounts, placeholder, list_index} <-
+                Block.child_shells(@block_list, @children_forms, @placeholders, @child_mounts, @mounts)
+                |> Block.focus_shells(@focus, @focus_role)
             }
             :key={child_uid}
-            id={"child-#{child_block_form[:uid].value}"}
-            data-id={child_block_form[:id].value}
-            data-uid={child_block_form[:uid].value}
-            data-parent_id={child_block_form[:parent_id].value}
+            id={"child-#{child_uid}"}
+            data-id={child_block_form && child_block_form[:id].value}
+            data-uid={child_uid}
+            data-parent_id={child_block_form && child_block_form[:parent_id].value}
             data-parent_uid={@uid}
             class="draggable"
           >
+            <Placeholder.placeholder :if={placeholder} uid={child_uid} block={placeholder} />
             <.live_component
+              :if={child_block_form}
               module={Block}
-              id={"#{@id}-child-#{child_block_form[:uid].value}"}
+              id={"#{@id}-child-#{child_uid}"}
               list_index={list_index}
               block_module={@block_module}
               block_field={@block_field}
               children={child_block_form[:children].value}
+              mounts={mounts}
               live_preview_active?={@live_preview_active?}
               live_preview_cache_key={@live_preview_cache_key}
               parent_ref={{Block, @id}}
@@ -466,23 +475,27 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     ~H"""
     <div
       :for={
-        {child_uid, child_form, list_index} <-
-          Block.child_shells(@block_list, @children_forms) |> Block.focus_shells(@focus, @focus_role)
+        {child_uid, child_form, mounts, placeholder, list_index} <-
+          Block.child_shells(@block_list, @children_forms, @placeholders, @child_mounts, @mounts)
+          |> Block.focus_shells(@focus, @focus_role)
       }
       :key={child_uid}
       id={"child-#{child_uid}"}
       data-uid={child_uid}
       data-parent_uid={@uid}
-      data-parent_id={child_form[:parent_id].value}
-      data-id={child_form[:id].value}
+      data-parent_id={child_form && child_form[:parent_id].value}
+      data-id={child_form && child_form[:id].value}
     >
+      <Placeholder.placeholder :if={placeholder} uid={child_uid} block={placeholder} />
       <.live_component
+        :if={child_form}
         module={Block}
         id={"#{@id}-child-#{child_uid}"}
         list_index={list_index}
         block_module={@block_module}
         block_field={@block_field}
         children={child_form[:children].value}
+        mounts={mounts}
         live_preview_active?={@live_preview_active?}
         live_preview_cache_key={@live_preview_cache_key}
         parent_ref={{Block, @id}}

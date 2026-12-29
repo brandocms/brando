@@ -30,6 +30,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TranslationRestoreTest do
         :seed_forms,
         Map.new(rows, &{&1.block.uid, BlockField.to_change_form(@block_module, &1, %{}, 1)})
       )
+      |> Component.assign(mounts: %{}, placeholders: %{}, note_collection?: false)
       |> Component.assign(:block_ops, ops)
       |> Component.assign(:root_order, ops.order)
       |> Component.assign(:edit_session, :failed)

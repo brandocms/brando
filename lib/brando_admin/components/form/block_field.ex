@@ -13,8 +13,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   * **Each `Block` live_component owns its editing state exclusively** —
     forms never travel between components after mount. `@seed_forms` is a
     uid-keyed map of *mount-time seeds only*: a Block reads its form from it
-    once at first mount; entries are put on insert and dropped on delete,
-    never reordered, never reconciled.
+    once at first mount; entries are put when a root is drawn and dropped when
+    it is gone, never reordered, never reconciled.
+  * **A root with a seed is on the page, one without has a placeholder**
+    (`@placeholders`), and `assign_ops/2` sees to it that each has one of
+    them. A long entry opens with its first blocks (`BlockField.Window`), and
+    the browser asks for the others as the editor gets near them
+    ("show_blocks"). The same goes for the blocks in a block, whose parent has
+    their seeds (`Block`). Nothing here depends on which are on the page: a
+    change goes to the store, and what shows a block hears of it.
   * **Mutations arrive as named ops** (`update/2` clause for `"block_op"`),
     emitted by blocks at every commit point via `Block.emit_block_op/2`, or
     applied directly here. `apply_block_op/2` runs the pure reducer; a
@@ -123,8 +130,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
+  alias BrandoAdmin.Components.Form.BlockField.Placeholder
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.TextFill
+  alias BrandoAdmin.Components.Form.BlockField.Window
   alias Ecto.Changeset
   alias Phoenix.PubSub
 
@@ -176,6 +185,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       do: {:ok, refuse_structure(socket, "delete_unused_collection")}
 
   def update(%{event: "close_slot"}, socket), do: {:ok, assign(socket, :open_slot_uid, nil)}
+
+  def update(%{event: "blocks_shown", request: request}, socket),
+    do: {:ok, push_event(socket, "b:blocks_shown", %{request: request})}
 
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.
@@ -808,22 +820,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   def update(assigns, socket) do
     revived? = !!socket.assigns[:remount_pending?]
-    # On the first update no block has mounted yet: a session state shown
-    # now only needs seed forms. A revived field's blocks are there.
-    mounted? = !!socket.assigns[:blocks_initialized] or revived?
+    # On the first update no block has mounted yet: which ones do is picked
+    # from the state the session answers with.
+    opening? = !socket.assigns[:blocks_initialized]
+    focused = socket.assigns[:focus]
 
     socket
     |> assign(assigns)
     |> assign_new(:hidden, fn -> false end)
     |> assign_new(:focus, fn -> nil end)
+    |> assign_new(:window, fn -> Window.limit() end)
     |> assign_new(:session_detached?, fn -> false end)
     |> assign_new(:tab_editing?, &BrandoAdmin.LiveView.Form.Tabs.editing?/0)
     # Whether the editor shows HTML and SVG markup for editing. The server
     # holds a save to the same rule (`Brando.Content.RefGuard`).
     |> assign_new(:current_user_superuser, fn -> Brando.Authorization.Boundary.superuser?(assigns.current_user) end)
     |> initialize_blocks(assigns)
+    |> maybe_join_session(not opening?)
+    |> open_window(opening?)
     |> reseed_revived(revived?)
-    |> maybe_join_session(mounted?)
+    |> follow_focus(focused)
     |> assign_module_set()
     |> assign_new(:templates, fn -> [] end)
     |> maybe_assign_starting_modules()
@@ -833,18 +849,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp initialize_blocks(%{assigns: %{blocks_initialized: true}} = socket, _assigns), do: socket
 
   defp initialize_blocks(socket, assigns) do
-    block_module = assigns.block_module
-    user_id = assigns.current_user.id
-    entry_blocks = assigns.entry_blocks || []
-
-    entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
-
     socket
-    |> assign(:seed_forms, Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1}))
-    |> assign_ops(Ops.from_entry_blocks(entry_blocks))
+    # Until the field opens (`open_window/2`)
+    |> assign(seed_forms: nil, mounts: %{}, placeholders: %{})
+    |> assign_ops(Ops.from_entry_blocks(assigns.entry_blocks || []))
     # Bare id, not a selector — consumed by `data-ui-modal-show`.
     |> assign(:module_picker_id, "block-field-#{assigns.block_field}-module-picker")
-    |> assign_clipboard_meta(read_clipboard(user_id))
+    |> assign_clipboard_meta(read_clipboard(assigns.current_user.id))
     |> clear_undo()
     |> blocks_changed(false)
     |> assign(:edit_session, nil)
@@ -865,6 +876,183 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign_new(:source_locked, fn -> false end)
     |> assign_new(:source_url, fn -> nil end)
   end
+
+  # === What is on the page (`BlockField.Window`) ===
+
+  # The first blocks, as many as the Form gave this field (`window`), in one
+  # step with the rows and the session's state.
+  defp open_window(socket, false), do: socket
+
+  defp open_window(%{assigns: %{focus: nil}} = socket, true) do
+    %{block_ops: ops, window: window} = socket.assigns
+    socket |> assign(:seed_forms, %{}) |> draw_roots(ops.order, Window.first(ops, window))
+  end
+
+  defp open_window(socket, true), do: socket |> assign(:seed_forms, %{}) |> place_roots()
+
+  # Frontend edit mode draws the root with the selected block alone. One that is
+  # selected anew mounts again, from what the store has now.
+  defp follow_focus(%{assigns: %{focus: focus}} = socket, was) when focus == was or is_nil(was), do: socket
+
+  defp follow_focus(%{assigns: %{focus: %{root: root, target: target}}} = socket, %{root: root}) when is_binary(target),
+    do: show_blocks(socket, [target])
+
+  defp follow_focus(socket, _was), do: socket |> assign(seed_forms: %{}, mounts: %{}) |> place_roots()
+
+  # Each root is on the page, with a seed to mount from, or has a placeholder:
+  # one that is new to the store gets one of them, one that is gone loses it.
+  # This editor's own new blocks have their seeds already (`put_seed_form/3`).
+  defp place_roots(%{assigns: %{seed_forms: nil}} = socket), do: socket
+
+  defp place_roots(%{assigns: %{focus: %{root: root, target: target}}} = socket) do
+    %{block_ops: ops, seed_forms: seeds} = socket.assigns
+
+    if is_binary(root) and root in ops.order and not is_map_key(seeds, root),
+      do: draw_roots(socket, [root], Window.near(ops, [target])),
+      else: socket
+  end
+
+  defp place_roots(socket) do
+    %{block_ops: %Ops{order: order} = ops, seed_forms: seeds, placeholders: placeholders, mounts: mounts} = socket.assigns
+    new = Enum.reject(order, &(is_map_key(seeds, &1) or is_map_key(placeholders, &1)))
+
+    if new == [] and map_size(seeds) + map_size(placeholders) == length(order) and map_size(mounts) == map_size(seeds) do
+      socket
+    else
+      seeds = Map.take(seeds, order)
+      placeholders = placeholders |> Map.take(order) |> Map.drop(Map.keys(seeds))
+
+      socket
+      |> assign(seed_forms: seeds, placeholders: placeholders)
+      |> assign(:mounts, Map.new(seeds, fn {uid, _} -> {uid, mounts[uid] || Window.near(ops, [uid])} end))
+      # Another editor's new blocks join a field that is drawn whole. Where some
+      # are not, they wait for the editor to get near them too.
+      |> draw_roots(new, if(placeholders == %{}, do: Window.near(ops, new), else: MapSet.new()))
+    end
+  end
+
+  # The roots of `uids` that are in `mounts` get a seed, and the others a
+  # placeholder. A note is drawn whatever was picked: its drawer is opened from
+  # the text it belongs to.
+  defp draw_roots(socket, [], _mounts), do: socket
+
+  defp draw_roots(socket, uids, mounts) do
+    {drawn, waiting} = Enum.split_with(uids, &(socket.assigns.note_collection? or Window.mounts?(mounts, &1)))
+    saved = saved_ops(socket)
+
+    socket
+    |> update(:seed_forms, &Map.merge(&1, Map.new(drawn, fn uid -> {uid, stored_form(socket, saved, uid)} end)))
+    |> update(:mounts, &Map.merge(&1, Map.new(drawn, fn uid -> {uid, mounts} end)))
+    |> update(:placeholders, &(&1 |> Map.drop(drawn) |> Map.merge(describe(socket, saved, waiting))))
+  end
+
+  # Draws `uids`, the nearest the editor first, with the blocks they are in and
+  # the first of those in them. Of the blocks in a root that is drawn, only the
+  # parent knows which it shows: each on the way is sent the next, and leaves
+  # out one it has.
+  defp show_blocks(socket, uids) do
+    ops = socket.assigns.block_ops
+    mounts = Window.near(ops, uids)
+    {drawn, missing} = ops.order |> Enum.filter(&(&1 in mounts)) |> Enum.split_with(&drawn?(socket, &1))
+
+    on_the_way = for uid <- uids, uid in mounts, uid <- [uid | Ops.ancestors(ops, uid)], uniq: true, do: uid
+    for root <- drawn, do: show_children(socket, root, on_the_way, mounts)
+
+    draw_roots(socket, missing, mounts)
+  end
+
+  defp show_children(socket, root, uids, mounts) do
+    children = children_by_parent(socket.assigns.block_ops, root, uids)
+
+    if children != [] do
+      block = shown_root(socket, root)
+
+      for {parent, uids} <- children do
+        forms = Map.new(uids, &{&1, block |> find_in(&1) |> Block.to_change_form(%{}, socket.assigns.current_user.id)})
+        send_to_block(socket, parent, event: "show_children", forms: forms, mounts: mounts)
+      end
+    end
+  end
+
+  # What the placeholders say, after a change to `uids` that no component of
+  # theirs has shown: those that stand for one of them or for a block it is in.
+  defp redescribe(socket, uids) do
+    ops = socket.assigns.block_ops
+    by_root = uids |> Enum.filter(&Ops.known?(ops, &1)) |> Enum.group_by(&Ops.root_of(ops, &1))
+    {waiting, drawn} = Enum.split_with(by_root, fn {root, _uids} -> is_map_key(socket.assigns.placeholders, root) end)
+
+    for {root, uids} <- drawn, partly_drawn?(socket, root), do: redescribe_children(socket, root, uids)
+
+    case Enum.map(waiting, &elem(&1, 0)) do
+      [] -> socket
+      roots -> update(socket, :placeholders, &Map.merge(&1, describe(socket, saved_ops(socket), roots)))
+    end
+  end
+
+  defp redescribe_children(socket, root, uids, block \\ nil) do
+    ops = socket.assigns.block_ops
+    uids = for uid <- uids, uid <- [uid | Ops.ancestors(ops, uid)], uniq: true, do: uid
+    children = children_by_parent(ops, root, uids)
+
+    if children != [] do
+      block = block || shown_root(socket, root)
+
+      for {parent, uids} <- children,
+          do: send_to_block(socket, parent, event: "describe_children", blocks: Enum.map(uids, &find_in(block, &1)))
+    end
+  end
+
+  # Those of `uids` that are in `root`, by the block each is in, the outermost
+  # first
+  defp children_by_parent(ops, root, uids) do
+    uids
+    |> Enum.filter(&(&1 != root and Ops.known?(ops, &1) and Ops.root_of(ops, &1) == root))
+    |> Enum.group_by(&ops.parents[&1])
+    |> Enum.sort_by(fn {parent, _uids} -> depth(ops, parent) end)
+  end
+
+  defp drawn?(socket, root), do: is_map_key(socket.assigns.seed_forms, root)
+
+  # Whether a drawn root can have placeholders in it. It says yes to one whose
+  # blocks have all been drawn since, but never no to one that has some.
+  defp partly_drawn?(socket, root) do
+    %{block_ops: ops, mounts: mounts} = socket.assigns
+    inside = Ops.descendants(ops, root)
+    length(inside) >= Window.limit() or not Enum.all?(inside, &Window.mounts?(mounts[root], &1))
+  end
+
+  defp describe(socket, saved, uids), do: uids |> Enum.map(&shown_root(socket, &1, saved)) |> Placeholder.describe()
+
+  # The store as the saved rows alone make it. A root that is the same in it is
+  # read from its row: casting one costs as much as mounting it.
+  defp saved_ops(socket), do: Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
+
+  defp as_saved?(socket, saved, root),
+    do: Ops.known?(saved, root) and Ops.changed_roots(saved, socket.assigns.block_ops, [root]) == []
+
+  defp stored_form(socket, saved, root) do
+    if as_saved?(socket, saved, root) do
+      %{block_module: block_module, current_user: user} = socket.assigns
+      to_change_form(block_module, materialize_base_struct(socket, root), %{}, user.id)
+    else
+      materialized_form(socket, socket.assigns.block_ops, root)
+    end
+  end
+
+  # A root's block as a mounted one shows it, with the blocks in it
+  defp shown_root(socket, root, saved \\ nil) do
+    if as_saved?(socket, saved || saved_ops(socket), root),
+      do: materialize_base_struct(socket, root).block,
+      else: socket |> materialized_form(socket.assigns.block_ops, root) |> root_block()
+  end
+
+  defp root_block(form), do: Changeset.get_assoc(form.source, :block, :struct)
+
+  defp find_in(block, uid), do: find_block_by_uid([block], uid)
+
+  # A block that is not on the page has no component, and the message is dropped
+  defp send_to_block(socket, uid, message),
+    do: send_update(Block, [{:id, component_id(socket.assigns.block_ops, uid)} | message])
 
   # A revived field's blocks own the forms they had; they take the new rows'.
   defp reseed_revived(socket, false), do: socket
@@ -1227,7 +1415,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       |> Enum.filter(&Ops.known?(old, &1))
       |> Enum.map(fn uid ->
         # the removed blocks above it, up to and with `group`
-        {below, top} = old |> ancestors(uid) |> Enum.split_while(&(&1 != group))
+        {below, top} = old |> Ops.ancestors(uid) |> Enum.split_while(&(&1 != group))
 
         (below ++ Enum.take(top, 1))
         |> Enum.take_while(&MapSet.member?(worked, &1))
@@ -1235,11 +1423,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end)
       |> Enum.uniq()
 
-    whole = Enum.reject(whole, fn uid -> Enum.any?(ancestors(old, uid), &(&1 in whole)) end)
+    whole = Enum.reject(whole, fn uid -> Enum.any?(Ops.ancestors(old, uid), &(&1 in whole)) end)
 
     with true <- whole != [] and Ops.known?(old, group),
          %{} = block <- rescue_tree(socket, old, group, whole) do
-      surviving = old |> ancestors(group) |> Enum.find(&Ops.known?(new, &1))
+      surviving = old |> Ops.ancestors(group) |> Enum.find(&Ops.known?(new, &1))
       place_rescued(socket, old, group, block, surviving, kept)
     else
       _ -> nil
@@ -1259,7 +1447,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         children =
           old.child_order
           |> Map.get(uid, [])
-          |> Enum.filter(fn child -> child in whole or Enum.any?(whole, &(child in ancestors(old, &1))) end)
+          |> Enum.filter(fn child -> child in whole or Enum.any?(whole, &(child in Ops.ancestors(old, &1))) end)
           |> Enum.map(&rescue_tree(socket, old, &1, whole))
           |> Enum.reject(&is_nil/1)
 
@@ -1284,13 +1472,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     case rescued_params(socket, old, uid) do
       %{"block" => block} -> block
       _ -> nil
-    end
-  end
-
-  defp ancestors(ops, uid) do
-    case Map.get(ops.parents, uid) do
-      nil -> []
-      parent -> [parent | ancestors(ops, parent)]
     end
   end
 
@@ -1639,12 +1820,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp rebase_session(_socket, _base), do: :detached
 
-  # Show `new` where the editor showed `socket.assigns.block_ops`: seed forms
-  # for roots that appeared, none for roots that went, and a refresh for
-  # roots whose subtree changed. `hint` narrows which roots to compare.
+  # Show `new` where the editor showed `socket.assigns.block_ops`: roots that
+  # came and went (`assign_ops/2`), and a refresh for roots whose subtree
+  # changed. `hint` narrows which roots to compare.
   #
   # `mounted?: false` when the blocks have not mounted yet (the connected
-  # mount): their seed forms are all they need.
+  # mount) or all take new forms next (a rebase): the caller shows them.
   defp show_state(socket, %Ops{} = new, hint, opts \\ []) do
     old = socket.assigns.block_ops
     also = Keyword.get(opts, :also, [])
@@ -1652,8 +1833,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     if new == old and also == [] do
       socket
     else
-      added = new.order -- old.order
-      removed = old.order -- new.order
       changed = Enum.uniq(Ops.changed_roots(old, new, hint) ++ Enum.filter(also, &(&1 in new.order)))
 
       base =
@@ -1661,13 +1840,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           socket.assigns[:session_base] || Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
         end)
 
-      seeds = Map.new(added, &{&1, materialized_form(socket, new, &1)})
-
-      socket =
-        socket
-        |> update(:seed_forms, &(&1 |> Map.drop(removed) |> Map.merge(seeds)))
-        |> assign_ops(new)
-        |> blocks_changed(not Ops.pristine?(new, base))
+      socket = socket |> assign_ops(new) |> blocks_changed(not Ops.pristine?(new, base))
 
       if Keyword.get(opts, :mounted?, true) do
         socket
@@ -1675,7 +1848,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> update(:remote_shown, &(&1 || old))
         |> queue_refresh(refresh_targets(changed, opts[:op]))
       else
-        Enum.reduce(changed, socket, &put_seed_form(&2, &1, materialized_form(&2, new, &1)))
+        socket
       end
     end
   end
@@ -1780,13 +1953,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp refresh_roots(socket, roots, remount \\ true, targets \\ %{}) do
     now = System.monotonic_time(:millisecond)
 
-    roots
-    |> Enum.filter(&(&1 in socket.assigns.block_ops.order))
+    {drawn, waiting} =
+      roots |> Enum.filter(&(&1 in socket.assigns.block_ops.order)) |> Enum.split_with(&drawn?(socket, &1))
+
+    drawn
     |> Enum.reduce(socket, fn root, socket ->
       socket
       |> replace_root_from_store(root, remount, Map.get(targets, root, [root]))
       |> update(:refreshed_at, &Map.put(&1, root, now))
     end)
+    |> redescribe(waiting)
   end
 
   # A keystroke sent while another editor's change to the same root was on
@@ -1870,12 +2046,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       Enum.any?([uid | Ops.descendants(ops, uid)], &(Map.get(ops.diffs, &1, %{}) != %{} or ops.statuses[&1] == :inserted))
   end
 
-  defp seeds_for_new_roots(socket, %Ops{} = ops, known) do
-    ops.order
-    |> Enum.reject(&(&1 in known))
-    |> Map.new(&{&1, materialized_form(socket, ops, &1)})
-  end
-
   # Read this field's rows again, for a rebase onto rows someone else wrote.
   # The Form's copy of the entry follows, so its save starts from them too.
   defp reload_entry_blocks(socket) do
@@ -1957,24 +2127,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         copied_parent = for {parent, uids} <- tree, uid <- uids, into: %{}, do: {uid, parent}
         release_leaving(socket.assigns.block_ops, copied_parent)
 
-        for {uid, form} <- forms, uid in socket.assigns.root_order do
+        for {uid, form} <- forms, drawn?(socket, uid) do
           send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
         end
 
+        # A tab that does not edit takes no op (`apply_block_op/3`), so its
+        # roots stay as it shows them: one the copy left out keeps its form.
+        forms = forms |> Enum.filter(fn {uid, _form} -> drawn?(socket, uid) end) |> Map.new()
+
         socket
         |> assign(:entry_blocks, originals)
-        |> assign(:seed_forms, Map.new(forms))
+        |> update(:seed_forms, &Map.merge(&1, forms))
         |> apply_block_op({:replace_state, ops}, :replay)
-        |> keep_shown_seeds(socket.assigns.seed_forms)
+        |> then(&redescribe(&1, &1.assigns.root_order))
         |> clear_undo()
     end
-  end
-
-  # A tab that does not edit takes no op (`apply_block_op/3`), so its roots
-  # stay as it shows them: one the copy left out keeps the form it had.
-  defp keep_shown_seeds(socket, shown) do
-    missing = Enum.reject(socket.assigns.root_order, &Map.has_key?(socket.assigns.seed_forms, &1))
-    update(socket, :seed_forms, &Map.merge(&1, Map.take(shown, missing)))
   end
 
   # The copy's children where the copy has them. Its params name every
@@ -2223,9 +2390,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       {:ok, child} = build_child_changeset(moved_socket, uid)
       moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket)
-      show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
+      show_child(moved_socket.assigns.block_ops, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
+      |> redescribe([from_uid, parent_uid])
       |> refresh_live_preview()
       |> rebuild_outline_items()
     else
@@ -2234,8 +2402,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # The store holds the block: its parent, when it is mounted, shows it too.
-  defp show_child(%Ops{} = ops, parent_uid, form, at),
-    do: send_update(Block, id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at)
+  defp show_child(%Ops{} = ops, parent_uid, form, at) do
+    mounts = Window.near(ops, [Changeset.get_field(form.source, :uid)])
+
+    send_update(Block, id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at, mounts: mounts)
+  end
 
   # A new block at `at` under `parent_uid`, which another editor can have
   # removed since the picker was opened
@@ -2249,7 +2420,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if Ops.known?(ops, uid) do
         show_child(ops, parent_uid, form, at)
         # The page goes to it once its parent has drawn it
-        socket |> refresh_live_preview() |> push_event("b:visit_block", %{uid: uid})
+        socket |> redescribe([parent_uid]) |> refresh_live_preview() |> push_event("b:visit_block", %{uid: uid})
       else
         refresh_live_preview(socket)
       end
@@ -2767,13 +2938,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp replace_child_fields(_socket, _form, _remount, []), do: :ok
 
   defp replace_child_fields(socket, form, remount, targets) do
-    root = Changeset.get_assoc(form.source, :block, :struct)
+    root = root_block(form)
 
     # A deferred refresh can outlive a move or removal.
-    for {:field, uid} <- targets, child = find_block_by_uid([root], uid) do
+    for {:field, uid} <- targets, child = find_in(root, uid) do
       child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
       replace_block(socket, uid, child_form, remount, false)
     end
+
+    if partly_drawn?(socket, root.uid),
+      do: redescribe_children(socket, root.uid, for({:field, uid} <- targets, do: uid), root)
+
+    :ok
   end
 
   defp replace_block(socket, uid, form, remount, cascade?) do
@@ -2885,11 +3061,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # with `block_ops` so they can never drift. `assign/3` no-ops on equal
   # values, so content-only ops (order list untouched, reference-equal) never
   # dirty `root_order` and typing never re-evaluates the shell comprehension.
+  # Each root has a seed or a placeholder from here on (`place_roots/1`).
   defp assign_ops(socket, ops_state) do
     socket
     |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
+    |> place_roots()
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
   end
@@ -3003,8 +3181,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # Seed forms exist for one purpose: a Block component reads its form from
   # them ONCE at first mount (update/2 drops the assign afterwards). They are
-  # only ever put (insert paths) or dropped (delete) — never reordered, never
-  # reconciled. Structure lives in the op store alone.
+  # only ever put (`draw_roots/3`, and here before an insert of this editor's)
+  # or dropped (`place_roots/1`) — never reordered, never reconciled. Structure
+  # lives in the op store alone.
   defp put_seed_form(socket, uid, form) do
     update(socket, :seed_forms, &Map.put(&1, uid, form))
   end
@@ -3022,16 +3201,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # roots. See `holds_persisted?/2` for what "provably" means.
   defp reload_all_blocks(socket, scope) do
     socket = assign(socket, :restored_blocks, %{})
-    user_id = socket.assigns.current_user.id
-    block_module = socket.assigns.block_module
-    entry_blocks = socket.assigns.entry_blocks || []
-
-    entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
-    base = Ops.from_entry_blocks(entry_blocks)
+    base = saved_ops(socket)
 
     case reload_state(assign(socket, :session_base, base), base, scope) do
-      {:ok, socket, state} -> reseed_from_state(socket, entry_blocks_forms, state, base, scope)
-      :detached -> reseed_from_rows(socket, entry_blocks_forms, base, scope)
+      {:ok, socket, state} -> reseed(socket, state, base, scope)
+      :detached -> reseed(socket, base, base, scope)
     end
   end
 
@@ -3047,12 +3221,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp reload_state(_socket, _base, _scope), do: :detached
 
   # Ops of other editors that are not saved yet sit on top of the rows: the
-  # roots they touch show the session's state, not the rows.
-  defp reseed_from_state(socket, entry_blocks_forms, state, base, scope) do
+  # roots they touch show the session's state, not the rows. Bin snapshots
+  # don't survive a save — the save deleted the underlying rows, so their
+  # captured db ids are stale.
+  defp reseed(socket, state, base, scope) do
+    %{block_module: block_module, current_user: user, entry_blocks: entry_blocks} = socket.assigns
+    rows = rows_by_uid(entry_blocks)
+    {saved, unsaved} = state.order |> Enum.filter(&drawn?(socket, &1)) |> Enum.split_with(&is_map_key(rows, &1))
+
     forms =
-      Map.new(entry_blocks_forms, fn form ->
-        uid = get_form_block_uid(form)
-        if subtree_dirty?(state, uid), do: {uid, materialized_form(socket, state, uid)}, else: {uid, form}
+      Map.new(saved, fn uid ->
+        if subtree_dirty?(state, uid),
+          do: {uid, materialized_form(socket, state, uid)},
+          else: {uid, to_change_form(block_module, rows[uid], %{}, user.id)}
       end)
 
     for {uid, form} <- forms, scope == :all or subtree_dirty?(state, uid) or not holds_persisted?(socket, form) do
@@ -3060,24 +3241,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
 
     socket
-    |> assign(:seed_forms, Map.merge(forms, seeds_for_new_roots(socket, state, Map.keys(forms))))
+    |> assign(:seed_forms, Map.merge(forms, Map.new(unsaved, &{&1, materialized_form(socket, state, &1)})))
     |> assign_ops(state)
+    |> redescribe(state.order)
     |> clear_undo()
     |> blocks_changed(not Ops.pristine?(state, base))
-  end
-
-  defp reseed_from_rows(socket, entry_blocks_forms, base, scope) do
-    for form <- entry_blocks_forms, scope == :all or not holds_persisted?(socket, form) do
-      send_update(Block, id: "block-#{get_form_block_uid(form)}", event: "replace_form", form: form)
-    end
-
-    socket
-    |> assign(:seed_forms, Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1}))
-    |> assign_ops(base)
-    # bin snapshots don't survive a save — the save deleted the underlying
-    # rows, so their captured db ids are stale.
-    |> clear_undo()
-    |> blocks_changed(false)
   end
 
   # Whether the mounted root behind `form` (freshly loaded after a save)
@@ -3201,7 +3369,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     if uid in order do
       socket = recorded_reorder(socket, parent_uid, order |> List.delete(uid) |> List.insert_at(to, uid))
       show_order(socket, parent_uid)
-      refresh_live_preview(socket)
+      socket |> redescribe([parent_uid]) |> refresh_live_preview()
     else
       socket
     end
@@ -3281,12 +3449,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp reverted(socket, {:reorder_children, parent_uid, _target, _expected}) do
-    updated_ops = socket.assigns.block_ops
-    root_uid = Ops.root_of(updated_ops, parent_uid)
-    new_form = materialized_form(socket, updated_ops, root_uid)
-    send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: new_form, remount_js: true)
-
     socket
+    |> show_root(Ops.root_of(socket.assigns.block_ops, parent_uid))
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
     |> push_event("b:visit_block", %{uid: parent_uid})
@@ -3351,28 +3515,34 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # snapshot}` op), then bring the block back on screen. A restored ROOT
   # mounts a fresh component from its re-materialized seed form (the shell
   # comprehension picks it up from ops.order); a restored CHILD lives inside a
-  # mounted parent that owns its form, so the root gets the `replace_form`
+  # parent that owns its form, so the root gets the `replace_form`
   # cascade + remount push — the same path remote ops use (the only
   # sanctioned post-mount form handoff).
   defp restore_from_snapshot(socket, %{uids: [uid | _], location: location} = snapshot) do
     with {:ok, updated_ops} <- Ops.apply_op(socket.assigns.block_ops, {:restore, snapshot}) do
-      root_uid = Ops.root_of(updated_ops, uid)
-      new_form = materialized_form(socket, updated_ops, root_uid)
+      restored =
+        case location do
+          {:root, _at} ->
+            socket
+            |> put_seed_form(uid, materialized_form(socket, updated_ops, uid))
+            |> apply_block_op({:restore, snapshot}, :replay)
 
-      socket =
-        socket
-        |> put_seed_form(root_uid, new_form)
-        |> apply_block_op({:restore, snapshot}, :replay)
+          {:child, _parent_uid, _at} ->
+            socket |> apply_block_op({:restore, snapshot}, :replay) |> show_root(Ops.root_of(updated_ops, uid))
+        end
 
-      case location do
-        {:root, _at} ->
-          :ok
+      {:ok, refresh_live_preview(restored)}
+    end
+  end
 
-        {:child, _parent_uid, _at} ->
-          send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: new_form, remount_js: true)
-      end
-
-      {:ok, refresh_live_preview(socket)}
+  # A root whose blocks were put elsewhere or back, shown from the store
+  defp show_root(socket, root) do
+    if drawn?(socket, root) do
+      form = materialized_form(socket, socket.assigns.block_ops, root)
+      send_update(Block, id: "block-#{root}", event: "replace_form", form: form, remount_js: true)
+      socket
+    else
+      redescribe(socket, [root])
     end
   end
 
@@ -3381,10 +3551,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket = recorded_delete(socket, uid, &apply_block_op(&1, {:delete, uid}, :recorded))
 
     if Ops.known?(shown, uid) and not Ops.known?(socket.assigns.block_ops, uid) do
-      if parent_uid = shown.parents[uid],
+      parent_uid = shown.parents[uid]
+
+      if parent_uid,
         do: send_update(Block, id: component_id(shown, parent_uid), event: "release_children", uids: [uid])
 
-      socket |> update(:seed_forms, &Map.delete(&1, uid)) |> refresh_live_preview()
+      socket |> redescribe(List.wrap(parent_uid)) |> refresh_live_preview()
     else
       socket
     end
@@ -3409,19 +3581,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     Changeset.get_field(block_cs, :uid)
   end
 
-  # The shells the keyed :for renders: order is the op store's projection,
-  # the form is the per-uid mount seed. Fails loudly on a missing seed —
-  # every insert path must put a seed before applying its op.
-  defp focus_shells(root_order, seed_forms, %{root: root}) do
+  # The shells the keyed :for renders: order is the op store's projection, and
+  # each root has a form to mount from, with the blocks in it that may
+  # (`mounts`), or a placeholder.
+  defp focus_shells(root_order, seed_forms, mounts, %{root: root}) do
     root_order
-    |> root_shells(seed_forms)
-    |> Enum.filter(fn {uid, _, _} -> uid == root end)
+    |> root_shells(seed_forms, mounts, %{})
+    |> Enum.filter(fn {uid, form, _, _, _} -> uid == root and form end)
   end
 
-  defp root_shells(root_order, seed_forms) do
+  defp root_shells(root_order, seed_forms, mounts, placeholders) do
     root_order
     |> Enum.with_index()
-    |> Enum.map(fn {uid, list_index} -> {uid, Map.fetch!(seed_forms, uid), list_index} end)
+    |> Enum.map(fn {uid, list_index} -> {uid, seed_forms[uid], mounts[uid], placeholders[uid], list_index} end)
   end
 
   # What a root mounts its own blocks from
@@ -3438,6 +3610,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       apply_block_op(acc, {:insert, uid, :end, Ops.block_diff_params(form.source)}, :replay)
     end)
     |> apply_block_op({:reorder, merged_uids}, :replay)
+  end
+
+  # The blocks the editor is getting near, or going to, the nearest first. The
+  # page asks for one set at a time as it is scrolled, and hears when this one
+  # is on it: after the updates that draw blocks in other blocks, which are
+  # ahead of that one in the mailbox.
+  def handle_event("show_blocks", %{"uids" => uids, "request" => request}, socket) when is_list(uids) do
+    socket = show_blocks(socket, Enum.filter(uids, &Ops.known?(socket.assigns.block_ops, &1)))
+    send_update(__MODULE__, id: socket.assigns.id, event: "blocks_shown", request: request)
+    {:noreply, socket}
   end
 
   # reposition a main block
@@ -3712,7 +3894,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         # pre-disconnect root order set structure — sequence derives from
         # list order at materialization, so no per-form sequence restamp.
         seed_forms = Map.merge(socket.assigns.seed_forms, recovered_forms)
-        merged_uids = Enum.filter(root_uids, &Map.has_key?(seed_forms, &1))
+        merged_uids = Enum.filter(root_uids, &(Map.has_key?(seed_forms, &1) or Ops.known?(socket.assigns.block_ops, &1)))
 
         # The reply is what lets the client drop its sessionStorage snapshot.
         # Until it lands, the client keeps the only copy of these never-persisted
@@ -3956,6 +4138,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       <p :if={@source_locked && @focus.root} class="blocks-source-note">
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
       </p>
+      <.window id={@id} />
       <div class="blocks-content">
         <.live_component
           :if={@focus.root}
@@ -3968,7 +4151,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         />
         <div id={"block-field-#{@block_field}"}>
           <div
-            :for={{uid, entry_block_form, list_index} <- focus_shells(@root_order, @seed_forms, @focus)}
+            :for={
+              {uid, entry_block_form, mounts, _placeholder, list_index} <-
+                focus_shells(@root_order, @seed_forms, @mounts, @focus)
+            }
             :key={uid}
             id={"base-#{uid}"}
             data-id={entry_block_form[:id].value}
@@ -3982,6 +4168,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
               block_module={@block_module}
               block_field={@block_field}
               children={seeded_children(entry_block_form)}
+              mounts={mounts}
               parent_ref={{__MODULE__, @id}}
               parent_uid={}
               parent_path={[]}
@@ -4174,6 +4361,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
         <.link :if={@source_url} navigate={@source_url}>{gettext("Change structure in the source")}</.link>
       </p>
+      <.window id={@id} />
       <div class={["blocks-content", @root_order == [] && !@note_collection? && !@source_locked && "is-empty"]}>
         <.live_component
           module={BrandoAdmin.Components.Form.BlockField.ModulePicker}
@@ -4322,20 +4510,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           <%!-- A plain element, not `<.inputs_for>`: LiveView cannot tell what
               changed in what is read off an `inputs_for` variable. --%>
           <div
-            :for={{uid, entry_block_form, list_index} <- root_shells(@root_order, @seed_forms)}
+            :for={
+              {uid, entry_block_form, mounts, placeholder, list_index} <-
+                root_shells(@root_order, @seed_forms, @mounts, @placeholders)
+            }
             :key={uid}
             id={"base-#{uid}"}
-            data-id={entry_block_form[:id].value}
+            data-id={entry_block_form && entry_block_form[:id].value}
             data-uid={uid}
             class="entry-block draggable"
           >
+            <Placeholder.placeholder :if={placeholder} uid={uid} block={placeholder} />
             <.live_component
+              :if={entry_block_form}
               module={Block}
               id={"block-#{uid}"}
               list_index={list_index}
               block_module={@block_module}
               block_field={@block_field}
               children={seeded_children(entry_block_form)}
+              mounts={mounts}
               parent_ref={{__MODULE__, @id}}
               parent_uid={}
               parent_path={[]}
@@ -4379,6 +4573,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         block_field={@block_field}
       />
     </div>
+    """
+  end
+
+  # Asks for the blocks the editor gets near (`hooks/BlockWindow`). An element
+  # of its own: a push from a hook locks its element until the answer, and
+  # LiveView drops a block added inside two such locks.
+  attr :id, :string, required: true
+
+  defp window(assigns) do
+    ~H"""
+    <span id={"#{@id}-window"} phx-hook="Brando.BlockWindow" hidden></span>
     """
   end
 
@@ -4515,12 +4720,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp set_collapsed(socket, blocks, collapsed) do
     ops = socket.assigns.block_ops
 
-    for %{uid: uid} = block <- blocks, (block.collapsed || false) != collapsed, reduce: socket do
-      socket ->
-        path = if ops.parents[uid], do: ["collapsed"], else: ["block", "collapsed"]
-        send_update(Block, id: component_id(ops, uid), event: "show_collapsed", collapsed: collapsed)
-        apply_block_op(socket, {:set_field, uid, path, collapsed, nil})
-    end
+    uids = for %{uid: uid} = block <- blocks, (block.collapsed || false) != collapsed, do: uid
+
+    uids
+    |> Enum.reduce(socket, fn uid, socket ->
+      path = if ops.parents[uid], do: ["collapsed"], else: ["block", "collapsed"]
+      send_update(Block, id: component_id(ops, uid), event: "show_collapsed", collapsed: collapsed)
+      apply_block_op(socket, {:set_field, uid, path, collapsed, nil})
+    end)
+    |> redescribe(uids)
   end
 
   defp multi_children(socket) do

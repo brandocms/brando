@@ -1,0 +1,460 @@
+defmodule BrandoAdmin.BlockWindowTest do
+  # An entry with more blocks than fit in a window (`BlockField.Window`) opens
+  # with the first of them. The page asks for the others as the editor gets near
+  # them ("show_blocks"), and has a placeholder for each until then. The browser's
+  # part is in block-window.spec.js.
+  use Brando.LiveCase, async: true
+
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.Support, only: [put_test_env: 2]
+
+  alias Brando.Content.Block
+  alias Brando.Pages.Page
+  alias Brando.ProposalFixtures, as: Fixtures
+
+  @root_text ~w(entry_block block refs 0 data data text)
+  @text ~w(child_block refs 0 data data text)
+  @name ~w(child_block vars 0 value)
+
+  setup %{current_user: user} = c do
+    put_test_env(:collaborative_text, Map.get(c, :shared, false))
+
+    text =
+      Fixtures.module!(user, "Text", "{% ref refs.body %}",
+        refs: [
+          Fixtures.ref("body", %{type: "text", data: %{text: "Default", footnotes: true, footnote_module_set: "all"}})
+        ]
+      )
+
+    team = Fixtures.module!(user, "Team", "<section>{{ content }}</section>", multi: true)
+
+    member =
+      Fixtures.module!(user, "Member", "<h3>{{ name }}</h3>",
+        parent_id: team.id,
+        vars: [%{type: "string", key: "name", label: "Name", value: "Member"}]
+      )
+
+    plain =
+      Fixtures.module!(user, "Plain", "{% ref refs.body %}",
+        refs: [Fixtures.ref("body", %{type: "text", data: %{text: "Default"}})]
+      )
+
+    page = Factory.insert(:page, creator: user, title: "Long", uri: "long-#{System.unique_integer([:positive])}")
+    {:ok, page: page, text: text, plain: plain, team: team, member: member}
+  end
+
+  describe "a long entry" do
+    test "opens with its first blocks, and says what the others are", c do
+      uids = texts!(c, 25, %{23 => %{"description" => "Prices", "active" => false}})
+      view = open(c)
+
+      assert drawn(view) == Enum.take(uids, 20)
+      assert waiting(view) == Enum.drop(uids, 20)
+      # Each where its block will be
+      assert attributes(view, "#block-field-blocks > .entry-block", "data-uid") == uids
+
+      assert said(view, Enum.at(uids, 22)) == "Module | Text"
+      assert said(view, Enum.at(uids, 23)) == "Module | Text <Deactivated> Prices"
+    end
+
+    test "counts blocks in blocks, and stops in the middle of a container", c do
+      inner = uids(60)
+      [page, last] = uids(2)
+
+      roots!(c, [
+        container(page, Enum.map(inner, &text(c, &1, "In"))),
+        container(last, [text(c, uid(), "a"), text(c, uid(), "b")])
+      ])
+
+      view = open(c)
+
+      assert drawn(view) == [page | Enum.take(inner, 19)]
+      assert waiting(view) == Enum.drop(inner, 19) ++ [last]
+      assert attributes(view, "#block-#{page}-children > div", "data-uid") == inner
+      assert said(view, last) == "Container | 2 blocks"
+    end
+
+    test "opens whole with as many as fit", c do
+      [box, last] = uids(2)
+      roots!(c, [container(box, for(_ <- 1..18, do: text(c, uid(), "In"))), text(c, last, "Last")])
+      view = open(c)
+
+      assert length(drawn(view)) == 20
+      assert waiting(view) == []
+    end
+  end
+
+  describe "the page asking for blocks" do
+    test "draws them, with what they hold, and leaves the ones there as they are", c do
+      uids = texts!(c, 30)
+      view = open(c)
+      type(view, hd(uids), @root_text, "<p>Typed</p>")
+
+      wanted = Enum.slice(uids, 26, 2)
+      show(view, [hd(uids) | wanted])
+
+      assert drawn(view) == Enum.take(uids, 20) ++ wanted
+      assert typed(view, Enum.at(uids, 26), @root_text) == "<p>26</p>"
+      assert typed(view, hd(uids), @root_text) == "<p>Typed</p>"
+    end
+
+    test "gets no more at a time than an entry opens with, the first it names", c do
+      uids = texts!(c, 60)
+      view = open(c)
+
+      show(view, uids |> Enum.drop(20) |> Enum.reverse())
+      assert drawn(view) == Enum.take(uids, 20) ++ Enum.drop(uids, 40)
+    end
+
+    test "draws the blocks around the one it names, at any depth", c do
+      texts!(c, 20)
+      [box, team, ann, bob, other] = uids(5)
+
+      roots!(c, [
+        container(box, [text(c, uid(), "First"), team(c, team, [{ann, "Ann"}, {bob, "Bob"}])]),
+        container(other, [])
+      ])
+
+      view = open(c)
+      assert said(view, box) == "Container | 4 blocks"
+
+      show(view, [bob])
+      assert [^box, ^team, ^bob] = Enum.take(drawn(view), -3)
+      assert typed(view, bob, @name) == "Bob"
+      assert waiting(view) -- [other, ann] != []
+      assert said(view, ann) == "Entry | Member"
+
+      # The team is there, and shows its other entry as well
+      show(view, [ann])
+      assert [^box, ^team, ^ann, ^bob] = Enum.take(drawn(view), -4)
+    end
+
+    test "is answered when a block it names is gone, or was never there", c do
+      uids = texts!(c, 25)
+      view = open(c)
+      show(view, ["x", "", Enum.at(uids, 24)])
+      assert drawn(view) == Enum.take(uids, 20) ++ [Enum.at(uids, 24)]
+    end
+  end
+
+  describe "work in a long entry" do
+    test "is saved with every block that was never drawn", c do
+      uids = texts!(c, 30)
+      last = List.last(uids)
+      view = open(c)
+
+      type(view, hd(uids), @root_text, "<p>First</p>")
+      show(view, [last])
+      type(view, last, @root_text, "<p>Last</p>")
+      save(view)
+
+      texts = Enum.map(1..28, &"<p>#{&1}</p>")
+      assert Enum.map(saved(c.page), &{&1.uid, body(&1)}) == Enum.zip(uids, ["<p>First</p>"] ++ texts ++ ["<p>Last</p>"])
+    end
+
+    test "of a colleague in blocks this editor has not seen is there when they get to it", c do
+      uids = texts!(c, 24)
+      [box, one, two] = uids(3)
+      roots!(c, [container(box, [text(c, one, "One"), text(c, two, "Two")])])
+      [typed_in, moved, deleted] = Enum.slice(uids, 21, 3)
+
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      show(colleague, [typed_in, moved, deleted, box])
+
+      type(colleague, typed_in, @root_text, "<p>Theirs</p>")
+      set(colleague, typed_in, ~w(entry_block block description), "Renamed")
+      type(colleague, two, @text, "<p>Their two</p>")
+      click(colleague, one, "delete_block")
+      click(colleague, deleted, "delete_block")
+      colleague |> with_target(cid_of(colleague, "#block-field-blocks")) |> render_hook("reposition", drag(moved, 22, 0))
+
+      await(fn -> hd(roots(view)) == moved end)
+      await(fn -> said(view, box) == "Container | 1 block" end)
+      assert deleted not in roots(view)
+      assert said(view, typed_in) == "Module | Text Renamed"
+      assert drawn(view) == Enum.take(uids, 20)
+
+      show(view, [typed_in, two])
+      assert typed(view, typed_in, @root_text) == "<p>Theirs</p>"
+      assert typed(view, two, @text) == "<p>Their two</p>"
+
+      save(view)
+      assert [%{uid: ^moved} | _] = blocks = saved(c.page)
+      assert Enum.map(blocks, & &1.uid) == [moved] ++ Enum.take(uids, 22) ++ [box]
+      assert [%{uid: ^two} = child] = List.last(blocks).children
+      assert body(child) == "<p>Their two</p>"
+    end
+
+    test "of a colleague in a block inside one that is drawn", c do
+      inner = uids(30)
+      box = uid()
+      roots!(c, [container(box, Enum.map(inner, &text(c, &1, "In")))])
+      last = List.last(inner)
+
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      show(colleague, [last])
+      set(colleague, last, ~w(child_block description), "Renamed")
+      type(colleague, last, @text, "<p>Theirs</p>")
+
+      await(fn -> said(view, last) == "Module | Text Renamed" end)
+      show(view, [last])
+      assert typed(view, last, @text) == "<p>Theirs</p>"
+    end
+
+    test "a new block of a colleague's waits like the others, and is drawn where all are", c do
+      uids = texts!(c, 25)
+      view = open(c)
+      colleague = c |> colleague() |> open()
+
+      new = Brando.Test.add_block(colleague, Page, c.text)
+      await(fn -> new in roots(view) end)
+      assert waiting(view) == Enum.drop(uids, 20) ++ [new]
+
+      show(view, waiting(view))
+      assert waiting(view) == []
+      second = Brando.Test.add_block(colleague, Page, c.text)
+      await(fn -> second in roots(view) end)
+      assert second in drawn(view)
+    end
+
+    test "a block of this editor's own is drawn wherever it goes", c do
+      texts!(c, 25)
+      view = open(c)
+      new = Brando.Test.add_block(view, Page, c.text)
+      assert new in drawn(view)
+      assert List.last(roots(view)) == new
+    end
+
+    test "a deleted block is put back from a parent that was never drawn", c do
+      texts!(c, 22)
+      [box, one, two] = uids(3)
+      roots!(c, [container(box, [text(c, one, "One"), text(c, two, "Two")])])
+      view = open(c)
+
+      show(view, [one, two])
+      click(view, one, "delete_block")
+      view |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      settle(view)
+      assert attributes(view, "#block-#{box}-children > div", "data-uid") == [one, two]
+      assert_push_event(view, "b:visit_block", %{uid: ^one})
+    end
+
+    test "a save leaves on the page what was there", c do
+      uids = texts!(c, 25)
+      view = open(c)
+      last = List.last(uids)
+      show(view, [last])
+      type(view, last, @root_text, "<p>Last</p>")
+      save_and_stay(view)
+
+      assert drawn(view) == Enum.take(uids, 20) ++ [last]
+      assert typed(view, last, @root_text) == "<p>Last</p>"
+      type(view, last, @root_text, "<p>Again</p>")
+      save(view)
+      assert c.page |> saved() |> Enum.map(&body/1) |> Enum.take(-2) == ["<p>23</p>", "<p>Again</p>"]
+    end
+  end
+
+  describe "what a placeholder says" do
+    test "follows collapsing and moving blocks nobody has drawn", c do
+      texts!(c, 20)
+      [from, to, moved, stays] = uids(4)
+      roots!(c, [container(from, [text(c, moved, "M"), text(c, stays, "S")]), container(to, [text(c, uid(), "T")])])
+      view = open(c)
+
+      menu(view, "collapse_root_blocks")
+      assert waiting(view, ".is-collapsed") == [from, to]
+      menu(view, "expand_root_blocks")
+      assert waiting(view, ".is-collapsed") == []
+
+      params = %{"uid" => moved, "old" => 0, "new" => 1, "from" => %{"parentUid" => from}, "to" => %{"parentUid" => to}}
+      view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", params)
+      settle(view)
+      assert {said(view, from), said(view, to)} == {"Container | 1 block", "Container | 2 blocks"}
+
+      show(view, [moved])
+      assert attributes(view, "#block-#{to}-children > div", "data-uid") |> List.last() == moved
+      assert typed(view, moved, @text) == "<p>M</p>"
+    end
+
+    test "lists the blocks, notes and anchors in it, the notes as they are drawn", c do
+      texts!(c, 20)
+      [box, one, two, note_one, note_two, inner] = uids(6)
+      anchor = ~s(<span data-type="jump-anchor" id="caf&eacute;">Here</span>)
+
+      roots!(c, [
+        container(box, [
+          Map.put(text(c, one, noted(note_one)), "children", [note(c, note_one, inner)]),
+          text(c, two, noted(note_two) <> anchor)
+        ])
+      ])
+
+      view = open(c)
+      placeholder = &attributes(view, "#placeholder-#{box}", &1)
+      assert placeholder.("data-blocks") == [Enum.join([box, one, note_one, inner, two], " ")]
+      assert placeholder.("data-notes") == [Enum.join([note_one, note_two], " ")]
+      assert placeholder.("data-anchors") == [~s(["café"])]
+      # The drawer is no block of its own
+      assert said(view, box) == "Container | 3 blocks"
+    end
+  end
+
+  describe "a region or a footnote" do
+    test "is drawn with its block, and what is in it when it is asked for", c do
+      [block, slot, inner] = uids(3)
+      texts!(c, 19)
+      roots!(c, [Map.put(text(c, block, noted(slot)), "children", [note(c, slot, inner)])])
+      view = open(c)
+
+      # The block is the 20th, its note the 21st
+      assert List.last(drawn(view)) == block
+      assert has_element?(view, "#block-slot-drawer-#{slot} #placeholder-#{inner}")
+
+      show(view, [inner])
+      assert has_element?(view, "#block-slot-drawer-#{slot} #block-#{inner}")
+    end
+  end
+
+  ## The page
+
+  defp open(c) do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    Brando.Test.await_selector(view, "#block-field-blocks")
+    view
+  end
+
+  defp colleague(c) do
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+  end
+
+  # As the page asks, and hears when they are there
+  defp show(view, uids) do
+    request = System.unique_integer([:positive])
+
+    view
+    |> with_target(cid_of(view, "#block-field-blocks"))
+    |> render_hook("show_blocks", %{"uids" => uids, "request" => request})
+
+    assert_push_event(view, "b:blocks_shown", %{request: ^request})
+    settle(view)
+  end
+
+  defp drawn(view), do: attributes(view, ~s|[phx-hook="Brando.Block"]:not(.ref_block)|, "data-block-uid")
+  defp waiting(view, state \\ ""), do: attributes(view, "[data-block-placeholder]#{state}", "data-block-placeholder")
+  defp roots(view), do: attributes(view, "#block-field-blocks > .entry-block", "data-uid")
+
+  defp said(view, uid) do
+    button = view |> element("#placeholder-#{uid}") |> render() |> Floki.parse_fragment!()
+    button |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ")
+  end
+
+  defp attributes(view, selector, name),
+    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
+
+  defp typed(view, uid, [form | _] = path),
+    do: view |> render() |> form_params("##{form}_form-#{uid}") |> get_in(path)
+
+  defp type(view, uid, path, text), do: set(view, uid, path, text)
+
+  defp set(view, uid, [form | _] = path, value) do
+    selector = "##{form}_form-#{uid}"
+    params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
+    view |> element(selector) |> render_change(params)
+    settle(view)
+  end
+
+  defp click(view, uid, event) do
+    view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
+    settle(view)
+  end
+
+  defp menu(view, event) do
+    view |> element("#block-field-blocks-actions-dropdown button[phx-click=#{event}]") |> render_click()
+    settle(view)
+  end
+
+  defp drag(uid, old, new), do: %{"uid" => uid, "old" => old, "new" => new}
+
+  defp save(view) do
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+    assert_redirect(view)
+  end
+
+  defp save_and_stay(view) do
+    draft = &put_in(&1, ["page", "status"], "draft")
+    push_save(view, "page_form", %{"stay" => true}, draft)
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token}, draft)
+    settle(view)
+  end
+
+  ## Rows
+
+  defp saved(page), do: page |> Brando.EditSessionEditors.rows() |> Enum.map(& &1.block)
+  defp body(%{refs: [%{data: %{data: %{text: text}}}]}), do: text
+
+  defp uid, do: Brando.Utils.generate_uid()
+  defp uids(count), do: for(_ <- 1..count, do: uid())
+
+  # `count` texts at the end of the page, numbered from 0, with `extra` params
+  # by number
+  defp texts!(c, count, extra \\ %{}) do
+    uids = uids(count)
+    roots!(c, for({uid, n} <- Enum.with_index(uids), do: Map.merge(text(c, uid, "#{n}"), Map.get(extra, n, %{}))))
+    uids
+  end
+
+  defp text(c, uid, text) do
+    text = if String.starts_with?(text, "<"), do: text, else: "<p>#{text}</p>"
+    data = %{"text" => text, "footnotes" => true, "footnote_module_set" => "all"}
+    %{"uid" => uid, "module_id" => c.text.id, "refs" => [ref(data)]}
+  end
+
+  defp ref(data), do: %{"uid" => uid(), "name" => "body", "data" => %{"type" => "text", "data" => data}}
+  defp noted(note), do: ~s(<p>Body<sup data-footnote-uid="#{note}">•</sup></p>)
+  defp container(uid, children), do: %{"uid" => uid, "type" => "container", "children" => children}
+
+  defp team(c, uid, members) do
+    children =
+      for {uid, name} <- members do
+        vars = [%{"type" => "string", "key" => "name", "label" => "Name", "value" => name}]
+        %{"uid" => uid, "type" => "module_entry", "module_id" => c.member.id, "vars" => vars}
+      end
+
+    %{"uid" => uid, "module_id" => c.team.id, "multi" => true, "children" => children}
+  end
+
+  defp note(c, uid, inner) do
+    slot = %{"type" => "slot", "slot_kind" => "footnote", "slot_name" => "body", "slot_module_set" => "all"}
+
+    Map.merge(slot, %{
+      "uid" => uid,
+      "children" => [%{"uid" => inner, "module_id" => c.plain.id, "refs" => [ref(%{"text" => "<p>Note</p>"})]}]
+    })
+  end
+
+  defp roots!(c, roots) do
+    import Ecto.Query, only: [from: 2]
+    first = Repo.aggregate(from(j in Page.Blocks, where: j.entry_id == ^c.page.id), :count)
+
+    for {params, sequence} <- Enum.with_index(roots, first) do
+      params = row_params(params, c.current_user, sequence)
+      block = %Block{} |> Block.recursive_block_changeset(params, c.current_user) |> Repo.insert!()
+      Repo.insert!(%Page.Blocks{entry_id: c.page.id, block_id: block.id, sequence: sequence})
+    end
+  end
+
+  defp row_params(params, user, sequence) do
+    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, &2))
+
+    Map.merge(
+      %{"type" => "module", "creator_id" => user.id, "source" => to_string(Page.Blocks), "sequence" => sequence},
+      Map.put(params, "children", children)
+    )
+  end
+end

@@ -655,6 +655,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   @doc """
+  The blocks `uid` is in, the innermost first.
+  """
+  @spec ancestors(t(), uid()) :: [uid()]
+  def ancestors(%__MODULE__{} = state, uid) do
+    case Map.get(state.parents, uid) do
+      nil -> []
+      parent -> [parent | ancestors(state, parent)]
+    end
+  end
+
+  @doc """
   The blocks an op changes: whose work a block holds, should another write
   remove it (`Brando.EditSession` keeps this per editor).
   """

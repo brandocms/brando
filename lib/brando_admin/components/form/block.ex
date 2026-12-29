@@ -27,11 +27,16 @@ defmodule BrandoAdmin.Components.Form.Block do
   the parent's keyed `:for` — use it for insert-at/paste-at, never a form's
   `sequence` field (sequence derives from list order at materialization).
 
-  A parent block renders its children from `child_shells/2`: `@block_list`
+  A parent block renders its children from `child_shells/5`: `@block_list`
   is the one order truth (mirrored to the owning BlockField's op store via
   `reorder_children` ops), `@children_forms` is a uid-keyed map of mount
-  seeds — put on insert, dropped on delete, read once at a child's first
-  mount, never reordered or reconciled.
+  seeds — put when a child is drawn, dropped when it is gone, read once at a
+  child's first mount, never reordered or reconciled.
+
+  A child without a seed is not on the page: `@placeholders` says what stands
+  in for it (`BlockField.Placeholder`). Which are drawn with this block comes
+  with its own form (`mounts`, `BlockField.Window`), and BlockField sends the
+  others as the editor gets near them (`"show_children"`).
 
   ## Media commits
 
@@ -60,6 +65,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Placeholder
+  alias BrandoAdmin.Components.Form.BlockField.Window
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.RichTextAI
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
@@ -77,6 +84,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:entry_template, nil)
     |> assign(:initial_render, false)
     |> assign(:children_forms, %{})
+    |> assign(placeholders: %{}, mounts: nil, child_mounts: %{})
     |> assign(:source, nil)
     |> assign(:live_preview_active?, false)
     |> assign(:live_preview_cache_key, nil)
@@ -129,8 +137,28 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   # A new block at `at`: picked, pasted, a copy, or moved here from another
   # parent
-  def update(%{event: "insert_child", form: form, at: at}, socket),
-    do: {:ok, put_child(socket, Changeset.get_field(form.source, :uid), form, at)}
+  def update(%{event: "insert_child", form: form, at: at, mounts: mounts}, socket),
+    do: {:ok, put_child(socket, Changeset.get_field(form.source, :uid), form, at, mounts)}
+
+  # The editor got near these, or goes to one of them. A form is for one that
+  # has not been drawn: what is on the page keeps its own.
+  def update(%{event: "show_children", forms: forms, mounts: mounts}, socket) do
+    forms = Map.take(forms, Map.keys(socket.assigns.placeholders))
+
+    socket
+    |> update(:children_forms, &Map.merge(&1, forms))
+    |> update(:child_mounts, &Map.merge(&1, Map.new(forms, fn {uid, _form} -> {uid, mounts} end)))
+    |> update(:placeholders, &Map.drop(&1, Map.keys(forms)))
+    |> then(&{:ok, &1})
+  end
+
+  # What was changed in some of the blocks in it, which their placeholders say
+  def update(%{event: "describe_children", blocks: blocks}, socket) do
+    case Enum.filter(blocks, &is_map_key(socket.assigns.placeholders, &1.uid)) do
+      [] -> {:ok, socket}
+      blocks -> {:ok, update(socket, :placeholders, &Map.merge(&1, Placeholder.describe(blocks)))}
+    end
+  end
 
   # The order the store has them in. One this block added a moment ago, and
   # the store has yet to hear of, stays last.
@@ -155,6 +183,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> assign(:block_list, block_list)
     |> update(:children_forms, &Map.drop(&1, uids))
+    |> update(:placeholders, &Map.drop(&1, uids))
     |> assign(:has_children?, block_list != [])
     |> assign_unused_collections()
     |> then(&{:ok, &1})
@@ -446,7 +475,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp reentry_assigns(assigns, %{assigns: %{module_translations: texts, translation_seed: previous}}, entry)
        when map_size(texts) > 0 do
-    shared = Map.drop(assigns, [:form, :children, :entry])
+    shared = Map.drop(assigns, [:form, :children, :mounts, :entry])
     if entry == previous, do: shared, else: Map.put(shared, :entry, entry)
   end
 
@@ -730,7 +759,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   """
   def focus_shells(shells, focus, :ancestor) do
     keep = [focus.target | focus.path]
-    Enum.filter(shells, fn {uid, _, _} -> uid in keep end)
+    Enum.filter(shells, fn {uid, _, _, _, _} -> uid in keep end)
   end
 
   def focus_shells(shells, _focus, _role), do: shells
@@ -892,11 +921,10 @@ defmodule BrandoAdmin.Components.Form.Block do
         _not_loaded -> []
       end
 
-    children_forms = Enum.map(children, &to_change_form(&1, %{}, current_user_id))
+    {drawn, waiting} = Enum.split_with(children, &draw?(socket, &1, children))
+    children_forms = Map.new(drawn, &{&1.uid, to_change_form(&1, %{}, current_user_id)})
 
-    for child_form <- children_forms do
-      child_uid = Changeset.get_field(child_form.source, :uid)
-
+    for {child_uid, child_form} <- children_forms do
       send_update(__MODULE__,
         id: "#{id}-child-#{child_uid}",
         event: "replace_form",
@@ -904,10 +932,24 @@ defmodule BrandoAdmin.Components.Form.Block do
       )
     end
 
+    # A block that is new here brings those in it, unless they are too many
+    new = for %{uid: uid} = child <- drawn, not is_map_key(socket.assigns.children_forms, uid), do: child
+    new_mounts = Map.new(new, &{&1.uid, if(Window.fits?([&1]), do: nil, else: MapSet.new())})
+
     socket
-    |> assign(:children_forms, Map.new(children_forms, &{Changeset.get_field(&1.source, :uid), &1}))
+    |> assign(:children_forms, children_forms)
+    |> update(:child_mounts, &Map.merge(&1, new_mounts))
+    |> assign(:placeholders, Placeholder.describe(waiting))
     |> assign(:block_list, Enum.map(children, & &1.uid))
     |> assign(:has_children?, children != [])
+  end
+
+  # Whether this block, taking `children`, draws `child`: one it has drawn
+  # already, a region or a footnote, whose drawer it opens, and one that is new
+  # to a list that is drawn whole (`BlockField.place_roots/1`).
+  defp draw?(%{assigns: %{children_forms: forms, placeholders: placeholders}}, child, children) do
+    is_map_key(forms, child.uid) or child.type == :slot or
+      (placeholders == %{} and Window.fits?(Enum.reject(children, &is_map_key(forms, &1.uid))))
   end
 
   # remount_js on a replace_form: re-boot JS widgets after THIS update's
@@ -1489,9 +1531,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   # another: the first save of a new one gives it the id that names its edit
   # session (`send_action/2`, `Form.SharedText`).
   defp drop_on_reentry(%{assigns: %{consumes_entry?: false, entry: %{id: id}}}, %{entry: %{id: id}}),
-    do: [:form, :children, :entry]
+    do: [:form, :children, :mounts, :entry]
 
-  defp drop_on_reentry(_socket, _assigns), do: [:form, :children]
+  defp drop_on_reentry(_socket, _assigns), do: [:form, :children, :mounts]
 
   defp maybe_parse_module(%{assigns: %{module_not_found: true}} = socket), do: socket
 
@@ -1744,43 +1786,53 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp held_children(children), do: children
 
-  defp do_assign_children(%{assigns: %{children: children}} = socket) do
+  defp do_assign_children(%{assigns: %{children: children, mounts: mounts}} = socket) do
     current_user_id = socket.assigns.current_user_id
     children = held_children(children)
 
+    {drawn, waiting} =
+      Enum.split_with(children, &(Window.mounts?(mounts, extract_uid(&1)) or child_field(&1, :type) == :slot))
+
     children_forms =
-      Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, current_user_id)})
+      Map.new(drawn, &{extract_uid(&1), to_change_form(&1, %{}, current_user_id)})
 
     socket
     |> assign(:children_forms, children_forms)
+    |> assign(:placeholders, waiting |> Enum.map(&child_block/1) |> Placeholder.describe())
     |> assign_new(:block_list, fn -> Enum.map(children, &extract_uid(&1)) end)
   end
 
-  defp extract_uid(%{uid: uid}), do: uid
+  defp child_block(%Changeset{} = child), do: Utils.apply_changes_recursively(child)
+  defp child_block(child), do: child
 
-  defp extract_uid(%Ecto.Changeset{} = cs) do
-    Ecto.Changeset.get_field(cs, :uid)
-  end
+  defp extract_uid(child), do: child_field(child, :uid)
 
-  # Child seed forms mirror BlockField's seed_forms: put on insert, drop on
-  # delete, read once at a child's first mount — never reordered (block_list
-  # is the one order truth) and never reconciled with mounted children.
-  defp put_child(socket, uid, form, at) do
+  defp child_field(%Changeset{} = child, field), do: Changeset.get_field(child, field)
+  defp child_field(child, field), do: Map.fetch!(child, field)
+
+  # Child seed forms mirror BlockField's seed_forms: put when a child is drawn,
+  # drop when it is gone, read once at a child's first mount — never reordered
+  # (block_list is the one order truth) and never reconciled with mounted
+  # children. `mounts`: what is drawn with it, nil for all in it.
+  defp put_child(socket, uid, form, at, mounts \\ nil) do
     socket
     |> update(:children_forms, &Map.put(&1, uid, form))
+    |> update(:child_mounts, &Map.put(&1, uid, mounts))
     |> assign(:has_children?, true)
     |> assign(:block_list, List.insert_at(socket.assigns.block_list, at, uid))
   end
 
   @doc """
-  The shells a parent's keyed `:for` renders its children from: order from
-  `block_list`, form from the `children_forms` seed map. Fails loudly on a
-  missing seed — every child insert path must seed before emitting its op.
+  The shells a parent's keyed `:for` renders its children from: the order is
+  `block_list`'s, and each child has a form to mount from, with the blocks in
+  it that are drawn too, or a placeholder.
   """
-  def child_shells(block_list, children_forms) do
+  def child_shells(block_list, children_forms, placeholders, child_mounts, mounts) do
     block_list
     |> Enum.with_index()
-    |> Enum.map(fn {uid, list_index} -> {uid, Map.fetch!(children_forms, uid), list_index} end)
+    |> Enum.map(fn {uid, list_index} ->
+      {uid, children_forms[uid], Map.get(child_mounts, uid, mounts), placeholders[uid], list_index}
+    end)
   end
 
   def open_named_slot(socket, ref_name) do
