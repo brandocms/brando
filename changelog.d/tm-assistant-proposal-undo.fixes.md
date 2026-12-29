@@ -15,3 +15,5 @@
 - An editor with an entry open no longer sees a proposal's undo before all of its entries are put back, or one that failed.
 
 - Restoring a revision of an entry with a many-to-many relation no longer fails validation.
+
+- Applying or undoing a proposal that moves a page, and restoring a revision that does, no longer fails when a page above it is deleted at the same moment.

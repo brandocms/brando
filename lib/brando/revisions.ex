@@ -543,8 +543,7 @@ defmodule Brando.Revisions do
 
     result =
       Repo.transaction(fn ->
-        lock_entry!(entry_schema, entry_id)
-        unless Keyword.get(opts, :still_current?, fn -> true end).(), do: Repo.rollback(:replaced)
+        lock_for_restore!(entry_schema, entry_id, opts)
 
         {target_entry, revision} = fetch.()
 
@@ -612,6 +611,15 @@ defmodule Brando.Revisions do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # The page tree before the page, as a save and a delete take them: a restore
+  # can put the page back under another. Then the entry, and a scheduled restore
+  # asks whether it still stands.
+  defp lock_for_restore!(entry_schema, entry_id, opts) do
+    if entry_schema == Brando.Pages.Page, do: Brando.Pages.lock_page_tree()
+    lock_entry!(entry_schema, entry_id)
+    unless Keyword.get(opts, :still_current?, fn -> true end).(), do: Repo.rollback(:replaced)
   end
 
   # A caller's transaction can still roll the restore back (undoing a proposal

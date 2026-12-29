@@ -382,6 +382,25 @@ defmodule Brando.Revisions.ConcurrencyTest do
     end
   end
 
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a revision that puts a page back under another waits for a delete the same way (#{mode})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+      {:ok, _} = Pages.update_page(child.id, %{parent_id: other.id}, c.user)
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(other.id, c.user) end)
+      restore = Task.async(fn -> Revisions.set_entry_to_revision(Page, child.id, 0, c.user) end)
+      settle(restore)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, _} = Task.await(restore, 10_000)
+      assert Repo.get!(Page, child.id).parent_id == c.page.id
+      assert active(child) == [0]
+    end
+  end
+
   for mode <- [:legacy, :groups], work <- [:undo_move, :undo_create, :apply_move] do
     # As the move above, for what a proposal and its undo write
     @tag mode: mode
