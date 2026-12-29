@@ -47,6 +47,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
+  alias Brando.EditSession
   alias Brando.Images.Focal
   alias Brando.Tracing
   alias Brando.Utils
@@ -2225,9 +2226,34 @@ defmodule BrandoAdmin.Components.Form.Block do
   after the ops this block sent before it.
   """
   def send_to_block_field(socket, message) do
-    send_update(BlockField, Map.put(message, :id, "#{socket.assigns.form_id}-blocks-#{socket.assigns.block_field}"))
+    send_update(BlockField, to_block_field(socket, message))
     socket
   end
+
+  @doc """
+  Sends the block field something to do with this block as it is now: a copy
+  of it, or its removal.
+
+  What was handled before the click can still be on its way to the field. A
+  ref's or a variable's change goes to its block first (`commit_ref_data/2`),
+  one message more than `send_to_block_field/2` takes. Shared text being typed
+  and a colleague's change reach the edit session first. So the message goes
+  through the LiveView, as a save's does (`Form.collect_entry/3`), once the
+  session has answered: it has then sent what it handled. Everything that
+  copies or removes a block goes this way, so a block copied and then deleted
+  is copied.
+  """
+  def send_action(%{assigns: %{entry: entry, block_field: field}} = socket, message) do
+    with %{id: id} when not is_nil(id) <- entry,
+         session when is_pid(session) <- EditSession.whereis(EditSession.ref_for(entry)),
+         do: EditSession.fetch(session, field)
+
+    send(self(), {:block_action, to_block_field(socket, message)})
+    socket
+  end
+
+  defp to_block_field(%{assigns: assigns}, message),
+    do: Map.put(message, :id, "#{assigns.form_id}-blocks-#{assigns.block_field}")
 
   # A media association on a ref changed (image/video/gallery/file selected, swapped
   # or cleared). The new player must be mounted by the host frontend's JS, which a

@@ -108,7 +108,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # this one hold, which need not be mounted.
   def handle_block_event(event, _, socket)
       when event in ["copy_block", "duplicate_block", "paste_block", "paste_child_block", "delete_block"],
-      do: {:halt, Block.send_to_block_field(socket, %{event: event, uid: socket.assigns.uid})}
+      do: {:halt, Block.send_action(socket, %{event: event, uid: socket.assigns.uid})}
 
   def handle_block_event("show_vars_instructions", _, socket) do
     message =

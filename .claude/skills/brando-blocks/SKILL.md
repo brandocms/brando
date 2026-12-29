@@ -340,10 +340,17 @@ the module picker's pick, the outline, the field's own menu
   → the mounted parent or block is told what to show
 ```
 An action never asks a component for its changeset: the block, the blocks in it and its
-parent need not be mounted. A block's own edits reach the field before the action does (both
-are messages to the same process, in order), so the store has them. A new action follows the
-same shape: `Block.send_to_block_field/2` with the uid, the store first, then a message a
-missing component can lose. `test/brando_admin/live/block_actions_store_test.exs` runs each
+parent need not be mounted. A new action follows the same shape: the uid to the field, the
+store first, then a message a missing component can lose.
+
+What was handled before a click is not always in the store when the click gets there. A
+form's edit goes block → field, like the click, and is. A ref's or a variable's change
+(`commit_ref_data/2`, `update_block_var`) goes component → block → field, one message more.
+Shared text being typed and a colleague's change are in the session first, and come to the
+field by a broadcast and a message. So what copies or removes a block goes with
+`Block.send_action/2`: once the session has answered, one turn through the LiveView, as a
+save does (`Form.collect_entry/3`). With more turns than that, a save clicked right after a
+delete would not have it. `test/brando_admin/live/block_actions_store_test.exs` runs each
 with the components taken out (`unmount_block/2`, `unmount_children/2` in `Brando.LiveCase`);
 add yours there.
 
@@ -403,8 +410,9 @@ block's own inputs, since its children's inputs inside its element have the same
 ### Upward (Child → Parent)
 - **`block_op`** — the main channel. Carries a named op with **param diffs, never changesets
   or forms** (`Ops.block_diff_params/1`).
-- **The block's own actions, by uid** (`Block.send_to_block_field/2`): duplicate, copy, paste,
-  delete, `open_footnote`, `move_child`, region remaps, `preview_root`, `media_drop_pending`.
+- **The block's own actions, by uid**: duplicate, copy, paste and delete with
+  `Block.send_action/2`; `open_footnote`, `move_child`, region remaps, `preview_root` and
+  `media_drop_pending` with `Block.send_to_block_field/2`.
 - **`register_block_wanting_entry`** — sent to the Form, not the parent: a block whose module
   reads `entry.*` registers for the targeted entry fan-out.
 

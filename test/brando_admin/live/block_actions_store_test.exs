@@ -473,6 +473,78 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   # Two events the view had before it handled the first: what the first one
   # sent on is still on its way when the second is handled.
   describe "right after another event" do
+    test "a copy holds the picture and the variable the block in it let go of", c do
+      box = photo!(c)
+      view = open(c)
+      fields = for field <- [".picture-block", "[data-var-key=logo]"], do: cid_of(view, field)
+      box = block_cid(view, box)
+
+      queue_events(view, fn push ->
+        for field <- fields, do: push.(field, "click", "reset_image", %{})
+        push.(box, "click", "duplicate_block", %{})
+      end)
+
+      save(view)
+      assert [_box, _other, %{children: [photo]}, %{children: [copy]}] = saved(c.page)
+      assert {images(photo), images(copy)} == {[nil, nil], [nil, nil]}
+    end
+
+    test "a block is copied before it is deleted, with what it let go of", c do
+      box_uid = photo!(c)
+      view = open(c)
+      field = cid_of(view, ".picture-block")
+      box = block_cid(view, box_uid)
+
+      queue_events(view, fn push ->
+        push.(field, "click", "reset_image", %{})
+        push.(box, "click", "copy_block", %{})
+        push.(box, "click", "delete_block", %{})
+      end)
+
+      settle(view)
+      view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
+      save(view)
+
+      assert [_box, _other, %{uid: pasted, children: [photo]}] = saved(c.page)
+      assert pasted != box_uid
+      assert [nil, image] = images(photo)
+      assert image
+    end
+
+    @tag :shared
+    test "a copy holds the shared text typed", c do
+      view = open(c)
+      typed = shared_edit(view, c.uids.ann, @name, "Shared ")
+      [ann, team] = for uid <- [c.uids.ann, c.uids.team], do: block_cid(view, uid)
+
+      queue_events(view, fn push ->
+        push.(ann, "hook", "shared_text", typed)
+        push.(team, "click", "duplicate_block", %{})
+      end)
+
+      save(view)
+      assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
+      assert Enum.map(team.children, &name/1) == ["Shared Ann", "Bob"]
+      assert_copy(team, copy)
+    end
+
+    test "a copy holds what a colleague typed", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      team = block_cid(view, c.uids.team)
+
+      queue_events(view, fn push ->
+        set(colleague, c.uids.bob, @name, "Bob typed")
+        in_session(colleague, c)
+        push.(team, "click", "duplicate_block", %{})
+      end)
+
+      save(view)
+      assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
+      assert Enum.map(team.children, &name/1) == ["Ann", "Bob typed"]
+      assert_copy(team, copy)
+    end
+
     for order <- [[:copy, :drag], [:drag, :copy]] do
       @tag order: order
       test "a #{Enum.join(order, " and then a ")} are shown as the store has them", c do
@@ -489,6 +561,25 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
         assert_shown_as_saved(c, view, ["Bob", "Ann", "Ann"])
       end
+    end
+
+    test "a save writes the copy and the removal asked for just before it", c do
+      view = open(c)
+      [ann, table] = for uid <- [c.uids.ann, c.uids.table], do: block_cid(view, uid)
+      form = cid_of(view, "#page_form-el")
+      params = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+
+      queue_events(view, fn push ->
+        push.(ann, "click", "duplicate_block", %{})
+        push.(table, "click", "delete_block", %{})
+        push.(form, "hook", "save_form", %{"form" => params})
+      end)
+
+      assert_push_event(view, "b:submit", %{token: token})
+      push_save(view, "page_form", %{"token" => token})
+      assert_redirect(view)
+      assert [%{children: [_text, team]}, _other] = saved(c.page)
+      assert Enum.map(team.children, &name/1) == ["Ann", "Ann", "Bob"]
     end
 
     test "a new block and then a drag are shown as the store has them", c do
@@ -713,6 +804,25 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert_reply(view, %{ok: true})
   end
 
+  # What `type_shared/4` sends once the field is bound
+  defp shared_edit(view, uid, path, text) do
+    view |> with_target(block_cid(view, uid)) |> render_hook("shared_text", %{path: path, bind: true})
+    assert_reply(view, %{name: name, snapshot: snapshot})
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+    vector = Yex.encode_state_vector!(doc)
+    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, text)
+    %{"path" => path, "name" => name, "update" => doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()}
+  end
+
+  # What the view did has reached the session, and the other editors' mailboxes
+  defp in_session(view, c) do
+    settle(view)
+    session = EditSession.whereis(EditSession.ref_for(c.page))
+    {:ok, _} = EditSession.fetch(session, :blocks)
+    session
+  end
+
   defp block_cid(view, uid), do: cid_of(view, ~s(form[id$="_block_form-#{uid}"]))
   defp choice(module), do: ~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])
 
@@ -840,6 +950,29 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       "slot_module_set" => "all",
       "children" => [%{"uid" => uid(), "module_id" => c.plain.id, "refs" => [text_params("<p>Note</p>")]}]
     }
+  end
+
+  # A container with a block that shows an image in a ref and in a variable
+  defp photo!(c) do
+    refs = [Fixtures.ref("cover", %{type: "picture", data: %{}})]
+    var = %{"type" => "image", "key" => "logo", "label" => "Logo"}
+    code = "{% ref refs.cover %}"
+
+    module =
+      Fixtures.module!(c.current_user, "Photo", code, refs: refs, vars: [%{type: "image", key: "logo", label: "Logo"}])
+
+    [cover, logo] = for _ <- 1..2, do: Factory.insert(:image, creator_id: c.current_user.id).id
+    ref = %{"uid" => uid(), "name" => "cover", "image_id" => cover, "data" => %{"type" => "picture", "data" => %{}}}
+    in_container!(c, %{"module_id" => module.id, "refs" => [ref], "vars" => [Map.put(var, "image_id", logo)]}) |> elem(0)
+  end
+
+  defp images(%{refs: [ref], vars: [var]}), do: [ref.image_id, var.image_id]
+
+  defp in_container!(c, params) do
+    [box, child] = [uid(), uid()]
+    children = [Map.put(params, "uid", child)]
+    insert_root!(c.current_user, c.page, 2, %{"uid" => box, "type" => "container", "children" => children})
+    {box, child}
   end
 
   defp insert_root!(user, page, sequence, params) do

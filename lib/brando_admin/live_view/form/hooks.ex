@@ -1434,6 +1434,13 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
+  # What a block's menu does, behind the changes that were on their way to its
+  # block field (`Block.send_action/2`)
+  defp handle_hooks_block_sync_info({:block_action, message}, socket) do
+    send_update(BrandoAdmin.Components.Form.BlockField, message)
+    {:halt, socket}
+  end
+
   defp handle_hooks_block_sync_info({:edit_text, pid, message}, socket) do
     if schema = socket.assigns[:schema] do
       send_update(BrandoAdmin.Components.Form,
