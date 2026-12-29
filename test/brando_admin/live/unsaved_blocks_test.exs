@@ -8,9 +8,12 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   import Brando.EditSessionEditors
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
 
+  alias Brando.Content.Ref
   alias Brando.Content.Seed
+  alias Brando.Content.Var
   alias Brando.EditSession
   alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField
 
   @blocks "page_form-blocks-blocks"
@@ -117,6 +120,29 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
                  Map.merge(before, Map.new(typed))
       end
     end
+  end
+
+  test "a block sent before its page shows a ref and a variable added elsewhere keeps them", c do
+    page = page_of(c.current_user, c.body, 1)
+    [%{block: block}] = rows(page)
+    view = open(c.conn, page)
+    form = "#entry_block_form-#{block.uid}"
+    posted = view |> render() |> form_params(form) |> put_in(text_path(), "<p>Typed</p>") |> Map.put("_target", text_path())
+
+    data = %TextBlock{type: "text", data: %{text: "<p>Added</p>"}}
+    Repo.insert!(%Ref{block_id: block.id, name: "aside", uid: "aside", sequence: 1, data: data})
+    Repo.insert!(%Var{block_id: block.id, type: :string, key: "kicker", label: "Kicker", value: "Added", sequence: 0})
+    EditSession.sync_saved(page)
+    settle(view)
+    cid = cid_of(view, form)
+    queue_events(view, & &1.(cid, "form", "validate_block", Plug.Conn.Query.encode(posted)))
+    settle(view)
+    assert shown_text(view, block.uid) == "<p>Typed</p>"
+
+    save(view)
+    [%{block: saved}] = rows(page)
+    assert Map.new(saved.refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "aside" => "<p>Added</p>"}
+    assert [%{key: "kicker", value: "Added"}] = saved.vars
   end
 
   test "typing that is back before a long entry's blocks have loaded waits for them", c do

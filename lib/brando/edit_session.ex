@@ -582,7 +582,9 @@ defmodule Brando.EditSession do
   end
 
   defp rebase_all(%schema{id: id} = entry, mode, left \\ %{}, ref \\ nil) do
-    if pid = whereis(ref || ref_for(entry)) do
+    pid = whereis(ref || ref_for(entry))
+
+    if pid do
       case mode do
         {:carry, %{fields: fields, blocks: blocks}} ->
           sync_outside_text(pid, entry, {:working_copy, fields})

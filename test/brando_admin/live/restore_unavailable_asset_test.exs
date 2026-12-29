@@ -7,6 +7,7 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
   # still there is in meta_drawer_recovery_test.exs.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
@@ -98,6 +99,35 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
       kept = to_string(stored[field].id)
       assert shown(view, field) == kept
       assert input(view, field) == kept
+      assert has_element?(view, ~s([data-testid=draft-unavailable-assets] [data-field="#{field}"]))
+
+      save(view)
+      saved = Repo.get!(Article, article.id)
+      assert {saved.title, Map.get(saved, :"#{field}_id")} == {"Restored", stored[field].id}
+    end
+  end
+
+  # The same of work the edit session stored, which has only what was changed
+  for field <- [:cover, :pdf, :clip] do
+    @tag field: field
+    test "a #{field} picked in unsaved work and trashed since", %{conn: conn, article: article, stored: stored} = c do
+      field = c.field
+      asset = new_asset(field, c.current_user)
+      {view, _html} = open(conn, article)
+      type = %{cover: :image, pdf: :file, clip: :video}[field]
+      message = [id: "article_form", event: "entry_field_upload_complete", asset_type: type, field: field]
+      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, message ++ [path: [], asset: asset])
+      settle(view)
+      view |> element(@form) |> render_change(%{"article" => %{"title" => "Restored"}, "_target" => ["article", "title"]})
+      flush_all()
+      kill_live(view)
+      make_unavailable(asset, :trashed)
+
+      {view, _html} = open(conn, article)
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      assert shown(view, field) == to_string(stored[field].id)
       assert has_element?(view, ~s([data-testid=draft-unavailable-assets] [data-field="#{field}"]))
 
       save(view)
