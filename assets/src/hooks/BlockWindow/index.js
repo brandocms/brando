@@ -1,7 +1,7 @@
 import Sortable from 'sortablejs'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { isMacPlatform } from '../../shortcuts/registry'
-import { expect, expected } from './place'
+import { BLOCK, expect, expected } from './place'
 
 // Brings the blocks of a long entry to the page as the editor gets near them.
 //
@@ -107,7 +107,7 @@ export default () => ({
     this.request = null
     this.asked.forEach(request => this.answered(request))
     expect(this)
-    const rooms = Array.from(this.field.querySelectorAll('[data-uid]'), ({ dataset, offsetHeight }) =>
+    const rooms = Array.from(this.field.querySelectorAll(BLOCK), ({ dataset, offsetHeight }) =>
       offsetHeight ? `#${CSS.escape(`placeholder-${dataset.uid}`)} { height: ${offsetHeight}px }` : '')
     this.rooms ??= document.head.appendChild(document.createElement('style'))
     this.rooms.textContent = rooms.join('\n')

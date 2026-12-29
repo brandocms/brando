@@ -15,6 +15,8 @@ let observer
 let dragged
 let waiting
 let unknown
+let blocks
+let outline
 let field
 let hook
 let sent
@@ -59,6 +61,8 @@ beforeEach(async () => {
   frames = []
   waiting = []
   unknown = []
+  blocks = []
+  outline = []
   sent = []
   dragged = null
   globalThis.window = Object.assign(new EventTarget(), { innerHeight: 800 })
@@ -78,10 +82,10 @@ beforeEach(async () => {
     const Sortable = globalThis.testStubs
     const renumberFootnotes = () => { globalThis.testStubs.renumbered++ }
     const isMacPlatform = platform => /mac/i.test(platform)
-    const expect = () => {}, expected = () => {}
+    const expect = () => {}, expected = () => {}, BLOCK = '.blocks-content [data-uid]'
   `)
   field = Object.assign(new EventTarget(), {
-    querySelectorAll: selector => selector === '[data-uid]' ? [] : waiting,
+    querySelectorAll: selector => selector.endsWith('[data-uid]') ? [...blocks, ...(selector === '[data-uid]' ? outline : [])] : waiting,
   })
   hook = Object.assign(hooks.default(), {
     el: { parentElement: field },
@@ -191,6 +195,14 @@ test('a request that was lost with the connection is made again', () => {
   assert.deepEqual(asked(), [])
 })
 
+test('a placeholder that comes back takes the room its block had, not that of its line in the outline', () => {
+  const one = (uid, offsetHeight) => ({ dataset: { uid }, offsetHeight })
+  blocks = [one('a', 400), one('hidden', 0)]
+  outline = [one('a', 40)]
+  hook.disconnected()
+  assert.equal(hook.rooms.textContent.trim(), '#placeholder-a { height: 400px }')
+})
+
 test("the browser's find brings the rest, a set at a time", () => {
   for (let i = 0; i < 45; i++) placeholder(`p${i}`, 1000 + i * 100, { shown: i !== 3 })
   const find = props => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'f', ...props }))
@@ -225,7 +237,7 @@ test('a placeholder with notes has the footnotes numbered again, once a patch', 
 })
 
 test('a page that comes back wants what was typed in, then the focus, then the screen', async () => {
-  const blocksInUse = (await load('hooks/BlockWindow/inUse.js')).default
+  const blocksInUse = (await load('hooks/BlockWindow/inUse.js', "const BLOCK = '.blocks-content [data-uid]'\n")).default
   assert.deepEqual(blocksInUse(undefined), {}, 'the socket itself')
   assert.deepEqual(blocksInUse({ querySelector: () => null }), {}, 'a page with no blocks yet')
 
