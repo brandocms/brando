@@ -180,6 +180,32 @@ defmodule Brando.Drafts.Store do
   # A new entry has no row yet. A table that is read cannot be dropped.
   defp hold_table(schema, scope), do: Repo.one(from(e in schema, select: 1, limit: 1), [prefix: scope] ++ @no_log)
 
+  @doc """
+  Whether every entry of `schema` in `prefix` can be read, and none removed
+  with its table until the caller's transaction ends. A schema is copied
+  tables first, then rows, then keys, so a table without its primary key may
+  lack entries: a copy is under way, or failed.
+  """
+  @spec hold_entries(module(), String.t()) :: boolean()
+  def hold_entries(schema, prefix) do
+    whole? = fn ->
+      sql = """
+      SELECT EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary)
+      """
+
+      Ecto.Adapters.SQL.query!(Repo.repo(), sql, [prefix, schema.__schema__(:source)], @no_log).rows == [[true]]
+    end
+
+    # Again once it is held: it can have been replaced before
+    if whole?.() do
+      hold_table(schema, prefix)
+      whole?.()
+    else
+      false
+    end
+  end
+
   defp hold_content!(draft) do
     unless hold_content(draft), do: Repo.rollback(:content_replaced)
   end

@@ -7,7 +7,7 @@ defmodule Brando.Drafts do
   form (`Brando.Drafts.EntryDraft`), which the open form writes.
 
   Nothing unsaved expires. It goes when it is saved or discarded, or with its
-  entry (`entries_deleted/2`), account, environment or site.
+  entry (`entries_deleted/2`, `purge/0`), account, environment or site.
   """
   import Ecto.Query, only: [from: 2]
   alias Brando.Drafts.Access
@@ -16,6 +16,7 @@ defmodule Brando.Drafts do
   alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.Store
   alias Brando.Repo
+  alias Brando.Tenant
   alias Brando.Tenant.Registry
   alias Ecto.Changeset
 
@@ -45,7 +46,7 @@ defmodule Brando.Drafts do
   def offers(identity, opts \\ []),
     do: %{drafts: Store.offers(identity, opts), copies: candidates(identity, opts)}
 
-  def scope, do: Brando.Tenant.current_prefix() || "public"
+  def scope, do: Tenant.current_prefix() || "public"
 
   def identity(schema, entry_id, owner_id, form_name \\ :default) do
     %{
@@ -262,11 +263,13 @@ defmodule Brando.Drafts do
 
   @doc """
   Deletes what was closed long enough ago that no late write can arrive for
-  it, and never unsaved work. A copy the previous release wrote while both
-  ran has a date on which that release would delete it: it is cleared.
+  it, and what is left of entries that are gone, which nobody can open or
+  discard. Never other unsaved work. A copy the previous release wrote while
+  both ran has a date on which that release would delete it: it is cleared.
   """
   def purge do
     now = DateTime.utc_now()
+    gone = purge_gone()
 
     Repo.update_all(
       from(d in EntryDraft, where: is_nil(d.resolved_at) and is_nil(d.discarded_at) and d.expires_at != ^@never),
@@ -281,7 +284,62 @@ defmodule Brando.Drafts do
 
     closed_before = DateTime.add(now, -@closed_draft_days, :day)
     {drafts, _} = Repo.delete_all(from d in RecoveryDraft, where: d.status != :open and d.closed_at < ^closed_before)
-    {copies + drafts, nil}
+    {gone + copies + drafts, nil}
+  end
+
+  # An entry's work goes with it, but a release before that left it, and a
+  # path of the site's own can
+  defp purge_gone do
+    copies = from(d in EntryDraft, where: is_nil(d.resolved_at) and is_nil(d.discarded_at) and not is_nil(d.entry_id))
+    drafts = from(d in RecoveryDraft, where: d.status == :open and not is_nil(d.entry_id))
+
+    [copies, drafts]
+    |> Enum.flat_map(&Repo.all(from(d in &1, distinct: true, select: {d.scope, d.entry_type})))
+    |> Enum.uniq()
+    |> Enum.map(fn {scope, entry_type} ->
+      schema = loaded_schema(entry_type)
+      prefix = schema && entries_prefix(schema, scope)
+      if prefix, do: purge_gone(schema, prefix, scope, copies, drafts), else: 0
+    end)
+    |> Enum.sum()
+  end
+
+  # An entry not found is gone only if its table could be read. What cannot
+  # be decided stays.
+  defp purge_gone(schema, prefix, scope, copies, drafts) do
+    stored = from(e in schema, prefix: ^prefix, where: e.id == parent_as(:draft).entry_id, select: 1)
+    type = to_string(schema)
+
+    gone =
+      &from(d in &1, as: :draft, where: d.scope == ^scope and d.entry_type == ^type and not exists(stored))
+
+    result =
+      Store.transaction("Purging unsaved work on deleted entries", fn ->
+        if Store.hold_entries(schema, prefix),
+          do: elem(Repo.delete_all(gone.(copies)), 0) + Store.delete(gone.(drafts)),
+          else: 0
+      end)
+
+    case result do
+      {:ok, count} -> count
+      {:error, _reason} -> 0
+    end
+  end
+
+  defp loaded_schema(entry_type) do
+    schema = String.to_existing_atom(entry_type)
+    if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1), do: schema
+  rescue
+    # No Blueprint of the application's now
+    ArgumentError -> nil
+  end
+
+  # With tenancy the content of `public` has moved to a site
+  defp entries_prefix(schema, scope) do
+    case schema.__schema__(:prefix) do
+      nil -> if scope != "public" or not Tenant.enabled?(), do: scope
+      prefix -> prefix
+    end
   end
 
   @doc """

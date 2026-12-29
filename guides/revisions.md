@@ -188,7 +188,8 @@ they become a recovery copy, which the editing tab offers. Other editors'
 tabs are unaffected; several editors work on one entry together as before.
 
 The `DraftPurger` Oban job runs daily at 04:15 UTC and deletes copies that were
-saved or discarded a week ago or more.
+saved or discarded a week ago or more, and unsaved ones whose entry no longer
+exists: one deleted before its copies went with it, or by the site's own code.
 
 ## Retention
 

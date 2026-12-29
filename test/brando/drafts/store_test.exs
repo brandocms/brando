@@ -672,5 +672,38 @@ defmodule Brando.Drafts.StoreTest do
       assert [%{id: id}] = Drafts.Store.offers(identity(c.draft))
       assert id == c.draft.id
     end
+
+    test "what is left of an entry that is gone goes, however unsaved", c do
+      new = Page |> draft(c.owner) |> tap(&store(&1, [edit("title", "New", 1)]))
+      trashed = Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
+      gone = Factory.insert(:page)
+      write = &Drafts.write(Drafts.identity(Page, &1, c.owner.id), Ecto.UUID.generate(), 1, %{"main" => %{}}, "base", 0)
+
+      kept =
+        for page <- [c.page, trashed] do
+          {:ok, copy} = write.(page.id)
+          {page |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)])), copy}
+        end
+
+      {:ok, new_copy} = write.(nil)
+      {:ok, unsaved} = write.(gone.id)
+      {:ok, saved} = write.(gone.id)
+      {:ok, _} = Drafts.resolve(Drafts.identity(Page, gone.id, c.owner.id), saved.id, 1)
+      left = gone |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)]))
+
+      # Of a Blueprint the application no longer has: nobody can say
+      unknown = unsaved |> Map.merge(%{id: Ecto.UUID.generate(), entry_type: "Elixir.MyApp.Removed"}) |> Repo.insert!()
+
+      # As a release before the drafts went with their entry did it
+      Repo.delete!(gone)
+      assert {2, _} = Drafts.purge()
+
+      assert header(left) == nil
+      assert Repo.get(Drafts.EntryDraft, unsaved.id) == nil
+      for {draft, copy} <- [{new, new_copy} | kept], do: assert(header(draft) && Repo.get(Drafts.EntryDraft, copy.id))
+      # Closed, it refuses a late write until its week is over
+      for copy <- [saved, unknown], do: assert(Repo.get(Drafts.EntryDraft, copy.id))
+      assert {0, _} = Drafts.purge()
+    end
   end
 end

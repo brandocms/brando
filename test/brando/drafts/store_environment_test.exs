@@ -257,6 +257,46 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
     end
   end
 
+  describe "the purge" do
+    setup c do
+      production = Tenant.prefix(c.site, c.production)
+      {:ok, content_id} = Registry.content_id(production)
+      live = Tenant.with_prefix(production, fn -> draft(c.page, c.owner, content_id: content_id) end)
+      for draft <- [c.draft, live], do: assert({:ok, :open} = store(draft, [edit("title", "A", 1)]))
+
+      {:ok, copy} =
+        Drafts.write(Drafts.identity(Page, c.page.id, c.owner.id), Ecto.UUID.generate(), 1, %{"main" => %{}}, "base", 0)
+
+      left = fn -> {header(c.draft) != nil, Repo.get(Drafts.EntryDraft, copy.id) != nil} end
+      {:ok, live: live, copy: copy, left: left}
+    end
+
+    test "looks for an entry in the environment its work is from", c do
+      Repo.query!(~s|DELETE FROM "#{c.prefix}".pages|)
+      assert {2, _} = Drafts.purge()
+      assert c.left.() == {false, false}
+      assert header(c.live)
+    end
+
+    test "keeps the work when the environment cannot be read, or is not whole", c do
+      # A copy that fails halfway: every table is there first, then the rows, then the keys
+      Repo.query!(~s|ALTER TABLE "#{c.prefix}".pages DROP CONSTRAINT pages_pkey|)
+      Repo.query!(~s|DELETE FROM "#{c.prefix}".pages|)
+      assert {0, _} = Drafts.purge()
+      Repo.query!(~s|DROP TABLE "#{c.prefix}".pages|)
+      assert {0, _} = Drafts.purge()
+      assert c.left.() == {true, true}
+    end
+
+    test "keeps work from before the content was moved to a site", c do
+      Repo.update_all(RecoveryDraft, set: [scope: "public"])
+      Repo.update_all(Drafts.EntryDraft, set: [scope: "public"])
+      Repo.query!("DELETE FROM public.pages")
+      assert {0, _} = Drafts.purge()
+      assert c.left.() == {true, true}
+    end
+  end
+
   # An account's own record is in every environment, so dropping the schema
   # does not keep a write of its form waiting: the lock on its content does
   test "a write the environment's deletion waited for goes with it", c do
