@@ -6,8 +6,10 @@ defmodule Brando.Impact.Dynamic do
   alias Brando.Authorization.Boundary
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Impact.{Page, Photos, Resources, Visual}
   alias Brando.{LivePreview, Repo, Revisions}
+  alias Ecto.Changeset
 
   def load(schema, id, user) do
     with :ok <- Boundary.authorize_record(user, :read, schema, id),
@@ -26,15 +28,28 @@ defmodule Brando.Impact.Dynamic do
     changeset |> Brando.Utils.apply_changes_recursively() |> Map.merge(assocs)
   end
 
+  @doc """
+  The two versions `request` compares, or `{:error, reason}` when one cannot be read
+  (`Brando.EntryDocument.decode/3`).
+
+  A revision is as restoring it would leave the entry, with the records it refers
+  to as they are now. What it does not say of a field or a list is as on the other
+  side, so the comparison leaves it out. A value its field no longer takes, which
+  a restore is refused for, is as it was stored.
+  """
   def versions(request, from, to, user) do
-    %{entry: %schema{id: id} = entry, blueprint: form} = request
+    %{entry: %schema{id: id}} = request
 
     with true <- request.scope != :unavailable and request.scope == Resources.scope(),
          {:ok, saved} <- saved(schema, id, user),
-         {:ok, before} <- version(from, saved, entry, user, form, request),
-         {:ok, proposed} <- version(to, saved, entry, user, form, request) do
+         {:ok, from} <- version(from, saved, request, user),
+         {:ok, to} <- version(to, saved, request, user),
+         [before, proposed] = entries([from, to], saved, request.blueprint, user),
+         :ok <- readable(from, before, user),
+         :ok <- readable(to, proposed, user) do
       {:ok, %{before: before, proposed: proposed, baseline: fingerprint(saved)}}
     else
+      {:error, {:revision, reason}} -> {:error, reason}
       _ -> :error
     end
   end
@@ -42,70 +57,74 @@ defmodule Brando.Impact.Dynamic do
   defp saved(_, nil, _), do: {:ok, nil}
   defp saved(schema, id, user), do: load(schema, id, user)
 
-  defp version("saved", saved, _, _, _, _), do: {:ok, saved}
+  defp version("saved", saved, _, _), do: {:ok, saved}
 
-  defp version("working", _, %Brando.Sites.GlobalSet{} = set, user, _, %{values_only: true}) do
+  defp version("working", _, %{entry: %Brando.Sites.GlobalSet{} = set, values_only: true}, user) do
     with :ok <- Boundary.authorize(user, :update_values, set), do: {:ok, set}
   end
 
-  defp version("working", _, entry, user, _, _) do
+  defp version("working", _, %{entry: entry}, user) do
     action = if entry.id, do: :update, else: :create
     with :ok <- Boundary.authorize(user, action, entry), do: {:ok, entry}
   end
 
-  defp version(number, %schema{id: id} = saved, _, user, form, %{revisioned?: true}) when is_binary(number) do
+  defp version(number, %schema{id: id}, %{revisioned?: true}, _) when is_binary(number) do
     with {n, ""} when n >= 0 <- Integer.parse(number),
-         {:ok, {_, {^n, snapshot}}} <- Revisions.get_revision(schema, id, n) do
-      {snapshot, _} = Brando.Color.clear_invalid(snapshot)
-      params = Revisions.restore_params(snapshot, saved, user, form)
-      entry = saved |> schema.changeset(params, user) |> Brando.Utils.apply_changes_recursively() |> reload_references()
-      # As in the editor's working copy, block trees belong to the revision.
-      entry =
-        Enum.reduce(form.blocks, entry, fn %{name: name}, acc ->
-          field = :"entry_#{name}"
-          Map.put(acc, field, Map.get(snapshot, field, []))
-        end)
-
-      with :ok <- Boundary.authorize(user, :read, entry), do: {:ok, entry}
-    end
+         {:ok, {_, document}} <- Revisions.get_document(schema, id, n),
+         do: {:ok, {:revision, document}}
   end
 
-  defp version(_, _, _, _, _, _), do: :error
+  defp version(_, _, _, _), do: :error
 
-  # Casting a revision changes foreign keys but leaves the saved entry's
-  # loaded associations in place. Only reset references with a different
-  # key, so preloading keeps the revision's edits to owned rows.
-  defp reload_references(%schema{} = entry) do
-    {entry, stale} = reset_references(entry)
-    if stale == [], do: entry, else: Repo.preload(entry, preloads(schema) ++ stale)
+  defp readable({:revision, _}, entry, user), do: Boundary.authorize(user, :read, entry)
+  defp readable(_, _, _), do: :ok
+
+  defp entries(versions, saved, form, user) do
+    comparable = EntryDocument.comparable(for {:revision, document} <- versions, do: document)
+    current = Enum.find(versions, saved, &is_struct/1)
+
+    {entries, []} =
+      Enum.map_reduce(versions, comparable, fn
+        {:revision, _}, [document | rest] -> {restored(document, saved, current, form, user), rest}
+        entry, rest -> {entry, rest}
+      end)
+
+    entries
   end
 
-  # Give Ecto the nested paths together so it can fetch each reference
-  # across all rows of the subform in one query.
-  defp reset_references(rows) when is_list(rows) do
-    {rows, fields} = rows |> Enum.map(&reset_references/1) |> Enum.unzip()
-    {rows, fields |> List.flatten() |> Enum.uniq()}
+  defp restored(document, %schema{} = saved, current, form, user) do
+    {document, _} = Brando.Color.clear_invalid(document)
+    params = Revisions.restore_params(document, saved, user, form)
+    entry = saved |> schema.changeset(params, user) |> with_refused() |> Brando.Utils.apply_changes_recursively()
+
+    # As in the editor's working copy, block trees belong to the revision
+    blocks = for %{name: name} <- form.blocks, field = :"entry_#{name}", EntryDocument.held?(document, field), do: field
+
+    unsaid =
+      Enum.reject(schema.__schema__(:fields) ++ EntryDocument.relations(schema), &EntryDocument.held?(document, &1))
+
+    entry
+    |> Map.merge(document |> EntryDocument.fill(current) |> Map.take(blocks))
+    |> Map.merge(Map.take(current, unsaid))
+    |> EntryDocument.with_references()
   end
 
-  defp reset_references(%schema{} = entry) do
-    stale =
-      for name <- schema.__schema__(:associations),
-          %Ecto.Association.BelongsTo{owner_key: key, related_key: related} <- [schema.__schema__(:association, name)],
-          held <- [Map.get(entry, name)],
-          Ecto.assoc_loaded?(held),
-          Map.get(held || %{}, related) != Map.get(entry, key),
-          do: name
+  # A value its field no longer takes keeps the revision from being restored. It
+  # is shown as it was stored: without it the review would show no change.
+  defp with_refused(%Changeset{types: types} = changeset) do
+    refused =
+      for {field, _} <- changeset.errors,
+          not match?({tag, _} when tag in [:assoc, :embed], types[field]),
+          {:ok, value} <- [Map.fetch(changeset.params || %{}, to_string(field))],
+          into: %{},
+          do: {field, value}
 
-    entry = Ecto.reset_fields(entry, stale)
-    owned = for {name, _, _} <- EntryCodec.owned(schema), Brando.Utils.loaded_assoc?(entry, name), do: name
-
-    Enum.reduce(owned, {entry, stale}, fn name, {entry, fields} ->
-      case reset_references(Map.fetch!(entry, name)) do
-        {_, []} -> {entry, fields}
-        {rows, nested} -> {Map.put(entry, name, rows), [{name, nested} | fields]}
-      end
-    end)
+    changes = Map.new(changeset.changes, fn {name, value} -> {name, with_refused(value)} end)
+    %{changeset | changes: Map.merge(changes, refused)}
   end
+
+  defp with_refused([%Changeset{} | _] = rows), do: Enum.map(rows, &with_refused/1)
+  defp with_refused(value), do: value
 
   def fingerprint(nil), do: nil
 

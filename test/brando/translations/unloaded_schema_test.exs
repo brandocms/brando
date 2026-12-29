@@ -31,7 +31,6 @@ defmodule Brando.Translations.UnloadedSchemaTest do
         sync_uid: nil,
         module_id: 5,
         module_origin: nil,
-        module: %{name: "Text"},
         children: [],
         vars: [],
         block_identifiers: []
@@ -45,6 +44,6 @@ defmodule Brando.Translations.UnloadedSchemaTest do
   end
 
   test "Labels.block_index/2 indexes the blocks", %{schema: schema} do
-    assert %{"b1" => %{uid: "b1"}} = Labels.block_index(schema, %{entry_blocks: [%{block: block(%{})}]})
+    assert %{"b1" => %{uid: "b1"}} = Labels.block_index(schema, %{entry_blocks: [%{block: block(%{module_id: nil})}]})
   end
 end

@@ -27,8 +27,12 @@ defmodule Brando.Tenant.SchemaImport do
       does not write a source user's id. In each struct of a snapshot the
       fields remapped are the columns of that struct's table with a foreign
       key to `users`, so an application's `author_id` that points at its own
-      authors table is left alone. A snapshot that cannot be decoded here is
-      left as it is and counted in the report;
+      authors table is left alone. A snapshot that cannot be decoded here
+      (damaged, from a newer release, or naming a field or an option no code
+      here has) still names the source's users. It is counted in the report,
+      and sealed (`Brando.EntryDocument.seal/1`): the revision stays in the
+      list, and can't be opened, compared or restored. A pending translation is
+      computed again from its source;
     * the block rows kept in `content_block_archive.data`, by the same rule
       per table;
     * the mention tokens (`<@12>`) in `entry_notes.body`: a mention of a
@@ -89,6 +93,7 @@ defmodule Brando.Tenant.SchemaImport do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.EntryDocument
   alias Brando.Environments.SchemaCloner.Postgres, as: SchemaCloner
   alias Brando.Environments.StructureCloner.Postgres, as: StructureCloner
   alias Brando.Tenant.SharedTables
@@ -638,10 +643,12 @@ defmodule Brando.Tenant.SchemaImport do
     end
   end
 
-  # Revisions and pending translations keep the entry as a term. In each
-  # struct, the user fields are its table's columns with a foreign key to
-  # users.
+  # Revisions and pending translations keep the entry as a term
+  # (`Brando.EntryDocument`), and each row keeps the format it was written in.
+  # In each struct, the user fields are its table's columns with a foreign key
+  # to users.
   defp remap_snapshots!(target, references, mapping, creator_id) do
+    load_modules()
     keys = keys_by_table(references)
     lookup = Map.new(mapping, &{&1.source_id, &1.target_id})
 
@@ -658,22 +665,31 @@ defmodule Brando.Tenant.SchemaImport do
     end)
   end
 
+  # Outside a release, as in a Mix task, a module is loaded once something calls
+  # it, and until then its fields are names nothing here has. A value can be of a
+  # type from any library.
+  defp load_modules do
+    for {app, _, _} <- Application.loaded_applications(),
+        do: Code.ensure_all_loaded(Application.spec(app, :modules) || [])
+  end
+
   defp count_undecoded!(row, undecoded, update, keys, lookup, creator_id) do
     if remap_snapshot!(row, update, keys, lookup, creator_id) == :error, do: undecoded + 1, else: undecoded
   end
 
   defp remap_snapshot!([ctid, binary], update, keys, lookup, creator_id) do
-    with {:ok, term} <- decode(binary) do
-      remapped = remap_value(term, MapSet.new(), keys, lookup, creator_id)
-      if remapped != term, do: query!(update, [Brando.Utils.term_to_binary(remapped), ctid])
-      :ok
-    end
-  end
+    case EntryDocument.rewrite(binary, &remap_value(&1, MapSet.new(), keys, lookup, creator_id)) do
+      {:ok, ^binary} ->
+        :ok
 
-  defp decode(binary) do
-    {:ok, Brando.Utils.binary_to_term(binary)}
-  rescue
-    _ -> :error
+      {:ok, remapped} ->
+        query!(update, [remapped, ctid])
+        :ok
+
+      {:error, _} ->
+        query!(update, [EntryDocument.seal(binary), ctid])
+        :error
+    end
   end
 
   defp keys_by_table(references) do
@@ -683,11 +699,13 @@ defmodule Brando.Tenant.SchemaImport do
   end
 
   # Walks maps, structs and lists. An integer under one of `user_keys`
-  # becomes the user here; a preloaded user (the source's) is unloaded. An
-  # Ecto struct's user keys are its own table's, and a plain map in it has
-  # none.
+  # becomes the user here; a preloaded user (the source's) is unloaded, and in
+  # a list of users each becomes the user here. An Ecto struct's user keys are
+  # its own table's, and a plain map in it has none.
   defp remap_value(%{__struct__: module} = struct, _user_keys, keys, lookup, creator_id) do
-    remap_fields(struct, struct_keys(module, keys), keys, lookup, creator_id)
+    struct
+    |> remap_fields(struct_keys(module, keys), keys, lookup, creator_id)
+    |> remap_user_lists(module, lookup, creator_id)
   end
 
   defp remap_value(map, user_keys, keys, lookup, creator_id) when is_map(map),
@@ -713,10 +731,37 @@ defmodule Brando.Tenant.SchemaImport do
     end)
   end
 
+  # A list of users (a many-to-many) names each by its id. In a term from before
+  # documents they are the records, of which only that is kept.
+  defp remap_user_lists(struct, module, lookup, creator_id) do
+    names =
+      if schema?(module),
+        do: for(name <- module.__schema__(:associations), list_of_users?(module, name), do: name),
+        else: []
+
+    Enum.reduce(names, struct, fn name, struct ->
+      case struct do
+        %{^name => [_ | _] = users} ->
+          %{struct | name => users |> Enum.map(&remap_user(&1, lookup, creator_id)) |> Enum.uniq()}
+
+        _ ->
+          struct
+      end
+    end)
+  end
+
+  defp list_of_users?(module, name),
+    do: match?(%{related: User, cardinality: :many}, module.__schema__(:association, name))
+
+  defp remap_user(%User{id: id}, lookup, creator_id), do: %User{id: Map.get(lookup, id, creator_id)}
+  defp remap_user(%{id: id}, lookup, creator_id), do: %{id: Map.get(lookup, id, creator_id)}
+
   defp struct_keys(module, keys) do
-    source = Code.ensure_loaded?(module) and function_exported?(module, :__schema__, 1) and module.__schema__(:source)
+    source = schema?(module) and module.__schema__(:source)
     if is_binary(source), do: Map.get(keys, source, MapSet.new()), else: MapSet.new()
   end
+
+  defp schema?(module), do: Code.ensure_loaded?(module) and function_exported?(module, :__schema__, 1)
 
   defp user_key?(key, keys) when is_atom(key) or is_binary(key), do: MapSet.member?(keys, to_string(key))
   defp user_key?(_key, _keys), do: false
