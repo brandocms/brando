@@ -1007,6 +1007,38 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  describe "an input that isn't stored" do
+    defp terms(view), do: params(view)["brochure"]["terms"]
+
+    test "keeps its value, validates the row, and is asked for again after the save", c do
+      a = open(c.conns.a, c.entry, "terms")
+      b = open(c.conns.b, c.entry, "terms")
+      change(a, ["terms", "signed_by"], "Signed by A")
+      save(a)
+      assert Repo.reload!(c.entry).terms == nil
+      change(a, ["terms", "accepted"], "true")
+      for view <- [a, b], do: await(fn -> terms(view)["accepted"] == "true" end)
+      save(a)
+      assert %{signed_by: "Signed by A"} = Repo.reload!(c.entry).terms
+      for view <- [a, b], do: await(fn -> terms(view)["accepted"] in ["false", nil] end)
+      assert unsaved(c.entry) == []
+    end
+  end
+
+  test "a row that is marked as deleted goes, wherever the mark comes from", c do
+    {a, b} = editors(c, "custom")
+    marked = &put_in(&1, ["brochure", "sections", "1", "marked_as_deleted"], "true")
+    path = ["brochure", "sections", "1", "marked_as_deleted"]
+    a |> target() |> render_hook("validate", a |> params() |> marked.() |> Map.put("_target", path) |> with_operation(a))
+    for view <- [a, b], do: await(fn -> headings(view) == ["One", "Three"] end)
+    [one, three] = BrandoAdmin.Components.Form.Input.SubformHelpers.current_entries(form_source(b), :sections)
+    three = Ecto.Changeset.put_change(three, :marked_as_deleted, true)
+    hand_back(b, Ecto.Changeset.put_embed(form_source(b), :sections, [one, three]))
+    for view <- [a, b], do: await(fn -> headings(view) == ["One"] end)
+    save(a)
+    assert stored_headings(c.entry) == ["One"]
+  end
+
   # The register keys of what the session holds and nobody has stored
   defp unsaved(entry) do
     operations = EditSession.text(session(entry), :operations)
@@ -1018,6 +1050,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     b = open(c.conns.b, c.entry, "terms")
     change(a, ["terms", "signed_by"], "Signed by A")
     change(a, ["terms", "code"], "a-secret-code")
+    change(a, ["terms", "accepted"], "true")
     await(fn -> terms(b)["signed_by"] == "Signed by A" end)
     hand_back(b, Ecto.Changeset.put_embed(form_source(b), :terms, nil))
     await(fn -> has_element?(a, "[data-testid=loose-rows]", "Signed by A") end)

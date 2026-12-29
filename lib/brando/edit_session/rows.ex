@@ -66,6 +66,9 @@ defmodule Brando.EditSession.Rows do
     end)
   end
 
+  @doc "The type of a row's column, a virtual one's too."
+  def type(schema, column), do: schema.__schema__(:type, column) || schema.__schema__(:virtual_type, column)
+
   @doc "The leaf's column, without its language."
   def column({name, _language}), do: name
   def column(name), do: name
@@ -253,9 +256,16 @@ defmodule Brando.EditSession.Rows do
       {:member, _, nil} -> :absent
       {:member, _, _} -> :present
       {:leaf, _, nil} -> :unloaded
-      {:leaf, _, {_, row}} -> input(row, name)
+      {:leaf, _, {_, row}} -> row |> as_stored(name) |> input(name)
     end
   end
+
+  # A virtual column is never stored: a row starts it over with every read,
+  # whatever the struct a write returned still holds.
+  defp as_stored(%schema{} = row, column) when is_atom(column),
+    do: if(schema.__schema__(:type, column), do: row, else: struct(schema))
+
+  defp as_stored(row, _), do: row
 
   @doc """
   A row's column as the document holds it: a string, number, boolean, list
@@ -268,7 +278,7 @@ defmodule Brando.EditSession.Rows do
     end
   end
 
-  def input(%schema{} = row, column), do: to_input(schema.__schema__(:type, column), Map.get(row, column))
+  def input(%schema{} = row, column), do: to_input(type(schema, column), Map.get(row, column))
   def input(row, column), do: Map.get(row, column)
 
   def to_input(_, value) when is_nil(value) or is_boolean(value) or is_number(value) or is_binary(value), do: value

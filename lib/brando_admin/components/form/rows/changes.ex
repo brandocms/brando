@@ -16,6 +16,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.Rows
 
+  # A row can also say itself that it goes (`@allow_mark_as_deleted`)
+  @deleted "marked_as_deleted"
+
   @doc """
   The changes of a browser event with the entry's `params`. `target` is what
   `_target` names below the entry, nil for an event that names nothing (a
@@ -56,6 +59,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     with {row, params, [name | rest]} when is_map(params) <- posted_row(ctx, list, spec, rows, path),
          {row, added} <- named_row(ctx, list, row, params, opts) do
       case column(spec, name) do
+        nil when name == @deleted -> if deleted?(params), do: [remove(ctx, list, row, [])], else: []
         nil -> added ++ inside(ctx, list ++ [row], spec, params, [name | rest], opts)
         column -> added ++ leaf(ctx, list, row, language(spec, column, rest), params[name], opts)
       end
@@ -96,7 +100,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp column(spec, name), do: Enum.find(spec.columns, &(Atom.to_string(&1) == name))
 
   defp language(spec, column, [language | _]) when is_binary(language) do
-    if spec.schema.__schema__(:type, column) == I18nString, do: {column, language}, else: column
+    if Registers.type(spec.schema, column) == I18nString, do: {column, language}, else: column
   end
 
   defp language(_, column, _), do: column
@@ -211,6 +215,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     drawn? = row in (shown[Registers.order(list)] || []) or known?(ctx, list, row)
 
     cond do
+      deleted?(params) -> if drawn?, do: [remove(ctx, list, row, opts)], else: []
       drawn? or spec.cardinality == :one -> edits
       edits == [] -> []
       true -> insert(ctx, list, row, above, opts) ++ edits
@@ -231,13 +236,15 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         do: edit
   end
 
+  defp deleted?(params), do: Ecto.Type.cast(:boolean, params[@deleted]) == {:ok, true}
+
   defp nested_value({_, language}, value), do: %{language => value}
   defp nested_value(_, value), do: value
 
   defp posted_leaves(spec, params) do
     for {name, value} <- params,
         column = column(spec, name),
-        leaf <- column_leaves(spec.schema.__schema__(:type, column), column, value),
+        leaf <- column_leaves(Registers.type(spec.schema, column), column, value),
         do: leaf
   end
 
@@ -272,7 +279,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   @doc "Whether an input that shows `shown` sends `posted` back."
   def same?(spec, name, posted, shown) do
-    text(posted) == text(shown) or cast_same?(spec.schema.__schema__(:type, Registers.column(name)), posted, shown)
+    text(posted) == text(shown) or cast_same?(Registers.type(spec.schema, Registers.column(name)), posted, shown)
   end
 
   defp text(nil), do: ""
@@ -382,7 +389,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     rows
   end
 
-  defp gone?(row), do: row.action in [:replace, :delete]
+  defp gone?(row), do: row.action in [:replace, :delete] or Map.get(row.changes, :marked_as_deleted) == true
 
   defp same_row(row, spec, list, shown, taken) do
     values = Rows.values(row, spec.columns)

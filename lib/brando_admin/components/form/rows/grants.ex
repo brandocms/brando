@@ -33,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     %{related: related, cardinality: cardinality, on_replace: on_replace} = schema.__schema__(:embed, field)
     [sort, drop] = PendingRows.control_params(schema, field)
     sub_fields = if match?(%Subform{}, input), do: input.sub_fields, else: []
+    stored = related.__schema__(:fields) -- (related.__schema__(:primary_key) ++ related.__schema__(:embeds))
 
     %{
       schema: related,
@@ -45,7 +46,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
       inputs: Map.new(sub_fields, &{column(related, &1.name), &1}),
       conditions: conditions(related, sub_fields),
       declared: MapSet.new(declared, &column(related, &1.name)),
-      columns: related.__schema__(:fields) -- (related.__schema__(:primary_key) ++ related.__schema__(:embeds)),
+      # What a row's cast takes. `:marked_as_deleted` says that the row goes.
+      columns: stored ++ (related.__schema__(:virtual_fields) -- [:marked_as_deleted]),
+      stored: stored,
       sort: sort,
       drop: drop
     }

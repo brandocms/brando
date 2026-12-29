@@ -287,7 +287,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   # The row's columns whole: without an id the cast starts it over
-  defp columns(stored, spec), do: Map.new(spec.columns, &{to_string(&1), Rows.input(stored, &1)})
+  defp columns(stored, spec), do: Map.new(spec.stored, &{to_string(&1), Rows.input(stored, &1)})
 
   defp number(params, ctx, list, row) do
     case ctx.state.numbers do
@@ -323,9 +323,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
       used? = MapSet.member?(ctx.state.used, {list, row, column})
 
       cond do
-        used? and not is_map_key(params, name) -> Map.put(params, name, stored && Rows.input(stored, column))
-        not used? and is_map_key(params, name) and stored == nil -> Map.put(params, "_unused_" <> name, "")
-        true -> params
+        used? and not is_map_key(params, name) and column in spec.stored ->
+          Map.put(params, name, stored && Rows.input(stored, column))
+
+        not used? and is_map_key(params, name) and stored == nil ->
+          Map.put(params, "_unused_" <> name, "")
+
+        true ->
+          params
       end
     end)
   end
@@ -564,8 +569,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp held_rows(%Changeset{changes: changes, data: data}, field, list, names) do
     case Map.fetch(changes, field) do
       {:ok, rows} ->
-        for %Changeset{action: action} = row <- List.wrap(rows),
-            action not in [:replace, :delete],
+        for %Changeset{action: action, changes: changes} = row <- List.wrap(rows),
+            action not in [:replace, :delete] and Map.get(changes, :marked_as_deleted) != true,
             do: {Rows.canonical_row(list, SubformHelpers.row_key(row), names), row}
 
       :error ->
@@ -600,7 +605,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp column_value(%schema{} = row, column), do: typed_value(schema, column, Map.get(row, column))
 
   defp typed_value(schema, column, value) do
-    type = schema.__schema__(:type, column)
+    type = Rows.type(schema, column)
     value = Rows.to_input(type, value)
     if type == Brando.Type.I18nString, do: {:languages, if(is_map(value), do: value, else: %{})}, else: value
   end

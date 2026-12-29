@@ -427,7 +427,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          row when row != nil <- Enum.at(before[order] || [], index),
          at when at != nil <- Enum.find_index(now[order] || [], &(&1 == row)),
          [column | rest] <- path,
-         column when column != nil <- Enum.find(spec.schema.__schema__(:fields), &(Atom.to_string(&1) == column)) do
+         column when column != nil <- named_field(spec, column) do
       name = if(spec.cardinality == :one, do: name, else: "#{name}[#{at}]") <> "[#{column}]"
 
       cond do
@@ -439,6 +439,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       _ -> nil
     end
   end
+
+  defp named_field(spec, name),
+    do: Enum.find(spec.columns ++ spec.schema.__schema__(:embeds), &(Atom.to_string(&1) == name))
 
   @no_row 1_000_000
 
@@ -603,6 +606,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     else
       registers = Registers.name_positions(context(socket).registers, save[:named] || %{})
       ctx = %{before: Registers.read(save.changeset.data, registers), returned: Registers.read(entry, registers)}
+      ctx = Map.put(ctx, :lists, lists(socket))
       asked = Rows.snapshot(save.changeset, lists(socket), Registers.names(registers))
       Map.filter(versions, fn {key, _} -> accepted?(key, ctx, asked, save) end)
     end
@@ -632,6 +636,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
     cond do
       returned == :unloaded -> false
+      # The write had it, and that is all it was for
+      Registers.column(name) not in Grants.spec(ctx.lists, list).stored -> true
       # A different asset is a different pick, never a normalization.
       asset?(save.schema, list, name) -> returned == asked[key]
       true -> returned != before or asked[key] == before
@@ -660,7 +666,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          :write <- Grants.access(ctx.grants, key),
          %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug, :rich_text] <-
            Rows.spec(ctx, list).inputs[column],
-         :string <- Rows.spec(ctx, list).schema.__schema__(:type, column) do
+         :string <- Registers.type(Rows.spec(ctx, list).schema, column) do
       value =
         with nil <- Rows.leaves(ctx, list, held)[column][:value], :unloaded <- Registers.stored(ctx.read, key), do: nil
 
@@ -682,7 +688,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
     with [name | rest] <- path,
          {row, _} = held <- resolve_row(ctx, list, index, named),
-         field when field != nil <- Enum.find(spec.schema.__schema__(:fields), &(Atom.to_string(&1) == name)) do
+         field when field != nil <- named_field(spec, name) do
       if field in spec.columns, do: {list, held, field}, else: resolve_leaf(ctx, list ++ [row, field], rest, rows)
     else
       _ -> :error
