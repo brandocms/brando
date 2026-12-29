@@ -87,9 +87,12 @@ defmodule Brando.EditSessionTextTest do
     key = {:block, :blocks, "a", ["anchor"]}
     path = ["block", "anchor"]
 
+    # The session outlives an editor who leaves only while somebody is in it
+    {:ok, pid, _, _} = EditSession.join_text(ref, read_only: true)
+
     join = fn user ->
       Task.async(fn ->
-        {:ok, pid, _, _} = EditSession.join_text(ref, user_id: user)
+        {:ok, ^pid, _, _} = EditSession.join_text(ref, user_id: user)
         {:ok, _} = EditSession.join(ref, :blocks, {rows, rows}, user_id: user)
         {:ok, field} = EditSession.text(pid, {:bind, key, :plain, "Text", path})
         update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, to_string(user))
