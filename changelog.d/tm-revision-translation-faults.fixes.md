@@ -8,5 +8,7 @@
 
 - A scheduled revision that is moved or cancelled just as its job starts is not published.
 
+- Deleting an old job on the Scheduled Publishing screen no longer clears the schedule of a revision that was scheduled again since.
+
 - Two updates of an entry at the same moment, or a status set in the listing beside a save, no longer leave old content in its active revision or identifier.
   An update by params (`update_project(id, params, user)`) now runs in one transaction without group authorization too: a `mutation :update` callback that returns `{:error, reason}` undoes the update, as it does for a save of a changeset.

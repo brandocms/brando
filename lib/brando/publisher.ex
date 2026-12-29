@@ -210,11 +210,15 @@ defmodule Brando.Publisher do
   end
 
   defp cancel_revision_job(schema, id, revision_number) do
-    schema = to_string(schema)
+    schema |> waiting_revision_jobs(id, revision_number) |> Oban.cancel_all_jobs()
+    :ok
+  end
 
+  # Whoever scheduled it
+  defp waiting_revision_jobs(schema, id, revision_number) do
     args =
       Map.merge(
-        %{"schema" => schema, "id" => id, "revision" => revision_number},
+        %{"schema" => to_string(schema), "id" => id, "revision" => revision_number},
         TenantJob.context_fragment()
       )
 
@@ -224,9 +228,6 @@ defmodule Brando.Publisher do
           j.state in ["available", "scheduled", "executing", "retryable"] and
           fragment("? @> ?", j.args, ^args)
     )
-    |> Oban.cancel_all_jobs()
-
-    :ok
   end
 
   defp lock_entry!(schema, id) do
@@ -620,8 +621,9 @@ defmodule Brando.Publisher do
   `unpublish_at`, and a revision job makes the revision an ordinary one again.
   The entry is saved through its context as `user`, so it records Activity;
   a date that no longer matches the job (it was moved since) is left alone,
-  as is an entry in the trash. Needs the right to schedule the entry, and to
-  change the date the rights a save of it takes.
+  as are a revision scheduled again since, by another job, and an entry in
+  the trash. Needs the right to schedule the entry, and to change the date
+  the rights a save of it takes.
   """
   def delete_job(id, user \\ :system) do
     context = TenantJob.context_fragment()
@@ -629,16 +631,32 @@ defmodule Brando.Publisher do
     with {:ok, id} <- cast_entry_id(id),
          %Oban.Job{} = job <- Repo.get(Oban.Job, id),
          true <- map_size(context) == 0 or Map.take(job.args, Map.keys(context)) == context,
-         :ok <- job_for_actor?(job, user),
-         :ok <- clear_job_date(job, user),
-         :ok <- Oban.cancel_job(job) do
-      clear_revision_schedule(job)
-      Repo.delete_all(from j in Oban.Job, where: j.id == ^id)
+         :ok <- job_for_actor?(job, user) do
+      delete_with_plan(job, user)
     else
       nil -> {0, nil}
       false -> {0, nil}
       {:error, _reason} = error -> error
     end
+  end
+
+  # Under the entry's lock, which moving or cancelling a schedule takes too:
+  # only what is the job's own by then goes with it.
+  defp delete_with_plan(%Oban.Job{id: id, args: %{"schema" => name, "id" => entry_id}} = job, user) do
+    result =
+      Repo.transaction(fn ->
+        if schema = schema_module(name), do: Repo.one(from e in schema, where: e.id == ^entry_id, lock: "FOR UPDATE")
+
+        with :ok <- clear_job_date(job, user),
+             :ok <- Oban.cancel_job(job) do
+          clear_revision_schedule(job)
+          Repo.delete_all(from j in Oban.Job, where: j.id == ^id)
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    with {:ok, deleted} <- result, do: deleted
   end
 
   defp clear_job_date(%Oban.Job{args: %{"status" => status, "schema" => name, "id" => id}} = job, user) do
@@ -698,10 +716,15 @@ defmodule Brando.Publisher do
 
   defp job_for_actor?(_, _), do: {:error, :forbidden}
 
+  # Another job waiting for the revision is its schedule now
   defp clear_revision_schedule(%Oban.Job{
+         id: job_id,
          args: %{"schema" => schema, "id" => id, "revision" => revision_number}
        }) do
-    Revisions.mark_revision_scheduled(schema_module(schema), id, revision_number, false)
+    others = from j in waiting_revision_jobs(schema, id, revision_number), where: j.id != ^job_id, select: j.id
+
+    if Repo.all(others) == [],
+      do: Revisions.mark_revision_scheduled(schema_module(schema), id, revision_number, false)
   end
 
   defp clear_revision_schedule(_job), do: :ok

@@ -359,11 +359,52 @@ defmodule Brando.Revisions.ConcurrencyTest do
   defp update_untimed(changeset),
     do: Mutations.update_with_changeset(UntimedPage, changeset, :system, nil, &{:ok, &1}, [])
 
+  for mode <- [:legacy, :groups] do
+    describe "deleting a scheduled job whose schedule changes meanwhile (#{mode})" do
+      @describetag mode: mode
+
+      test "leaves the revision's new schedule", c do
+        {:ok, job} = manual(fn -> Publisher.schedule_revision(Page, c.page.id, 0, at(3600), c.user) end)
+        delete = start_paused(:job_checked, fn -> Publisher.delete_job(job.id, c.user) end)
+        {:ok, moved} = manual(fn -> Publisher.schedule_revision(Page, c.page.id, 0, at(7200), c.user) end)
+        resume(delete, :job_checked)
+
+        assert {1, _} = Task.await(delete, 10_000)
+        assert Repo.get!(Oban.Job, moved.id).state == "scheduled"
+        assert scheduled(c.page) == [0]
+        assert {0, _} = Revisions.purge_revisions(Page, c.page.id, c.user)
+      end
+
+      test "leaves the entry's new date", c do
+        params = %{status: :pending, publish_at: at(3600)}
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, params, c.user) end)
+        [job] = waiting_jobs(c.page)
+
+        later = at(7200)
+
+        manual(fn ->
+          delete = start_paused(:page_read, fn -> Publisher.delete_job(job.id, c.user) end)
+          move = start(fn -> Pages.update_page(c.page.id, %{publish_at: later}, c.user) end)
+          settle(move)
+          resume(delete, :page_read)
+
+          assert {_, _} = Task.await(delete, 10_000)
+          assert {:ok, _} = Task.await(move, 10_000)
+        end)
+
+        # The date the editor set last, with a job for it
+        assert %{publish_at: ^later} = Repo.get!(Page, c.page.id)
+        assert [%{args: %{"status" => "published"}}] = waiting_jobs(c.page)
+      end
+    end
+  end
+
   # What pauses a process waiting for `point`, once the query has run
   defp pause_point(%{source: "revisions", query: "SELECT" <> _}), do: :revision_read
   defp pause_point(%{source: "oban_jobs", query: "SELECT" <> _}), do: :job_checked
   # The entry's identifier is read right after the entry is written
   defp pause_point(%{source: "content_identifiers", query: "SELECT" <> _}), do: :page_written
+  defp pause_point(%{source: "pages", query: "SELECT" <> _}), do: :page_read
   defp pause_point(%{source: "content_vars", query: "UPDATE" <> _}), do: :row_written
   defp pause_point(_metadata), do: nil
 
@@ -372,13 +413,23 @@ defmodule Brando.Revisions.ConcurrencyTest do
     test = self()
 
     task =
-      Task.async(fn ->
+      start(fn ->
         Process.put(@handler, {test, point})
         fun.()
       end)
 
     assert_receive {:paused, ^point, _pid}, 10_000
     task
+  end
+
+  # `fun` in a task of its own, which queues its jobs inside `manual/1` too
+  defp start(fun) do
+    mode = Process.get(:oban_testing)
+
+    Task.async(fn ->
+      if mode, do: Process.put(:oban_testing, mode)
+      fun.()
+    end)
   end
 
   defp resume(task, point), do: send(task.pid, {:resume, point})
@@ -404,6 +455,15 @@ defmodule Brando.Revisions.ConcurrencyTest do
     due = [args: Map.merge(job.args, args), scheduled_at: at(-1)]
     {1, _} = Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: due], prefix: "public")
     Brando.Repo.get!(Oban.Job, job.id)
+  end
+
+  defp waiting_jobs(page) do
+    Brando.Repo.all(
+      from j in Oban.Job,
+        where: j.worker == "Brando.Worker.EntryPublisher" and j.state == "scheduled",
+        where: fragment("(?->>'id')::int", j.args) == ^page.id,
+        order_by: j.id
+    )
   end
 
   defp active_entry(page) do

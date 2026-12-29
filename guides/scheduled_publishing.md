@@ -108,8 +108,9 @@ Deleting a job clears the date it was for, so that nothing publishes the entry
 later: a publishing job clears `publish_at` and sets a pending entry back to
 draft, and an expiry job clears `unpublish_at`. The entry is saved through its
 context as `user` (`:system` when left out), so Activity records it. A date
-that has moved since the job was made is left alone. The Scheduled Publishing
-screen asks before it deletes.
+that has moved since the job was made is left alone, and so is a revision that
+another job is waiting to publish. The Scheduled Publishing screen asks before
+it deletes.
 
 Or save the entry with its intended status and date: any change to
 `publish_at`, clearing it or moving it into the past included, removes the
