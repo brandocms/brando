@@ -1845,8 +1845,12 @@ defmodule BrandoAdmin.Components.Form.Block do
       "open_unused_collection" ->
         open_slot(socket, uid, slot.name)
 
+      # Whether it is unused is for the store to say: another editor can have
+      # brought its marker back, and this block's form is yet to hear of it
       "delete_unused_collection" ->
-        socket |> send_to_block_field(%{event: "delete_block", uid: uid}) |> close_slot()
+        socket
+        |> send_action(%{event: "delete_unused_collection", owner_uid: socket.assigns.uid, uid: uid})
+        |> close_slot()
 
       "restore_note_reference" when slot.restore? ->
         restore_note_reference(socket, slot, uid)

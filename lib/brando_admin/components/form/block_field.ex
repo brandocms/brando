@@ -157,7 +157,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # structural events are refused before they touch the store, the bin or the
   # other editors. Content edits (`{:update, …}` ops) pass.
   @locked_events ~w(create_footnote duplicate_block paste_block paste_child_block delete_block
-                    move_child insert_block insert_container insert_fragment remap_region)
+                    delete_unused_collection move_child insert_block insert_container insert_fragment
+                    remap_region)
 
   def update(%{event: event}, %{assigns: %{source_locked: true}} = socket) when event in @locked_events,
     do: {:ok, refuse_structure(socket, event)}
@@ -420,6 +421,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: {:ok, paste_block(socket, uid, length(siblings(socket, uid)))}
 
   def update(%{event: "delete_block", uid: uid}, socket), do: {:ok, delete_block(socket, uid)}
+
+  # A note or region in the block `owner_uid` that nothing points to, unless
+  # something does again
+  def update(%{event: "delete_unused_collection", owner_uid: owner_uid, uid: uid}, socket) do
+    with {:ok, owner} <- collection_owner(socket, owner_uid),
+         unused = CollectionLifecycle.unused(owner, CollectionLifecycle.definitions(owner)),
+         true <- Enum.any?(unused, &(&1.uid == uid)) do
+      {:ok, delete_block(socket, uid)}
+    else
+      _ -> {:ok, socket}
+    end
+  end
 
   # Children a multi block made for dropped files (after their inserts): the
   # token each upload reports back with, and the child as the drop built it

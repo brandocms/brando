@@ -634,6 +634,40 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  describe "a note no text points to" do
+    setup c do
+      module = Repo.get_by!(Block, uid: c.uids.text).module_id
+      note = uid()
+      params = %{"uid" => uid(), "module_id" => module, "refs" => [noted(nil)], "children" => [note(c, note)]}
+      {:ok, row: insert_root!(c.current_user, c.page, 2, params).uid, note: note}
+    end
+
+    test "is deleted from the block's list of them", c do
+      view = open(c)
+      view |> element("#unused-collections-#{c.row} [phx-click=delete_unused_collection]") |> render_click()
+      settle(view)
+      assert shown_children(view, c.row) == []
+      save(view)
+      assert [_box, _other, %{children: []}] = saved(c.page)
+    end
+
+    test "is kept once a colleague points to it again", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      row = block_cid(view, c.row)
+
+      queue_events(view, fn push ->
+        set(colleague, c.row, ~w(entry_block block refs 0 data data text), noted_text(c.note, "Back"))
+        in_session(colleague, c)
+        push.(row, "click", "delete_unused_collection", %{"uid" => c.note})
+      end)
+
+      save(view)
+      assert [_box, _other, row] = saved(c.page)
+      assert {notes(row), marked(row)} == {[c.note], [c.note]}
+    end
+  end
+
   describe "a module picked for a place" do
     test "above a root block goes above it, wherever it is by then", c do
       view = open(c)
