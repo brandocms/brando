@@ -422,8 +422,7 @@ defmodule Brando.Content.ModuleMediaDropTest do
           block_field: :blocks,
           has_children?: true,
           children_forms: %{},
-          block_list: existing,
-          changesets: Enum.map(existing, &{&1, nil})
+          block_list: existing
         )
 
       counter = :counters.new(1, [])
@@ -440,7 +439,6 @@ defmodule Brando.Content.ModuleMediaDropTest do
         uids = Enum.map(children, & &1.uid)
         assert length(Enum.uniq(uids)) == 20
         assert socket.assigns.block_list == existing ++ uids
-        assert Enum.map(socket.assigns.changesets, &elem(&1, 0)) == socket.assigns.block_list
         assert :counters.get(counter, 1) == 1
       after
         :telemetry.detach(handler)

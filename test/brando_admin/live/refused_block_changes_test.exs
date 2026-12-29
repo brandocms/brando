@@ -112,11 +112,7 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
 
     # How they see the entry is their own
     test "keeps the blocks they collapse collapsed", %{view: view, uids: [first | _]} do
-      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.Block,
-        id: "block-#{first}",
-        event: "set_collapsed",
-        collapsed: true
-      )
+      view |> with_target(cid_of(view, "##{@blocks}-wrapper")) |> render_hook("collapse_root_blocks", %{})
 
       collapsed =
         &(&1 |> render() |> form_params("#entry_block_form-#{first}") |> get_in(~w(entry_block block collapsed)))

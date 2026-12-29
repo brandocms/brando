@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
@@ -39,17 +40,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
   end
 
   # The unsaved work after `ops`, `{account, op}`, none of it stored
-  defp left(ops, rows \\ rows()) do
-    base = Ops.from_entry_blocks(rows)
+  defp left(ops, rows \\ rows()),
+    do: ops |> state(rows) |> Settlement.after_copy([], Ops.from_entry_blocks(rows), rows)
 
-    ops
-    |> Enum.with_index()
-    |> Enum.reduce(base, fn {{who, op}, n}, state ->
-      by = if match?({:both, _}, who), do: {:merged, by(elem(who, 1), n)}, else: by(who, n)
-      {:ok, state} = Ops.apply_op(state, op, by)
-      state
-    end)
-    |> Settlement.after_copy([], base, rows)
+  defp state(ops, rows) do
+    for {{who, op}, n} <- Enum.with_index(ops), reduce: Ops.from_entry_blocks(rows) do
+      state ->
+        by = if match?({:both, _}, who), do: {:merged, by(elem(who, 1), n)}, else: by(who, n)
+        {:ok, state} = Ops.apply_op(state, op, by)
+        state
+    end
   end
 
   defp by(who, n), do: Authors.operation(who, :default, "#{who}:#{n}")
@@ -87,6 +87,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     )
   end
 
+  defp drag(uid, parent), do: {:move_to_parent, uid, parent, :end, Ops.saved_names(BlockIdentity.index(rows())[uid])}
   defp insert(uid), do: {:insert, uid, :end, %{"block" => new_block(uid)}}
   defp ref_text(uid), do: ["block", {:at, "refs", {"uid", uid <> "-ref"}, []}, "data", "data", "text"]
   defp set(uid, path, value), do: {:set_field, uid, path, value, nil}
@@ -176,24 +177,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     end
 
     test "holds a saved block that was dragged into it, for the one who dragged it" do
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7, "description" => "saved"}
-
-      ops = [
-        {:ann, insert("n")},
-        {:bob, {:insert_child, "n", "x", :end, dragged}},
-        {:ann, set("x", ["anchor"], "SECRET")}
-      ]
-
+      ops = [{:ann, insert("n")}, {:bob, drag("x", "n")}, {:ann, set("x", ["anchor"], "SECRET")}]
+      x = block("x", 11, description: "saved")
+      saved = [%{id: 1, block: block("a", 1, children: [x])}]
       # the save took it along when it left out the new block
-      base = Ops.from_entry_blocks(rows())
-      stored = Enum.map(rows(), &%{&1 | block: %{&1.block | children: []}})
-
-      state =
-        for {{who, op}, n} <- Enum.with_index(ops), reduce: base do
-          state -> state |> Ops.apply_op(op, by(who, n)) |> elem(1)
-        end
-
-      left = Settlement.after_copy(state, [], base, stored)
+      stored = [%{id: 1, block: block("a", 1)}]
+      save = %{before: saved, changesets: [], returned: stored}
+      left = ops |> state(saved) |> Settlement.after_save(save, stored)
       own = &Settlement.state(stored, OwnWork.of(left, stored, &1))
       assert [%{"uid" => "x", "description" => "saved"} = x] = root(own.(:bob), "n")["children"]
       refute is_map_key(x, "anchor")
@@ -378,12 +368,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
 
   describe "where blocks are" do
     test "each has the moves and the removals they made" do
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7}
-
       ops = [
         {:ann, {:move, "c", 0}},
         {:bob, {:move, "b", 0}},
-        {:ann, {:insert_child, "b", "x", :end, dragged}},
+        {:ann, drag("x", "b")},
         {:bob, {:delete, "y"}}
       ]
 
@@ -402,8 +390,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     end
 
     test "a block that is elsewhere now is not removed with the one it was in" do
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7}
-      ops = [{:bob, {:insert_child, "b", "x", :end, dragged}}, {:ann, {:delete, "a"}}]
+      ops = [{:bob, drag("x", "b")}, {:ann, {:delete, "a"}}]
       ann = own(ops, :ann)
       assert {ann.order, ann.child_order["b"], Enum.sort(ann.deleted)} == {~w(b c), ["x"], ~w(a y)}
       bob = own(ops, :bob)
@@ -413,11 +400,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     # In a new block of somebody else's, which comes along as no more than that
     test "a block that went into a colleague's new one is there, with or without the one it was in" do
       box = %{"uid" => "n", "type" => :container, "description" => "SECRET"}
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7}
 
       ops = [
         {:ann, {:insert, "n", :end, %{"block" => box}}},
-        {:bob, {:insert_child, "n", "x", :end, dragged}}
+        {:bob, drag("x", "n")}
       ]
 
       for {ops, order} <- [{ops, ~w(a b c n)}, {ops ++ [{:bob, {:delete, "a"}}], ~w(b c n)}] do

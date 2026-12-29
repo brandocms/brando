@@ -21,7 +21,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
       that are elsewhere now. A block they moved is where they put it. The new
       block somebody else made for either comes as that and nothing more.
 
-  Pure, as `BlockField.Settlement` is.
+  Pure: `BlockField.Settlement` gives what is left, and applies it.
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Authors
@@ -122,8 +122,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
           into: MapSet.new(),
           do: below
 
-    for {{:insert_child, parent, uid, _at, _params}, authors} <- left,
-        Ops.known?(stored, uid),
+    for {{:move_to_parent, uid, parent, _at, _names}, authors} <- left,
         uid in removed or own_marks(authors, mine?) != %{},
         into: %{},
         do: {uid, parent}
@@ -140,14 +139,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   defp ops({:insert, uid, at, params}, _authors, _now, account),
     do: for(block <- List.wrap(block(params["block"], account)), do: {:insert, uid, at, %{"block" => block}})
 
-  # A saved block that was moved holds what is stored
-  defp ops({:insert_child, parent, uid, at, params} = op, _authors, now, account) do
-    cond do
-      uid in account.moved -> [op]
-      Ops.known?(now, uid) -> []
-      true -> for(block <- List.wrap(block(params, account)), do: {:insert_child, parent, uid, at, block})
-    end
-  end
+  defp ops({:insert_child, parent, uid, at, params}, _authors, _now, account),
+    do: for(block <- List.wrap(block(params, account)), do: {:insert_child, parent, uid, at, block})
+
+  defp ops({:move_to_parent, uid, _parent, _at, _names} = op, _authors, _now, account),
+    do: if(uid in account.moved, do: [op], else: [])
 
   defp ops(_op, authors, _now, _account) when authors == %{}, do: []
 

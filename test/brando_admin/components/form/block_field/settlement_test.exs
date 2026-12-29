@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentifier
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
@@ -177,12 +178,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
                )
     end
 
-    test "under another parent goes back there whole, with its author" do
+    test "under another parent goes back there, with its author" do
       before = two(~w(x y), [])
       asked = two(~w(y), ~w(x))
       {left, state} = after_save([{drag(before, "x", "b"), by(:bob)}], before, asked, before, before)
 
-      assert [{{:insert_child, "b", "x", :end, %{"type" => :module}}, _}] = left
+      assert [{{:move_to_parent, "x", "b", :end, %{rel_ids: _, row_order: _}}, _}] = left
       assert {state.parents["x"], state.child_order["a"]} == {"b", ["y"]}
       assert who(state, "x") == [:bob]
     end
@@ -236,29 +237,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   end
 
   # What the editor sends for a saved block dragged to another parent
-  defp drag(rows, uid, parent) do
-    block = rows |> Brando.Content.BlockIdentity.index() |> Map.fetch!(uid)
-    {:insert_child, parent, uid, :end, whole(block)}
-  end
-
-  defp whole(block) do
-    block
-    |> Ops.block_params()
-    |> Map.put("children", Enum.map(block.children, &whole/1))
-    |> Ops.moved_params()
-  end
+  defp drag(rows, uid, parent),
+    do: {:move_to_parent, uid, parent, :end, rows |> BlockIdentity.index() |> Map.fetch!(uid) |> Ops.saved_names()}
 
   describe "a block dragged to another parent" do
     defp full(uid, id, text) do
-      ref = %Ref{
-        id: id,
-        uid: uid <> "-ref",
-        name: "body",
-        data: %TextBlock{type: "text", data: %TextBlock.Data{text: text}}
-      }
-
-      var = %Var{id: id, key: "kicker", type: :string, value: text}
-      block(uid, id, refs: [ref], vars: [var], module_id: 7, table_rows: [row({id, uid <> "-row", text})])
+      data = %TextBlock{type: "text", data: %TextBlock.Data{text: text}}
+      block(uid, id, refs: [%Ref{id: id, uid: uid <> "-ref", name: "body", data: data}])
     end
 
     defp text(state, uid) do
@@ -276,18 +261,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       %{rows: rows, drag: drag(rows, "x", "b")}
     end
 
-    test "has everything it holds with it, and the blocks under it", %{rows: rows, drag: drag} do
-      state = after_copy([{drag, by(:bob)}], [], rows, rows)
-      {:ok, x} = Ops.materialize_child(state, "x")
-      assert %{"module_id" => 7, "type" => :module, "vars" => [%{"key" => "kicker", "value" => "Stored"}]} = x
-      assert [%{"sync_uid" => "x-row", "vars" => [%{"value" => "Stored"}]}] = x["table_rows"]
-      assert {text(state, "x"), text(state, "child")} == {"Stored", "Under x"}
-      assert %{"children" => [%{"uid" => "child", "module_id" => 7}]} = x
-      assert who(state, "x") == [:bob]
-      assert who(state, "child") == []
-    end
-
-    test "has what was changed in it on top, whoever did, and not what the copy replaced", %{rows: rows, drag: drag} do
+    # What it holds is not in the move: whoever writes it has that from its row
+    test "has what was changed in it, whoever did, and not what the copy replaced", %{rows: rows, drag: drag} do
       ops = [
         {set_text("x", {"id", 50}, "Replaced"), by(:ann, 1)},
         {drag, by(:bob, 1)},
@@ -296,8 +271,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       ]
 
       state = after_copy(ops, ["ann:1"], rows, rows)
-      {:ok, x} = Ops.materialize_child(state, "x")
-      assert {text(state, "x"), text(state, "child"), x["anchor"]} == {"Stored", "By Bob", "by-cat"}
+      assert {state.child_order["b"], state.child_order["x"]} == {["x"], ["child"]}
+      assert {text(state, "x"), text(state, "child"), state.diffs["x"]["anchor"]} == {nil, "By Bob", "by-cat"}
       assert {who(state, "x"), who(state, "child")} == {[:bob, :cat], [:bob]}
     end
 
@@ -311,13 +286,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       change = {:set_field, "x", path, {:list, [one, two], [two, %{"image_id" => 30}]}, nil}
 
       state = after_copy([{drag(rows, "x", "b"), by(:bob)}, {change, by(:ann)}], [], rows, rows)
-      {:ok, %{"refs" => [moved]}} = Ops.materialize_child(state, "x")
-      assert Enum.map(moved["gallery"]["gallery_objects"], & &1["image_id"]) == [20, 30]
-      refute is_map_key(moved, "gallery_id")
-      # an unchanged one is the same gallery
-      state = after_copy([{drag(rows, "x", "b"), by(:bob)}], [], rows, rows)
-      assert {:ok, %{"refs" => [%{"gallery_id" => 9} = moved]}} = Ops.materialize_child(state, "x")
-      refute is_map_key(moved, "gallery")
+      {:ok, %{"refs" => [%{"gallery" => %{"gallery_objects" => objects}}]}} = Ops.materialize_child(state, "x")
+      assert Enum.map(objects, &(&1["id"] || &1["image_id"])) == [2, 30]
+    end
+
+    # Its rows are new ones there, whatever they are called in what is unsaved
+    test "has what a context left out of it, when the move itself is stored", %{rows: rows, drag: drag} do
+      ops = [
+        {set_text("x", {"id", 50}, "By Ann"), by(:ann)},
+        {drag, by(:bob)},
+        {{:set_field, "x", ["anchor"], "by-cat", nil}, by(:cat)}
+      ]
+
+      there = fn text, anchor, id ->
+        [entry_block("a", 1), entry_block("b", 2, children: [%{full("x", id, text) | anchor: anchor, children: []}])]
+      end
+
+      stored = there.("Stored", "by-cat", 70)
+      {left, state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
+      assert [{{:set_field, "x", [{:at, "refs", {"id", 70}, _} | _], "By Ann", nil}, authors}] = left
+      assert {text(state, "x"), who(state, "x")} == {"By Ann", [:ann]}
+
+      # nobody has replaced it since: the session has it by the name it had
+      session = rows |> Ops.from_entry_blocks() |> apply_all(ops)
+      assert Ops.pending?(session, authors, Ops.from_entry_blocks(stored))
+      # and nothing is left when it is stored
+      stored = there.("By Ann", "by-cat", 70)
+      assert {[], _state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
     end
 
     test "is not removed with the block it was dragged out of", %{rows: rows, drag: drag} do
@@ -331,15 +326,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     test "goes into a new block with the block", %{rows: rows} do
       ops = [
         {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)},
-        {drag(rows, "x", "n"), by(:bob, 2)}
+        {drag(rows, "x", "n"), by(:bob, 2)},
+        {set_text("x", {"id", 50}, "By Ann"), by(:ann)}
       ]
 
       state = after_copy(ops, [], rows, rows)
-      assert {state.child_order["n"], state.child_order["a"], text(state, "x")} == {["x"], [], "Stored"}
-      # the context left out the new block, and with it the one that was moved there
+      assert {state.child_order["n"], state.child_order["a"], text(state, "x")} == {["x"], [], "By Ann"}
+      # the context left out the new block, and with it the one that was moved
+      # there: that is a new one too now, with all it held
       stored = [entry_block("a", 1), entry_block("b", 2)]
       {_left, state} = after_save(ops, rows, stored, stored, stored)
-      assert {state.child_order["n"], text(state, "x"), text(state, "child")} == {["x"], "Stored", "Under x"}
+      assert {state.child_order["n"], text(state, "x"), text(state, "child")} == {["x"], "By Ann", "Under x"}
+      assert {who(state, "x"), who(state, "child"), state.statuses["x"]} == {[:ann, :bob], [], :inserted}
     end
   end
 

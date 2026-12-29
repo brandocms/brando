@@ -24293,7 +24293,7 @@ msgstr ""
 msgid "This footnote could not be found in this field."
 msgstr ""
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This footnote could not be found. Its marker may have been pasted without its content."
 msgstr ""
@@ -24421,7 +24421,7 @@ msgstr ""
 msgid "This module is also a file"
 msgstr ""
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This module is not available in this collection."
 msgstr ""

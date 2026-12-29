@@ -82,3 +82,7 @@ definition. Entry-level slots cannot be remapped.
 `Lifecycle.unused?/3`: a region is unused when no `blocks` ref has its name; a
 note is unused when its text ref is gone or the text has no marker with its
 UID (`marker_uids/1`). Rich-text fields use `Lifecycle.unused_notes/3`.
+
+A block lists what is unused in its own form, which another editor's change
+reaches late. "Delete" names the owner and the note to the block field, which
+asks `unused/2` of the owner in its store.

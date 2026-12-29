@@ -21,11 +21,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   the entry's session: the copy replaced the operations there were when it was
   opened, and its save settles those alone.
 
-  Pure: the callers read the rows.
+  The callers read the rows. A saved block that has to be made whole again is
+  cast, which reads its module.
   """
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentity
+  alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
@@ -73,7 +75,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     now = Ops.from_entry_blocks(rows)
     places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
-    left(collected, before, rows, trees, fn
+    left(collected, {before, saved}, rows, trees, fn
       uid, :inserted, _operations -> Ops.known?(now, uid)
       uid, :removed, _operations -> not Ops.known?(now, uid)
       uid, :place, _operations -> place_stored?(places, uid)
@@ -93,7 +95,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     replaced = MapSet.new(replaced)
     trees = %{stored: blocks(rows, MapSet.new(Map.keys(state.authors)))}
 
-    left(state, base, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
+    left(state, {base, []}, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
   end
 
   defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
@@ -118,8 +120,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   # Each op is made on what the ones before it leave: new blocks and moved ones
   # come first, so that one moved out of a removed block does not go with it.
-  defp left(state, before, rows, trees, settled?) do
+  # `saved` are the rows `before` was made of, where they are at hand.
+  defp left(state, {before, saved}, rows, trees, settled?) do
     stored = Ops.from_entry_blocks(rows)
+    # A block that moved has been written with new rows
+    state = Ops.with_lasting_names(state, before)
 
     pending? = fn uid, part ->
       operations = Ops.marks(state, uid)[part]
@@ -129,7 +134,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     tree = Enum.flat_map(state.order, &[&1 | Ops.descendants(state, &1)])
     gone = for uid <- state.deleted, Ops.known?(stored, uid), pending?.(uid, :removed), do: uid
     new = for uid <- tree, not Ops.known?(stored, uid), pending?.(uid, :inserted), do: uid
-    {inserted, along} = insertions(state, stored, new)
+    {inserted, along} = insertions(state, stored, new, saved)
     here = Enum.reject(tree, &(&1 in along))
     fields = for uid <- here, is_map_key(state.authors, uid), do: {uid, pending_fields(state, uid, trees, settled?)}
 
@@ -144,7 +149,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         end
       end)
 
-    moved = moves(state, before, stored, placed, rows, Map.new(fields))
+    moved = moves(state, before, stored, placed, rows)
     structure = inserted ++ moved ++ removals(state, stored, gone)
     added = for uid <- new, uid in along, do: {uid, marked(state, uid, :inserted)}
 
@@ -185,7 +190,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       {:ok, params} = Ops.materialize_root(state, uid)
 
       (saved[uid] || new_entry_block(block_module))
-      |> block_module.changeset(params, user_id, true)
+      |> block_module.changeset(BlockField.fill_moved(params, rows, user_id), user_id, true)
       |> BlockIdentity.keep_entry_block(identities, %{})
       |> Brando.Drafts.Params.snapshot()
     end
@@ -204,79 +209,65 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # A new block comes with the new ones under it. A saved one somebody put in it
-  # moves there by itself. When the block it was put in is gone, adding it is
-  # refused, and it is brought back as any work is that another write removed the
-  # block of (`Brando.EditSession`).
-  defp insertions(state, stored, new) do
-    children = Map.new(state.child_order, fn {uid, uids} -> {uid, Enum.reject(uids, &Ops.known?(stored, &1))} end)
+  # moves there by itself, or comes along as a new one too, with everything it
+  # held, when it went with the new block that was left out. When the block it
+  # was put in is gone, adding it is refused, and it is brought back as any work
+  # is that another write removed the block of (`Brando.EditSession`).
+  defp insertions(state, stored, new, saved) do
+    was = saved |> BlockIdentity.index() |> Map.drop(Map.keys(stored.statuses))
+    along? = &(not Ops.known?(stored, &1) and (state.statuses[&1] == :inserted or is_map_key(was, &1)))
+    children = Map.new(state.child_order, fn {uid, uids} -> {uid, Enum.filter(uids, along?)} end)
     state = %{state | child_order: children}
 
     {ops, along} =
       Enum.reduce(new, {[], MapSet.new()}, fn uid, {ops, along} ->
         if uid in along,
           do: {ops, along},
-          else: {[insertion(state, uid) | ops], MapSet.union(along, MapSet.new([uid | Ops.descendants(state, uid)]))}
+          else: {[insertion(state, uid, was) | ops], MapSet.union(along, MapSet.new([uid | Ops.descendants(state, uid)]))}
       end)
 
     {Enum.reverse(ops), along}
   end
 
-  defp insertion(state, uid) do
-    authors = Map.take(state.authors, [uid | Ops.descendants(state, uid)])
+  defp insertion(state, uid, was) do
     at = if key = state.keys[uid], do: {:key, key}, else: :end
 
     case state.parents[uid] do
       nil ->
         {:ok, params} = Ops.materialize_root(state, uid)
-        {{:insert, uid, at, Map.delete(params, "sequence")}, authors}
+        %{"block" => block} = params = params |> Map.delete("sequence") |> whole(was)
+        {{:insert, uid, at, params}, authors_in(state, block, was)}
 
       parent ->
         {:ok, params} = Ops.materialize_child(state, uid)
-        {{:insert_child, parent, uid, at, params}, authors}
+        %{"block" => block} = whole(%{"block" => params}, was)
+        {{:insert_child, parent, uid, at, block}, authors_in(state, block, was)}
     end
   end
 
-  # A block under another parent than the one it is saved under is a new row
-  # there (`Ops.moved_params/2`): it goes with everything it holds as it is
-  # stored. What somebody has changed in it follows as fields. One that is gone
-  # is brought back, as above. One the rows have around the parent it was given
-  # cannot go there, and stays.
-  defp moves(state, before, stored, placed, rows, fields) do
+  # The saved blocks in a new one, whole: they are new ones there. No guard
+  # holds what the editors changed in them back here (`:system`).
+  defp whole(params, was), do: BlockField.fill_moved(params, Enum.map(Map.values(was), &%{block: &1}), :system)
+
+  defp authors_in(state, %{"uid" => uid} = block, was) do
+    own = if was[uid], do: Ops.moved_authors(state, uid, block, &was[&1]), else: state.authors
+    Enum.reduce(block["children"], Map.take(own, [uid]), &Map.merge(&2, authors_in(state, &1, was)))
+  end
+
+  # What somebody has changed in a block that moves follows as fields, on the
+  # names its rows have where it is stored. A block that is gone is brought back,
+  # as above. One the rows have around the parent it was given cannot go there,
+  # and stays.
+  defp moves(state, before, stored, placed, rows) do
     blocks = BlockIdentity.index(rows)
 
     for {uid, whose} <- placed,
         parent = state.parents[uid],
         parent != Map.get(stored.parents, uid, before.parents[uid]) do
       if block = blocks[uid],
-        do: {{:insert_child, parent, uid, :end, moved(block, fields)}, whose},
+        do: {{:move_to_parent, uid, parent, :end, Ops.saved_names(block)}, whose},
         else: {{:set_fields, uid, [], nil}, whose}
     end
-  end
-
-  defp moved(block, fields), do: block |> whole() |> moved_params(fields)
-
-  defp whole(%{children: children} = block),
-    do:
-      block
-      |> Ops.block_params()
-      |> Map.put("children", if(is_list(children), do: Enum.map(children, &whole/1), else: []))
-
-  # A gallery somebody has changed the pictures of goes whole, for the change to
-  # be made in it
-  defp moved_params(%{"uid" => uid} = params, fields) do
-    changed = for {[{"refs", name}, "gallery" | _], _operations} <- Map.get(fields, uid, %{}), do: name
-
-    refs =
-      for {ref, moved} <- Enum.zip(params["refs"] || [], Ops.moved_params(params)["refs"] || []) do
-        if ref["gallery"] && Enum.any?(changed, &Ops.same_item?(ref, &1)),
-          do: moved |> Map.delete("gallery_id") |> Map.put("gallery", ref["gallery"]),
-          else: moved
-      end
-
-    params
-    |> Ops.moved_params()
-    |> Map.put("refs", refs)
-    |> Map.put("children", Enum.map(params["children"], &moved_params(&1, fields)))
   end
 
   defp whose(uids, whose), do: Enum.reduce(uids, %{}, &Map.merge(&2, whose.(&1)))
@@ -509,6 +500,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   defp changed_rows(rows, was, now, key) do
+    # Each as it is named where it is stored now
+    named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row)) end
+    was = Enum.map(was, named)
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
     mine =
@@ -558,31 +552,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([_ | _] = rest, _stored, path, _level), do: {:ok, Enum.reverse(path) ++ rest}
 
   defp stored_name({address, operations}, left, stored) do
-    if Enum.any?(
-         1..length(address)//1,
-         &(is_tuple(Enum.at(address, &1 - 1)) and is_map_key(left, Enum.take(address, &1)))
-       ),
-       do: {address, operations},
-       else: {stored_name(address, stored), operations}
-  end
-
-  defp stored_name(address, stored) do
     {names, _} =
-      Enum.map_reduce(address, stored, fn
-        {key, name} = step, %{} = stored ->
-          case Enum.find(List.wrap(stored[key]), &Ops.same_item?(&1, name)) do
-            nil -> {step, nil}
-            row -> {{key, Ops.row_key(row, key)}, row}
-          end
+      address
+      |> Enum.with_index(1)
+      |> Enum.map_reduce(stored, fn
+        {{key, name} = step, n}, %{} = stored ->
+          row = Enum.find(List.wrap(stored[key]), &Ops.same_item?(&1, name))
+          # An added row is another one, though a saved one can have its name
+          if row == nil or is_map_key(left, Enum.take(address, n)),
+            do: {step, nil},
+            else: {{key, Ops.row_key(row, key)}, row}
 
-        key, %{} = stored when is_binary(key) ->
+        {key, _n}, %{} = stored when is_binary(key) ->
           {key, stored[key]}
 
-        step, _stored ->
+        {step, _n}, _stored ->
           {step, nil}
       end)
 
-    names
+    {names, operations}
   end
 
   ## Proof
