@@ -640,6 +640,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # context has returned (`record_written/3`). What was collected without the
   # turn is let go: the writer before this one can store more than it holds.
   # An entry not stored yet has no turns, and its save writes what it collected.
+  # Returns the session the turn is in with it (`holds_turn?/1`).
   def begin_write(socket) do
     case EntryRows.session(socket) do
       nil ->
@@ -647,9 +648,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
       ref ->
         if member = membership(socket), do: EditSession.text(member.pid, :release_collection)
-        EditSession.take_turn(ref)
+        pid = EditSession.whereis(ref)
+        with :ok <- EditSession.take_turn(ref), do: {:ok, pid}
     end
   end
+
+  # A turn goes with its session. The next writer gets one from the session
+  # after it, and stores rows this save hasn't collected.
+  def holds_turn?(%{turn: pid}) when is_pid(pid), do: Process.alive?(pid)
+  def holds_turn?(_), do: true
 
   # Reserve the ids of the rows this write adds, and store the entry. A
   # normal return releases the collection and the turn even on validation

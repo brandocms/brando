@@ -8172,7 +8172,7 @@ defmodule BrandoAdmin.Components.Form do
   # of. Writers of a list take turns. Once it is ours the stored rows are read
   # and all of it is collected again: what was collected before can lack rows
   # that another writer has stored since, and would write them away.
-  defp cast_save(socket, params, turn? \\ false) do
+  defp cast_save(socket, params, turn \\ nil) do
     %{schema: schema, singular: singular} = socket.assigns
     {entry_params, _listed_rows} = submitted_rows(socket, Map.get(params, singular))
     entry_or_default = socket.assigns.entry || struct(schema)
@@ -8181,11 +8181,12 @@ defmodule BrandoAdmin.Components.Form do
     {cast, snapshot} =
       cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), access)
 
-    case if(turn? or not EntryRows.writes?(socket, cast), do: :none, else: SharedText.begin_write(socket)) do
-      :ok ->
-        socket |> read_rows_again() |> cast_save(params, true)
+    case if(turn || not EntryRows.writes?(socket, cast), do: :none, else: SharedText.begin_write(socket)) do
+      {:ok, session} ->
+        socket |> read_rows_again() |> cast_save(params, %{turn: session})
 
       :none ->
+        snapshot = Map.merge(snapshot, turn || %{})
         cast = %{changeset: cast, snapshot: snapshot, entry: entry_or_default, superuser?: access.superuser?}
         {:ok, assign(socket, :save_inputs, nil), cast}
 
@@ -9660,6 +9661,7 @@ defmodule BrandoAdmin.Components.Form do
         cond do
           not SharedText.may_save?(socket, snapshot) -> {:error, :forbidden}
           snapshot[:unavailable?] -> {:error, :text_unavailable}
+          not SharedText.holds_turn?(snapshot) -> {:error, :try_again}
           true -> apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)])
         end
 

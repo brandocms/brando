@@ -106,6 +106,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
      (`cast_save/3` in Form). If that writes a list, the save takes the
      session's turn (`EditSession.take_turn/2`), reads the entry again and
      collects again, then reserves the new rows' ids (`EntryRows.reserve/2`).
+     A turn goes with its session: a save whose session has died by the write
+     is refused (`SharedText.holds_turn?/1`), and the next one collects anew.
      Never decide on the turn from the form's replica: the collection can
      hold rows it hasn't heard of. A new row with a value the saver may not
      write is left out whole.

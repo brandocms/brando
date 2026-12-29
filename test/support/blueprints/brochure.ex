@@ -1,3 +1,13 @@
+defmodule Brando.RowsTest.BeforeSave do
+  @moduledoc false
+  # A test can act when a save has collected its rows, and has yet to write them
+  use Brando.Trait
+
+  def before_save(changeset, _user) do
+    if act = Process.delete({Brando.RowsTest, :before_save}), do: act.(changeset), else: changeset
+  end
+end
+
 defmodule Brando.RowsTest.Brochure do
   @moduledoc false
   # Every shape of embedded rows an entry form can have
@@ -15,6 +25,8 @@ defmodule Brando.RowsTest.Brochure do
   identifier "{{ entry.title }}"
   persist_identifier false
   authorization(key: "brando.rows_test.brochure")
+
+  trait Brando.RowsTest.BeforeSave
 
   attributes do
     attribute :title, :string, required: true

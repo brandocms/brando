@@ -530,12 +530,13 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One", "Two", "Three", "Four by B"])
     end
 
-    # Holds a view's next save inside the context, before it writes
-    defp pause_write(view) do
+    # Holds a view's next save inside the context, before it writes, or with
+    # `:before_save` when it has collected what it will write
+    defp pause_write(view, at \\ :prepare_update) do
       test = self()
 
       :sys.replace_state(view.pid, fn state ->
-        Process.put({RowsTest, :prepare_update}, fn changeset ->
+        Process.put({RowsTest, at}, fn changeset ->
           send(test, {:writing, view.pid})
 
           receive do
@@ -682,6 +683,31 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       EditSession.release_turn(ref)
       save(a)
       assert stored_headings(c.entry) == ["One by A", "Two", "Three"]
+    end
+
+    # The turn goes with the session. The colleague gets one from the next.
+    test "a save whose session died before it wrote stores nothing over a colleague's rows", c do
+      {a, b} = editors(c)
+      change(a, heading(0), "One by A")
+      await(fn -> hd(headings(b)) == "One by A" end)
+      pause_write(a, :before_save)
+      saving = Task.async(fn -> save(a) end)
+      pid = a.pid
+      assert_receive {:writing, ^pid}, 5_000
+
+      kill_session(c.entry)
+      await(fn -> session(c.entry) != nil end)
+      add(b)
+      change(b, heading(3), "Four")
+      save(b)
+      assert stored_headings(c.entry) == ["One by A", "Two", "Three", "Four"]
+      send(pid, :write)
+      Task.await(saving, 15_000)
+      assert stored_headings(c.entry) == ["One by A", "Two", "Three", "Four"]
+
+      await(fn -> length(posted(a)) == 4 end)
+      change(a, heading(1), "Two by A")
+      ends_with(c, [a, b], ["One by A", "Two by A", "Three", "Four"])
     end
 
     defp prepare(view, fun) do
