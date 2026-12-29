@@ -452,7 +452,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp reentry_assigns(assigns, socket, _entry) do
     if socket.assigns[:block_initialized] do
-      Map.drop(assigns, drop_on_reentry(socket))
+      Map.drop(assigns, drop_on_reentry(socket, assigns))
     else
       assigns
     end
@@ -1485,13 +1485,13 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp assign_entry_language(socket),
     do: assign(socket, :entry_language, __MODULE__.Render.entry_language(socket.assigns[:entry]))
 
-  defp drop_on_reentry(socket) do
-    if socket.assigns[:consumes_entry?] == false do
-      [:form, :children, :entry]
-    else
-      [:form, :children]
-    end
-  end
+  # A block that never reads the entry keeps the one it has, until the entry is
+  # another: the first save of a new one gives it the id that names its edit
+  # session (`send_action/2`, `Form.SharedText`).
+  defp drop_on_reentry(%{assigns: %{consumes_entry?: false, entry: %{id: id}}}, %{entry: %{id: id}}),
+    do: [:form, :children, :entry]
+
+  defp drop_on_reentry(_socket, _assigns), do: [:form, :children]
 
   defp maybe_parse_module(%{assigns: %{module_not_found: true}} = socket), do: socket
 

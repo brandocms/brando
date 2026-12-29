@@ -530,6 +530,38 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert_copy(team, copy)
     end
 
+    # The block has the entry as it was before it was saved
+    @tag :shared
+    test "a copy holds the shared text typed, in an entry this form made", c do
+      module =
+        Fixtures.module!(c.current_user, "Solo", "{{ name }}", vars: [%{type: "string", key: "name", label: "Name"}])
+
+      uri = "made-#{System.unique_integer([:positive])}"
+      {view, _html} = live_form(c.conn, "/admin/pages/create")
+
+      view
+      |> form("#page_form_form", %{"page" => %{"title" => "Made", "uri" => uri}})
+      |> render_change()
+
+      await_selector(view, "[data-testid=all-modules]")
+      view |> element("[data-testid=all-modules]") |> render_click()
+      pick(view, module)
+      [uid] = roots(view)
+      save_and_stay(view)
+      page = Repo.get_by!(Page, uri: uri)
+
+      typed = shared_edit(view, uid, ~w(entry_block block vars 0 value), "Shared")
+      solo = block_cid(view, uid)
+
+      queue_events(view, fn push ->
+        push.(solo, "hook", "shared_text", typed)
+        push.(solo, "click", "duplicate_block", %{})
+      end)
+
+      save(view)
+      assert Enum.map(saved(page), &name/1) == ["Shared", "Shared"]
+    end
+
     test "a copy holds what a colleague typed", c do
       view = open(c)
       colleague = c |> colleague() |> open()
@@ -1187,6 +1219,14 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
     assert_redirect(view)
+  end
+
+  defp save_and_stay(view) do
+    draft = &put_in(&1, ["page", "status"], "draft")
+    push_save(view, "page_form", %{"stay" => true}, draft)
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token}, draft)
+    settle(view)
   end
 
   ## Rows
